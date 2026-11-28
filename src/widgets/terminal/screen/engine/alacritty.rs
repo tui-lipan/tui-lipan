@@ -48,7 +48,9 @@ mod ledger;
 
 use super::semantic::{self, MouseTracking};
 
-use ledger::{CursorStyleOverrides, HostModes, LedgerTerm, ledger_capacity, settle_history};
+use ledger::{
+    CursorStyleOverrides, HostModes, LedgerTerm, PointerEncodings, ledger_capacity, settle_history,
+};
 
 // The neutral attribute bits are Alacritty's, so converting a cell's flags is a mask.
 const _: () = {
@@ -203,8 +205,8 @@ pub(in super::super) struct AlacrittyEngine {
     pub(in super::super) scrollback_len: usize,
     /// Grid capacity backing `scrollback_len`, including ledger headroom.
     ledger_capacity: usize,
-    /// Whether the child asked for pixel mouse reporting (1016); see [`HostModes`].
-    pixel_mouse: bool,
+    /// The pointer encodings the child asked for that the term does not track; see [`HostModes`].
+    pointer: PointerEncodings,
 }
 
 fn term_config(capacity: usize, default_cursor_style: TermCursorStyle) -> TermConfig {
@@ -250,7 +252,7 @@ impl AlacrittyEngine {
             self.scrollback_len,
             self.ledger_capacity,
             HostModes {
-                pixel_mouse: &mut self.pixel_mouse,
+                pointer: &mut self.pointer,
                 responses: &self.listener.responses,
             },
             &mut self.cursor_overrides,
@@ -528,7 +530,7 @@ impl TerminalEngine for AlacrittyEngine {
             cursor_overrides: CursorStyleOverrides::default(),
             scrollback_len: config.scrollback,
             ledger_capacity: capacity,
-            pixel_mouse: false,
+            pointer: PointerEncodings::default(),
         }
     }
 
@@ -552,7 +554,7 @@ impl TerminalEngine for AlacrittyEngine {
         // Drop any in-flight partial OSC/CSI sequence.
         self.semantic_parser = SemanticVteParser::new();
         self.mouse_tracking = MouseTracking::default();
-        self.pixel_mouse = false;
+        self.pointer = PointerEncodings::default();
     }
 
     fn set_default_cursor_style(&mut self, style: EngineCursorStyle) -> bool {
@@ -765,13 +767,17 @@ impl TerminalEngine for AlacrittyEngine {
         ] {
             flags.set(flag, mode.contains(term));
         }
-        flags.set(ModeFlags::SGR_PIXELS_MOUSE, self.pixel_mouse);
+        flags.set(ModeFlags::SGR_PIXELS_MOUSE, self.pointer.pixels);
+        flags.set(ModeFlags::URXVT_MOUSE, self.pointer.urxvt);
         flags.set(self.mouse_tracking.flags(), true);
         flags
     }
 
     fn mode_fingerprint(&self) -> u64 {
-        u64::from(self.term.mode().bits()) | self.mouse_tracking.fingerprint() << 48
+        u64::from(self.term.mode().bits())
+            | u64::from(self.pointer.pixels) << 40
+            | u64::from(self.pointer.urxvt) << 41
+            | self.mouse_tracking.fingerprint() << 48
     }
 
     fn cursor(&self) -> GridPoint {

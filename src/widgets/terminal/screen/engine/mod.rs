@@ -61,6 +61,9 @@ pub enum TerminalEngineKind {
 /// DEC private mode for SGR-pixel mouse reporting.
 pub(super) const SGR_PIXELS_MOUSE: u16 = 1016;
 
+/// DEC private mode for urxvt-style mouse reports.
+pub(super) const URXVT_MOUSE: u16 = 1015;
+
 /// Primary device attributes (DA1) reply: a VT220 (`62`) with ANSI color (`22`), as Ghostty sends.
 pub(super) const PRIMARY_DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?62;22c";
 
@@ -289,6 +292,8 @@ impl ModeFlags {
     pub(super) const SGR_PIXELS_MOUSE: Self = Self(1 << 17);
     /// `DECSET 9`, X10 compatibility tracking.
     pub(super) const MOUSE_X10: Self = Self(1 << 18);
+    /// `DECSET 1015`, urxvt-style mouse reports.
+    pub(super) const URXVT_MOUSE: Self = Self(1 << 19);
 
     pub(super) const fn empty() -> Self {
         Self(0)

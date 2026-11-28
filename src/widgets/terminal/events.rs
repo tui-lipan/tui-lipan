@@ -535,6 +535,8 @@ pub enum MouseEncoding {
     Sgr,
     /// UTF-8 extended encoding (1005) - coordinates limited to 2015.
     Utf8,
+    /// urxvt extended encoding (1015) - X10's button codes with decimal coordinates, no limits.
+    Urxvt,
     /// SGR-pixels encoding (1016) - SGR's shape, reporting pixels instead of cells.
     ///
     /// A program that asks for this is drawing something a cell is too coarse for: dragging a
@@ -750,7 +752,11 @@ fn mouse_kind_code(kind: MouseKind) -> (u8, bool) {
 
 fn mouse_report_code(event: MouseEvent, encoding: MouseEncoding) -> (u8, bool) {
     let (button_code, is_release) = mouse_kind_code(event.kind);
-    let mut cb = if is_release && matches!(encoding, MouseEncoding::X10 | MouseEncoding::Utf8) {
+    let legacy = matches!(
+        encoding,
+        MouseEncoding::X10 | MouseEncoding::Utf8 | MouseEncoding::Urxvt
+    );
+    let mut cb = if is_release && legacy {
         3 // Legacy releases identify no button, unlike SGR which retains the released button.
     } else {
         button_code
@@ -814,6 +820,10 @@ pub fn mouse_event_to_bytes(
             push_utf8_coord(&mut out, cx + 32)?;
             push_utf8_coord(&mut out, cy + 32)?;
             Some(out)
+        }
+        MouseEncoding::Urxvt => {
+            let cb = u32::from(cb) + 32;
+            Some(format!("\x1b[{cb};{cx};{cy}M").into_bytes())
         }
     }
 }
@@ -1010,6 +1020,7 @@ mod forwarded_mouse_tests {
             MouseEncoding::SgrPixels,
             MouseEncoding::X10,
             MouseEncoding::Utf8,
+            MouseEncoding::Urxvt,
         ] {
             for (kind, base, release) in cases {
                 for bits in 0..16 {
@@ -1048,7 +1059,10 @@ mod forwarded_mouse_tests {
                     assert_eq!(forwarded.repeat_count, 1);
                     let modifier_code =
                         (bits & 1) * 4 + ((bits >> 1) & 1) * 8 + ((bits >> 2) & 1) * 16;
-                    let legacy = matches!(encoding, MouseEncoding::X10 | MouseEncoding::Utf8);
+                    let legacy = matches!(
+                        encoding,
+                        MouseEncoding::X10 | MouseEncoding::Utf8 | MouseEncoding::Urxvt
+                    );
                     let code = if release && legacy { 3 } else { base } + modifier_code;
                     let suffix = if release { 'm' } else { 'M' };
                     let expected = match encoding {
@@ -1059,6 +1073,7 @@ mod forwarded_mouse_tests {
                         MouseEncoding::X10 | MouseEncoding::Utf8 => {
                             vec![27, b'[', b'M', code + 32, 35, 37]
                         }
+                        MouseEncoding::Urxvt => format!("\x1b[{};3;5M", code + 32).into_bytes(),
                     };
                     assert_eq!(forwarded.bytes, expected, "{kind:?} {encoding:?} {mods:?}");
                 }
@@ -1129,6 +1144,16 @@ mod forwarded_mouse_tests {
         .unwrap();
         assert_eq!(utf8.cell, (300, 2));
         assert_eq!(utf8.bytes, "\x1b[M ō#".as_bytes());
+        let urxvt = ForwardedMouseEvent::from_mouse(
+            event,
+            MouseModeState {
+                encoding: MouseEncoding::Urxvt,
+                ..mode
+            },
+            geometry,
+        )
+        .unwrap();
+        assert_eq!(urxvt.bytes, b"\x1b[32;301;3M");
 
         // UTF-8 coordinates are at most two-byte characters: one-based 2015 is the last cell.
         let utf8_mode = MouseModeState {

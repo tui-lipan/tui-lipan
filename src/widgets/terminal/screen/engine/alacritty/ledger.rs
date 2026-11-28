@@ -27,7 +27,7 @@
 //! from the grid itself, not from a model of when it scrolls.
 
 use super::super::semantic::is_mouse_tracking_mode;
-use super::super::{GridStep, PRIMARY_DEVICE_ATTRIBUTES, SGR_PIXELS_MOUSE};
+use super::super::{GridStep, PRIMARY_DEVICE_ATTRIBUTES, SGR_PIXELS_MOUSE, URXVT_MOUSE};
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Term, TermMode};
@@ -45,18 +45,40 @@ pub(super) fn ledger_capacity(scrollback_len: usize, rows: u16) -> usize {
     scrollback_len.saturating_add(usize::from(rows))
 }
 
-/// A mode the emulator underneath does not know about, kept beside it.
+/// Modes the emulator underneath does not know about, kept beside it.
 ///
-/// Left to itself the emulator logs mode 1016 as unknown and answers its `DECRQM` probe with
-/// "not recognized", which is what makes a program asking for pixel-precise pointer positions fall
-/// back to whole cells. The mode costs the grid nothing - it changes how the *host's* pointer is
-/// encoded on the way in, not anything about the screen - so it is tracked here and reported as
-/// set, and each report then carries whatever precision the client that sent it actually had.
+/// Left to itself the emulator logs modes 1015 and 1016 as unknown and answers their `DECRQM`
+/// probes with "not recognized", which is what makes a program asking for pixel-precise pointer
+/// positions fall back to whole cells, and one asking for urxvt reports get X10 reports it cannot
+/// read past column 223. The modes cost the grid nothing - they change how the *host's* pointer
+/// is encoded on the way in, not anything about the screen - so they are tracked here and
+/// reported as set, and each report then carries whatever precision the client that sent it
+/// actually had.
 pub(super) struct HostModes<'a> {
-    /// Whether the child program has asked for pixel mouse reporting.
-    pub(super) pixel_mouse: &'a mut bool,
+    /// The pointer encodings the child program has asked for.
+    pub(super) pointer: &'a mut PointerEncodings,
     /// Where replies to the child go, so a `DECRQM` answer keeps its place in the stream.
     pub(super) responses: &'a std::cell::RefCell<Vec<Vec<u8>>>,
+}
+
+/// The pointer report encodings the emulator underneath does not implement.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct PointerEncodings {
+    /// `DECSET 1016`, SGR-pixel reports.
+    pub(super) pixels: bool,
+    /// `DECSET 1015`, urxvt reports.
+    pub(super) urxvt: bool,
+}
+
+impl PointerEncodings {
+    /// The setting behind DEC private mode `mode`, when it is one of these.
+    fn mode(&mut self, mode: u16) -> Option<&mut bool> {
+        match mode {
+            SGR_PIXELS_MOUSE => Some(&mut self.pixels),
+            URXVT_MOUSE => Some(&mut self.urxvt),
+            _ => None,
+        }
+    }
 }
 
 /// Which cursor properties the child explicitly set, independent of emulator defaults.
@@ -395,8 +417,8 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
         self.settle();
     }
     fn set_private_mode(&mut self, mode: PrivateMode) {
-        if mode.raw() == SGR_PIXELS_MOUSE {
-            *self.modes.pixel_mouse = true;
+        if let Some(setting) = self.modes.pointer.mode(mode.raw()) {
+            *setting = true;
             return;
         }
         let alternate = self.inner.mode().contains(TermMode::ALT_SCREEN);
@@ -408,8 +430,8 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
         self.settle();
     }
     fn unset_private_mode(&mut self, mode: PrivateMode) {
-        if mode.raw() == SGR_PIXELS_MOUSE {
-            *self.modes.pixel_mouse = false;
+        if let Some(setting) = self.modes.pointer.mode(mode.raw()) {
+            *setting = false;
             return;
         }
         let alt_screen = self.inner.mode().contains(TermMode::ALT_SCREEN);
@@ -422,15 +444,15 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
         self.settle();
     }
     fn report_private_mode(&mut self, mode: PrivateMode) {
-        if mode.raw() == SGR_PIXELS_MOUSE {
+        let raw = mode.raw();
+        if let Some(&mut set) = self.modes.pointer.mode(raw) {
             // DECRPM: 1 is set, 2 is reset. Answering 0 (not recognized) is what the emulator
-            // underneath would do, and what makes a program give up on pixel precision.
-            let setting = if *self.modes.pixel_mouse { 1 } else { 2 };
-            self.modes.responses.borrow_mut().push(
-                format!("\x1b[?{SGR_PIXELS_MOUSE};{setting}$y")
-                    .as_bytes()
-                    .to_vec(),
-            );
+            // underneath would do, and what makes a program give up on the encoding.
+            let setting = if set { 1 } else { 2 };
+            self.modes
+                .responses
+                .borrow_mut()
+                .push(format!("\x1b[?{raw};{setting}$y").into_bytes());
             return;
         }
         // The shared parser answers for mouse tracking, which it owns; see `MouseTracking`.
@@ -529,13 +551,10 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
 impl<'a> HostModes<'a> {
     /// Modes for a test that only drives the grid, with nothing watching either field.
     fn detached(
-        pixel_mouse: &'a mut bool,
+        pointer: &'a mut PointerEncodings,
         responses: &'a std::cell::RefCell<Vec<Vec<u8>>>,
     ) -> Self {
-        Self {
-            pixel_mouse,
-            responses,
-        }
+        Self { pointer, responses }
     }
 }
 
@@ -606,14 +625,14 @@ mod tests {
             direct_parser.advance(&mut direct, chunk);
             // A capacity equal to the limit disables trimming, so any difference is
             // delegation, not the ledger's own eviction.
-            let mut pixel_mouse = false;
+            let mut pointer = PointerEncodings::default();
             let responses = std::cell::RefCell::new(Vec::new());
             let mut cursor_overrides = CursorStyleOverrides::default();
             let mut ledger = LedgerTerm::new(
                 &mut wrapped,
                 10_000,
                 10_000,
-                HostModes::detached(&mut pixel_mouse, &responses),
+                HostModes::detached(&mut pointer, &responses),
                 &mut cursor_overrides,
             );
             wrapped_parser.advance(&mut ledger, chunk);
@@ -649,14 +668,14 @@ mod tests {
         let mut parser = Processor::<StdSyncHandler>::new();
         let mut total = 0usize;
         for i in 0..20 {
-            let mut pixel_mouse = false;
+            let mut pointer = PointerEncodings::default();
             let responses = std::cell::RefCell::new(Vec::new());
             let mut cursor_overrides = CursorStyleOverrides::default();
             let mut ledger = LedgerTerm::new(
                 &mut term,
                 3,
                 ledger_capacity(3, 2),
-                HostModes::detached(&mut pixel_mouse, &responses),
+                HostModes::detached(&mut pointer, &responses),
                 &mut cursor_overrides,
             );
             parser.advance(&mut ledger, format!("l{i}\r\n").as_bytes());
@@ -683,14 +702,14 @@ mod tests {
             VoidListener,
         );
         let mut parser = Processor::<StdSyncHandler>::new();
-        let mut pixel_mouse = false;
+        let mut pointer = PointerEncodings::default();
         let responses = std::cell::RefCell::new(Vec::new());
         let mut cursor_overrides = CursorStyleOverrides::default();
         let mut ledger = LedgerTerm::new(
             &mut term,
             2,
             capacity,
-            HostModes::detached(&mut pixel_mouse, &responses),
+            HostModes::detached(&mut pointer, &responses),
             &mut cursor_overrides,
         );
         parser.advance(&mut ledger, b"a\r\nb\r\nc\r\nd");

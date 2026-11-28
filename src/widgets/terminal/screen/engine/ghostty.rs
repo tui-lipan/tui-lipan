@@ -920,6 +920,7 @@ impl TerminalEngine for GhosttyEngine {
             (Mode::WRAPAROUND, ModeFlags::LINE_WRAP),
             (Mode::FOCUS_EVENT, ModeFlags::FOCUS_IN_OUT),
             (Mode::MOUSE_FORMAT_UTF8, ModeFlags::UTF8_MOUSE),
+            (Mode::MOUSE_FORMAT_URXVT, ModeFlags::URXVT_MOUSE),
             (Mode::MOUSE_FORMAT_SGR_PIXELS, ModeFlags::SGR_PIXELS_MOUSE),
         ] {
             flags.set(flag, on(mode));

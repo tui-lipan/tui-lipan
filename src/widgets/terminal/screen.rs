@@ -376,7 +376,6 @@ pub struct TerminalScreen {
 struct MutationBaseline {
     cursor: GridPoint,
     cursor_style: EngineCursorStyle,
-    pixel_mouse: bool,
     pointer_shape: Option<crate::style::PointerShape>,
     modes: ModeFlags,
     mode_fingerprint: u64,
@@ -396,11 +395,9 @@ impl MutationBaseline {
     }
 
     fn metadata(&self, screen: &TerminalScreen) -> TerminalMutation {
-        let modes = screen.engine.modes();
         TerminalMutation {
             title_changed: self.title != screen.title(),
             modes_changed: self.mode_fingerprint != screen.engine.mode_fingerprint()
-                || self.pixel_mouse != modes.contains(ModeFlags::SGR_PIXELS_MOUSE)
                 || self.pointer_shape != screen.pointer_shape(),
             semantic_changed: self.semantic != screen.semantic_state()
                 || self.status != screen.program_status_snapshot(),
@@ -1250,7 +1247,6 @@ impl TerminalScreen {
         MutationBaseline {
             cursor: self.engine.cursor(),
             cursor_style: self.engine.cursor_style(),
-            pixel_mouse: modes.contains(ModeFlags::SGR_PIXELS_MOUSE),
             pointer_shape: self.pointer_shape(),
             modes,
             mode_fingerprint: self.engine.mode_fingerprint(),
@@ -3370,6 +3366,7 @@ fn write_modes<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::R
     write_dec_mode(writer, 1004, mode.contains(ModeFlags::FOCUS_IN_OUT))?;
     write_dec_mode(writer, 1005, mode.contains(ModeFlags::UTF8_MOUSE))?;
     write_dec_mode(writer, 1006, mode.contains(ModeFlags::SGR_MOUSE))?;
+    write_dec_mode(writer, 1015, mode.contains(ModeFlags::URXVT_MOUSE))?;
     write_dec_mode(
         writer,
         SGR_PIXELS_MOUSE,
@@ -3983,6 +3980,8 @@ fn mouse_mode_from_modes(mode: ModeFlags) -> MouseModeState {
         MouseEncoding::SgrPixels
     } else if mode.contains(ModeFlags::SGR_MOUSE) {
         MouseEncoding::Sgr
+    } else if mode.contains(ModeFlags::URXVT_MOUSE) {
+        MouseEncoding::Urxvt
     } else if mode.contains(ModeFlags::UTF8_MOUSE) {
         MouseEncoding::Utf8
     } else {
@@ -5849,6 +5848,49 @@ mod tests {
         assert_eq!(screen.mouse_mode().encoding, MouseEncoding::Sgr);
         let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
         assert!(answered.contains("\x1b[?1016;2$y"), "{answered:?}");
+    }
+
+    /// Alacritty has no mode 1015, so a child asking for urxvt reports would get X10 reports that
+    /// stop at column 223. Both engines have to hold the mode, answer its probe, and replay it.
+    #[test]
+    fn tracks_reports_and_replays_the_childs_request_for_urxvt_mouse_reports() {
+        let mut engines = vec![TerminalEngineKind::Alacritty];
+        #[cfg(feature = "terminal-ghostty")]
+        engines.push(TerminalEngineKind::Ghostty);
+        for engine in engines {
+            let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
+            screen.process_bytes(b"\x1b[?1000h");
+            let mutation = screen.process_bytes(b"\x1b[?1015h\x1b[?1015$p");
+            assert!(mutation.modes_changed, "{engine:?}");
+            assert_eq!(
+                screen.mouse_mode().encoding,
+                MouseEncoding::Urxvt,
+                "{engine:?}"
+            );
+            let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
+            assert_eq!(answered, "\x1b[?1015;1$y", "{engine:?}");
+
+            let mut target = TerminalScreen::with_engine(engine, 3, 10, 10);
+            target.process_bytes(&screen.export_replay_bytes());
+            assert_eq!(target.mouse_mode(), screen.mouse_mode(), "{engine:?}");
+
+            // A child that asks for both gets SGR, the encoding without legacy button codes.
+            screen.process_bytes(b"\x1b[?1006h");
+            assert_eq!(
+                screen.mouse_mode().encoding,
+                MouseEncoding::Sgr,
+                "{engine:?}"
+            );
+
+            screen.process_bytes(b"\x1b[?1006l\x1b[?1015l\x1b[?1015$p");
+            assert_eq!(
+                screen.mouse_mode().encoding,
+                MouseEncoding::X10,
+                "{engine:?}"
+            );
+            let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
+            assert_eq!(answered, "\x1b[?1015;2$y", "{engine:?}");
+        }
     }
 
     /// Each DEC tracking mode asks for a different set of events, so collapsing two of them would
