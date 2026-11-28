@@ -535,8 +535,6 @@ pub enum MouseEncoding {
     Sgr,
     /// UTF-8 extended encoding (1005) - coordinates limited to 2015.
     Utf8,
-    /// urxvt extended encoding (1015) - X10's button codes with decimal coordinates, no limits.
-    Urxvt,
     /// SGR-pixels encoding (1016) - SGR's shape, reporting pixels instead of cells.
     ///
     /// A program that asks for this is drawing something a cell is too coarse for: dragging a
@@ -544,6 +542,9 @@ pub enum MouseEncoding {
     /// pixels too, so [`TerminalScreen`](crate::widgets::TerminalScreen) answers the mode's
     /// `DECRQM` probe with what is actually available rather than with what was asked for.
     SgrPixels,
+    /// urxvt extended encoding (1015) - X10's button codes with decimal coordinates, no limits.
+    // Last, so serializers that store a variant's index keep reading the variants before it.
+    Urxvt,
 }
 
 /// Combined mouse mode state.

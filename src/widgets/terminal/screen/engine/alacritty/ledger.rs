@@ -391,6 +391,7 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
     fn reset_state(&mut self) {
         self.grid_mutated = true;
         *self.cursor_overrides = CursorStyleOverrides::default();
+        *self.modes.pointer = PointerEncodings::default();
         self.inner.reset_state();
         self.reset = true;
         self.settle();

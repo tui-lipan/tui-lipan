@@ -5893,6 +5893,34 @@ mod tests {
         }
     }
 
+    /// A hard reset (RIS) puts every mode back to its default, including the pointer encodings
+    /// the screen holds beside the emulator, or the child's next tracking request inherits them.
+    #[test]
+    fn a_hard_reset_clears_the_pointer_encodings_the_child_asked_for() {
+        let mut engines = vec![TerminalEngineKind::Alacritty];
+        #[cfg(feature = "terminal-ghostty")]
+        engines.push(TerminalEngineKind::Ghostty);
+        for engine in engines {
+            for encoding in [&b"1015"[..], b"1016"] {
+                let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
+                let mut chunk = b"\x1b[?1000;".to_vec();
+                chunk.extend_from_slice(encoding);
+                chunk.extend_from_slice(b"h\x1bc\x1b[?1000h\x1b[?1015$p");
+                screen.process_bytes(&chunk);
+                assert_eq!(
+                    screen.mouse_mode().encoding,
+                    MouseEncoding::X10,
+                    "{engine:?} {encoding:?}"
+                );
+                let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
+                assert!(
+                    answered.ends_with("\x1b[?1015;2$y"),
+                    "{engine:?} {encoding:?} {answered:?}"
+                );
+            }
+        }
+    }
+
     /// Each DEC tracking mode asks for a different set of events, so collapsing two of them would
     /// send a child reports it never asked for, and a replayed screen has to come back in the same
     /// one.
