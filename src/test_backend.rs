@@ -646,6 +646,8 @@ where
         let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
         self.framework_effects.clear();
 
+        self.key_dispatch_state.release_stale_hold(key, repeat);
+
         // Mirrors `AppRunner::dispatch_layered_key`: a focused KeyCapture sees the key first.
         if crate::app::input::handlers::key_capture::preflight(&self.core.tree, self.focused, key) {
             self.keymap_runtime.reset();
@@ -665,6 +667,10 @@ where
         let commands_allowed = crate::app::input::runtime_dispatch::focus_allows_commands(
             focused_terminal,
             self.key_dispatch_config.terminal_key_policy,
+        ) && !focus_service::overlay_blocks_commands(
+            &self.core.tree,
+            self.focused,
+            matches!(key.code, KeyCode::Esc),
         );
         if self
             .key_dispatch_state
@@ -2417,6 +2423,7 @@ impl<C: Component> crate::session::OperationHost for TestBackend<C> {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::focus_service;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::str::FromStr;
@@ -4784,6 +4791,59 @@ mod tests {
             "",
             "a spent repeat never reaches the focused input"
         );
+    }
+
+    #[test]
+    fn a_fresh_press_ends_ownership_before_any_sink_can_take_it() {
+        let (mut backend, runs) = repeat_backend();
+        backend
+            .core
+            .ctx
+            .command_registry()
+            .register(recording_command(&runs, "grow", "g", true));
+        backend.send_key(plain_key('g')).expect("press");
+        assert!(backend.key_dispatch_state.held_shortcut.is_some());
+
+        backend
+            .key_dispatch_state
+            .release_stale_hold(plain_key('g'), true);
+        assert!(
+            backend.key_dispatch_state.held_shortcut.is_some(),
+            "a repeat of the owned key keeps it"
+        );
+        backend
+            .key_dispatch_state
+            .release_stale_hold(plain_key('g'), false);
+        assert!(
+            backend.key_dispatch_state.held_shortcut.is_none(),
+            "a fresh press of the same key ends it"
+        );
+    }
+
+    #[test]
+    fn a_capturing_overlay_without_focus_blocks_held_commands() {
+        let backend = TestBackend::new(TabStoplessModalHarness);
+        assert!(focus_service::overlay_blocks_commands(
+            &backend.core.tree,
+            backend.focused,
+            false,
+        ));
+        let backend = TestBackend::new(ChordInputRoot);
+        assert!(!focus_service::overlay_blocks_commands(
+            &backend.core.tree,
+            backend.focused,
+            false,
+        ));
+    }
+
+    #[test]
+    fn terminal_first_keeps_commands_eligible_for_repeats() {
+        use crate::app::input::key_dispatch::TerminalKeyPolicy as P;
+        use crate::app::input::runtime_dispatch::focus_allows_commands as allows;
+        assert!(allows(true, P::TerminalFirst));
+        assert!(allows(true, P::AppCommandsThenTerminal));
+        assert!(!allows(true, P::TerminalOnly));
+        assert!(allows(false, P::TerminalOnly));
     }
 
     fn chord_reveal_backend(delay: std::time::Duration) -> TestBackend<CommandChordIndicatorRoot> {

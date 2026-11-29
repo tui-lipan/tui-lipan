@@ -59,6 +59,9 @@ impl<C: Component> AppRunner<C> {
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
 
+        // A fresh press ends the previous shortcut's ownership even when a KeyCapture takes it.
+        self.key_dispatch_state.release_stale_hold(key, repeat);
+
         if key_capture::preflight(&self.core.tree, self.focus.focused, key) {
             self.keymap_runtime.reset();
             self.reset_command_chord();
@@ -79,6 +82,10 @@ impl<C: Component> AppRunner<C> {
         let commands_allowed = crate::app::input::runtime_dispatch::focus_allows_commands(
             focused_terminal,
             self.key_dispatch_config.terminal_key_policy,
+        ) && !focus_service::overlay_blocks_commands(
+            &self.core.tree,
+            self.focus.focused,
+            matches!(key.code, KeyCode::Esc),
         );
         if self
             .key_dispatch_state

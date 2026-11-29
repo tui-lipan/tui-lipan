@@ -60,11 +60,24 @@ impl RuntimeKeyDispatchState {
         }
     }
 
-    /// Settle an auto-repeat of the key whose shortcut ran a command, before any other routing
-    /// sees it. Returns whether the repeat was spent there. Any other key ends the hold.
+    /// Ownership maintenance: a fresh press, or any other key, ends the previous hold. Runs for
+    /// every key event before any sink (including a `KeyCapture`) can consume it.
+    pub(crate) fn release_stale_hold(&mut self, key: KeyEvent, repeat: bool) {
+        if !repeat
+            || self
+                .held_shortcut
+                .as_ref()
+                .is_some_and(|held| held.key() != key)
+        {
+            self.held_shortcut = None;
+        }
+    }
+
+    /// Settle an auto-repeat of the key whose shortcut ran a command. Returns whether the repeat
+    /// was spent there. Call [`Self::release_stale_hold`] first.
     ///
     /// The repeat never reaches another sink, but it runs the command only when `commands_allowed`:
-    /// focus may have moved since the press to where app commands do not dispatch.
+    /// focus or a capturing overlay may have moved to where app commands do not dispatch.
     pub(crate) fn dispatch_held_repeat(
         &mut self,
         key: KeyEvent,
@@ -176,13 +189,14 @@ pub(crate) trait RuntimeOverlayDispatch {
     fn top_overlay_blocks_unfocused(&self) -> bool;
 }
 
-/// Whether a key reaching the current focus may run an app command: a focused terminal consults
-/// commands before itself only under [`TerminalKeyPolicy::AppCommandsThenTerminal`].
+/// Whether a key reaching the current focus may run an app command: a focused terminal that owns
+/// every key (`TerminalOnly`) never does; `TerminalFirst` falls back to commands when the terminal
+/// declines a key, so its repeats stay eligible.
 pub(crate) fn focus_allows_commands(
     focused_terminal: bool,
     terminal_policy: TerminalKeyPolicy,
 ) -> bool {
-    !focused_terminal || terminal_policy == TerminalKeyPolicy::AppCommandsThenTerminal
+    !focused_terminal || terminal_policy != TerminalKeyPolicy::TerminalOnly
 }
 
 pub(crate) fn dispatch_runtime_key(
