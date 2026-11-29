@@ -67,7 +67,11 @@ pub struct CommandEntry {
     pub priority: i32,
     /// Whether this command is currently actionable.
     pub enabled: bool,
+    /// Whether a held shortcut runs the command again on each key auto-repeat.
+    pub repeatable: bool,
     pub(crate) scope: Option<ScopeId>,
+    /// Assigned by [`CommandRegistry::register`]; kept across compatible in-place replacements.
+    pub(crate) registration: u64,
     /// Callback executed when command is run.
     pub handler: Callback<()>,
 }
@@ -83,6 +87,7 @@ impl fmt::Debug for CommandEntry {
             .field("shortcuts", &self.shortcuts)
             .field("priority", &self.priority)
             .field("enabled", &self.enabled)
+            .field("repeatable", &self.repeatable)
             .field("scope", &self.scope)
             .finish()
     }
@@ -92,6 +97,12 @@ impl CommandEntry {
     /// Create a command entry builder.
     pub fn builder(id: impl Into<CommandId>) -> CommandBuilder {
         CommandBuilder::new(id)
+    }
+
+    fn same_binding(&self, other: &Self) -> bool {
+        self.shortcuts == other.shortcuts
+            && self.scope == other.scope
+            && self.repeatable == other.repeatable
     }
 }
 
@@ -106,6 +117,7 @@ pub struct CommandBuilder {
     shortcut_bindings: Vec<KeyBinding>,
     priority: i32,
     enabled: bool,
+    repeatable: bool,
     scope: Option<ScopeId>,
     handler: Callback<()>,
 }
@@ -122,6 +134,7 @@ impl CommandBuilder {
             shortcut_bindings: Vec::new(),
             priority: 0,
             enabled: true,
+            repeatable: true,
             scope: None,
             handler: Callback::new(|_| {}),
         }
@@ -189,6 +202,20 @@ impl CommandBuilder {
         self
     }
 
+    /// Set whether holding a shortcut runs the command again on each key auto-repeat (default
+    /// `true`).
+    ///
+    /// A non-repeatable command runs once per press: auto-repeats of its shortcut are consumed
+    /// without running it. Commands that step through a list, such as moving focus, read better
+    /// this way, while commands that grow or scroll something usually want to repeat. Holding the
+    /// last key of a chord repeats the command it completed in the same way. A terminal
+    /// reports repeats only when it speaks the Kitty keyboard protocol; elsewhere each repeat
+    /// arrives as a fresh press and runs the command.
+    pub fn repeatable(mut self, repeatable: bool) -> Self {
+        self.repeatable = repeatable;
+        self
+    }
+
     /// Set command handler callback.
     pub fn handler(mut self, handler: Callback<()>) -> Self {
         self.handler = handler;
@@ -206,7 +233,9 @@ impl CommandBuilder {
             shortcuts: KeyBindings::from_bindings(self.shortcut_bindings),
             priority: self.priority,
             enabled: self.enabled,
+            repeatable: self.repeatable,
             scope: self.scope,
+            registration: 0,
             handler: self.handler,
         }
     }
@@ -218,6 +247,7 @@ pub struct CommandRegistry {
     entries: Rc<RefCell<HashMap<CommandId, CommandEntry>>>,
     order: Rc<RefCell<Vec<CommandId>>>,
     generation: Rc<Cell<u64>>,
+    registrations: Rc<Cell<u64>>,
 }
 
 impl CommandRegistry {
@@ -227,11 +257,22 @@ impl CommandRegistry {
     }
 
     /// Register a command (replaces same id while preserving registration order).
-    pub fn register(&self, entry: CommandEntry) {
+    pub fn register(&self, mut entry: CommandEntry) {
         let id = entry.id.clone();
         let mut entries = self.entries.borrow_mut();
         let mut order = self.order.borrow_mut();
-        let replacing = entries.contains_key(&id);
+        let previous = entries.get(&id);
+        let replacing = previous.is_some();
+        // Re-registering the same shortcuts with a fresh handler, as apps that rebuild their
+        // commands do, keeps the registration a held key's repeats belong to.
+        entry.registration = match previous {
+            Some(previous) if previous.same_binding(&entry) => previous.registration,
+            _ => {
+                let next = self.registrations.get() + 1;
+                self.registrations.set(next);
+                next
+            }
+        };
         entries.insert(id.clone(), entry);
         if !replacing {
             order.push(id);
@@ -288,6 +329,39 @@ impl CommandRegistry {
         };
         to_run.emit(());
         true
+    }
+
+    /// Run a command reached through `key`, its shortcut's last key, and return the registration
+    /// that owns the key's auto-repeats. An auto-repeat of a non-repeatable command is spent
+    /// without running it.
+    pub(crate) fn run_shortcut(
+        &self,
+        id: CommandId,
+        key: KeyEvent,
+        repeat: bool,
+    ) -> Option<HeldShortcut> {
+        let held = self
+            .entries
+            .borrow()
+            .get(&id)
+            .map(|entry| HeldShortcut::of(entry, key));
+        if !repeat || held.as_ref().is_some_and(|held| held.repeatable) {
+            self.execute(id);
+        }
+        held
+    }
+
+    /// Run an auto-repeat of a held shortcut. It runs only while the registration that took the
+    /// press is still there, unchanged, and repeatable; otherwise the repeat is spent.
+    pub(crate) fn run_held_repeat(&self, held: &HeldShortcut) {
+        let current = self
+            .entries
+            .borrow()
+            .get(&held.id)
+            .is_some_and(|entry| held.repeatable && entry.registration == held.registration);
+        if current {
+            self.execute(held.id.clone());
+        }
     }
 
     /// Resolve enabled commands whose shortcuts match a single key event.
@@ -394,6 +468,34 @@ fn resolve_shortcut_conflicts(
             });
             winner.into_iter().collect()
         }
+    }
+}
+
+/// The command a shortcut ran, kept so the auto-repeats of the key that ran it stay with it.
+///
+/// It belongs to one registration. Re-registering the command with the same shortcuts, scope and
+/// repeat setting keeps that registration, so an app may rebuild its commands with fresh handlers;
+/// removing the command or replacing it with other shortcuts ends it for good.
+#[derive(Clone, Debug)]
+pub(crate) struct HeldShortcut {
+    key: KeyEvent,
+    id: CommandId,
+    registration: u64,
+    repeatable: bool,
+}
+
+impl HeldShortcut {
+    fn of(entry: &CommandEntry, key: KeyEvent) -> Self {
+        Self {
+            key,
+            id: entry.id.clone(),
+            registration: entry.registration,
+            repeatable: entry.repeatable,
+        }
+    }
+
+    pub(crate) fn key(&self) -> KeyEvent {
+        self.key
     }
 }
 

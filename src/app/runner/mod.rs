@@ -2958,6 +2958,7 @@ impl<C: Component> AppRunner<C> {
                                 }
                                 self.set_held_modifiers(mods, &mut dirty);
                             }
+                            let repeat = k.kind == crossterm::event::KeyEventKind::Repeat;
                             if let Some(mut key) = to_key_event(k) {
                                 key.mods.alt_side = alt_side;
                                 if matches!(key.code, KeyCode::Esc)
@@ -2989,7 +2990,7 @@ impl<C: Component> AppRunner<C> {
                                     key.code
                                 );
 
-                                let key_result = self.dispatch_layered_key(key);
+                                let key_result = self.dispatch_layered_key_event(key, repeat);
                                 self.notify_focus_change();
 
                                 if self.drain_framework_effects() {

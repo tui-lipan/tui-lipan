@@ -160,6 +160,21 @@ pub(crate) fn top_capturing_overlay_is_empty(tree: &NodeTree, focused: Option<No
     })
 }
 
+/// Whether the top capturing overlay stops a key from reaching app commands: it has nothing
+/// focusable, or captures focus while nothing holds it (Esc excepted).
+pub(crate) fn overlay_blocks_commands(
+    tree: &NodeTree,
+    focused: Option<NodeId>,
+    is_esc: bool,
+) -> bool {
+    top_capturing_overlay_is_empty(tree, focused)
+        || (!is_esc
+            && focused.is_none()
+            && tree
+                .top_capturing_overlay()
+                .is_some_and(|overlay| overlay.captures_focus))
+}
+
 /// Give a capturing overlay focus, or suspend focus underneath it.
 ///
 /// Returns whether focus changed, so the caller can reset caret blink.

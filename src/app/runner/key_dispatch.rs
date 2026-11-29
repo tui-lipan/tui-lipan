@@ -47,12 +47,50 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn dispatch_layered_key(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
+        self.dispatch_layered_key_event(key, false)
+    }
+
+    /// Dispatch a key press, or with `repeat` the terminal's auto-repeat of a held key.
+    pub(crate) fn dispatch_layered_key_event(
+        &mut self,
+        key: KeyEvent,
+        repeat: bool,
+    ) -> LayeredKeyEventResult {
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
+
+        // A fresh press ends the previous shortcut's ownership even when a KeyCapture takes it.
+        self.key_dispatch_state.release_stale_hold(key, repeat);
 
         if key_capture::preflight(&self.core.tree, self.focus.focused, key) {
             self.keymap_runtime.reset();
             self.reset_command_chord();
+            return LayeredKeyEventResult {
+                consumed: true,
+                mark_full: true,
+                ..Default::default()
+            };
+        }
+
+        // After the KeyCapture, which takes keys before everything else, a repeat of a key whose
+        // shortcut ran a command stays with that command.
+        let registry = self.core.ctx.command_registry();
+        let focused_terminal = self
+            .focus
+            .focused
+            .is_some_and(|id| self.core.tree.is_valid(id) && self.focused_is_terminal(id));
+        let commands_allowed = crate::app::input::runtime_dispatch::focus_allows_commands(
+            focused_terminal,
+            self.key_dispatch_config.terminal_key_policy,
+        ) && !focus_service::overlay_blocks_commands(
+            &self.core.tree,
+            self.focus.focused,
+            matches!(key.code, KeyCode::Esc),
+        );
+        if self
+            .key_dispatch_state
+            .dispatch_held_repeat(key, repeat, commands_allowed, &registry)
+        {
             return LayeredKeyEventResult {
                 consumed: true,
                 mark_full: true,
@@ -255,6 +293,7 @@ impl<C: Component> AppRunner<C> {
             key_dispatch_config,
             framework_effects,
             command_registry,
+            repeat,
             key_ctx: &mut key_ctx,
             #[cfg(feature = "terminal")]
             clipboard,
@@ -320,6 +359,7 @@ struct RunnerDispatchOps<'a, 'b, C: Component> {
     key_dispatch_config: RuntimeKeyDispatchConfig,
     framework_effects: &'a mut Vec<FrameworkSideEffect>,
     command_registry: CommandRegistry,
+    repeat: bool,
     key_ctx: &'a mut KeyCtx<'b>,
     #[cfg(feature = "terminal")]
     clipboard: &'a crate::clipboard::ClipboardService,
@@ -488,7 +528,9 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             }
             CommandShortcutResult::Matched(id) => {
                 self.key_dispatch_state.pending_command_prefix = None;
-                self.command_registry.execute(id.clone());
+                self.key_dispatch_state.held_shortcut =
+                    self.command_registry
+                        .run_shortcut(id.clone(), key, self.repeat);
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {
@@ -544,7 +586,8 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             .command_registry
             .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
         if let Some(id) = matches.into_iter().next() {
-            self.command_registry.execute(id);
+            self.key_dispatch_state.held_shortcut =
+                self.command_registry.run_shortcut(id, key, self.repeat);
             return true;
         }
         false

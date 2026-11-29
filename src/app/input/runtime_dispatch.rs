@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::app::context::{FocusPolicy, TextAreaNewlineBinding};
 use crate::app::copy_feedback::CopyFeedbackState;
 use crate::app::input::command_registry::{
-    CommandRegistry, CommandShortcutResult, CommandShortcutRuntime,
+    CommandRegistry, CommandShortcutResult, CommandShortcutRuntime, HeldShortcut,
 };
 use crate::app::input::focus;
 use crate::app::input::handlers::KeyCtx;
@@ -47,6 +47,8 @@ pub(crate) struct RuntimeKeyDispatchConfig {
 pub(crate) struct RuntimeKeyDispatchState {
     pub command_runtime: CommandShortcutRuntime,
     pub(crate) pending_command_prefix: Option<KeyEvent>,
+    /// The command whose shortcut took the last key press, which owns that key's auto-repeats.
+    pub(crate) held_shortcut: Option<HeldShortcut>,
 }
 
 impl RuntimeKeyDispatchState {
@@ -54,7 +56,46 @@ impl RuntimeKeyDispatchState {
         Self {
             command_runtime: CommandShortcutRuntime::new(registry, conflict_policy),
             pending_command_prefix: None,
+            held_shortcut: None,
         }
+    }
+
+    /// Ownership maintenance: a fresh press, or any other key, ends the previous hold. Runs for
+    /// every key event before any sink (including a `KeyCapture`) can consume it.
+    pub(crate) fn release_stale_hold(&mut self, key: KeyEvent, repeat: bool) {
+        if !repeat
+            || self
+                .held_shortcut
+                .as_ref()
+                .is_some_and(|held| held.key() != key)
+        {
+            self.held_shortcut = None;
+        }
+    }
+
+    /// Settle an auto-repeat of the key whose shortcut ran a command. Returns whether the repeat
+    /// was spent there. Call [`Self::release_stale_hold`] first.
+    ///
+    /// The repeat never reaches another sink, but it runs the command only when `commands_allowed`:
+    /// focus or a capturing overlay may have moved to where app commands do not dispatch.
+    pub(crate) fn dispatch_held_repeat(
+        &mut self,
+        key: KeyEvent,
+        repeat: bool,
+        commands_allowed: bool,
+        registry: &CommandRegistry,
+    ) -> bool {
+        let Some(held) = self.held_shortcut.take() else {
+            return false;
+        };
+        if !repeat || held.key() != key {
+            return false;
+        }
+        if commands_allowed {
+            registry.run_held_repeat(&held);
+        }
+        self.held_shortcut = Some(held);
+        true
     }
 
     pub(crate) fn reset_command_chord(&mut self) {
@@ -146,6 +187,20 @@ pub(crate) trait RuntimeOverlayDispatch {
     fn focus_next(&mut self) -> bool;
     fn focus_prev(&mut self) -> bool;
     fn top_overlay_blocks_unfocused(&self) -> bool;
+}
+
+/// Whether a key reaching the current focus may run an app command: a focused terminal under
+/// `FrameworkFirst` or `TerminalOnly` never does; `TerminalFirst` falls back to commands when
+/// the terminal declines a key, so its repeats stay eligible.
+pub(crate) fn focus_allows_commands(
+    focused_terminal: bool,
+    terminal_policy: TerminalKeyPolicy,
+) -> bool {
+    !focused_terminal
+        || matches!(
+            terminal_policy,
+            TerminalKeyPolicy::AppCommandsThenTerminal | TerminalKeyPolicy::TerminalFirst
+        )
 }
 
 pub(crate) fn dispatch_runtime_key(
