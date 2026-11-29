@@ -284,6 +284,9 @@ impl TreeNode {
     }
 
     /// Append a user-defined per-cell visual effect to this tree row.
+    ///
+    /// Backdrop capture follows [`ListItem::custom_effect`](crate::widgets::ListItem::custom_effect):
+    /// only rows rendered through a composed list receive a pre-paint backdrop.
     pub fn custom_effect(mut self, effect: impl crate::style::CellEffect) -> Self {
         self.item = self.item.custom_effect(effect);
         self

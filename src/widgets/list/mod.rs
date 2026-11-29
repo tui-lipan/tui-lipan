@@ -1023,6 +1023,9 @@ impl ListItem {
     }
 
     /// Append a user-defined per-cell visual effect to this list row.
+    ///
+    /// Only composed lists capture a pre-paint backdrop. Plain lists pass the painted
+    /// cell as the backdrop for effects that request it.
     pub fn custom_effect(self, effect: impl crate::style::CellEffect) -> Self {
         self.effect(crate::style::VisualEffect::Custom(Arc::new(effect)))
     }

@@ -362,6 +362,10 @@ impl DraggableTab {
     }
 
     /// Append a user-defined per-cell visual effect to this tab.
+    ///
+    /// Tabs pass the painted cell as the backdrop for effects that request it. Use an
+    /// [`EffectScope`](crate::widgets::EffectScope) around the bar to capture a
+    /// pre-paint backdrop.
     pub fn custom_effect(self, effect: impl crate::style::CellEffect) -> Self {
         self.effect(crate::style::VisualEffect::Custom(Arc::new(effect)))
     }

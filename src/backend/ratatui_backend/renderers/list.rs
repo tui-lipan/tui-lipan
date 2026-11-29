@@ -877,7 +877,7 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
 
     let mut line_idx = if top_indicator { 1usize } else { 0usize };
     let mut used_item_lines = 0usize;
-    let mut row_effects: Vec<(Rect, &[crate::style::VisualEffect])> = Vec::new();
+    let mut row_effects = Vec::new();
 
     // Pre-compute symbol widths and padding strings (constant across all items).
     let hl_symbol_width = if symbol_column {
@@ -912,15 +912,17 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
             break;
         }
         if !item.effects.is_empty() {
-            row_effects.push((
-                Rect {
-                    x: content_inner.x,
-                    y: content_inner.y.saturating_add(line_idx as i16),
-                    w: content_inner.w,
-                    h: render_lines.min(u16::MAX as usize) as u16,
-                },
-                item.effects.as_slice(),
-            ));
+            let bounds = Rect {
+                x: content_inner.x,
+                y: content_inner.y.saturating_add(line_idx as i16),
+                w: content_inner.w,
+                h: item_height.min(u16::MAX as usize) as u16,
+            };
+            let painted = Rect {
+                h: render_lines as u16,
+                ..bounds
+            };
+            row_effects.push((bounds, painted, item.effects.as_slice()));
         }
 
         let item_selectable = item.is_selectable();
@@ -1611,13 +1613,13 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
         );
     }
 
-    for (row_rect, effects) in row_effects {
+    for (bounds, painted, effects) in row_effects {
         crate::backend::ratatui_backend::common::apply_visual_effects_clipped(
             f,
-            row_rect,
+            bounds,
             effects,
             effect_phase,
-            Some(gutter_clip),
+            Some(painted.intersection(&gutter_clip)),
             terminal_bg,
         );
     }

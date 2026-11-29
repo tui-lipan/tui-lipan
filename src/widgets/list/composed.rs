@@ -480,15 +480,11 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
         .style(style)
         .child(content)
         .into();
-    let row_body = if item.effects.is_empty() {
-        row_body
-    } else {
-        crate::widgets::EffectScope::new()
-            .cells_only()
-            .effects(item.effects.clone())
-            .child(row_body)
-            .into()
-    };
+    // Keep the child path stable when effects are added to or removed from a keyed row.
+    let row_body = crate::widgets::EffectScope::new()
+        .cells_only()
+        .effects(item.effects.clone())
+        .child(row_body);
     let mut region = MouseRegion::new()
         .child(row_body)
         .on_hover_change(

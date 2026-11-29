@@ -200,6 +200,9 @@ DraggableTab::new("Working")
 `VisualEffect`s directly to an individual tab's painted cell rect (clipped to
 the visible tab strip, so effects stay anchored to the tab while overflowing or
 reordering). Animated effects schedule repaints automatically.
+Both `Tab` and `DraggableTab` item effects pass the painted cell as the backdrop for
+custom effects that request one. Wrap the strip or bar in an `EffectScope` to capture
+what was underneath the whole widget.
 
 `DraggableTab::active_style(...)` patches over the bar's `active_style` for
 that tab, so global active defaults can still provide fields such as

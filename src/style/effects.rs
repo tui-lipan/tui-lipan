@@ -25,7 +25,7 @@ pub struct EffectContext {
     pub x: i16,
     /// Absolute frame row for the cell being processed.
     pub y: i16,
-    /// Absolute effect-scope rect in terminal cells.
+    /// Unclipped effect-scope rect in terminal cells. Its origin can be off-screen.
     pub bounds: Rect,
     /// Renderer animation phase counter.
     ///
@@ -51,7 +51,7 @@ pub struct EffectContext {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct EffectPrepareContext {
-    /// Absolute effect-scope rect in terminal cells.
+    /// Unclipped effect-scope rect in terminal cells. Its origin can be off-screen.
     pub bounds: Rect,
     /// Renderer animation phase counter.
     ///
@@ -176,9 +176,9 @@ pub trait CellEffect: Send + Sync + std::fmt::Debug + 'static {
     /// Stack the outgoing content under an [`EffectScope`](crate::widgets::EffectScope) in a
     /// [`ZStack`](crate::widgets::ZStack) (for example retained with
     /// [`Animated::auto_exit`](crate::widgets::Animated::auto_exit)) and the scope sees it as its
-    /// backdrop. Where no pre-paint copy exists - an effect applied through a
-    /// [`Style`](crate::style::Style) or a hover effect - the backdrop is the cell as painted, so a
-    /// backdrop-reading effect degrades to leaving the cell alone.
+    /// backdrop. Composed list rows also capture a pre-paint copy. Hover effects and item
+    /// effects on plain list rows, table rows, and tabs pass the cell as painted instead,
+    /// so copying the backdrop leaves that cell unchanged.
     ///
     /// The copy costs one cell clone per scope cell per frame, so return `true` only while the
     /// effect actually composites; an idle reveal should report `false`.

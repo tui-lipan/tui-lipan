@@ -1,7 +1,10 @@
 use std::time::Duration;
 
 use tui_lipan::prelude::*;
-use tui_lipan::{DraggableTabBarVariant, ShimmerEffect, TestBackend};
+use tui_lipan::{
+    CellEffect, DraggableTabBarVariant, EffectCell, EffectContext, ShimmerEffect, TerminalColor,
+    TestBackend,
+};
 
 #[test]
 fn shimmer_effect_sweeps_left_to_right_on_background_only_and_rests_during_pause() {
@@ -296,4 +299,195 @@ fn table_row_effect_scopes_to_tagged_row() {
         "table row 2 should be tinted orange, got {row2_r}"
     );
     assert_eq!(frame.cell(1, 2).fg, Color::Rgb(220, 220, 220));
+}
+
+struct EffectToggle;
+
+impl Component for EffectToggle {
+    type Message = bool;
+    type Properties = ();
+    type State = bool;
+
+    fn create_state(&self, _: &()) -> bool {
+        false
+    }
+
+    fn update(&mut self, enabled: bool, ctx: &mut Context<Self>) -> Update {
+        ctx.state = enabled;
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let mut row = ListItem::new("Counter")
+            .key("counter-row")
+            .content(tui_lipan::child(|| RowCounter, ()));
+        if ctx.state {
+            row = row.effect(VisualEffect::shimmer(Color::White, 0.5));
+        }
+        List::new().items([row]).into()
+    }
+}
+
+struct RowCounter;
+
+impl Component for RowCounter {
+    type Message = ();
+    type Properties = ();
+    type State = usize;
+
+    fn create_state(&self, _: &()) -> usize {
+        0
+    }
+
+    fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+        ctx.state += 1;
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        Button::new(format!("Count: {}", ctx.state))
+            .on_click(ctx.link().callback(|_| ()))
+            .key("counter-button")
+    }
+}
+
+#[test]
+fn toggling_item_effect_keeps_composed_row_state_and_focus() {
+    let mut backend = TestBackend::new(EffectToggle);
+    backend.render();
+    assert!(backend.focus_key(&"counter-button".into()));
+    backend
+        .send_key(KeyEvent {
+            code: KeyCode::Enter,
+            mods: KeyMods::default(),
+        })
+        .unwrap();
+    let focused = backend.focused().expect("counter button is focused");
+    assert!(backend.capture_frame().to_fixed_grid().contains("Count: 1"));
+
+    for enabled in [true, false] {
+        backend.dispatch(enabled).unwrap();
+        assert!(backend.capture_frame().to_fixed_grid().contains("Count: 1"));
+        assert_eq!(backend.focused(), Some(focused));
+    }
+}
+
+#[derive(Debug)]
+struct ShowItemCoordinates;
+
+impl CellEffect for ShowItemCoordinates {
+    fn apply(&self, cell: &mut EffectCell, ctx: &EffectContext) {
+        cell.bg = TerminalColor::Rgb(
+            (ctx.x - ctx.bounds.x) as u8,
+            (ctx.y - ctx.bounds.y) as u8,
+            ctx.bounds.h as u8,
+        );
+    }
+}
+
+#[test]
+fn scrolled_tab_keeps_its_offscreen_origin() {
+    let bar = |offset| {
+        let mut backend = TestBackend::new_with_viewport(
+            Mockup::new(move || {
+                DraggableTabBar::new()
+                    .show_overflow_controls(false)
+                    .scroll_offset(offset)
+                    .tabs([
+                        DraggableTab::new("0123456789").custom_effect(ShowItemCoordinates),
+                        DraggableTab::new("Next tab"),
+                    ])
+                    .into()
+            }),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 9,
+                h: 1,
+            },
+        );
+        backend.render();
+        backend.capture_frame()
+    };
+
+    let full = bar(0);
+    let clipped = bar(5);
+    assert_eq!(full.cell(5, 0).bg, Color::Rgb(5, 0, 1));
+    assert_eq!(clipped.cell(0, 0).symbol, full.cell(5, 0).symbol);
+    assert_eq!(clipped.cell(0, 0).bg, full.cell(5, 0).bg);
+}
+
+#[test]
+fn truncated_list_effect_keeps_full_height_and_skips_scroll_indicator() {
+    let mut backend = TestBackend::new_with_viewport(
+        Mockup::new(|| {
+            List::new()
+                .show_scroll_indicators(true)
+                .items([
+                    ListItem::new("First line")
+                        .lines((2..=8).map(|line| format!("Line {line}").into()))
+                        .custom_effect(ShowItemCoordinates),
+                    ListItem::new("Next"),
+                    ListItem::new("Last"),
+                ])
+                .into()
+        }),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 24,
+            h: 3,
+        },
+    );
+    backend.render();
+    let frame = backend.capture_frame();
+    assert_eq!(frame.cell(0, 0).bg, Color::Rgb(0, 0, 8));
+    assert_eq!(frame.cell(0, 1).bg, Color::Rgb(0, 1, 8));
+    assert_ne!(frame.cell(0, 2).bg, Color::Rgb(0, 2, 8));
+    assert!(
+        frame
+            .to_fixed_grid()
+            .lines()
+            .nth(2)
+            .unwrap()
+            .starts_with("↓ 2 more")
+    );
+}
+
+#[derive(Debug)]
+struct RevealBackdrop;
+
+impl CellEffect for RevealBackdrop {
+    fn apply(&self, _: &mut EffectCell, _: &EffectContext) {}
+
+    fn uses_backdrop(&self) -> bool {
+        true
+    }
+
+    fn apply_with_backdrop(&self, cell: &mut EffectCell, backdrop: &EffectCell, _: &EffectContext) {
+        *cell = backdrop.clone();
+    }
+}
+
+#[test]
+fn item_backdrop_is_captured_only_for_composed_list_rows() {
+    for (composed, expected) in [(false, "front"), (true, "behind")] {
+        let mut backend = TestBackend::new(Mockup::new(move || {
+            let mut item = ListItem::new("front").custom_effect(RevealBackdrop);
+            if composed {
+                item = item.content(Text::new("front"));
+            }
+            ZStack::new()
+                .child(Text::new("behind"))
+                .child(List::new().items([item]))
+                .into()
+        }));
+        backend.render();
+        assert!(
+            backend
+                .capture_frame()
+                .to_fixed_grid()
+                .starts_with(expected)
+        );
+    }
 }

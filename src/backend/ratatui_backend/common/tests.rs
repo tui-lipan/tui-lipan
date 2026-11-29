@@ -17,7 +17,6 @@ use crate::style::{
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::layout::Rect as RRect;
 use std::sync::Arc;
 
 use crate::utils::scrollbar::ScrollbarMetrics;
@@ -616,7 +615,12 @@ fn interactive_style_raw_keeps_contrast_unapplied() {
 
 #[test]
 fn gradient_sample_uses_full_smooth_mirrored_cycle_per_frequency() {
-    let bounds = RRect::new(0, 0, 100, 1);
+    let bounds = Rect {
+        x: 0,
+        y: 0,
+        w: 100,
+        h: 1,
+    };
 
     let left = gradient_sample_t(
         0,
