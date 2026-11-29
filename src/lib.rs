@@ -260,9 +260,9 @@ pub use crate::style::{
     HexAreaPalette, HostTerminalColors, InputPalette, Justify, LayoutConstraints, Length, Padding,
     Paint, PointerMode, PointerShape, PreparedCellEffect, Rect, RetroPreset, RichText,
     RippleAnimation, RippleRadius, RippleRepeat, ScrollbarConfig, ScrollbarPalette,
-    ScrollbarVariant, ShrinkPriority, Size, Span, StatusPalette, Style, SurfacePalette,
-    SyntaxPalette, TerminalColor, TerminalCursorStyle, TerminalPalette, TextAreaPalette,
-    ThemeExtension, ThemePalette, VisualEffect, query_host_colors,
+    ScrollbarVariant, ShimmerEffect, ShrinkPriority, Size, Span, StatusPalette, Style,
+    SurfacePalette, SyntaxPalette, TerminalColor, TerminalCursorStyle, TerminalPalette,
+    TextAreaPalette, ThemeExtension, ThemePalette, VisualEffect, query_host_colors,
 };
 #[cfg(feature = "theme-reload")]
 pub use crate::style::{ThemeWatcher, load_theme_from_toml};

@@ -41,6 +41,7 @@ pub struct Tab {
     pub(crate) style: Style,
     pub(crate) capped: bool,
     pub(crate) pointer_shape: Option<crate::PointerShape>,
+    pub(crate) effects: Vec<crate::style::VisualEffect>,
 }
 
 impl Tab {
@@ -51,6 +52,7 @@ impl Tab {
             style: Style::default(),
             capped: false,
             pointer_shape: None,
+            effects: Vec::new(),
         }
     }
 
@@ -81,6 +83,30 @@ impl Tab {
     /// fit the padding cells they replace.
     pub fn capped(mut self, capped: bool) -> Self {
         self.capped = capped;
+        self
+    }
+
+    /// Append a render-time visual post-processing effect to this tab.
+    pub fn effect(mut self, effect: crate::style::VisualEffect) -> Self {
+        self.effects.push(effect);
+        self
+    }
+
+    /// Append a user-defined per-cell visual effect to this tab.
+    ///
+    /// Tabs pass the painted cell as the backdrop for effects that request it. Use an
+    /// [`EffectScope`](crate::widgets::EffectScope) around the strip to capture a
+    /// pre-paint backdrop.
+    pub fn custom_effect(self, effect: impl crate::style::CellEffect) -> Self {
+        self.effect(crate::style::VisualEffect::Custom(Arc::new(effect)))
+    }
+
+    /// Append visual effects to this tab from an iterator.
+    pub fn effects<I>(mut self, effects: I) -> Self
+    where
+        I: IntoIterator<Item = crate::style::VisualEffect>,
+    {
+        self.effects.extend(effects);
         self
     }
 }
@@ -471,6 +497,9 @@ impl crate::layout::hash::LayoutHash for Tabs {
         self.border_style.hash(hasher);
         self.padding.hash(hasher);
         self.tabs.len().hash(hasher);
+        for tab in self.tabs.iter() {
+            tab.effects.hash(hasher);
+        }
         self.selected.hash(hasher);
         self.divider.hash(hasher);
         self.overflow.hash(hasher);

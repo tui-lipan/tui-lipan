@@ -425,6 +425,7 @@ Common variants:
 | `VisualEffect::Scanlines` | Static row-based dimming mask |
 | `VisualEffect::RainbowWave` | Animated color cycling by position and frame phase, blended back into the subtree |
 | `VisualEffect::Ripple` | Aspect-correct radial tint ring from an `EffectOrigin`; `RippleRadius::Fixed` is static, while `RippleRadius::Animated(RippleAnimation)` animates from the renderer phase |
+| `VisualEffect::Shimmer` | Smooth raised-cosine highlight band sweeping along an `EffectAxis` on the runtime clock (`ShimmerEffect`); pair with `.background_only()` for working tabs or loading rows |
 | `VisualEffect::Gradient` | Sine-eased mirrored `ColorGradient` wash sampled in scope-local coordinates; optional animation via `speed` / frame `phase` |
 | `VisualEffect::RetroCrt` | Retro preset built from palette, scanline, and flicker primitives |
 | `VisualEffect::Clipped` | Bounds and/or `CellMask` to restrict another effect - see [widgets/effects.md](widgets/effects.md) |
@@ -438,10 +439,11 @@ Supporting enums:
 | `RetroPreset` | `Amber`, `Green`, `Cga`, `Gameboy`, `VaultTec` (non-exhaustive) |
 | `RippleRadius` | `Fixed(f32)`, `Animated(RippleAnimation)`; shorthands `looping`, `once`, `collapse` (non-exhaustive) |
 | `RippleRepeat` | `Once`, `Loop`, `PingPong` (non-exhaustive) |
+| `ShimmerEffect` | Configurable sweep (`color`, `strength`, `band_width`, `tail_width`, `period`, `pause`, `axis`, `reverse`, `frame_rate`; non-exhaustive) |
 
 `VisualEffect` is non-exhaustive too, so give any `match` on it a wildcard arm.
 
-Use `Style` when you need inherited colors, focus/hover patches, or per-widget presentation. Use `VisualEffect` when you want to transform the final composed output of an entire subtree.
+Use `Style` when you need inherited colors, focus/hover patches, or per-widget presentation. Use `VisualEffect` when you want to transform the final composed output of an entire subtree (`EffectScope`) or an individual data-driven item (`DraggableTab`, `Tab`, `ListItem`, `TreeNode`, `TableRow` via `.effect(...)`, `.custom_effect(...)`, or `.effects(...)`).
 
 For widgets like `MouseRegion`, these form two distinct layers:
 - `hover_style(...)` paints the hovered region before child content is rendered. It is best for hover backgrounds and modifiers; child text commonly paints its own foreground afterward, so `hover_style(Style::new().fg(...))` may not recolor that text.

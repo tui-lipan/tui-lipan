@@ -277,6 +277,30 @@ impl TreeNode {
         self
     }
 
+    /// Append a render-time visual post-processing effect to this tree row.
+    pub fn effect(mut self, effect: crate::style::VisualEffect) -> Self {
+        self.item = self.item.effect(effect);
+        self
+    }
+
+    /// Append a user-defined per-cell visual effect to this tree row.
+    ///
+    /// Backdrop capture follows [`ListItem::custom_effect`](crate::widgets::ListItem::custom_effect):
+    /// only rows rendered through a composed list receive a pre-paint backdrop.
+    pub fn custom_effect(mut self, effect: impl crate::style::CellEffect) -> Self {
+        self.item = self.item.custom_effect(effect);
+        self
+    }
+
+    /// Append visual effects to this tree row from an iterator.
+    pub fn effects<I>(mut self, effects: I) -> Self
+    where
+        I: IntoIterator<Item = crate::style::VisualEffect>,
+    {
+        self.item = self.item.effects(effects);
+        self
+    }
+
     /// Height of composed content in terminal rows, including its detail lines. Default 1.
     ///
     /// `0` collapses the row while keeping its content mounted; see

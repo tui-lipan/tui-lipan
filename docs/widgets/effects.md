@@ -281,6 +281,6 @@ let view = ZStack::new()
 ```
 
 The backdrop is copied once per scope cell per frame, so report `false` from `uses_backdrop()` once
-the effect settles. `PreparedCellEffect::apply_with_backdrop` is the prepared counterpart. Effects
-applied outside an `EffectScope` (through a `Style`, or as hover effects) have no pre-paint copy;
-there the backdrop is the cell as painted, so a compositing effect leaves the cell unchanged.
+the effect settles. `PreparedCellEffect::apply_with_backdrop` is the prepared counterpart. Composed
+list rows also capture a backdrop for item effects. Hover effects and item effects on plain list
+rows, table rows, and tabs pass the cell as painted, so copying the backdrop leaves it unchanged.

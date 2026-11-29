@@ -231,6 +231,14 @@ widgets' state when rows reorder. Row symbols, gutters, padding, and `hover_styl
 rows; composed rows bring their own decoration. Row, selection, active, and item hover styles
 apply to the whole row.
 
+Individual `ListItem`, `TreeNode`, and `TableRow` descriptors also support
+`.effect(VisualEffect)`, `.custom_effect(impl CellEffect)`, and `.effects(...)`
+to post-process that row's painted rect (for example a `VisualEffect::Shimmer`
+on an active/loading row). Animated item effects schedule repaints automatically.
+Backdrop-aware custom effects receive a pre-paint backdrop in composed lists. Plain list
+and table rows pass the painted cell as the backdrop. Wrap the widget in an `EffectScope`
+to composite it over what was underneath the whole widget.
+
 In `rsx!`, `ListItem { label: "Inbox", content: Text { content: "Inbox" }, key: "inbox" }`.
 
 ### ListConfig
