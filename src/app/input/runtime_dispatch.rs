@@ -189,14 +189,18 @@ pub(crate) trait RuntimeOverlayDispatch {
     fn top_overlay_blocks_unfocused(&self) -> bool;
 }
 
-/// Whether a key reaching the current focus may run an app command: a focused terminal that owns
-/// every key (`TerminalOnly`) never does; `TerminalFirst` falls back to commands when the terminal
+/// Whether a key reaching the current focus may run an app command: a focused terminal under
+/// `FrameworkFirst` or `TerminalOnly` never does; `TerminalFirst` falls back to commands when the terminal
 /// declines a key, so its repeats stay eligible.
 pub(crate) fn focus_allows_commands(
     focused_terminal: bool,
     terminal_policy: TerminalKeyPolicy,
 ) -> bool {
-    !focused_terminal || terminal_policy != TerminalKeyPolicy::TerminalOnly
+    !focused_terminal
+        || matches!(
+            terminal_policy,
+            TerminalKeyPolicy::AppCommandsThenTerminal | TerminalKeyPolicy::TerminalFirst
+        )
 }
 
 pub(crate) fn dispatch_runtime_key(

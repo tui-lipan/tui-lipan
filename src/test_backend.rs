@@ -4842,7 +4842,9 @@ mod tests {
         use crate::app::input::runtime_dispatch::focus_allows_commands as allows;
         assert!(allows(true, P::TerminalFirst));
         assert!(allows(true, P::AppCommandsThenTerminal));
+        assert!(!allows(true, P::FrameworkFirst));
         assert!(!allows(true, P::TerminalOnly));
+        assert!(allows(false, P::FrameworkFirst));
         assert!(allows(false, P::TerminalOnly));
     }
 
