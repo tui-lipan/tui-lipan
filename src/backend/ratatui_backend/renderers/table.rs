@@ -264,6 +264,7 @@ pub(crate) fn render_table(
     if effective_rrect.width == 0 || effective_rrect.height == 0 {
         return;
     }
+    let bottom_indicator = show_scroll_indicators && bottom_indicator;
 
     let header_height = table_header_reserved_height(header, rows.len(), row_gap);
     let hovered_row = if disabled || !is_hovered {
@@ -648,7 +649,9 @@ pub(crate) fn render_table(
             x: effective_rrect.x as i16,
             y: effective_rrect.y as i16,
             w: effective_rrect.width,
-            h: effective_rrect.height,
+            h: effective_rrect
+                .height
+                .saturating_sub(u16::from(bottom_indicator)),
         };
         let effect_clip = clip_rect.map_or(content_clip, |clip| content_clip.intersection(&clip));
         for (row_rect, effects) in row_effects {
@@ -765,7 +768,7 @@ pub(crate) fn render_table(
         }
     }
 
-    if show_scroll_indicators && bottom_indicator {
+    if bottom_indicator {
         let indicator_rect = RatatuiRect {
             x: effective_rrect.x,
             y: effective_rrect

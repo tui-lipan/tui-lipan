@@ -454,6 +454,37 @@ fn truncated_list_effect_keeps_full_height_and_skips_scroll_indicator() {
     );
 }
 
+#[test]
+fn truncated_table_effect_keeps_full_height_and_skips_scroll_indicator() {
+    let mut backend = TestBackend::new_with_viewport(
+        Mockup::new(|| {
+            Table::new()
+                .show_scroll_indicators(true)
+                .rows([
+                    TableRow::new(["First"]),
+                    TableRow::new(["Line 1\nLine 2\nLine 3"])
+                        .height(3)
+                        .custom_effect(ShowItemCoordinates),
+                    TableRow::new(["Next"]),
+                    TableRow::new(["Last"]),
+                ])
+                .into()
+        }),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 24,
+            h: 4,
+        },
+    );
+    backend.render();
+    let frame = backend.capture_frame();
+    assert_eq!(frame.cell(0, 1).bg, Color::Rgb(0, 0, 3));
+    assert_eq!(frame.cell(0, 2).bg, Color::Rgb(0, 1, 3));
+    assert_eq!(frame.cell(0, 3).symbol, "↓");
+    assert_eq!(frame.cell(0, 3).bg, Color::Reset);
+}
+
 #[derive(Debug)]
 struct RevealBackdrop;
 
