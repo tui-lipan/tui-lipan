@@ -646,6 +646,18 @@ where
         let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
         self.framework_effects.clear();
 
+        // Mirrors `AppRunner::dispatch_layered_key_event`: a held shortcut keeps its repeats.
+        let registry = self.core.ctx.command_registry();
+        if self
+            .key_dispatch_state
+            .dispatch_held_repeat(key, repeat, &registry)
+        {
+            if !self.pump()? {
+                self.render();
+            }
+            return Ok(true);
+        }
+
         // Mirrors `AppRunner::dispatch_layered_key`: a focused KeyCapture sees the key first.
         if crate::app::input::handlers::key_capture::preflight(&self.core.tree, self.focused, key) {
             self.keymap_runtime.reset();
@@ -1962,7 +1974,7 @@ impl<C: Component> DispatchOps for TestBackendDispatchOps<'_, C> {
         match self
             .key_dispatch_state
             .command_runtime
-            .feed(key, self.repeat, &self.command_registry)
+            .feed(key, &self.command_registry)
         {
             CommandShortcutResult::Pending
                 if !was_pending
@@ -1988,12 +2000,9 @@ impl<C: Component> DispatchOps for TestBackendDispatchOps<'_, C> {
             }
             CommandShortcutResult::Matched(id) => {
                 self.key_dispatch_state.pending_command_prefix = None;
-                self.command_registry
-                    .execute_shortcut(id.clone(), self.repeat);
-                CommandDispatchState::Matched(id.as_str().into())
-            }
-            CommandShortcutResult::Held(id) => {
-                self.command_registry.execute_shortcut(id.clone(), true);
+                self.key_dispatch_state.held_shortcut =
+                    self.command_registry
+                        .run_shortcut(id.clone(), key, self.repeat);
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {
@@ -2048,7 +2057,8 @@ impl<C: Component> DispatchOps for TestBackendDispatchOps<'_, C> {
             .command_registry
             .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
         if let Some(id) = matches.into_iter().next() {
-            self.command_registry.execute_shortcut(id, self.repeat);
+            self.key_dispatch_state.held_shortcut =
+                self.command_registry.run_shortcut(id, key, self.repeat);
             return true;
         }
         false
@@ -4641,8 +4651,10 @@ mod tests {
         assert!(!backend.core.ctx.should_quit());
     }
 
-    #[test]
-    fn a_held_shortcut_repeats_only_a_repeatable_command() {
+    type Runs = Rc<RefCell<Vec<&'static str>>>;
+
+    /// A focused input behind app commands, so a key that leaks past them types into it.
+    fn repeat_backend() -> (TestBackend<ChordInputRoot>, Runs) {
         let app = crate::App::new().key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
         let mut backend = TestBackend::new_with_app(app, ChordInputRoot, ());
         let input_id = backend
@@ -4653,21 +4665,37 @@ mod tests {
             .map(|node| node.id)
             .expect("input exists");
         backend.set_focused(input_id);
-        let runs = Rc::new(RefCell::new(Vec::new()));
+        (backend, Rc::new(RefCell::new(Vec::new())))
+    }
+
+    fn recording_command(
+        runs: &Runs,
+        id: &'static str,
+        key: &str,
+        repeatable: bool,
+    ) -> crate::CommandEntry {
+        let runs = Rc::clone(runs);
+        crate::CommandEntry::builder(id)
+            .shortcut(crate::KeyBinding::from_str(key).expect("binding"))
+            .repeatable(repeatable)
+            .handler(Callback::new(move |_| runs.borrow_mut().push(id)))
+            .build()
+    }
+
+    #[test]
+    fn a_held_shortcut_repeats_only_a_repeatable_command() {
+        let (mut backend, runs) = repeat_backend();
         for (id, key, repeatable) in [
             ("step", "l", false),
             ("grow", "g", true),
             ("chord-step", "ctrl-x k", false),
             ("chord-grow", "ctrl-x =", true),
         ] {
-            let runs = Rc::clone(&runs);
-            backend.core.ctx.command_registry().register(
-                crate::CommandEntry::builder(id)
-                    .shortcut(crate::KeyBinding::from_str(key).expect("binding"))
-                    .repeatable(repeatable)
-                    .handler(Callback::new(move |_| runs.borrow_mut().push(id)))
-                    .build(),
-            );
+            backend
+                .core
+                .ctx
+                .command_registry()
+                .register(recording_command(&runs, id, key, repeatable));
         }
 
         for (prefix, key) in [(None, 'l'), (None, 'g'), (Some('x'), 'k'), (Some('x'), '=')] {
@@ -4701,6 +4729,40 @@ mod tests {
             backend.state(),
             "k",
             "a repeat after another key is ordinary input"
+        );
+    }
+
+    #[test]
+    fn a_held_shortcut_stays_with_the_registration_that_took_the_press() {
+        let (mut backend, runs) = repeat_backend();
+        let registry = backend.core.ctx.command_registry();
+        let closing_runs = Rc::clone(&runs);
+        let closing_registry = registry.clone();
+        registry.register(
+            crate::CommandEntry::builder("close")
+                .shortcut(crate::KeyBinding::from_str("c").expect("binding"))
+                .repeatable(false)
+                .handler(Callback::new(move |_| {
+                    closing_runs.borrow_mut().push("close");
+                    closing_registry.unregister("close");
+                }))
+                .build(),
+        );
+        registry.register(recording_command(&runs, "next-owner", "c", true));
+        registry.register(recording_command(&runs, "grow", "ctrl-x =", true));
+
+        backend.send_key(plain_key('c')).expect("press");
+        backend.send_key_repeat(plain_key('c')).expect("repeat");
+        backend.send_key(ctrl_key('x')).expect("prefix");
+        backend.send_key(plain_key('=')).expect("press");
+        registry.register(recording_command(&runs, "grow", "ctrl-x +", true));
+        backend.send_key_repeat(plain_key('=')).expect("repeat");
+
+        assert_eq!(*runs.borrow(), ["close", "grow"]);
+        assert_eq!(
+            backend.state(),
+            "",
+            "a spent repeat never reaches the focused input"
         );
     }
 

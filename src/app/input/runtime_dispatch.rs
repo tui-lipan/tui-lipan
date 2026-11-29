@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::app::context::{FocusPolicy, TextAreaNewlineBinding};
 use crate::app::copy_feedback::CopyFeedbackState;
 use crate::app::input::command_registry::{
-    CommandRegistry, CommandShortcutResult, CommandShortcutRuntime,
+    CommandRegistry, CommandShortcutResult, CommandShortcutRuntime, HeldShortcut,
 };
 use crate::app::input::focus;
 use crate::app::input::handlers::KeyCtx;
@@ -47,6 +47,8 @@ pub(crate) struct RuntimeKeyDispatchConfig {
 pub(crate) struct RuntimeKeyDispatchState {
     pub command_runtime: CommandShortcutRuntime,
     pub(crate) pending_command_prefix: Option<KeyEvent>,
+    /// The command whose shortcut took the last key press, which owns that key's auto-repeats.
+    pub(crate) held_shortcut: Option<HeldShortcut>,
 }
 
 impl RuntimeKeyDispatchState {
@@ -54,7 +56,27 @@ impl RuntimeKeyDispatchState {
         Self {
             command_runtime: CommandShortcutRuntime::new(registry, conflict_policy),
             pending_command_prefix: None,
+            held_shortcut: None,
         }
+    }
+
+    /// Settle an auto-repeat of the key whose shortcut ran a command, before any other routing
+    /// sees it. Returns whether the repeat was spent there. Any other key ends the hold.
+    pub(crate) fn dispatch_held_repeat(
+        &mut self,
+        key: KeyEvent,
+        repeat: bool,
+        registry: &CommandRegistry,
+    ) -> bool {
+        let Some(held) = self.held_shortcut.take() else {
+            return false;
+        };
+        if !repeat || held.key() != key {
+            return false;
+        }
+        registry.run_held_repeat(&held);
+        self.held_shortcut = Some(held);
+        true
     }
 
     pub(crate) fn reset_command_chord(&mut self) {
@@ -226,12 +248,7 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
     fn continue_command_chord(&mut self, key: KeyEvent) -> CommandDispatchState {
         let was_pending = self.env.dispatch_state.command_runtime.is_pending();
         let registry = self.env.command_registry.clone();
-        match self
-            .env
-            .dispatch_state
-            .command_runtime
-            .feed(key, false, &registry)
-        {
+        match self.env.dispatch_state.command_runtime.feed(key, &registry) {
             CommandShortcutResult::Pending
                 if !was_pending
                     && self.env.config.key_dispatch_policy == KeyDispatchPolicy::WidgetFirst =>
@@ -256,10 +273,6 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
             CommandShortcutResult::Matched(id) => {
                 self.env.dispatch_state.pending_command_prefix = None;
                 registry.execute(id.clone());
-                CommandDispatchState::Matched(id.as_str().into())
-            }
-            CommandShortcutResult::Held(id) => {
-                registry.execute_shortcut(id.clone(), true);
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {

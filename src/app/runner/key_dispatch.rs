@@ -59,6 +59,18 @@ impl<C: Component> AppRunner<C> {
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
 
+        let registry = self.core.ctx.command_registry();
+        if self
+            .key_dispatch_state
+            .dispatch_held_repeat(key, repeat, &registry)
+        {
+            return LayeredKeyEventResult {
+                consumed: true,
+                mark_full: true,
+                ..Default::default()
+            };
+        }
+
         if key_capture::preflight(&self.core.tree, self.focus.focused, key) {
             self.keymap_runtime.reset();
             self.reset_command_chord();
@@ -473,7 +485,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
         match self
             .key_dispatch_state
             .command_runtime
-            .feed(key, self.repeat, &self.command_registry)
+            .feed(key, &self.command_registry)
         {
             CommandShortcutResult::Pending
                 if !was_pending
@@ -499,12 +511,9 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             }
             CommandShortcutResult::Matched(id) => {
                 self.key_dispatch_state.pending_command_prefix = None;
-                self.command_registry
-                    .execute_shortcut(id.clone(), self.repeat);
-                CommandDispatchState::Matched(id.as_str().into())
-            }
-            CommandShortcutResult::Held(id) => {
-                self.command_registry.execute_shortcut(id.clone(), true);
+                self.key_dispatch_state.held_shortcut =
+                    self.command_registry
+                        .run_shortcut(id.clone(), key, self.repeat);
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {
@@ -560,7 +569,8 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             .command_registry
             .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
         if let Some(id) = matches.into_iter().next() {
-            self.command_registry.execute_shortcut(id, self.repeat);
+            self.key_dispatch_state.held_shortcut =
+                self.command_registry.run_shortcut(id, key, self.repeat);
             return true;
         }
         false

@@ -310,17 +310,36 @@ impl CommandRegistry {
         true
     }
 
-    /// Run a command reached through a shortcut. An auto-repeat of a non-repeatable command's
-    /// shortcut is spent without running it, so the key still counts as consumed.
-    pub(crate) fn execute_shortcut(&self, id: CommandId, repeat: bool) {
-        let skip = repeat
-            && self
-                .entries
-                .borrow()
-                .get(&id)
-                .is_some_and(|entry| !entry.repeatable);
-        if !skip {
+    /// Run a command reached through `key`, its shortcut's last key, and return the registration
+    /// that owns the key's auto-repeats. An auto-repeat of a non-repeatable command is spent
+    /// without running it.
+    pub(crate) fn run_shortcut(
+        &self,
+        id: CommandId,
+        key: KeyEvent,
+        repeat: bool,
+    ) -> Option<HeldShortcut> {
+        let held = self
+            .entries
+            .borrow()
+            .get(&id)
+            .map(|entry| HeldShortcut::of(entry, key));
+        if !repeat || held.as_ref().is_some_and(|held| held.repeatable) {
             self.execute(id);
+        }
+        held
+    }
+
+    /// Run an auto-repeat of a held shortcut. It runs only while the registration that took the
+    /// press is still there, unchanged, and repeatable; otherwise the repeat is spent.
+    pub(crate) fn run_held_repeat(&self, held: &HeldShortcut) {
+        let current = self
+            .entries
+            .borrow()
+            .get(&held.id)
+            .is_some_and(|entry| held.repeatable && held.is_registration(entry));
+        if current {
+            self.execute(held.id.clone());
         }
     }
 
@@ -431,14 +450,48 @@ fn resolve_shortcut_conflicts(
     }
 }
 
+/// The command a shortcut ran, kept so the auto-repeats of the key that ran it stay with it.
+///
+/// A registration counts as the same while its id, shortcuts, scope and repeat setting are: an app
+/// may rebuild its commands with fresh handlers at any time, but a command replaced by one with
+/// other shortcuts, or one that is gone, no longer owns the key.
+#[derive(Clone, Debug)]
+pub(crate) struct HeldShortcut {
+    key: KeyEvent,
+    id: CommandId,
+    shortcuts: KeyBindings,
+    scope: Option<ScopeId>,
+    repeatable: bool,
+}
+
+impl HeldShortcut {
+    fn of(entry: &CommandEntry, key: KeyEvent) -> Self {
+        Self {
+            key,
+            id: entry.id.clone(),
+            shortcuts: entry.shortcuts.clone(),
+            scope: entry.scope,
+            repeatable: entry.repeatable,
+        }
+    }
+
+    fn is_registration(&self, entry: &CommandEntry) -> bool {
+        entry.shortcuts == self.shortcuts
+            && entry.scope == self.scope
+            && entry.repeatable == self.repeatable
+    }
+
+    pub(crate) fn key(&self) -> KeyEvent {
+        self.key
+    }
+}
+
 /// Result of feeding a key into [`CommandShortcutRuntime`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum CommandShortcutResult {
     None,
     Pending,
     Matched(CommandId),
-    /// An auto-repeat of the key that completed this command's chord.
-    Held(CommandId),
     Mismatch,
 }
 
@@ -447,9 +500,6 @@ pub(crate) struct CommandShortcutRuntime {
     matcher: ChordMatcher<CommandId>,
     registry_generation: u64,
     conflict_policy: CommandConflictPolicy,
-    /// The final key of the chord that last ran a command, kept until another key arrives so the
-    /// terminal's auto-repeats of that key stay with the command instead of reaching the app.
-    held_chord: Option<(KeyEvent, CommandId)>,
 }
 
 impl CommandShortcutRuntime {
@@ -458,7 +508,6 @@ impl CommandShortcutRuntime {
             matcher: ChordMatcher::new(registry.shortcut_entries()),
             registry_generation: registry.generation(),
             conflict_policy,
-            held_chord: None,
         }
     }
 
@@ -479,19 +528,9 @@ impl CommandShortcutRuntime {
     pub(crate) fn feed(
         &mut self,
         key: KeyEvent,
-        repeat: bool,
         registry: &CommandRegistry,
     ) -> CommandShortcutResult {
         self.sync_registry(registry);
-        let held = self.held_chord.take();
-        if repeat
-            && !self.matcher.is_pending()
-            && let Some((held_key, id)) = held
-            && held_key == key
-        {
-            self.held_chord = Some((held_key, id.clone()));
-            return CommandShortcutResult::Held(id);
-        }
         let was_pending = self.matcher.is_pending();
         match self.matcher.feed(&key) {
             ChordResult::None => {
@@ -517,7 +556,6 @@ impl CommandShortcutRuntime {
                     self.conflict_policy,
                 );
                 if let Some(winner) = resolved.into_iter().next() {
-                    self.held_chord = Some((key, winner.clone()));
                     CommandShortcutResult::Matched(winner)
                 } else {
                     CommandShortcutResult::None
@@ -702,12 +740,12 @@ mod tests {
         let mut runtime =
             CommandShortcutRuntime::new(&registry, CommandConflictPolicy::FirstRegistered);
         std::assert_matches!(
-            runtime.feed(ctrl_key_for_test('a'), false, &registry),
+            runtime.feed(ctrl_key_for_test('a'), &registry),
             CommandShortcutResult::Pending
         );
         registry.unregister("mux.detach");
         std::assert_matches!(
-            runtime.feed(key_event_for_test('d'), false, &registry),
+            runtime.feed(key_event_for_test('d'), &registry),
             CommandShortcutResult::None
         );
     }
