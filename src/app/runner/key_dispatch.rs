@@ -59,11 +59,9 @@ impl<C: Component> AppRunner<C> {
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
 
-        let registry = self.core.ctx.command_registry();
-        if self
-            .key_dispatch_state
-            .dispatch_held_repeat(key, repeat, &registry)
-        {
+        if key_capture::preflight(&self.core.tree, self.focus.focused, key) {
+            self.keymap_runtime.reset();
+            self.reset_command_chord();
             return LayeredKeyEventResult {
                 consumed: true,
                 mark_full: true,
@@ -71,9 +69,21 @@ impl<C: Component> AppRunner<C> {
             };
         }
 
-        if key_capture::preflight(&self.core.tree, self.focus.focused, key) {
-            self.keymap_runtime.reset();
-            self.reset_command_chord();
+        // After the KeyCapture, which takes keys before everything else, a repeat of a key whose
+        // shortcut ran a command stays with that command.
+        let registry = self.core.ctx.command_registry();
+        let focused_terminal = self
+            .focus
+            .focused
+            .is_some_and(|id| self.core.tree.is_valid(id) && self.focused_is_terminal(id));
+        let commands_allowed = crate::app::input::runtime_dispatch::focus_allows_commands(
+            focused_terminal,
+            self.key_dispatch_config.terminal_key_policy,
+        );
+        if self
+            .key_dispatch_state
+            .dispatch_held_repeat(key, repeat, commands_allowed, &registry)
+        {
             return LayeredKeyEventResult {
                 consumed: true,
                 mark_full: true,

@@ -646,24 +646,31 @@ where
         let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
         self.framework_effects.clear();
 
-        // Mirrors `AppRunner::dispatch_layered_key_event`: a held shortcut keeps its repeats.
-        let registry = self.core.ctx.command_registry();
-        if self
-            .key_dispatch_state
-            .dispatch_held_repeat(key, repeat, &registry)
-        {
-            if !self.pump()? {
-                self.render();
-            }
-            return Ok(true);
-        }
-
         // Mirrors `AppRunner::dispatch_layered_key`: a focused KeyCapture sees the key first.
         if crate::app::input::handlers::key_capture::preflight(&self.core.tree, self.focused, key) {
             self.keymap_runtime.reset();
             self.reset_command_chord();
             let pump_dirty = self.pump()?;
             if !pump_dirty {
+                self.render();
+            }
+            return Ok(true);
+        }
+
+        // Mirrors `AppRunner::dispatch_layered_key_event`: a held shortcut keeps its repeats.
+        let registry = self.core.ctx.command_registry();
+        let focused_terminal = self
+            .focused
+            .is_some_and(|id| self.core.tree.is_valid(id) && self.focused_is_terminal(id));
+        let commands_allowed = crate::app::input::runtime_dispatch::focus_allows_commands(
+            focused_terminal,
+            self.key_dispatch_config.terminal_key_policy,
+        );
+        if self
+            .key_dispatch_state
+            .dispatch_held_repeat(key, repeat, commands_allowed, &registry)
+        {
+            if !self.pump()? {
                 self.render();
             }
             return Ok(true);
@@ -4758,7 +4765,20 @@ mod tests {
         registry.register(recording_command(&runs, "grow", "ctrl-x +", true));
         backend.send_key_repeat(plain_key('=')).expect("repeat");
 
-        assert_eq!(*runs.borrow(), ["close", "grow"]);
+        registry.register(recording_command(&runs, "zoom", "g", true));
+        backend.send_key(plain_key('g')).expect("press");
+        registry.register(recording_command(&runs, "zoom", "g", true));
+        backend.send_key_repeat(plain_key('g')).expect("repeat");
+        registry.unregister("zoom");
+        backend.send_key_repeat(plain_key('g')).expect("repeat");
+        registry.register(recording_command(&runs, "zoom", "g", true));
+        backend.send_key_repeat(plain_key('g')).expect("repeat");
+
+        assert_eq!(
+            *runs.borrow(),
+            ["close", "grow", "zoom", "zoom"],
+            "a removed registration does not come back with a lookalike"
+        );
         assert_eq!(
             backend.state(),
             "",

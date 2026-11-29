@@ -11656,6 +11656,41 @@ fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
     );
 }
 
+#[cfg(feature = "terminal")]
+#[test]
+fn a_held_repeat_follows_focus_into_a_terminal_only_terminal_without_running() {
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let app = App::new()
+        .mouse(false)
+        .terminal_key_policy(crate::TerminalKeyPolicy::TerminalOnly);
+    let smoke = TerminalDispatchSmoke {
+        keys: keys.clone(),
+        inputs: Rc::new(RefCell::new(Vec::new())),
+    };
+    let mut backend = crate::TestBackend::new_with_app(app, smoke, ());
+    let runs = Rc::new(Cell::new(0));
+    backend.core.ctx.command_registry().register(
+        crate::CommandEntry::builder("app.zoom")
+            .shortcut(crate::KeyBinding::from_str("ctrl-g").expect("binding"))
+            .handler(Callback::new({
+                let runs = runs.clone();
+                move |_| runs.set(runs.get() + 1)
+            }))
+            .build(),
+    );
+    backend.blur();
+
+    backend.send_key(ctrl_char('g')).expect("press");
+    backend.set_focused(node_id_by_key(&backend.core.tree, "terminal"));
+    assert!(backend.send_key_repeat(ctrl_char('g')).expect("repeat"));
+
+    assert_eq!(runs.get(), 1, "TerminalOnly never runs app commands");
+    assert!(
+        keys.borrow().is_empty(),
+        "nor does the repeat reach the terminal"
+    );
+}
+
 /// Component with two focusables, so focus stepping has somewhere to land.
 struct HeadlessSnapshotSmoke;
 

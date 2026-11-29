@@ -62,10 +62,14 @@ impl RuntimeKeyDispatchState {
 
     /// Settle an auto-repeat of the key whose shortcut ran a command, before any other routing
     /// sees it. Returns whether the repeat was spent there. Any other key ends the hold.
+    ///
+    /// The repeat never reaches another sink, but it runs the command only when `commands_allowed`:
+    /// focus may have moved since the press to where app commands do not dispatch.
     pub(crate) fn dispatch_held_repeat(
         &mut self,
         key: KeyEvent,
         repeat: bool,
+        commands_allowed: bool,
         registry: &CommandRegistry,
     ) -> bool {
         let Some(held) = self.held_shortcut.take() else {
@@ -74,7 +78,9 @@ impl RuntimeKeyDispatchState {
         if !repeat || held.key() != key {
             return false;
         }
-        registry.run_held_repeat(&held);
+        if commands_allowed {
+            registry.run_held_repeat(&held);
+        }
         self.held_shortcut = Some(held);
         true
     }
@@ -168,6 +174,15 @@ pub(crate) trait RuntimeOverlayDispatch {
     fn focus_next(&mut self) -> bool;
     fn focus_prev(&mut self) -> bool;
     fn top_overlay_blocks_unfocused(&self) -> bool;
+}
+
+/// Whether a key reaching the current focus may run an app command: a focused terminal consults
+/// commands before itself only under [`TerminalKeyPolicy::AppCommandsThenTerminal`].
+pub(crate) fn focus_allows_commands(
+    focused_terminal: bool,
+    terminal_policy: TerminalKeyPolicy,
+) -> bool {
+    !focused_terminal || terminal_policy == TerminalKeyPolicy::AppCommandsThenTerminal
 }
 
 pub(crate) fn dispatch_runtime_key(

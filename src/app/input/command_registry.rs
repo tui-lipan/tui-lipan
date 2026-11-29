@@ -70,6 +70,8 @@ pub struct CommandEntry {
     /// Whether a held shortcut runs the command again on each key auto-repeat.
     pub repeatable: bool,
     pub(crate) scope: Option<ScopeId>,
+    /// Assigned by [`CommandRegistry::register`]; kept across compatible in-place replacements.
+    pub(crate) registration: u64,
     /// Callback executed when command is run.
     pub handler: Callback<()>,
 }
@@ -95,6 +97,12 @@ impl CommandEntry {
     /// Create a command entry builder.
     pub fn builder(id: impl Into<CommandId>) -> CommandBuilder {
         CommandBuilder::new(id)
+    }
+
+    fn same_binding(&self, other: &Self) -> bool {
+        self.shortcuts == other.shortcuts
+            && self.scope == other.scope
+            && self.repeatable == other.repeatable
     }
 }
 
@@ -227,6 +235,7 @@ impl CommandBuilder {
             enabled: self.enabled,
             repeatable: self.repeatable,
             scope: self.scope,
+            registration: 0,
             handler: self.handler,
         }
     }
@@ -238,6 +247,7 @@ pub struct CommandRegistry {
     entries: Rc<RefCell<HashMap<CommandId, CommandEntry>>>,
     order: Rc<RefCell<Vec<CommandId>>>,
     generation: Rc<Cell<u64>>,
+    registrations: Rc<Cell<u64>>,
 }
 
 impl CommandRegistry {
@@ -247,11 +257,22 @@ impl CommandRegistry {
     }
 
     /// Register a command (replaces same id while preserving registration order).
-    pub fn register(&self, entry: CommandEntry) {
+    pub fn register(&self, mut entry: CommandEntry) {
         let id = entry.id.clone();
         let mut entries = self.entries.borrow_mut();
         let mut order = self.order.borrow_mut();
-        let replacing = entries.contains_key(&id);
+        let previous = entries.get(&id);
+        let replacing = previous.is_some();
+        // Re-registering the same shortcuts with a fresh handler, as apps that rebuild their
+        // commands do, keeps the registration a held key's repeats belong to.
+        entry.registration = match previous {
+            Some(previous) if previous.same_binding(&entry) => previous.registration,
+            _ => {
+                let next = self.registrations.get() + 1;
+                self.registrations.set(next);
+                next
+            }
+        };
         entries.insert(id.clone(), entry);
         if !replacing {
             order.push(id);
@@ -337,7 +358,7 @@ impl CommandRegistry {
             .entries
             .borrow()
             .get(&held.id)
-            .is_some_and(|entry| held.repeatable && held.is_registration(entry));
+            .is_some_and(|entry| held.repeatable && entry.registration == held.registration);
         if current {
             self.execute(held.id.clone());
         }
@@ -452,15 +473,14 @@ fn resolve_shortcut_conflicts(
 
 /// The command a shortcut ran, kept so the auto-repeats of the key that ran it stay with it.
 ///
-/// A registration counts as the same while its id, shortcuts, scope and repeat setting are: an app
-/// may rebuild its commands with fresh handlers at any time, but a command replaced by one with
-/// other shortcuts, or one that is gone, no longer owns the key.
+/// It belongs to one registration. Re-registering the command with the same shortcuts, scope and
+/// repeat setting keeps that registration, so an app may rebuild its commands with fresh handlers;
+/// removing the command or replacing it with other shortcuts ends it for good.
 #[derive(Clone, Debug)]
 pub(crate) struct HeldShortcut {
     key: KeyEvent,
     id: CommandId,
-    shortcuts: KeyBindings,
-    scope: Option<ScopeId>,
+    registration: u64,
     repeatable: bool,
 }
 
@@ -469,16 +489,9 @@ impl HeldShortcut {
         Self {
             key,
             id: entry.id.clone(),
-            shortcuts: entry.shortcuts.clone(),
-            scope: entry.scope,
+            registration: entry.registration,
             repeatable: entry.repeatable,
         }
-    }
-
-    fn is_registration(&self, entry: &CommandEntry) -> bool {
-        entry.shortcuts == self.shortcuts
-            && entry.scope == self.scope
-            && entry.repeatable == self.repeatable
     }
 
     pub(crate) fn key(&self) -> KeyEvent {

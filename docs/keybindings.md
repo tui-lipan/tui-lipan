@@ -210,7 +210,7 @@ App::new()
 
 Command palette entries distinguish **display hints** (`keybinding_hint`) from **executable shortcuts** (`shortcut` / `shortcuts`). Shortcut conflicts resolve with `CommandConflictPolicy::FirstRegistered` (default) or `HighestPriority`.
 
-Holding a shortcut runs its command again on every key auto-repeat. `CommandBuilder::repeatable(false)` runs the command once per press and consumes the repeats, which suits commands that step through a list, such as moving focus. Holding the last key of a chord counts as holding that command's shortcut, so its repeats never reach the focused widget or terminal. Terminals report repeats only through the Kitty keyboard protocol; elsewhere each repeat arrives as a new press. Tests send one with `TestBackend::send_key_repeat`.
+Holding a shortcut runs its command again on every key auto-repeat. `CommandBuilder::repeatable(false)` runs the command once per press and consumes the repeats, which suits commands that step through a list, such as moving focus. The repeats of a held key belong to the command its press ran, chords included, and never reach another widget, terminal, or command; after focus moves they run the command only where app commands still dispatch, so not in a `TerminalOnly` terminal. Terminals report repeats only through the Kitty keyboard protocol; elsewhere each repeat arrives as a new press. Tests send one with `TestBackend::send_key_repeat`.
 
 See [`focus.md`](focus.md) for the full keyboard dispatch order and [`widgets/terminal.md`](widgets/terminal.md) for terminal-focused policies.
 
