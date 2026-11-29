@@ -644,6 +644,7 @@ pub struct ListItem {
     pub(crate) content: Option<ElementSlot>,
     pub(crate) content_height: u16,
     pub(crate) key: Option<Arc<str>>,
+    pub(crate) effects: Vec<crate::style::VisualEffect>,
 }
 
 /// An element shared by every clone of the props that hold it, compared by identity.
@@ -1011,7 +1012,28 @@ impl ListItem {
             content: None,
             content_height: 1,
             key: None,
+            effects: Vec::new(),
         }
+    }
+
+    /// Append a render-time visual post-processing effect to this list row.
+    pub fn effect(mut self, effect: crate::style::VisualEffect) -> Self {
+        self.effects.push(effect);
+        self
+    }
+
+    /// Append a user-defined per-cell visual effect to this list row.
+    pub fn custom_effect(self, effect: impl crate::style::CellEffect) -> Self {
+        self.effect(crate::style::VisualEffect::Custom(Arc::new(effect)))
+    }
+
+    /// Append visual effects to this list row from an iterator.
+    pub fn effects<I>(mut self, effects: I) -> Self
+    where
+        I: IntoIterator<Item = crate::style::VisualEffect>,
+    {
+        self.effects.extend(effects);
+        self
     }
 
     /// Replace the description (right-aligned) content.
@@ -2655,6 +2677,10 @@ impl crate::layout::hash::LayoutHash for List {
                     hash_spans_content(&line.description_spans, hasher);
                 }
             }
+        }
+
+        for item in self.items.iter() {
+            item.effects.hash(hasher);
         }
 
         self.title.hash(hasher);

@@ -304,6 +304,8 @@ pub(crate) struct ListRenderParams<'f, 'b, 'a> {
     pub parent_integrated_v: Option<FrameIntegratedVTrack>,
     pub clip_rect: Option<Rect>,
     pub contrast_policy: ContrastPolicy,
+    pub effect_phase: u64,
+    pub terminal_bg: Option<ratatui::style::Color>,
 }
 
 fn push_gutter_spans<'v, 's>(
@@ -684,6 +686,8 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
         parent_integrated_v,
         clip_rect,
         contrast_policy,
+        effect_phase,
+        terminal_bg,
     } = params;
     let base_style = finalize_style(
         resolve_interactive_style_raw(
@@ -873,6 +877,7 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
 
     let mut line_idx = if top_indicator { 1usize } else { 0usize };
     let mut used_item_lines = 0usize;
+    let mut row_effects: Vec<(Rect, &[crate::style::VisualEffect])> = Vec::new();
 
     // Pre-compute symbol widths and padding strings (constant across all items).
     let hl_symbol_width = if symbol_column {
@@ -905,6 +910,17 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
         let render_lines = item_height.min(remaining_item_lines);
         if render_lines == 0 {
             break;
+        }
+        if !item.effects.is_empty() {
+            row_effects.push((
+                Rect {
+                    x: content_inner.x,
+                    y: content_inner.y.saturating_add(line_idx as i16),
+                    w: content_inner.w,
+                    h: render_lines.min(u16::MAX as usize) as u16,
+                },
+                item.effects.as_slice(),
+            ));
         }
 
         let item_selectable = item.is_selectable();
@@ -1595,6 +1611,17 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
         );
     }
 
+    for (row_rect, effects) in row_effects {
+        crate::backend::ratatui_backend::common::apply_visual_effects_clipped(
+            f,
+            row_rect,
+            effects,
+            effect_phase,
+            Some(gutter_clip),
+            terminal_bg,
+        );
+    }
+
     // Render scrollbar.
     let thumb = scrollbar_thumb.unwrap_or(DEFAULT_SCROLLBAR_THUMB);
     let use_half = thumb == DEFAULT_SCROLLBAR_THUMB;
@@ -1798,6 +1825,8 @@ pub(crate) fn render_list_node(
         parent_integrated_v,
         clip_rect: clip_bounds,
         contrast_policy,
+        effect_phase: state.ctx.effect_phase,
+        terminal_bg: state.ctx.terminal_bg,
     });
 }
 
@@ -1973,6 +2002,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2057,6 +2088,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2163,6 +2196,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2256,6 +2291,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2353,6 +2390,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2445,6 +2484,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Wcag,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2548,6 +2589,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2643,6 +2686,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2737,6 +2782,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2830,6 +2877,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -2925,6 +2974,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3017,6 +3068,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3108,6 +3161,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::BlackOrWhite,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3196,6 +3251,8 @@ mod tests {
                         parent_integrated_v: None,
                         clip_rect: None,
                         contrast_policy: ContrastPolicy::Off,
+                        effect_phase: 0,
+                        terminal_bg: None,
                     });
                 })
                 .expect("draw");
@@ -3295,6 +3352,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3456,6 +3515,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3546,6 +3607,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3634,6 +3697,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3724,6 +3789,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3810,6 +3877,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -3905,6 +3974,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -4000,6 +4071,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -4086,6 +4159,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -4169,6 +4244,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -4379,6 +4456,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -4467,6 +4546,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -4552,6 +4633,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");
@@ -4634,6 +4717,8 @@ mod tests {
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
+                    effect_phase: 0,
+                    terminal_bg: None,
                 });
             })
             .expect("draw");

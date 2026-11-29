@@ -67,6 +67,10 @@ Tab::new("Label")
 Tab::new("Draft")
     .style(Style::new().fg(Color::Black).bg(Color::Yellow))
     .capped(true)
+
+// Per-tab post-processing effect (runs over this tab's rendered rect)
+Tab::new("Building")
+    .effect(VisualEffect::shimmer(Color::White, 0.12).background_only())
 ```
 
 **`TabsEvent` fields:** `index: usize`
@@ -186,7 +190,16 @@ DraggableTab::new("main.rs")
 DraggableTab::new("Draft")
     .style(Style::new().fg(Color::Black).bg(Color::Yellow))
     .capped(true)
+
+// Per-tab post-processing effect (runs over this tab's rendered rect)
+DraggableTab::new("Working")
+    .effect(VisualEffect::shimmer(Color::White, 0.12).background_only())
 ```
+
+`DraggableTab::effect(...)`, `custom_effect(...)`, and `effects(...)` attach
+`VisualEffect`s directly to an individual tab's painted cell rect (clipped to
+the visible tab strip, so effects stay anchored to the tab while overflowing or
+reordering). Animated effects schedule repaints automatically.
 
 `DraggableTab::active_style(...)` patches over the bar's `active_style` for
 that tab, so global active defaults can still provide fields such as

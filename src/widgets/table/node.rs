@@ -75,6 +75,16 @@ pub struct TableNode {
 }
 
 impl TableNode {
+    /// Smallest requested animation interval among animated per-row effects, if any.
+    pub(crate) fn animated_effect_interval(&self) -> Option<std::time::Duration> {
+        crate::style::effects_animation_interval(
+            self.header
+                .iter()
+                .chain(self.rows.iter())
+                .flat_map(|row| row.effects.iter()),
+        )
+    }
+
     pub(crate) fn effective_widths(&self) -> &[ColumnWidth] {
         self.resolved_widths.as_deref().unwrap_or(&self.widths)
     }

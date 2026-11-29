@@ -209,6 +209,7 @@ pub struct DraggableTab {
     pub(crate) path: Option<Arc<str>>,
     pub(crate) right_badge: Option<Span>,
     pub(crate) capped: bool,
+    pub(crate) effects: Vec<crate::style::VisualEffect>,
     /// The label the app gave this tab, kept when [`DraggableTabBar::position_label`] replaced
     /// `label` with its formatted text, so a previewed position can be formatted again.
     pub(crate) base_label: Option<Arc<str>>,
@@ -232,6 +233,7 @@ impl DraggableTab {
             path: None,
             right_badge: None,
             capped: false,
+            effects: Vec::new(),
             base_label: None,
         }
     }
@@ -346,6 +348,30 @@ impl DraggableTab {
     /// the caps must fit the padding cells they replace.
     pub fn capped(mut self, capped: bool) -> Self {
         self.capped = capped;
+        self
+    }
+
+    /// Append a render-time visual post-processing effect to this tab.
+    ///
+    /// Effects run over this tab's painted cell rect (clipped to the visible tab strip), so
+    /// spatial and animated effects like [`VisualEffect::Shimmer`](crate::style::VisualEffect::Shimmer)
+    /// track the tab's own width even while overflowing or drag-reordering.
+    pub fn effect(mut self, effect: crate::style::VisualEffect) -> Self {
+        self.effects.push(effect);
+        self
+    }
+
+    /// Append a user-defined per-cell visual effect to this tab.
+    pub fn custom_effect(self, effect: impl crate::style::CellEffect) -> Self {
+        self.effect(crate::style::VisualEffect::Custom(Arc::new(effect)))
+    }
+
+    /// Append visual effects to this tab from an iterator.
+    pub fn effects<I>(mut self, effects: I) -> Self
+    where
+        I: IntoIterator<Item = crate::style::VisualEffect>,
+    {
+        self.effects.extend(effects);
         self
     }
 }
@@ -2291,6 +2317,7 @@ impl crate::layout::hash::LayoutHash for DraggableTabBar {
         let options = self.display_options();
         for tab in self.tabs.iter() {
             tab_metrics_with_options(tab, &options).width.hash(hasher);
+            tab.effects.hash(hasher);
         }
         self.selected.hash(hasher);
         self.divider.hash(hasher);

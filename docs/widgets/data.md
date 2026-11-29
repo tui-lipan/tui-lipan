@@ -231,6 +231,11 @@ widgets' state when rows reorder. Row symbols, gutters, padding, and `hover_styl
 rows; composed rows bring their own decoration. Row, selection, active, and item hover styles
 apply to the whole row.
 
+Individual `ListItem`, `TreeNode`, and `TableRow` descriptors also support
+`.effect(VisualEffect)`, `.custom_effect(impl CellEffect)`, and `.effects(...)`
+to post-process that row's painted rect (for example a `VisualEffect::Shimmer`
+on an active/loading row). Animated item effects schedule repaints automatically.
+
 In `rsx!`, `ListItem { label: "Inbox", content: Text { content: "Inbox" }, key: "inbox" }`.
 
 ### ListConfig

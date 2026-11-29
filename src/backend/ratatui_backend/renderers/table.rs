@@ -95,6 +95,8 @@ pub(crate) struct TableRenderCtx {
     pub rrect: RatatuiRect,
     pub clip_rect: Option<Rect>,
     pub contrast_policy: ContrastPolicy,
+    pub effect_phase: u64,
+    pub terminal_bg: Option<ratatui::style::Color>,
 }
 
 struct TableStateStyleCtx<'a> {
@@ -186,6 +188,8 @@ pub(crate) fn render_table(
         rrect,
         clip_rect,
         contrast_policy,
+        effect_phase,
+        terminal_bg,
     } = ctx;
     let base_style = finalize_style(
         resolve_interactive_style_raw(
@@ -308,6 +312,7 @@ pub(crate) fn render_table(
         .split(layout_area);
 
     let mut y_offset = 0u16;
+    let mut row_effects: Vec<(Rect, &[crate::style::VisualEffect])> = Vec::new();
 
     if show_scroll_indicators && top_indicator {
         let indicator_rect = RatatuiRect {
@@ -387,6 +392,17 @@ pub(crate) fn render_table(
                     f.render_widget(p, effective_cell);
                 }
             }
+            if !h.effects.is_empty() && row_height > 0 {
+                row_effects.push((
+                    Rect {
+                        x: content_inner.x,
+                        y: row_y,
+                        w: content_inner.w,
+                        h: row_height,
+                    },
+                    h.effects.as_slice(),
+                ));
+            }
         }
         y_offset = y_offset.saturating_add(total_row_height);
         if !rows.is_empty() {
@@ -412,6 +428,17 @@ pub(crate) fn render_table(
         let total_row_height = resolved_row_total_height(row);
 
         let row_y = content_inner.y.saturating_add(y_offset as i16);
+        if !row.effects.is_empty() && row_height > 0 {
+            row_effects.push((
+                Rect {
+                    x: content_inner.x,
+                    y: row_y,
+                    w: content_inner.w,
+                    h: row_height,
+                },
+                row.effects.as_slice(),
+            ));
+        }
         let row_hovered = hovered_row == Some(idx);
         let is_selected = selected == Some(idx) && is_focused && !disabled;
 
@@ -613,6 +640,26 @@ pub(crate) fn render_table(
         y_offset = y_offset.saturating_add(total_row_height);
         if idx + 1 < rows.len() {
             y_offset = y_offset.saturating_add(row_gap);
+        }
+    }
+
+    if !row_effects.is_empty() {
+        let content_clip = Rect {
+            x: effective_rrect.x as i16,
+            y: effective_rrect.y as i16,
+            w: effective_rrect.width,
+            h: effective_rrect.height,
+        };
+        let effect_clip = clip_rect.map_or(content_clip, |clip| content_clip.intersection(&clip));
+        for (row_rect, effects) in row_effects {
+            crate::backend::ratatui_backend::common::apply_visual_effects_clipped(
+                f,
+                row_rect,
+                effects,
+                effect_phase,
+                Some(effect_clip),
+                terminal_bg,
+            );
         }
     }
 
@@ -1020,6 +1067,8 @@ pub(crate) fn render_table_node(
             rrect,
             clip_rect: clip_bounds,
             contrast_policy,
+            effect_phase: state.ctx.effect_phase,
+            terminal_bg: state.ctx.terminal_bg,
         },
     );
 }

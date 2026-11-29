@@ -112,6 +112,8 @@ pub(crate) struct TabsRenderCtx {
     pub disabled_style: Style,
     pub contrast_policy: ContrastPolicy,
     pub clip_rect: Option<crate::style::Rect>,
+    pub effect_phase: u64,
+    pub terminal_bg: Option<ratatui::style::Color>,
 }
 
 pub(crate) fn render_tabs(
@@ -141,6 +143,8 @@ pub(crate) fn render_tabs(
         disabled_style,
         contrast_policy,
         clip_rect,
+        effect_phase,
+        terminal_bg,
     } = ctx;
     let base_raw_style = resolve_tabs_base_style(
         style,
@@ -236,6 +240,7 @@ pub(crate) fn render_tabs(
     };
 
     let mut spans = Vec::new();
+    let mut tab_effects: Vec<(crate::style::Rect, &[crate::style::VisualEffect])> = Vec::new();
     let mut used = 0usize;
     let max_w = inner.w as usize;
     let budgets = tab_width_budgets(tabs, divider, max_w, overflow);
@@ -254,6 +259,15 @@ pub(crate) fn render_tabs(
         let seg_w = tab_segment_width(tab.label.as_ref(), remaining) as u16;
         let segment_is_full = seg == full_seg;
         let start_x = used.min(u16::MAX as usize) as u16;
+        if !tab.effects.is_empty() && seg_w > 0 {
+            let tab_rect = crate::style::Rect {
+                x: inner.x.saturating_add(start_x as i16),
+                y: inner.y,
+                w: seg_w,
+                h: inner.h,
+            };
+            tab_effects.push((tab_rect, tab.effects.as_slice()));
+        }
 
         let is_tab_hovered =
             hovered_x.is_some_and(|hx| hx >= start_x && hx < start_x.saturating_add(seg_w));
@@ -320,6 +334,25 @@ pub(crate) fn render_tabs(
     let line = Line::from(spans);
     let p = Paragraph::new(RText::from(line)).scroll((dy, dx));
     f.render_widget(p, inner_rrect);
+    if !tab_effects.is_empty() {
+        let content_clip = crate::style::Rect {
+            x: inner_rrect.x as i16,
+            y: inner_rrect.y as i16,
+            w: inner_rrect.width,
+            h: inner_rrect.height,
+        };
+        let effect_clip = clip_rect.map_or(content_clip, |clip| content_clip.intersection(&clip));
+        for (tab_rect, effects) in tab_effects {
+            crate::backend::ratatui_backend::common::apply_visual_effects_clipped(
+                f,
+                tab_rect,
+                effects,
+                effect_phase,
+                Some(effect_clip),
+                terminal_bg,
+            );
+        }
+    }
 }
 
 pub(crate) fn render_tabs_node(
@@ -363,6 +396,8 @@ pub(crate) fn render_tabs_node(
             disabled_style: with_theme_muted(theme, node.disabled_style),
             contrast_policy,
             clip_rect: clip_bounds,
+            effect_phase: state.ctx.effect_phase,
+            terminal_bg: state.ctx.terminal_bg,
         },
     );
 }

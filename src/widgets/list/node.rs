@@ -81,6 +81,13 @@ pub struct ListNode {
 }
 
 impl ListNode {
+    /// Smallest requested animation interval among animated per-row effects, if any.
+    pub(crate) fn animated_effect_interval(&self) -> Option<std::time::Duration> {
+        crate::style::effects_animation_interval(
+            self.items.iter().flat_map(|item| item.effects.iter()),
+        )
+    }
+
     fn context_menu_item_at(&self, press: SecondaryPress) -> Option<usize> {
         self.item_at(
             press.mouse.x as i16,

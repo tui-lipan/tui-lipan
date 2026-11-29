@@ -83,6 +83,21 @@ fn node_kind_has_animated_scroll(kind: &NodeKind) -> bool {
     }
 }
 
+fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Duration> {
+    match kind {
+        NodeKind::EffectScope(scope) => scope.animation_interval(),
+        NodeKind::DraggableTabBar(bar) => bar.animated_effect_interval(),
+        NodeKind::Tabs(tabs) => tabs.animated_effect_interval(),
+        NodeKind::List(list) => list.animated_effect_interval(),
+        NodeKind::Table(table) => table.animated_effect_interval(),
+        _ => None,
+    }
+}
+
+fn node_kind_has_animated_effects(kind: &NodeKind) -> bool {
+    node_kind_animated_effect_interval(kind).is_some()
+}
+
 /// Resolved once per rendered tree; ambiguous panel registrations deliberately have no owner.
 #[derive(Clone, Default)]
 struct TabDropAreas {
@@ -705,20 +720,14 @@ impl NodeTree {
         self.has_animated_effect_scopes
     }
 
-    /// Returns the smallest requested animation interval among animated effect scopes.
+    /// Returns the smallest requested animation interval among animated effect scopes and items.
     pub fn animated_effect_scope_interval(&self) -> Option<std::time::Duration> {
         self.animated_effect_scope_ids
             .iter()
             .filter_map(|id| {
                 self.is_valid(*id)
                     .then(|| &self.node(*id).kind)
-                    .and_then(|kind| {
-                        if let NodeKind::EffectScope(scope) = kind {
-                            scope.animation_interval()
-                        } else {
-                            None
-                        }
-                    })
+                    .and_then(node_kind_animated_effect_interval)
             })
             .min()
     }
@@ -771,8 +780,7 @@ impl NodeTree {
             if !self.is_valid(id) {
                 continue;
             }
-            if matches!(&self.node(id).kind, NodeKind::EffectScope(scope) if scope.has_animated_effects())
-            {
+            if node_kind_has_animated_effects(&self.node(id).kind) {
                 active_ids.push(id);
             }
         }
@@ -1663,7 +1671,7 @@ impl NodeTree {
                 self.animated_scroll_ids.push(id);
             }
         }
-        if matches!(&node.kind, NodeKind::EffectScope(scope) if scope.has_animated_effects()) {
+        if node_kind_has_animated_effects(&node.kind) {
             self.has_animated_effect_scopes = true;
             if !self.animated_effect_scope_ids.contains(&id) {
                 self.animated_effect_scope_ids.push(id);
@@ -2081,7 +2089,7 @@ impl NodeTree {
                 full_animated_scrolls = true;
                 full_animated_scroll_ids.push(node.id);
             }
-            if matches!(&node.kind, NodeKind::EffectScope(scope) if scope.has_animated_effects()) {
+            if node_kind_has_animated_effects(&node.kind) {
                 full_animated_effect_scopes = true;
                 full_animated_effect_scope_ids.push(node.id);
             }

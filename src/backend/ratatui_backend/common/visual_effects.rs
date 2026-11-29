@@ -1073,6 +1073,7 @@ struct VisualEffectCellParams<'a> {
     /// animation is outside its window. Resolved once per pass: an animated radius can run an
     /// easing solver such as a cubic Bezier, which must not repeat for every cell.
     ripple: Option<RippleFrame>,
+    elapsed: std::time::Duration,
     terminal_bg: Option<RColor>,
 }
 
@@ -1131,6 +1132,17 @@ fn apply_visual_effect_to_cell(
                 apply_ripple_to_cell(cell, x, y, effect_bounds, ripple);
             }
         }
+        VisualEffect::Shimmer(shimmer) => {
+            apply_shimmer_to_cell(
+                cell,
+                x,
+                y,
+                effect_bounds,
+                *shimmer,
+                params.elapsed,
+                params.terminal_bg,
+            );
+        }
         VisualEffect::RetroCrt {
             preset: _,
             flicker,
@@ -1166,6 +1178,7 @@ fn apply_visual_effect_to_cell(
                 retro_crt: None,
                 retro_refresh_waves: &[],
                 ripple: None,
+                elapsed: params.elapsed,
                 terminal_bg: params.terminal_bg,
             };
             apply_visual_effect_to_cell(
@@ -1282,6 +1295,51 @@ fn apply_ripple_to_cell(cell: &mut Cell, x: i16, y: i16, effect_bounds: RRect, a
     }
 }
 
+fn apply_shimmer_to_cell(
+    cell: &mut Cell,
+    x: i16,
+    y: i16,
+    effect_bounds: RRect,
+    shimmer: crate::style::ShimmerEffect,
+    elapsed: std::time::Duration,
+    terminal_bg: Option<RColor>,
+) {
+    let w = effect_bounds.width.max(1) as f32;
+    let h = effect_bounds.height.max(1) as f32;
+    let nx = ((x as f32 - effect_bounds.x as f32) + 0.5) / w;
+    let ny = ((y as f32 - effect_bounds.y as f32) + 0.5) / h;
+    let position = match shimmer.axis {
+        EffectAxis::Horizontal => nx,
+        EffectAxis::Vertical => ny,
+        EffectAxis::Diagonal => 0.5 * (nx + ny),
+    }
+    .clamp(0.0, 1.0);
+    let alpha = shimmer.intensity_at(position, elapsed);
+    if alpha <= 0.0 {
+        return;
+    }
+
+    let mut dim_cell = false;
+    if cell.fg != RColor::Reset {
+        let (tinted, dim) = tint_ratatui_color_on_palette(cell.fg, shimmer.color, alpha);
+        cell.fg = tinted;
+        dim_cell |= dim;
+    }
+    let bg_source = if cell.bg == RColor::Reset {
+        terminal_bg
+    } else {
+        Some(cell.bg)
+    };
+    if let Some(bg) = bg_source {
+        let (tinted, dim) = tint_ratatui_color_on_palette(bg, shimmer.color, alpha);
+        cell.bg = tinted;
+        dim_cell |= dim;
+    }
+    if dim_cell {
+        cell.set_style(cell.style().add_modifier(RMod::DIM));
+    }
+}
+
 pub(crate) fn apply_visual_effects_clipped(
     f: &mut ratatui::Frame<'_>,
     rect: Rect,
@@ -1358,6 +1416,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
         let fill_color = match peeled {
             VisualEffect::ColorTransform { .. }
             | VisualEffect::ContrastPolicy(_)
+            | VisualEffect::Shimmer(_)
             | VisualEffect::Custom(_) => None,
             _ => retro_crt
                 .and_then(|params| params.screen_bg)
@@ -1404,6 +1463,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
             retro_crt,
             retro_refresh_waves: retro_refresh_waves.as_slice(),
             ripple: RippleFrame::resolve(peeled, phase, r_rect),
+            elapsed,
             terminal_bg,
         };
         let reads_backdrop = peeled.uses_backdrop();

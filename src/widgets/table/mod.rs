@@ -101,6 +101,7 @@ pub struct TableRow {
     pub(crate) role: TableRowRole,
     pub(crate) depth: u16,
     pub(crate) disclosure: Option<TableDisclosureState>,
+    pub(crate) effects: Vec<crate::style::VisualEffect>,
 }
 
 impl TableRow {
@@ -114,6 +115,7 @@ impl TableRow {
             role: TableRowRole::Normal,
             depth: 0,
             disclosure: None,
+            effects: Vec::new(),
         }
     }
 
@@ -171,6 +173,26 @@ impl TableRow {
     /// Set disclosure marker state for inspector rendering.
     pub fn disclosure(mut self, disclosure: TableDisclosureState) -> Self {
         self.disclosure = Some(disclosure);
+        self
+    }
+
+    /// Append a render-time visual post-processing effect to this table row.
+    pub fn effect(mut self, effect: crate::style::VisualEffect) -> Self {
+        self.effects.push(effect);
+        self
+    }
+
+    /// Append a user-defined per-cell visual effect to this table row.
+    pub fn custom_effect(self, effect: impl crate::style::CellEffect) -> Self {
+        self.effect(crate::style::VisualEffect::Custom(Arc::new(effect)))
+    }
+
+    /// Append visual effects to this table row from an iterator.
+    pub fn effects<I>(mut self, effects: I) -> Self
+    where
+        I: IntoIterator<Item = crate::style::VisualEffect>,
+    {
+        self.effects.extend(effects);
         self
     }
 }
@@ -876,6 +898,12 @@ impl crate::layout::hash::LayoutHash for Table {
             layout::widest_spanning_row_width(self).hash(hasher);
         } else {
             self.widths.hash(hasher);
+        }
+        if let Some(header) = &self.header {
+            header.effects.hash(hasher);
+        }
+        for row in self.rows.iter() {
+            row.effects.hash(hasher);
         }
         self.selected.hash(hasher);
         Some(())

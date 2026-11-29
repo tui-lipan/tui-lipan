@@ -84,6 +84,13 @@ pub struct DraggableTabBarNode {
 }
 
 impl DraggableTabBarNode {
+    /// Smallest requested animation interval among animated per-tab effects, if any.
+    pub(crate) fn animated_effect_interval(&self) -> Option<std::time::Duration> {
+        crate::style::effects_animation_interval(
+            self.tabs.iter().flat_map(|tab| tab.effects.iter()),
+        )
+    }
+
     fn pointer_target_is_actionable(&self, target: super::DraggableTabHitTarget) -> bool {
         use super::{DraggableTabHitPart, DraggableTabHitTarget, DraggableTabKind};
         match target {

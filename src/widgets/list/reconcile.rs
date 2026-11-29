@@ -516,6 +516,7 @@ fn wrap_item_right_lines(
     out.description_spinner_position = item.description_spinner_position;
     out.label_spinner = item.label_spinner.clone();
     out.label_spinner_position = item.label_spinner_position;
+    out.effects = item.effects.clone();
 
     for (extra_idx, line) in item.extra_lines.iter().enumerate() {
         let original_line_no = extra_idx + 1;

@@ -471,17 +471,26 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
             .map(|content| content.element())
             .unwrap_or_else(|| text_row(item)),
     };
+    let row_body: Element = HStack::new()
+        .gap(0)
+        .height(match item.content {
+            Some(_) => Length::Px(item.content_height),
+            None => Length::Auto,
+        })
+        .style(style)
+        .child(content)
+        .into();
+    let row_body = if item.effects.is_empty() {
+        row_body
+    } else {
+        crate::widgets::EffectScope::new()
+            .cells_only()
+            .effects(item.effects.clone())
+            .child(row_body)
+            .into()
+    };
     let mut region = MouseRegion::new()
-        .child(
-            HStack::new()
-                .gap(0)
-                .height(match item.content {
-                    Some(_) => Length::Px(item.content_height),
-                    None => Length::Auto,
-                })
-                .style(style)
-                .child(content),
-        )
+        .child(row_body)
         .on_hover_change(
             ctx.link()
                 .callback(move |hovered| ComposedListMsg::Hover(index, hovered)),
