@@ -624,13 +624,13 @@ pub(crate) fn gradient_sample_t(
     x: i16,
     y: i16,
     phase: u64,
-    bounds: RRect,
+    bounds: Rect,
     frequency: f32,
     speed: f32,
     axis: EffectAxis,
 ) -> f64 {
-    let bw = bounds.width.max(1) as f32;
-    let bh = bounds.height.max(1) as f32;
+    let bw = bounds.w.max(1) as f32;
+    let bh = bounds.h.max(1) as f32;
     let bx = bounds.x as f32;
     let by = bounds.y as f32;
     let lx = ((x as f32 - bx + 0.5) / bw).clamp(0.0, 1.0);
@@ -650,7 +650,7 @@ fn gradient_wave_rgb_alpha(
     x: i16,
     y: i16,
     phase: u64,
-    bounds: RRect,
+    bounds: Rect,
     effect: &VisualEffect,
 ) -> (u8, u8, u8, f32) {
     let VisualEffect::Gradient {
@@ -688,7 +688,7 @@ struct RetroRefreshWaveArgs {
 }
 
 fn build_retro_refresh_wave(
-    intersection: RRect,
+    bounds: Rect,
     progress: f32,
     flicker: f32,
     args: RetroRefreshWaveArgs,
@@ -697,9 +697,8 @@ fn build_retro_refresh_wave(
     let expanded_half_height = args.half_height + flicker * 2.0;
     let expanded_tail_length = args.tail_length + flicker * 2.0;
     let travel_margin = expanded_half_height + expanded_tail_length;
-    let start_y = intersection.y as f32 - travel_margin;
-    let end_y =
-        intersection.y as f32 + intersection.height.saturating_sub(1) as f32 + travel_margin;
+    let start_y = bounds.y as f32 - travel_margin;
+    let end_y = bounds.y as f32 + bounds.h.saturating_sub(1) as f32 + travel_margin;
 
     RetroRefreshWave {
         center_y: start_y + progress.clamp(0.0, 1.0) * (end_y - start_y),
@@ -740,7 +739,7 @@ fn push_vaulttec_wave_if_active(
     start_tick: u64,
     life: u64,
     flicker: f32,
-    intersection: RRect,
+    bounds: Rect,
     args: VaultTecWaveSpawnArgs,
 ) {
     if phase < start_tick {
@@ -753,7 +752,7 @@ fn push_vaulttec_wave_if_active(
 
     let progress = age as f32 / (life.saturating_sub(1).max(1)) as f32;
     let mut wave = build_retro_refresh_wave(
-        intersection,
+        bounds,
         progress,
         flicker,
         RetroRefreshWaveArgs {
@@ -770,11 +769,11 @@ fn push_vaulttec_wave_if_active(
 }
 
 fn retro_crt_refresh_wave_at_phase(
-    intersection: RRect,
+    bounds: Rect,
     phase: u64,
     flicker: f32,
 ) -> Option<RetroRefreshWave> {
-    if flicker <= 0.0 || intersection.height == 0 {
+    if flicker <= 0.0 || bounds.h == 0 {
         return None;
     }
 
@@ -799,7 +798,7 @@ fn retro_crt_refresh_wave_at_phase(
 
     let progress = (tick - start) as f32 / (len.saturating_sub(1).max(1)) as f32;
     Some(build_retro_refresh_wave(
-        intersection,
+        bounds,
         progress,
         flicker,
         RetroRefreshWaveArgs {
@@ -813,7 +812,7 @@ fn retro_crt_refresh_wave_at_phase(
 }
 
 fn retro_crt_refresh_waves(
-    intersection: RRect,
+    bounds: Rect,
     phase: u64,
     cadence: RetroRefreshWaveCadence,
     flicker: f32,
@@ -840,7 +839,7 @@ fn retro_crt_refresh_waves(
                 primary_start,
                 life,
                 flicker,
-                intersection,
+                bounds,
                 VaultTecWaveSpawnArgs {
                     dimmer: 1.0,
                     half_height: 7.6,
@@ -855,7 +854,7 @@ fn retro_crt_refresh_waves(
                     primary_start + delay,
                     life,
                     flicker,
-                    intersection,
+                    bounds,
                     VaultTecWaveSpawnArgs {
                         dimmer: 0.8,
                         half_height: 1.8,
@@ -873,7 +872,7 @@ fn retro_crt_refresh_waves(
                     primary_start + delay,
                     life,
                     flicker,
-                    intersection,
+                    bounds,
                     VaultTecWaveSpawnArgs {
                         dimmer: 0.6,
                         half_height: 3.0,
@@ -886,7 +885,7 @@ fn retro_crt_refresh_waves(
     }
 
     let mut waves = Vec::new();
-    if let Some(wave) = retro_crt_refresh_wave_at_phase(intersection, phase, flicker) {
+    if let Some(wave) = retro_crt_refresh_wave_at_phase(bounds, phase, flicker) {
         waves.push(wave);
     }
     waves
@@ -915,13 +914,13 @@ fn retro_crt_refresh_wave_lift(y: i16, phase: u64, wave: &RetroRefreshWave) -> f
     core + tail
 }
 
-fn retro_crt_vignette_dim(x: i16, y: i16, bounds: RRect, strength: f32) -> f32 {
-    if strength <= 0.0 || bounds.width <= 1 || bounds.height <= 1 {
+fn retro_crt_vignette_dim(x: i16, y: i16, bounds: Rect, strength: f32) -> f32 {
+    if strength <= 0.0 || bounds.w <= 1 || bounds.h <= 1 {
         return 0.0;
     }
 
-    let nx = (x as f32 - bounds.x as f32) / bounds.width.saturating_sub(1) as f32;
-    let ny = (y as f32 - bounds.y as f32) / bounds.height.saturating_sub(1) as f32;
+    let nx = (x as f32 - bounds.x as f32) / bounds.w.saturating_sub(1) as f32;
+    let ny = (y as f32 - bounds.y as f32) / bounds.h.saturating_sub(1) as f32;
     let dx = ((nx - 0.5).abs() / 0.5).clamp(0.0, 1.0);
     let dy = ((ny - 0.5).abs() / 0.5).clamp(0.0, 1.0);
     let radial = ((dx * dx + dy * dy) * 0.5).clamp(0.0, 1.0);
@@ -951,8 +950,8 @@ pub(crate) fn cell_passes_visual_clip(
                 mask,
                 inner,
             } => {
-                let lx = x - scope_rect.x;
-                let ly = y - scope_rect.y;
+                let lx = x.saturating_sub(scope_rect.x);
+                let ly = y.saturating_sub(scope_rect.y);
                 if let Some(b) = bounds
                     && !b.contains(lx, ly)
                 {
@@ -988,13 +987,12 @@ fn visual_effect_channels(effect: &VisualEffect) -> (bool, bool) {
     }
 }
 
-/// Shift the rows `wave` crosses within `intersection`, the cells this pass paints. Each row's
-/// shift follows its row in the scope, whose first on-screen row is `scope_top`, so a pass clipped
-/// to some rows shifts them as a full paint does.
+/// Shift the rows `wave` crosses within `intersection`. The shift follows the row relative to
+/// `scope_top`, so a pass clipped to some rows shifts them as a full paint does.
 fn apply_retro_crt_refresh_wave(
     buf: &mut Buffer,
     intersection: RRect,
-    scope_top: u16,
+    scope_top: i16,
     phase: u64,
     wave: &RetroRefreshWave,
     gate: &dyn Fn(u16, u16) -> bool,
@@ -1020,7 +1018,7 @@ fn apply_retro_crt_refresh_wave(
             continue;
         }
 
-        let scope_y = f32::from(intersection.y + local_y as u16 - scope_top);
+        let scope_y = f32::from(row_y) - f32::from(scope_top);
         let offset = (((scope_y * 0.8) + phase as f32 * 0.35).sin() * wave.distortion * strength)
             .round() as isize;
         if offset == 0 {
@@ -1073,6 +1071,7 @@ struct VisualEffectCellParams<'a> {
     /// animation is outside its window. Resolved once per pass: an animated radius can run an
     /// easing solver such as a cubic Bezier, which must not repeat for every cell.
     ripple: Option<RippleFrame>,
+    elapsed: std::time::Duration,
     terminal_bg: Option<RColor>,
 }
 
@@ -1081,7 +1080,7 @@ fn apply_visual_effect_to_cell(
     x: i16,
     y: i16,
     phase: u64,
-    effect_bounds: RRect,
+    effect_bounds: Rect,
     effect: &VisualEffect,
     params: &VisualEffectCellParams<'_>,
 ) {
@@ -1131,6 +1130,17 @@ fn apply_visual_effect_to_cell(
                 apply_ripple_to_cell(cell, x, y, effect_bounds, ripple);
             }
         }
+        VisualEffect::Shimmer(shimmer) => {
+            apply_shimmer_to_cell(
+                cell,
+                x,
+                y,
+                effect_bounds,
+                *shimmer,
+                params.elapsed,
+                params.terminal_bg,
+            );
+        }
         VisualEffect::RetroCrt {
             preset: _,
             flicker,
@@ -1166,6 +1176,7 @@ fn apply_visual_effect_to_cell(
                 retro_crt: None,
                 retro_refresh_waves: &[],
                 ripple: None,
+                elapsed: params.elapsed,
                 terminal_bg: params.terminal_bg,
             };
             apply_visual_effect_to_cell(
@@ -1202,12 +1213,7 @@ fn apply_visual_effect_to_cell(
             let ctx = EffectContext {
                 x,
                 y,
-                bounds: Rect {
-                    x: effect_bounds.x as i16,
-                    y: effect_bounds.y as i16,
-                    w: effect_bounds.width,
-                    h: effect_bounds.height,
-                },
+                bounds: effect_bounds,
                 phase,
                 elapsed: crate::animation::registry::render_elapsed(),
                 terminal_bg: params.terminal_bg,
@@ -1239,7 +1245,7 @@ struct RippleFrame {
 impl RippleFrame {
     /// Resolve `effect`'s ring at `phase` within `bounds`, or `None` when `effect` is not a
     /// ripple or its animation paints nothing at `phase`.
-    fn resolve(effect: &VisualEffect, phase: u64, bounds: RRect) -> Option<Self> {
+    fn resolve(effect: &VisualEffect, phase: u64, bounds: Rect) -> Option<Self> {
         let VisualEffect::Ripple {
             origin,
             radius,
@@ -1251,7 +1257,7 @@ impl RippleFrame {
             return None;
         };
         let (radius, strength_multiplier) = radius.resolve(phase)?;
-        let (cx, cy) = origin.resolve(bounds.width, bounds.height);
+        let (cx, cy) = origin.resolve(bounds.w, bounds.h);
         Some(Self {
             cx,
             cy,
@@ -1263,7 +1269,7 @@ impl RippleFrame {
     }
 }
 
-fn apply_ripple_to_cell(cell: &mut Cell, x: i16, y: i16, effect_bounds: RRect, args: &RippleFrame) {
+fn apply_ripple_to_cell(cell: &mut Cell, x: i16, y: i16, effect_bounds: Rect, args: &RippleFrame) {
     // Convert to local cell coords. Scale y up because terminal cells are roughly
     // twice as tall as wide; one row should count like about two columns.
     let local_x = x as f32 - effect_bounds.x as f32 + 0.5;
@@ -1279,6 +1285,51 @@ fn apply_ripple_to_cell(cell: &mut Cell, x: i16, y: i16, effect_bounds: RRect, a
         if cell.bg != RColor::Reset {
             cell.bg = tint_ratatui_color(cell.bg, args.tint, alpha);
         }
+    }
+}
+
+fn apply_shimmer_to_cell(
+    cell: &mut Cell,
+    x: i16,
+    y: i16,
+    effect_bounds: Rect,
+    shimmer: crate::style::ShimmerEffect,
+    elapsed: std::time::Duration,
+    terminal_bg: Option<RColor>,
+) {
+    let w = effect_bounds.w.max(1) as f32;
+    let h = effect_bounds.h.max(1) as f32;
+    let nx = ((x as f32 - effect_bounds.x as f32) + 0.5) / w;
+    let ny = ((y as f32 - effect_bounds.y as f32) + 0.5) / h;
+    let position = match shimmer.axis {
+        EffectAxis::Horizontal => nx,
+        EffectAxis::Vertical => ny,
+        EffectAxis::Diagonal => 0.5 * (nx + ny),
+    }
+    .clamp(0.0, 1.0);
+    let alpha = shimmer.intensity_at(position, elapsed);
+    if alpha <= 0.0 {
+        return;
+    }
+
+    let mut dim_cell = false;
+    if cell.fg != RColor::Reset {
+        let (tinted, dim) = tint_ratatui_color_on_palette(cell.fg, shimmer.color, alpha);
+        cell.fg = tinted;
+        dim_cell |= dim;
+    }
+    let bg_source = if cell.bg == RColor::Reset {
+        terminal_bg
+    } else {
+        Some(cell.bg)
+    };
+    if let Some(bg) = bg_source {
+        let (tinted, dim) = tint_ratatui_color_on_palette(bg, shimmer.color, alpha);
+        cell.bg = tinted;
+        dim_cell |= dim;
+    }
+    if dim_cell {
+        cell.set_style(cell.style().add_modifier(RMod::DIM));
     }
 }
 
@@ -1321,8 +1372,6 @@ pub(crate) fn apply_visual_effects_over_backdrop(
     // `clip_rect` limits which cells this pass paints; it never moves the effect. A partial
     // repaint clips to the damaged rows, and an effect placed by the clipped rect would draw its
     // mask, ripple, or gradient relative to those rows instead of the scope.
-    let r_rect = to_ratatui_rect(rect);
-    let scope_on_screen = f.area().intersection(r_rect);
     let intersection = f.area().intersection(to_ratatui_rect(draw_rect));
     if intersection.width == 0 || intersection.height == 0 {
         return;
@@ -1358,6 +1407,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
         let fill_color = match peeled {
             VisualEffect::ColorTransform { .. }
             | VisualEffect::ContrastPolicy(_)
+            | VisualEffect::Shimmer(_)
             | VisualEffect::Custom(_) => None,
             _ => retro_crt
                 .and_then(|params| params.screen_bg)
@@ -1367,7 +1417,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
 
         let retro_refresh_waves = match peeled {
             VisualEffect::RetroCrt { flicker, .. } => retro_crt_refresh_waves(
-                scope_on_screen,
+                rect,
                 phase,
                 retro_crt
                     .map(|params| params.refresh_wave_cadence)
@@ -1377,22 +1427,16 @@ pub(crate) fn apply_visual_effects_over_backdrop(
             _ => Vec::new(),
         };
         for wave in &retro_refresh_waves {
-            apply_retro_crt_refresh_wave(buf, intersection, scope_on_screen.y, phase, wave, &gate);
+            apply_retro_crt_refresh_wave(buf, intersection, rect.y, phase, wave, &gate);
         }
         let quantize_palette = match peeled {
             VisualEffect::PaletteQuantize { palette } => Some(visual_effect_palette(palette)),
             _ => None,
         };
         let quantize_palette = quantize_palette.as_deref();
-        let effect_bounds = Rect {
-            x: r_rect.x as i16,
-            y: r_rect.y as i16,
-            w: r_rect.width,
-            h: r_rect.height,
-        };
         let prepared_custom = match peeled {
             VisualEffect::Custom(effect) => effect.prepare(&EffectPrepareContext {
-                bounds: effect_bounds,
+                bounds: rect,
                 phase,
                 elapsed,
                 terminal_bg,
@@ -1403,7 +1447,8 @@ pub(crate) fn apply_visual_effects_over_backdrop(
             quantize_palette,
             retro_crt,
             retro_refresh_waves: retro_refresh_waves.as_slice(),
-            ripple: RippleFrame::resolve(peeled, phase, r_rect),
+            ripple: RippleFrame::resolve(peeled, phase, rect),
+            elapsed,
             terminal_bg,
         };
         let reads_backdrop = peeled.uses_backdrop();
@@ -1419,7 +1464,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
                             let ctx = EffectContext {
                                 x: x as i16,
                                 y: y as i16,
-                                bounds: effect_bounds,
+                                bounds: rect,
                                 phase,
                                 elapsed,
                                 terminal_bg,
@@ -1449,7 +1494,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
                             x as i16,
                             y as i16,
                             phase,
-                            r_rect,
+                            rect,
                             effect,
                             &cell_params,
                         ),

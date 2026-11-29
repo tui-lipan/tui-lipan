@@ -223,6 +223,8 @@ pub(crate) struct DraggableTabBarRenderCtx<'a> {
     pub disabled_style: Style,
     pub contrast_policy: ContrastPolicy,
     pub clip_rect: Option<crate::style::Rect>,
+    pub effect_phase: u64,
+    pub terminal_bg: Option<ratatui::style::Color>,
 }
 
 pub(crate) fn render_draggable_tab_bar(
@@ -275,6 +277,8 @@ pub(crate) fn render_draggable_tab_bar(
         disabled_style,
         contrast_policy,
         clip_rect,
+        effect_phase,
+        terminal_bg,
     } = ctx;
     let base_raw_style = resolve_draggable_base_style(
         style,
@@ -468,6 +472,7 @@ pub(crate) fn render_draggable_tab_bar(
     };
 
     let mut tab_spans = Vec::new();
+    let mut tab_effects: Vec<(crate::style::Rect, &[crate::style::VisualEffect])> = Vec::new();
     let mut content_scroll = 0u16;
     if let Some(first) = layout.visible_tabs.first() {
         let first_view_start = first.start.saturating_sub(layout.content_start);
@@ -504,6 +509,20 @@ pub(crate) fn render_draggable_tab_bar(
             }
 
             let tab = &tabs[vis.index];
+            if !tab.effects.is_empty() {
+                let origin_x = i32::from(inner.x)
+                    .saturating_add(vis.start as i32)
+                    .saturating_sub(vis.clip_left as i32)
+                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                    as i16;
+                let tab_rect = crate::style::Rect {
+                    x: origin_x,
+                    y: inner.y,
+                    w: vis.metrics.width.min(u16::MAX as usize) as u16,
+                    h: inner.h,
+                };
+                tab_effects.push((tab_rect, tab.effects.as_slice()));
+            }
             let is_action_tab = tab.kind == DraggableTabKind::Action;
             let is_tab_hovered = hovered_tab == Some(vis.index);
             let is_close_hovered = hovered_close_tab == Some(vis.index);
@@ -725,6 +744,26 @@ pub(crate) fn render_draggable_tab_bar(
         let p = Paragraph::new(RText::from(Line::from(tab_spans)))
             .scroll((dy, content_scroll.saturating_add(content_trim)));
         f.render_widget(p, content_rect);
+        if !tab_effects.is_empty() {
+            let content_clip = crate::style::Rect {
+                x: content_rect.x as i16,
+                y: content_rect.y as i16,
+                w: content_rect.width,
+                h: content_rect.height,
+            };
+            let effect_clip =
+                clip_rect.map_or(content_clip, |clip| content_clip.intersection(&clip));
+            for (tab_rect, effects) in tab_effects {
+                crate::backend::ratatui_backend::common::apply_visual_effects_clipped(
+                    f,
+                    tab_rect,
+                    effects,
+                    effect_phase,
+                    Some(effect_clip),
+                    terminal_bg,
+                );
+            }
+        }
     }
 
     if let Some(left) = &layout.left_control {
@@ -882,6 +921,8 @@ pub(crate) fn render_draggable_tab_bar_node(
             disabled_style: with_theme_muted(theme, node.disabled_style),
             contrast_policy,
             clip_rect: clip_bounds,
+            effect_phase: state.ctx.effect_phase,
+            terminal_bg: state.ctx.terminal_bg,
         },
     );
 }

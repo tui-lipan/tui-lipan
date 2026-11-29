@@ -15,15 +15,8 @@ pub struct EffectScopeNode {
 }
 
 impl EffectScopeNode {
-    pub fn has_animated_effects(&self) -> bool {
-        self.effects.iter().any(VisualEffect::is_animated)
-    }
-
     pub fn animation_interval(&self) -> Option<Duration> {
-        self.effects
-            .iter()
-            .filter_map(VisualEffect::animation_interval)
-            .min()
+        crate::style::effects_animation_interval(&self.effects)
     }
 }
 

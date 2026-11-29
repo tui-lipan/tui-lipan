@@ -35,6 +35,15 @@ pub struct TabsNode {
     pub on_blur: Option<Callback<()>>,
 }
 
+impl TabsNode {
+    /// Smallest requested animation interval among animated per-tab effects, if any.
+    pub(crate) fn animated_effect_interval(&self) -> Option<std::time::Duration> {
+        crate::style::effects_animation_interval(
+            self.tabs.iter().flat_map(|tab| tab.effects.iter()),
+        )
+    }
+}
+
 impl WidgetNode for TabsNode {
     fn has_secondary_click(
         &self,

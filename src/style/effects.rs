@@ -25,7 +25,7 @@ pub struct EffectContext {
     pub x: i16,
     /// Absolute frame row for the cell being processed.
     pub y: i16,
-    /// Absolute effect-scope rect in terminal cells.
+    /// Unclipped effect-scope rect in terminal cells. Its origin can be off-screen.
     pub bounds: Rect,
     /// Renderer animation phase counter.
     ///
@@ -51,7 +51,7 @@ pub struct EffectContext {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct EffectPrepareContext {
-    /// Absolute effect-scope rect in terminal cells.
+    /// Unclipped effect-scope rect in terminal cells. Its origin can be off-screen.
     pub bounds: Rect,
     /// Renderer animation phase counter.
     ///
@@ -176,9 +176,9 @@ pub trait CellEffect: Send + Sync + std::fmt::Debug + 'static {
     /// Stack the outgoing content under an [`EffectScope`](crate::widgets::EffectScope) in a
     /// [`ZStack`](crate::widgets::ZStack) (for example retained with
     /// [`Animated::auto_exit`](crate::widgets::Animated::auto_exit)) and the scope sees it as its
-    /// backdrop. Where no pre-paint copy exists - an effect applied through a
-    /// [`Style`](crate::style::Style) or a hover effect - the backdrop is the cell as painted, so a
-    /// backdrop-reading effect degrades to leaving the cell alone.
+    /// backdrop. Composed list rows also capture a pre-paint copy. Hover effects and item
+    /// effects on plain list rows, table rows, and tabs pass the cell as painted instead,
+    /// so copying the backdrop leaves that cell unchanged.
     ///
     /// The copy costs one cell clone per scope cell per frame, so return `true` only while the
     /// effect actually composites; an idle reveal should report `false`.
@@ -705,6 +705,209 @@ fn resolve_effect_align(align: Align, length: u16) -> f32 {
     }
 }
 
+/// Default duration of one [`ShimmerEffect`] sweep across its scope.
+const DEFAULT_SHIMMER_PERIOD: Duration = Duration::from_millis(1600);
+/// Default quiet pause between consecutive [`ShimmerEffect`] sweeps.
+const DEFAULT_SHIMMER_PAUSE: Duration = Duration::from_millis(400);
+/// Default half-width of a [`ShimmerEffect`] highlight band, as a fraction of scope span.
+const DEFAULT_SHIMMER_BAND_WIDTH: f32 = 0.28;
+/// Default sampling cadence of a [`ShimmerEffect`] in frames per second.
+const DEFAULT_SHIMMER_FRAME_RATE: u16 = 30;
+
+/// A smooth highlight band sweeping across an effect scope or widget item over time.
+///
+/// The highlight travels along [`axis`](Self::axis) over [`period`](Self::period), rests for
+/// [`pause`](Self::pause) between sweeps, and falls off with a raised-cosine bell of half-width
+/// [`band_width`](Self::band_width) ahead of the crest and [`tail_width`](Self::tail_width)
+/// behind it (defaulting to [`band_width`](Self::band_width) for a symmetric wave).
+///
+/// Time comes from the runtime's monotonic clock ([`Context::elapsed`](crate::Context::elapsed)),
+/// so speed stays independent of frame rate and deterministic under
+/// [`TestBackend::advance`](crate::TestBackend::advance).
+///
+/// Start from [`Self::new`] and adjust with the builder methods, then wrap with
+/// [`VisualEffect::background_only`] or [`VisualEffect::foreground_only`] when only one color
+/// channel should shimmer:
+///
+/// ```
+/// use std::time::Duration;
+/// use tui_lipan::ShimmerEffect;
+/// use tui_lipan::prelude::*;
+///
+/// let effect = VisualEffect::from(
+///     ShimmerEffect::new(Color::White, 0.14)
+///         .band_width(0.24)
+///         .tail_width(0.65)
+///         .period(Duration::from_millis(1300))
+///         .pause(Duration::from_millis(220)),
+/// )
+/// .background_only();
+/// # let _ = effect;
+/// ```
+///
+/// `#[non_exhaustive]` so new controls can be added without breaking callers; build one through
+/// [`Self::new`] rather than a struct literal.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct ShimmerEffect {
+    /// Highlight color blended toward at the crest of the wave.
+    pub color: Color,
+    /// Peak blend strength in `[0.0, 1.0]` at the crest of the wave.
+    pub strength: f32,
+    /// Half-width of the highlight band (or its leading edge when [`tail_width`](Self::tail_width)
+    /// is set) as a fraction of scope span (`> 0.0`, default `0.28`).
+    pub band_width: f32,
+    /// Optional trailing half-width behind the crest as a fraction of scope span (`> 0.0`).
+    /// When `None`, the wave is symmetric and uses [`band_width`](Self::band_width) on both sides.
+    pub tail_width: Option<f32>,
+    /// Duration of one sweep across the scope (default `1600ms`).
+    pub period: Duration,
+    /// Quiet dwell between consecutive sweeps (default `400ms`).
+    pub pause: Duration,
+    /// Direction the highlight band travels (default [`EffectAxis::Horizontal`]).
+    pub axis: EffectAxis,
+    /// Sweep in the opposite direction when `true` (right-to-left / bottom-to-top).
+    pub reverse: bool,
+    /// Sampling cadence in frames per second, clamped to `1..=480` (default `30`).
+    pub frame_rate: u16,
+}
+
+impl ShimmerEffect {
+    /// Create a horizontal left-to-right shimmer toward `color` at peak `strength`.
+    pub fn new(color: Color, strength: f32) -> Self {
+        Self {
+            color,
+            strength: strength.clamp(0.0, 1.0),
+            band_width: DEFAULT_SHIMMER_BAND_WIDTH,
+            tail_width: None,
+            period: DEFAULT_SHIMMER_PERIOD,
+            pause: DEFAULT_SHIMMER_PAUSE,
+            axis: EffectAxis::Horizontal,
+            reverse: false,
+            frame_rate: DEFAULT_SHIMMER_FRAME_RATE,
+        }
+    }
+
+    /// Set the half-width of the highlight band (or its leading edge when [`Self::tail_width`] is
+    /// also set) as a fraction of the scope span.
+    pub fn band_width(mut self, band_width: f32) -> Self {
+        self.band_width = band_width.max(1e-3);
+        self
+    }
+
+    /// Set the trailing half-width behind the crest as a fraction of the scope span.
+    ///
+    /// Setting a value larger than [`Self::band_width`] gives a crisp leading edge with a longer,
+    /// smoother trailing tail.
+    pub fn tail_width(mut self, tail_width: f32) -> Self {
+        self.tail_width = Some(tail_width.max(1e-3));
+        self
+    }
+
+    /// Set the duration of one sweep across the scope.
+    pub fn period(mut self, period: Duration) -> Self {
+        self.period = period.max(Duration::from_millis(1));
+        self
+    }
+
+    /// Set the quiet dwell between consecutive sweeps.
+    pub fn pause(mut self, pause: Duration) -> Self {
+        self.pause = pause;
+        self
+    }
+
+    /// Set the sweep direction axis.
+    pub fn axis(mut self, axis: EffectAxis) -> Self {
+        self.axis = axis;
+        self
+    }
+
+    /// Sweep in the opposite direction when `true` (right-to-left / bottom-to-top).
+    pub fn reverse(mut self, reverse: bool) -> Self {
+        self.reverse = reverse;
+        self
+    }
+
+    /// Set the repaint cadence in frames per second, clamped to `1..=480`.
+    pub fn frame_rate(mut self, frame_rate: u16) -> Self {
+        self.frame_rate = frame_rate.clamp(1, 480);
+        self
+    }
+
+    /// Time between animation samples for this shimmer.
+    pub fn interval(self) -> Duration {
+        crate::app::context::frame_interval(self.frame_rate)
+    }
+
+    /// Blend intensity in `[0.0, strength]` at normalized axis `position` (`0.0..=1.0`) and clock
+    /// reading `elapsed`.
+    pub fn intensity_at(self, position: f32, elapsed: Duration) -> f32 {
+        let strength = self.strength.clamp(0.0, 1.0);
+        if strength <= 0.0 {
+            return 0.0;
+        }
+        let active_ns = self.period.max(Duration::from_millis(1)).as_nanos();
+        let total_ns = active_ns.saturating_add(self.pause.as_nanos()).max(1);
+        let cycle_ns = elapsed.as_nanos() % total_ns;
+        if cycle_ns >= active_ns {
+            return 0.0;
+        }
+        let progress = cycle_ns as f32 / active_ns as f32;
+        let lead = self.band_width.max(1e-3);
+        let tail = self.tail_width.unwrap_or(lead).max(1e-3);
+        let pos = if self.reverse {
+            1.0 - position
+        } else {
+            position
+        };
+        let center = -lead + progress * (1.0 + lead + tail);
+        let delta = pos - center;
+        let half_width = if delta >= 0.0 { lead } else { tail };
+        let dist = delta.abs();
+        if dist >= half_width {
+            return 0.0;
+        }
+        let bell = 0.5 * (1.0 + (std::f32::consts::PI * dist / half_width).cos());
+        strength * bell
+    }
+}
+
+impl From<ShimmerEffect> for VisualEffect {
+    fn from(effect: ShimmerEffect) -> Self {
+        Self::Shimmer(effect)
+    }
+}
+
+impl PartialEq for ShimmerEffect {
+    fn eq(&self, other: &Self) -> bool {
+        self.color == other.color
+            && self.strength.to_bits() == other.strength.to_bits()
+            && self.band_width.to_bits() == other.band_width.to_bits()
+            && self.tail_width.map(f32::to_bits) == other.tail_width.map(f32::to_bits)
+            && self.period == other.period
+            && self.pause == other.pause
+            && self.axis == other.axis
+            && self.reverse == other.reverse
+            && self.frame_rate == other.frame_rate
+    }
+}
+
+impl Eq for ShimmerEffect {}
+
+impl Hash for ShimmerEffect {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.color.hash(state);
+        self.strength.to_bits().hash(state);
+        self.band_width.to_bits().hash(state);
+        self.tail_width.map(f32::to_bits).hash(state);
+        self.period.hash(state);
+        self.pause.hash(state);
+        self.axis.hash(state);
+        self.reverse.hash(state);
+        self.frame_rate.hash(state);
+    }
+}
+
 /// Backend-agnostic visual post-processing effects.
 ///
 /// `#[non_exhaustive]` so built-in effects can be added in minor releases: match it with a
@@ -787,6 +990,8 @@ pub enum VisualEffect {
         /// Peak tint strength at the ring's center, in `[0.0, 1.0]`.
         strength: f32,
     },
+    /// Smooth highlight band sweeping across the scope over time. See [`ShimmerEffect`].
+    Shimmer(ShimmerEffect),
     /// Restrict an inner effect to a sub-rectangle and/or per-cell mask (scope-local coordinates).
     Clipped {
         /// Clip rect in scope-local cells; `None` uses the full effect scope.
@@ -899,6 +1104,11 @@ impl VisualEffect {
         self.channels(EffectChannels::Background)
     }
 
+    /// Create a left-to-right [`VisualEffect::Shimmer`] toward `color` at peak `strength`.
+    pub fn shimmer(color: Color, strength: f32) -> Self {
+        Self::Shimmer(ShimmerEffect::new(color, strength))
+    }
+
     /// Create a [`VisualEffect::Ripple`] from an explicit scope-local cell origin.
     pub fn ripple(
         origin: EffectOrigin,
@@ -968,6 +1178,7 @@ impl VisualEffect {
             Self::Gradient { speed, .. } => speed.abs() > f32::EPSILON,
             Self::RetroCrt { flicker, .. } => *flicker > 0.0,
             Self::Ripple { radius, .. } => radius.is_animated(),
+            Self::Shimmer(shimmer) => shimmer.strength > 0.0,
             Self::Clipped { inner, .. } => inner.is_animated(),
             Self::Channels { inner, .. } => inner.is_animated(),
             Self::Custom(effect) => effect.is_animated(),
@@ -999,6 +1210,7 @@ impl VisualEffect {
                 .animation_interval()
                 .unwrap_or_else(|| Duration::from_millis(16)),
             Self::Custom(effect) => effect.animation_interval(),
+            Self::Shimmer(shimmer) => shimmer.interval(),
             _ => Duration::from_millis(16),
         };
         Some(interval.max(Duration::from_millis(1)))
@@ -1037,6 +1249,16 @@ impl VisualEffect {
             _ => None,
         }
     }
+}
+
+/// Smallest requested animation interval among `effects`, or `None` when none are animated.
+pub(crate) fn effects_animation_interval<'a>(
+    effects: impl IntoIterator<Item = &'a VisualEffect>,
+) -> Option<Duration> {
+    effects
+        .into_iter()
+        .filter_map(VisualEffect::animation_interval)
+        .min()
 }
 
 impl PartialEq for VisualEffect {
@@ -1135,6 +1357,7 @@ impl PartialEq for VisualEffect {
                     && tint_a == tint_b
                     && strength_a.to_bits() == strength_b.to_bits()
             }
+            (Self::Shimmer(a), Self::Shimmer(b)) => a == b,
             (
                 Self::Clipped {
                     bounds: b_a,
@@ -1237,6 +1460,10 @@ impl Hash for VisualEffect {
                 ring_width.to_bits().hash(state);
                 tint.hash(state);
                 strength.to_bits().hash(state);
+            }
+            Self::Shimmer(shimmer) => {
+                15u8.hash(state);
+                shimmer.hash(state);
             }
             Self::Clipped {
                 bounds,
@@ -1533,5 +1760,80 @@ mod tests {
         assert_close(flash.resolve(3), (0.0, 1.0));
         assert_close(flash.resolve(4), (10.0, 1.0));
         assert_eq!(flash.resolve(5), None);
+    }
+
+    #[test]
+    fn shimmer_sweeps_left_to_right_and_rests_during_pause() {
+        let shimmer = ShimmerEffect::new(Color::White, 0.2)
+            .band_width(0.25)
+            .period(Duration::from_millis(1000))
+            .pause(Duration::from_millis(500));
+
+        // At t = 0 the band sits completely off the left edge.
+        assert_eq!(shimmer.intensity_at(0.0, Duration::ZERO), 0.0);
+        assert_eq!(shimmer.intensity_at(0.5, Duration::ZERO), 0.0);
+
+        // At halfway through the active sweep, the crest is centered at 0.5 at full strength.
+        let mid = shimmer.intensity_at(0.5, Duration::from_millis(500));
+        assert!((mid - 0.2).abs() < 1e-4, "mid={mid}");
+        assert!(shimmer.intensity_at(0.0, Duration::from_millis(500)) < 1e-4);
+
+        // Earlier in the sweep the left side is brighter than the right; later the reverse holds.
+        let early_left = shimmer.intensity_at(0.2, Duration::from_millis(250));
+        let early_right = shimmer.intensity_at(0.8, Duration::from_millis(250));
+        assert!(early_left > early_right, "{early_left} <= {early_right}");
+        let late_left = shimmer.intensity_at(0.2, Duration::from_millis(750));
+        let late_right = shimmer.intensity_at(0.8, Duration::from_millis(750));
+        assert!(late_right > late_left, "{late_right} <= {late_left}");
+
+        // During the quiet pause window, intensity is zero everywhere.
+        assert_eq!(shimmer.intensity_at(0.5, Duration::from_millis(1200)), 0.0);
+
+        // After active + pause (1500ms), the next cycle repeats identically.
+        let next_mid = shimmer.intensity_at(0.5, Duration::from_millis(2000));
+        assert!((next_mid - mid).abs() < 1e-4);
+
+        // Reverse flips the direction of travel.
+        let rev = shimmer.reverse(true);
+        let rev_early_left = rev.intensity_at(0.2, Duration::from_millis(250));
+        let rev_early_right = rev.intensity_at(0.8, Duration::from_millis(250));
+        assert!(rev_early_right > rev_early_left);
+    }
+
+    #[test]
+    fn shimmer_tail_width_creates_asymmetric_trailing_falloff() {
+        let shimmer = ShimmerEffect::new(Color::White, 0.2)
+            .band_width(0.2)
+            .tail_width(0.8)
+            .period(Duration::from_millis(1000))
+            .pause(Duration::ZERO);
+
+        // Travel span is 1 + 0.2 + 0.8 = 2.0, so at t = 350ms center = -0.2 + 0.7 = 0.5.
+        let t_mid = Duration::from_millis(350);
+        let crest = shimmer.intensity_at(0.5, t_mid);
+        assert!((crest - 0.2).abs() < 1e-4, "crest={crest}");
+
+        // Equal distance (0.25) ahead vs behind: ahead is beyond lead (0.2) -> 0, behind is well
+        // inside the 0.8 tail -> still visibly lit.
+        let ahead = shimmer.intensity_at(0.75, t_mid);
+        let behind = shimmer.intensity_at(0.25, t_mid);
+        assert_eq!(ahead, 0.0);
+        assert!(behind > 0.14, "behind={behind}");
+
+        // Reversing mirrors the asymmetry: behind (to the right of 0.5) carries the long tail.
+        let rev = shimmer.reverse(true);
+        assert_eq!(rev.intensity_at(0.25, t_mid), 0.0);
+        assert!(rev.intensity_at(0.75, t_mid) > 0.14);
+    }
+
+    #[test]
+    fn shimmer_animation_flag_and_interval_reflect_strength_and_frame_rate() {
+        let active = VisualEffect::from(ShimmerEffect::new(Color::Cyan, 0.15).frame_rate(20));
+        assert!(active.is_animated());
+        assert_eq!(active.animation_interval(), Some(Duration::from_millis(50)));
+
+        let inert = VisualEffect::shimmer(Color::Cyan, 0.0);
+        assert!(!inert.is_animated());
+        assert_eq!(inert.animation_interval(), None);
     }
 }

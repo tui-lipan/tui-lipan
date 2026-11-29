@@ -55,6 +55,8 @@ mod host_drag_and_drop;
 mod host_drag_out;
 #[path = "suites/widget_behavior/input_submit.rs"]
 mod input_submit;
+#[path = "suites/widget_behavior/item_visual_effects.rs"]
+mod item_visual_effects;
 #[path = "suites/widget_behavior/list_click_events.rs"]
 mod list_click_events;
 #[path = "suites/widget_behavior/list_description_fit_render.rs"]
