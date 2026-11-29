@@ -47,6 +47,15 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn dispatch_layered_key(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
+        self.dispatch_layered_key_event(key, false)
+    }
+
+    /// Dispatch a key press, or with `repeat` the terminal's auto-repeat of a held key.
+    pub(crate) fn dispatch_layered_key_event(
+        &mut self,
+        key: KeyEvent,
+        repeat: bool,
+    ) -> LayeredKeyEventResult {
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
 
@@ -255,6 +264,7 @@ impl<C: Component> AppRunner<C> {
             key_dispatch_config,
             framework_effects,
             command_registry,
+            repeat,
             key_ctx: &mut key_ctx,
             #[cfg(feature = "terminal")]
             clipboard,
@@ -320,6 +330,7 @@ struct RunnerDispatchOps<'a, 'b, C: Component> {
     key_dispatch_config: RuntimeKeyDispatchConfig,
     framework_effects: &'a mut Vec<FrameworkSideEffect>,
     command_registry: CommandRegistry,
+    repeat: bool,
     key_ctx: &'a mut KeyCtx<'b>,
     #[cfg(feature = "terminal")]
     clipboard: &'a crate::clipboard::ClipboardService,
@@ -462,7 +473,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
         match self
             .key_dispatch_state
             .command_runtime
-            .feed(key, &self.command_registry)
+            .feed(key, self.repeat, &self.command_registry)
         {
             CommandShortcutResult::Pending
                 if !was_pending
@@ -488,7 +499,12 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             }
             CommandShortcutResult::Matched(id) => {
                 self.key_dispatch_state.pending_command_prefix = None;
-                self.command_registry.execute(id.clone());
+                self.command_registry
+                    .execute_shortcut(id.clone(), self.repeat);
+                CommandDispatchState::Matched(id.as_str().into())
+            }
+            CommandShortcutResult::Held(id) => {
+                self.command_registry.execute_shortcut(id.clone(), true);
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {
@@ -544,7 +560,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             .command_registry
             .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
         if let Some(id) = matches.into_iter().next() {
-            self.command_registry.execute(id);
+            self.command_registry.execute_shortcut(id, self.repeat);
             return true;
         }
         false

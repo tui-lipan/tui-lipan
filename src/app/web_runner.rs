@@ -121,7 +121,11 @@ impl<C: Component> WebTerminal<C> {
         let Some(key) = keyboard_event_to_key_event(ev) else {
             return Ok(false);
         };
-        let handled = self.backend.send_key(key)?;
+        let handled = if ev.repeat() {
+            self.backend.send_key_repeat(key)?
+        } else {
+            self.backend.send_key(key)?
+        };
         if handled {
             self.backend.render();
         }

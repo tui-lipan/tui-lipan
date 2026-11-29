@@ -226,7 +226,12 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
     fn continue_command_chord(&mut self, key: KeyEvent) -> CommandDispatchState {
         let was_pending = self.env.dispatch_state.command_runtime.is_pending();
         let registry = self.env.command_registry.clone();
-        match self.env.dispatch_state.command_runtime.feed(key, &registry) {
+        match self
+            .env
+            .dispatch_state
+            .command_runtime
+            .feed(key, false, &registry)
+        {
             CommandShortcutResult::Pending
                 if !was_pending
                     && self.env.config.key_dispatch_policy == KeyDispatchPolicy::WidgetFirst =>
@@ -251,6 +256,10 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
             CommandShortcutResult::Matched(id) => {
                 self.env.dispatch_state.pending_command_prefix = None;
                 registry.execute(id.clone());
+                CommandDispatchState::Matched(id.as_str().into())
+            }
+            CommandShortcutResult::Held(id) => {
+                registry.execute_shortcut(id.clone(), true);
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {

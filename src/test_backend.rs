@@ -628,6 +628,19 @@ where
     /// handled; that work is not counted here so browser embeddings can use the return value for
     /// `preventDefault` without stealing shortcuts when unrelated updates flush.
     pub fn send_key(&mut self, key: KeyEvent) -> Result<bool> {
+        self.dispatch_key_event(key, false)
+    }
+
+    /// Inject a terminal's auto-repeat of a held key, as the Kitty keyboard protocol reports it.
+    ///
+    /// Dispatch matches [`Self::send_key`], except that a shortcut of a command built with
+    /// [`CommandBuilder::repeatable(false)`](crate::CommandBuilder::repeatable) is consumed
+    /// without running the command.
+    pub fn send_key_repeat(&mut self, key: KeyEvent) -> Result<bool> {
+        self.dispatch_key_event(key, true)
+    }
+
+    fn dispatch_key_event(&mut self, key: KeyEvent, repeat: bool) -> Result<bool> {
         self.sync_runtime_keymap_config();
         let clipboard = Rc::clone(&self.core.ctx.env().clipboard);
         let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
@@ -817,6 +830,7 @@ where
             key_dispatch_config,
             framework_effects,
             command_registry,
+            repeat,
             key_ctx: &mut key_ctx,
             clipboard: &clipboard,
             clipboard_config: &clipboard_config,
@@ -1809,6 +1823,7 @@ struct TestBackendDispatchOps<'a, C: Component> {
     key_dispatch_config: RuntimeKeyDispatchConfig,
     framework_effects: &'a mut Vec<FrameworkSideEffect>,
     command_registry: crate::app::input::command_registry::CommandRegistry,
+    repeat: bool,
     key_ctx: &'a mut KeyCtx<'a>,
     #[allow(dead_code)]
     clipboard: &'a crate::clipboard::ClipboardService,
@@ -1947,7 +1962,7 @@ impl<C: Component> DispatchOps for TestBackendDispatchOps<'_, C> {
         match self
             .key_dispatch_state
             .command_runtime
-            .feed(key, &self.command_registry)
+            .feed(key, self.repeat, &self.command_registry)
         {
             CommandShortcutResult::Pending
                 if !was_pending
@@ -1973,7 +1988,12 @@ impl<C: Component> DispatchOps for TestBackendDispatchOps<'_, C> {
             }
             CommandShortcutResult::Matched(id) => {
                 self.key_dispatch_state.pending_command_prefix = None;
-                self.command_registry.execute(id.clone());
+                self.command_registry
+                    .execute_shortcut(id.clone(), self.repeat);
+                CommandDispatchState::Matched(id.as_str().into())
+            }
+            CommandShortcutResult::Held(id) => {
+                self.command_registry.execute_shortcut(id.clone(), true);
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {
@@ -2028,7 +2048,7 @@ impl<C: Component> DispatchOps for TestBackendDispatchOps<'_, C> {
             .command_registry
             .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
         if let Some(id) = matches.into_iter().next() {
-            self.command_registry.execute(id);
+            self.command_registry.execute_shortcut(id, self.repeat);
             return true;
         }
         false
@@ -4619,6 +4639,69 @@ mod tests {
         assert!(backend.send_key(plain_key('z')).expect("mismatch succeeds"));
         assert_eq!(backend.state(), "z");
         assert!(!backend.core.ctx.should_quit());
+    }
+
+    #[test]
+    fn a_held_shortcut_repeats_only_a_repeatable_command() {
+        let app = crate::App::new().key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
+        let mut backend = TestBackend::new_with_app(app, ChordInputRoot, ());
+        let input_id = backend
+            .core
+            .tree
+            .iter()
+            .find(|node| matches!(node.kind, NodeKind::Input(_)))
+            .map(|node| node.id)
+            .expect("input exists");
+        backend.set_focused(input_id);
+        let runs = Rc::new(RefCell::new(Vec::new()));
+        for (id, key, repeatable) in [
+            ("step", "l", false),
+            ("grow", "g", true),
+            ("chord-step", "ctrl-x k", false),
+            ("chord-grow", "ctrl-x =", true),
+        ] {
+            let runs = Rc::clone(&runs);
+            backend.core.ctx.command_registry().register(
+                crate::CommandEntry::builder(id)
+                    .shortcut(crate::KeyBinding::from_str(key).expect("binding"))
+                    .repeatable(repeatable)
+                    .handler(Callback::new(move |_| runs.borrow_mut().push(id)))
+                    .build(),
+            );
+        }
+
+        for (prefix, key) in [(None, 'l'), (None, 'g'), (Some('x'), 'k'), (Some('x'), '=')] {
+            if let Some(prefix) = prefix {
+                backend.send_key(ctrl_key(prefix)).expect("prefix");
+            }
+            backend.send_key(plain_key(key)).expect("press");
+            assert!(backend.send_key_repeat(plain_key(key)).expect("repeat"));
+        }
+
+        assert_eq!(
+            *runs.borrow(),
+            [
+                "step",
+                "grow",
+                "grow",
+                "chord-step",
+                "chord-grow",
+                "chord-grow"
+            ]
+        );
+        assert_eq!(
+            backend.state(),
+            "",
+            "a held shortcut never types into the input"
+        );
+        backend
+            .send_key_repeat(plain_key('k'))
+            .expect("stray repeat");
+        assert_eq!(
+            backend.state(),
+            "k",
+            "a repeat after another key is ordinary input"
+        );
     }
 
     fn chord_reveal_backend(delay: std::time::Duration) -> TestBackend<CommandChordIndicatorRoot> {

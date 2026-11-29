@@ -67,6 +67,8 @@ pub struct CommandEntry {
     pub priority: i32,
     /// Whether this command is currently actionable.
     pub enabled: bool,
+    /// Whether a held shortcut runs the command again on each key auto-repeat.
+    pub repeatable: bool,
     pub(crate) scope: Option<ScopeId>,
     /// Callback executed when command is run.
     pub handler: Callback<()>,
@@ -83,6 +85,7 @@ impl fmt::Debug for CommandEntry {
             .field("shortcuts", &self.shortcuts)
             .field("priority", &self.priority)
             .field("enabled", &self.enabled)
+            .field("repeatable", &self.repeatable)
             .field("scope", &self.scope)
             .finish()
     }
@@ -106,6 +109,7 @@ pub struct CommandBuilder {
     shortcut_bindings: Vec<KeyBinding>,
     priority: i32,
     enabled: bool,
+    repeatable: bool,
     scope: Option<ScopeId>,
     handler: Callback<()>,
 }
@@ -122,6 +126,7 @@ impl CommandBuilder {
             shortcut_bindings: Vec::new(),
             priority: 0,
             enabled: true,
+            repeatable: true,
             scope: None,
             handler: Callback::new(|_| {}),
         }
@@ -189,6 +194,20 @@ impl CommandBuilder {
         self
     }
 
+    /// Set whether holding a shortcut runs the command again on each key auto-repeat (default
+    /// `true`).
+    ///
+    /// A non-repeatable command runs once per press: auto-repeats of its shortcut are consumed
+    /// without running it. Commands that step through a list, such as moving focus, read better
+    /// this way, while commands that grow or scroll something usually want to repeat. Holding the
+    /// last key of a chord repeats the command it completed in the same way. A terminal
+    /// reports repeats only when it speaks the Kitty keyboard protocol; elsewhere each repeat
+    /// arrives as a fresh press and runs the command.
+    pub fn repeatable(mut self, repeatable: bool) -> Self {
+        self.repeatable = repeatable;
+        self
+    }
+
     /// Set command handler callback.
     pub fn handler(mut self, handler: Callback<()>) -> Self {
         self.handler = handler;
@@ -206,6 +225,7 @@ impl CommandBuilder {
             shortcuts: KeyBindings::from_bindings(self.shortcut_bindings),
             priority: self.priority,
             enabled: self.enabled,
+            repeatable: self.repeatable,
             scope: self.scope,
             handler: self.handler,
         }
@@ -288,6 +308,20 @@ impl CommandRegistry {
         };
         to_run.emit(());
         true
+    }
+
+    /// Run a command reached through a shortcut. An auto-repeat of a non-repeatable command's
+    /// shortcut is spent without running it, so the key still counts as consumed.
+    pub(crate) fn execute_shortcut(&self, id: CommandId, repeat: bool) {
+        let skip = repeat
+            && self
+                .entries
+                .borrow()
+                .get(&id)
+                .is_some_and(|entry| !entry.repeatable);
+        if !skip {
+            self.execute(id);
+        }
     }
 
     /// Resolve enabled commands whose shortcuts match a single key event.
@@ -403,6 +437,8 @@ pub(crate) enum CommandShortcutResult {
     None,
     Pending,
     Matched(CommandId),
+    /// An auto-repeat of the key that completed this command's chord.
+    Held(CommandId),
     Mismatch,
 }
 
@@ -411,6 +447,9 @@ pub(crate) struct CommandShortcutRuntime {
     matcher: ChordMatcher<CommandId>,
     registry_generation: u64,
     conflict_policy: CommandConflictPolicy,
+    /// The final key of the chord that last ran a command, kept until another key arrives so the
+    /// terminal's auto-repeats of that key stay with the command instead of reaching the app.
+    held_chord: Option<(KeyEvent, CommandId)>,
 }
 
 impl CommandShortcutRuntime {
@@ -419,6 +458,7 @@ impl CommandShortcutRuntime {
             matcher: ChordMatcher::new(registry.shortcut_entries()),
             registry_generation: registry.generation(),
             conflict_policy,
+            held_chord: None,
         }
     }
 
@@ -439,9 +479,19 @@ impl CommandShortcutRuntime {
     pub(crate) fn feed(
         &mut self,
         key: KeyEvent,
+        repeat: bool,
         registry: &CommandRegistry,
     ) -> CommandShortcutResult {
         self.sync_registry(registry);
+        let held = self.held_chord.take();
+        if repeat
+            && !self.matcher.is_pending()
+            && let Some((held_key, id)) = held
+            && held_key == key
+        {
+            self.held_chord = Some((held_key, id.clone()));
+            return CommandShortcutResult::Held(id);
+        }
         let was_pending = self.matcher.is_pending();
         match self.matcher.feed(&key) {
             ChordResult::None => {
@@ -467,6 +517,7 @@ impl CommandShortcutRuntime {
                     self.conflict_policy,
                 );
                 if let Some(winner) = resolved.into_iter().next() {
+                    self.held_chord = Some((key, winner.clone()));
                     CommandShortcutResult::Matched(winner)
                 } else {
                     CommandShortcutResult::None
@@ -651,12 +702,12 @@ mod tests {
         let mut runtime =
             CommandShortcutRuntime::new(&registry, CommandConflictPolicy::FirstRegistered);
         std::assert_matches!(
-            runtime.feed(ctrl_key_for_test('a'), &registry),
+            runtime.feed(ctrl_key_for_test('a'), false, &registry),
             CommandShortcutResult::Pending
         );
         registry.unregister("mux.detach");
         std::assert_matches!(
-            runtime.feed(key_event_for_test('d'), &registry),
+            runtime.feed(key_event_for_test('d'), false, &registry),
             CommandShortcutResult::None
         );
     }
