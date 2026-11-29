@@ -190,8 +190,8 @@ pub(crate) trait RuntimeOverlayDispatch {
 }
 
 /// Whether a key reaching the current focus may run an app command: a focused terminal under
-/// `FrameworkFirst` or `TerminalOnly` never does; `TerminalFirst` falls back to commands when the terminal
-/// declines a key, so its repeats stay eligible.
+/// `FrameworkFirst` or `TerminalOnly` never does; `TerminalFirst` falls back to commands when
+/// the terminal declines a key, so its repeats stay eligible.
 pub(crate) fn focus_allows_commands(
     focused_terminal: bool,
     terminal_policy: TerminalKeyPolicy,
