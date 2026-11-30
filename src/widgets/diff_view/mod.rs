@@ -1422,8 +1422,7 @@ impl From<DiffView> for Element {
             if !segmented {
                 if let Some(offset) = view.scroll_offset {
                     area = area.scroll_offset(offset);
-                }
-                if let Some(line) = scroll_to_line {
+                } else if let Some(line) = scroll_to_line {
                     area = area.scroll_to_line(line);
                 }
             }
@@ -1569,8 +1568,7 @@ impl From<DiffView> for Element {
             if !segmented {
                 if let Some(offset) = view.scroll_offset {
                     doc.scroll_offset = Some(offset);
-                }
-                if let Some(line) = scroll_to_line {
+                } else if let Some(line) = scroll_to_line {
                     doc = doc.scroll_to_source_line(line);
                 }
             }

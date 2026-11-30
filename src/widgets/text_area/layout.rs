@@ -166,7 +166,14 @@ impl TextAreaVisualCache {
         }
     }
 
-    /// Lines from the most recently inserted layout pass.
+    /// Find the entry for `key` and make it the latest one.
+    fn promote(&mut self, key: &TextAreaVisualKey) -> Option<&TextAreaVisualCacheEntry> {
+        let idx = self.entries.iter().position(|entry| entry.key == *key)?;
+        self.entries[idx..].rotate_left(1);
+        self.entries.last()
+    }
+
+    /// Lines from the most recent layout pass, whether computed or cached.
     ///
     /// Unlike [`Self::get_lines`], this ignores the cache key, so the returned
     /// byte offsets may belong to an older value of the text (e.g. right after
@@ -972,8 +979,8 @@ pub(crate) fn calculate_text_area_visual_metrics(
         },
     );
 
-    if let Some(cache) = cache.as_ref()
-        && let Some(entry) = cache.entries.iter().find(|e| e.key == cache_key)
+    if let Some(cache) = cache.as_mut()
+        && let Some(entry) = cache.promote(&cache_key)
     {
         let mut geometry = entry.geometry.clone();
         geometry.cursor_visual_line = if text_area.wrap {
