@@ -943,7 +943,10 @@ mod tests {
     use crate::core::node::{NodeId, NodeKind, NodeTree, ScrollbarAxis};
     use crate::layout::LayoutEngine;
     use crate::style::Rect;
-    use crate::widgets::{DocumentView, ScrollBehavior, ScrollView, Text, TextArea};
+    use crate::widgets::{
+        DocumentView, HStack, Orientation, ScrollAxis, ScrollBehavior, ScrollView, Scrollbar, Text,
+        TextArea, VStack,
+    };
 
     use super::{ScrollbarDrag, compute_metrics, drag_cursor_units, handle_drag};
 
@@ -987,6 +990,43 @@ mod tests {
             paint_only: false,
         };
         handle_drag(tree, &drag, 0, y)
+    }
+
+    #[test]
+    fn a_collapsed_linked_scrollbar_stops_an_ongoing_drag() {
+        for (orientation, axis) in [
+            (Orientation::Vertical, ScrollbarAxis::Vertical),
+            (Orientation::Horizontal, ScrollbarAxis::Horizontal),
+        ] {
+            for thickness in [1, 0] {
+                let view: crate::Element = ScrollView::new()
+                    .axis(ScrollAxis::Both)
+                    .children((0..30).map(|_| {
+                        Text::new("a line wider than the view")
+                            .width(Length::Px(30))
+                            .into()
+                    }))
+                    .into();
+                let bar = Scrollbar::new("log").orientation(orientation);
+                let root: crate::Element = match axis {
+                    ScrollbarAxis::Vertical => HStack::new()
+                        .child(view.key("log"))
+                        .child(bar.width(Length::Px(thickness)))
+                        .into(),
+                    ScrollbarAxis::Horizontal => VStack::new()
+                        .child(view.key("log"))
+                        .child(bar.height(Length::Px(thickness)))
+                        .into(),
+                };
+                let mut tree = reconcile(root, 20, 10);
+                let id = tree
+                    .iter()
+                    .find(|node| matches!(node.kind, NodeKind::Scrollbar(_)))
+                    .expect("scrollbar node")
+                    .id;
+                assert_eq!(drag_to(&mut tree, id, axis, 5), thickness == 1, "{axis:?}");
+            }
+        }
     }
 
     #[test]

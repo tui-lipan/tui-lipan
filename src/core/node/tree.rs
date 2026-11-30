@@ -1046,8 +1046,8 @@ impl NodeTree {
     }
 
     /// The view and thumb of a linked scrollbar, or `None` while it has nothing to scroll: its view
-    /// is missing, fits, or does not scroll along its axis. Such a scrollbar neither paints nor
-    /// takes pointer input.
+    /// is missing, fits, or does not scroll along its axis, or its own track has no room. Such a
+    /// scrollbar neither paints nor takes pointer input.
     pub(crate) fn linked_scrollbar(&self, id: NodeId) -> Option<(NodeId, ScrollbarMetrics)> {
         let view = self.linked_scroll_view(id)?;
         let node = self.node(id);
@@ -1056,7 +1056,9 @@ impl NodeTree {
         else {
             return None;
         };
-        if scrollbar.axis == ScrollbarAxis::Vertical && !scroll_view.axis.vertical_enabled() {
+        if scrollbar.track(node.rect).is_empty()
+            || (scrollbar.axis == ScrollbarAxis::Vertical && !scroll_view.axis.vertical_enabled())
+        {
             return None;
         }
         let metrics = scroll_view.scrollbar_metrics(
