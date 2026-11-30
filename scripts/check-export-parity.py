@@ -36,7 +36,7 @@ INDEX_WIDGET_ROW_RE = re.compile(r"^\s*\|\s*`([A-Z][A-Za-z0-9_]*)`\s*\|")
 FORBIDDEN_GENERIC_EXPORTS = frozenset(
     {"Msg", "Step", "State", "Props", "Event", "Node", "Item"}
 )
-PRELUDE_EXPORT_BUDGET = 250
+PRELUDE_EXPORT_BUDGET = 251
 
 PUB_ITEM_RE = re.compile(
     r"pub\s+(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?"

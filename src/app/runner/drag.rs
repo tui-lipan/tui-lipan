@@ -1708,7 +1708,7 @@ impl<C: Component> AppRunner<C> {
         if !self.core.tree.is_valid(id) {
             return 0;
         }
-        let node = self.core.tree.node(id);
+        let node = self.core.tree.node(self.core.tree.scrolled_node(id));
         match axis {
             ScrollbarAxis::Vertical => match &node.kind {
                 NodeKind::List(list) => list.scroll_override.unwrap_or(list.offset),
@@ -1798,7 +1798,7 @@ impl<C: Component> AppRunner<C> {
                 self.drag.active = ActiveDrag::Scrollbar(drag.clone());
                 if self.drag.scrollbar_recalc {
                     if let Some(updated) =
-                        scrollbar::start_drag(self.core.tree.node(drag.id), drag.axis, x, y)
+                        scrollbar::start_drag(&self.core.tree, drag.id, drag.axis, x, y)
                     {
                         self.drag.active = ActiveDrag::Scrollbar(updated);
                     }
@@ -1812,14 +1812,7 @@ impl<C: Component> AppRunner<C> {
                 // Get the current offset before handling drag
                 let old_offset = self.get_scrollbar_offset(drag.id, drag.axis);
 
-                let handled = scrollbar::handle_drag(
-                    self.core.tree.node_mut(drag.id),
-                    drag.axis,
-                    x,
-                    y,
-                    drag.grab_offset,
-                    drag.grab_subcell,
-                );
+                let handled = scrollbar::handle_drag(&mut self.core.tree, drag, x, y);
 
                 // Only return true if the offset actually changed
                 if handled {

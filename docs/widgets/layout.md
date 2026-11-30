@@ -559,6 +559,37 @@ scroll to `file_card_top + hunk_logical_row` for global hunk navigation.
 
 ---
 
+## Scrollbar
+
+A scrollbar for a `ScrollView` placed anywhere else in the tree, such as at the edge of a pane whose
+content is a narrower centered column. The view is named by its element key:
+
+```rust
+HStack::new()
+    .child(Element::from(ScrollView::new().child(content)).key("log"))
+    .child(Scrollbar::new("log"))
+```
+
+Leave the view's own `scrollbar` off. Its content then keeps the same width whether or not it
+overflows, so it stays aligned with its neighbours. Dragging the thumb, clicking the track and
+scrolling the wheel over it move the view along the scrollbar's axis.
+
+It keeps its place in the layout but paints nothing and lets pointer input through while the view
+is missing, fits, or does not scroll along that axis.
+
+Where several views share a key, the nearest one is used: the search widens one ancestor of the
+scrollbar at a time and takes the shallowest match, so a repeated component can reuse one key.
+
+| Prop | Type | Description |
+|------|------|-------------|
+| `target` | `impl Into<Key>` | **Constructor** - element key of the `ScrollView`. A `scroll_state_key` is not matched |
+| `orientation` | `Orientation` | Scrolled axis (default `Vertical`). Also sizes the scrollbar to one cell across that axis. `Horizontal` needs a view that scrolls horizontally |
+| `config` | `ScrollbarConfig` | Thumb and track appearance. `thumb_focus_style` applies while the view has focus; `variant` and `gap` have no effect |
+| `width` | `Length` | Width (default `Px(1)`) |
+| `height` | `Length` | Height (default `Flex(1)`) |
+
+---
+
 ## PanView
 
 Single-child two-dimensional viewport for wide/tall content such as diagrams.

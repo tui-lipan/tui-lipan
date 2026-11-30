@@ -6,7 +6,7 @@
 
 use crate::app::input::handlers::{self, ScrollableTag};
 use crate::core::event::MouseEvent;
-use crate::core::node::{NodeKind, NodeTree};
+use crate::core::node::{NodeKind, NodeTree, ScrollbarAxis};
 use crate::widgets::internal::{ScrollAction, scroll_action_from_mouse_n};
 
 /// Handle scroll wheel events with a coalesced raw wheel-tick count.
@@ -43,7 +43,13 @@ pub(crate) fn scroll_wheel_n(
         return WheelScroll::None;
     };
 
-    let mut cur = Some(hit);
+    // A linked scrollbar passes the wheel to its view, along its own axis.
+    let target = tree.scrolled_node(hit);
+    let along_horizontal_bar = matches!(
+        &tree.node(hit).kind,
+        NodeKind::Scrollbar(scrollbar) if scrollbar.axis == ScrollbarAxis::Horizontal
+    );
+    let mut cur = Some(target);
     while let Some(id) = cur {
         if !tree.is_valid(id) {
             break;
@@ -53,11 +59,17 @@ pub(crate) fn scroll_wheel_n(
         let tag = handlers::classify_scrollable(&tree.node(id).kind);
         let parent = tree.node(id).parent;
 
-        // A plain wheel tick over a horizontal-only ScrollView pans that view
-        // instead of being discarded; `Shift` stays the explicit horizontal
+        // A plain wheel tick over a horizontal-only ScrollView or a horizontal linked
+        // scrollbar pans the view instead of being discarded; `Shift` stays the explicit horizontal
         // override everywhere else.
         let remapped = !event.mods.shift
-            && handlers::scroll_view::wheel_remaps_to_horizontal(&tree.node(id).kind);
+            && (handlers::scroll_view::wheel_remaps_to_horizontal(&tree.node(id).kind)
+                || (along_horizontal_bar
+                    && id == target
+                    && matches!(
+                        &tree.node(id).kind,
+                        NodeKind::ScrollView(view) if view.scroll_wheel
+                    )));
         let scroll_lines = effective_scroll_lines(
             &tree.node(id).kind,
             scroll_ticks,

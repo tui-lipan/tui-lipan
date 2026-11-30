@@ -333,22 +333,12 @@ pub(crate) fn handle_scrollbar_click_test_backend<C: Component>(
     x: u16,
     y: u16,
 ) -> bool {
-    let drag = {
-        let node = backend.core.tree.node(target.id);
-        scrollbar::start_drag(node, target.axis, x, y)
-    };
+    let drag = scrollbar::start_drag(&backend.core.tree, target.id, target.axis, x, y);
     if let Some(drag) = drag {
-        let _ = backend.focus_for_node(target.id);
+        let _ = backend.focus_for_node(backend.core.tree.scrolled_node(target.id));
         backend.drag.active = ActiveDrag::Scrollbar(drag.clone());
         backend.drag.scrollbar_rect = Some(backend.core.tree.node(drag.id).rect);
-        let handled = scrollbar::handle_drag(
-            backend.core.tree.node_mut(drag.id),
-            drag.axis,
-            x,
-            y,
-            drag.grab_offset,
-            drag.grab_subcell,
-        );
+        let handled = scrollbar::handle_drag(&mut backend.core.tree, &drag, x, y);
         if handled {
             scrollbar::remember_scroll_view_input_offset(&mut backend.core.tree, drag.id);
         }
@@ -1438,14 +1428,7 @@ pub(crate) fn dispatch_active_drag_test_backend<C: Component>(
                 return Some(false);
             }
             backend.drag.active = ActiveDrag::Scrollbar(drag_state.clone());
-            let handled = scrollbar::handle_drag(
-                backend.core.tree.node_mut(drag_state.id),
-                drag_state.axis,
-                x,
-                y,
-                drag_state.grab_offset,
-                drag_state.grab_subcell,
-            );
+            let handled = scrollbar::handle_drag(&mut backend.core.tree, &drag_state, x, y);
             if handled {
                 scrollbar::remember_scroll_view_input_offset(&mut backend.core.tree, drag_state.id);
             }

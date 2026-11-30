@@ -43,6 +43,7 @@ constructor_examples! {
     ContextMenu { trigger: Button::new("Menu") };
     ContextProvider { value: 42u32 };
     Divider { orientation: Orientation::Horizontal };
+    Scrollbar { target: "log" };
     DocumentView { value: "Document" };
     DraggableTab { label: "file.rs" } in DraggableTabBar;
     FileTree { root: "/home/user" };

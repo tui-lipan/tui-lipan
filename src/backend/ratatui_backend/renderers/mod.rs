@@ -25,6 +25,7 @@ pub(crate) mod list;
 pub(crate) mod mouse_region;
 pub(crate) mod progress;
 pub(crate) mod scroll_view;
+pub(crate) mod scrollbar;
 pub(crate) mod sequence_diagram;
 pub(crate) mod simple_diagram;
 pub(crate) mod slider;

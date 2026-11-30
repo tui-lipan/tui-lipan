@@ -207,7 +207,7 @@ More: [`docs/testing.md`](docs/testing.md) · [`docs/automation.md`](docs/automa
 
 | Category | Widgets |
 |----------|---------|
-| Layout & composition | `VStack`, `HStack`, `ZStack`, `Canvas`, `Frame`, `Grid`, `Flow`, `ScrollView`, `PanView`, `Center`, `CenterPin`, `Spacer`, `Divider`, `Splitter`, `MouseRegion`, `EffectScope`, `Animated`, `ThemeProvider`, `ContextProvider` |
+| Layout & composition | `VStack`, `HStack`, `ZStack`, `Canvas`, `Frame`, `Grid`, `Flow`, `ScrollView`, `Scrollbar`, `PanView`, `Center`, `CenterPin`, `Spacer`, `Divider`, `Splitter`, `MouseRegion`, `EffectScope`, `Animated`, `ThemeProvider`, `ContextProvider` |
 | Text, media & charts | `Text`, `DocumentView`, `AsciiCanvas`, `BigText`*, `Image`*, `QrCode`*, `Sparkline`, `Chart`, `Heatmap` |
 | Diagrams | `Graph`, `Flowchart`, `SequenceDiagram`, `ClassDiagram`, `StateDiagram`, `ErDiagram`, `GanttDiagram` |
 | Input | `Button`, `Input`, `TextArea`, `DiffView`*, `Checkbox`, `Radio`, `Select`, `ComboBox`, `MultiSelect`, `Slider`, `DatePicker`, `HexArea`, `Hyperlink`, `KeyCapture`, `DragSource`, `DropTarget` |

@@ -5,6 +5,7 @@ use super::overlay::{OverlayRoot, ScrollbarAxis, ScrollbarTarget, ScrollbarZone}
 use crate::core::element::Key;
 use crate::style::{Edge, Rect, Theme};
 use crate::utils::arena::Arena;
+use crate::utils::scrollbar::ScrollbarMetrics;
 use crate::widgets::internal::{FrameJoinOverlap, RememberedScrollAnchor, compute_frame_geometry};
 use crate::widgets::{DecorationPlacement, SingleDocSelection};
 #[cfg(feature = "diff-view")]
@@ -1013,6 +1014,73 @@ impl NodeTree {
         }
     }
 
+    /// The `ScrollView` a linked [`Scrollbar`](crate::widgets::Scrollbar) names: the nearest one
+    /// with its key, searching outwards from the scrollbar and level by level within each ancestor.
+    pub(crate) fn linked_scroll_view(&self, scrollbar: NodeId) -> Option<NodeId> {
+        if !self.is_valid(scrollbar) {
+            return None;
+        }
+        let NodeKind::Scrollbar(link) = &self.node(scrollbar).kind else {
+            return None;
+        };
+        let mut searched = scrollbar;
+        let mut scope = self.node(scrollbar).parent;
+        while let Some(root) = scope.filter(|id| self.is_valid(*id)) {
+            let mut queue = std::collections::VecDeque::from([root]);
+            while let Some(id) = queue.pop_front() {
+                if id == searched || !self.is_valid(id) {
+                    continue;
+                }
+                let node = self.node(id);
+                if node.key.as_ref() == Some(&link.target)
+                    && matches!(node.kind, NodeKind::ScrollView(_))
+                {
+                    return Some(id);
+                }
+                queue.extend(node.children.iter().copied());
+            }
+            searched = root;
+            scope = self.node(root).parent;
+        }
+        None
+    }
+
+    /// The view and thumb of a linked scrollbar, or `None` while it has nothing to scroll: its view
+    /// is missing, fits, or does not scroll along its axis, or its own track has no room. Such a
+    /// scrollbar neither paints nor takes pointer input.
+    pub(crate) fn linked_scrollbar(&self, id: NodeId) -> Option<(NodeId, ScrollbarMetrics)> {
+        let view = self.linked_scroll_view(id)?;
+        let node = self.node(id);
+        let (NodeKind::Scrollbar(scrollbar), NodeKind::ScrollView(scroll_view)) =
+            (&node.kind, &self.node(view).kind)
+        else {
+            return None;
+        };
+        if scrollbar.track(node.rect).is_empty()
+            || (scrollbar.axis == ScrollbarAxis::Vertical && !scroll_view.axis.vertical_enabled())
+        {
+            return None;
+        }
+        let metrics = scroll_view.scrollbar_metrics(
+            scrollbar.axis,
+            scrollbar.track_len(node.rect),
+            scrollbar.half_cell(),
+        )?;
+        Some((view, metrics))
+    }
+
+    fn is_inactive_scrollbar(&self, id: NodeId) -> bool {
+        self.is_valid(id)
+            && matches!(self.node(id).kind, NodeKind::Scrollbar(_))
+            && self.linked_scrollbar(id).is_none()
+    }
+
+    /// The node whose content a scrollbar on `id` scrolls: the linked view for a `Scrollbar`,
+    /// and `id` itself for every widget that draws its own.
+    pub(crate) fn scrolled_node(&self, id: NodeId) -> NodeId {
+        self.linked_scroll_view(id).unwrap_or(id)
+    }
+
     pub(crate) fn scrollbar_target_at(&self, x: i16, y: i16) -> Option<ScrollbarTarget> {
         let vertical = self
             .scrollbar_zones_by_x
@@ -1020,7 +1088,9 @@ impl NodeTree {
             // Iterate in reverse to respect z-order (last-registered/top-most first)
             .and_then(|zones| {
                 zones.iter().rev().find(|zone| {
-                    zone.contains(x, y) && self.scrollbar_zone_visible_at(zone.id, x, y)
+                    zone.contains(x, y)
+                        && !self.is_inactive_scrollbar(zone.id)
+                        && self.scrollbar_zone_visible_at(zone.id, x, y)
                 })
             });
 
@@ -1032,10 +1102,11 @@ impl NodeTree {
         }
 
         let horizontal = self.scrollbar_zones_by_y.get(&y).and_then(|zones| {
-            zones
-                .iter()
-                .rev()
-                .find(|zone| zone.contains(x, y) && self.scrollbar_zone_visible_at(zone.id, x, y))
+            zones.iter().rev().find(|zone| {
+                zone.contains(x, y)
+                    && !self.is_inactive_scrollbar(zone.id)
+                    && self.scrollbar_zone_visible_at(zone.id, x, y)
+            })
         });
 
         horizontal.map(|zone| ScrollbarTarget {
@@ -1901,6 +1972,10 @@ impl NodeTree {
                 && !done.children.is_empty()
                 && !matches!(kind, TestKind::DropTarget(targets) if targets.contains(&done.id))
             {
+                continue;
+            }
+
+            if self.is_inactive_scrollbar(done.id) {
                 continue;
             }
 

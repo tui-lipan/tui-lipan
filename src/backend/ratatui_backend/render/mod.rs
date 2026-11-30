@@ -1769,6 +1769,15 @@ fn render_node(
         NodeKind::Divider(divider_node) => {
             render_divider_node(state, node, divider_node, rect, clip_bounds);
         }
+        NodeKind::Scrollbar(scrollbar) => {
+            crate::backend::ratatui_backend::renderers::scrollbar::render_scrollbar_node(
+                state,
+                node,
+                scrollbar,
+                rect,
+                clip_bounds,
+            );
+        }
         NodeKind::Button(node) => {
             render_button_node(state, node_id, node, rect, rrect, clip_bounds);
         }

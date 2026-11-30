@@ -110,12 +110,12 @@ pub use crate::widgets::{
     MultiSelectChangeEvent, MultiSelectCommitEvent, MultiSelectItem, NodeShape, Orientation,
     Overflow, PaginationAction, PaginationBar, PaginationState, PanEvent, PanView, Popover,
     PopoverPlacement, ProgressBar, ProgressEvent, ProgressStyle, ProgressTextPosition, Radio,
-    RadioLayout, ScrollEvent, ScrollKeymap, ScrollView, SearchEvent, SearchItem, SearchPalette,
-    Select, SequenceDiagram, SequenceMessage, Slider, Spacer, Sparkline, SparklineVariant, Spinner,
-    SpinnerSpeed, SpinnerStyle, Splitter, SplitterResizeEvent, StateDiagram, StatusBar, Tab, Table,
-    TableCell, TableEvent, TableRow, Tabs, TabsEvent, Text, TextArea, TextAreaEvent,
-    TextAreaLineNumberMode, ThemeProvider, Toast, Tooltip, TooltipConfig, Tree, TreeEvent,
-    TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
+    RadioLayout, ScrollEvent, ScrollKeymap, ScrollView, Scrollbar, SearchEvent, SearchItem,
+    SearchPalette, Select, SequenceDiagram, SequenceMessage, Slider, Spacer, Sparkline,
+    SparklineVariant, Spinner, SpinnerSpeed, SpinnerStyle, Splitter, SplitterResizeEvent,
+    StateDiagram, StatusBar, Tab, Table, TableCell, TableEvent, TableRow, Tabs, TabsEvent, Text,
+    TextArea, TextAreaEvent, TextAreaLineNumberMode, ThemeProvider, Toast, Tooltip, TooltipConfig,
+    Tree, TreeEvent, TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
 };
 pub use crate::widgets::{RadioEvent, SelectEvent};
 

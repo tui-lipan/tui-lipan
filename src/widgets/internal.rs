@@ -86,6 +86,7 @@ pub(crate) use super::scroll_view::{
     RememberedScrollAnchor, ScrollViewNode, ScrollViewReconcile, measure_scroll_view,
     reconcile_scroll_view,
 };
+pub(crate) use super::scrollbar::{ScrollbarNode, measure_scrollbar, reconcile_scrollbar};
 pub(crate) use super::sequence_diagram::{
     PositionedFragment, PositionedMessage, SequenceDiagramNode, autonumber_rect,
     measure_sequence_diagram, reconcile_sequence_diagram_with_width,

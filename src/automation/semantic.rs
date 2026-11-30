@@ -539,7 +539,7 @@ fn click_reaches_only_child(
     // A scrollbar that can start a drag consumes the press before any widget click. One with
     // nothing to scroll lets the click fall through, so only a usable scrollbar blocks it.
     if let Some(scrollbar) = tree.scrollbar_target_at(x, y)
-        && crate::app::input::scrollbar::start_drag(tree.node(scrollbar.id), scrollbar.axis, px, py)
+        && crate::app::input::scrollbar::start_drag(tree, scrollbar.id, scrollbar.axis, px, py)
             .is_some()
     {
         return false;
@@ -953,6 +953,8 @@ fn supports_semantic_click(node: &Node) -> bool {
                 || tabs.on_close.is_some()
                 || tabs.on_click.is_some()
         }
+        // A track scrolls its view; it is not a control of its own.
+        NodeKind::Scrollbar(_) => false,
         _ => node.has_on_click(),
     }
 }

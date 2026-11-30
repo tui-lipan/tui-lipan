@@ -483,7 +483,12 @@ pub(crate) fn transition_selection_clear<C: Component, T: MouseDispatchCtx<C>>(
     }
     let keep_selection = hit_before_resolve
         .and_then(|id| ctx.selection_owner_for_node(id))
-        .or_else(|| scrollbar_target.and_then(|target| ctx.selection_owner_for_node(target.id)));
+        .or_else(|| {
+            scrollbar_target.and_then(|target| {
+                let scrolled = ctx.tree().scrolled_node(target.id);
+                ctx.selection_owner_for_node(scrolled)
+            })
+        });
     ctx.clear_selectable_widget_selections(keep_selection)
 }
 

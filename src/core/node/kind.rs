@@ -183,6 +183,7 @@ macro_rules! node_kind_delegate_match {
             Self::Tabs(n) => n.$method($($arg),*),
             Self::DraggableTabBar(n) => n.$method($($arg),*),
             Self::Divider(n) => n.$method($($arg),*),
+            Self::Scrollbar(n) => n.$method($($arg),*),
             Self::Spacer(n) => n.$method($($arg),*),
             Self::KeyCapture(n) => n.$method($($arg),*),
             Self::Checkbox(n) => n.$method($($arg),*),
@@ -365,6 +366,9 @@ pub(crate) enum NodeKind {
 
     /// Divider node.
     Divider(crate::widgets::internal::DividerNode),
+
+    /// Linked scrollbar node.
+    Scrollbar(crate::widgets::internal::ScrollbarNode),
 
     /// Spacer node.
     Spacer(crate::widgets::internal::SpacerNode),

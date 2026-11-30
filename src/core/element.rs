@@ -19,8 +19,8 @@ use crate::widgets::{
     Animated, AsciiCanvas, Button, Canvas, Center, CenterPin, Chart, Checkbox, ClassDiagram,
     Divider, DocumentView, DragSource, DraggableTabBar, DropTarget, EffectScope, ErDiagram, Flow,
     Flowchart, Frame, GanttDiagram, Graph, Grid, HStack, Heatmap, HexArea, Input, KeyCapture, List,
-    MouseRegion, PanView, ProgressBar, ScrollView, SequenceDiagram, Spacer, Spinner, Splitter,
-    StateDiagram, StatusBarLayout, Tabs, Text, VStack, ZStack,
+    MouseRegion, PanView, ProgressBar, ScrollView, Scrollbar, SequenceDiagram, Spacer, Spinner,
+    Splitter, StateDiagram, StatusBarLayout, Tabs, Text, VStack, ZStack,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -519,6 +519,8 @@ pub(crate) enum ElementKind {
     Frame(Frame),
     /// Divider line.
     Divider(Divider),
+    /// Scrollbar linked to a scroll view elsewhere.
+    Scrollbar(Scrollbar),
     /// Flexible empty space.
     Spacer(Spacer),
     /// Invisible focus target that hands every key to one handler.

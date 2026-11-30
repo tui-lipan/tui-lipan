@@ -1711,7 +1711,8 @@ fn split_diff_document_view_horizontal_drag_reaches_max_offset() {
     assert_eq!(target.axis, crate::core::node::ScrollbarAxis::Horizontal);
 
     let drag = crate::app::input::scrollbar::start_drag(
-        tree.node(right_doc_id),
+        &tree,
+        right_doc_id,
         crate::core::node::ScrollbarAxis::Horizontal,
         metrics.inner.x as u16,
         metrics.inner.y as u16,
@@ -1722,14 +1723,8 @@ fn split_diff_document_view_horizontal_drag_reaches_max_offset() {
         .inner
         .x
         .saturating_add(metrics.inner.w.saturating_sub(1) as i16) as u16;
-    let handled = crate::app::input::scrollbar::handle_drag(
-        tree.node_mut(right_doc_id),
-        crate::core::node::ScrollbarAxis::Horizontal,
-        end_x,
-        metrics.inner.y as u16,
-        drag.grab_offset,
-        drag.grab_subcell,
-    );
+    let handled =
+        crate::app::input::scrollbar::handle_drag(&mut tree, &drag, end_x, metrics.inner.y as u16);
     assert!(handled);
 
     let NodeKind::DocumentView(doc) = &tree.node(right_doc_id).kind else {
@@ -1787,7 +1782,8 @@ fn split_diff_document_view_example_geometry_preserves_full_h_scroll_after_recon
     assert!(metrics.core.max_offset > 1);
 
     let drag = crate::app::input::scrollbar::start_drag(
-        tree.node(right_doc_id),
+        &tree,
+        right_doc_id,
         crate::core::node::ScrollbarAxis::Horizontal,
         metrics.inner.x as u16,
         metrics.inner.y as u16,
@@ -1798,14 +1794,8 @@ fn split_diff_document_view_example_geometry_preserves_full_h_scroll_after_recon
         .inner
         .x
         .saturating_add(metrics.inner.w.saturating_sub(1) as i16) as u16;
-    let handled = crate::app::input::scrollbar::handle_drag(
-        tree.node_mut(right_doc_id),
-        crate::core::node::ScrollbarAxis::Horizontal,
-        end_x,
-        metrics.inner.y as u16,
-        drag.grab_offset,
-        drag.grab_subcell,
-    );
+    let handled =
+        crate::app::input::scrollbar::handle_drag(&mut tree, &drag, end_x, metrics.inner.y as u16);
     assert!(handled);
 
     LayoutEngine::reconcile_with_focus(&mut tree, &root, bounds, None);
@@ -2007,7 +1997,8 @@ fn split_diff_text_area_horizontal_drag_reaches_max_offset() {
     assert_eq!(target.axis, crate::core::node::ScrollbarAxis::Horizontal);
 
     let drag = crate::app::input::scrollbar::start_drag(
-        tree.node(right_area_id),
+        &tree,
+        right_area_id,
         crate::core::node::ScrollbarAxis::Horizontal,
         metrics.inner.x as u16,
         metrics.inner.y as u16,
@@ -2018,14 +2009,8 @@ fn split_diff_text_area_horizontal_drag_reaches_max_offset() {
         .inner
         .x
         .saturating_add(metrics.inner.w.saturating_sub(1) as i16) as u16;
-    let handled = crate::app::input::scrollbar::handle_drag(
-        tree.node_mut(right_area_id),
-        crate::core::node::ScrollbarAxis::Horizontal,
-        end_x,
-        metrics.inner.y as u16,
-        drag.grab_offset,
-        drag.grab_subcell,
-    );
+    let handled =
+        crate::app::input::scrollbar::handle_drag(&mut tree, &drag, end_x, metrics.inner.y as u16);
     assert!(handled);
 
     let NodeKind::TextArea(area) = &tree.node(right_area_id).kind else {

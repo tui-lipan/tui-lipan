@@ -22,9 +22,9 @@ use crate::widgets::internal::{
     reconcile_er_diagram, reconcile_flow, reconcile_flowchart, reconcile_frame,
     reconcile_gantt_diagram, reconcile_graph, reconcile_grid, reconcile_hex_area, reconcile_hstack,
     reconcile_list, reconcile_mouse_region, reconcile_pan_view, reconcile_progress_bar,
-    reconcile_scroll_view, reconcile_slider, reconcile_spacer, reconcile_spinner,
-    reconcile_state_diagram, reconcile_status_bar_layout, reconcile_tabs, reconcile_text,
-    reconcile_text_area, reconcile_vstack, reconcile_zstack,
+    reconcile_scroll_view, reconcile_scrollbar, reconcile_slider, reconcile_spacer,
+    reconcile_spinner, reconcile_state_diagram, reconcile_status_bar_layout, reconcile_tabs,
+    reconcile_text, reconcile_text_area, reconcile_vstack, reconcile_zstack,
 };
 
 pub(crate) struct ElementReconcile<'a> {
@@ -357,6 +357,9 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
                 constraints: &resolved_layout,
             },
         ),
+        ElementKind::Scrollbar(scrollbar) => {
+            reconcile_scrollbar(ctx.tree, id, scrollbar, rect, &resolved_layout)
+        }
         ElementKind::Spacer(spacer) => {
             reconcile_spacer(ctx.tree, id, spacer, rect, &resolved_layout)
         }

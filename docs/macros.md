@@ -227,6 +227,7 @@ For `ListItem`, use `label`: its `content:` key sets a composed row element
 | `Slider` | `value` | `Slider { value: 0.5 }` |
 | `Image` | `src` | `Image { src: "logo.png" }` |
 | `Divider` | `orientation` | `Divider { orientation: Orientation::Horizontal }` |
+| `Scrollbar` | `target` | `Scrollbar { target: "log" }` |
 | `Splitter` | `orientation` | `Splitter { orientation: Orientation::Vertical }` |
 | `AsciiCanvas` | `lines` | `AsciiCanvas { lines: vec!["..."] }` |
 | `ContextMenu` | `trigger` | `ContextMenu { trigger: btn }` |

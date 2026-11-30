@@ -3,7 +3,7 @@
 pub struct UiSnapshotOptions {
     /// Include zero-area layout nodes.
     pub include_zero_area: bool,
-    /// Include spacers and empty dividers.
+    /// Include spacers, empty dividers and linked scrollbars.
     pub include_chrome: bool,
     /// Maximum list/table item labels emitted per widget.
     pub max_list_items: usize,

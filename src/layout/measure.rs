@@ -17,10 +17,10 @@ use crate::widgets::internal::{
     measure_drop_target, measure_effect_scope, measure_er_diagram, measure_flow, measure_flowchart,
     measure_frame, measure_frame_within, measure_gantt_diagram, measure_graph, measure_grid,
     measure_heatmap, measure_hex_area, measure_input, measure_mouse_region, measure_pan_view,
-    measure_progress_bar, measure_scroll_view, measure_sequence_diagram, measure_slider,
-    measure_spacer, measure_sparkline, measure_spinner, measure_splitter, measure_stack,
-    measure_state_diagram, measure_status_bar_layout, measure_tabs, measure_text_area,
-    measure_text_area_constrained,
+    measure_progress_bar, measure_scroll_view, measure_scrollbar, measure_sequence_diagram,
+    measure_slider, measure_spacer, measure_sparkline, measure_spinner, measure_splitter,
+    measure_stack, measure_state_diagram, measure_status_bar_layout, measure_tabs,
+    measure_text_area, measure_text_area_constrained,
 };
 
 use crate::style::{Edge, Length};
@@ -624,6 +624,7 @@ fn min_size_unconstrained_constrained(
         ElementKind::CenterPin(cp) => measure_center_pin(cp, max_w, max_h),
         ElementKind::Frame(frame) => measure_frame(frame, max_w, max_h).outer_size(),
         ElementKind::Divider(d) => measure_divider(d),
+        ElementKind::Scrollbar(s) => measure_scrollbar(s),
         ElementKind::Spacer(s) => measure_spacer(s),
         ElementKind::KeyCapture(capture) => crate::widgets::internal::measure_key_capture(capture),
         ElementKind::Sparkline(s) => measure_sparkline(s),
