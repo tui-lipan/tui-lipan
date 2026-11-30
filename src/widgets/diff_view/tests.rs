@@ -2679,3 +2679,238 @@ fn unified_numbering_uses_before_for_removed_and_after_otherwise() {
         .expect("expected added line in unified diff");
     assert!(added.prefix.starts_with("2 "));
 }
+
+#[test]
+fn a_scroll_anchor_restores_the_line_in_another_layout() {
+    // Long lines wrap differently per layout, and unified splits each replacement in two.
+    let mut patch = String::new();
+    for hunk in 0..4 {
+        let start = hunk * 20 + 1;
+        patch.push_str(&format!("@@ -{start},4 +{start},4 @@\n"));
+        patch.push_str(&format!(" before-{hunk}\n"));
+        for sign in ["-old", "+new"] {
+            for row in 0..2 {
+                let tail = "word ".repeat(14);
+                patch.push_str(&format!("{sign}-{hunk}-{row} {tail}\n"));
+            }
+        }
+        patch.push_str(&format!(" after-{hunk}\n"));
+    }
+    let events = Rc::new(RefCell::new(Vec::<DiffScrollEvent>::new()));
+    let build = |backend, mode, width, anchor: Option<DiffLineAnchor>| {
+        let sink = Rc::clone(&events);
+        let mut view = DiffView::from_patch(patch.as_str())
+            .backend(backend)
+            .mode(mode)
+            .wrap(true)
+            .panels_border(false)
+            .on_scroll(Callback::new(move |event| sink.borrow_mut().push(event)));
+        if let Some(anchor) = anchor {
+            view = view.scroll_to_anchor(anchor);
+        }
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: 8,
+        };
+        let mut tree = NodeTree::new();
+        LayoutEngine::reconcile_with_focus(&mut tree, &view.into(), rect, None);
+        tree
+    };
+    let first_pane = |tree: &NodeTree| {
+        tree.iter()
+            .find(|node| matches!(node.kind, NodeKind::TextArea(_) | NodeKind::DocumentView(_)))
+            .expect("pane")
+            .id
+    };
+    let top_line = |tree: &NodeTree, id| {
+        let (text, line) = match &tree.node(id).kind {
+            NodeKind::TextArea(area) => (
+                area.value.to_string(),
+                area.visual_cache.source_line_at(area.scroll_offset),
+            ),
+            NodeKind::DocumentView(doc) => (
+                doc.value.to_string(),
+                doc.visual_cache
+                    .source_line_map
+                    .get(doc.scroll_offset)
+                    .copied(),
+            ),
+            _ => unreachable!(),
+        };
+        text.lines().nth(line.unwrap()).unwrap().to_string()
+    };
+
+    use DiffViewMode::{Split, Unified};
+    for backend in [DiffViewBackend::TextArea, DiffViewBackend::DocumentView] {
+        for (from, to) in [(Split, Unified), (Unified, Split), (Split, Split)] {
+            for rows in [1, 9, 20] {
+                events.borrow_mut().clear();
+                let mut tree = build(backend, from, 90, None);
+                let id = first_pane(&tree);
+                let action = crate::widgets::internal::ScrollAction::LineDown(rows);
+                match backend {
+                    DiffViewBackend::TextArea => {
+                        crate::app::input::handlers::text_area::handle_scroll(
+                            &mut tree, id, action, false,
+                        )
+                    }
+                    DiffViewBackend::DocumentView => {
+                        crate::app::input::handlers::document_view::handle_scroll(
+                            &mut tree, id, action,
+                        )
+                    }
+                };
+                let event = *events.borrow().last().expect("scroll event");
+                let anchor = event.anchor.expect("anchor");
+                let restored = build(backend, to, 60, Some(anchor));
+                let line = anchor.old_line.expect("old line");
+                let (hunk, row) = ((line - 1) / 20, (line - 1) % 20);
+                let expected = match row {
+                    0 => format!("before-{hunk}"),
+                    1 | 2 => format!("old-{hunk}-{} ", row - 1),
+                    _ => format!("after-{hunk}"),
+                };
+                let top = top_line(&restored, first_pane(&restored));
+                assert!(
+                    top.contains(&expected),
+                    "{backend:?} {from:?}->{to:?} by {rows}: {top:?} is not {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scroll_anchor_on_a_hidden_line_lands_on_the_next_line_of_its_hunk() {
+    let anchors = [
+        Some(DiffLineAnchor::new(Some(2), Some(2)).with_hunk_index(0)),
+        Some(DiffLineAnchor::new(Some(9), Some(9)).with_hunk_index(0)),
+        Some(DiffLineAnchor::new(Some(5), Some(5)).with_hunk_index(1)),
+    ];
+    let row = |line, hunk| {
+        let target = DiffLineAnchor::new(Some(line), Some(line)).with_hunk_index(hunk);
+        anchor_row(&anchors, target)
+    };
+    assert_eq!(row(4, 0), Some(1));
+    assert_eq!(row(5, 1), Some(2));
+    assert_eq!(row(10, 0), None);
+}
+
+const SCROLL_STATE_RECT: Rect = Rect {
+    x: 0,
+    y: 0,
+    w: 60,
+    h: 6,
+};
+
+fn wrapped_patch(first_line: usize, rows: usize) -> String {
+    let mut patch = format!("@@ -{first_line},{rows} +{first_line},{rows} @@\n");
+    for row in 0..rows {
+        patch.push_str(&format!(" row-{row} {}\n", "word ".repeat(20)));
+    }
+    patch
+}
+
+fn reconcile_diff(tree: &mut NodeTree, view: DiffView, width: u16) -> NodeId {
+    let rect = Rect {
+        w: width,
+        ..SCROLL_STATE_RECT
+    };
+    let view = view.wrap(true).panels_border(false);
+    LayoutEngine::reconcile_with_focus(tree, &view.into(), rect, None);
+    tree.iter()
+        .find(|node| matches!(node.kind, NodeKind::TextArea(_) | NodeKind::DocumentView(_)))
+        .expect("pane")
+        .id
+}
+
+fn scroll_pane(tree: &mut NodeTree, id: NodeId, rows: usize) {
+    use crate::app::input::handlers::{document_view, text_area};
+    let action = crate::widgets::internal::ScrollAction::LineDown(rows);
+    if matches!(tree.node(id).kind, NodeKind::TextArea(_)) {
+        text_area::handle_scroll(tree, id, action, false);
+    } else {
+        document_view::handle_scroll(tree, id, action);
+    }
+}
+
+fn pane_offset(tree: &NodeTree, id: NodeId) -> usize {
+    match &tree.node(id).kind {
+        NodeKind::TextArea(area) => area.scroll_offset,
+        NodeKind::DocumentView(doc) => doc.scroll_offset,
+        _ => unreachable!(),
+    }
+}
+
+fn recording(events: &Rc<RefCell<Vec<DiffScrollEvent>>>) -> Callback<DiffScrollEvent> {
+    let events = Rc::clone(events);
+    Callback::new(move |event| events.borrow_mut().push(event))
+}
+
+#[test]
+fn a_scroll_anchor_is_right_after_returning_to_an_earlier_width() {
+    let patch = wrapped_patch(1, 40);
+    for backend in [DiffViewBackend::TextArea, DiffViewBackend::DocumentView] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let build = || {
+            DiffView::from_patch(patch.as_str())
+                .backend(backend)
+                .mode(DiffViewMode::Unified)
+                .scrollbar(false)
+                .h_scrollbar(false)
+                .height(Length::Flex(1))
+                .on_scroll(recording(&events))
+        };
+        let scrolled = |widths: &[u16]| {
+            let mut tree = NodeTree::new();
+            let mut pane = None;
+            for &width in widths {
+                pane = Some(reconcile_diff(&mut tree, build(), width));
+            }
+            scroll_pane(&mut tree, pane.unwrap(), 25);
+            events.borrow_mut().pop().expect("scroll event").anchor
+        };
+        assert_eq!(scrolled(&[60, 30, 60]), scrolled(&[60]), "{backend:?}");
+    }
+}
+
+#[test]
+fn a_scroll_event_from_replaced_content_anchors_to_the_new_patch() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let build = |patch: String| {
+        DiffView::from_patch(patch)
+            .mode(DiffViewMode::Unified)
+            .on_scroll(recording(&events))
+    };
+    let mut tree = NodeTree::new();
+    let pane = reconcile_diff(&mut tree, build(wrapped_patch(1, 40)), 60);
+    scroll_pane(&mut tree, pane, 60);
+    events.borrow_mut().clear();
+
+    reconcile_diff(&mut tree, build(wrapped_patch(501, 10)), 60);
+    let event = events.borrow_mut().pop().expect("clamping scrolls");
+    let line = event.anchor.and_then(|anchor| anchor.old_line);
+    assert!(line.is_some_and(|line| line >= 501), "{line:?}");
+}
+
+#[test]
+fn a_controlled_offset_wins_over_a_target_added_later() {
+    let patch = wrapped_patch(1, 40);
+    let target = DiffLineAnchor::new(Some(20), Some(20)).with_hunk_index(0);
+    for backend in [DiffViewBackend::TextArea, DiffViewBackend::DocumentView] {
+        let build = || {
+            DiffView::from_patch(patch.as_str())
+                .backend(backend)
+                .mode(DiffViewMode::Unified)
+                .scroll_offset(5)
+        };
+        let mut tree = NodeTree::new();
+        reconcile_diff(&mut tree, build(), 60);
+        for _ in 0..2 {
+            let pane = reconcile_diff(&mut tree, build().scroll_to_anchor(target), 60);
+            assert_eq!(pane_offset(&tree, pane), 5, "{backend:?}");
+        }
+    }
+}

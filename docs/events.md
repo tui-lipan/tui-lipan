@@ -221,6 +221,7 @@ Emitted by: `ScrollView::on_scroll` (including reconcile-time sync when the cont
 pub struct ScrollEvent {
     pub offset: usize,           // New scroll offset (row index)
     pub metrics: ScrollMetrics,   // Viewport metrics
+    pub source_line: Option<usize>, // Zero-based source line at `offset` (DocumentView, TextArea)
 }
 
 pub struct ScrollMetrics {
@@ -318,6 +319,7 @@ Emitted by: `DiffView::on_scroll`
 pub struct DiffScrollEvent {
     pub pane: DiffPane,      // Which pane emitted the event
     pub scroll: ScrollEvent, // Underlying scroll payload
+    pub anchor: Option<DiffLineAnchor>, // Source line at the top; survives mode and width changes
 }
 
 pub enum DiffPane {

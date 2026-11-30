@@ -239,6 +239,7 @@ pub(crate) fn scroll_by_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent
             cb.emit(ScrollEvent {
                 offset: next,
                 metrics,
+                source_line: None,
             });
         }
     } else if has_cancel_target {
@@ -400,6 +401,7 @@ pub(crate) fn handle_scroll(
         cb.emit(ScrollEvent {
             offset: next,
             metrics,
+            source_line: None,
         });
     }
     true

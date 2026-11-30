@@ -805,6 +805,7 @@ fn scroll_to_pointer(
                 cb.emit(ScrollEvent {
                     offset: new_row,
                     metrics,
+                    source_line: None,
                 });
                 true
             }
@@ -833,6 +834,7 @@ fn scroll_to_pointer(
                 cb.emit(ScrollEvent {
                     offset: next_scrollback,
                     metrics,
+                    source_line: None,
                 });
                 true
             }
@@ -863,6 +865,7 @@ fn scroll_to_pointer(
                 cb.emit(ScrollEvent {
                     offset: new_offset,
                     metrics: metrics_data,
+                    source_line: ta.visual_cache.source_line_at(new_offset),
                 });
                 true
             }
@@ -884,6 +887,7 @@ fn scroll_to_pointer(
                     cb.emit(ScrollEvent {
                         offset: new_offset,
                         metrics: metrics_data,
+                        source_line: dv.visual_cache.source_line_map.get(new_offset).copied(),
                     });
                 }
                 true

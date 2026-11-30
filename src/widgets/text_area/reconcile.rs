@@ -89,8 +89,6 @@ pub fn reconcile_text_area(
             old_cursor,
             old_value,
             old_override,
-            old_on_scroll,
-            old_on_scroll_to,
             old_h_override,
             old_h_scroll_offset,
             old_visual_cache,
@@ -108,8 +106,6 @@ pub fn reconcile_text_area(
                 node.cursor,
                 node.value.clone(),
                 node.scroll_override,
-                node.on_scroll.clone(),
-                node.on_scroll_to.clone(),
                 node.h_scroll_override,
                 node.h_scroll_offset,
                 node.visual_cache.clone(),
@@ -127,8 +123,6 @@ pub fn reconcile_text_area(
                 0,
                 0,
                 std::sync::Arc::from(""),
-                None,
-                None,
                 None,
                 None,
                 0,
@@ -159,11 +153,7 @@ pub fn reconcile_text_area(
             && text_area.scroll_offset.is_none()
             && text_area.scroll_to_line.is_none()
         {
-            old_visual_cache.latest_lines().and_then(|lines| {
-                lines
-                    .get(old_offset)
-                    .map(|line| line.line_num.saturating_sub(1))
-            })
+            old_visual_cache.source_line_at(old_offset)
         } else {
             None
         };
@@ -317,7 +307,17 @@ pub fn reconcile_text_area(
                 visible: visible_lines.min(geometry.total_visual_lines),
                 max_offset,
             };
-            pending_scroll_event = Some((new_offset, metrics, old_on_scroll_to, old_on_scroll));
+            let event = ScrollEvent {
+                offset: new_offset,
+                metrics,
+                source_line: visual_cache.source_line_at(new_offset),
+            };
+            // The new callbacks: the event describes the new content.
+            pending_scroll_event = Some((
+                event,
+                text_area.on_scroll_to.clone(),
+                text_area.on_scroll.clone(),
+            ));
         }
 
         let mut h_scroll_offset = if !h_visible || geometry.content_width == 0 {
@@ -411,11 +411,11 @@ pub fn reconcile_text_area(
         }
     }
 
-    if let Some((offset, metrics, on_scroll_to, on_scroll)) = pending_scroll_event {
+    if let Some((event, on_scroll_to, on_scroll)) = pending_scroll_event {
         if let Some(cb) = on_scroll_to.as_ref() {
-            cb.emit(offset);
+            cb.emit(event.offset);
         } else if let Some(cb) = on_scroll.as_ref() {
-            cb.emit(ScrollEvent { offset, metrics });
+            cb.emit(event);
         }
     }
 

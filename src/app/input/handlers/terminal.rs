@@ -476,6 +476,7 @@ pub(crate) fn handle_scroll(
         cb.emit(ScrollEvent {
             offset: next_scrollback,
             metrics,
+            source_line: None,
         });
     }
     true

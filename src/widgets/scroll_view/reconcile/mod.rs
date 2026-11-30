@@ -1236,6 +1236,7 @@ pub(crate) fn reconcile_scroll_view(
                 visible: visible_rows,
                 max_offset,
             },
+            source_line: None,
         });
     }
 
