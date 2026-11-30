@@ -928,6 +928,16 @@ mod tests {
     };
 
     #[test]
+    fn center_rect_keeps_a_percentage_frame_width_over_wider_content() {
+        let content: Element = Frame::new()
+            .width(Length::Percent(50))
+            .child(sized_element(60, 1))
+            .into();
+
+        assert_eq!(resolve_center_rect(&content, FORTY_BY_TWENTY, None).w, 20);
+    }
+
+    #[test]
     fn center_rect_resolves_a_percentage_cap_once() {
         // The content's 50% cap resolves against the screen, giving 20. Measuring the content
         // within that 20 must not resolve its 50% again and squeeze it to 10.
