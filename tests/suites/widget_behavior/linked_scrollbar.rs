@@ -175,3 +175,100 @@ fn horizontal_scrollbars_scroll_sideways() {
     );
     assert_eq!(symbol(&mut backend, WIDTH - 1, 0), "z");
 }
+
+#[test]
+fn a_sibling_view_is_nearer_than_a_nested_one() {
+    fn nested() -> Element {
+        VStack::new()
+            .child(VStack::new().child(VStack::new().child(rows("a", 40).key("log"))))
+            .child(rows("b", 40).key("log"))
+            .child(Scrollbar::new("log").height(Length::Px(2)))
+            .into()
+    }
+    let mut backend = backend(nested);
+    assert_eq!(text(&mut backend, 4), "b0");
+    mouse(&mut backend, MouseKind::ScrollDown, 0, HEIGHT - 2);
+    assert_eq!(text(&mut backend, 0), "a0");
+    assert_ne!(text(&mut backend, 4), "b0");
+}
+
+#[test]
+fn it_leaves_an_axis_the_view_does_not_scroll() {
+    fn sideways() -> Element {
+        let rows = (0..40).map(|row| Text::new(format!("r{row}")).into());
+        let view: Element = ScrollView::new()
+            .axis(ScrollAxis::Horizontal)
+            .children(rows)
+            .into();
+        HStack::new()
+            .child(view.key("log"))
+            .child(Scrollbar::new("log"))
+            .into()
+    }
+    let mut backend = backend(sideways);
+    let x = WIDTH - 1;
+    assert_eq!(symbol(&mut backend, x, 0), " ");
+    mouse(&mut backend, MouseKind::Down(MouseButton::Left), x, 0);
+    mouse(
+        &mut backend,
+        MouseKind::Drag(MouseButton::Left),
+        x,
+        HEIGHT - 1,
+    );
+    assert_eq!(text(&mut backend, 0), "r0");
+}
+
+#[test]
+fn an_inactive_scrollbar_lets_pointer_input_through() {
+    fn layered() -> Element {
+        let below: Element = ScrollView::new()
+            .scrollbar(true)
+            .children((0..40).map(|row| Text::new(format!("r{row}")).into()))
+            .into();
+        let bar = HStack::new()
+            .child(Spacer::new())
+            .child(Scrollbar::new("missing"));
+        ZStack::new()
+            .passthrough(true)
+            .child(below)
+            .child(bar)
+            .into()
+    }
+    let x = WIDTH - 1;
+    let mut wheeled = backend(layered);
+    mouse(&mut wheeled, MouseKind::ScrollDown, x, 5);
+    assert_ne!(text(&mut wheeled, 0), "r0");
+
+    let mut dragged = backend(layered);
+    mouse(&mut dragged, MouseKind::Down(MouseButton::Left), x, 0);
+    mouse(
+        &mut dragged,
+        MouseKind::Drag(MouseButton::Left),
+        x,
+        HEIGHT - 1,
+    );
+    assert_eq!(text(&mut dragged, HEIGHT - 1), "r39");
+}
+
+#[test]
+fn wheel_over_a_horizontal_scrollbar_scrolls_sideways() {
+    fn both() -> Element {
+        let rows = (0..40).map(|_| {
+            Text::new("abcdefghijklmnopqrstuvwxyz")
+                .width(Length::Px(26))
+                .into()
+        });
+        let view: Element = ScrollView::new()
+            .axis(ScrollAxis::Both)
+            .on_scroll(Callback::new(|_| panic!("scrolled vertically")))
+            .children(rows)
+            .into();
+        VStack::new()
+            .child(view.key("wide"))
+            .child(Scrollbar::new("wide").orientation(Orientation::Horizontal))
+            .into()
+    }
+    let mut backend = backend(both);
+    mouse(&mut backend, MouseKind::ScrollDown, 5, HEIGHT - 1);
+    assert!(!text(&mut backend, 0).starts_with('a'));
+}

@@ -572,11 +572,13 @@ HStack::new()
 
 Leave the view's own `scrollbar` off. Its content then keeps the same width whether or not it
 overflows, so it stays aligned with its neighbours. Dragging the thumb, clicking the track and
-scrolling the wheel over it move the view. It paints nothing while the view does not overflow or is
-not in the tree.
+scrolling the wheel over it move the view along the scrollbar's axis.
 
-Where several views share a key, the one nearest to the scrollbar in the tree is used, so a
-repeated component can reuse one key.
+It keeps its place in the layout but paints nothing and lets pointer input through while the view
+is missing, fits, or does not scroll along that axis.
+
+Where several views share a key, the nearest one is used: the search widens one ancestor of the
+scrollbar at a time and takes the shallowest match, so a repeated component can reuse one key.
 
 | Prop | Type | Description |
 |------|------|-------------|

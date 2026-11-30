@@ -27,7 +27,8 @@ use crate::widgets::Orientation;
 ///     .into();
 /// ```
 ///
-/// It paints nothing while the view does not overflow or is not in the tree.
+/// While the view is missing, fits, or does not scroll along the scrollbar's axis, the scrollbar
+/// keeps its place in the layout but paints nothing and lets pointer input through.
 #[derive(Clone)]
 pub struct Scrollbar {
     pub(crate) target: Key,

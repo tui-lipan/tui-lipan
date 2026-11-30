@@ -16,7 +16,7 @@ pub(crate) fn render_scrollbar_node(
     rect: Rect,
     clip_bounds: Option<Rect>,
 ) {
-    let Some(target) = state.ctx.tree.linked_scroll_view(node.id) else {
+    let Some((target, metrics)) = state.ctx.tree.linked_scrollbar(node.id) else {
         return;
     };
     let NodeKind::ScrollView(scroll_view) = &state.ctx.tree.node(target).kind else {
@@ -40,13 +40,7 @@ pub(crate) fn render_scrollbar_node(
 
     match scrollbar.axis {
         ScrollbarAxis::Vertical => {
-            let half_cell = thumb_char == DEFAULT_SCROLLBAR_THUMB;
-            let Some(metrics) =
-                scroll_view.scrollbar_metrics(scrollbar.axis, track.h as usize, half_cell)
-            else {
-                return;
-            };
-            if half_cell {
+            if scrollbar.half_cell() {
                 render_vscrollbar_half_block(
                     state.f,
                     track,
@@ -68,9 +62,6 @@ pub(crate) fn render_scrollbar_node(
             }
         }
         ScrollbarAxis::Horizontal => {
-            if !scroll_view.axis.horizontal_enabled() {
-                return;
-            }
             render_hscrollbar(
                 state.f,
                 track,

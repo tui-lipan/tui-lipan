@@ -580,19 +580,11 @@ fn track_metrics(tree: &NodeTree, id: NodeId, axis: ScrollbarAxis) -> Option<Scr
     if scrollbar.axis != axis {
         return None;
     }
-    let NodeKind::ScrollView(scroll_view) = &tree.node(tree.linked_scroll_view(id)?).kind else {
-        return None;
-    };
-    let inner = scrollbar.track(node.rect);
-    let half_cell = use_half_thumb(scrollbar.config.thumb);
-    let track_len = match axis {
-        ScrollbarAxis::Vertical => inner.h,
-        ScrollbarAxis::Horizontal => inner.w,
-    };
+    let (_, core) = tree.linked_scrollbar(id)?;
     Some(ScrollbarMetrics {
-        inner,
-        core: scroll_view.scrollbar_metrics(axis, track_len as usize, half_cell)?,
-        half_cell,
+        inner: scrollbar.track(node.rect),
+        core,
+        half_cell: scrollbar.half_cell(),
     })
 }
 

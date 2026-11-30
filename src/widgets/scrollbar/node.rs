@@ -26,6 +26,19 @@ impl ScrollbarNode {
             },
         }
     }
+
+    /// Cells along the scrolled axis.
+    pub(crate) fn track_len(&self, rect: Rect) -> usize {
+        match self.axis {
+            ScrollbarAxis::Vertical => rect.h as usize,
+            ScrollbarAxis::Horizontal => rect.w as usize,
+        }
+    }
+
+    /// Whether the thumb moves in half-cell steps, as the default block thumb does.
+    pub(crate) fn half_cell(&self) -> bool {
+        self.config.thumb.is_none_or(|thumb| thumb == '█')
+    }
 }
 
 impl WidgetNode for ScrollbarNode {
