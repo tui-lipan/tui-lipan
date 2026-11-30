@@ -16,8 +16,14 @@ Renders styled text.
 | `from_ansi` | `&str` | Construct from ANSI-escaped string (SGR sequences → styled spans) |
 | `style` | `Style` | Text style |
 | `overflow` | `Overflow` | `Clip`, `Ellipsis`, `Wrap` |
+| `marquee` | `bool` | Scroll truncated single-line labels while enabled (default: `false`) |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
+
+Use `Text::marquee(hovered)` for a label inside a custom hover region. It works with
+`Overflow::Ellipsis` or single-line `Overflow::Auto`, keeps the allocated width, and
+restores the ellipsis when disabled. Code constructing `Text` with a struct literal
+must supply `marquee: false` for the previous behavior.
 
 ```rust
 Text::new("Hello, World!")

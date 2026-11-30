@@ -1579,9 +1579,10 @@ fn render_node(
             child_clip = Some(intersect_clip(rect));
         }
         NodeKind::Text(node) => {
+            let marquee = node.marquee_window(rect.w as usize, rect.h);
             render_text(
                 state.f,
-                &node.spans,
+                marquee.as_deref().unwrap_or(&node.spans),
                 resolve_base_style(active_theme, node.style),
                 node.overflow,
                 crate::backend::ratatui_backend::renderers::text::TextRenderCtx {

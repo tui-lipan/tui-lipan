@@ -2,6 +2,7 @@
 
 mod layout;
 mod node;
+pub(crate) use node::TabMarqueeClock;
 mod reconcile;
 
 pub use layout::measure_draggable_tab_bar;
@@ -537,6 +538,7 @@ pub struct DraggableTabBar {
     pub(crate) close_symbol: Arc<str>,
     pub(crate) show_close_buttons: bool,
     pub(crate) close_on_hover_only: bool,
+    pub(crate) hover_marquee: bool,
     pub(crate) tab_max_width: Option<u16>,
     pub(crate) overflow: DraggableTabBarOverflow,
     pub(crate) scroll_wheel: bool,
@@ -602,6 +604,7 @@ impl Default for DraggableTabBar {
             close_symbol: Arc::from(""),
             show_close_buttons: true,
             close_on_hover_only: false,
+            hover_marquee: false,
             tab_max_width: None,
             overflow: DraggableTabBarOverflow::Scroll,
             scroll_wheel: true,
@@ -887,6 +890,12 @@ impl DraggableTabBar {
     /// Layout width remains stable (close slot is reserved) to avoid jitter.
     pub fn close_on_hover_only(mut self, only_on_hover: bool) -> Self {
         self.close_on_hover_only = only_on_hover;
+        self
+    }
+
+    /// Scroll truncated tab titles after a brief hover, without resizing the tab.
+    pub fn hover_marquee(mut self, enabled: bool) -> Self {
+        self.hover_marquee = enabled;
         self
     }
 
@@ -2329,6 +2338,7 @@ impl crate::layout::hash::LayoutHash for DraggableTabBar {
         self.accent_symbol.hash(hasher);
         self.active_accent_symbol.hash(hasher);
         self.close_on_hover_only.hash(hasher);
+        self.hover_marquee.hash(hasher);
         self.tab_max_width.hash(hasher);
         self.overflow.hash(hasher);
         self.show_overflow_controls.hash(hasher);

@@ -84,9 +84,22 @@ fn node_kind_has_animated_scroll(kind: &NodeKind) -> bool {
 }
 
 fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Duration> {
+    let marquee_interval = || Some(crate::widgets::marquee::INTERVAL);
     match kind {
         NodeKind::EffectScope(scope) => scope.animation_interval(),
-        NodeKind::DraggableTabBar(bar) => bar.animated_effect_interval(),
+        NodeKind::DraggableTabBar(bar) => bar
+            .animated_effect_interval()
+            .into_iter()
+            .chain(
+                bar.marquee_clock
+                    .as_ref()
+                    .filter(|clock| !bar.disabled && clock.is_active())
+                    .and_then(|_| marquee_interval()),
+            )
+            .min(),
+        NodeKind::Text(text) if text.marquee && text.marquee_clock.is_active() => {
+            marquee_interval()
+        }
         NodeKind::Tabs(tabs) => tabs.animated_effect_interval(),
         NodeKind::List(list) => list.animated_effect_interval(),
         NodeKind::Table(table) => table.animated_effect_interval(),
@@ -94,8 +107,13 @@ fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Dura
     }
 }
 
-fn node_kind_has_animated_effects(kind: &NodeKind) -> bool {
-    node_kind_animated_effect_interval(kind).is_some()
+fn node_kind_tracks_animated_effects(kind: &NodeKind) -> bool {
+    match kind {
+        // Marquees can start or stop during a paint without reconciling the widget.
+        NodeKind::DraggableTabBar(bar) if bar.marquee_clock.is_some() => true,
+        NodeKind::Text(text) => text.marquee,
+        _ => node_kind_animated_effect_interval(kind).is_some(),
+    }
 }
 
 /// Resolved once per rendered tree; ambiguous panel registrations deliberately have no owner.
@@ -348,7 +366,6 @@ pub(crate) struct NodeTree {
     animated_widget_ids: Vec<NodeId>,
     has_animated_scrolls: bool,
     animated_scroll_ids: Vec<NodeId>,
-    has_animated_effect_scopes: bool,
     animated_effect_scope_ids: Vec<NodeId>,
     #[cfg(feature = "image")]
     has_animated_images: bool,
@@ -434,7 +451,6 @@ impl NodeTree {
             animated_widget_ids: Vec::new(),
             has_animated_scrolls: false,
             animated_scroll_ids: Vec::new(),
-            has_animated_effect_scopes: false,
             animated_effect_scope_ids: Vec::new(),
             #[cfg(feature = "image")]
             has_animated_images: false,
@@ -717,7 +733,7 @@ impl NodeTree {
 
     /// Returns true if any effect scopes require frame-to-frame animation.
     pub fn has_animated_effect_scopes(&self) -> bool {
-        self.has_animated_effect_scopes
+        self.animated_effect_scope_interval().is_some()
     }
 
     /// Returns the smallest requested animation interval among animated effect scopes and items.
@@ -780,11 +796,10 @@ impl NodeTree {
             if !self.is_valid(id) {
                 continue;
             }
-            if node_kind_has_animated_effects(&self.node(id).kind) {
+            if node_kind_tracks_animated_effects(&self.node(id).kind) {
                 active_ids.push(id);
             }
         }
-        self.has_animated_effect_scopes = !active_ids.is_empty();
         self.animated_effect_scope_ids = active_ids;
     }
 
@@ -1671,11 +1686,10 @@ impl NodeTree {
                 self.animated_scroll_ids.push(id);
             }
         }
-        if node_kind_has_animated_effects(&node.kind) {
-            self.has_animated_effect_scopes = true;
-            if !self.animated_effect_scope_ids.contains(&id) {
-                self.animated_effect_scope_ids.push(id);
-            }
+        if node_kind_tracks_animated_effects(&node.kind)
+            && !self.animated_effect_scope_ids.contains(&id)
+        {
+            self.animated_effect_scope_ids.push(id);
         }
         #[cfg(feature = "image")]
         if !self.has_animated_images
@@ -1718,7 +1732,6 @@ impl NodeTree {
         self.animated_widget_ids.clear();
         self.has_animated_scrolls = false;
         self.animated_scroll_ids.clear();
-        self.has_animated_effect_scopes = false;
         self.animated_effect_scope_ids.clear();
         #[cfg(feature = "image")]
         {
@@ -2046,7 +2059,6 @@ impl NodeTree {
         let mut full_animated_widget_ids = Vec::new();
         let mut full_animated_scrolls = false;
         let mut full_animated_scroll_ids = Vec::new();
-        let mut full_animated_effect_scopes = false;
         let mut full_animated_effect_scope_ids = Vec::new();
         #[cfg(feature = "image")]
         let mut full_animated_images = false;
@@ -2089,8 +2101,7 @@ impl NodeTree {
                 full_animated_scrolls = true;
                 full_animated_scroll_ids.push(node.id);
             }
-            if node_kind_has_animated_effects(&node.kind) {
-                full_animated_effect_scopes = true;
+            if node_kind_tracks_animated_effects(&node.kind) {
                 full_animated_effect_scope_ids.push(node.id);
             }
             #[cfg(feature = "image")]
@@ -2169,10 +2180,6 @@ impl NodeTree {
         assert_eq!(
             self.animated_scroll_ids, full_animated_scroll_ids,
             "incremental animated scroll ids must match full scan"
-        );
-        assert_eq!(
-            self.has_animated_effect_scopes, full_animated_effect_scopes,
-            "incremental has_animated_effect_scopes must match full scan"
         );
         assert_eq!(
             self.animated_effect_scope_ids, full_animated_effect_scope_ids,

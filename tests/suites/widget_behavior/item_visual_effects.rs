@@ -7,6 +7,97 @@ use tui_lipan::{
 };
 
 #[test]
+fn hovered_tab_scrolls_its_title_without_moving_neighbors_or_close_controls() {
+    let mut backend = TestBackend::new(Mockup::new(|| {
+        DraggableTabBar::new()
+            .variant(DraggableTabBarVariant::FrameLine)
+            .tab_max_width(Some(12))
+            .hover_marquee(true)
+            .close_on_hover_only(true)
+            .close_symbol("×")
+            .tabs([
+                DraggableTab::new("abcdefghijklm-END").closeable(true),
+                DraggableTab::new("1234567890123-TAIL").closeable(true),
+                DraggableTab::new("OK"),
+            ])
+            .into()
+    }));
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 1,
+    });
+    backend.render();
+    let line = |backend: &TestBackend<_>| backend.capture_frame().to_fixed_grid();
+    let idle = line(&backend);
+    let column = |line: &str, text: &str| line.find(text).map(|i| line[..i].chars().count());
+    let hover = |backend: &mut TestBackend<_>, x: usize| {
+        backend
+            .send_mouse(tui_lipan::core::event::MouseEvent {
+                x: x as u16,
+                y: 0,
+                kind: tui_lipan::core::event::MouseKind::Moved,
+                mods: Default::default(),
+            })
+            .unwrap();
+    };
+
+    hover(&mut backend, column(&idle, "abc").unwrap());
+    let first = line(&backend);
+    assert!(first.contains("abc") && first.contains('…'));
+    backend.advance(Duration::from_millis(1500));
+    let scrolled = line(&backend);
+    assert!(scrolled.contains("-END"), "{scrolled}");
+    assert_eq!(column(&scrolled, "×"), column(&first, "×"));
+    assert_eq!(column(&scrolled, "123"), column(&first, "123"));
+
+    hover(&mut backend, column(&idle, "123").unwrap());
+    let second = line(&backend);
+    assert!(
+        second.contains("123") && !second.contains("-END"),
+        "{second}"
+    );
+    backend.advance(Duration::from_millis(1600));
+    assert!(line(&backend).contains("-TAIL"));
+
+    hover(&mut backend, 39);
+    assert_eq!(line(&backend), idle);
+}
+
+#[test]
+fn single_line_marquee_preserves_styled_graphemes_and_resets_when_disabled() {
+    let active = std::rc::Rc::new(std::cell::Cell::new(true));
+    let marquee = active.clone();
+    let mut backend = TestBackend::new(Mockup::new(move || {
+        Text::from_spans([
+            Span::new("start界"),
+            Span::new("e\u{301}END").fg(Color::Red),
+        ])
+        .overflow(Overflow::Ellipsis)
+        .width(Length::Px(5))
+        .height(Length::Px(1))
+        .marquee(marquee.get())
+        .into()
+    }));
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 5,
+        h: 1,
+    });
+    backend.render();
+    assert!(backend.capture_frame().plain_text().contains("star…"));
+    backend.advance(Duration::from_millis(1000));
+    let end = backend.capture_frame();
+    assert!(end.plain_text().contains("e\u{301}END"));
+    assert_eq!(end.cell(0, 0).fg, Color::Red);
+    active.set(false);
+    backend.render();
+    assert!(backend.capture_frame().plain_text().contains("star…"));
+}
+
+#[test]
 fn shimmer_effect_sweeps_left_to_right_on_background_only_and_rests_during_pause() {
     let shimmer = VisualEffect::from(
         ShimmerEffect::new(Color::White, 0.5)

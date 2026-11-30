@@ -3127,6 +3127,57 @@ impl Component for PulseSmoke {
     }
 }
 
+#[test]
+fn tab_marquee_schedules_paint_ticks_only_while_a_truncated_title_is_hovered() {
+    use crate::Mockup;
+    use crate::widgets::{DraggableTab, DraggableTabBar};
+
+    let component = || {
+        Mockup::new(|| {
+            DraggableTabBar::new()
+                .tab_max_width(Some(8))
+                .hover_marquee(true)
+                .tab(DraggableTab::new("abcdefghijklmnop"))
+                .tab(DraggableTab::new("Short"))
+                .into()
+        })
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(
+        &mut runner,
+        component(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 30,
+            h: 1,
+        },
+    );
+    let idle = runner.capture_painted_frame().to_fixed_grid();
+    assert_eq!(runner.until_next_effect_tick(), None);
+
+    assert!(runner.update_hover(2, 0));
+    runner.capture_painted_frame();
+    assert!(runner.until_next_effect_tick().is_some());
+    runner
+        .core
+        .ctx
+        .env()
+        .advance_clock(Duration::from_millis(800));
+    assert!(runner.advance_effect_phase());
+    assert!(
+        runner
+            .capture_painted_frame()
+            .to_fixed_grid()
+            .contains("def")
+    );
+
+    let short_tab_x = idle[..idle.find("Short").unwrap()].chars().count();
+    assert!(runner.update_hover(short_tab_x as u16, 0));
+    runner.capture_painted_frame();
+    assert_eq!(runner.until_next_effect_tick(), None);
+}
+
 /// Step `backend` through `duration` of clock in ticker-sized frames. `advance_frame` runs
 /// `view()` only when something asks for it, unlike `advance`.
 fn step_frames(backend: &mut crate::TestBackend<PulseSmoke>, duration: Duration) {

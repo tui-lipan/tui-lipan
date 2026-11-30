@@ -16,8 +16,9 @@ use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
 use crate::style::{BorderStyle, FileIconPalette, Padding, Style, ThemeRole, resolve_slot};
 use crate::utils::file_icons::FileIconOverride;
 use crate::widgets::draggable_tab_bar::{
-    DraggableTabHitTarget, OverflowControlSide, OverflowLabels,
+    DraggableTabHitTarget, OverflowControlSide, OverflowLabels, TabMarqueeClock,
 };
+use crate::widgets::marquee;
 use crate::widgets::{
     DraggableTab, DraggableTabBar, DraggableTabBarOverflow, DraggableTabBarVariant,
     DraggableTabHitPart, DraggableTabKind, FileIconStyle, caps_fit_padding,
@@ -202,6 +203,7 @@ pub(crate) struct DraggableTabBarRenderCtx<'a> {
     pub close_symbol: &'a str,
     pub show_close_buttons: bool,
     pub close_on_hover_only: bool,
+    pub marquee_clock: Option<&'a TabMarqueeClock>,
     pub tab_max_width: Option<u16>,
     pub overflow: DraggableTabBarOverflow,
     pub scroll_offset: usize,
@@ -256,6 +258,7 @@ pub(crate) fn render_draggable_tab_bar(
         close_symbol,
         show_close_buttons,
         close_on_hover_only,
+        marquee_clock,
         tab_max_width,
         overflow,
         scroll_offset,
@@ -427,6 +430,24 @@ pub(crate) fn render_draggable_tab_bar(
         Some(DraggableTabHitTarget::Tab(hit)) => Some(hit.index),
         _ => None,
     };
+    let marquee_offset = marquee_clock.map_or(0, |clock| {
+        let target = layout
+            .visible_tabs
+            .iter()
+            .find(|vis| Some(vis.index) == hovered_tab)
+            .and_then(|vis| {
+                let tab = &tabs[vis.index];
+                let budget = vis.metrics.label_width;
+                let overflow =
+                    crate::utils::spans::display_width(&tab.label).saturating_sub(budget);
+                (tab.kind == DraggableTabKind::Tab && budget > 0 && overflow > 0)
+                    .then(|| ((vis.index, tab.label.clone(), budget), overflow))
+            });
+        match target {
+            Some((key, overflow)) => clock.offset(Some(key), overflow),
+            None => clock.offset(None, 0),
+        }
+    });
     let hovered_close_tab = match hovered_target {
         Some(DraggableTabHitTarget::Tab(hit)) if hit.part == DraggableTabHitPart::Close => {
             Some(hit.index)
@@ -542,6 +563,8 @@ pub(crate) fn render_draggable_tab_bar(
             } else {
                 vis.metrics.label_width
             };
+            let label_offset = if is_tab_hovered { marquee_offset } else { 0 };
+            let label = fitted_tab_label(tab, label_budget, label_offset);
 
             let tab_style = resolve_draggable_tab_style(
                 base_raw_style,
@@ -596,13 +619,6 @@ pub(crate) fn render_draggable_tab_bar(
                         tab_spans.push(Span::styled(" ", to_ratatui_style(tab_style)));
                     }
 
-                    let mut label = truncate_end_with_ellipsis(
-                        tab.label.as_ref(),
-                        label_budget.min(u16::MAX as usize) as u16,
-                    )
-                    .into_owned();
-                    let label_width = unicode_width::UnicodeWidthStr::width(label.as_str());
-                    label.push_str(&" ".repeat(label_budget.saturating_sub(label_width)));
                     tab_spans.push(Span::styled(label, to_ratatui_style(tab_style)));
 
                     if let Some(badge) = &tab.right_badge {
@@ -686,13 +702,6 @@ pub(crate) fn render_draggable_tab_bar(
                         tab_spans.push(Span::styled(" ", to_ratatui_style(tab_style)));
                     }
 
-                    let mut label = truncate_end_with_ellipsis(
-                        tab.label.as_ref(),
-                        label_budget.min(u16::MAX as usize) as u16,
-                    )
-                    .into_owned();
-                    let label_width = unicode_width::UnicodeWidthStr::width(label.as_str());
-                    label.push_str(&" ".repeat(label_budget.saturating_sub(label_width)));
                     tab_spans.push(Span::styled(label, to_ratatui_style(tab_style)));
 
                     if let Some(badge) = &tab.right_badge {
@@ -809,6 +818,25 @@ pub(crate) fn render_draggable_tab_bar(
     }
 }
 
+fn fitted_tab_label(tab: &DraggableTab, budget: usize, offset: usize) -> String {
+    let mut label = if offset == 0 {
+        truncate_end_with_ellipsis(&tab.label, budget.min(u16::MAX as usize) as u16).into_owned()
+    } else {
+        marquee::window(
+            &[crate::style::Span::new(tab.label.clone())],
+            offset,
+            budget,
+            crate::utils::spans::display_width(&tab.label),
+        )
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+    };
+    let label_width = unicode_width::UnicodeWidthStr::width(label.as_str());
+    label.push_str(&" ".repeat(budget.saturating_sub(label_width)));
+    label
+}
+
 pub(crate) fn render_draggable_tab_bar_node(
     state: &mut RenderState<'_, '_, '_>,
     node_id: NodeId,
@@ -896,6 +924,7 @@ pub(crate) fn render_draggable_tab_bar_node(
             close_symbol: &node.close_symbol,
             show_close_buttons: node.show_close_buttons,
             close_on_hover_only: node.close_on_hover_only,
+            marquee_clock: node.marquee_clock.as_ref(),
             tab_max_width: node.tab_max_width,
             overflow: node.overflow,
             scroll_offset: node.scroll_offset,

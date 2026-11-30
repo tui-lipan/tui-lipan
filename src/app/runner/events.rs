@@ -1001,9 +1001,10 @@ impl<C: Component> AppRunner<C> {
                 false
             }
             NodeKind::DraggableTabBar(tabs_node)
-                if tabs_node
-                    .tab_hover_style
-                    .resolves_non_empty(node.active_theme(), ThemeRole::ItemHover)
+                if tabs_node.marquee_clock.is_some()
+                    || tabs_node
+                        .tab_hover_style
+                        .resolves_non_empty(node.active_theme(), ThemeRole::ItemHover)
                     || !tabs_node.close_hover_style.is_empty()
                     || !tabs_node.overflow_hover_style.is_empty() =>
             {

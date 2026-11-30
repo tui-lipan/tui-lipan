@@ -4,6 +4,8 @@ use rustc_hash::FxHasher;
 
 use crate::core::node::{NodeKind, WidgetNode};
 use crate::style::{Length, Span, Style};
+use crate::utils::spans::spans_width;
+use crate::widgets::marquee::MarqueeClock;
 
 use super::{Overflow, Text, TextSource};
 
@@ -47,6 +49,8 @@ pub struct TextNode {
     pub source: Option<TextSource>,
     pub style: Style,
     pub overflow: Overflow,
+    pub(crate) marquee: bool,
+    pub(crate) marquee_clock: MarqueeClock<usize>,
     pub(crate) render_key: TextRenderKey,
     pub(crate) widget_key: TextWidgetKey,
 }
@@ -58,6 +62,8 @@ impl Default for TextNode {
             source: None,
             style: Style::default(),
             overflow: Overflow::Auto,
+            marquee: false,
+            marquee_clock: MarqueeClock::default(),
             render_key: TextRenderKey { hash: 0 },
             widget_key: TextWidgetKey {
                 render_key: TextRenderKey { hash: 0 },
@@ -79,6 +85,8 @@ impl From<Text> for TextNode {
             source: text.source,
             style: text.style,
             overflow: text.overflow,
+            marquee: text.marquee,
+            marquee_clock: MarqueeClock::default(),
             render_key,
             widget_key,
         }
@@ -86,6 +94,27 @@ impl From<Text> for TextNode {
 }
 
 impl TextNode {
+    pub(crate) fn marquee_window(&self, width: usize, height: u16) -> Option<Vec<Span>> {
+        if !self.marquee {
+            return None;
+        }
+        let single_line = height == 1
+            && width > 0
+            && matches!(self.overflow, Overflow::Ellipsis | Overflow::Auto)
+            && self.spans.iter().all(|span| !span.content.contains('\n'));
+        let full_width = if single_line {
+            spans_width(&self.spans)
+        } else {
+            0
+        };
+        let overflow = full_width.saturating_sub(width);
+        let offset = self
+            .marquee_clock
+            .offset((overflow > 0).then_some(width), overflow);
+        (offset > 0)
+            .then(|| crate::widgets::marquee::window(&self.spans, offset, width, full_width))
+    }
+
     pub(crate) fn refresh_from_source(&mut self) -> bool {
         let Some(source) = &self.source else {
             return false;
@@ -95,6 +124,7 @@ impl TextNode {
             return false;
         }
         self.spans = spans.to_vec();
+        self.marquee_clock = MarqueeClock::default();
         self.render_key = TextRenderKey::new(&Text::from(self.clone()));
         self.widget_key.render_key = self.render_key;
         true

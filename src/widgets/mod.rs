@@ -69,6 +69,7 @@ pub(crate) mod list;
 pub(crate) mod log_view;
 #[cfg(feature = "terminal")]
 mod managed_terminal;
+pub(crate) mod marquee;
 mod modal;
 mod mouse_region;
 mod multi_select;

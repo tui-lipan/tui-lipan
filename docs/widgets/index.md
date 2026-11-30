@@ -54,7 +54,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Feature | Description |
 |--------|---------|-------------|
-| `Text` | - | Styled text, optionally bound to live `TextSource` content |
+| `Text` | - | Styled text with optional live `TextSource` content or single-line marquee |
 | `DocumentView` | `markdown` *(optional formatter)* | Read-only rich document view with tables/code/blockquote rendering |
 | `AsciiCanvas` | - | ASCII art, cell grids, sprite sheets |
 | `BigText` | `big-text` | Large text via FIGlet/pixel fonts |
@@ -136,7 +136,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Description |
 |--------|-------------|
 | `Tabs` | Simple tab bar |
-| `DraggableTabBar` | Editor-style tabs with drag, close, file icons, and shrink-then-scroll overflow |
+| `DraggableTabBar` | Editor-style tabs with drag, close, file icons, shrink-then-scroll overflow, and hover marquee |
 
 ## Terminal → [terminal.md](terminal.md) *(feature: `terminal`)*
 
