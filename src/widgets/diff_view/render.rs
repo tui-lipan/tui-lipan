@@ -358,6 +358,10 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
     let mut new_ln_opt: Option<usize> = None;
     let mut old_hunk_side = PatchHunkSide::default();
     let mut new_hunk_side = PatchHunkSide::default();
+    // Lines the current hunk still owes each side. Inside them, `---` and `+++` start a removed
+    // `--` line or an added `++` line rather than a file header.
+    let mut old_remaining = 0usize;
+    let mut new_remaining = 0usize;
     let mut current_hunk: Option<DiffHunk> = None;
     let mut next_hunk_index = 0usize;
     let mut pending_left: Vec<Arc<str>> = Vec::new();
@@ -509,14 +513,16 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                 old_hunk_side = PatchHunkSide::default();
                 new_hunk_side = PatchHunkSide::default();
             }
+            old_remaining = old_hunk_side.count.unwrap_or(0);
+            new_remaining = new_hunk_side.count.unwrap_or(0);
             current_hunk = Some(DiffHunk {
                 index: next_hunk_index,
                 old_start,
                 new_start,
             });
             next_hunk_index = next_hunk_index.saturating_add(1);
-        } else if line.starts_with("---")
-            || line.starts_with("+++")
+        } else if (line.starts_with("---") && old_remaining == 0)
+            || (line.starts_with("+++") && new_remaining == 0)
             || line.starts_with("Index:")
             || line.starts_with("===")
         {
@@ -535,12 +541,18 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
             new_ln_opt = None;
             old_hunk_side = PatchHunkSide::default();
             new_hunk_side = PatchHunkSide::default();
+            old_remaining = 0;
+            new_remaining = 0;
             current_hunk = None;
         } else if let Some(rest) = line.strip_prefix('+') {
+            new_remaining = new_remaining.saturating_sub(1);
             pending_right.push(rest.into());
         } else if let Some(rest) = line.strip_prefix('-') {
+            old_remaining = old_remaining.saturating_sub(1);
             pending_left.push(rest.into());
         } else if let Some(rest) = line.strip_prefix(' ') {
+            old_remaining = old_remaining.saturating_sub(1);
+            new_remaining = new_remaining.saturating_sub(1);
             flush(
                 &mut pending_left,
                 &mut pending_right,
@@ -577,6 +589,8 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
             right_lines.push(ctx_line.clone());
             unified_lines.push(ctx_line);
         } else if line.is_empty() {
+            old_remaining = old_remaining.saturating_sub(1);
+            new_remaining = new_remaining.saturating_sub(1);
             flush(
                 &mut pending_left,
                 &mut pending_right,
@@ -629,6 +643,8 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                 new_ln_opt = None;
                 old_hunk_side = PatchHunkSide::default();
                 new_hunk_side = PatchHunkSide::default();
+                old_remaining = 0;
+                new_remaining = 0;
                 current_hunk = None;
                 DiffLineKind::PatchHeader
             } else {

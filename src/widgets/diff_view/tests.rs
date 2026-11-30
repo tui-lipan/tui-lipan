@@ -951,6 +951,45 @@ fn patch_diff_data_exposes_hunk_anchors() {
 }
 
 #[test]
+fn patch_lines_that_look_like_file_headers_stay_in_their_hunk() {
+    // A removed `-- old` and an added `++new`, then a second file whose real headers follow
+    // without a `diff --git` line.
+    let data = DiffData::from_patch(concat!(
+        "--- a/query.sql\n",
+        "+++ b/query.sql\n",
+        "@@ -1,3 +1,3 @@\n",
+        " SELECT 1;\n",
+        "--- old\n",
+        "+++new\n",
+        " SELECT 2;\n",
+        "--- a/other.sql\n",
+        "+++ b/other.sql\n",
+        "@@ -5 +5 @@\n",
+        "-x\n",
+        "+y\n",
+    ));
+
+    let lines = data
+        .unified
+        .lines
+        .iter()
+        .map(|line| (line.text.as_ref(), line.old_line, line.new_line))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            ("SELECT 1;", Some(1), Some(1)),
+            ("-- old", Some(2), None),
+            ("++new", None, Some(2)),
+            ("SELECT 2;", Some(3), Some(3)),
+            ("x", Some(5), None),
+            ("y", None, Some(5)),
+        ]
+    );
+    assert_eq!(data.hunk_anchors(DiffViewMode::Unified).len(), 2);
+}
+
+#[test]
 fn before_after_diff_data_has_no_patch_hunk_anchors() {
     let data = DiffData::new("old\n", "new\n");
     assert!(data.hunk_anchors(DiffViewMode::Unified).is_empty());
