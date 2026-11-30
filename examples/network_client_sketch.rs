@@ -4,10 +4,18 @@
 //! to settle the screen composition first, then promote the stable view into a
 //! stateful Elm-style app with request commands.
 //!
-//! Run the sketch loop:
+//! Open the sketch, optionally in another scenario (`rest-happy`, `graphql-loading`, or
+//! `overflow-error`):
 //!
 //! ```bash
-//! cargo run --example network_client_sketch --features ui-snapshot-png
+//! cargo run --example network_client_sketch
+//! cargo run --example network_client_sketch -- graphql-loading
+//! ```
+//!
+//! Capture every scenario to files instead:
+//!
+//! ```bash
+//! cargo run --example network_client_sketch --features ui-snapshot-png -- --capture
 //! ```
 //!
 //! PNG output uses the default font-backed renderer so screenshots are suitable
@@ -31,6 +39,8 @@ enum SketchScenario {
 }
 
 impl SketchScenario {
+    const ALL: [Self; 3] = [Self::RestHappy, Self::GraphqlLoading, Self::OverflowError];
+
     fn slug(self) -> &'static str {
         match self {
             Self::RestHappy => "rest-happy",
@@ -97,14 +107,38 @@ enum ResponseStatus {
 }
 
 fn main() -> Result<()> {
+    let arg = std::env::args().nth(1);
+    if arg.as_deref() == Some("--capture") {
+        return capture_all();
+    }
+
+    let scenario = match arg.as_deref() {
+        None => SketchScenario::RestHappy,
+        Some(name) => {
+            let found = SketchScenario::ALL.into_iter().find(|s| s.slug() == name);
+            let Some(scenario) = found else {
+                eprintln!(
+                    "unknown scenario `{name}`; expected rest-happy, graphql-loading, \
+                     overflow-error, or --capture"
+                );
+                std::process::exit(2);
+            };
+            scenario
+        }
+    };
+
+    App::new()
+        .title("tui-lipan - Network Client Sketch")
+        .focus_policy(FocusPolicy::Auto)
+        .mount(Mockup::new(move || network_client_view(scenario)))
+        .run()
+}
+
+fn capture_all() -> Result<()> {
     let out_dir = export_dir();
     fs::create_dir_all(&out_dir)?;
 
-    for scenario in [
-        SketchScenario::RestHappy,
-        SketchScenario::GraphqlLoading,
-        SketchScenario::OverflowError,
-    ] {
+    for scenario in SketchScenario::ALL {
         render_scenario(&out_dir, scenario)?;
     }
 
@@ -491,7 +525,7 @@ fn status_bar(scenario: SketchScenario) -> Element {
         .style(Style::new().bg(Color::indexed(236)).fg(Color::indexed(252)))
         .left(Text::new(" DESIGN SKETCH ").style(Style::new().bg(accent()).fg(Color::Black).bold()))
         .center(Text::new(format!("{} | sketch", scenario.label())))
-        .right(Text::new("PNG: tight / roomy / 118x34").style(muted()))
+        .right(Text::new("Ctrl+Q quit").style(muted()))
         .into()
 }
 
