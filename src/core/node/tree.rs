@@ -748,6 +748,25 @@ impl NodeTree {
             .min()
     }
 
+    /// Track which marquee clocks were visited by a full paint. Region paints can omit
+    /// still-visible nodes, so they must not invalidate clocks they didn't visit.
+    pub(crate) fn marquee_full_paint(&self, phase: crate::widgets::marquee::FullPaint) {
+        for &id in &self.animated_effect_scope_ids {
+            if !self.is_valid(id) {
+                continue;
+            }
+            match &self.node(id).kind {
+                NodeKind::DraggableTabBar(bar) => {
+                    if let Some(clock) = &bar.marquee_clock {
+                        clock.full_paint(phase);
+                    }
+                }
+                NodeKind::Text(text) if text.marquee => text.marquee_clock.full_paint(phase),
+                _ => {}
+            }
+        }
+    }
+
     /// Refresh animated widget tracking after widget ticks mutate animation state.
     pub(crate) fn refresh_animated_widget_activity(&mut self) {
         let mut active_ids = Vec::with_capacity(self.animated_widget_ids.len());

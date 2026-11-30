@@ -430,7 +430,7 @@ pub(crate) fn render_draggable_tab_bar(
         Some(DraggableTabHitTarget::Tab(hit)) => Some(hit.index),
         _ => None,
     };
-    let marquee_offset = marquee_clock.map_or(0, |clock| {
+    let marquee_offset = marquee_clock.filter(|_| dy == 0).map_or(0, |clock| {
         let target = layout
             .visible_tabs
             .iter()
