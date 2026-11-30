@@ -22,6 +22,12 @@ pub fn reconcile_text(
     node.children.clear();
     if let NodeKind::Text(existing) = &mut node.kind {
         existing.source = text.source.clone();
+        if existing.marquee != text.marquee
+            || (text.marquee && existing.render_key != render_key && existing.spans != text.spans)
+        {
+            existing.marquee_clock = Default::default();
+        }
+        existing.marquee = text.marquee;
         if existing.widget_key != widget_key {
             if existing.render_key != render_key {
                 existing.spans = text.spans.clone();

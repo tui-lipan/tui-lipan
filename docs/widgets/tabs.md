@@ -119,6 +119,7 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `show_close_buttons` | `bool` | Show close buttons |
 | `close_symbol` | `&str` | Close button symbol |
 | `close_on_hover_only` | `bool` | Show close only on hover |
+| `hover_marquee` | `bool` | Scroll truncated titles after a brief hover; reset on leave (default: `false`) |
 | `tab_max_width` | `Option<u16>` | Maximum tab label width in cells |
 | `overflow` | `DraggableTabBarOverflow` | `Scroll` or opt-in `ShrinkThenScroll { min_tab_width }` |
 | `scroll_wheel` | `bool` | Mouse wheel to scroll tabs |

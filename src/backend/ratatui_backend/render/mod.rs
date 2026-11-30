@@ -183,6 +183,7 @@ pub(crate) fn render(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
     }
     let _memo_guard = ActiveMemoGuard::install(ctx.paint_glyph_caches.clone());
     let tree = ctx.tree;
+    tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Begin);
     let focused = ctx.focused;
     let size = f.area();
 
@@ -527,6 +528,7 @@ pub(crate) fn render(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
     if let Some(rect) = crate::backend::ratatui_backend::common::current_render_highlight() {
         draw_inspector_highlight(state.f, rect);
     }
+    tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Finish);
 }
 
 /// Colour of the inspector highlight outline.
@@ -1579,9 +1581,10 @@ fn render_node(
             child_clip = Some(intersect_clip(rect));
         }
         NodeKind::Text(node) => {
+            let marquee = node.marquee_window(rect.w as usize, rect.h);
             render_text(
                 state.f,
-                &node.spans,
+                marquee.as_deref().unwrap_or(&node.spans),
                 resolve_base_style(active_theme, node.style),
                 node.overflow,
                 crate::backend::ratatui_backend::renderers::text::TextRenderCtx {

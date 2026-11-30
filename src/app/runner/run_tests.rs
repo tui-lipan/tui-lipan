@@ -3127,6 +3127,188 @@ impl Component for PulseSmoke {
     }
 }
 
+#[test]
+fn tab_marquee_schedules_paint_ticks_only_while_a_truncated_title_is_hovered() {
+    use crate::Mockup;
+    use crate::widgets::{DraggableTab, DraggableTabBar};
+
+    let component = || {
+        Mockup::new(|| {
+            DraggableTabBar::new()
+                .tab_max_width(Some(8))
+                .hover_marquee(true)
+                .tab(DraggableTab::new("abcdefghijklmnop"))
+                .tab(DraggableTab::new("Short"))
+                .into()
+        })
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(
+        &mut runner,
+        component(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 30,
+            h: 1,
+        },
+    );
+    let idle = runner.capture_painted_frame().to_fixed_grid();
+    assert_eq!(runner.until_next_effect_tick(), None);
+
+    assert!(runner.update_hover(2, 0));
+    runner.capture_painted_frame();
+    assert!(runner.until_next_effect_tick().is_some());
+    runner
+        .core
+        .ctx
+        .env()
+        .advance_clock(Duration::from_millis(800));
+    assert!(runner.advance_effect_phase());
+    assert!(
+        runner
+            .capture_painted_frame()
+            .to_fixed_grid()
+            .contains("def")
+    );
+
+    let short_tab_x = idle[..idle.find("Short").unwrap()].chars().count();
+    assert!(runner.update_hover(short_tab_x as u16, 0));
+    runner.capture_painted_frame();
+    assert_eq!(runner.until_next_effect_tick(), None);
+}
+
+#[test]
+fn full_paint_stops_a_tab_marquee_when_no_title_is_visible() {
+    use crate::Mockup;
+    use crate::widgets::{Canvas, DraggableTab, DraggableTabBar};
+
+    #[derive(Clone, Copy)]
+    enum Hidden {
+        Empty,
+        NoInnerWidth,
+        NoInnerHeight,
+        Clipped,
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 3,
+    };
+    for hidden in [
+        Hidden::Empty,
+        Hidden::NoInnerWidth,
+        Hidden::NoInnerHeight,
+        Hidden::Clipped,
+    ] {
+        let mode = Rc::new(Cell::new(None));
+        let component = || {
+            let mode = mode.clone();
+            Mockup::new(move || {
+                let mut bar = DraggableTabBar::new()
+                    .tab_max_width(Some(8))
+                    .hover_marquee(true);
+                if !matches!(mode.get(), Some(Hidden::Empty)) {
+                    bar = bar.tab(DraggableTab::new("abcdefghijklmnop"));
+                }
+                let mut rect = Rect {
+                    x: 0,
+                    y: 0,
+                    w: 20,
+                    h: 1,
+                };
+                match mode.get() {
+                    Some(Hidden::NoInnerWidth) => bar = bar.padding((0, 20, 0, 0)),
+                    Some(Hidden::NoInnerHeight) => bar = bar.padding((1, 0, 0, 0)),
+                    Some(Hidden::Clipped) => rect.x = viewport.w as i16,
+                    _ => {}
+                }
+                Canvas::new().child_at(rect, bar).into()
+            })
+        };
+        let mut runner = AppRunner::new(App::new(), component(), ());
+        init_runner(&mut runner, component(), viewport);
+        assert!(runner.update_hover(2, 0));
+        runner.capture_painted_frame();
+        assert!(runner.until_next_effect_tick().is_some());
+
+        mode.set(Some(hidden));
+        runner.headless_render(viewport);
+        assert!(
+            runner.until_next_effect_tick().is_some(),
+            "clock survives reconciliation"
+        );
+        runner.capture_painted_frame();
+        assert_eq!(runner.until_next_effect_tick(), None);
+    }
+}
+
+#[test]
+fn full_paint_stops_a_clipped_text_marquee() {
+    use crate::Mockup;
+    use crate::widgets::Canvas;
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 3,
+    };
+    let x = Rc::new(Cell::new(0));
+    let component = || {
+        let x = x.clone();
+        Mockup::new(move || {
+            Canvas::new()
+                .child_at(
+                    Rect {
+                        x: x.get(),
+                        y: 0,
+                        w: 8,
+                        h: 1,
+                    },
+                    Text::new("abcdefghijklmnop").marquee(true),
+                )
+                .into()
+        })
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(&mut runner, component(), viewport);
+    runner.capture_painted_frame();
+    assert!(runner.until_next_effect_tick().is_some());
+
+    #[cfg(feature = "terminal")]
+    {
+        crate::backend::ratatui_backend::capture_render::render_regions_to_buffer_with_interaction(
+            &runner.core.tree,
+            viewport,
+            runner.headless_interaction(),
+            0,
+            None,
+            &[Rect {
+                x: 0,
+                y: 1,
+                w: 30,
+                h: 1,
+            }],
+        );
+        assert!(
+            runner.until_next_effect_tick().is_some(),
+            "unrelated damage keeps the clock"
+        );
+    }
+
+    x.set(viewport.w as i16);
+    runner.headless_render(viewport);
+    assert!(
+        runner.until_next_effect_tick().is_some(),
+        "clock survives reconciliation"
+    );
+    runner.capture_painted_frame();
+    assert_eq!(runner.until_next_effect_tick(), None);
+}
+
 /// Step `backend` through `duration` of clock in ticker-sized frames. `advance_frame` runs
 /// `view()` only when something asks for it, unlike `advance`.
 fn step_frames(backend: &mut crate::TestBackend<PulseSmoke>, duration: Duration) {

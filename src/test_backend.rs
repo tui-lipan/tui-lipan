@@ -1636,6 +1636,10 @@ where
 
     /// Render and capture the current frame output.
     pub fn capture_frame(&self) -> CapturedFrame {
+        self.capture_frame_with_effect_phase(0)
+    }
+
+    pub(crate) fn capture_frame_with_effect_phase(&self, effect_phase: u64) -> CapturedFrame {
         // Matches the runner's draw: late-bound paints name their transitions, and a capture has to
         // resolve them or an animated colour would show as its fallback.
         let _animations = crate::animation::registry::set_render_registry(
@@ -1647,7 +1651,7 @@ where
             &self.core.tree,
             self.core.viewport(),
             self.capture_interaction(),
-            0,
+            effect_phase,
             self.screen_background_ratatui(),
         )
     }
@@ -1788,17 +1792,6 @@ where
     /// Returns the node id currently under the mouse, if any.
     pub fn hovered(&self) -> Option<NodeId> {
         self.mouse.hovered
-    }
-
-    #[cfg(all(feature = "web", target_arch = "wasm32"))]
-    pub(crate) fn capture_frame_with_effect_phase(&self, effect_phase: u64) -> CapturedFrame {
-        crate::backend::ratatui_backend::capture_render::render_to_captured_frame_with_interaction(
-            &self.core.tree,
-            self.core.viewport(),
-            self.capture_interaction(),
-            effect_phase,
-            self.screen_background_ratatui(),
-        )
     }
 }
 

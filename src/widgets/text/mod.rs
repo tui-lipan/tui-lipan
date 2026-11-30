@@ -80,6 +80,8 @@ pub struct Text {
     pub style: Style,
     /// Overflow strategy.
     pub overflow: Overflow,
+    /// Scroll overflowing single-line text while enabled.
+    pub marquee: bool,
     /// Requested width.
     pub width: crate::style::Length,
     /// Requested height.
@@ -94,6 +96,7 @@ impl Text {
             source: None,
             style: Style::default(),
             overflow: Overflow::Auto,
+            marquee: false,
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }
@@ -106,6 +109,7 @@ impl Text {
             source: None,
             style: Style::default(),
             overflow: Overflow::Auto,
+            marquee: false,
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }
@@ -152,6 +156,15 @@ impl Text {
         self
     }
 
+    /// While enabled, scroll a truncated single-line label after a brief delay.
+    ///
+    /// Use with [`Overflow::Ellipsis`] (or [`Overflow::Auto`] on one row).
+    /// Switching this off resets the label to its normal overflow rendering.
+    pub fn marquee(mut self, enabled: bool) -> Self {
+        self.marquee = enabled;
+        self
+    }
+
     /// Set width.
     pub fn width(mut self, width: crate::style::Length) -> Self {
         self.width = width;
@@ -182,6 +195,7 @@ impl From<TextNode> for Text {
             source: node.source,
             style: node.style,
             overflow: node.overflow,
+            marquee: node.marquee,
             width: node.widget_key.width,
             height: node.widget_key.height,
         }
@@ -201,6 +215,7 @@ impl Default for Text {
             source: None,
             style: Style::default(),
             overflow: Overflow::Auto,
+            marquee: false,
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }

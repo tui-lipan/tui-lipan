@@ -6,6 +6,7 @@ use crate::core::node::SecondaryPress;
 use crate::core::node::WidgetNode;
 use crate::style::{BorderStyle, FileIconPalette, Padding, Style, StyleSlot, Theme, ThemeRole};
 use crate::widgets::TabsEvent;
+use crate::widgets::marquee::MarqueeClock;
 use std::collections::HashMap;
 
 use super::{
@@ -16,6 +17,8 @@ use super::{
 };
 use crate::utils::file_icons::FileIconOverride;
 use crate::widgets::file_tree::FileIconStyle;
+
+pub(crate) type TabMarqueeClock = MarqueeClock<(usize, Arc<str>, usize)>;
 
 #[derive(Clone)]
 pub struct DraggableTabBarNode {
@@ -41,6 +44,7 @@ pub struct DraggableTabBarNode {
     pub close_symbol: Arc<str>,
     pub show_close_buttons: bool,
     pub close_on_hover_only: bool,
+    pub(crate) marquee_clock: Option<TabMarqueeClock>,
     pub tab_max_width: Option<u16>,
     pub overflow: DraggableTabBarOverflow,
     pub scroll_wheel: bool,
@@ -266,6 +270,7 @@ impl WidgetNode for DraggableTabBarNode {
             return false;
         }
         self.on_click.is_some()
+            || self.marquee_clock.is_some()
             || self.on_action.is_some()
             || self.on_close.is_some()
             || self.show_overflow_controls
@@ -308,6 +313,7 @@ impl From<DraggableTabBar> for DraggableTabBarNode {
             close_symbol: value.close_symbol,
             show_close_buttons: value.show_close_buttons,
             close_on_hover_only: value.close_on_hover_only,
+            marquee_clock: value.hover_marquee.then(TabMarqueeClock::default),
             tab_max_width: value.tab_max_width,
             overflow: value.overflow,
             scroll_wheel: value.scroll_wheel,

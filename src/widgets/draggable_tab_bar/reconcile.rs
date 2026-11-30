@@ -73,6 +73,14 @@ pub fn reconcile_draggable_tab_bar(
     }
 
     let mut next_node: crate::widgets::internal::DraggableTabBarNode = bar.clone().into();
+    if bar.hover_marquee
+        && let NodeKind::DraggableTabBar(old) = &mut tree.node_mut(id).kind
+        && !old.disabled
+        && !bar.disabled
+        && old.marquee_clock.is_some()
+    {
+        next_node.marquee_clock = old.marquee_clock.take();
+    }
     if let Some(old_tabs) = old_tabs.as_deref() {
         for (next_tab, old_tab) in std::sync::Arc::make_mut(&mut next_node.tabs)
             .iter_mut()
