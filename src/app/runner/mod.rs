@@ -2120,6 +2120,11 @@ impl<C: Component> AppRunner<C> {
 
     /// Capture the current tree as a frame, without a terminal.
     fn headless_frame(&self, bounds: crate::style::Rect) -> crate::capture::CapturedFrame {
+        let _animations = crate::animation::registry::set_render_registry(
+            std::rc::Rc::clone(&self.core.ctx.env().animations),
+            self.core.ctx.env().clock.elapsed(),
+            crate::animation::registry::PaintExtent::Full,
+        );
         let _highlight =
             crate::backend::ratatui_backend::common::push_render_highlight(self.highlight);
         crate::backend::ratatui_backend::capture_render::render_to_captured_frame_with_interaction(
