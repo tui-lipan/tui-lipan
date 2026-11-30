@@ -64,7 +64,7 @@ export default defineConfig({
       "link",
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700;800&family=Space+Grotesk:wght@500;600;700&display=swap",
       },
     ],
   ],
@@ -123,7 +123,7 @@ export default defineConfig({
     lipanVersion: LIPAN_VERSION,
     outline: [2, 3],
     nav: [
-      { text: "Landing", link: "https://tui-lipan.dev" },
+      { text: "tui-lipan.dev", link: "https://tui-lipan.dev" },
       { text: "Crates.io", link: "https://crates.io/crates/tui-lipan" },
       { text: "docs.rs", link: "https://docs.rs/tui-lipan" },
     ],

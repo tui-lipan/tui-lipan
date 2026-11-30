@@ -1,14 +1,86 @@
 # Quick Start
 
-## Introduction
+Create a project, add `tui-lipan`, and run a working app in a few minutes. The reference sections
+after it cover imports, feature flags, prototyping, configuration, and debugging.
 
-**tui-lipan** is an opinionated, component-based TUI framework for Rust, inspired by React and Elm.
+## Create a project
 
-Key characteristics:
-- **Declarative UI** - builder API + `ui!` macro (with full autocomplete), plus optional `rsx!`.
-- **Component model** - properties, local state, and message-based updates.
-- **Flexbox-like layout** - sensible defaults, no raw coordinate math.
-- **Rich widget set** - Frames, Tabs, Lists, Inputs, Tables, Modals, and more.
+```bash
+cargo new counter
+cd counter
+cargo add tui-lipan
+```
+
+`tui-lipan` needs Rust 1.96 or newer.
+
+## Write your first app
+
+Replace `src/main.rs` with a counter: a component with state, two messages, and a view.
+
+```rust
+use tui_lipan::prelude::*;
+
+struct Counter;
+
+#[derive(Default)]
+struct State {
+    count: i32,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Increment,
+    Decrement,
+}
+
+impl Component for Counter {
+    type Message = Msg;
+    type Properties = ();
+    type State = State;
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {
+        State::default()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        ui! {
+            VStack::new().gap(1).padding(2) => {
+                Text::new(format!("Count: {}", ctx.state.count)),
+                HStack::new().gap(1) => {
+                    Button::new("-").on_click(ctx.link().callback(|_| Msg::Decrement)),
+                    Button::new("+").on_click(ctx.link().callback(|_| Msg::Increment)),
+                },
+            }
+        }
+    }
+
+    fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            Msg::Increment => ctx.state.count += 1,
+            Msg::Decrement => ctx.state.count -= 1,
+        }
+        Update::render()
+    }
+}
+
+fn main() -> tui_lipan::Result<()> {
+    App::new()
+        .title("Counter")
+        .mount(Counter)
+        .run()
+}
+```
+
+Run it:
+
+```bash
+cargo run
+```
+
+Press `Ctrl+Q` to quit, or `Ctrl+C` when nothing else handles it (no selection to copy, no focused `Input`/`TextArea`/`HexArea` or `Terminal`, and neither `on_key` nor an app command claims it); change or disable both with `App::global_quit(...)` or `keymap.conf` (see [`keybindings.md`](keybindings.md)).
+
+Next, the [tutorial](tutorial.md) builds a complete application step by step, and
+[Components](components.md) explains the lifecycle this example uses.
 
 ## Import Map
 
@@ -210,64 +282,6 @@ Subsystem cost — what each toggle controls:
 | `metrics` | Per-frame timing samples + node-tree size snapshot collected while the DevTools panel is visible; small fixed-size ring buffer. | Profiling renders against a `release` build where you don't want sampling overhead. |
 
 Note: `debug_log!` works in `--release` builds when the `devtools` feature is enabled — there is no `debug_assertions` gate. Lines are emitted to the panel regardless of profile, so guard hot paths yourself if you need zero overhead in release.
-
-## Minimal Example
-
-```rust
-use tui_lipan::prelude::*;
-
-struct Counter;
-
-#[derive(Default)]
-struct State {
-    count: i32,
-}
-
-#[derive(Clone)]
-enum Msg {
-    Increment,
-    Decrement,
-}
-
-impl Component for Counter {
-    type Message = Msg;
-    type Properties = ();
-    type State = State;
-
-    fn create_state(&self, _props: &Self::Properties) -> Self::State {
-        State::default()
-    }
-
-    fn view(&self, ctx: &Context<Self>) -> Element {
-        ui! {
-            VStack::new().gap(1).padding(2) => {
-                Text::new(format!("Count: {}", ctx.state.count)),
-                HStack::new().gap(1) => {
-                    Button::new("-").on_click(ctx.link().callback(|_| Msg::Decrement)),
-                    Button::new("+").on_click(ctx.link().callback(|_| Msg::Increment)),
-                },
-            }
-        }
-    }
-
-    fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
-        match msg {
-            Msg::Increment => ctx.state.count += 1,
-            Msg::Decrement => ctx.state.count -= 1,
-        }
-        Update::render()
-    }
-}
-
-fn main() -> tui_lipan::Result<()> {
-    App::new()
-        .title("Counter")
-        .mount(Counter)
-        .run()
-}
-```
-
-Press `Ctrl+Q` to quit, or `Ctrl+C` when nothing else handles it (no selection to copy, no focused `Input`/`TextArea`/`HexArea` or `Terminal`, and neither `on_key` nor an app command claims it); change or disable both with `App::global_quit(...)` or `keymap.conf` (see [`keybindings.md`](keybindings.md)).
 
 ## Fast Prototyping with `mockup!`
 

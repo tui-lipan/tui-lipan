@@ -15,23 +15,24 @@
    ───────────────────────────────────────────────────────────────────── */
 
 :root {
-    /* Background palette ── exact landing values */
-    --vp-c-bg: #04090d;
-    --vp-c-bg-alt: #081318; /* sidebar / nav surface */
-    --vp-c-bg-soft: #0e1c22; /* hover */
-    --vp-c-bg-elv: #122229; /* active */
-    --vp-c-gutter: #04090d;
+    /* Neutrals ── exact landing values: the near-black navy rozi's site
+       sits on, so the family reads as one. Muted text keeps 4.5:1. */
+    --vp-c-bg: #07070e;
+    --vp-c-bg-alt: #0e0d1a; /* sidebar / nav surface */
+    --vp-c-bg-soft: #16142a; /* hover */
+    --vp-c-bg-elv: #1d1b36; /* active */
+    --vp-c-gutter: #07070e;
 
     /* Borders */
-    --vp-c-divider: #183040; /* landing --border */
-    --vp-c-border: #224455; /* landing --border-bright */
+    --vp-c-divider: #24213e; /* landing --border */
+    --vp-c-border: #36325a; /* landing --border-bright */
 
     /* Text */
-    --vp-c-text-1: #a8cdd8; /* landing --text */
-    --vp-c-text-2: #618898; /* landing --text-dim */
-    --vp-c-text-3: #3d6070; /* landing --text-muted */
+    --vp-c-text-1: #e7e4f2; /* landing --text */
+    --vp-c-text-2: #b0abc8; /* landing --text-dim */
+    --vp-c-text-3: #8a85a8; /* landing --text-muted */
 
-    /* Brand (docs cyan) */
+    /* Brand */
     --vp-c-brand-1: #c084fc;
     --vp-c-brand-2: #9333ea;
     --vp-c-brand-3: #9333ea;
@@ -52,23 +53,23 @@
     --vp-c-danger-soft: rgba(251, 113, 133, 0.08);
 
     /* Code */
-    --vp-code-color: #a8cdd8;
-    --vp-code-bg: #04090d;
-    --vp-code-block-bg: #020605;
-    --vp-code-block-divider-color: #183040;
+    --vp-code-color: #e7e4f2;
+    --vp-code-bg: #07070e;
+    --vp-code-block-bg: #05050b;
+    --vp-code-block-divider-color: #24213e;
     --vp-code-line-highlight-color: rgba(192, 132, 252, 0.1);
-    --vp-code-copy-code-bg: #081318;
-    --vp-code-copy-code-hover-bg: #0e1c22;
-    --vp-code-copy-code-active-text: #a8cdd8;
-    --vp-code-tab-bg: #081318;
+    --vp-code-copy-code-bg: #0e0d1a;
+    --vp-code-copy-code-hover-bg: #16142a;
+    --vp-code-copy-code-active-text: #e7e4f2;
+    --vp-code-tab-bg: #0e0d1a;
     --vp-code-tab-active-bar-color: #c084fc;
     --vp-code-tab-active-text-color: #c084fc;
-    --vp-code-tab-text-color: #618898;
+    --vp-code-tab-text-color: #b0abc8;
 
     /* Leading for body copy. Doc prose runs the full content column rather
        than a narrower measure - see the block above the heading scale - and a
        line that long needs the extra air between rows to stay trackable. */
-    --lipan-prose-leading: 1.85;
+    --lipan-prose-leading: 1.75;
 
     /* Brand ramp - the logo's own gradient. A violet tulip: the theme's
        `splitter.active` light violet into its selection purple, so both stops
@@ -105,11 +106,21 @@
        the end of the file narrows it; nothing else may set its own. */
     --doc-edge: 24px;
 
-    /* Font */
+    /* Fonts: Inter for prose and interface text, Space Grotesk for headings,
+       and JetBrains Mono only for code, commands, and keys. */
     --vp-font-family-base:
-        "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+        "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     --vp-font-family-mono:
         "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --lipan-font-display:
+        "Space Grotesk", "Inter", ui-sans-serif, system-ui, sans-serif;
+
+    /* The top bar, the same sizes as tui-lipan.dev's and rozi's. */
+    --top-logo: 24px;
+    --top-brand-gap: 9px;
+    --top-name-size: 17px;
+    --top-link-size: 13.5px;
+    --top-link-weight: 500;
 }
 
 /* ── Global - 14px base, matches landing --font-size ─────────────────── */
@@ -369,8 +380,9 @@ body {
     height: 48px !important;
     line-height: 48px;
     color: var(--vp-c-brand-1);
+    font-family: var(--lipan-font-display);
     font-weight: 700;
-    font-size: 15px;
+    font-size: var(--top-name-size);
     letter-spacing: -0.02em;
     border-bottom: none !important;
 }
@@ -379,9 +391,9 @@ body {
    24px; its rounded plate is in the SVG, so it needs no radius here. Mirrors
    rozi.tui-lipan.dev. */
 .VPNavBarTitle .title .VPImage {
-    width: 22px !important;
-    height: 22px !important;
-    margin-right: -2px;
+    width: var(--top-logo) !important;
+    height: var(--top-logo) !important;
+    margin: 0;
 }
 .VPNavBarTitle .title svg {
     display: none !important;
@@ -389,12 +401,15 @@ body {
 .VPNavBarTitle .title {
     display: inline-flex !important;
     align-items: center;
-    gap: 10px;
+    gap: var(--top-brand-gap);
     color: var(--vp-c-brand-1) !important;
     text-decoration: none !important;
     white-space: nowrap;
 }
 .NavTitleVersion {
+    position: relative;
+    top: -1px;
+    font-family: var(--vp-font-family-mono);
     font-size: 11px;
     font-weight: 400;
     color: var(--vp-c-text-3);
@@ -406,8 +421,8 @@ body {
     line-height: 1.35;
 }
 .NavTitleLabel {
-    font-size: 15px;
-    font-weight: 700;
+    font-size: var(--top-name-size);
+    font-weight: 600;
     color: var(--vp-c-text-3);
     letter-spacing: -0.02em;
     line-height: 1;
@@ -513,13 +528,13 @@ body {
     display: inline-flex !important;
     align-items: center !important;
     height: auto !important;
-    line-height: 1.4 !important;
-    font-size: 12px !important;
-    font-weight: 400 !important;
+    line-height: 1.6 !important;
+    font-size: var(--top-link-size) !important;
+    font-weight: var(--top-link-weight) !important;
     color: var(--vp-c-text-2) !important;
     padding: 5px 10px !important;
     border-radius: 3px !important;
-    border: 1px solid transparent;
+    border: none;
     transition:
         color 0.15s,
         background 0.15s,
@@ -657,8 +672,10 @@ body {
     align-items: center;
     height: auto;
     padding: 5px 10px;
-    color: var(--vp-c-text-3);
-    font-size: 12px;
+    color: var(--vp-c-text-2);
+    font-size: var(--top-link-size);
+    font-weight: var(--top-link-weight);
+    line-height: 1.6;
     text-decoration: none;
     border: 1px solid var(--vp-c-divider);
     border-radius: 3px;
@@ -908,7 +925,7 @@ body {
     padding-top: 32px !important;
 }
 .VPDoc .content-container {
-    max-width: 860px !important;
+    max-width: 800px !important;
 }
 
 /* Measure. Everything in a doc page shares the content column: one left edge,
@@ -926,11 +943,19 @@ body {
    grows past ~900px, revisit this: the trade stops paying somewhere.
    Nothing gets a max-width here on purpose. */
 
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.vp-doc h4 {
+    font-family: var(--lipan-font-display);
+    text-wrap: balance;
+}
+
 /* Headings - a ~1.22 step per level. The previous scale ran 13/14/17, which
    left h3 a bold recolour of body text and h4 identical to it. */
 .vp-doc h1 {
-    font-size: 31px !important;
-    font-weight: 800 !important;
+    font-size: 34px !important;
+    font-weight: 700 !important;
     color: var(--vp-c-text-1) !important;
     letter-spacing: -0.025em;
     line-height: 1.15;
@@ -978,7 +1003,8 @@ body {
    height or consecutive paragraphs read as one block. */
 .vp-doc p,
 .vp-doc summary {
-    font-size: 14px;
+    font-size: 15px;
+    text-wrap: pretty;
     color: var(--vp-c-text-2);
     line-height: var(--lipan-prose-leading);
     margin-bottom: 24px;
@@ -989,7 +1015,7 @@ body {
     margin-bottom: 24px;
 }
 .vp-doc li {
-    font-size: 14px;
+    font-size: 15px;
     color: var(--vp-c-text-2);
     line-height: var(--lipan-prose-leading);
     margin-bottom: 8px;
