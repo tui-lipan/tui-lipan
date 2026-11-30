@@ -2352,6 +2352,34 @@ struct AsyncEncoderInner {
     in_flight_keys: HashMap<u64, RenderCacheKey>,
 }
 
+impl AsyncEncoderInner {
+    /// Drop older frames of the stream `request` was just encoded for within a paint.
+    ///
+    /// Finishing later, one would take the newer frame's place in the cache and, dimmed the same way,
+    /// be drawn after it.
+    fn supersede(&mut self, request: &EncodeRequest) {
+        if !matches!(request.retention, CacheRetention::LatestOnly) {
+            return;
+        }
+        let slot = request.queue_slot();
+        let stream = request.stream_key;
+        let older =
+            |key: &RenderCacheKey| stream_encoding_compatible(stream, key, stream, &request.key);
+        if self
+            .queued
+            .get(&slot)
+            .is_some_and(|queued| older(&queued.key))
+        {
+            self.queued.remove(&slot);
+            self.queue.retain(|queued| *queued != slot);
+        }
+        // The worker cannot be stopped, but without its key here the result is discarded.
+        if self.in_flight_keys.get(&slot).is_some_and(older) {
+            self.in_flight_keys.remove(&slot);
+        }
+    }
+}
+
 struct AsyncEncoder {
     inner: Mutex<AsyncEncoderInner>,
     wake: Condvar,
@@ -2382,6 +2410,7 @@ impl AsyncEncoder {
         if !request.owner_alive() {
             return None;
         }
+        inner.supersede(&request);
         inner.cache.insert(
             request.stream_key,
             request.key,
@@ -2520,10 +2549,10 @@ impl AsyncEncoder {
 
         let slot = request.queue_slot();
         inner.in_flight.remove(&slot);
-        inner.in_flight_keys.remove(&slot);
+        let superseded = inner.in_flight_keys.remove(&slot).is_none();
         self.wake.notify_all();
 
-        if !request.owner_alive() {
+        if superseded || !request.owner_alive() {
             return;
         }
         let Some(protocol) = protocol else {
@@ -6071,6 +6100,40 @@ mod tests {
             ProtocolResolve::Stale(_)
         ));
         assert_eq!(encoder.inner.lock().unwrap().queue.len(), 1);
+    }
+
+    /// A worker that finishes after a backdrop change must not displace the newer frame the paint
+    /// encoded, or stand in for it later.
+    #[test]
+    fn a_late_older_encode_does_not_replace_a_newer_synchronous_one() {
+        let frame = |source_hash, backdrop| {
+            let mut key = key(source_hash);
+            key.width = 1;
+            key.height = 1;
+            key.backdrop = backdrop;
+            request_for_key(key)
+        };
+        let encoder = AsyncEncoder::default();
+        encoder.enqueue(frame(11, 5));
+        let late = encoder.next_request_blocking();
+        encoder.enqueue(frame(12, 5));
+
+        let newer = frame(13, 6);
+        let newer_key = newer.key;
+        assert!(encoder.encode_synchronously(newer).is_some());
+        assert!(encoder.inner.lock().unwrap().queue.is_empty());
+
+        let finished = encode_request(&late);
+        assert!(finished.is_some());
+        encoder.complete_request(&late, finished);
+        assert!(encoder.cache_get(&late.key).is_none());
+        assert!(encoder.cache_get(&newer_key).is_some());
+
+        encoder.enqueue(frame(14, 6));
+        let next = encoder.next_request_blocking();
+        let finished = encode_request(&next);
+        encoder.complete_request(&next, finished);
+        assert!(encoder.cache_get(&next.key).is_some());
     }
 
     /// Only the cells a later layer may overwrite get placements of their own.

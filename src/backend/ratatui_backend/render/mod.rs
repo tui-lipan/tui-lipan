@@ -2542,24 +2542,87 @@ fn opaque_terminal_layer_parent(
     Some(visually_offset_node_rect(tree, parent_id))
 }
 
+/// The cells `id` may paint: its rect clipped as [`render_subtree`] clips it.
 #[cfg(feature = "terminal-images")]
 fn clipped_layer_rect(tree: &NodeTree, id: NodeId) -> Rect {
-    let mut rect = visually_offset_node_rect(tree, id);
-    let mut current = id;
+    let (rect, clip) = layer_paint_geometry(tree, id);
+    clip.map_or(rect, |clip| rect.intersection(&clip))
+}
+
+/// Where [`render_subtree`] puts `id`, and the clip it paints under, walking down from the root of
+/// the layer that paints it.
+///
+/// An `Animated` move carries the clip it inherits along with it, and some nodes do not clip what
+/// they hold, so a descendant can paint outside its ancestors' own rects. A clip here is never
+/// smaller than the renderer's; paddings inside a clipping node are left in.
+#[cfg(feature = "terminal-images")]
+fn layer_paint_geometry(tree: &NodeTree, id: NodeId) -> (Rect, Option<Rect>) {
+    let mut path = vec![id];
+    let mut offset = RenderOffset::ZERO;
     // Portal content is painted separately. Its zero-sized placeholder and ancestors in the
-    // normal tree do not clip it; only ancestors within the overlay subtree do.
-    while !tree
-        .overlay_roots()
-        .iter()
-        .any(|overlay| overlay.id == current)
-    {
-        let Some(parent) = tree.node(current).parent else {
+    // normal tree neither move nor clip it; only ancestors within the overlay subtree do.
+    while let Some(&current) = path.last() {
+        if let Some(overlay) = tree
+            .overlay_roots()
+            .iter()
+            .find(|overlay| overlay.id == current)
+        {
+            offset = overlay_slide_offset(tree, overlay);
             break;
-        };
-        rect = rect.intersection(&visually_offset_node_rect(tree, parent));
-        current = parent;
+        }
+        match tree.node(current).parent {
+            Some(parent) if tree.is_valid(parent) => path.push(parent),
+            _ => break,
+        }
     }
-    rect
+    let mut clip: Option<Rect> = None;
+    let mut rect = Rect::default();
+    for &current in path.iter().rev() {
+        let node = tree.node(current);
+        if let NodeKind::Animated(animated) = &node.kind {
+            let delta = animated.visual_position_offset_cells();
+            offset = offset.add_cells(delta);
+            clip = translate_clip(clip, delta);
+        }
+        rect = offset.apply_to_rect(node.rect);
+        if current == id {
+            break;
+        }
+        if let Some(bounds) = child_clip_bounds(&node.kind, rect) {
+            clip = Some(clip.map_or(bounds, |clip| clip.intersection(&bounds)));
+        }
+    }
+    (rect, clip)
+}
+
+/// The bounds [`render_node`] holds a node's children to, or `None` for one that does not clip them.
+#[cfg(feature = "terminal-images")]
+fn child_clip_bounds(kind: &NodeKind, rect: Rect) -> Option<Rect> {
+    match kind {
+        NodeKind::Frame(_)
+        | NodeKind::VStack(_)
+        | NodeKind::HStack(_)
+        | NodeKind::Grid(_)
+        | NodeKind::Flow(_)
+        | NodeKind::Canvas(_)
+        | NodeKind::Center(_)
+        | NodeKind::CenterPin(_)
+        | NodeKind::EffectScope(_)
+        | NodeKind::Animated(_)
+        | NodeKind::StatusBarLayout(_)
+        | NodeKind::ScrollView(_)
+        | NodeKind::PanView(_)
+        | NodeKind::DragSource(_)
+        | NodeKind::DropTarget(_) => Some(rect),
+        // A splitter that rides its border paints one cell outside its rect.
+        NodeKind::Splitter(_) => Some(Rect {
+            x: rect.x.saturating_sub(1),
+            y: rect.y.saturating_sub(1),
+            w: rect.w.saturating_add(2),
+            h: rect.h.saturating_add(2),
+        }),
+        _ => None,
+    }
 }
 
 /// Whether wrappers unique to this later layer leave it fully opaque.
@@ -2641,10 +2704,10 @@ fn animated_exposes_underlay(animated: &crate::widgets::internal::AnimatedNode) 
         && !animated.opacity_fg_only
 }
 
-/// Apply render-only Animated offsets within this node's paint layer.
+/// Apply render-only moves within this node's paint layer.
 #[cfg(feature = "terminal-images")]
 fn visually_offset_node_rect(tree: &NodeTree, id: NodeId) -> Rect {
-    render_offset_for_node(tree, id).apply_to_rect(tree.node(id).rect)
+    layer_paint_geometry(tree, id).0
 }
 
 /// Drops the frame's Kitty occlusion list even if paint panics, so a later frame cannot

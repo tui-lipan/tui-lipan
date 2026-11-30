@@ -535,6 +535,10 @@ impl Component for Pane {
                 crate::widgets::Animated::new(crate::widgets::Canvas::new())
                     .opacity(0.5)
                     .into()
+            } else if self.cfg.image_overlay == 22 {
+                VStack::new()
+                    .child(crate::widgets::Animated::new(Text::new("COVER")))
+                    .into()
             } else if self.cfg.image_overlay == 9 {
                 crate::widgets::Frame::new()
                     .border(false)
@@ -2575,6 +2579,51 @@ fn an_opaque_modal_leaves_the_picture_around_it_native() {
     let output = String::from_utf8_lossy(&output);
     assert!(output.contains("COVER"), "{output:?}");
     assert_native_regions_miss(&output, cells);
+}
+
+/// A move carries its inherited clip along, so text can paint outside the stack holding it. A row
+/// batched across those cells would lose its picture or cover the text.
+#[cfg(feature = "terminal-images")]
+#[test]
+fn moved_overlay_text_is_uncertain_where_it_paints() {
+    let mut harness = build(
+        PaneCfg {
+            image_overlay: 22,
+            ..PaneCfg::new()
+        },
+        b"\x1b[?25l\x1b[H",
+    );
+    let node_id = |tree: &NodeTree, wanted: fn(&NodeKind) -> bool| {
+        tree.iter().find(|node| wanted(&node.kind)).unwrap().id
+    };
+    let animated = node_id(&harness.runner.core.tree, |kind| {
+        matches!(kind, NodeKind::Animated(_))
+    });
+    let NodeKind::Animated(animated) = &mut harness.runner.core.tree.node_mut(animated).kind else {
+        unreachable!();
+    };
+    animated.current_x_offset = 2.0;
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let cursor = StdCell::new(None);
+    let rendered = harness.runner.with_render_context(&cursor, |ctx| {
+        terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
+    });
+    let text: String = (7..12).map(|x| rendered[(x, 2)].symbol()).collect();
+    assert_eq!(text, "COVER", "the moved text paints past the stack's edge");
+
+    let tree = &harness.runner.core.tree;
+    let owner = node_id(tree, |kind| matches!(kind, NodeKind::Terminal(_)));
+    let uncertain = crate::backend::ratatui_backend::render::terminal_uncertain_layers(
+        tree,
+        owner,
+        frame_area(),
+    );
+    for x in 7..12 {
+        assert!(
+            uncertain.iter().any(|rect| rect.contains((x, 2).into())),
+            "column {x} is outside {uncertain:?}"
+        );
+    }
 }
 
 #[cfg(feature = "terminal-images")]
