@@ -179,6 +179,7 @@ struct PaneCfg {
     inline: bool,
     image_overlay: u8,
     transparent_modal: bool,
+    opaque_modal: bool,
     terminal_portal: bool,
     spinner: bool,
     /// Put a header row above the pane whose middle word breathes on a registry pulse.
@@ -455,6 +456,19 @@ impl Component for Pane {
                         .frame_style(Style::default().bg(Color::Transparent))
                         .child(Text::new("COVER")),
                 ))
+                .into();
+        }
+        if self.cfg.opaque_modal {
+            return crate::widgets::ZStack::new()
+                .child(body)
+                .child(
+                    crate::widgets::Modal::new()
+                        .width(crate::style::Length::Px(12))
+                        .height(crate::style::Length::Px(4))
+                        .padding(0)
+                        .frame_style(Style::default().bg(Color::Red))
+                        .child(VStack::new().child(Text::new("COVER"))),
+                )
                 .into();
         }
         if matches!(
@@ -2408,9 +2422,10 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
         );
         let area = ratatui::layout::Rect::new(0, 0, COLS, ROWS);
         assert!(
-            crate::backend::ratatui_backend::render::terminal_native_layers_supported(
+            crate::backend::ratatui_backend::render::terminal_uncertain_layers(
                 tree, owner.id, area
             )
+            .is_empty()
         );
         let holes = crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
             tree, owner.id, area,
@@ -2447,9 +2462,19 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             native,
             matches!(
                 image_overlay,
-                0 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 14 | 15 | 17 | 18 | 21
+                0 | 1 | 4 | 5 | 6 | 7 | 8 | 10 | 11 | 12 | 14 | 15 | 17 | 18 | 21
             ),
             "native placements may not cover a later widget"
+        );
+    }
+    if matches!(image_overlay, 1 | 6) {
+        let painted: Vec<_> = (0..ROWS)
+            .filter(|&y| rendered[(5, y)].bg == ratatui::style::Color::Red)
+            .collect();
+        let rows = painted.len() as u16;
+        assert_native_regions_miss(
+            &output,
+            ratatui::layout::Rect::new(5, *painted.first().unwrap(), 5, rows),
         );
     }
     if matches!(image_overlay, 14 | 17 | 18) {
@@ -2481,6 +2506,75 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             .collect();
         assert_eq!(symbols, "COVER", "widget {image_overlay}: {output:?}");
     }
+}
+
+/// Native placements of a picture at the origin on 10x20 cells must leave `cells` uncovered.
+#[cfg(feature = "terminal-images")]
+fn assert_native_regions_miss(output: &str, cells: ratatui::layout::Rect) {
+    let covered = ratatui::layout::Rect::new(
+        cells.x * 10,
+        cells.y * 20,
+        cells.width * 10,
+        cells.height * 20,
+    );
+    let mut regions = 0;
+    for command in output.split("\x1b_Ga=p,").skip(1) {
+        let command = command.split(';').next().unwrap();
+        assert!(!command.contains("c="), "composed placement: {command}");
+        let key = |name: &str| -> u16 {
+            command
+                .split(',')
+                .find_map(|pair| pair.strip_prefix(name))
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let region = ratatui::layout::Rect::new(key("x="), key("y="), key("w="), key("h="));
+        assert!(!region.intersects(covered), "{command} covers the overlay");
+        regions += 1;
+    }
+    assert!(regions > 0, "the picture must stay native: {output:?}");
+}
+
+/// A modal's rows, list and input all paint inside the cells its surface already hides, so a video
+/// under one keeps its native placements.
+#[cfg(feature = "terminal-images")]
+#[test]
+fn an_opaque_modal_leaves_the_picture_around_it_native() {
+    use base64::Engine as _;
+    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let mut harness = build(
+        PaneCfg {
+            opaque_modal: true,
+            ..PaneCfg::new()
+        },
+        b"\x1b[?25l\x1b[H",
+    );
+    harness
+        .screen
+        .borrow_mut()
+        .set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
+    let payload =
+        base64::engine::general_purpose::STANDARD.encode([0, 255, 0, 255].repeat(240 * 120));
+    harness
+        .screen
+        .borrow_mut()
+        .process_bytes(format!("\x1b_Ga=T,f=32,s=240,v=120,i=923;{payload}\x1b\\").as_bytes());
+    harness.runner.core.tree.refresh_live_terminals_detailed();
+    let overlay = harness.runner.core.tree.overlay_roots()[0].id;
+    let cells = crate::backend::ratatui_backend::common::to_ratatui_rect(
+        harness.runner.core.tree.node(overlay).rect,
+    );
+    assert!(!cells.is_empty());
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let cursor = StdCell::new(None);
+    harness.runner.with_render_context(&cursor, |ctx| {
+        terminal.draw(|f| render(f, ctx)).unwrap();
+    });
+    let output = terminal.backend().test_output();
+    let output = String::from_utf8_lossy(&output);
+    assert!(output.contains("COVER"), "{output:?}");
+    assert_native_regions_miss(&output, cells);
 }
 
 #[cfg(feature = "terminal-images")]

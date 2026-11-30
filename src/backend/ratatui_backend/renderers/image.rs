@@ -9,6 +9,7 @@ mod native_scene;
 #[cfg(feature = "terminal-images")]
 pub(crate) use native_patches::{
     NativeImageLease, native_layer_scope, render_native_terminal_images, take_retired_native_ids,
+    uncertain_layer_scope,
 };
 #[cfg(feature = "terminal-images")]
 pub(crate) use native_scene::{
@@ -234,52 +235,56 @@ impl BackdropMask {
         }
 
         let mut recolorer = Recolorer::new(self);
-        let mut recolor = |layers: u64, rgb: [u8; 3]| recolorer.recolor(layers, rgb);
-        let layers_at = |x: u32, y: u32| {
-            cell_layers[(row_of[y as usize] * columns + column_of[x as usize]) as usize]
+        // Pixels under the same layers come in runs at least a cell wide, so the layers are looked up
+        // once per run and not per pixel.
+        let runs_at = |y: u32| {
+            let row = &cell_layers[(row_of[y as usize] * columns) as usize..][..columns as usize];
+            column_of
+                .chunk_by(|&left, &right| row[left as usize] == row[right as usize])
+                .map(|run| (row[run[0] as usize], run.len()))
         };
 
         if let (image::DynamicImage::ImageRgb8(rgb), None) = (image, flatten) {
             let mut out = rgb.clone();
-            for (x, y, pixel) in out.enumerate_pixels_mut() {
-                let layers = layers_at(x, y);
-                if layers != 0 {
-                    pixel.0 = recolor(layers, pixel.0);
+            for (y, mut row) in out.chunks_exact_mut(width as usize * 3).enumerate() {
+                for (layers, len) in runs_at(y as u32) {
+                    let (run, rest) = row.split_at_mut(len * 3);
+                    row = rest;
+                    recolorer.recolor_run::<3>(layers, run);
                 }
             }
             return image::DynamicImage::ImageRgb8(out);
         }
 
         let mut out = image.to_rgba8();
-        for (x, y, pixel) in out.enumerate_pixels_mut() {
-            let layers = layers_at(x, y);
-            if layers == 0 {
-                continue;
-            }
-            let [r, g, b, a] = pixel.0;
-            let (rgb, alpha) = match flatten {
-                Some(background) if a < 255 => {
-                    let over = |channel: u8, under: u8| {
-                        ((u16::from(channel) * u16::from(a)
-                            + u16::from(under) * (255 - u16::from(a))
-                            + 127)
-                            / 255) as u8
-                    };
-                    (
-                        [
-                            over(r, background.0),
-                            over(g, background.1),
-                            over(b, background.2),
-                        ],
-                        255,
-                    )
+        for (y, mut row) in out.chunks_exact_mut(width as usize * 4).enumerate() {
+            for (layers, len) in runs_at(y as u32) {
+                let (run, rest) = row.split_at_mut(len * 4);
+                row = rest;
+                if layers == 0 {
+                    continue;
                 }
-                _ => ([r, g, b], a),
-            };
-            let [r, g, b] = recolor(layers, rgb);
-            pixel.0 = [r, g, b, alpha];
+                if let Some(background) = flatten {
+                    flatten_run(run, background);
+                }
+                recolorer.recolor_run::<4>(layers, run);
+            }
         }
         image::DynamicImage::ImageRgba8(out)
+    }
+}
+
+/// Composite the RGBA pixels of `run` onto an opaque `background`.
+fn flatten_run(run: &mut [u8], background: (u8, u8, u8)) {
+    for pixel in run.chunks_exact_mut(4).filter(|pixel| pixel[3] < 255) {
+        let alpha = u16::from(pixel[3]);
+        let over = |channel: u8, under: u8| {
+            ((u16::from(channel) * alpha + u16::from(under) * (255 - alpha) + 127) / 255) as u8
+        };
+        pixel[0] = over(pixel[0], background.0);
+        pixel[1] = over(pixel[1], background.1);
+        pixel[2] = over(pixel[2], background.2);
+        pixel[3] = 255;
     }
 }
 
@@ -383,6 +388,33 @@ impl<'a> Recolorer<'a> {
             }
         };
         self.current
+    }
+
+    /// Recolor consecutive pixels of `CHANNELS` bytes that are all under `layers`, keeping alpha.
+    fn recolor_run<const CHANNELS: usize>(&mut self, layers: u64, run: &mut [u8]) {
+        if layers == 0 {
+            return;
+        }
+        let index = self.mapping_index(layers);
+        if let Mapping::Tables(tables) = &self.mappings[index].1 {
+            let [red, green, blue] = &**tables;
+            for pixel in run.as_chunks_mut::<CHANNELS>().0 {
+                pixel[0] = red[usize::from(pixel[0])];
+                pixel[1] = green[usize::from(pixel[1])];
+                pixel[2] = blue[usize::from(pixel[2])];
+            }
+            return;
+        }
+        let mut last = None;
+        for pixel in run.as_chunks_mut::<CHANNELS>().0 {
+            let rgb = [pixel[0], pixel[1], pixel[2]];
+            let out = match last {
+                Some((seen, out)) if seen == rgb => out,
+                _ => self.recolor(layers, rgb),
+            };
+            last = Some((rgb, out));
+            pixel[..3].copy_from_slice(&out);
+        }
     }
 
     fn recolor(&mut self, layers: u64, rgb: [u8; 3]) -> [u8; 3] {
@@ -862,15 +894,26 @@ impl EncodedProtocol {
 
 /// A later ordinary widget can overwrite individual anchors. Batched rows would leave Skip
 /// cells, or an ordinary placement anchored outside the widget, covering its middle instead.
+///
+/// Everywhere else a row stays one span: a placement per cell of a large pane is a megabyte of
+/// commands per frame, and more placements than the host can draw at the frame's rate.
 #[cfg(feature = "terminal-images")]
-fn terminal_image_cell_spans(spans: Vec<(u16, u16)>) -> Vec<(u16, u16)> {
-    if native_patches::terminal_image_rows_can_batch() {
-        return spans;
+fn terminal_image_cell_spans(spans: Vec<(u16, u16)>, y: u16) -> Vec<(u16, u16)> {
+    let mut split = Vec::with_capacity(spans.len());
+    for (left, right) in spans {
+        let mut start = left;
+        for (from, to) in native_patches::uncertain_x_spans((left, right), y) {
+            if start < from {
+                split.push((start, from));
+            }
+            split.extend((from..to).map(|x| (x, x + 1)));
+            start = to;
+        }
+        if start < right {
+            split.push((start, right));
+        }
     }
-    spans
-        .into_iter()
-        .flat_map(|(left, right)| (left..right).map(|x| (x, x + 1)))
-        .collect()
+    split
 }
 
 #[cfg(feature = "terminal-images")]
@@ -1079,8 +1122,10 @@ impl CompressedKitty {
                 continue;
             }
             let row_y = row_y as u16;
-            let spans =
-                terminal_image_cell_spans(uncovered_x_spans(row_start, row_end, row_y, &holes));
+            let spans = terminal_image_cell_spans(
+                uncovered_x_spans(row_start, row_end, row_y, &holes),
+                row_y,
+            );
             for &(start, end) in &spans {
                 let span = PlaceholderSpan {
                     anchor: (start, row_y),
@@ -1178,7 +1223,7 @@ impl CompressedKitty {
         let mut transmit = self.pending_transmission();
         for y in clip.y..clip.bottom() {
             for (left, right) in
-                terminal_image_cell_spans(uncovered_x_spans(clip.x, clip.right(), y, &holes))
+                terminal_image_cell_spans(uncovered_x_spans(clip.x, clip.right(), y, &holes), y)
             {
                 self.place_row(f, origin, (left, right, y), region, &mut transmit);
             }
@@ -2360,19 +2405,20 @@ impl AsyncEncoder {
         inner.cache.get_latest_compatible(stream_key, key)
     }
 
-    /// Resolve a request the cache missed: encode it now when `synchronous`, otherwise queue it and
-    /// return a stand-in.
+    /// Resolve a request the cache missed: encode it now or queue it and return a stand-in, as
+    /// `wait` allows.
     ///
     /// A stand-in dimmed the other way is not drawn. An overlay that opens or closes would otherwise
     /// leave the picture wrongly dimmed until the worker finishes, so the request encodes now; this
     /// happens once per backdrop change, not per frame.
-    fn resolve_miss(&self, request: EncodeRequest, synchronous: bool) -> ProtocolResolve {
+    fn resolve_miss(&self, request: EncodeRequest, wait: EncodeWait) -> ProtocolResolve {
         let stand_in = self.cache_get_latest_compatible(request.stream_key, &request.key);
-        if synchronous
-            || stand_in
-                .as_ref()
-                .is_some_and(|stand_in| !stand_in.same_backdrop)
-        {
+        let encode_now = match &stand_in {
+            _ if wait == EncodeWait::Never => true,
+            Some(stand_in) => !stand_in.same_backdrop,
+            None => wait == EncodeWait::ForStandIn,
+        };
+        if encode_now {
             return synchronous_resolve(self.encode_synchronously(request), stand_in);
         }
 
@@ -3128,6 +3174,17 @@ fn crop_to_visible_cells(
     )
 }
 
+/// When a request the cache missed may wait for a worker.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EncodeWait {
+    /// Encode within this paint.
+    Never,
+    /// Encode within this paint unless an earlier frame dimmed the same way can be drawn instead.
+    ForStandIn,
+    /// Queue it, drawing a stand-in or nothing until it is ready.
+    Always,
+}
+
 enum ProtocolResolve {
     Ready(Arc<EncodedProtocol>),
     Stale(Arc<EncodedProtocol>),
@@ -3148,7 +3205,7 @@ fn resolve_protocol_async(
     if let Some(protocol) = encoder.cache_get(&request.key) {
         return ProtocolResolve::Ready(protocol);
     }
-    encoder.resolve_miss(request, false)
+    encoder.resolve_miss(request, EncodeWait::Always)
 }
 
 #[cfg(feature = "terminal-images")]
@@ -3346,8 +3403,14 @@ pub(crate) fn draw_encoded_image(
     // fast enough to finish inside that paint, which avoids coupling visible frame cadence to the
     // worker-completion poll. Other protocols stay asynchronous because their encoders can be much
     // more expensive and do not have Kitty's one-transmission-per-frame replacement semantics.
-    let synchronous = matches!(key.resolved_protocol, ImageProtocol::Kitty);
-    match encoder.resolve_miss(request, synchronous) {
+    // Neither does a dimmed frame: recoloring every pixel of a large pane takes longer than a frame,
+    // and the interface behind a modal must stay responsive while a video plays under it.
+    let wait = match key.resolved_protocol {
+        ImageProtocol::Kitty if key.backdrop == 0 => EncodeWait::Never,
+        ImageProtocol::Kitty => EncodeWait::ForStandIn,
+        _ => EncodeWait::Always,
+    };
+    match encoder.resolve_miss(request, wait) {
         ProtocolResolve::Ready(protocol) | ProtocolResolve::Stale(protocol) => {
             render_terminal_protocol(&protocol, f, area, render.use_placements);
             true
@@ -3436,7 +3499,7 @@ pub(crate) fn draw_encoded_region(
             )
             .filling_its_box();
             request.terminal_alive = render.alive;
-            match encoder.resolve_miss(request, true) {
+            match encoder.resolve_miss(request, EncodeWait::Never) {
                 ProtocolResolve::Ready(protocol) | ProtocolResolve::Stale(protocol) => protocol,
                 ProtocolResolve::Pending | ProtocolResolve::Unavailable => return Some(false),
             }
@@ -5969,7 +6032,7 @@ mod tests {
 
         let closed = request_for_key(small(12));
         assert!(matches!(
-            encoder.resolve_miss(closed, false),
+            encoder.resolve_miss(closed, EncodeWait::Always),
             ProtocolResolve::Ready(_)
         ));
         assert!(encoder.cache_get(&small(12)).is_some());
@@ -5977,10 +6040,52 @@ mod tests {
 
         let next = request_for_key(small(13));
         assert!(
-            matches!(encoder.resolve_miss(next, false), ProtocolResolve::Stale(_)),
+            matches!(
+                encoder.resolve_miss(next, EncodeWait::Always),
+                ProtocolResolve::Stale(_)
+            ),
             "later frames queue behind the undimmed stand-in as usual"
         );
         assert_eq!(encoder.inner.lock().unwrap().queue.len(), 1);
+    }
+
+    /// Recoloring a large video frame outlasts the frame, so only the first one under a backdrop may
+    /// hold up a paint.
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn a_dimmed_stream_waits_only_for_its_first_frame() {
+        let frame = |source_hash| {
+            let mut key = dimmed(key(source_hash));
+            key.width = 1;
+            key.height = 1;
+            request_for_key(key)
+        };
+        let encoder = AsyncEncoder::default();
+        assert!(matches!(
+            encoder.resolve_miss(frame(11), EncodeWait::ForStandIn),
+            ProtocolResolve::Ready(_)
+        ));
+        assert!(matches!(
+            encoder.resolve_miss(frame(12), EncodeWait::ForStandIn),
+            ProtocolResolve::Stale(_)
+        ));
+        assert_eq!(encoder.inner.lock().unwrap().queue.len(), 1);
+    }
+
+    /// Only the cells a later layer may overwrite get placements of their own.
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn rows_split_into_cells_only_under_uncertain_layers() {
+        let _layers = uncertain_layer_scope(vec![ratatui::layout::Rect::new(4, 1, 2, 1)]);
+        assert_eq!(terminal_image_cell_spans(vec![(0, 10)], 0), [(0, 10)]);
+        assert_eq!(
+            terminal_image_cell_spans(vec![(0, 5), (8, 10)], 1),
+            [(0, 4), (4, 5), (8, 10)]
+        );
+        assert_eq!(
+            terminal_image_cell_spans(vec![(0, 10)], 1),
+            [(0, 4), (4, 5), (5, 6), (6, 10)]
+        );
     }
 
     #[test]

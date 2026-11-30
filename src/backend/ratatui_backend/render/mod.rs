@@ -2154,15 +2154,19 @@ fn animated_paints_cells(animated: &crate::widgets::internal::AnimatedNode) -> b
             .is_some_and(|state| state.recipe.paints_effect() && state.progress() < 1.0)
 }
 
+/// Where later layers may paint over `owner`'s images without exposing exact coverage.
+///
 /// Ordinary widgets can erase composed image placeholders, but cannot cover a positive host
-/// placement. Plain frame borders expose exact occlusions; other overlapping painted branches
-/// still require retained composition.
+/// placement. Plain frame borders expose exact occlusions, and a layer inside the active image
+/// occlusions paints only where no image shows. Any other overlapping painted branch still requires
+/// retained composition over its own cells. Read with `owner`'s occlusions installed.
 #[cfg(feature = "terminal-images")]
-pub(crate) fn terminal_native_layers_supported(
+pub(crate) fn terminal_uncertain_layers(
     tree: &NodeTree,
     owner: NodeId,
     content: ratatui::layout::Rect,
-) -> bool {
+) -> Vec<ratatui::layout::Rect> {
+    let whole = content;
     let content = Rect {
         x: content.x as i16,
         y: content.y as i16,
@@ -2171,17 +2175,27 @@ pub(crate) fn terminal_native_layers_supported(
     };
     let mut layers = terminal_layer_paint_order(tree);
     if !layers.any(|node| node.id == owner) {
-        return false;
+        return vec![whole];
     }
-    layers.all(|node| {
+    let mut uncertain = Vec::new();
+    for node in layers {
         let in_owner =
             std::iter::successors(node.parent, |id| tree.node(*id).parent).any(|id| id == owner);
-        in_owner
-            || native_layer_supported(tree, node, content)
-            || clipped_layer_rect(tree, node.id)
-                .intersection(&content)
-                .is_empty()
-    })
+        if in_owner || native_layer_supported(tree, node, content) {
+            continue;
+        }
+        let rect = clipped_layer_rect(tree, node.id).intersection(&content);
+        if rect.is_empty() {
+            continue;
+        }
+        let rect = to_ratatui_rect(rect);
+        if !uncertain.contains(&rect)
+            && !crate::backend::ratatui_backend::renderers::image::image_area_fully_occluded(rect)
+        {
+            uncertain.push(rect);
+        }
+    }
+    uncertain
 }
 
 /// Match the renderer: main tree first, then overlay roots, skipping hoisted portal content in
