@@ -104,6 +104,7 @@ pub(crate) fn handle_key(
     };
 
     if let Some(offset) = new_offset {
+        let source_line = dv.visual_cache.source_line_map.get(offset).copied();
         let offset_changed = offset != current_offset;
         if offset_changed || source_target_cancel_pending {
             if let NodeKind::DocumentView(dv) = &mut tree.node_mut(id).kind {
@@ -119,6 +120,7 @@ pub(crate) fn handle_key(
                         visible: viewport_h,
                         max_offset,
                     },
+                    source_line,
                 });
             }
             handled = true;
@@ -175,6 +177,7 @@ pub(crate) fn handle_scroll(tree: &mut NodeTree, id: NodeId, action: ScrollActio
         max_offset,
     };
     let next = apply_scroll_action(current_offset, metrics, action).min(max_offset);
+    let source_line = dv.visual_cache.source_line_map.get(next).copied();
 
     // Mutable write phase.
     let offset_changed = next != current_offset;
@@ -189,6 +192,7 @@ pub(crate) fn handle_scroll(tree: &mut NodeTree, id: NodeId, action: ScrollActio
             cb.emit(ScrollEvent {
                 offset: next,
                 metrics,
+                source_line,
             });
         }
         true

@@ -1449,6 +1449,7 @@ Note: `DiffView::new()` delegates to `new_internal("", "", None)`; argument-back
 | `vertical_separator_style` | `Style::default()` |
 | `scroll_offset` | `None` |
 | `scroll_to_hunk` | `None` |
+| `scroll_to_anchor` | `None` |
 | `on_scroll` | `None` |
 | `on_line_click` | `None` |
 | `on_context_menu` | `None` |

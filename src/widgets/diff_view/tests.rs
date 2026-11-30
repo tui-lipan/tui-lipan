@@ -2679,3 +2679,121 @@ fn unified_numbering_uses_before_for_removed_and_after_otherwise() {
         .expect("expected added line in unified diff");
     assert!(added.prefix.starts_with("2 "));
 }
+
+#[test]
+fn a_scroll_anchor_restores_the_line_in_another_layout() {
+    // Long lines wrap differently per layout, and unified splits each replacement in two.
+    let mut patch = String::new();
+    for hunk in 0..4 {
+        let start = hunk * 20 + 1;
+        patch.push_str(&format!("@@ -{start},4 +{start},4 @@\n"));
+        patch.push_str(&format!(" before-{hunk}\n"));
+        for sign in ["-old", "+new"] {
+            for row in 0..2 {
+                let tail = "word ".repeat(14);
+                patch.push_str(&format!("{sign}-{hunk}-{row} {tail}\n"));
+            }
+        }
+        patch.push_str(&format!(" after-{hunk}\n"));
+    }
+    let events = Rc::new(RefCell::new(Vec::<DiffScrollEvent>::new()));
+    let build = |backend, mode, width, anchor: Option<DiffLineAnchor>| {
+        let sink = Rc::clone(&events);
+        let mut view = DiffView::from_patch(patch.as_str())
+            .backend(backend)
+            .mode(mode)
+            .wrap(true)
+            .panels_border(false)
+            .on_scroll(Callback::new(move |event| sink.borrow_mut().push(event)));
+        if let Some(anchor) = anchor {
+            view = view.scroll_to_anchor(anchor);
+        }
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: 8,
+        };
+        let mut tree = NodeTree::new();
+        LayoutEngine::reconcile_with_focus(&mut tree, &view.into(), rect, None);
+        tree
+    };
+    let first_pane = |tree: &NodeTree| {
+        tree.iter()
+            .find(|node| matches!(node.kind, NodeKind::TextArea(_) | NodeKind::DocumentView(_)))
+            .expect("pane")
+            .id
+    };
+    let top_line = |tree: &NodeTree, id| {
+        let (text, line) = match &tree.node(id).kind {
+            NodeKind::TextArea(area) => (
+                area.value.to_string(),
+                area.visual_cache.source_line_at(area.scroll_offset),
+            ),
+            NodeKind::DocumentView(doc) => (
+                doc.value.to_string(),
+                doc.visual_cache
+                    .source_line_map
+                    .get(doc.scroll_offset)
+                    .copied(),
+            ),
+            _ => unreachable!(),
+        };
+        text.lines().nth(line.unwrap()).unwrap().to_string()
+    };
+
+    use DiffViewMode::{Split, Unified};
+    for backend in [DiffViewBackend::TextArea, DiffViewBackend::DocumentView] {
+        for (from, to) in [(Split, Unified), (Unified, Split), (Split, Split)] {
+            for rows in [1, 9, 20] {
+                events.borrow_mut().clear();
+                let mut tree = build(backend, from, 90, None);
+                let id = first_pane(&tree);
+                let action = crate::widgets::internal::ScrollAction::LineDown(rows);
+                match backend {
+                    DiffViewBackend::TextArea => {
+                        crate::app::input::handlers::text_area::handle_scroll(
+                            &mut tree, id, action, false,
+                        )
+                    }
+                    DiffViewBackend::DocumentView => {
+                        crate::app::input::handlers::document_view::handle_scroll(
+                            &mut tree, id, action,
+                        )
+                    }
+                };
+                let event = *events.borrow().last().expect("scroll event");
+                let anchor = event.anchor.expect("anchor");
+                let restored = build(backend, to, 60, Some(anchor));
+                let line = anchor.old_line.expect("old line");
+                let (hunk, row) = ((line - 1) / 20, (line - 1) % 20);
+                let expected = match row {
+                    0 => format!("before-{hunk}"),
+                    1 | 2 => format!("old-{hunk}-{} ", row - 1),
+                    _ => format!("after-{hunk}"),
+                };
+                let top = top_line(&restored, first_pane(&restored));
+                assert!(
+                    top.contains(&expected),
+                    "{backend:?} {from:?}->{to:?} by {rows}: {top:?} is not {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scroll_anchor_on_a_hidden_line_lands_on_the_next_line_of_its_hunk() {
+    let anchors = [
+        Some(DiffLineAnchor::new(Some(2), Some(2)).with_hunk_index(0)),
+        Some(DiffLineAnchor::new(Some(9), Some(9)).with_hunk_index(0)),
+        Some(DiffLineAnchor::new(Some(5), Some(5)).with_hunk_index(1)),
+    ];
+    let row = |line, hunk| {
+        let target = DiffLineAnchor::new(Some(line), Some(line)).with_hunk_index(hunk);
+        anchor_row(&anchors, target)
+    };
+    assert_eq!(row(4, 0), Some(1));
+    assert_eq!(row(5, 1), Some(2));
+    assert_eq!(row(10, 0), None);
+}

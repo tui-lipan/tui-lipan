@@ -648,6 +648,7 @@ impl<C: Component> AppRunner<C> {
             cb.emit(ScrollEvent {
                 offset: next,
                 metrics,
+                source_line: None,
             });
         }
 
@@ -662,14 +663,16 @@ impl<C: Component> AppRunner<C> {
             return false;
         };
 
-        if let NodeKind::TextArea(text_area) = &mut self.core.tree.node_mut(id).kind {
-            text_area.scroll_offset = next;
-            text_area.scroll_override = Some(next);
-            text_area.smooth_scroll.cancel_at(next);
-            text_area.cancelled_scroll_to_line = text_area.scroll_to_line;
-        } else {
-            return false;
-        }
+        let source_line =
+            if let NodeKind::TextArea(text_area) = &mut self.core.tree.node_mut(id).kind {
+                text_area.scroll_offset = next;
+                text_area.scroll_override = Some(next);
+                text_area.smooth_scroll.cancel_at(next);
+                text_area.cancelled_scroll_to_line = text_area.scroll_to_line;
+                text_area.visual_cache.source_line_at(next)
+            } else {
+                return false;
+            };
 
         if let Some(cb) = on_scroll_to {
             cb.emit(next);
@@ -677,6 +680,7 @@ impl<C: Component> AppRunner<C> {
             cb.emit(ScrollEvent {
                 offset: next,
                 metrics,
+                source_line,
             });
         }
 
@@ -702,6 +706,7 @@ impl<C: Component> AppRunner<C> {
             cb.emit(ScrollEvent {
                 offset: next,
                 metrics,
+                source_line: None,
             });
         }
         true
@@ -713,19 +718,26 @@ impl<C: Component> AppRunner<C> {
             return false;
         };
 
-        if let NodeKind::DocumentView(document_view) = &mut self.core.tree.node_mut(id).kind {
-            document_view.scroll_offset = next;
-            document_view.scroll_override = Some(next);
-            document_view.smooth_scroll.cancel_at(next);
-            document_view.cancelled_scroll_to_source_line = document_view.scroll_to_source_line;
-        } else {
-            return false;
-        }
+        let source_line =
+            if let NodeKind::DocumentView(document_view) = &mut self.core.tree.node_mut(id).kind {
+                document_view.scroll_offset = next;
+                document_view.scroll_override = Some(next);
+                document_view.smooth_scroll.cancel_at(next);
+                document_view.cancelled_scroll_to_source_line = document_view.scroll_to_source_line;
+                document_view
+                    .visual_cache
+                    .source_line_map
+                    .get(next)
+                    .copied()
+            } else {
+                return false;
+            };
 
         if let Some(cb) = on_scroll {
             cb.emit(ScrollEvent {
                 offset: next,
                 metrics,
+                source_line,
             });
         }
 

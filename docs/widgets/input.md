@@ -834,6 +834,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `document_view` | `DocumentView` | Pre-configured DocumentView for scroll/border/wrap settings |
 | `scroll_offset` | `usize` | Controlled scroll offset (applies to rendered pane(s)) |
 | `scroll_to_hunk` | `usize` | Scroll rendered pane(s) to a zero-based parsed patch hunk index; resolved after trim/context collapse and before backend wrap layout |
+| `scroll_to_anchor` | `DiffLineAnchor` | Scroll rendered pane(s) to a source line, such as `DiffScrollEvent::anchor`, to keep the position when the mode or width changes |
 | `context_lines` | `usize` | Collapse unchanged regions farther than `n` lines from any change into a separator line (default: show all) |
 | `show_context_separator` | `bool` | Show/hide separator placeholders for hidden lines: collapsed context, and the lines a patch leaves out between hunks (default: `true`) |
 | `context_separator_text` | `String` | Template for context separator text; supports `{count}`, `{line_word}`, `{direction}`, `{arrow}` |
@@ -852,7 +853,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `inline_block` | `DiffInlineBlock` | Insert one arbitrary full-width element after an anchored source row or inclusive range |
 | `inline_blocks` | `IntoIterator<Item = DiffInlineBlock>` | Set all full-width anchored elements, such as ranged comment editors and saved review comments |
 | `shared_selection_id` | `Arc<str>` | Cross-widget selection group id (unified: as-is; split: auto-suffixed `:left`/`:right`, while plain `DocumentView`s using the unsuffixed base id can still drag into split panes) |
-| `on_scroll` | `Callback<DiffScrollEvent>` | Pane-aware scroll callback (`pane` + `ScrollEvent`) |
+| `on_scroll` | `Callback<DiffScrollEvent>` | Pane-aware scroll callback (`pane`, `ScrollEvent`, and the top line's `anchor`) |
 
 ```rust
 let diff = DiffView::new(before, after)
@@ -927,9 +928,9 @@ independently, so soft-wrapped rows remain aligned and line-number gutter widths
 stay constant between segments. Inline blocks force the outer height to `Auto`;
 segment-local vertical/horizontal scrollbars and wheel handling are suppressed.
 Put the `DiffView` inside one `ScrollView` for a bounded review viewport, and
-drive scrolling on that parent rather than using `DiffView::scroll_offset` /
-`scroll_to_hunk`. Every row in an anchored range is pinned so context collapsing
-cannot hide part of an existing editor or saved comment.
+drive scrolling on that parent rather than using `DiffView::scroll_offset`,
+`scroll_to_anchor`, or `scroll_to_hunk`. Every row in an anchored range is pinned
+so context collapsing cannot hide part of an existing editor or saved comment.
 
 See `cargo run --example diff_inline_comments --features diff-view` for a
 complete click, gutter-drag range selection, focus, multiline edit, save, and
@@ -969,6 +970,9 @@ let mut diff = DiffView::new(before, after)
 if let Some(v) = offset {
     diff = diff.scroll_offset(v);
 }
+
+// Offsets are wrapped rows of one layout. After a mode or width change, restore
+// the line instead: diff.scroll_to_anchor(anchor) with the last ev.anchor.
 
 // Custom diff colors (lines + markers + line numbers):
 let style = DiffPalette {

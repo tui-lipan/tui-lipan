@@ -438,6 +438,7 @@ pub(crate) fn handle_scroll(
         cb.emit(ScrollEvent {
             offset: next,
             metrics,
+            source_line: None,
         });
         true
     } else {
@@ -497,6 +498,7 @@ fn emit_hex_scroll_for_cursor(
                 visible,
                 max_offset,
             },
+            source_line: None,
         });
     }
 }

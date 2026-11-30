@@ -247,6 +247,13 @@ pub struct DiffScrollEvent {
     pub pane: DiffPane,
     /// Scroll payload from the underlying viewer.
     pub scroll: ScrollEvent,
+    /// Source line at the top of the pane, or the next one when the top row has none
+    /// (a separator or patch header).
+    ///
+    /// Unlike [`ScrollEvent::offset`] it stays valid when the view mode or wrap width
+    /// changes. Pass it to [`DiffView::scroll_to_anchor`](super::DiffView::scroll_to_anchor)
+    /// to restore the position.
+    pub anchor: Option<DiffLineAnchor>,
 }
 
 /// Direction of a collapsed context separator in a [`DiffView`](super::DiffView).

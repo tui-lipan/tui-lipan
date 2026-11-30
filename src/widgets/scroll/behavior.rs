@@ -290,6 +290,10 @@ pub struct ScrollEvent {
     pub offset: usize,
     /// Scroll metrics from the current viewport.
     pub metrics: ScrollMetrics,
+    /// Zero-based source line at `offset`, before soft wrapping.
+    ///
+    /// Reported by `DocumentView` and `TextArea`; `None` for other widgets.
+    pub source_line: Option<usize>,
 }
 
 /// Visibility classification for a child in a [`ScrollView`](crate::widgets::ScrollView) viewport.

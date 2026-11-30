@@ -163,6 +163,7 @@ pub(crate) fn tick_smooth_scrolls(tree: &mut NodeTree, dt: Duration) -> (bool, b
                 cb.emit(ScrollEvent {
                     offset: next,
                     metrics,
+                    source_line: None,
                 });
             }
         }

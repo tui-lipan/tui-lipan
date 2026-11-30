@@ -178,6 +178,12 @@ impl TextAreaVisualCache {
         self.entries.last().map(|e| e.lines.as_slice())
     }
 
+    /// Zero-based source line shown on visual row `row`.
+    pub(crate) fn source_line_at(&self, row: usize) -> Option<usize> {
+        // `TextAreaVisualLine::line_num` is one-based.
+        Some(self.latest_lines()?.get(row)?.line_num.saturating_sub(1))
+    }
+
     fn prepared_text(
         &mut self,
         key: TextAreaPreparedKey,

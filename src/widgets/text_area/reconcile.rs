@@ -159,11 +159,7 @@ pub fn reconcile_text_area(
             && text_area.scroll_offset.is_none()
             && text_area.scroll_to_line.is_none()
         {
-            old_visual_cache.latest_lines().and_then(|lines| {
-                lines
-                    .get(old_offset)
-                    .map(|line| line.line_num.saturating_sub(1))
-            })
+            old_visual_cache.source_line_at(old_offset)
         } else {
             None
         };
@@ -317,7 +313,12 @@ pub fn reconcile_text_area(
                 visible: visible_lines.min(geometry.total_visual_lines),
                 max_offset,
             };
-            pending_scroll_event = Some((new_offset, metrics, old_on_scroll_to, old_on_scroll));
+            let event = ScrollEvent {
+                offset: new_offset,
+                metrics,
+                source_line: visual_cache.source_line_at(new_offset),
+            };
+            pending_scroll_event = Some((event, old_on_scroll_to, old_on_scroll));
         }
 
         let mut h_scroll_offset = if !h_visible || geometry.content_width == 0 {
@@ -411,11 +412,11 @@ pub fn reconcile_text_area(
         }
     }
 
-    if let Some((offset, metrics, on_scroll_to, on_scroll)) = pending_scroll_event {
+    if let Some((event, on_scroll_to, on_scroll)) = pending_scroll_event {
         if let Some(cb) = on_scroll_to.as_ref() {
-            cb.emit(offset);
+            cb.emit(event.offset);
         } else if let Some(cb) = on_scroll.as_ref() {
-            cb.emit(ScrollEvent { offset, metrics });
+            cb.emit(event);
         }
     }
 

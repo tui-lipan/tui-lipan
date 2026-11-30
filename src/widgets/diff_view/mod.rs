@@ -200,6 +200,7 @@ pub struct DiffView {
     vertical_separator_style: Style,
     scroll_offset: Option<usize>,
     scroll_to_hunk: Option<usize>,
+    scroll_to_anchor: Option<DiffLineAnchor>,
     on_scroll: Option<Callback<DiffScrollEvent>>,
     on_line_click: Option<Callback<DiffLineClickEvent>>,
     on_context_menu: Option<Callback<(DiffLineClickEvent, crate::core::event::MouseEvent)>>,
@@ -314,6 +315,7 @@ impl DiffView {
             vertical_separator_style: Style::default(),
             scroll_offset: None,
             scroll_to_hunk: None,
+            scroll_to_anchor: None,
             on_scroll: None,
             on_line_click: None,
             on_context_menu: None,
@@ -376,6 +378,19 @@ impl DiffView {
     /// A controlled [`Self::scroll_offset`] takes precedence if both are set.
     pub fn scroll_to_hunk(mut self, index: usize) -> Self {
         self.scroll_to_hunk = Some(index);
+        self
+    }
+
+    /// Scroll rendered pane(s) to the row for a source line, typically
+    /// [`DiffScrollEvent::anchor`].
+    ///
+    /// The anchor identifies the line in either mode, so it restores a reading
+    /// position after a mode or width change. A line the view no longer shows
+    /// resolves to the next shown line of its hunk. Takes precedence over
+    /// [`Self::scroll_to_hunk`]; a controlled [`Self::scroll_offset`] takes
+    /// precedence over both.
+    pub fn scroll_to_anchor(mut self, anchor: DiffLineAnchor) -> Self {
+        self.scroll_to_anchor = Some(anchor);
         self
     }
 
@@ -1050,6 +1065,34 @@ fn line_click_config(
         })
 }
 
+/// Anchor reported for a pane scrolled to `row`: the old side first, so a split
+/// replacement restores to its removed row in unified mode.
+fn scroll_anchor(anchors: &[Option<DiffLineAnchor>], row: usize) -> Option<DiffLineAnchor> {
+    let anchor = anchors.get(row..)?.iter().copied().flatten().next()?;
+    Some(if anchor.old_line.is_some() {
+        anchor.with_preferred_side(DiffLineSide::Old)
+    } else {
+        anchor
+    })
+}
+
+fn anchor_row(anchors: &[Option<DiffLineAnchor>], target: DiffLineAnchor) -> Option<usize> {
+    let position = |matches: &dyn Fn(DiffLineAnchor) -> bool| {
+        anchors
+            .iter()
+            .position(|anchor| anchor.is_some_and(matches))
+    };
+    position(&|row| target.matches_source_row(row.old_line, row.new_line, row.hunk_index)).or_else(
+        || {
+            let side = |anchor: DiffLineAnchor| match target.preferred_side {
+                DiffLineSide::Old => anchor.old_line,
+                DiffLineSide::New => anchor.new_line,
+            };
+            position(&|row| row.hunk_index == target.hunk_index && side(row) >= side(target))
+        },
+    )
+}
+
 fn line_range_bounds(
     anchors: &[Option<DiffLineAnchor>],
     range: DiffLineRange,
@@ -1308,9 +1351,10 @@ impl From<DiffView> for Element {
                 view.context_separator_hover_style,
                 view.context_expand_lines,
             );
-            let scroll_to_hunk_line = view
-                .scroll_to_hunk
-                .and_then(|hunk_index| hunk_logical_line(&render, hunk_index));
+            let scroll_to_line = view
+                .scroll_to_anchor
+                .and_then(|anchor| anchor_row(line_anchors, anchor))
+                .or_else(|| hunk_logical_line(&render, view.scroll_to_hunk?));
             let mut area = view
                 .text_area
                 .clone()
@@ -1379,7 +1423,7 @@ impl From<DiffView> for Element {
                 if let Some(offset) = view.scroll_offset {
                     area = area.scroll_offset(offset);
                 }
-                if let Some(line) = scroll_to_hunk_line {
+                if let Some(line) = scroll_to_line {
                     area = area.scroll_to_line(line);
                 }
             }
@@ -1387,6 +1431,7 @@ impl From<DiffView> for Element {
             let existing_on_scroll = area.on_scroll.clone();
             let view_on_scroll = view.on_scroll.clone();
             if existing_on_scroll.is_some() || view_on_scroll.is_some() {
+                let anchors: Rc<[_]> = Rc::from(line_anchors);
                 area = area.on_scroll(Callback::new(move |event: ScrollEvent| {
                     if let Some(cb) = &existing_on_scroll {
                         cb.emit(event);
@@ -1395,6 +1440,9 @@ impl From<DiffView> for Element {
                         cb.emit(DiffScrollEvent {
                             pane,
                             scroll: event,
+                            anchor: event
+                                .source_line
+                                .and_then(|row| scroll_anchor(&anchors, row)),
                         });
                     }
                 }));
@@ -1445,9 +1493,10 @@ impl From<DiffView> for Element {
                 view.context_separator_hover_style,
                 view.context_expand_lines,
             );
-            let scroll_to_hunk_line = view
-                .scroll_to_hunk
-                .and_then(|hunk_index| hunk_logical_line(&render, hunk_index));
+            let scroll_to_line = view
+                .scroll_to_anchor
+                .and_then(|anchor| anchor_row(line_anchors, anchor))
+                .or_else(|| hunk_logical_line(&render, view.scroll_to_hunk?));
             let mut doc = view.document_view.clone();
             doc.value = render.raw_text.clone();
             doc.content_type = Some("diff".into());
@@ -1521,7 +1570,7 @@ impl From<DiffView> for Element {
                 if let Some(offset) = view.scroll_offset {
                     doc.scroll_offset = Some(offset);
                 }
-                if let Some(line) = scroll_to_hunk_line {
+                if let Some(line) = scroll_to_line {
                     doc = doc.scroll_to_source_line(line);
                 }
             }
@@ -1529,6 +1578,7 @@ impl From<DiffView> for Element {
             let existing_on_scroll = doc.on_scroll.clone();
             let view_on_scroll = view.on_scroll.clone();
             if existing_on_scroll.is_some() || view_on_scroll.is_some() {
+                let anchors: Rc<[_]> = Rc::from(line_anchors);
                 doc.on_scroll = Some(Callback::new(move |event: ScrollEvent| {
                     if let Some(cb) = &existing_on_scroll {
                         cb.emit(event);
@@ -1537,6 +1587,9 @@ impl From<DiffView> for Element {
                         cb.emit(DiffScrollEvent {
                             pane,
                             scroll: event,
+                            anchor: event
+                                .source_line
+                                .and_then(|row| scroll_anchor(&anchors, row)),
                         });
                     }
                 }));

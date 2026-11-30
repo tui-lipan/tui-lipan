@@ -29,7 +29,7 @@ ScrollView::new()
 
 | Callback | Emits | Used by |
 |----------|-------|---------|
-| `on_scroll` | `ScrollEvent { offset, metrics }` | `ScrollView`, `DocumentView`, `TextArea` |
+| `on_scroll` | `ScrollEvent { offset, metrics, source_line }` | `ScrollView`, `DocumentView`, `TextArea` |
 | `on_scroll_to` | `usize` (target offset) | `ScrollView`, `TextArea`, `List`, `Table` |
 | `on_viewport_change` | `ScrollViewportEvent` | `ScrollView` |
 

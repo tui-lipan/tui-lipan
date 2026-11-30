@@ -49,6 +49,7 @@ pub(crate) fn handle_scroll(
                     cb.emit(ScrollEvent {
                         offset: next,
                         metrics,
+                        source_line: ta.visual_cache.source_line_at(next),
                     });
                 }
                 if offset_changed {
