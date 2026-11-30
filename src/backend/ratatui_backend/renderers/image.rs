@@ -276,7 +276,8 @@ impl BackdropMask {
 
 /// Composite the RGBA pixels of `run` onto an opaque `background`.
 fn flatten_run(run: &mut [u8], background: (u8, u8, u8)) {
-    for pixel in run.chunks_exact_mut(4).filter(|pixel| pixel[3] < 255) {
+    let (pixels, _) = run.as_chunks_mut::<4>();
+    for pixel in pixels.iter_mut().filter(|pixel| pixel[3] < 255) {
         let alpha = u16::from(pixel[3]);
         let over = |channel: u8, under: u8| {
             ((u16::from(channel) * alpha + u16::from(under) * (255 - alpha) + 127) / 255) as u8
