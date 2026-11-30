@@ -762,7 +762,7 @@ impl From<Frame> for Element {
         // frames with equal flex factors can share width evenly regardless
         // of border/title chrome differences.
         let is_flex_h = matches!(value.props.height, Length::Flex(_) | Length::Percent(_));
-        let is_flex_w = matches!(value.props.width, Length::Flex(_));
+        let is_flex_w = matches!(value.props.width, Length::Flex(_) | Length::Percent(_));
         let is_auto_h = matches!(value.props.height, Length::Auto);
         let auto_h_depends_on_width = is_auto_h
             && (value
