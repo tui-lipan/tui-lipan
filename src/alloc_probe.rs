@@ -39,8 +39,8 @@ use crate::widgets::{
     Animated, AsciiCanvas, Button, Canvas, Center, CenterPin, Chart, Checkbox, ClassDiagram,
     Divider, DocumentView, DragSource, DraggableTabBar, DropTarget, EffectScope, ErDiagram, Flow,
     Flowchart, Frame, GanttDiagram, Graph, Grid, HStack, Heatmap, HexArea, Input, List,
-    MouseRegion, PanView, ProgressBar, ScrollView, SequenceDiagram, Spacer, Spinner, Splitter,
-    StateDiagram, StatusBarLayout, Tabs, Text, VStack, ZStack,
+    MouseRegion, PanView, ProgressBar, ScrollView, Scrollbar, SequenceDiagram, Spacer, Spinner,
+    Splitter, StateDiagram, StatusBarLayout, Tabs, Text, VStack, ZStack,
 };
 
 /// Anything outside an instrumented region.
@@ -246,6 +246,7 @@ pub fn element_sizes() -> Vec<(&'static str, usize)> {
     out.push(("CenterPin", std::mem::size_of::<CenterPin>()));
     out.push(("Frame", std::mem::size_of::<Frame>()));
     out.push(("Divider", std::mem::size_of::<Divider>()));
+    out.push(("Scrollbar", std::mem::size_of::<Scrollbar>()));
     out.push(("Spacer", std::mem::size_of::<Spacer>()));
     out.push((
         "KeyCapture",

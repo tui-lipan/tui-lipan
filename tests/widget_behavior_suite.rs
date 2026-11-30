@@ -57,6 +57,8 @@ mod host_drag_out;
 mod input_submit;
 #[path = "suites/widget_behavior/item_visual_effects.rs"]
 mod item_visual_effects;
+#[path = "suites/widget_behavior/linked_scrollbar.rs"]
+mod linked_scrollbar;
 #[path = "suites/widget_behavior/list_click_events.rs"]
 mod list_click_events;
 #[path = "suites/widget_behavior/list_description_fit_render.rs"]

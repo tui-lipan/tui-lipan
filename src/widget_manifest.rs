@@ -58,6 +58,7 @@ macro_rules! for_all_widget_variants {
                 Tabs,
                 DraggableTabBar,
                 Divider,
+                Scrollbar,
                 Spacer,
                 KeyCapture,
                 Checkbox,

@@ -81,6 +81,7 @@ mod qr_code;
 mod radio;
 pub(crate) mod scroll;
 mod scroll_view;
+mod scrollbar;
 pub(crate) mod search_palette;
 mod segment_cap;
 mod select;
@@ -269,6 +270,7 @@ pub use scroll_view::{
     ScrollRequest, ScrollTarget, ScrollView, ScrollViewportEvent, ScrollVisibleChild,
     ScrollWheelBehavior, ScrollWheelConfig,
 };
+pub use scrollbar::Scrollbar;
 pub use search_palette::{
     DescriptionOverflow, DescriptionPlacement, ItemDescription, SearchEntry, SearchEvent,
     SearchHighlight, SearchItem, SearchMatchMode, SearchPalette, rank_search_palette_indices,

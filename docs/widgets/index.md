@@ -32,6 +32,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Grid` | 2D grid layout |
 | `Flow` | Wrapping row container for chip/tag-like content |
 | `ScrollView` | Scrollable container with optional retained offscreen children for forms |
+| `Scrollbar` | Scrollbar for a `ScrollView` elsewhere in the tree |
 | `PanView` | Single-child 2D panning viewport for diagrams and oversized content |
 | `Center` | Centers a single child |
 | `CenterPin` | Absolutely positions a child relative to a center point |

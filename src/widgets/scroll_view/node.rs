@@ -3,14 +3,18 @@ use std::sync::Arc;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, Key};
-use crate::core::node::{ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute_scrollbar_zones};
+use crate::core::node::{
+    ScrollbarAxis, ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute_scrollbar_zones,
+};
 use crate::layout::axis::{Axis, requested_cross_axis};
 use crate::layout::measure::min_size_constrained;
 use crate::style::{Align, Length, Rect, ScrollbarVariant, Style};
+use crate::utils::scrollbar::ScrollbarMetrics;
 use crate::widgets::document_view::FormatCache;
 use crate::widgets::document_view::node::{DocumentTableRectSelection, VisualCache};
 use crate::widgets::internal::StackProps;
 use crate::widgets::scroll::{KineticScrollState, ScrollAxis, SmoothScrollState};
+use crate::widgets::scroll_view_scrollbar_metrics;
 
 use super::{
     DragDropAutoscroll, ScrollEvent, ScrollKeymap, ScrollRequest, ScrollTarget,
@@ -496,6 +500,43 @@ impl ScrollViewNode {
 
     fn horizontal_scrollbar_integrated(&self) -> bool {
         self.props.border && self.h_scrollbar_variant == ScrollbarVariant::Integrated
+    }
+}
+
+impl ScrollViewNode {
+    /// The thumb on a track of `track_len` cells, or `None` while the content fits.
+    pub(crate) fn scrollbar_metrics(
+        &self,
+        axis: ScrollbarAxis,
+        track_len: usize,
+        half_cell: bool,
+    ) -> Option<ScrollbarMetrics> {
+        match axis {
+            ScrollbarAxis::Vertical => scroll_view_scrollbar_metrics(
+                self.scroll_offset as usize,
+                self.content_height as usize,
+                self.viewport_height as usize,
+                track_len,
+                self.show_scroll_indicators,
+                half_cell,
+            ),
+            ScrollbarAxis::Horizontal => {
+                let total = self.content_width as usize;
+                let visible = self.viewport_width as usize;
+                if !self.axis.horizontal_enabled()
+                    || visible == 0
+                    || total <= visible
+                    || track_len == 0
+                {
+                    return None;
+                }
+                Some(if half_cell {
+                    ScrollbarMetrics::new_with_half_track(total, visible, self.h_offset, track_len)
+                } else {
+                    ScrollbarMetrics::new_with_track(total, visible, self.h_offset, track_len)
+                })
+            }
+        }
     }
 }
 

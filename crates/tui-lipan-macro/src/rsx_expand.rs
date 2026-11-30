@@ -208,6 +208,7 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("PaginationBar", "state"),
     ("ProgressBar", "progress"),
     ("Radio", "options"),
+    ("Scrollbar", "target"),
     ("Slider", "value"),
     ("Sparkline", "data"),
     ("Splitter", "orientation"),

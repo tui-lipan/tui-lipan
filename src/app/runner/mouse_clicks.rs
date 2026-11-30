@@ -1374,22 +1374,12 @@ impl<C: Component> AppRunner<C> {
         x: u16,
         y: u16,
     ) -> bool {
-        let drag = {
-            let node = self.core.tree.node(target.id);
-            scrollbar::start_drag(node, target.axis, x, y)
-        };
+        let drag = scrollbar::start_drag(&self.core.tree, target.id, target.axis, x, y);
         if let Some(drag) = drag {
-            let _ = self.focus_for_node(target.id);
+            let _ = self.focus_for_node(self.core.tree.scrolled_node(target.id));
             self.drag.active = ActiveDrag::Scrollbar(drag.clone());
             self.drag.scrollbar_rect = Some(self.core.tree.node(drag.id).rect);
-            let handled = scrollbar::handle_drag(
-                self.core.tree.node_mut(drag.id),
-                drag.axis,
-                x,
-                y,
-                drag.grab_offset,
-                drag.grab_subcell,
-            );
+            let handled = scrollbar::handle_drag(&mut self.core.tree, &drag, x, y);
             if handled {
                 scrollbar::remember_scroll_view_input_offset(&mut self.core.tree, drag.id);
             }

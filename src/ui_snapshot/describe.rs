@@ -70,7 +70,7 @@ fn describe_node(
     if !options.include_chrome {
         match &node.kind {
             NodeKind::Spacer(_) | NodeKind::KeyCapture(_) => return None,
-            NodeKind::Divider(_) => return None,
+            NodeKind::Divider(_) | NodeKind::Scrollbar(_) => return None,
             _ => {}
         }
     }

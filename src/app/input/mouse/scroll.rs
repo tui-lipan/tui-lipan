@@ -43,7 +43,7 @@ pub(crate) fn scroll_wheel_n(
         return WheelScroll::None;
     };
 
-    let mut cur = Some(hit);
+    let mut cur = Some(tree.scrolled_node(hit));
     while let Some(id) = cur {
         if !tree.is_valid(id) {
             break;

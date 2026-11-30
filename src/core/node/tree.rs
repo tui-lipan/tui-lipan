@@ -1013,6 +1013,43 @@ impl NodeTree {
         }
     }
 
+    /// The `ScrollView` a linked [`Scrollbar`](crate::widgets::Scrollbar) scrolls: the nearest one
+    /// with the key it names, searching outwards from the scrollbar.
+    pub(crate) fn linked_scroll_view(&self, scrollbar: NodeId) -> Option<NodeId> {
+        if !self.is_valid(scrollbar) {
+            return None;
+        }
+        let NodeKind::Scrollbar(link) = &self.node(scrollbar).kind else {
+            return None;
+        };
+        let mut searched = scrollbar;
+        let mut scope = self.node(scrollbar).parent;
+        while let Some(root) = scope.filter(|id| self.is_valid(*id)) {
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
+                if id == searched || !self.is_valid(id) {
+                    continue;
+                }
+                let node = self.node(id);
+                if node.key.as_ref() == Some(&link.target)
+                    && matches!(node.kind, NodeKind::ScrollView(_))
+                {
+                    return Some(id);
+                }
+                stack.extend(node.children.iter().rev().copied());
+            }
+            searched = root;
+            scope = self.node(root).parent;
+        }
+        None
+    }
+
+    /// The node whose content a scrollbar on `id` scrolls: the linked view for a `Scrollbar`,
+    /// and `id` itself for every widget that draws its own.
+    pub(crate) fn scrolled_node(&self, id: NodeId) -> NodeId {
+        self.linked_scroll_view(id).unwrap_or(id)
+    }
+
     pub(crate) fn scrollbar_target_at(&self, x: i16, y: i16) -> Option<ScrollbarTarget> {
         let vertical = self
             .scrollbar_zones_by_x

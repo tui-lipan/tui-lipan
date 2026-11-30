@@ -7,8 +7,7 @@ use crate::widgets::ScrollEvent;
 use crate::widgets::internal::scroll_metrics;
 use crate::widgets::list::utils::{list_scrollbar_metrics, list_scrollbar_metrics_half};
 use crate::widgets::{
-    calc_scroll_view_window, scroll_view_scrollbar_metrics, text_area_cursor_reserve,
-    text_area_total_gutter_width,
+    calc_scroll_view_window, text_area_cursor_reserve, text_area_total_gutter_width,
 };
 
 const DEFAULT_SCROLLBAR_THUMB: char = '█';
@@ -173,24 +172,11 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
                     };
                 inner.h = inner.h.saturating_sub(reserve_bottom);
 
-                let total = scroll_view.content_height as usize;
-                // Keep the viewport (thumb size + scroll range) at the full height so
-                // it matches reconcile's `max_offset`; only the physical track above
-                // shrank. Reducing this too would leave the fully-scrolled thumb short.
-                let viewport_h = scroll_view.viewport_height as usize;
-                if inner.h == 0 || total <= viewport_h {
-                    return None;
-                }
-
+                // The thumb size and scroll range stay at the full viewport height so they match
+                // reconcile's `max_offset`; only the physical track shrank. Reducing the viewport
+                // too would leave the fully-scrolled thumb short.
                 let half_cell = use_half_thumb(scroll_view.scrollbar_thumb);
-                let core = scroll_view_scrollbar_metrics(
-                    scroll_view.scroll_offset as usize,
-                    total,
-                    viewport_h,
-                    inner.h as usize,
-                    scroll_view.show_scroll_indicators,
-                    half_cell,
-                )?;
+                let core = scroll_view.scrollbar_metrics(axis, inner.h as usize, half_cell)?;
 
                 Some(ScrollbarMetrics {
                     inner: Rect {
@@ -548,12 +534,6 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
                     }
                 }
 
-                let total = scroll_view.content_width as usize;
-                let viewport_w = scroll_view.viewport_width as usize;
-                if total <= viewport_w || viewport_w == 0 {
-                    return None;
-                }
-
                 let h_integrated = scroll_view.props.border
                     && matches!(
                         scroll_view.h_scrollbar_variant,
@@ -575,23 +555,9 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
                     }
                 };
 
-                let track_w = content_inner.w as usize;
                 let half_cell = use_half_thumb(scroll_view.h_scrollbar_thumb);
-                let core = if half_cell {
-                    CoreScrollbarMetrics::new_with_half_track(
-                        total,
-                        viewport_w,
-                        scroll_view.h_offset,
-                        track_w,
-                    )
-                } else {
-                    CoreScrollbarMetrics::new_with_track(
-                        total,
-                        viewport_w,
-                        scroll_view.h_offset,
-                        track_w,
-                    )
-                };
+                let core =
+                    scroll_view.scrollbar_metrics(axis, content_inner.w as usize, half_cell)?;
 
                 Some(ScrollbarMetrics {
                     inner: track_rect,
@@ -604,13 +570,43 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
     }
 }
 
+/// The track and thumb of the scrollbar on `id`, whether the node draws its own or is a
+/// [`Scrollbar`](crate::widgets::Scrollbar) linked to a view elsewhere.
+fn track_metrics(tree: &NodeTree, id: NodeId, axis: ScrollbarAxis) -> Option<ScrollbarMetrics> {
+    let node = tree.node(id);
+    let NodeKind::Scrollbar(scrollbar) = &node.kind else {
+        return compute_metrics(node, axis);
+    };
+    if scrollbar.axis != axis {
+        return None;
+    }
+    let NodeKind::ScrollView(scroll_view) = &tree.node(tree.linked_scroll_view(id)?).kind else {
+        return None;
+    };
+    let inner = scrollbar.track(node.rect);
+    let half_cell = use_half_thumb(scrollbar.config.thumb);
+    let track_len = match axis {
+        ScrollbarAxis::Vertical => inner.h,
+        ScrollbarAxis::Horizontal => inner.w,
+    };
+    Some(ScrollbarMetrics {
+        inner,
+        core: scroll_view.scrollbar_metrics(axis, track_len as usize, half_cell)?,
+        half_cell,
+    })
+}
+
+/// Start dragging the scrollbar on `id`. The drag stays on the node that owns the track; what it
+/// moves is [`NodeTree::scrolled_node`].
 pub(crate) fn start_drag(
-    node: &Node,
+    tree: &NodeTree,
+    id: NodeId,
     axis: ScrollbarAxis,
     x: u16,
     y: u16,
 ) -> Option<ScrollbarDrag> {
-    let metrics = compute_metrics(node, axis)?;
+    let node = tree.node(id);
+    let metrics = track_metrics(tree, id, axis)?;
     let cursor = cursor_on_track(axis, x, y, metrics.inner)?;
     let (grab_subcell, grab_offset) = drag_start_position(
         cursor,
@@ -642,10 +638,9 @@ pub(crate) fn rebind_drag_to_key(tree: &NodeTree, drag: &mut ScrollbarDrag) -> b
     let Some(key) = drag.key.as_ref() else {
         return false;
     };
-    let Some(node) = tree
-        .iter_with_overlays()
-        .find(|node| node.key.as_ref() == Some(key) && compute_metrics(node, drag.axis).is_some())
-    else {
+    let Some(node) = tree.iter_with_overlays().find(|node| {
+        node.key.as_ref() == Some(key) && track_metrics(tree, node.id, drag.axis).is_some()
+    }) else {
         return false;
     };
     drag.id = node.id;
@@ -659,6 +654,7 @@ pub(crate) fn remember_scroll_view_input_offset(tree: &mut NodeTree, id: NodeId)
     if !tree.is_valid(id) {
         return;
     }
+    let id = tree.scrolled_node(id);
     let node = tree.node(id);
     let Some(key) = node.key.clone() else {
         return;
@@ -669,18 +665,32 @@ pub(crate) fn remember_scroll_view_input_offset(tree: &mut NodeTree, id: NodeId)
     tree.scroll_input_offset_by_key.insert(key, scroll.offset);
 }
 
-pub(crate) fn handle_drag(
+/// Move what the dragged scrollbar scrolls so that its thumb follows the pointer.
+pub(crate) fn handle_drag(tree: &mut NodeTree, drag: &ScrollbarDrag, x: u16, y: u16) -> bool {
+    let Some(metrics) = track_metrics(tree, drag.id, drag.axis) else {
+        return false;
+    };
+    let scrolled = tree.scrolled_node(drag.id);
+    scroll_to_pointer(
+        tree.node_mut(scrolled),
+        &metrics,
+        drag.axis,
+        x,
+        y,
+        drag.grab_offset,
+        drag.grab_subcell,
+    )
+}
+
+fn scroll_to_pointer(
     node: &mut Node,
+    metrics: &ScrollbarMetrics,
     axis: ScrollbarAxis,
     x: u16,
     y: u16,
     grab_offset: u16,
     grab_subcell: u8,
 ) -> bool {
-    let metrics = match compute_metrics(node, axis) {
-        Some(m) => m,
-        None => return false,
-    };
     let cursor = match cursor_on_track(axis, x, y, metrics.inner) {
         Some(cursor) => cursor,
         None => return false,
@@ -938,12 +948,12 @@ mod tests {
 
     use crate::Length;
     use crate::animation::{Easing, TransitionConfig};
-    use crate::core::node::{NodeKind, NodeTree, ScrollbarAxis};
+    use crate::core::node::{NodeId, NodeKind, NodeTree, ScrollbarAxis};
     use crate::layout::LayoutEngine;
     use crate::style::Rect;
     use crate::widgets::{DocumentView, ScrollBehavior, ScrollView, Text, TextArea};
 
-    use super::{compute_metrics, drag_cursor_units, handle_drag};
+    use super::{ScrollbarDrag, compute_metrics, drag_cursor_units, handle_drag};
 
     fn linear_smooth() -> ScrollBehavior {
         ScrollBehavior::smooth(TransitionConfig {
@@ -973,6 +983,18 @@ mod tests {
             None,
         );
         tree
+    }
+
+    fn drag_to(tree: &mut NodeTree, id: NodeId, axis: ScrollbarAxis, y: u16) -> bool {
+        let drag = ScrollbarDrag {
+            id,
+            key: None,
+            axis,
+            grab_offset: 0,
+            grab_subcell: 0,
+            paint_only: false,
+        };
+        handle_drag(tree, &drag, 0, y)
     }
 
     #[test]
@@ -1180,14 +1202,7 @@ mod tests {
             assert!(scroll.smooth_scroll.is_animating());
         }
 
-        assert!(handle_drag(
-            tree.node_mut(root_id),
-            ScrollbarAxis::Vertical,
-            0,
-            4,
-            0,
-            0,
-        ));
+        assert!(drag_to(&mut tree, root_id, ScrollbarAxis::Vertical, 4));
 
         let NodeKind::ScrollView(scroll) = &tree.node(root_id).kind else {
             panic!("expected scroll view");
@@ -1218,14 +1233,7 @@ mod tests {
             assert!(document.smooth_scroll.is_animating());
         }
 
-        assert!(handle_drag(
-            tree.node_mut(root_id),
-            ScrollbarAxis::Vertical,
-            0,
-            4,
-            0,
-            0,
-        ));
+        assert!(drag_to(&mut tree, root_id, ScrollbarAxis::Vertical, 4));
 
         let NodeKind::DocumentView(document) = &tree.node(root_id).kind else {
             panic!("expected document view");
@@ -1254,14 +1262,7 @@ mod tests {
             assert!(text_area.smooth_scroll.is_animating());
         }
 
-        assert!(handle_drag(
-            tree.node_mut(root_id),
-            ScrollbarAxis::Vertical,
-            0,
-            4,
-            0,
-            0,
-        ));
+        assert!(drag_to(&mut tree, root_id, ScrollbarAxis::Vertical, 4));
 
         let NodeKind::TextArea(text_area) = &tree.node(root_id).kind else {
             panic!("expected text area");
@@ -1293,14 +1294,7 @@ mod tests {
             assert!(text_area.smooth_scroll.is_animating());
         }
 
-        assert!(handle_drag(
-            tree.node_mut(root_id),
-            ScrollbarAxis::Vertical,
-            0,
-            0,
-            0,
-            0,
-        ));
+        assert!(drag_to(&mut tree, root_id, ScrollbarAxis::Vertical, 0));
 
         let NodeKind::TextArea(text_area) = &tree.node(root_id).kind else {
             panic!("expected text area");
@@ -1333,14 +1327,7 @@ mod tests {
             assert!(text_area.smooth_scroll.is_animating());
         }
 
-        assert!(handle_drag(
-            tree.node_mut(root_id),
-            ScrollbarAxis::Horizontal,
-            0,
-            4,
-            0,
-            0,
-        ));
+        assert!(drag_to(&mut tree, root_id, ScrollbarAxis::Horizontal, 4));
 
         let NodeKind::TextArea(text_area) = &tree.node(root_id).kind else {
             panic!("expected text area");
@@ -1373,14 +1360,7 @@ mod tests {
             assert!(document.smooth_scroll.is_animating());
         }
 
-        assert!(handle_drag(
-            tree.node_mut(root_id),
-            ScrollbarAxis::Horizontal,
-            0,
-            4,
-            0,
-            0,
-        ));
+        assert!(drag_to(&mut tree, root_id, ScrollbarAxis::Horizontal, 4));
 
         let NodeKind::DocumentView(document) = &tree.node(root_id).kind else {
             panic!("expected document view");

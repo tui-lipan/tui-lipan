@@ -2623,6 +2623,80 @@ mod tests {
         );
     }
 
+    struct ScrollWithTallerLinkedScrollbar;
+
+    impl Component for ScrollWithTallerLinkedScrollbar {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut crate::Context<Self>) -> crate::Update {
+            crate::Update::none()
+        }
+
+        fn view(&self, _: &crate::Context<Self>) -> crate::Element {
+            let rows = (0..30).map(|row| crate::widgets::Text::new(format!("row {row}")).into());
+            let view: crate::Element = crate::widgets::ScrollView::new().children(rows).into();
+            crate::widgets::HStack::new()
+                .child(
+                    crate::widgets::VStack::new()
+                        .child(crate::widgets::Text::new("above"))
+                        .child(view.key("log")),
+                )
+                .child(crate::widgets::Scrollbar::new("log"))
+                .into()
+        }
+    }
+
+    #[test]
+    fn incremental_scroll_repaints_a_linked_scrollbar_outside_the_band() {
+        let mut runner =
+            AppRunner::new(App::new().mouse(false), ScrollWithTallerLinkedScrollbar, ());
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 10,
+        };
+        runner.core = RuntimeCore::new_test(
+            ScrollWithTallerLinkedScrollbar,
+            (),
+            viewport,
+            Theme::default(),
+            SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(false)),
+        )
+        .into();
+        runner.core.init();
+        runner.core.render_element(viewport, None, None, None);
+
+        let current = capture_scroll_frames(&runner.core.tree);
+        runner.last_scroll_frames = vec![crate::app::runner::ScrollFrameSnapshot {
+            scroll_offset: current[0].scroll_offset + 1,
+            ..current[0].clone()
+        }];
+        runner.last_frame_snapshot = Some(Buffer::empty(ratatui::layout::Rect::new(
+            0, 0, viewport.w, viewport.h,
+        )));
+
+        let plan = runner
+            .prepare_incremental_scroll_plan(
+                DrawMode::LayoutOnly,
+                ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                &current,
+            )
+            .expect("a pure scroll takes the fast path");
+        assert_eq!(plan.scroll_rows, 1..10);
+        assert!(plan.repaint_regions.contains(&Rect {
+            x: 39,
+            y: 0,
+            w: 1,
+            h: 10,
+        }));
+    }
+
     #[test]
     fn changed_scroll_content_hash_disables_incremental_scroll_plan() {
         let mut runner = make_runner();
