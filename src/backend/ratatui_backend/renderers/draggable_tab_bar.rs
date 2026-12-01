@@ -860,19 +860,10 @@ pub(crate) fn render_draggable_tab_bar_node(
         && to < tabs.len()
         && from != to
     {
-        let moved = tabs.remove(from);
-        tabs.insert(to, moved);
-        selected = selected.map(|active| {
-            if active == from {
-                to
-            } else if from < to && active > from && active <= to {
-                active.saturating_sub(1)
-            } else if to < from && active >= to && active < from {
-                active.saturating_add(1)
-            } else {
-                active
-            }
-        });
+        let order = crate::widgets::DraggableTabReorderEvent::new(from, to)
+            .order(tabs.len(), |index| tabs[index].vacant);
+        tabs = order.iter().map(|&index| tabs[index].clone()).collect();
+        selected = selected.map(|active| order.iter().position(|&i| i == active).unwrap_or(active));
         // A slot label names where a tab is, so the tabs the preview moved name their new slots.
         if let Some(format) = &node.position_label {
             let (first, last) = (from.min(to), from.max(to));

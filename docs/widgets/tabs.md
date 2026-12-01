@@ -371,6 +371,27 @@ The formatted text is what the bar draws, measures, and hit-tests. While an
 `OnDrop` drag previews a new order, each tab is formatted again at the position
 the preview draws it in, so the numbers follow the tabs as they make room.
 
+When some slots are empty, mark their tabs vacant so that others do not move
+further than they need to:
+
+```rust
+DraggableTab::new("").vacant(true)
+```
+
+The `OnDrop` preview then moves the other tabs only as far as the vacant tab
+nearest the drop, looking back toward the dragged tab, and that vacant tab takes
+the slot the drag left. Dropping onto a vacant tab moves nothing else. With
+`[empty, A, B]`, dragging B first gives `[B, A, empty]`. `Live` drags cross one
+tab at a time and ignore `vacant`.
+
+Apply the drop with the event's `order`, which follows the same rule and lists
+the index each tab had before:
+
+```rust
+let order = event.order(slots.len(), |index| slots[index].is_empty());
+slots = order.iter().map(|&index| slots[index].clone()).collect();
+```
+
 When the bar has no tabs, it stays blank by default (border/background still
 paint). Set a left-aligned placeholder with `empty_text` — useful for editor
 sidebars that temporarily have nothing open:
