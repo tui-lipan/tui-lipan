@@ -257,7 +257,14 @@ fn request_ui_snapshot_serves_every_caller_from_the_next_paint() {
         ],
         "both callbacks should get the same paint, and their messages should be handled by the same pump",
     );
-    assert!(backend.core.ctx.take_pending_ui_snapshot().is_empty());
+    assert!(
+        backend
+            .runner
+            .core
+            .ctx
+            .take_pending_ui_snapshot()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -463,7 +470,7 @@ fn observe_painted_frames_is_passive_and_sees_every_paint() {
         "subscribing must not paint on its own",
     );
     assert!(
-        !backend.core.ctx.take_full_repaint_request(),
+        !backend.runner.core.ctx.take_full_repaint_request(),
         "subscribing must not ask the runner for a repaint",
     );
 
@@ -497,7 +504,7 @@ fn observe_painted_frames_is_passive_and_sees_every_paint() {
         2,
         "no frames after unsubscribing"
     );
-    assert!(backend.core.ctx.env().paint_observers.is_empty());
+    assert!(backend.runner.core.ctx.env().paint_observers.is_empty());
 }
 
 #[test]
@@ -505,12 +512,14 @@ fn painted_frame_matches_capture_frame() {
     let mut backend = TestBackend::new(PaintObserverProbe);
     let seen: Rc<RefCell<Option<crate::capture::PaintedFrame>>> = Rc::default();
     let sink = Rc::clone(&seen);
-    let _subscription = backend
-        .core
-        .ctx
-        .observe_painted_frames(crate::callback::Callback::new(move |painted| {
-            *sink.borrow_mut() = Some(painted);
-        }));
+    let _subscription =
+        backend
+            .runner
+            .core
+            .ctx
+            .observe_painted_frames(crate::callback::Callback::new(move |painted| {
+                *sink.borrow_mut() = Some(painted);
+            }));
     backend.render();
 
     let painted = seen
@@ -518,7 +527,7 @@ fn painted_frame_matches_capture_frame() {
         .take()
         .expect("render should deliver a frame");
     assert_eq!(*painted.frame, backend.capture_frame());
-    assert_eq!(painted.painted_at, backend.core.ctx.env().now());
+    assert_eq!(painted.painted_at, backend.runner.core.ctx.env().now());
 }
 
 #[cfg(feature = "ui-snapshot-png")]
@@ -587,7 +596,7 @@ fn update_constructors_set_expected_levels() {
 fn context_devtools_metrics_set_replace_and_clear() {
     let mut backend = TestBackend::new(DevToolsMetricsProbe);
     backend.render();
-    let metrics = backend.core.ctx.devtools_metrics();
+    let metrics = backend.runner.core.ctx.devtools_metrics();
 
     assert_eq!(
         metrics.rows.borrow().as_slice(),
@@ -627,7 +636,7 @@ fn context_devtools_metrics_factory_is_not_invoked_without_feature() {
 fn context_devtools_visible_is_false_without_feature() {
     let backend = TestBackend::new_with_props(Counter, 0);
 
-    assert!(!backend.core.ctx.devtools_visible());
+    assert!(!backend.runner.core.ctx.devtools_visible());
 }
 
 #[test]
@@ -676,6 +685,7 @@ fn request_ui_snapshot_to_routes_png_extension_when_feature_enabled() {
         .expect("update should succeed");
 
     let request = backend
+        .runner
         .core
         .ctx
         .take_pending_ui_snapshot()

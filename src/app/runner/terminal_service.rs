@@ -30,7 +30,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// The shape the pointer is to have, unless that is the host's own.
-    pub(super) fn wanted_pointer(&self) -> Option<crate::style::PointerShape> {
+    pub(crate) fn wanted_pointer(&self) -> Option<crate::style::PointerShape> {
         if !self.mouse_enabled || !self.focus.window_focused {
             return None;
         }

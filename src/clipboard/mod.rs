@@ -46,19 +46,24 @@ pub(crate) fn platform_provider() -> Box<dyn ClipboardProvider> {
     }
 }
 
-/// Create a no-op `Rc<ClipboardService>` for use in tests.
-pub(crate) fn test_clipboard() -> std::rc::Rc<ClipboardService> {
-    struct Noop;
-    impl ClipboardProvider for Noop {
-        fn read_clipboard_text(&mut self) -> Result<String, ClipboardError> {
-            Ok(String::new())
-        }
-        fn write_clipboard_text(&mut self, _text: &str) -> Result<(), ClipboardError> {
-            Ok(())
-        }
+/// A clipboard that takes everything and holds nothing.
+pub(crate) struct TestClipboard;
+
+impl ClipboardProvider for TestClipboard {
+    fn read_clipboard_text(&mut self) -> Result<String, ClipboardError> {
+        Ok(String::new())
     }
+
+    fn write_clipboard_text(&mut self, _text: &str) -> Result<(), ClipboardError> {
+        Ok(())
+    }
+}
+
+/// Create a no-op `Rc<ClipboardService>` for use in tests.
+#[cfg(test)]
+pub(crate) fn test_clipboard() -> std::rc::Rc<ClipboardService> {
     std::rc::Rc::new(ClipboardService::new(
-        Box::new(Noop),
+        Box::new(TestClipboard),
         default_clipboard_reporter(),
     ))
 }

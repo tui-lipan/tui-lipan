@@ -46,6 +46,7 @@ impl<C: Component> AppRunner<C> {
             .is_some()
     }
 
+    #[cfg(test)]
     pub(crate) fn dispatch_layered_key(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
         self.dispatch_layered_key_event(key, false)
     }

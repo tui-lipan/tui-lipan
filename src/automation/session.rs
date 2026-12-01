@@ -112,11 +112,14 @@ impl<C: Component> AutomationEngine<C> {
             options.clock_mode,
             options.viewport,
         );
-        if let Some(id) = backend.core.duplicate_automation_id() {
+        if let Some(id) = backend.runner.core.duplicate_automation_id() {
             return Err(AutomationError::DuplicateAutomationId { id: id.clone() });
         }
-        let generation = backend.core.generation();
-        let semantics = backend.core.semantic_tree(backend.focused);
+        let generation = backend.runner.core.generation();
+        let semantics = backend
+            .runner
+            .core
+            .semantic_tree(backend.runner.focus.focused);
         let committed = AutomationSnapshot {
             generation,
             viewport: options.viewport,
@@ -134,7 +137,7 @@ impl<C: Component> AutomationEngine<C> {
     }
 
     fn ensure_open(&self) -> Result<(), AutomationError> {
-        if self.closed || self.backend.core.is_shutdown() {
+        if self.closed || self.backend.runner.core.is_shutdown() {
             Err(AutomationError::SessionClosed)
         } else {
             Ok(())
@@ -143,12 +146,16 @@ impl<C: Component> AutomationEngine<C> {
 
     fn commit(&mut self) -> Result<(), AutomationError> {
         self.backend.render();
-        if let Some(id) = self.backend.core.duplicate_automation_id() {
+        if let Some(id) = self.backend.runner.core.duplicate_automation_id() {
             return Err(AutomationError::DuplicateAutomationId { id: id.clone() });
         }
-        self.generation = self.backend.core.generation();
+        self.generation = self.backend.runner.core.generation();
         let viewport = self.backend.viewport();
-        let semantics = self.backend.core.semantic_tree(self.backend.focused);
+        let semantics = self
+            .backend
+            .runner
+            .core
+            .semantic_tree(self.backend.runner.focus.focused);
         self.committed = AutomationSnapshot {
             generation: self.generation,
             viewport,
@@ -164,13 +171,20 @@ impl<C: Component> AutomationEngine<C> {
     }
 
     fn idle_report(&self, dirty: bool) -> IdleReport {
-        let (due_timers, future_timers) = self.backend.core.deferred_timer_counts();
+        let (due_timers, future_timers) = self.backend.runner.core.deferred_timer_counts();
         IdleReport {
-            queued_messages: self.backend.core.queue.borrow().len(),
+            queued_messages: self.backend.runner.core.queue.borrow().len(),
             due_timers,
             future_timers,
             dirty,
-            tracked_commands: self.backend.core.ctx.env().activity.tracked_commands(),
+            tracked_commands: self
+                .backend
+                .runner
+                .core
+                .ctx
+                .env()
+                .activity
+                .tracked_commands(),
             external_links_untracked: true,
         }
     }
@@ -312,7 +326,7 @@ impl<C: Component> AutomationEngine<C> {
 
     fn shutdown(&mut self) {
         if !self.closed {
-            self.backend.core.shutdown();
+            self.backend.runner.core.shutdown();
             self.closed = true;
         }
     }
@@ -320,7 +334,7 @@ impl<C: Component> AutomationEngine<C> {
 
 impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
     fn duplicate_automation_id(&self) -> Option<super::AutomationId> {
-        self.backend.core.duplicate_automation_id().cloned()
+        self.backend.runner.core.duplicate_automation_id().cloned()
     }
 
     fn semantics(&self) -> SemanticTree {
@@ -328,7 +342,7 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
     }
 
     fn current_pointer(&self) -> Option<(u16, u16)> {
-        self.backend.mouse.last_mouse.get()
+        self.backend.runner.mouse.last_mouse.get()
     }
 
     fn clock_mode(&self) -> ClockMode {
@@ -344,7 +358,7 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
     }
 
     fn focus_node(&mut self, node: crate::core::node::NodeId) -> crate::Result<bool> {
-        if !self.backend.core.tree.node(node).is_focusable() {
+        if !self.backend.runner.core.tree.node(node).is_focusable() {
             return Ok(false);
         }
         self.backend.set_focused(node);
@@ -379,7 +393,7 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
     }
 
     fn drain_round(&mut self) -> Result<bool, AutomationError> {
-        self.backend.core.drain_due_timers();
+        self.backend.runner.core.drain_due_timers();
         self.backend.pump().map_err(AutomationError::from)
     }
 
@@ -388,11 +402,11 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
     }
 
     fn logical_elapsed(&self) -> Duration {
-        self.backend.core.ctx.env().clock.elapsed()
+        self.backend.runner.core.ctx.env().clock.elapsed()
     }
 
     fn wait_for_activity(&mut self, timeout: Duration) {
-        let _ = self.backend.core.wait_for_command(timeout);
+        let _ = self.backend.runner.core.wait_for_command(timeout);
     }
 
     fn commit_after_drain(&mut self) -> Result<(), AutomationError> {
@@ -515,7 +529,7 @@ impl<C: Component> AutomationSession<C> {
                 .map(|since| quiet_window.saturating_sub(since.elapsed()))
                 .unwrap_or_else(|| deadline.saturating_duration_since(now))
                 .min(deadline.saturating_duration_since(now));
-            let _ = self.engine.backend.core.wait_for_command(wait);
+            let _ = self.engine.backend.runner.core.wait_for_command(wait);
         }
     }
 
@@ -553,7 +567,7 @@ impl<C: Component> AutomationSession<C> {
 
     /// Elapsed logical application time.
     pub fn logical_elapsed(&self) -> Duration {
-        self.engine.backend.core.ctx.env().clock.elapsed()
+        self.engine.backend.runner.core.ctx.env().clock.elapsed()
     }
 
     /// Run configured checkpoint sinks for the current generation.
@@ -997,7 +1011,7 @@ mod tests {
             AutomationSession::new(RuntimeCommandProbe::default(), AutomationOptions::default())
                 .unwrap();
         let probe = RuntimeCommandProbe {
-            foreign: Some(source.engine.backend.core.ctx.link().clone()),
+            foreign: Some(source.engine.backend.runner.core.ctx.link().clone()),
             ..RuntimeCommandProbe::default()
         };
         let foreign_runs = probe.foreign_runs.clone();
@@ -1068,7 +1082,7 @@ mod tests {
         )
         .unwrap();
 
-        let wake = session.engine.backend.core.command_wake.clone();
+        let wake = session.engine.backend.runner.core.command_wake.clone();
         session.engine.backend.dispatch(()).unwrap();
         let worker = thread_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         // The closure sends no UI messages. This wake comes from its activity guard dropping.
@@ -1267,14 +1281,14 @@ mod tests {
     #[test]
     fn controlled_wait_wakes_for_external_command_without_advancing_time() {
         let mut session = AutomationSession::new(External, AutomationOptions::default()).unwrap();
-        let before = session.engine.backend.core.ctx.env().clock.elapsed();
+        let before = session.engine.backend.runner.core.ctx.env().clock.elapsed();
         session
             .wait_for(
                 WaitCondition::exists(Selector::text_contains("done")),
                 Duration::from_secs(1),
             )
             .unwrap();
-        let after = session.engine.backend.core.ctx.env().clock.elapsed();
+        let after = session.engine.backend.runner.core.ctx.env().clock.elapsed();
         assert_eq!(before, after);
     }
 

@@ -175,6 +175,56 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
+    /// Show the feedback that copies asked for.
+    pub(super) fn take_up_copy_feedback(&mut self, dirty: &mut DirtyTracker) {
+        let copy_feedback_requests = self.core.ctx.take_copy_feedback_requests();
+        if !copy_feedback_requests.is_empty() {
+            let feedback = self.core.ctx.env().clipboard_config.borrow().copy_feedback;
+            if feedback.is_visible() {
+                for (id, range) in copy_feedback_requests {
+                    if self.core.tree.is_valid(id) {
+                        let range = range.and_then(|selection| {
+                            crate::app::copy_feedback::capture_terminal_range(
+                                &self.core.tree,
+                                id,
+                                selection,
+                            )
+                        });
+                        self.copy_feedback.trigger_range(id, feedback, range);
+                        dirty.mark_paint();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Let feedback that has been shown long enough go.
+    pub(crate) fn tick_copy_feedback(&mut self, dirty: &mut DirtyTracker) {
+        {
+            let tree = &self.core.tree;
+            let read_only = &self.widgets.read_only_selection;
+            self.copy_feedback.record_selections(|id| {
+                crate::app::copy_feedback::copied_selection(tree, read_only, id)
+            });
+        }
+        let copy_feedback_tick = self.copy_feedback.tick_at(self.clock_now());
+        for copied in &copy_feedback_tick.clear {
+            if crate::app::copy_feedback::clear_copied_selection(
+                &mut self.core.tree,
+                &mut self.widgets.read_only_selection,
+                copied,
+            ) {
+                crate::debug::internal_log!("[tui-lipan] dirty: copied selection cleared");
+                // Clearing can run a widget's change callback, which may queue an app update.
+                dirty.mark_full();
+            }
+        }
+        if copy_feedback_tick.needs_paint {
+            crate::debug::internal_log!("[tui-lipan] dirty: copy feedback expired");
+            dirty.mark_paint();
+        }
+    }
+
     /// Move everything the app does on its own up to now: animations, carets, spinners, overlays.
     pub(super) fn advance_timers(&mut self, dirty: &mut DirtyTracker) {
         // Suppress framework-internal debug_log! entries (cursor blink, spinner
@@ -241,49 +291,8 @@ impl<C: Component> AppRunner<C> {
             }
         }
 
-        let copy_feedback_requests = self.core.ctx.take_copy_feedback_requests();
-        if !copy_feedback_requests.is_empty() {
-            let feedback = self.core.ctx.env().clipboard_config.borrow().copy_feedback;
-            if feedback.is_visible() {
-                for (id, range) in copy_feedback_requests {
-                    if self.core.tree.is_valid(id) {
-                        let range = range.and_then(|selection| {
-                            crate::app::copy_feedback::capture_terminal_range(
-                                &self.core.tree,
-                                id,
-                                selection,
-                            )
-                        });
-                        self.copy_feedback.trigger_range(id, feedback, range);
-                        dirty.mark_paint();
-                    }
-                }
-            }
-        }
-
-        {
-            let tree = &self.core.tree;
-            let read_only = &self.widgets.read_only_selection;
-            self.copy_feedback.record_selections(|id| {
-                crate::app::copy_feedback::copied_selection(tree, read_only, id)
-            });
-        }
-        let copy_feedback_tick = self.copy_feedback.tick_at(self.clock_now());
-        for copied in &copy_feedback_tick.clear {
-            if crate::app::copy_feedback::clear_copied_selection(
-                &mut self.core.tree,
-                &mut self.widgets.read_only_selection,
-                copied,
-            ) {
-                crate::debug::internal_log!("[tui-lipan] dirty: copied selection cleared");
-                // Clearing can run a widget's change callback, which may queue an app update.
-                dirty.mark_full();
-            }
-        }
-        if copy_feedback_tick.needs_paint {
-            crate::debug::internal_log!("[tui-lipan] dirty: copy feedback expired");
-            dirty.mark_paint();
-        }
+        self.take_up_copy_feedback(dirty);
+        self.tick_copy_feedback(dirty);
 
         if self.cursor_trail.tick(
             self.core.ctx.env().cursor_trail.get(),

@@ -407,10 +407,11 @@ mod tests {
             .props;
         let mut backend = crate::TestBackend::new_with_props(LogViewComponent::new(), props);
         // Seed the real filter result synchronously and invalidate pending background results.
-        refilter_inline(&mut backend.core.ctx);
-        rebuild_cache(&mut backend.core.ctx);
+        refilter_inline(&mut backend.runner.core.ctx);
+        rebuild_cache(&mut backend.runner.core.ctx);
         backend.render();
         let (x, y) = backend
+            .runner
             .core
             .tree
             .iter()

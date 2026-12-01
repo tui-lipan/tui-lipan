@@ -3092,7 +3092,7 @@ fn full_paint_stops_a_tab_marquee_when_no_title_is_visible() {
         assert!(runner.until_next_effect_tick().is_some());
 
         mode.set(Some(hidden));
-        runner.headless_render(viewport);
+        runner.lay_out(viewport);
         assert!(
             runner.until_next_effect_tick().is_some(),
             "clock survives reconciliation"
@@ -3140,7 +3140,7 @@ fn full_paint_stops_a_clipped_text_marquee() {
         crate::backend::ratatui_backend::capture_render::render_regions_to_buffer_with_interaction(
             &runner.core.tree,
             viewport,
-            runner.headless_interaction(),
+            runner.capture_interaction(),
             0,
             None,
             &[Rect {
@@ -3157,7 +3157,7 @@ fn full_paint_stops_a_clipped_text_marquee() {
     }
 
     x.set(viewport.w as i16);
-    runner.headless_render(viewport);
+    runner.lay_out(viewport);
     assert!(
         runner.until_next_effect_tick().is_some(),
         "clock survives reconciliation"
@@ -3294,6 +3294,7 @@ fn every_paint_between_pulse_samples_sees_the_same_value() {
     // The clock moves on, but no sample is taken: any paint now is a partial repaint's view.
     for _ in 0..3 {
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -3470,6 +3471,7 @@ fn an_unhovered_pulse_stops_asking_for_paints_until_hovered() {
     backend.render();
     let active = |backend: &crate::TestBackend<PulseSmoke>| {
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -3536,6 +3538,7 @@ fn a_revealed_pulse_paints_its_latest_sample_at_once() {
     let _ = backend.capture_frame();
     assert_eq!(
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -3547,6 +3550,7 @@ fn a_revealed_pulse_paints_its_latest_sample_at_once() {
 
     // The clock runs on to 750 ms with no pulse tick in between.
     backend
+        .runner
         .core
         .ctx
         .env()
@@ -4283,7 +4287,7 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     backend.render();
     backend.focus_key(&crate::Key::from("input"));
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
     assert_eq!(backend_writes.borrow().as_slice(), &["hello"]);
 
     // 2. Unfocused, no selection, nothing handles Ctrl+C: quits (runner + TestBackend).
@@ -4320,7 +4324,7 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     );
     backend.render();
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-    assert!(backend.core.ctx.should_quit());
+    assert!(backend.runner.core.ctx.should_quit());
 
     // 3. Component on_key handles Ctrl+C: does not quit.
     let intercepted = Rc::new(Cell::new(false));
@@ -4338,7 +4342,7 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     backend.render();
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(intercepted.get());
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
 
     // 4. App::global_quit(None) disables both Ctrl+Q and Ctrl+C.
     let mut backend = crate::TestBackend::new_with_app(
@@ -4355,9 +4359,9 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     );
     backend.render();
     backend.send_key(ctrl_char('q')).expect("send ctrl-q");
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
 }
 
 #[test]
@@ -4550,7 +4554,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
         backend.focus_key(&crate::Key::from("target"));
         let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
         assert!(
-            !backend.core.ctx.should_quit(),
+            !backend.runner.core.ctx.should_quit(),
             "TestBackend: {label} must not fallback-quit on Ctrl+C"
         );
         assert!(
@@ -4589,7 +4593,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(handled);
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
         }
         assert_eq!(writes.borrow().as_slice(), &["hello"]);
     }
@@ -4623,7 +4627,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(handled);
             assert!(saw.get());
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
     }
 
@@ -4658,12 +4662,12 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             assert!(fired.get());
         } else {
             let mut backend = crate::TestBackend::new_with_app(app, comp, ());
-            backend.core.ctx.register_command(entry);
+            backend.runner.core.ctx.register_command(entry);
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(handled);
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
             assert!(fired.get());
         }
     }
@@ -4694,7 +4698,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('q')).expect("send ctrl-q");
             assert!(handled);
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
 
         let chord_app = App::new()
@@ -4726,9 +4730,9 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             backend.send_key(ctrl_char('x')).expect("send ctrl-x");
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
             backend.send_key(q_key).expect("send q");
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
     }
 
@@ -4753,7 +4757,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
 
         // Focused Input -> does not quit -> blur -> Ctrl+C quits
@@ -4780,12 +4784,12 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
             backend.blur();
             backend
                 .send_key(ctrl_char('c'))
                 .expect("send ctrl-c after blur");
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
     }
 
@@ -4814,7 +4818,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(!handled);
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
         }
     }
     let _ = std::fs::remove_file(&path);
@@ -8240,7 +8244,7 @@ fn app_runner_and_test_backend_share_global_quit_unbind_behavior() {
         (),
     );
     assert!(!backend.send_key(ctrl_char('q')).expect("send_key succeeds"));
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
 }
 
 struct CommandShortcutSmoke {
@@ -8271,7 +8275,7 @@ fn command_shortcut_runs_in_test_backend_same_as_runner_policy() {
         .key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
     let mut backend =
         crate::TestBackend::new_with_app(app, CommandShortcutSmoke { _hit: hit.clone() }, ());
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("app.test")
             .shortcut(crate::KeyBinding::from_str("ctrl-k").expect("binding"))
             .handler(Callback::new({
@@ -8300,7 +8304,7 @@ fn app_command_highest_priority_policy_affects_real_dispatch() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("low")
             .priority(0)
             .shortcut(crate::KeyBinding::from_str("ctrl-k").expect("binding"))
@@ -8310,7 +8314,7 @@ fn app_command_highest_priority_policy_affects_real_dispatch() {
             }))
             .build(),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("high")
             .priority(10)
             .shortcut(crate::KeyBinding::from_str("ctrl-k").expect("binding"))
@@ -8370,12 +8374,13 @@ fn chord_mismatch_policy_affects_real_dispatch() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .build(),
     );
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -8422,6 +8427,7 @@ fn focused_terminal_receives_ctrl_c_without_quitting() {
     );
     backend.render();
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -8431,14 +8437,14 @@ fn focused_terminal_receives_ctrl_c_without_quitting() {
 
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !backend.core.ctx.should_quit(),
+        !backend.runner.core.ctx.should_quit(),
         "focused terminal must consume Ctrl+C instead of quitting the app"
     );
     assert_eq!(terminal_keys.borrow().as_slice(), &[ctrl_char('c')]);
 
     backend.send_key(ctrl_char('q')).expect("send ctrl-q");
     assert!(
-        backend.core.ctx.should_quit(),
+        backend.runner.core.ctx.should_quit(),
         "Ctrl+Q still quits under FrameworkFirst"
     );
 
@@ -8523,6 +8529,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     );
     backend.render();
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -8532,7 +8539,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
 
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !backend.core.ctx.should_quit(),
+        !backend.runner.core.ctx.should_quit(),
         "file-configured quit = ctrl-q, ctrl-c must let focused Terminal consume Ctrl+C"
     );
     assert_eq!(terminal_keys.borrow().as_slice(), &[ctrl_char('c')]);
@@ -8588,7 +8595,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     copy_backend.focus_key(&crate::Key::from("input"));
     copy_backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !copy_backend.core.ctx.should_quit(),
+        !copy_backend.runner.core.ctx.should_quit(),
         "selection copy must win over file-configured fallback Ctrl+C quit"
     );
     assert_eq!(writes.borrow().as_slice(), &["copied"]);
@@ -8609,6 +8616,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     );
     rust_backend.render();
     let terminal_id = rust_backend
+        .runner
         .core
         .tree
         .iter()
@@ -8617,7 +8625,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     rust_backend.set_focused(terminal_id);
     rust_backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !rust_backend.core.ctx.should_quit(),
+        !rust_backend.runner.core.ctx.should_quit(),
         "App::global_quit(Some(ctrl-q, ctrl-c)) must keep Ctrl+C as fallback for focused Terminal"
     );
     assert_eq!(rust_terminal_keys.borrow().as_slice(), &[ctrl_char('c')]);
@@ -8641,12 +8649,13 @@ fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .build(),
     );
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -9693,7 +9702,7 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .handler(Callback::new({
@@ -9703,6 +9712,7 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
             .build(),
     );
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -9889,7 +9899,7 @@ fn dispatch_ctrl_v(
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-v").expect("binding"))
             .handler(Callback::new({
@@ -9898,7 +9908,7 @@ fn dispatch_ctrl_v(
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
     assert!(backend.send_key(ctrl_char('v')).expect("send_key succeeds"));
 
@@ -9954,7 +9964,7 @@ fn set_terminal_selection<C: Component>(
     line: &str,
     end_col: usize,
 ) {
-    if let NodeKind::Terminal(term) = &mut backend.core.tree.node_mut(terminal_id).kind {
+    if let NodeKind::Terminal(term) = &mut backend.runner.core.tree.node_mut(terminal_id).kind {
         term.lines = vec![vec![Span::new(line)]].into();
         let mut selection =
             crate::widgets::TerminalSelection::new(crate::widgets::TerminalPos { line: 0, col: 0 });
@@ -9983,7 +9993,7 @@ fn terminal_ctrl_c_with_selection_copies_before_app_command() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.copy")
             .shortcut(crate::KeyBinding::from_str("ctrl-c").expect("binding"))
             .handler(Callback::new({
@@ -9992,7 +10002,7 @@ fn terminal_ctrl_c_with_selection_copies_before_app_command() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     set_terminal_selection(&mut backend, terminal_id, "hello", 5);
     backend.set_focused(terminal_id);
 
@@ -10092,8 +10102,8 @@ fn panes_with_input_backend(
 #[test]
 fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let right = node_id_by_key(&backend.core.tree, "right");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let right = node_id_by_key(&backend.runner.core.tree, "right");
     set_terminal_selection(&mut backend, left, "hello", 5);
     backend.set_focused(right);
 
@@ -10105,7 +10115,7 @@ fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
         &[("right", ctrl_char('c'))],
         "the focused pane's program receives ctrl-c"
     );
-    let NodeKind::Terminal(term) = &backend.core.tree.node(left).kind else {
+    let NodeKind::Terminal(term) = &backend.runner.core.tree.node(left).kind else {
         unreachable!();
     };
     assert!(
@@ -10118,8 +10128,8 @@ fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
 #[test]
 fn ctrl_c_copies_the_focused_terminal_selection_before_another() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let right = node_id_by_key(&backend.core.tree, "right");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let right = node_id_by_key(&backend.runner.core.tree, "right");
     set_terminal_selection(&mut backend, left, "left", 4);
     set_terminal_selection(&mut backend, right, "right", 5);
     backend.set_focused(left);
@@ -10141,7 +10151,7 @@ fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
     let (mut backend, keys, writes) =
         panes_with_input_backend(Some(crate::TerminalKeyPolicy::AppCommandsThenTerminal));
     let command_hit = Rc::new(Cell::new(false));
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.interrupt")
             .shortcut(crate::KeyBinding::from_str("ctrl-c").expect("binding"))
             .handler(Callback::new({
@@ -10150,8 +10160,8 @@ fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
             }))
             .build(),
     );
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let right = node_id_by_key(&backend.core.tree, "right");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let right = node_id_by_key(&backend.runner.core.tree, "right");
     set_terminal_selection(&mut backend, left, "hello", 5);
     backend.set_focused(right);
 
@@ -10177,8 +10187,8 @@ fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
 #[test]
 fn ctrl_c_in_focused_input_still_copies_a_selection_elsewhere() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let input = node_id_by_key(&backend.core.tree, "input");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let input = node_id_by_key(&backend.runner.core.tree, "input");
     set_terminal_selection(&mut backend, left, "hello", 5);
     backend.set_focused(input);
 
@@ -10231,8 +10241,8 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     assert_eq!(frame.cell(2, 0).symbol, "👩");
     assert_eq!(frame.cell(0, 1).symbol, "❤");
     assert!(screen.borrow_mut().render_snapshot().text.contains("❤️X"));
-    let id = node_id_by_key(&backend.core.tree, "terminal");
-    let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+    let id = node_id_by_key(&backend.runner.core.tree, "terminal");
+    let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
         panic!("terminal")
     };
     node.decorations = vec![
@@ -10247,7 +10257,7 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     assert_eq!(decorated.cell(1, 3).symbol, "Z");
     assert_eq!(decorated.cell(4, 2).symbol, "!");
     assert_eq!(decorated.cell(5, 2).symbol, "X");
-    let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+    let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
         panic!("terminal")
     };
     node.decorations = Arc::from([]);
@@ -10323,13 +10333,13 @@ fn live_emoji_row_labels_snap_before_wide_cells() {
         h: 1,
     });
     backend.render();
-    let id = node_id_by_key(&backend.core.tree, "terminal");
+    let id = node_id_by_key(&backend.runner.core.tree, "terminal");
     for (label, prefix, glyph_col, suffix_col) in [
         ("!", "a", 2, 4),
         ("", "a", 1, 3),
         ("\u{301}", "a\u{301}", 1, 3),
     ] {
-        let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+        let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
             panic!("terminal")
         };
         node.decorations = vec![TerminalDecoration::label(0, 2, Span::new(label))].into();
@@ -10354,7 +10364,7 @@ fn live_emoji_row_labels_snap_before_wide_cells() {
         }
     }
     for label in ["", "\u{301}"] {
-        let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+        let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
             panic!("terminal")
         };
         node.decorations = vec![TerminalDecoration::overlay(0, 2, Span::new(label))].into();
@@ -10574,11 +10584,11 @@ fn live_screens_inherit_host_cursor_defaults_and_keep_explicit_preferences() {
             h: 4,
         });
         if before_binding {
-            backend.core.tree.host_cursor_style = Some(host);
+            backend.runner.core.tree.host_cursor_style = Some(host);
         }
         backend.render();
         if !before_binding {
-            backend.core.tree.host_cursor_style = Some(host);
+            backend.runner.core.tree.host_cursor_style = Some(host);
             assert!(backend.refresh_live_terminals());
         }
         let snapshot = screen.borrow_mut().render_snapshot();
@@ -10708,21 +10718,21 @@ fn a_live_screen_asking_for_pixel_reports_is_heard_without_a_view_pass() {
     });
     backend.render();
     let views_after_first_frame = views.get();
-    assert!(!backend.core.tree.has_terminal_pixel_mouse());
+    assert!(!backend.runner.core.tree.has_terminal_pixel_mouse());
 
     screen
         .borrow_mut()
         .process_bytes(b"\x1b[?1003h\x1b[?1006h\x1b[?1016h");
     assert!(backend.refresh_live_terminals());
     assert!(
-        backend.core.tree.has_terminal_pixel_mouse(),
+        backend.runner.core.tree.has_terminal_pixel_mouse(),
         "the child's request reaches the runner"
     );
 
     screen.borrow_mut().process_bytes(b"\x1b[?1016l");
     assert!(backend.refresh_live_terminals());
     assert!(
-        !backend.core.tree.has_terminal_pixel_mouse(),
+        !backend.runner.core.tree.has_terminal_pixel_mouse(),
         "and so does its withdrawal"
     );
     assert_eq!(views.get(), views_after_first_frame, "with no view pass");
@@ -11222,7 +11232,7 @@ fn terminal_ctrl_c_without_selection_runs_app_command_before_forwarding_in_mux_p
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.copy")
             .shortcut(crate::KeyBinding::from_str("ctrl-c").expect("binding"))
             .handler(Callback::new({
@@ -11231,7 +11241,7 @@ fn terminal_ctrl_c_without_selection_runs_app_command_before_forwarding_in_mux_p
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('c')).expect("send_key succeeds"));
@@ -11257,7 +11267,7 @@ fn terminal_ctrl_shift_v_still_pastes_to_terminal_before_command() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-shift-v").expect("binding"))
             .handler(Callback::new({
@@ -11266,7 +11276,7 @@ fn terminal_ctrl_shift_v_still_pastes_to_terminal_before_command() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(
@@ -11299,7 +11309,7 @@ fn terminal_performable_ctrl_v_pastes_text_before_app_command() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-v").expect("binding"))
             .handler(Callback::new({
@@ -11308,7 +11318,7 @@ fn terminal_performable_ctrl_v_pastes_text_before_app_command() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('v')).expect("send_key succeeds"));
@@ -11339,7 +11349,7 @@ fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .handler(Callback::new({
@@ -11348,12 +11358,13 @@ fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('a')).expect("prefix succeeds"));
     assert!(
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -11378,6 +11389,7 @@ fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
     );
     assert!(
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -11609,7 +11621,7 @@ fn non_terminal_focus_keeps_normal_app_command_routing_for_ctrl_v() {
         .mouse(false)
         .key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
     let mut backend = crate::TestBackend::new_with_app(app, RunnerKeymapSmoke, ());
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("app.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-v").expect("binding"))
             .handler(Callback::new({
@@ -11618,7 +11630,7 @@ fn non_terminal_focus_keeps_normal_app_command_routing_for_ctrl_v() {
             }))
             .build(),
     );
-    backend.set_focused(node_id_by_key(&backend.core.tree, "input"));
+    backend.set_focused(node_id_by_key(&backend.runner.core.tree, "input"));
 
     assert!(backend.send_key(ctrl_char('v')).expect("send_key succeeds"));
     assert!(command_hit.get());
@@ -11640,7 +11652,7 @@ fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
         },
         (),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('q')).expect("ctrl-q succeeds"));
@@ -11652,7 +11664,7 @@ fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
             })
             .expect("f12 succeeds")
     );
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
     assert_eq!(
         keys.borrow().as_slice(),
         &[
@@ -11678,7 +11690,7 @@ fn a_held_repeat_follows_focus_into_a_terminal_only_terminal_without_running() {
     };
     let mut backend = crate::TestBackend::new_with_app(app, smoke, ());
     let runs = Rc::new(Cell::new(0));
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("app.zoom")
             .shortcut(crate::KeyBinding::from_str("ctrl-g").expect("binding"))
             .handler(Callback::new({
@@ -11690,7 +11702,7 @@ fn a_held_repeat_follows_focus_into_a_terminal_only_terminal_without_running() {
     backend.blur();
 
     backend.send_key(ctrl_char('g')).expect("press");
-    backend.set_focused(node_id_by_key(&backend.core.tree, "terminal"));
+    backend.set_focused(node_id_by_key(&backend.runner.core.tree, "terminal"));
     assert!(backend.send_key_repeat(ctrl_char('g')).expect("repeat"));
 
     assert_eq!(runs.get(), 1, "TerminalOnly never runs app commands");
@@ -12199,7 +12211,7 @@ fn control_runner() -> AppRunner<ControlSmoke> {
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
     runner
 }
 
@@ -12348,10 +12360,10 @@ fn control_highlight_marks_cells_in_the_captured_frame() {
     // The outline has to reach captures, not just the live paint, or an agent
     // cannot see what it highlighted.
     let mut runner = control_runner();
-    let plain = runner.headless_frame(runner.last_bounds);
+    let plain = runner.capture_off_screen(runner.last_bounds);
 
     control_exchange(&mut runner, "highlight go").expect("highlight");
-    let marked = runner.headless_frame(runner.last_bounds);
+    let marked = runner.capture_off_screen(runner.last_bounds);
 
     assert_ne!(
         plain.cells, marked.cells,
@@ -13277,7 +13289,7 @@ fn closing_modal_send(
     runner
         .drain_messages_and_commands(&mut dirty)
         .expect("messages drain");
-    runner.headless_render(CLOSING_MODAL_VIEWPORT);
+    runner.lay_out(CLOSING_MODAL_VIEWPORT);
 }
 
 /// A runner whose modal was opened over the focused `before` button and is now playing its exit
@@ -13287,7 +13299,7 @@ fn closing_modal_runner() -> AppRunner<ClosingModalHost> {
     let host = || ClosingModalHost { link: link.clone() };
     let mut runner = AppRunner::new(App::new().mouse(false), host(), ());
     init_runner(&mut runner, host(), CLOSING_MODAL_VIEWPORT);
-    runner.headless_render(CLOSING_MODAL_VIEWPORT);
+    runner.lay_out(CLOSING_MODAL_VIEWPORT);
     let before = closing_modal_node(&runner, "before");
     runner.set_focus(before);
 
@@ -13483,7 +13495,7 @@ mod terminal_attachment_paste {
                 },
                 (),
             );
-            let id = node_id_by_key(&backend.core.tree, "attachment-terminal");
+            let id = node_id_by_key(&backend.runner.core.tree, "attachment-terminal");
             backend.set_focused(id);
             backend.send_key(ctrl_char('v')).expect("clipboard paste");
             assert_eq!(
@@ -13524,7 +13536,11 @@ mod terminal_attachment_paste {
                     origin: PasteOrigin::Terminal
                 }
             );
-            assert!(backend.paste_from_source_for_mouse(crate::PasteSource::Clipboard));
+            assert!(
+                backend
+                    .runner
+                    .paste_from_source(crate::PasteSource::Clipboard)
+            );
             assert_eq!(
                 pastes.borrow()[4],
                 TerminalPasteEvent {
@@ -13570,7 +13586,7 @@ mod terminal_attachment_paste {
             },
             (),
         );
-        let id = node_id_by_key(&backend.core.tree, "attachment-terminal");
+        let id = node_id_by_key(&backend.runner.core.tree, "attachment-terminal");
         backend.set_focused(id);
         backend
             .send_key(ctrl_char('v'))
@@ -13605,7 +13621,7 @@ mod terminal_attachment_paste {
             },
             (),
         );
-        let id = node_id_by_key(&backend.core.tree, "attachment-terminal");
+        let id = node_id_by_key(&backend.runner.core.tree, "attachment-terminal");
         backend.set_focused(id);
         backend.send_key(ctrl_char('v')).expect("oversized paste");
         assert!(pastes.borrow().is_empty());
@@ -13890,9 +13906,9 @@ fn record_effect_scope(
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
 
-    let first = runner.headless_frame(bounds);
+    let first = runner.capture_off_screen(bounds);
     let mut cast = crate::capture::CastRecording::new(bounds.w, bounds.h);
     let mut frames = super::headless_record::FrameSink::new(None).expect("inert frame sink");
     let mut clock = Duration::ZERO;
@@ -13913,7 +13929,7 @@ fn headless_recording_advances_animated_effect_scopes() {
     );
     assert!(runner.core.ctx.env().effect_phase.get() > 0);
     let bounds = runner.last_bounds;
-    assert_ne!(runner.headless_frame(bounds).cells, first.cells);
+    assert_ne!(runner.capture_off_screen(bounds).cells, first.cells);
 }
 
 #[test]
@@ -13979,13 +13995,13 @@ fn headless_recording_steps_a_newly_due_effect_before_advancing() {
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
 
     // A second with no animated scope leaves the effect tick long overdue, so the scope that
     // appears next is due at once.
     runner.core.ctx.env().advance_clock(Duration::from_secs(1));
     show.set(true);
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
 
     let mut cast = crate::capture::CastRecording::new(bounds.w, bounds.h);
     let mut frames = super::headless_record::FrameSink::new(None).expect("inert frame sink");
@@ -14462,10 +14478,10 @@ fn test_backend_pumps_a_render_on_set_theme_even_with_update_none() {
     let mut backend = crate::TestBackend::new(QuietThemeSwitch);
     backend.render();
 
-    backend.core.ctx.link().send(Theme::nord());
+    backend.runner.core.ctx.link().send(Theme::nord());
     assert!(backend.pump().expect("pump"));
     assert_eq!(backend.theme(), &Theme::nord());
-    assert_eq!(backend.core.ctx.theme(), Theme::nord());
+    assert_eq!(backend.runner.core.ctx.theme(), Theme::nord());
 }
 
 struct InitThemeComponent {
@@ -14523,8 +14539,8 @@ fn set_theme_from_init_applies_to_first_frame_and_updates_theme_ref_synchronousl
     );
 
     // Two queued messages in one drain: the second must see the theme the first installed.
-    backend.core.ctx.link().send(Theme::nord());
-    backend.core.ctx.link().send(Theme::tokyo_night());
+    backend.runner.core.ctx.link().send(Theme::nord());
+    backend.runner.core.ctx.link().send(Theme::tokyo_night());
     assert!(backend.pump().expect("pump"));
     assert_eq!(backend.theme(), &Theme::tokyo_night());
     assert_eq!(
@@ -14839,7 +14855,7 @@ fn four_step_nested_init_theme_chain_stabilizes_on_first_frame() {
     let expected_fg = expected.primary.resolved_fg().unwrap();
     assert_eq!(backend.theme(), &expected);
     assert!(
-        !backend.core.take_full_repaint_request(),
+        !backend.runner.core.take_full_repaint_request(),
         "stabilized chain leaves no pending repaint request"
     );
 

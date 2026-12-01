@@ -317,9 +317,13 @@ generations around that core:
 RuntimeCore<C>
       |
 SessionEngine<C>
-      +-- AppRunner
-      +-- TestBackend / WebTerminal
-      +-- AutomationSession
+      |
+AppRunner<C>
+      +-- the terminal's loop
+      +-- HostedApp
+      +-- TestBackend
+            +-- AutomationSession
+            +-- WebTerminal
 ```
 
 Typed `AutomationStep` values are the operation boundary. Scripts, recordings,
@@ -335,9 +339,9 @@ runtime timer deadlines, and command output on the same UI thread.
 
 ## Testing
 
-`TestBackend` provides a headless runtime that exercises the same message queue,
-scoped routing, nested expansion, reconciliation, and command-drain behavior used
-by real apps. Prefer it for deterministic component tests that should not enter
+`TestBackend` drives the `AppRunner` a real app runs on, one call at a time: input
+goes through its dispatch, and frames through its reconciliation. It differs in that
+nothing happens between calls, and that every frame rebuilds the view. Prefer it for deterministic component tests that should not enter
 terminal raw mode.
 
 ## Architectural Invariants

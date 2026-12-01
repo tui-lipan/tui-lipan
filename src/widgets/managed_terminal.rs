@@ -789,7 +789,7 @@ mod tests {
             UpdateLevel::TerminalGraphics
         );
         backend.render();
-        assert!(backend.core.tree.iter().any(|node| matches!(&node.kind, crate::core::node::NodeKind::Terminal(terminal) if terminal.screen.is_some())));
+        assert!(backend.runner.core.tree.iter().any(|node| matches!(&node.kind, crate::core::node::NodeKind::Terminal(terminal) if terminal.screen.is_some())));
     }
 
     #[test]

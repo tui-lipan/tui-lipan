@@ -777,8 +777,8 @@ mod tests {
 
         let mut backend = crate::test_backend::TestBackend::new(ToastClickRoot);
         backend.dispatch(ToastClickMsg::Show).unwrap();
-        let root = backend.core.tree.overlay_roots()[0].clone();
-        let rect = backend.core.tree.node(root.id).rect;
+        let root = backend.runner.core.tree.overlay_roots()[0].clone();
+        let rect = backend.runner.core.tree.node(root.id).rect;
         let click = MouseEvent {
             x: rect.x as u16 + 1,
             y: rect.y as u16 + 1,
@@ -797,8 +797,8 @@ mod tests {
 
         let mut backend = crate::test_backend::TestBackend::new(ToastClickRoot);
         backend.dispatch(ToastClickMsg::Show).unwrap();
-        let root = backend.core.tree.overlay_roots()[0].clone();
-        let rect = backend.core.tree.node(root.id).rect;
+        let root = backend.runner.core.tree.overlay_roots()[0].clone();
+        let rect = backend.runner.core.tree.node(root.id).rect;
         assert!(
             backend
                 .send_mouse(MouseEvent {
@@ -821,8 +821,8 @@ mod tests {
             .clipboard_provider(RecordingClipboard(Rc::clone(&written)));
         let mut backend = crate::test_backend::TestBackend::new_with_app(app, ToastClickRoot, ());
         backend.dispatch(ToastClickMsg::ShowCopy).unwrap();
-        let root = backend.core.tree.overlay_roots()[0].clone();
-        let rect = backend.core.tree.node(root.id).rect;
+        let root = backend.runner.core.tree.overlay_roots()[0].clone();
+        let rect = backend.runner.core.tree.node(root.id).rect;
         assert!(
             backend
                 .send_mouse(MouseEvent {

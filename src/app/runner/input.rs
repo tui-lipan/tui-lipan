@@ -10,7 +10,7 @@ use crate::app::input::convert::to_key_event;
 #[cfg(feature = "terminal")]
 use crate::app::input::convert::{key_modifier_state, modifier_key_state};
 use crate::core::component::Component;
-use crate::core::event::{KeyCode, MouseEvent, MouseKind};
+use crate::core::event::{KeyCode, KeyEvent, MouseEvent, MouseKind};
 use crate::host::{HostKey, HostPointer, KeyEventKind};
 #[cfg(feature = "terminal")]
 use crate::host::{HostKeyCode, ModifierKey};
@@ -27,13 +27,24 @@ impl<C: Component> AppRunner<C> {
             return;
         };
         key.mods.alt_side = alt_side;
+        crate::debug::internal_log!("[tui-lipan] event: key {:?}", key.code);
+        self.press_key(key, host_key.kind == KeyEventKind::Repeat, dirty);
+    }
+
+    /// Dispatch a key. Returns whether something consumed it.
+    pub(crate) fn press_key(
+        &mut self,
+        key: KeyEvent,
+        repeat: bool,
+        dirty: &mut DirtyTracker,
+    ) -> bool {
         if matches!(key.code, KeyCode::Esc)
             && matches!(self.drag.active, ActiveDrag::DragDrop(_))
             && self.cancel_drag_drop()
         {
             self.animation.reset_blink();
             dirty.mark_full();
-            return;
+            return true;
         }
 
         self.animation.reset_blink();
@@ -50,9 +61,6 @@ impl<C: Component> AppRunner<C> {
             })
             .then(crate::debug::suppress_devtools_log);
 
-        crate::debug::internal_log!("[tui-lipan] event: key {:?}", key.code);
-
-        let repeat = host_key.kind == KeyEventKind::Repeat;
         let result = self.dispatch_layered_key_event(key, repeat);
         self.notify_focus_change();
 
@@ -75,6 +83,7 @@ impl<C: Component> AppRunner<C> {
         if result.terminal_shift_navigation {
             dirty.mark_layout();
         }
+        result.consumed || result.quit
     }
 
     /// Follow the modifiers held for what shows or is told of them.

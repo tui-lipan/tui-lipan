@@ -450,6 +450,7 @@ where
     }
 
     #[cfg(test)]
+    #[cfg(test)]
     pub(crate) fn new_test(
         component: C,
         props: C::Properties,
@@ -469,6 +470,7 @@ where
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn new_test_with_clock(
         component: C,
         props: C::Properties,
@@ -495,6 +497,7 @@ where
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn new_test_transcript(
         component: C,
         props: C::Properties,

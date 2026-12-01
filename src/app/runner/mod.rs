@@ -71,6 +71,7 @@ mod headless;
 mod headless_record;
 #[cfg(not(target_arch = "wasm32"))]
 mod headless_snapshot;
+#[cfg(not(target_arch = "wasm32"))]
 mod hosted;
 mod input;
 #[cfg(unix)]
@@ -80,6 +81,7 @@ mod key_dispatch;
 mod late_paste;
 mod messages;
 mod mouse_clicks;
+mod off_screen;
 mod overlay;
 mod pass;
 mod pointer_burst;
@@ -102,6 +104,7 @@ pub(crate) use crate::app::interaction_state::{
     ActiveDrag, AnimationState, DirtyLevel, DirtyTracker, DragState, FocusState,
     MouseTrackingState, ViewportMetrics, WidgetState,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use hosted::HostedApp;
 use render_service::Screen;
 use surface_driver::SurfaceDriver;
@@ -294,7 +297,7 @@ pub struct AppRunner<C: Component> {
     pub(crate) keymap: Keymap,
     pub(crate) keymap_runtime: KeymapRuntime,
     key_dispatch_config: RuntimeKeyDispatchConfig,
-    key_dispatch_state: RuntimeKeyDispatchState,
+    pub(crate) key_dispatch_state: RuntimeKeyDispatchState,
     framework_effects: Vec<FrameworkSideEffect>,
     framework_command_queue: Rc<std::cell::RefCell<Vec<FrameworkCommandAction>>>,
     pub(crate) text_area_newline_binding: TextAreaNewlineBinding,
@@ -768,7 +771,7 @@ impl<C: Component> AppRunner<C> {
         self.core.ctx.env().host_terminal_color_refresh_enabled
     }
 
-    fn apply_host_terminal_colors(
+    pub(crate) fn apply_host_terminal_colors(
         &mut self,
         colors: HostTerminalColors,
         request_repaint: bool,
@@ -800,7 +803,7 @@ impl<C: Component> AppRunner<C> {
         true
     }
 
-    fn apply_host_color_scheme(&mut self, scheme: crate::style::ColorScheme) -> bool {
+    pub(crate) fn apply_host_color_scheme(&mut self, scheme: crate::style::ColorScheme) -> bool {
         if !self.core.ctx.env().set_host_color_scheme(scheme) {
             return false;
         }
@@ -1172,7 +1175,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Update host-window focus and notify mounted components exactly once per transition.
-    fn set_window_focused(&mut self, focused: bool, dirty: &mut DirtyTracker) -> bool {
+    pub(crate) fn set_window_focused(&mut self, focused: bool, dirty: &mut DirtyTracker) -> bool {
         if self.focus.window_focused == focused {
             return false;
         }
@@ -1224,14 +1227,19 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    fn set_held_modifiers(&mut self, modifiers: KeyMods, dirty: &mut DirtyTracker) {
+    pub(crate) fn set_held_modifiers(
+        &mut self,
+        modifiers: KeyMods,
+        dirty: &mut DirtyTracker,
+    ) -> bool {
         if self.held_modifiers == modifiers {
-            return;
+            return false;
         }
         self.held_modifiers = modifiers;
         self.core
             .broadcast_component_event(ComponentEvent::Modifiers(modifiers));
         self.apply_lifecycle_updates(dirty);
+        true
     }
 
     /// Adopt a title requested through [`crate::Context::set_title`], returning whether it
@@ -1307,17 +1315,7 @@ impl<C: Component> AppRunner<C> {
             return Ok(false);
         }
         let ran_callbacks = !pending.callbacks.is_empty();
-        let screen_background = self.resolved_screen_background();
-        let interaction = self.headless_interaction();
-        let _animations = self.core.capture_animations();
-        let snapshot = crate::ui_snapshot::build_ui_snapshot(
-            &self.core.tree,
-            self.core.ctx.viewport(),
-            interaction,
-            self.core.ctx.env().effect_phase.get(),
-            screen_background,
-            &crate::ui_snapshot::UiSnapshotOptions::default(),
-        );
+        let snapshot = self.ui_snapshot(self.core.ctx.viewport(), &Default::default());
         pending.deliver(snapshot)?;
         Ok(ran_callbacks)
     }
@@ -1354,110 +1352,6 @@ impl<C: Component> AppRunner<C> {
     /// The inspector highlight rect, if one is set.
     pub(crate) fn highlight(&self) -> Option<crate::style::Rect> {
         self.highlight
-    }
-
-    /// Lay out and resolve focus for one off-screen frame.
-    ///
-    /// Mirrors the root-init sequence of [`Self::run`] without touching a
-    /// terminal, and is the unit both headless capture paths build on.
-    fn headless_render(&mut self, bounds: crate::style::Rect) {
-        // Mount or unmount the panel exactly as the terminal render paths do,
-        // so a snapshot or recording that toggles DevTools actually captures it.
-        #[cfg(feature = "devtools")]
-        self.install_devtools_overlay();
-        self.push_drag_layout_collapse_hint();
-        self.core.render_element(
-            bounds,
-            None,
-            self.focus.focused_key.as_ref(),
-            self.mouse.hovered,
-        );
-        self.pop_drag_layout_collapse_hint();
-        self.sync_runtime_keymap_config();
-        self.restore_focus_after_closed_overlays();
-        self.apply_pending_focus_request();
-        focus::restore_focus(
-            &self.core.tree,
-            &mut self.focus.focused,
-            &mut self.focus.focused_key,
-            &mut self.focus.focused_tag,
-            self.focus.policy,
-        );
-        crate::app::focus_service::classify_focus_request(&self.core.tree, &mut self.focus.refs());
-        self.ensure_overlay_focus();
-        self.core.focus.update_from_tree(
-            &self.core.tree,
-            self.focus.focused,
-            self.focus.focused_key.as_ref(),
-        );
-    }
-
-    /// Focus and pointer state for an off-screen capture.
-    fn headless_interaction(
-        &self,
-    ) -> crate::backend::ratatui_backend::capture_render::CaptureInteraction<'_> {
-        let (drag_preview_node, drag_preview_grab_offset) = match &self.drag.active {
-            ActiveDrag::DragDrop(d)
-                if d.started && matches!(d.preview, crate::widgets::DragPreview::Element) =>
-            {
-                let node = self
-                    .core
-                    .tree
-                    .is_valid(d.source_id)
-                    .then(|| self.core.tree.node(d.source_id).kind.drag_preview_child())
-                    .flatten();
-                let grab_offset = d.preview_snapshot_anchor.and_then(|r| {
-                    if r.x < 0 || r.y < 0 || r.w == 0 || r.h == 0 {
-                        return None;
-                    }
-                    let gx = (i32::from(d.start_x) - i32::from(r.x))
-                        .clamp(0, i32::from(r.w.saturating_sub(1)))
-                        as u16;
-                    let gy = (i32::from(d.start_y) - i32::from(r.y))
-                        .clamp(0, i32::from(r.h.saturating_sub(1)))
-                        as u16;
-                    Some((gx, gy))
-                });
-                (node, grab_offset)
-            }
-            _ => (None, None),
-        };
-        let static_caret_node = self.preserved_caret_node();
-        let caret_node = crate::app::caret::caret_owner_node(
-            &self.core.tree,
-            self.focus.focused,
-            static_caret_node,
-        );
-        crate::backend::ratatui_backend::capture_render::CaptureInteraction {
-            copy_feedback: Some(&self.copy_feedback),
-            focused: self.focus.focused,
-            static_caret_node,
-            hovered: self.mouse.hovered,
-            mouse_pos: self.mouse.last_mouse.get(),
-            vim_mode: caret_node
-                .and_then(|id| self.widgets.text_area_vim_state.get(&id))
-                .map(|state| state.mode),
-            drag_preview_node,
-            drag_preview_grab_offset,
-        }
-    }
-
-    /// Capture the current tree as a frame, without a terminal.
-    fn headless_frame(&self, bounds: crate::style::Rect) -> crate::capture::CapturedFrame {
-        let _animations = crate::animation::registry::set_render_registry(
-            std::rc::Rc::clone(&self.core.ctx.env().animations),
-            self.core.ctx.env().clock.elapsed(),
-            crate::animation::registry::PaintExtent::Full,
-        );
-        let _highlight =
-            crate::backend::ratatui_backend::common::push_render_highlight(self.highlight);
-        crate::backend::ratatui_backend::capture_render::render_to_captured_frame_with_interaction(
-            &self.core.tree,
-            bounds,
-            self.headless_interaction(),
-            self.core.ctx.env().effect_phase.get(),
-            self.resolved_screen_background(),
-        )
     }
 
     /// Initialize the app in `bounds`, build its tree and resolve what has focus.

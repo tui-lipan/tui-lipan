@@ -687,6 +687,7 @@ mod tests {
         let mut backend = TestBackend::new(ColumnList);
         backend.render();
         let exiting = backend
+            .runner
             .core
             .tree
             .iter()
@@ -694,35 +695,39 @@ mod tests {
             .map(|node| node.id)
             .expect("middle column");
         let trailing = backend
+            .runner
             .core
             .tree
             .iter()
             .find(|node| node.key.as_ref().is_some_and(|key| key.as_ref() == "cc"))
             .map(|node| node.id)
             .expect("trailing column");
-        let original_width = backend.core.tree.node(exiting).rect.w;
-        let original_trailing_x = backend.core.tree.node(trailing).rect.x;
+        let original_width = backend.runner.core.tree.node(exiting).rect.w;
+        let original_trailing_x = backend.runner.core.tree.node(trailing).rect.x;
         assert_eq!(original_width, 4);
 
         backend.dispatch(()).unwrap();
         backend.render();
 
-        let NodeKind::Animated(animated) = &backend.core.tree.node(exiting).kind else {
+        let NodeKind::Animated(animated) = &backend.runner.core.tree.node(exiting).kind else {
             panic!("exiting column should remain animated");
         };
         assert_eq!(animated.auto_exit_width(), original_width);
         assert!(animated.width_anim.is_some());
         assert!(animated.height_anim.is_none());
-        assert_eq!(backend.core.tree.node(trailing).rect.x, original_trailing_x);
+        assert_eq!(
+            backend.runner.core.tree.node(trailing).rect.x,
+            original_trailing_x
+        );
 
         backend.advance_frame(std::time::Duration::from_millis(50));
-        let collapsed_width = match &backend.core.tree.node(exiting).kind {
+        let collapsed_width = match &backend.runner.core.tree.node(exiting).kind {
             NodeKind::Animated(animated) => animated.auto_exit_width(),
             _ => unreachable!(),
         };
         assert!(collapsed_width < original_width);
         assert_eq!(
-            backend.core.tree.node(trailing).rect.x,
+            backend.runner.core.tree.node(trailing).rect.x,
             original_trailing_x - (original_width - collapsed_width) as i16
         );
     }
@@ -773,6 +778,7 @@ mod tests {
         backend.render();
 
         let stack = backend
+            .runner
             .core
             .tree
             .iter()
@@ -783,6 +789,7 @@ mod tests {
             .iter()
             .map(|id| {
                 backend
+                    .runner
                     .core
                     .tree
                     .node(*id)
@@ -890,9 +897,9 @@ mod tests {
         backend.render();
 
         // Force the collapse to completion the way the animation ticker would.
-        let ids = backend.core.tree.animated_widget_ids().to_vec();
+        let ids = backend.runner.core.tree.animated_widget_ids().to_vec();
         for id in ids {
-            if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(id).kind {
+            if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(id).kind {
                 node.tick(std::time::Duration::from_millis(400));
             }
         }
@@ -963,9 +970,9 @@ mod tests {
         backend.render();
 
         // Halfway through the exit: still fading, so every row it was drawing must still be drawn.
-        let ids = backend.core.tree.animated_widget_ids().to_vec();
+        let ids = backend.runner.core.tree.animated_widget_ids().to_vec();
         for id in ids {
-            if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(id).kind {
+            if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(id).kind {
                 node.tick(std::time::Duration::from_millis(100));
             }
         }
@@ -1046,9 +1053,9 @@ mod tests {
             );
         }
 
-        let ids = backend.core.tree.animated_widget_ids().to_vec();
+        let ids = backend.runner.core.tree.animated_widget_ids().to_vec();
         for id in ids {
-            if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(id).kind {
+            if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(id).kind {
                 node.tick(std::time::Duration::from_millis(120));
             }
         }
@@ -1183,9 +1190,9 @@ mod tests {
         backend.render();
 
         // Put a long, unrelated color transition in flight on the row that is about to leave.
-        let ids = backend.core.tree.animated_widget_ids().to_vec();
+        let ids = backend.runner.core.tree.animated_widget_ids().to_vec();
         for id in ids.iter().copied() {
-            if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(id).kind {
+            if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(id).kind {
                 node.bg_anim = Some(crate::animation::Transition::new(
                     Color::rgb(0, 0, 0),
                     Color::rgb(255, 255, 255),
@@ -1197,8 +1204,8 @@ mod tests {
 
         backend.dispatch(()).unwrap();
         backend.render();
-        for id in backend.core.tree.animated_widget_ids().to_vec() {
-            if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(id).kind {
+        for id in backend.runner.core.tree.animated_widget_ids().to_vec() {
+            if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(id).kind {
                 node.tick(std::time::Duration::from_millis(120));
             }
         }
@@ -1257,7 +1264,7 @@ mod tests {
 
         // Removal happens mid-move: the row already carries a visual offset.
         let exiting = {
-            let tree = &backend.core.tree;
+            let tree = &backend.runner.core.tree;
             let mut found = None;
             let mut stack = vec![tree.root];
             while let Some(id) = stack.pop() {
@@ -1274,7 +1281,7 @@ mod tests {
             }
             found.expect("the row to remove")
         };
-        if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(exiting).kind {
+        if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(exiting).kind {
             node.current_x_offset = 3.0;
         }
 
@@ -1282,7 +1289,7 @@ mod tests {
         backend.render();
 
         // The exit takes that offset as its baseline instead of snapping back to zero first.
-        let start = match &backend.core.tree.node(exiting).kind {
+        let start = match &backend.runner.core.tree.node(exiting).kind {
             NodeKind::Animated(node) => node.current_x_offset,
             _ => unreachable!(),
         };
@@ -1291,7 +1298,7 @@ mod tests {
             "the translation must start from where the element actually was, got {start}"
         );
 
-        if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(exiting).kind {
+        if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(exiting).kind {
             node.tick(std::time::Duration::from_millis(300));
             assert!(
                 (node.current_x_offset - 9.0).abs() < 0.5,
@@ -1366,13 +1373,14 @@ mod tests {
         let mut backend = TestBackend::new_with_props(Parent, fired.clone());
         backend.render();
         let descendant = backend
+            .runner
             .core
             .tree
             .iter()
             .find(|node| matches!(node.kind, NodeKind::Animated(_)) && node.key.is_none())
             .map(|node| node.id)
             .expect("descendant Animated node");
-        if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(descendant).kind {
+        if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(descendant).kind {
             node.target_opacity = 0.0;
             node.opacity_anim = Some(crate::animation::Transition::new(
                 1.0,
@@ -1384,11 +1392,11 @@ mod tests {
 
         backend.dispatch(()).unwrap();
         backend.render();
-        let NodeKind::Animated(node) = &backend.core.tree.node(descendant).kind else {
+        let NodeKind::Animated(node) = &backend.runner.core.tree.node(descendant).kind else {
             panic!("retained descendant should still exist");
         };
         assert!(node.callbacks_suppressed);
-        if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(descendant).kind {
+        if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(descendant).kind {
             node.tick(std::time::Duration::from_millis(100));
         }
         assert!(
@@ -1459,9 +1467,9 @@ mod tests {
             "the retained layer should still paint while it collapses"
         );
 
-        let ids = backend.core.tree.animated_widget_ids().to_vec();
+        let ids = backend.runner.core.tree.animated_widget_ids().to_vec();
         for id in ids {
-            if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(id).kind {
+            if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(id).kind {
                 node.tick(std::time::Duration::from_millis(400));
             }
         }
@@ -1506,7 +1514,7 @@ mod tests {
         backend.render();
 
         // The wrapper reconciles, opts in, and is flagged rather than silently doing nothing.
-        let tree = &backend.core.tree;
+        let tree = &backend.runner.core.tree;
         let mut warned = false;
         let mut stack = vec![tree.root];
         while let Some(id) = stack.pop() {
@@ -1535,7 +1543,7 @@ mod tests {
         let mut backend = TestBackend::new_with_props(RowList, 200);
         backend.render();
 
-        let tree = &backend.core.tree;
+        let tree = &backend.runner.core.tree;
         let mut stack = vec![tree.root];
         while let Some(id) = stack.pop() {
             if !tree.is_valid(id) {
@@ -1561,7 +1569,7 @@ mod tests {
 
         // The retained node is still in the tree but must not be reachable by pointer or focus,
         // because its callbacks may close over a component scope that is already gone.
-        let tree = &backend.core.tree;
+        let tree = &backend.runner.core.tree;
         let mut inert_found = false;
         let mut stack = vec![tree.root];
         while let Some(id) = stack.pop() {
@@ -1633,7 +1641,7 @@ mod tests {
         backend.dispatch(refocus).unwrap();
         backend.render();
 
-        let tree = &backend.core.tree;
+        let tree = &backend.runner.core.tree;
         let inert_fields = tree
             .iter()
             .filter(|node| {
@@ -1691,7 +1699,7 @@ mod tests {
 
         assert!(backend.focus_key(&"field".into()));
         let focused = backend.focused().expect("focus_key focused the field");
-        assert!(!backend.core.tree.node(focused).inert);
+        assert!(!backend.runner.core.tree.node(focused).inert);
     }
 
     /// Which keyed Modal the root describes, if any; every Modal shares one visibility recipe.

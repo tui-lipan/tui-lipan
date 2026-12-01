@@ -239,7 +239,7 @@ impl<C: Component> AppRunner<C> {
         let _snapshot = crate::ui_snapshot::build_ui_snapshot(
             &self.core.tree,
             self.core.viewport(),
-            self.headless_interaction(),
+            self.capture_interaction(),
             self.core.ctx.env().effect_phase.get(),
             self.resolved_screen_background(),
             &crate::ui_snapshot::UiSnapshotOptions::default(),

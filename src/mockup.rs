@@ -151,7 +151,7 @@ mod tests {
             let mut backend = mockup_backend(App::new());
             backend.send_key(key).expect("send key");
             assert!(
-                backend.core.ctx.should_quit(),
+                backend.runner.core.ctx.should_quit(),
                 "mockup should quit on {key:?}"
             );
         }
@@ -166,7 +166,7 @@ mod tests {
                 mods: KeyMods::CTRL,
             })
             .expect("send ctrl-q");
-        assert!(!backend.core.ctx.should_quit());
+        assert!(!backend.runner.core.ctx.should_quit());
 
         backend
             .send_key(KeyEvent {
@@ -174,7 +174,7 @@ mod tests {
                 mods: KeyMods::CTRL,
             })
             .expect("send ctrl-c");
-        assert!(!backend.core.ctx.should_quit());
+        assert!(!backend.runner.core.ctx.should_quit());
 
         backend
             .send_key(KeyEvent {
@@ -182,6 +182,6 @@ mod tests {
                 mods: KeyMods::NONE,
             })
             .expect("send q");
-        assert!(backend.core.ctx.should_quit());
+        assert!(backend.runner.core.ctx.should_quit());
     }
 }

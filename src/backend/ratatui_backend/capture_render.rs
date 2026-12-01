@@ -51,27 +51,6 @@ impl RenderedBuffer {
     }
 }
 
-/// Paint `tree` for a host that draws its images, which the paint leaves with `images`.
-pub(crate) fn paint_for_host(
-    tree: &NodeTree,
-    viewport: Rect,
-    interaction: CaptureInteraction,
-    screen_background: Option<ratatui::style::Style>,
-    images: &ImageTarget,
-) -> RenderedBuffer {
-    render_headless(
-        tree,
-        viewport,
-        interaction,
-        0,
-        screen_background,
-        HeadlessPaint {
-            images: images.clone(),
-            ..HeadlessPaint::default()
-        },
-    )
-}
-
 /// Render `tree` headlessly and hand back the raw buffer.
 #[cfg(all(test, feature = "terminal"))]
 pub(crate) fn render_to_buffer_with_interaction(
@@ -134,7 +113,7 @@ fn render_headless(
         suppress_pointer_item_hover_nodes: None,
         blink_visible: true,
         effect_phase,
-        images_enabled: paint.images.is_host(),
+        images_enabled: false,
         contrast_policy: ContrastPolicy::Off,
         read_only_selection: None,
         scrollbar_metrics_cache: &scrollbar_metrics_cache,
@@ -161,9 +140,6 @@ fn render_headless(
     let _screen_bg_scope =
         crate::backend::ratatui_backend::common::push_render_screen_background(screen_background);
 
-    if paint.images.is_host() {
-        return draw(viewport, &ctx, paint.regions, paint.seed, |_| {});
-    }
     draw_offscreen(viewport, &ctx, paint.regions, paint.seed, |_| {})
 }
 
@@ -181,17 +157,6 @@ fn draw_offscreen(
 ) -> RenderedBuffer {
     #[cfg(feature = "terminal")]
     let _presentation = crate::widgets::presentation::PresentationScope::suspend();
-    draw(viewport, ctx, regions, seed, over)
-}
-
-/// [`draw_offscreen`], for a paint that is presented.
-fn draw(
-    viewport: Rect,
-    ctx: &RenderContext<'_>,
-    regions: Option<&[Rect]>,
-    seed: Option<&dyn Fn(&mut ratatui::buffer::Buffer)>,
-    over: impl FnOnce(&mut ratatui::buffer::Buffer),
-) -> RenderedBuffer {
     let backend = TestBackend::new(viewport.w.max(1), viewport.h.max(1));
     let mut terminal = Terminal::new(backend).expect("capture terminal should init");
 

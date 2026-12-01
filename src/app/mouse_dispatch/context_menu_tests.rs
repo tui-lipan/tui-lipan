@@ -119,6 +119,7 @@ fn context_menu_only_list_does_not_request_a_hand_pointer() {
             .on_context_menu(callback),
     );
     let node = backend
+        .runner
         .core
         .tree
         .iter()
@@ -153,13 +154,14 @@ fn context_menu_table_resolves_scrolled_multiline_rows_and_excludes_chrome() {
             .on_context_menu(callback),
     );
     let id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Table(_)))
         .unwrap()
         .id;
-    if let NodeKind::Table(table) = &mut backend.core.tree.node_mut(id).kind {
+    if let NodeKind::Table(table) = &mut backend.runner.core.tree.node_mut(id).kind {
         table.offset = 1;
         table.scroll_override = Some(1);
     }
@@ -174,7 +176,7 @@ fn context_menu_table_resolves_scrolled_multiline_rows_and_excludes_chrome() {
     }
     assert_eq!(menus.borrow().len(), 1);
     assert!(selections.borrow().is_empty());
-    let NodeKind::Table(table) = &backend.core.tree.node(id).kind else {
+    let NodeKind::Table(table) = &backend.runner.core.tree.node(id).kind else {
         unreachable!()
     };
     assert_eq!(table.selected, Some(0));
@@ -199,13 +201,14 @@ fn context_menu_table_excludes_scrollbar_gap_and_section_rows() {
     right_click(&mut backend, 8, 1);
     assert_eq!(menus.borrow()[0].0.index, 1);
     let id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Table(_)))
         .unwrap()
         .id;
-    if let NodeKind::Table(table) = &mut backend.core.tree.node_mut(id).kind {
+    if let NodeKind::Table(table) = &mut backend.runner.core.tree.node_mut(id).kind {
         table.rows = vec![TableRow::section("section"), TableRow::separator()].into();
     }
     right_click(&mut backend, 4, 0);
@@ -227,6 +230,7 @@ fn context_menu_tabs_reports_hit_tab_without_switching() {
     );
     // Derive a target column through the same public geometry as rendering.
     let (x, y) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -276,6 +280,7 @@ fn context_menu_multiselect_preserves_checked_and_active_items() {
             .on_context_menu(callback),
     );
     let (x, y) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -292,6 +297,7 @@ fn context_menu_multiselect_preserves_checked_and_active_items() {
     assert!(toggles.borrow().is_empty());
     assert!(changes.borrow().is_empty());
     let list = backend
+        .runner
         .core
         .tree
         .iter()
@@ -316,6 +322,7 @@ fn context_menu_document_reports_wrapped_source_line_and_link() {
             .on_context_menu(callback),
     );
     let node = backend
+        .runner
         .core
         .tree
         .iter()
@@ -339,6 +346,7 @@ fn context_menu_editors_do_not_move_caret_or_selection() {
             .on_context_menu(input_callback),
     );
     let id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -347,7 +355,7 @@ fn context_menu_editors_do_not_move_caret_or_selection() {
         .id;
     right_click(&mut backend, 5, 1);
     assert_eq!(input_menus.borrow().len(), 1);
-    let NodeKind::Input(input) = &backend.core.tree.node(id).kind else {
+    let NodeKind::Input(input) = &backend.runner.core.tree.node(id).kind else {
         unreachable!()
     };
     assert_eq!((input.cursor, input.anchor), (3, Some(0)));
@@ -359,6 +367,7 @@ fn context_menu_editors_do_not_move_caret_or_selection() {
             .on_context_menu(area_callback),
     );
     let (id, content) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -371,7 +380,7 @@ fn context_menu_editors_do_not_move_caret_or_selection() {
         .unwrap();
     right_click(&mut backend, content.x as u16, content.y as u16 + 1);
     assert_eq!(area_menus.borrow().len(), 1);
-    let NodeKind::TextArea(area) = &backend.core.tree.node(id).kind else {
+    let NodeKind::TextArea(area) = &backend.runner.core.tree.node(id).kind else {
         unreachable!()
     };
     assert_eq!(area.cursor, 2);
@@ -475,6 +484,7 @@ fn terminal_capture_reports(
             .child(terminal),
     );
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -549,6 +559,7 @@ fn right_release_does_not_reach_a_replacement_snapshot_terminal() {
 
     let terminal_id = |backend: &TestBackend<Snapshots>| {
         backend
+            .runner
             .core
             .tree
             .iter()
@@ -717,7 +728,7 @@ fn terminal_right_gesture_clamps_pixels_per_axis() {
         (MouseKind::Drag(MouseButton::Right), 9, 2),
         (MouseKind::Up(MouseButton::Right), 2, 0),
     ] {
-        backend.mouse.sub_cell.set(Some((3, 7)));
+        backend.runner.mouse.sub_cell.set(Some((3, 7)));
         backend
             .send_mouse(MouseEvent {
                 kind,
@@ -741,6 +752,7 @@ fn context_menu_diagrams_report_semantic_items() {
             .on_context_menu(graph_callback),
     );
     let (x, y) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -766,6 +778,7 @@ fn context_menu_diagrams_report_semantic_items() {
             .on_context_menu(flow_callback),
     );
     let (x, y) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -797,6 +810,7 @@ fn context_menu_diagrams_report_semantic_items() {
             .on_context_menu(sequence_callback),
     );
     let (x, y) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -838,6 +852,7 @@ fn context_menu_diff_maps_source_anchors_in_both_backends_and_modes() {
                 .on_context_menu(callback),
             );
             let targets = backend
+                .runner
                 .core
                 .tree
                 .iter()
@@ -933,7 +948,7 @@ fn context_menu_diff_ignores_synthetic_wrap_alignment_rows() {
             .height(Length::Px(20))
             .on_context_menu(callback),
         );
-        let target = backend.core.tree.iter().find_map(|node| match &node.kind {
+        let target = backend.runner.core.tree.iter().find_map(|node| match &node.kind {
             NodeKind::TextArea(area) => {
                 let visual = area.visual_cache.latest_lines()?.iter()
                     .position(|line| line.continuation && line.start == line.end)?;
@@ -995,6 +1010,7 @@ fn secondary_only_diagram(kind: u8, menus: Rc<std::cell::Cell<usize>>) -> Elemen
 
 fn diagram_cell(backend: &TestBackend<View>) -> (u16, u16) {
     backend
+        .runner
         .core
         .tree
         .iter()
@@ -1069,7 +1085,7 @@ fn context_menu_only_diagrams_do_not_advertise_semantic_click() {
     for kind in 0..3 {
         let element = secondary_only_diagram(kind, Default::default()).automation_id("diagram");
         let backend = mount(element);
-        let tree = backend.core.semantic_tree(backend.focused());
+        let tree = backend.runner.core.semantic_tree(backend.focused());
         let targets = tree.by_id(&AutomationId::new("diagram"));
         assert_eq!(targets.len(), 1);
         assert!(
@@ -1333,6 +1349,7 @@ fn gated_drag_harness(overlay: bool) -> GatedDragHarness {
     };
     let backend = mount(ZStack::new().passthrough(true).child(lower).child(upper));
     let rect = backend
+        .runner
         .core
         .tree
         .iter()
@@ -1502,6 +1519,7 @@ fn context_menu_list_rejected_points_reach_lower_passthrough_handler() {
         };
         let (mut backend, lower) = layered_context_menu(element);
         let (rect, content, inner) = backend
+            .runner
             .core
             .tree
             .iter()
@@ -1570,6 +1588,7 @@ fn context_menu_table_rejected_points_reach_lower_passthrough_handler() {
             .on_context_menu(callback),
     );
     let (rect, content, inner) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -1619,6 +1638,7 @@ fn context_menu_input_chrome_reaches_lower_passthrough_handler() {
             .on_context_menu(callback),
     );
     let (rect, inner) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -1662,6 +1682,7 @@ fn context_menu_text_area_chrome_reaches_lower_passthrough_handler() {
         .on_context_menu(callback),
     );
     let (rect, content, inner) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -1710,6 +1731,7 @@ fn context_menu_document_blank_rows_reach_lower_passthrough_handler() {
             .on_context_menu(callback),
     );
     let (rect, x, y) = backend
+        .runner
         .core
         .tree
         .iter()
@@ -1774,6 +1796,7 @@ fn context_menu_rows_use_parent_integrated_scrollbar_geometry_when_picking() {
                 .child(widget),
         );
         let (x, y) = backend
+            .runner
             .core
             .tree
             .iter()
@@ -1783,6 +1806,7 @@ fn context_menu_rows_use_parent_integrated_scrollbar_geometry_when_picking() {
                 }
                 assert!(
                     backend
+                        .runner
                         .core
                         .tree
                         .ancestor_frame_integrated_vscrollbar_x(node.parent)
@@ -1823,6 +1847,7 @@ fn context_menu_terminal_chrome_reaches_lower_passthrough_handler() {
             .on_context_menu(callback),
     );
     let (rect, content) = backend
+        .runner
         .core
         .tree
         .iter()

@@ -871,7 +871,8 @@ impl<C: Component> AppRunner<C> {
         screen: &mut S,
         draw_mode: DrawMode,
     ) -> Result<std::time::Duration> {
-        self.settle_after_reconcile()?;
+        self.settle_after_reconcile();
+        self.core.commit_checked(self.core.ctx.viewport())?;
         let draw_duration = if self.skip_draw {
             std::time::Duration::ZERO
         } else {
@@ -883,7 +884,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Bring focus, hover, drags and the caches that follow the tree up to date with a tree just
     /// reconciled, before it is drawn.
-    fn settle_after_reconcile(&mut self) -> Result<()> {
+    pub(super) fn settle_after_reconcile(&mut self) {
         self.sync_runtime_keymap_config();
         #[cfg(feature = "image")]
         self.refresh_image_layout_suspension();
@@ -931,7 +932,6 @@ impl<C: Component> AppRunner<C> {
         self.refresh_active_selection_drag_from_last_pointer();
         self.refresh_hover_from_last_mouse();
         self.prune_widget_caches_if_needed();
-        self.core.commit_checked(self.core.ctx.viewport())?;
 
         // Tree structure changed - rebuild the JoinIndex for frame adjacency lookups.
         self.cached_join_index =
@@ -944,7 +944,6 @@ impl<C: Component> AppRunner<C> {
         if self.core.tree.has_spinners() {
             self.update_spinner_frames();
         }
-        Ok(())
     }
 
     /// Paint-only fast path: skip the full component-view → expand →
@@ -1193,7 +1192,7 @@ impl<C: Component> AppRunner<C> {
         let cursor = caret.and_then(|caret| {
             let column = caret.x.checked_sub(frame_area.x)?;
             let row = caret.y.checked_sub(frame_area.y)?;
-            let interaction = self.headless_interaction();
+            let interaction = self.capture_interaction();
             Some(
                 crate::backend::ratatui_backend::capture_render::frame_cursor(
                     &self.core.tree,
@@ -1215,7 +1214,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Full,
         );
-        let vim_mode = self.headless_interaction().vim_mode;
+        let vim_mode = self.capture_interaction().vim_mode;
         let cursor_position = StdCell::new(None);
         let trail = self.cursor_trail.painted().cloned();
         let host_colors = self.cursor_trail_host_colors();

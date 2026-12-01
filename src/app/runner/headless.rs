@@ -117,12 +117,7 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
         if !self.runner.core.tree.node(node).is_focusable() {
             return Ok(false);
         }
-        self.runner.set_focus(node);
-        crate::app::focus_service::release_closing_saves(
-            &self.runner.core.tree,
-            &mut self.runner.focus.focus_stack,
-        );
-        self.runner.notify_focus_change();
+        self.runner.move_focus(node);
         Ok(true)
     }
 
@@ -144,7 +139,7 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
         self.bounds.w = width;
         self.bounds.h = height;
         self.runner.last_bounds = self.bounds;
-        self.runner.headless_render(self.bounds);
+        self.runner.lay_out(self.bounds);
         Ok(())
     }
 
@@ -198,7 +193,7 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
         let mut dirty = DirtyTracker::default();
         self.runner.drain_messages_and_commands(&mut dirty)?;
         if dirty.is_dirty() {
-            self.runner.headless_render(self.bounds);
+            self.runner.lay_out(self.bounds);
         }
         Ok(dirty.is_dirty())
     }
@@ -226,7 +221,7 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
     fn commit_after_drain(
         &mut self,
     ) -> std::result::Result<(), crate::automation::AutomationError> {
-        self.runner.headless_render(self.bounds);
+        self.runner.lay_out(self.bounds);
         if let Some(id) = self.runner.core.duplicate_automation_id() {
             return Err(crate::automation::AutomationError::DuplicateAutomationId {
                 id: id.clone(),
@@ -289,16 +284,10 @@ impl<C: Component> AppRunner<C> {
         key: crate::core::event::KeyEvent,
         bounds: crate::style::Rect,
     ) -> Result<()> {
-        self.dispatch_layered_key(key);
-        self.notify_focus_change();
-        // Without this, framework-level bindings (F12 for DevTools) queue an
-        // effect that the headless path never applies, so a snapshot script
-        // asking for the panel silently captures the app without it.
-        self.drain_framework_effects();
-
         let mut dirty = DirtyTracker::default();
+        self.press_key(key, false, &mut dirty);
         self.drain_messages_and_commands(&mut dirty)?;
-        self.headless_render(bounds);
+        self.lay_out(bounds);
         Ok(())
     }
 
@@ -348,34 +337,20 @@ impl<C: Component> AppRunner<C> {
                 {
                     tick = tick.min(until_effect);
                 }
-                self.core.ctx.env().advance_clock(tick);
-                let (_, _, needs_layout) =
-                    crate::app::animation::tick_tree_animations(&mut self.core.tree, tick);
-                let transitions = self
-                    .core
-                    .ctx
-                    .env()
-                    .animations
-                    .tick(tick, self.core.ctx.env().clock.elapsed());
-                dirty_view |= needs_layout || transitions.view_changed;
+                dirty_view |= self.advance_motion(tick);
                 // The captured frame reads the effect phase directly, so no render is needed.
                 self.advance_effect_phase();
-                let revealed = self.core.ctx.command_chord_revealed();
-                if revealed != self.animation.command_chord_revealed {
-                    self.animation.command_chord_revealed = revealed;
-                    dirty_view = true;
-                }
                 advanced += tick;
             }
 
             let mut dirty = DirtyTracker::default();
             self.drain_messages_and_commands(&mut dirty)?;
             if dirty_view {
-                self.headless_render(bounds);
+                self.lay_out(bounds);
             }
 
             *clock += frame_span;
-            let frame = self.headless_frame(bounds);
+            let frame = self.capture_off_screen(bounds);
             cast.push_frame(clock.as_secs_f64(), &frame);
             frames.capture(&frame)?;
             remaining = remaining.saturating_sub(frame_span);
@@ -395,13 +370,13 @@ impl<C: Component> AppRunner<C> {
         self.last_bounds = bounds;
         self.core.init();
         self.sync_runtime_config_after_init();
-        self.headless_render(bounds);
+        self.lay_out(bounds);
 
         self.notify_focus_change();
         let mut dirty = DirtyTracker::default();
         self.drain_messages_and_commands(&mut dirty)?;
         if dirty.is_dirty() {
-            self.headless_render(bounds);
+            self.lay_out(bounds);
         }
 
         let title = self
@@ -419,7 +394,7 @@ impl<C: Component> AppRunner<C> {
         let step = config.step();
         let mut clock = std::time::Duration::ZERO;
         let mut frames = headless_record::FrameSink::new(config.frames_dir.clone())?;
-        let first = self.headless_frame(bounds);
+        let first = self.capture_off_screen(bounds);
         cast.push_frame(0.0, &first);
         frames.capture(&first)?;
 
@@ -431,7 +406,7 @@ impl<C: Component> AppRunner<C> {
             }
             self.headless_action(action, bounds)?;
             clock += step;
-            let frame = self.headless_frame(bounds);
+            let frame = self.capture_off_screen(bounds);
             cast.push_frame(clock.as_secs_f64(), &frame);
             frames.capture(&frame)?;
             self.headless_hold(
@@ -486,7 +461,7 @@ impl<C: Component> AppRunner<C> {
             self.advance_timers(&mut dirty);
             self.drain_messages_and_commands(&mut dirty)?;
             if dirty.is_dirty() {
-                self.headless_render(bounds);
+                self.lay_out(bounds);
             }
             remaining = remaining.saturating_sub(step);
         }
@@ -496,7 +471,7 @@ impl<C: Component> AppRunner<C> {
         let mut dirty = DirtyTracker::default();
         self.advance_timers(&mut dirty);
         self.drain_messages_and_commands(&mut dirty)?;
-        self.headless_render(bounds);
+        self.lay_out(bounds);
         Ok(())
     }
 
@@ -529,7 +504,7 @@ impl<C: Component> AppRunner<C> {
             self.advance_timers(&mut dirty);
             self.drain_messages_and_commands(&mut dirty)?;
             if dirty.is_dirty() {
-                self.headless_render(bounds);
+                self.lay_out(bounds);
             }
         }
         Ok(())
@@ -554,7 +529,7 @@ impl<C: Component> AppRunner<C> {
         self.sync_runtime_config_after_init();
 
         for frame in 0..config.frames {
-            self.headless_render(bounds);
+            self.lay_out(bounds);
 
             // Focus stepping and the key script need a laid-out tree, so they run
             // after the first render rather than before the loop.
@@ -572,7 +547,7 @@ impl<C: Component> AppRunner<C> {
                 let mut startup = DirtyTracker::default();
                 self.drain_messages_and_commands(&mut startup)?;
                 if startup.is_dirty() {
-                    self.headless_render(bounds);
+                    self.lay_out(bounds);
                 }
                 if !config.settle.is_zero() {
                     self.headless_settle(config.settle, bounds)?;
@@ -595,24 +570,16 @@ impl<C: Component> AppRunner<C> {
 
         // Settle once more so state changed by the key script, drained messages,
         // or the virtual-clock advance is reflected in the tree that gets captured.
-        self.headless_render(bounds);
+        self.lay_out(bounds);
 
         let mut wrote = Vec::new();
         for viewport in &viewports {
             if *viewport != self.last_bounds {
                 self.core.ctx.set_viewport(*viewport);
                 self.last_bounds = *viewport;
-                self.headless_render(*viewport);
+                self.lay_out(*viewport);
             }
-            let _animations = self.core.capture_animations();
-            let snapshot = crate::ui_snapshot::build_ui_snapshot(
-                &self.core.tree,
-                *viewport,
-                self.headless_interaction(),
-                self.core.ctx.env().effect_phase.get(),
-                self.resolved_screen_background(),
-                &config.snapshot_options(),
-            );
+            let snapshot = self.ui_snapshot(*viewport, &config.snapshot_options());
             let path = config.output_path(*viewport);
             crate::ui_snapshot::write_snapshot(&snapshot, &path, config.format)?;
             wrote.push(path);
@@ -643,7 +610,7 @@ impl<C: Component> AppRunner<C> {
         self.last_bounds = bounds;
         self.core.init();
         self.sync_runtime_config_after_init();
-        self.headless_render(bounds);
+        self.lay_out(bounds);
 
         let (event_tx, event_rx) = mpsc::channel();
         let _control_guard = control::spawn(path, self.control_queue.clone(), event_tx)?;
@@ -652,7 +619,7 @@ impl<C: Component> AppRunner<C> {
                 Ok(RunnerEvent::Control) => {
                     if self.drain_control_requests() {
                         let viewport = self.core.viewport();
-                        self.headless_render(viewport);
+                        self.lay_out(viewport);
                     }
                 }
                 Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -664,7 +631,7 @@ impl<C: Component> AppRunner<C> {
             self.drain_messages_and_commands(&mut dirty)?;
             if dirty.is_dirty() {
                 let viewport = self.core.viewport();
-                self.headless_render(viewport);
+                self.lay_out(viewport);
             }
         }
         self.core.shutdown();

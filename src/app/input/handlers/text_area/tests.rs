@@ -4840,6 +4840,7 @@ impl Component for VimTextAreaDispatchSmoke {
 
 fn editor_node_id(backend: &TestBackend<impl Component>) -> NodeId {
     backend
+        .runner
         .core
         .tree
         .iter()
@@ -4866,7 +4867,7 @@ fn text_area_clear_binding_still_wins_before_app_command_in_widget_first_policy(
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.clear")
             .shortcut(KeyBinding::from_str("ctrl-u").expect("binding"))
             .handler(Callback::new({
@@ -4900,7 +4901,7 @@ fn text_area_key_interceptor_still_runs_before_builtins_and_commands() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.kill")
             .shortcut(KeyBinding::from_str("ctrl-k").expect("binding"))
             .handler(Callback::new({
@@ -4960,7 +4961,7 @@ fn ctrl_a_select_all_vs_app_prefix_respects_policy() {
         },
         (),
     );
-    widget_backend.core.ctx.command_registry().register(
+    widget_backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.prefix")
             .shortcut(KeyBinding::from_str("ctrl-a x").expect("binding"))
             .handler(Callback::new({
@@ -4995,7 +4996,7 @@ fn ctrl_a_select_all_vs_app_prefix_respects_policy() {
         },
         (),
     );
-    command_backend.core.ctx.command_registry().register(
+    command_backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.prefix")
             .shortcut(KeyBinding::from_str("ctrl-a x").expect("binding"))
             .handler(Callback::new({
@@ -5038,7 +5039,7 @@ fn vim_text_area_pending_command_keeps_widget_precedence_over_app_shortcut() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.delete-word")
             .shortcut(KeyBinding::from_str("d w").expect("binding"))
             .handler(Callback::new({
@@ -5082,7 +5083,7 @@ fn app_commands_first_can_preempt_vim_text_area_shortcut_by_policy() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.delete-word")
             .shortcut(KeyBinding::from_str("d w").expect("binding"))
             .handler(Callback::new({

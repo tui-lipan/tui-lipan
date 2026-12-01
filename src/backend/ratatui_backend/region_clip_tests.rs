@@ -81,7 +81,14 @@ fn pane_backend() -> (crate::TestBackend<Pane>, Rc<RefCell<TerminalScreen>>) {
 }
 
 fn full_render(backend: &crate::TestBackend<Pane>) -> ratatui::buffer::Buffer {
-    render_to_buffer_with_interaction(&backend.core.tree, viewport(), interaction(), 0, None).buffer
+    render_to_buffer_with_interaction(
+        &backend.runner.core.tree,
+        viewport(),
+        interaction(),
+        0,
+        None,
+    )
+    .buffer
 }
 
 /// The discriminator. A one-row clip must reproduce that row of a full render exactly, and must
@@ -93,7 +100,7 @@ fn a_one_row_clip_reproduces_that_row_of_a_full_render() {
 
     // Rewrite one row in place, the way a spinner does.
     screen.borrow_mut().process_bytes(b"\rX");
-    backend.core.tree.refresh_live_terminals();
+    backend.runner.core.tree.refresh_live_terminals();
 
     let expected = full_render(&backend);
     let changed_rows: Vec<u16> = (0..ROWS)
@@ -113,7 +120,7 @@ fn a_one_row_clip_reproduces_that_row_of_a_full_render() {
         h: 1,
     };
     let patched = render_regions_to_buffer_with_interaction(
-        &backend.core.tree,
+        &backend.runner.core.tree,
         viewport(),
         interaction(),
         0,
@@ -161,7 +168,7 @@ fn seeding_only_the_damaged_row_reproduces_a_full_render() {
     let before = full_render(&backend);
 
     screen.borrow_mut().process_bytes(b"\rX");
-    backend.core.tree.refresh_live_terminals();
+    backend.runner.core.tree.refresh_live_terminals();
 
     let expected = full_render(&backend);
     let row = (0..ROWS)
@@ -192,7 +199,7 @@ fn seeding_only_the_damaged_row_reproduces_a_full_render() {
         h: 1,
     };
     let patched = render_regions_over_seeded_buffer(
-        &backend.core.tree,
+        &backend.runner.core.tree,
         viewport(),
         interaction(),
         &[region],

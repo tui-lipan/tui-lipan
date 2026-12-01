@@ -262,7 +262,8 @@ impl<C: Component> AppRunner<C> {
         {
             return self.render(screen);
         }
-        self.settle_after_reconcile()?;
+        self.settle_after_reconcile();
+        self.core.commit_checked(self.core.ctx.viewport())?;
         if self.skip_draw {
             return Ok(());
         }
