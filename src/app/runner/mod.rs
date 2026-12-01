@@ -1329,18 +1329,10 @@ impl<C: Component> AppRunner<C> {
 
     #[cfg(feature = "devtools")]
     fn setup_devtools_log_sink(&mut self) {
-        let queue = Arc::clone(&self.devtools_log_queue);
-        let wake = self.core.command_wake.clone();
-        let ui_thread = std::thread::current().id();
-        crate::debug::set_devtools_log_sink(move |entry| {
-            if let Ok(mut pending) = queue.lock() {
-                pending.push_back(entry);
-            }
-            // What this thread logs, a pass logs, and the next one shows.
-            if std::thread::current().id() != ui_thread {
-                wake.notify();
-            }
-        });
+        crate::debug::set_devtools_log_sink(devtools_log_sink(
+            Arc::clone(&self.devtools_log_queue),
+            self.core.command_wake.clone(),
+        ));
     }
 
     #[cfg(feature = "devtools")]
@@ -2656,7 +2648,13 @@ impl<C: Component> AppRunner<C> {
             let mut last_size_poll = Instant::now();
 
             while !self.core.ctx.should_quit() {
+                // Cleared before the pass takes up what a wake may have been for, which is before it
+                // blocks: a wake in between is for something it will not miss, and a later one ends
+                // the wait. Only the wait may be where a wake is noticed. An inline surface's is a
+                // byte, and whatever else reads the terminal can swallow it.
+                command_wake_pending.store(false, Ordering::Release);
                 let mut pass = self.start_pass();
+                self.core.drain_commands();
                 let modifier_reporting = self.wants_modifier_reporting();
                 if guard.set_modifier_key_reporting(modifier_reporting)? {
                     self.modifier_reporting_changed(modifier_reporting, &mut pass.dirty);
@@ -2738,8 +2736,6 @@ impl<C: Component> AppRunner<C> {
                 );
 
                 let event = input.wait(timeout)?;
-                // Cleared before this pass drains commands, so a later send wakes again.
-                command_wake_pending.store(false, Ordering::Release);
                 turn.unsettled |= event.is_some();
                 match event {
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
@@ -3067,6 +3063,24 @@ impl<C: Component> AppRunner<C> {
         } else {
             level
         })
+    }
+}
+
+/// Queues log lines for the DevTools panel of the app on this thread, and wakes it for those of
+/// others. What this thread logs, a pass logs, and the next one shows.
+#[cfg(feature = "devtools")]
+fn devtools_log_sink(
+    queue: Arc<Mutex<VecDeque<crate::debug::DevLogEntry>>>,
+    wake: crate::callback::CommandWake,
+) -> impl Fn(crate::debug::DevLogEntry) + Send + 'static {
+    let ui_thread = std::thread::current().id();
+    move |entry| {
+        if let Ok(mut pending) = queue.lock() {
+            pending.push_back(entry);
+        }
+        if std::thread::current().id() != ui_thread {
+            wake.notify();
+        }
     }
 }
 

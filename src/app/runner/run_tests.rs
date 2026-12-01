@@ -465,6 +465,25 @@ fn host_terminal_color_refresh_waits_for_quiet_window() {
     assert_eq!(super::host_color_refresh_wait_remaining(None, now), None);
 }
 
+#[cfg(feature = "devtools")]
+#[test]
+fn a_log_line_of_another_thread_wakes_the_panel() {
+    use crate::debug::{DevLogEntry, LogSource};
+
+    let wake = crate::callback::CommandWake::default();
+    let queue = std::sync::Arc::default();
+    let sink = super::devtools_log_sink(std::sync::Arc::clone(&queue), wake.clone());
+    let line = || DevLogEntry {
+        message: "line".to_owned(),
+        source: LogSource::App,
+    };
+    sink(line());
+    assert!(!wake.wait(Duration::ZERO), "a pass of this thread shows it");
+    std::thread::spawn(move || sink(line())).join().unwrap();
+    assert!(wake.wait(Duration::ZERO));
+    assert_eq!(queue.lock().unwrap().len(), 2);
+}
+
 #[test]
 fn background_command_wakes_the_event_loop_once_until_drained() {
     let (command_tx, command_rx, wake) = crate::callback::CommandTx::channel();
