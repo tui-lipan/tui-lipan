@@ -393,9 +393,8 @@ to *look* rather than be told:
 
 `App::frame_rate(fps)` sets that cadence, between 15 and 480; the default is
 `DEFAULT_FRAME_RATE` (120). An idle app is unaffected: with nothing animating
-and no live terminal the loop waits on events and wakes on a 50 ms idle timeout.
-A message a background command sends through `CommandLink` wakes the loop at
-once, so it never waits for that timeout.
+and no live terminal the loop sleeps until an event or a message from a background
+command wakes it. (On Windows it also looks around every 50 ms.)
 
 Callbacks that change state during layout can require several reconciliation
 passes. If the bounded pass limit is reached, the runtime schedules another
