@@ -686,6 +686,11 @@ impl<C: Component> AppRunner<C> {
                 turn.unsettled |= event.is_some();
                 // Wakes say nothing more than that there is something to do. Under a flood there are
                 // several for each pass, and what comes behind them is not to wait for as many.
+                //
+                // This ends. A command wake is sent by the thread that sets `command_wake_pending`, which
+                // only the start of a pass clears: one can be set and sent meanwhile, besides those
+                // that were set in earlier passes by a thread that has yet to send. A terminal's is sent
+                // on this thread, which runs nothing in here that does.
                 while event.as_ref().is_some_and(RunnerEvent::is_wake) {
                     #[cfg(feature = "terminal")]
                     if event == Some(RunnerEvent::TerminalMutation) {
