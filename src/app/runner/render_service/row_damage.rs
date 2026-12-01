@@ -12,7 +12,6 @@
 use ratatui::backend::Backend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect as RatatuiRect};
-use std::cell::Cell as StdCell;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
@@ -472,110 +471,6 @@ where
                 None
             }
         }
-    }
-
-    /// Repaint the plan's bands: the rows it names, plus the undamaged rows a band joins them
-    /// across (see [`RowDamagePlan::bands`]).
-    ///
-    /// Each band is painted by one ordinary tree walk clipped to that band, over Ratatui's current
-    /// buffer used as scratch. Only the band is read, written, compared or sent, so the cost tracks
-    /// the band's cells and one tree traversal per band rather than the size of the window. A row
-    /// painted only because a band crosses it comes out as it already was and sends nothing.
-    ///
-    /// The retained frame advances one band at a time, at the moment the host accepts that band.
-    /// That is the transaction boundary and it is not the end of this function: a band the backend
-    /// rejected must not be recorded as shown, and a band it accepted must be recorded even if the
-    /// cursor sync or the flush afterwards fails, because the host already has it.
-    pub(super) fn draw_rows_to_terminal(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-        plan: &RowDamagePlan,
-    ) -> crate::Result<()> {
-        // Late-bound paints name their transitions by key and resolve them here, exactly as the
-        // ordinary draw does. Dropped at the end of this draw.
-        let _animations = crate::animation::registry::set_render_registry(
-            std::rc::Rc::clone(&self.core.ctx.env().animations),
-            self.core.ctx.env().clock.elapsed(),
-            crate::animation::registry::PaintExtent::Partial,
-        );
-
-        self.images = terminal.backend().partial_image_target();
-        #[cfg(feature = "terminal")]
-        let presentations = crate::widgets::presentation::PresentationScope::begin();
-        let output_frame = terminal.backend().begin_output_frame()?;
-        let frame_area = terminal.get_frame().area();
-        let cursor_position = StdCell::new(None);
-        let mut snapshot = self
-            .presentation
-            .frame
-            .take()
-            .expect("the plan proved a retained frame of this geometry");
-
-        crossterm::execute!(
-            terminal.backend_mut(),
-            crossterm::style::Print("\x1b[?2026h")
-        )?;
-        let mut painted: Vec<u16> = Vec::with_capacity(plan.rows.len());
-        let result = self.with_render_context(&cursor_position, |ctx| {
-            paint_plan(terminal, ctx, &mut snapshot, frame_area, plan, &mut painted)
-        });
-        // Where the paint above asked for the caret, which is the whole answer because the plan
-        // guaranteed the caret's own row was painted. The cursor trail sees it first: a jump a
-        // solid trail will draw keeps the caret hidden in this frame rather than showing it at its
-        // destination until the next full draw paints the trail. Inside the synchronized update,
-        // for the same reason `Terminal::draw` places it before returning: the host must not be
-        // left showing a caret from a half-finished frame.
-        if plan.keeps_caret && cursor_position.get().is_none() {
-            cursor_position.set(self.recorded_caret);
-        }
-        self.recorded_caret = cursor_position.get();
-        let mut caret = None;
-        let placed = if result.is_ok() {
-            self.observe_cursor_trail(cursor_position.get());
-            caret = cursor_position
-                .get()
-                .filter(|_| !self.cursor_trail.hides_caret());
-            place_caret(terminal, caret)
-        } else {
-            Ok(())
-        };
-        crossterm::execute!(
-            terminal.backend_mut(),
-            crossterm::style::Print("\x1b[?2026l")
-        )?;
-
-        self.presentation.frame = Some(snapshot);
-        self.presentation.take_images(&self.images);
-        // A continuously animated spinner may run for hours without a full paint. Retain each
-        // physical row only once, rather than accumulating one entry per animation frame.
-        for row in painted {
-            if !self.host_patched_rows.contains(&row) {
-                self.host_patched_rows.push(row);
-            }
-        }
-        result?;
-        placed?;
-        self.frame_rendered = true;
-
-        let static_caret = self.preserved_caret_node();
-        self.terminal.update_cursor_with_static(
-            terminal.backend_mut(),
-            &self.core.tree,
-            self.focus.focused,
-            static_caret,
-            self.core.ctx.host_cursor_style(),
-            &self.widgets.text_area_vim_state,
-        )?;
-        #[cfg(test)]
-        self.assert_frame_is_a_full_paint();
-        self.set_presented_cursor(frame_area, caret);
-        #[cfg(feature = "terminal")]
-        self.presentation.hold_tokens(presentations.take());
-        self.present_to_terminal(terminal, output_frame)?;
-        // Deliberately no `swap_buffers`. Ratatui's current buffer was borrowed as scratch and put
-        // back as it was found; its previous buffer still describes the last full draw, and
-        // `host_patched_rows` is what reconciles that with the rows written here.
-        Ok(())
     }
 }
 

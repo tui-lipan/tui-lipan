@@ -14,7 +14,6 @@ pub(crate) mod job_control;
 pub(crate) mod mouse_dispatch;
 pub(crate) mod pointer;
 pub(crate) mod presentation;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod runner;
 pub(crate) mod selection_clear;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -31,5 +30,4 @@ pub use cursor_trail::{
     CursorTrail, CursorTrailFill, CursorTrailGlyphs, CursorTrailMotion, CursorTrailParticles,
     CursorTrailSettle, CursorTrailSpring, CursorTrailTrigger,
 };
-#[cfg(not(target_arch = "wasm32"))]
 pub use runner::AppRunner;

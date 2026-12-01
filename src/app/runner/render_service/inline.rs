@@ -10,7 +10,6 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget};
 use std::cell::{Cell as StdCell, RefCell};
 
-use super::Screen;
 use crate::Result;
 use crate::backend::ratatui_backend::{RenderContext, render};
 use crate::core::component::Component;
@@ -345,15 +344,12 @@ impl<C: Component> AppRunner<C> {
     /// exceeds the terminal or when an open popover temporarily expands the
     /// viewport; only the on-screen viewport and overlay placement bounds grow
     /// (up to the `max` cap and terminal height) so the base UI never shifts.
-    pub(super) fn sync_inline_auto_height<S: Screen>(
+    pub(super) fn sync_inline_auto_height(
         &mut self,
-        screen: &mut S,
+        terminal: &mut crate::backend::ratatui_backend::Terminal,
         bounds: Rect,
         overlay_bounds: Rect,
     ) -> Result<Option<(Rect, Rect)>> {
-        let Some(terminal) = screen.terminal() else {
-            return Ok(None);
-        };
         let size = terminal.size()?;
         let Some(plan) =
             self.resolve_inline_auto_height(size.width, size.height, bounds, overlay_bounds)

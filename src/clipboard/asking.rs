@@ -1,5 +1,4 @@
 //! A host's clipboard, whose answers come later.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))] // No host drives an app there.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

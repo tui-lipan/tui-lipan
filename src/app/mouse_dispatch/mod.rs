@@ -4,7 +4,6 @@ use crate::app::input::text_area_vim::{
     sync_visual_mode_for_external_selection, text_area_vim_search_feedback_for_text,
 };
 use crate::app::interaction_state::ActiveDrag;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::app::runner::AppRunner;
 use crate::core::component::Component;
 use crate::core::event::{MouseButton, MouseEvent, MouseKind};
@@ -33,7 +32,6 @@ pub(crate) struct TextareaVimExternalSelectionParams<'a> {
     pub anchor: Option<usize>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dispatch_mouse_runner<C: Component>(
     runner: &mut AppRunner<C>,
     mouse: MouseEvent,
@@ -533,7 +531,6 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
     dirty
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
     fn adjust_mouse(&mut self, mouse: MouseEvent) -> MouseEvent {
         let (x, y) = self.to_content_coords(mouse.x, mouse.y);

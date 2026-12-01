@@ -9,11 +9,11 @@ use super::row_damage::RowDamagePlan;
 use crate::Result;
 use crate::app::AppRunner;
 use crate::app::runner::pass::Redraw;
-use crate::backend::ratatui_backend::Terminal;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
+use crate::style::Rect;
 
 /// Where an app's frames go. How the tree is brought up to date is the same for all of them; what
 /// is drawn, and what becomes of it, is theirs.
@@ -59,70 +59,19 @@ pub(crate) trait Screen: Sized {
     /// Ask for the pointer reports the tree needs.
     fn sync_mouse_motion<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<()>;
 
-    /// The terminal this is, for what only a terminal has.
-    fn terminal(&mut self) -> Option<&mut Terminal>;
-}
-
-impl Screen for Terminal {
-    fn size(&self) -> Result<Size> {
-        Ok(ratatui::Terminal::size(self)?)
-    }
-
-    fn fit(&mut self) -> Result<()> {
-        Ok(self.autoresize()?)
-    }
-
-    fn resized(&mut self, _size: HostSize) {}
-
-    fn forget(&mut self, cause: Redraw) {
-        if cause.forgets_host() {
-            self.backend_mut().invalidate_host_state();
-        }
-        crate::app::runner::invalidate_previous_frame(self);
-    }
-
-    fn area(&mut self) -> RatatuiRect {
-        self.get_frame().area()
-    }
-
-    fn draw_tree<C: Component>(
+    /// Follow an inline surface's height to what the tree needs. Returns the bounds and those of
+    /// overlays when they changed.
+    fn sync_inline_height<C: Component>(
         &mut self,
-        runner: &mut AppRunner<C>,
-        mode: DrawMode,
-    ) -> Result<Duration> {
-        runner.draw_tree_to_terminal(self, mode)
+        _runner: &mut AppRunner<C>,
+        _bounds: Rect,
+        _overlay_bounds: Rect,
+    ) -> Result<Option<(Rect, Rect)>> {
+        Ok(None)
     }
 
-    fn draw_rows<C: Component>(
-        &mut self,
-        runner: &mut AppRunner<C>,
-        plan: &RowDamagePlan,
-    ) -> Result<()> {
-        runner.draw_rows_to_terminal(self, plan)
-    }
-
-    #[cfg(feature = "terminal")]
-    fn draw_graphics<C: Component>(
-        &mut self,
-        runner: &mut AppRunner<C>,
-        refresh: &LiveTerminalRefresh,
-    ) -> Result<bool> {
-        #[cfg(feature = "terminal-images")]
-        {
-            runner.try_present_terminal_graphics(self, refresh)
-        }
-        #[cfg(not(feature = "terminal-images"))]
-        {
-            let _ = (runner, refresh);
-            Ok(false)
-        }
-    }
-
-    fn sync_mouse_motion<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<()> {
-        runner.sync_mouse_motion_capture(self)
-    }
-
-    fn terminal(&mut self) -> Option<&mut Terminal> {
-        Some(self)
+    /// Write a transcript out again, whole.
+    fn draw_expanded_transcript<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<()> {
+        Ok(())
     }
 }

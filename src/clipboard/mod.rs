@@ -27,6 +27,25 @@ pub use service::{
 };
 pub(crate) use service::{default_clipboard_reporter, normalize_config_for_primary_support};
 
+/// The clipboard of the platform this runs on.
+pub(crate) fn platform_provider() -> Box<dyn ClipboardProvider> {
+    #[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]
+    {
+        Box::new(SystemClipboardProvider::new())
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "web"))]
+    {
+        Box::new(WebClipboardProvider::new())
+    }
+    #[cfg(not(any(
+        all(feature = "clipboard", not(target_arch = "wasm32")),
+        all(target_arch = "wasm32", feature = "web")
+    )))]
+    {
+        Box::new(NoOpClipboardProvider)
+    }
+}
+
 /// Create a no-op `Rc<ClipboardService>` for use in tests.
 pub(crate) fn test_clipboard() -> std::rc::Rc<ClipboardService> {
     struct Noop;

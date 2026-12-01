@@ -16,6 +16,7 @@ use super::{AppRunner, RunnerEvent, SurfaceDriver};
 use crate::Result;
 use crate::app::App;
 use crate::app::context::SurfaceMode;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::backend::ratatui_backend::terminal_handoff::NoTerminal;
 use crate::callback::CommandWake;
 use crate::clipboard::asking::{AskingClipboard, ClipboardReads};
@@ -45,6 +46,7 @@ pub struct HostedApp<C: Component> {
     reads: Rc<ClipboardReads>,
     late_paste: Option<LatePaste>,
     told: Told,
+    #[cfg(not(target_arch = "wasm32"))]
     _no_terminal: NoTerminal,
     wake: Wake,
 }
@@ -149,6 +151,7 @@ impl<C: Component> HostedApp<C> {
             reads,
             late_paste: None,
             told: Told::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             _no_terminal: NoTerminal::enter(),
             ready: true,
             redraw: Some(Redraw::App),

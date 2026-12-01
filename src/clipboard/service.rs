@@ -250,7 +250,6 @@ impl ClipboardService {
     }
 
     /// Reads are answered later, through `reads`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_reads(&self, reads: Rc<ClipboardReads>) {
         self.reads.replace(Some(reads));
     }

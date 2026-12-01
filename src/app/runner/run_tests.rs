@@ -412,7 +412,7 @@ fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
         "x"
     );
 
-    super::invalidate_previous_frame(&mut terminal);
+    super::terminal_loop::invalidate_previous_frame(&mut terminal);
     assert_eq!(
         terminal.backend().buffer().cell((5, 0)).unwrap().symbol(),
         "x",
@@ -440,7 +440,7 @@ fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
     let updates: Vec<_> = (0..6).map(|x| (x, 0, &overwritten)).collect();
     ratatui::backend::Backend::draw(terminal.backend_mut(), updates.into_iter()).unwrap();
 
-    super::invalidate_previous_frame(&mut terminal);
+    super::terminal_loop::invalidate_previous_frame(&mut terminal);
     terminal.draw(draw_noncharacter).unwrap();
     assert_eq!(
         terminal.backend().buffer().cell((0, 0)).unwrap().symbol(),
@@ -452,17 +452,20 @@ fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
 #[test]
 fn host_terminal_color_refresh_waits_for_quiet_window() {
     let now = Instant::now();
-    let deadline = super::deferred_host_color_refresh_deadline(now);
+    let deadline = super::terminal_loop::deferred_host_color_refresh_deadline(now);
 
-    let remaining = super::host_color_refresh_wait_remaining(Some(deadline), now)
+    let remaining = super::terminal_loop::host_color_refresh_wait_remaining(Some(deadline), now)
         .expect("deadline should block refresh");
     assert!(remaining > Duration::ZERO);
-    assert!(remaining <= super::HOST_COLOR_REFRESH_QUIET_WINDOW);
+    assert!(remaining <= super::terminal_loop::HOST_COLOR_REFRESH_QUIET_WINDOW);
     assert_eq!(
-        super::host_color_refresh_wait_remaining(Some(deadline), deadline),
+        super::terminal_loop::host_color_refresh_wait_remaining(Some(deadline), deadline),
         None
     );
-    assert_eq!(super::host_color_refresh_wait_remaining(None, now), None);
+    assert_eq!(
+        super::terminal_loop::host_color_refresh_wait_remaining(None, now),
+        None
+    );
 }
 
 #[cfg(feature = "devtools")]
@@ -489,7 +492,7 @@ fn background_command_wakes_the_event_loop_once_until_drained() {
     let (command_tx, command_rx, wake) = crate::callback::CommandTx::channel();
     let (events_tx, events) = std::sync::mpsc::channel();
     let pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let hook = super::CommandWakeHook::install(&wake, &pending, move || {
+    let hook = super::terminal_loop::CommandWakeHook::install(&wake, &pending, move || {
         events_tx.send(super::RunnerEvent::Command).is_ok()
     });
 
@@ -676,11 +679,11 @@ fn host_color_refresh_event_does_not_drop_queued_ordinary_input() {
     tx.send(super::RunnerEvent::Host(c_key('k'))).unwrap();
 
     assert_eq!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
         Some(super::RunnerEvent::Host(HostEvent::Palette(colors)))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
         Some(super::RunnerEvent::Host(HostEvent::Resize(HostSize {
             columns: 90,
             rows: 30,
@@ -688,15 +691,15 @@ fn host_color_refresh_event_does_not_drop_queued_ordinary_input() {
         })))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
         Some(super::RunnerEvent::Host(HostEvent::Pointer(_)))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
         Some(super::RunnerEvent::Host(HostEvent::Paste(_)))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
         Some(super::RunnerEvent::Host(HostEvent::Key(_)))
     );
 }
@@ -706,7 +709,7 @@ fn fullscreen_input_channel_disconnect_is_an_error() {
     let (tx, rx) = std::sync::mpsc::channel();
     drop(tx);
 
-    let recv_error = super::recv_channel(Some(&rx), Duration::ZERO)
+    let recv_error = super::terminal_loop::recv_channel(Some(&rx), Duration::ZERO)
         .expect_err("disconnected blocking receiver should fail");
     std::assert_matches!(
         recv_error,
@@ -714,7 +717,7 @@ fn fullscreen_input_channel_disconnect_is_an_error() {
 
     let (tx, rx) = std::sync::mpsc::channel();
     drop(tx);
-    let try_error = super::try_recv_channel(Some(&rx))
+    let try_error = super::terminal_loop::try_recv_channel(Some(&rx))
         .expect_err("disconnected non-blocking receiver should fail");
     std::assert_matches!(
         try_error,
@@ -12209,11 +12212,11 @@ fn control_ping_answers_pong() {
 #[test]
 fn control_automation_errors_have_stable_codes() {
     assert_eq!(
-        super::automation_error_code(&crate::automation::AutomationError::Cancelled),
+        super::headless::automation_error_code(&crate::automation::AutomationError::Cancelled),
         "CANCELLED"
     );
     assert_eq!(
-        super::automation_error_code(&crate::automation::AutomationError::NotActionable),
+        super::headless::automation_error_code(&crate::automation::AutomationError::NotActionable),
         "NOT_ACTIONABLE"
     );
 }
@@ -13336,7 +13339,7 @@ fn scripted_focus_during_an_exit_animation_outlasts_it() {
 
     let mut runner = closing_modal_runner();
     let after = closing_modal_node(&runner, "after");
-    let focused = super::HeadlessActionHost {
+    let focused = super::headless::HeadlessActionHost {
         runner: &mut runner,
         bounds: CLOSING_MODAL_VIEWPORT,
         deadline: None,

@@ -97,7 +97,6 @@ impl HostGate {
     }
 
     /// Where a clipboard write that failed later is reported.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_clipboard_reporter(&self, report: crate::clipboard::ClipboardReporter) {
         self.report.replace(Some(report));
     }
@@ -149,7 +148,6 @@ impl HostGate {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn has_primary_selection(&self) -> bool {
         self.services.borrow().has_primary_selection()
     }
@@ -166,7 +164,6 @@ impl HostGate {
             .read_clipboard(selection, format, reply);
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn write_clipboard(&self, selection: ClipboardSelection, content: ClipboardContent) {
         use crate::clipboard::ClipboardOperation;
 

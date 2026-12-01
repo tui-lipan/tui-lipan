@@ -16,7 +16,6 @@ use super::{DrawMode, Screen};
 use crate::Result;
 use crate::app::AppRunner;
 use crate::app::runner::pass::Redraw;
-use crate::backend::ratatui_backend::Terminal;
 use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
@@ -110,10 +109,6 @@ impl Screen for HostScreen {
     fn sync_mouse_motion<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<()> {
         // A host reports all of it.
         Ok(())
-    }
-
-    fn terminal(&mut self) -> Option<&mut Terminal> {
-        None
     }
 }
 
@@ -299,6 +294,7 @@ impl Backend for Nowhere {
         Ok(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn scroll_region_up(
         &mut self,
         _region: std::ops::Range<u16>,
@@ -307,6 +303,7 @@ impl Backend for Nowhere {
         Ok(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn scroll_region_down(
         &mut self,
         _region: std::ops::Range<u16>,
