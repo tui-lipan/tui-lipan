@@ -168,6 +168,9 @@ pub(crate) struct OverlayState {
     /// Accumulated constraints from transparent wrappers surrounding the element currently being
     /// reconciled. Cleared before descending into non-wrapper children.
     pub(crate) wrapper_constraints: Option<crate::style::EffectiveLayoutConstraints>,
+    /// The terminal area changed size since the last layout. Everything moved because of that,
+    /// so nothing animates the move.
+    pub(crate) resized: bool,
 }
 
 impl OverlayState {
@@ -186,6 +189,7 @@ impl OverlayState {
             sized_root: false,
             constraint_avail: None,
             wrapper_constraints: None,
+            resized: false,
         }
     }
 
