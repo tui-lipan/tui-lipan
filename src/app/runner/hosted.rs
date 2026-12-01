@@ -565,14 +565,21 @@ mod tests {
     }
 
     fn host<C: Component<Properties = ()>>(component: C) -> HostedApp<C> {
-        HostedApp::new(
+        let app = HostedApp::new(
             App::new().focus_policy(crate::FocusPolicy::Auto),
             component,
             (),
             HostProfile::new(20, 4, CELL),
             (),
-        )
-        .expect("app")
+        );
+        unlogged(app.expect("app"))
+    }
+
+    /// An app that what other tests log does not wake for its DevTools panel.
+    fn unlogged<C: Component>(app: HostedApp<C>) -> HostedApp<C> {
+        #[cfg(feature = "devtools")]
+        crate::debug::clear_devtools_log_sink();
+        app
     }
 
     /// The text a frame shows, `None` when there is no frame.
@@ -644,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn background_work_wakes_the_host_once_until_it_looks() {
+    fn background_work_wakes_the_host() {
         let typist = Typist::default();
         let late = typist.late.clone();
         let mut app = host(typist);
@@ -656,20 +663,39 @@ mod tests {
         app.set_waker(Arc::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
         }));
-        let before = woken.load(Ordering::SeqCst);
-
         let link = late.borrow_mut().take().expect("a command");
         let link = link.recv_timeout(Duration::from_secs(5)).expect("a link");
+        // The command ends when it likes, and wakes the host for that.
+        let before = woken.load(Ordering::SeqCst);
+        app.advance().unwrap();
         std::thread::spawn(move || {
             link.send("one".into());
             link.send("two".into());
         })
         .join()
         .unwrap();
-        assert_eq!(woken.load(Ordering::SeqCst) - before, 1);
+        assert!(woken.load(Ordering::SeqCst) > before);
         assert_eq!(app.advance().unwrap(), Wait::Now);
         let text = shown(&mut app, PresentOutcome::Presented).expect("a frame");
         assert!(text.contains("two"), "{text}");
+    }
+
+    #[test]
+    fn a_host_that_was_woken_is_not_woken_again_before_it_looks() {
+        let woken = Arc::new(AtomicUsize::new(0));
+        let count = woken.clone();
+        let wake = Wake::install(&CommandWake::default());
+        wake.now();
+        wake.set(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(woken.load(Ordering::SeqCst), 1, "it missed one");
+        wake.now();
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        wake.taken();
+        wake.now();
+        wake.now();
+        assert_eq!(woken.load(Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -850,6 +876,7 @@ mod tests {
             slow.clone(),
         )
         .expect("app");
+        app = unlogged(app);
         settle(&mut app);
         (app, slow)
     }
@@ -1332,7 +1359,7 @@ mod tests {
             clock: ClockMode::Controlled,
             ..HostProfile::new(20, 4, CELL)
         };
-        let mut app = HostedApp::new(App::new(), pane, (), profile, ()).expect("app");
+        let mut app = unlogged(HostedApp::new(App::new(), pane, (), profile, ()).expect("app"));
         app.advance().unwrap();
         let frame = app.frame().unwrap().expect("the first frame");
         let first = frame.surfaces[0].images.placements()[0];
