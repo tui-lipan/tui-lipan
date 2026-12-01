@@ -2362,21 +2362,11 @@ impl AsyncEncoderInner {
             return;
         }
         let slot = request.queue_slot();
-        let stream = request.stream_key;
-        let older =
-            |key: &RenderCacheKey| stream_encoding_compatible(stream, key, stream, &request.key);
-        if self
-            .queued
-            .get(&slot)
-            .is_some_and(|queued| older(&queued.key))
-        {
-            self.queued.remove(&slot);
+        if self.queued.remove(&slot).is_some() {
             self.queue.retain(|queued| *queued != slot);
         }
         // The worker cannot be stopped, but without its key here the result is discarded.
-        if self.in_flight_keys.get(&slot).is_some_and(older) {
-            self.in_flight_keys.remove(&slot);
-        }
+        self.in_flight_keys.remove(&slot);
     }
 }
 
@@ -6118,7 +6108,9 @@ mod tests {
         let late = encoder.next_request_blocking();
         encoder.enqueue(frame(12, 5));
 
-        let newer = frame(13, 6);
+        // The placement is resized as the backdrop changes: the stream is one, whatever its size.
+        let mut newer = frame(13, 6);
+        newer.key.width = 2;
         let newer_key = newer.key;
         assert!(encoder.encode_synchronously(newer).is_some());
         assert!(encoder.inner.lock().unwrap().queue.is_empty());
