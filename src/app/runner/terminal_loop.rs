@@ -682,8 +682,18 @@ impl<C: Component> AppRunner<C> {
                     },
                 );
 
-                let event = input.wait(timeout)?;
+                let mut event = input.wait(timeout)?;
                 turn.unsettled |= event.is_some();
+                // Wakes say nothing more than that there is something to do. Under a flood there are
+                // several for each pass, and what comes behind them is not to wait for as many.
+                while event.as_ref().is_some_and(RunnerEvent::is_wake) {
+                    #[cfg(feature = "terminal")]
+                    if event == Some(RunnerEvent::TerminalMutation) {
+                        terminal_wake_pending.set(false);
+                        pass.dirty.mark_terminal_graphics();
+                    }
+                    event = input.wait(Duration::ZERO)?;
+                }
                 match event {
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
                         host_color_refresh_quiet_until =
@@ -697,12 +707,6 @@ impl<C: Component> AppRunner<C> {
                     Some(RunnerEvent::HostHungUp) => {
                         host_hung_up_at.get_or_insert_with(Instant::now);
                     }
-                    #[cfg(feature = "terminal")]
-                    Some(RunnerEvent::TerminalMutation) => {
-                        terminal_wake_pending.set(false);
-                        pass.dirty.mark_terminal_graphics();
-                    }
-                    Some(RunnerEvent::Command) => {}
                     Some(RunnerEvent::Control) => {
                         if self.drain_control_requests() {
                             pass.dirty.mark_full();
@@ -715,7 +719,9 @@ impl<C: Component> AppRunner<C> {
                         }
                         self.handle_event(event, &mut *terminal, &mut input, &mut pass, &mut turn)?;
                     }
-                    None => {}
+                    Some(RunnerEvent::Command) | None => {}
+                    #[cfg(feature = "terminal")]
+                    Some(RunnerEvent::TerminalMutation) => {}
                 }
 
                 self.run_updates(&mut pass)?;

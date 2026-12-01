@@ -130,6 +130,18 @@ enum RunnerEvent {
     InputError(String),
 }
 
+impl RunnerEvent {
+    /// Whether it says nothing more than that there is something to do.
+    fn is_wake(&self) -> bool {
+        match self {
+            Self::Command => true,
+            #[cfg(feature = "terminal")]
+            Self::TerminalMutation => true,
+            _ => false,
+        }
+    }
+}
+
 type ExitViewFn<C> = dyn Fn(&C, &Context<C>) -> Element;
 
 const HEADLESS_AUTOMATION_ENV: &str = "TUI_LIPAN_AUTOMATION_HEADLESS";
