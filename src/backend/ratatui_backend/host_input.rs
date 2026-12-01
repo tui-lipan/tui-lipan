@@ -97,13 +97,22 @@ mod imp {
             Ok(Self { _private: () })
         }
 
+        /// Ends a [`Self::read`] from any thread.
+        pub(crate) fn waker(&self) -> Option<impl Fn() + Send + Sync + 'static> {
+            let waker = REGISTERED.lock().ok()?.as_ref()?.reader.waker();
+            Some(move || {
+                let _ = waker.wake();
+            })
+        }
+
         pub(crate) fn read(&self, wait: Duration) -> io::Result<HostRead> {
             if let Some(event) = EARLY.lock().ok().and_then(|mut early| early.pop_front()) {
                 return Ok(host_event(event));
             }
             if INLINE_HUNG_UP.load(Ordering::SeqCst) {
                 // Asking again would fail at once; the runner is only waiting out its grace period.
-                std::thread::sleep(wait);
+                // Nothing can wake this wait, so it is short.
+                std::thread::sleep(wait.min(Duration::from_millis(50)));
                 return Ok(HostRead::Quiet);
             }
             with_reader(|reader, hung_up| read_one(reader, wait, hung_up))?
@@ -485,6 +494,28 @@ mod tests {
         let module = module_path!();
         let module = module.split_once("::").map_or(module, |(_, rest)| rest);
         format!("{module}::{name}")
+    }
+
+    #[test]
+    fn a_wake_ends_an_inline_read_from_another_thread() {
+        if let Some(report) = child_report() {
+            let reader = InlineHostReader::start().expect("open inline reader");
+            let wake = reader.waker().expect("a registered reader");
+            let waking = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                wake();
+            });
+            let started = Instant::now();
+            let read = reader.read(Duration::from_secs(10));
+            report.line("quiet", matches!(read, Ok(HostRead::Quiet)));
+            report.line("woken", started.elapsed() < Duration::from_secs(5));
+            waking.join().expect("waking thread");
+            report.line("ready", 1);
+            return;
+        }
+        let report = run_and_hang_up(&test_path("a_wake_ends_an_inline_read_from_another_thread"));
+        assert_eq!(report.get("quiet").map(String::as_str), Some("true"));
+        assert_eq!(report.get("woken").map(String::as_str), Some("true"));
     }
 
     #[test]

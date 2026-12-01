@@ -427,6 +427,23 @@ impl PlatformInputCoordinator {
         }
     }
 
+    /// What ends the loop's wait from any thread, and says whether it could.
+    fn waker(&self) -> Option<Box<dyn Fn() -> bool + Send + Sync>> {
+        if let Some(sender) = self.sender() {
+            return Some(Box::new(move || sender.send(RunnerEvent::Command).is_ok()));
+        }
+        #[cfg(unix)]
+        {
+            let wake = self.inline.as_ref()?.waker()?;
+            Some(Box::new(move || {
+                wake();
+                true
+            }))
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
     /// A sender into the channel [`Self::receiver`] drains, so the control channel wakes the loop.
     fn sender(&self) -> Option<mpsc::Sender<RunnerEvent>> {
         cfg_select! {
@@ -445,11 +462,11 @@ impl PlatformInputCoordinator {
         Ok(false)
     }
 
-    /// Whether the reader checks the host size itself, sending a resize when it changes. The Termina
-    /// worker does, so a second check on the UI thread would only repeat its system call.
+    /// Whether the reader checks the host size itself, sending a resize when it changes. Termina
+    /// does, so a second check on the UI thread would only repeat its system call.
     fn watches_window_size(&self) -> bool {
         #[cfg(unix)]
-        return self.termina.is_some();
+        return self.termina.is_some() || self.inline.is_some();
         #[cfg(not(unix))]
         false
     }
@@ -1299,9 +1316,15 @@ impl<C: Component> AppRunner<C> {
     #[cfg(feature = "devtools")]
     fn setup_devtools_log_sink(&mut self) {
         let queue = Arc::clone(&self.devtools_log_queue);
+        let wake = self.core.command_wake.clone();
+        let ui_thread = std::thread::current().id();
         crate::debug::set_devtools_log_sink(move |entry| {
             if let Ok(mut pending) = queue.lock() {
                 pending.push_back(entry);
+            }
+            // What this thread logs, a pass logs, and the next one shows.
+            if std::thread::current().id() != ui_thread {
+                wake.notify();
             }
         });
     }
@@ -2517,8 +2540,10 @@ impl<C: Component> AppRunner<C> {
             // Route the stop signals through the loop for as long as we own the
             // terminal, so a stop — ours, an external `kill -TSTP`, or a tty
             // access from the background — releases it first.
-            let _stop_signal_guard =
-                crate::app::job_control::install_stop_handler(!self.surface.mode().is_inline());
+            let stop_signals = crate::app::job_control::install_stop_handler(
+                !self.surface.mode().is_inline(),
+                &self.core.command_wake,
+            );
             self.refresh_host_terminal_colors(false, None);
             let outbox = terminal_services::Outbox::default();
             self.core
@@ -2590,9 +2615,15 @@ impl<C: Component> AppRunner<C> {
             // Background commands wake the loop through its event channel; without this, their
             // messages would wait for the next unrelated event or idle timeout.
             let command_wake_pending = Arc::new(AtomicBool::new(false));
-            let _command_wake_hook = platform_input.sender().map(|sender| {
-                CommandWakeHook::install(&self.core.command_wake, &command_wake_pending, sender)
+            let command_wake_hook = platform_input.waker().map(|wake| {
+                CommandWakeHook::install(&self.core.command_wake, &command_wake_pending, wake)
             });
+            // Something may have come before there was anyone to wake.
+            self.core.command_wake.notify();
+            // A reader that says when the window is resized leaves nothing to look for.
+            let wakes_for_all = command_wake_hook.is_some()
+                && stop_signals.wakes()
+                && platform_input.watches_window_size();
             #[cfg(feature = "image")]
             let _image_ready_wake =
                 crate::backend::ratatui_backend::renderers::image::wake_on_protocol_ready(
@@ -2683,9 +2714,19 @@ impl<C: Component> AppRunner<C> {
                             Instant::now(),
                         ),
                     ],
+                    // A request that could not be carried out is tried again.
+                    if wakes_for_all && !crate::app::job_control::request_pending() {
+                        wait::UNTIL_WOKEN
+                    } else {
+                        wait::POLL
+                    },
                 );
 
-                match input.wait(timeout)? {
+                let event = input.wait(timeout)?;
+                // Cleared before this pass drains commands, so a later send wakes again.
+                command_wake_pending.store(false, Ordering::Release);
+                turn.unsettled |= event.is_some();
+                match event {
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
                         host_color_refresh_quiet_until =
                             Some(deferred_host_color_refresh_deadline(Instant::now()));
@@ -2703,10 +2744,7 @@ impl<C: Component> AppRunner<C> {
                         terminal_wake_pending.set(false);
                         pass.dirty.mark_terminal_graphics();
                     }
-                    Some(RunnerEvent::Command) => {
-                        // Cleared before this pass drains commands, so a later send wakes again.
-                        command_wake_pending.store(false, Ordering::Release);
-                    }
+                    Some(RunnerEvent::Command) => {}
                     Some(RunnerEvent::Control) => {
                         if self.drain_control_requests() {
                             pass.dirty.mark_full();
@@ -2750,6 +2788,7 @@ impl<C: Component> AppRunner<C> {
                 // arms the handoff repaint, so the next iteration redraws over
                 // whatever the shell left behind.
                 if self.run_pending_suspend() {
+                    turn.unsettled = true;
                     continue;
                 }
 
@@ -3020,19 +3059,19 @@ impl<C: Component> AppRunner<C> {
 struct CommandWakeHook(crate::callback::CommandWake);
 
 impl CommandWakeHook {
-    /// Send one [`RunnerEvent::Command`] per wake until the loop clears `pending`.
+    /// Call `wake` once per notification until the loop clears `pending`.
     fn install(
-        wake: &crate::callback::CommandWake,
+        commands: &crate::callback::CommandWake,
         pending: &Arc<AtomicBool>,
-        sender: mpsc::Sender<RunnerEvent>,
+        wake: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         let pending = pending.clone();
-        wake.set_hook(Some(Arc::new(move || {
-            if !pending.swap(true, Ordering::AcqRel) && sender.send(RunnerEvent::Command).is_err() {
+        commands.set_hook(Some(Arc::new(move || {
+            if !pending.swap(true, Ordering::AcqRel) && !wake() {
                 pending.store(false, Ordering::Release);
             }
         })));
-        Self(wake.clone())
+        Self(commands.clone())
     }
 }
 

@@ -20,9 +20,9 @@ pub(super) struct Turn {
     pub(super) pacer: FramePacer,
     /// A snapshot callback ran after the last paint and may have queued a message.
     snapshot_answered: bool,
-    /// The last pass drew. What follows from the tree it drew, such as offering drags, is taken up by
-    /// the next one.
-    pub(super) drew: bool,
+    /// The last pass handled an event or drew. What that asked for, or follows from the tree it drew,
+    /// is taken up when the next one starts.
+    pub(super) unsettled: bool,
     /// Wakes the loop for a terminal that took output outside a pass.
     #[cfg(feature = "terminal")]
     pub(super) terminal_waker: Option<Rc<dyn Fn()>>,
@@ -33,7 +33,7 @@ impl Turn {
         Self {
             pacer: FramePacer::new(frame_interval),
             snapshot_answered: false,
-            drew: false,
+            unsettled: false,
             #[cfg(feature = "terminal")]
             terminal_waker: None,
         }
@@ -146,8 +146,10 @@ impl<C: Component> AppRunner<C> {
         let work = pass.dirty.is_dirty()
             || has_event
             || !self.core.queue.borrow().is_empty()
+            || self.core.ctx.env().asks_for_a_frame()
+            || self.core.has_pending_transcript_entries()
             || std::mem::take(&mut turn.snapshot_answered)
-            || std::mem::take(&mut turn.drew);
+            || std::mem::take(&mut turn.unsettled);
         if work {
             return Wait::Now;
         }
@@ -395,7 +397,7 @@ impl<C: Component> AppRunner<C> {
             turn.pacer.presented(self.clock_now());
         }
         if self.frame_rendered {
-            turn.drew = true;
+            turn.unsettled = true;
             turn.snapshot_answered = self.apply_pending_ui_snapshot_request()?;
             turn.snapshot_answered |= self.deliver_painted_frame();
             #[cfg(feature = "terminal")]

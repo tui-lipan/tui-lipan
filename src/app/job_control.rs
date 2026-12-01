@@ -135,6 +135,12 @@ pub(crate) fn take_background_stop() -> bool {
     STOPPED_IN_BACKGROUND.swap(false, Ordering::SeqCst)
 }
 
+/// Whether the runner has a request to take at its next frame boundary, such as one it failed to
+/// carry out.
+pub(crate) fn request_pending() -> bool {
+    SUSPEND_REQUESTED.load(Ordering::SeqCst) || STOPPED_IN_BACKGROUND.load(Ordering::SeqCst)
+}
+
 /// Whether a background stop has released the terminal and the runner has not
 /// taken it back yet. Frame output must not reach the terminal meanwhile.
 pub(crate) fn terminal_released() -> bool {
@@ -213,6 +219,7 @@ pub(crate) fn retry_background_stop() {
 /// it owns the terminal, and puts back whatever handled them before on the way
 /// out.
 pub(crate) struct StopSignalGuard {
+    wakes: bool,
     /// The dispositions the runner's replaced, all three or none: installing is
     /// all or nothing.
     #[cfg(all(unix, not(target_arch = "wasm32")))]
@@ -220,6 +227,11 @@ pub(crate) struct StopSignalGuard {
 }
 
 impl StopSignalGuard {
+    /// Whether a request wakes the runner. It has to be looked for otherwise.
+    pub(crate) fn wakes(&self) -> bool {
+        self.wakes
+    }
+
     #[cfg(test)]
     fn installed(&self) -> bool {
         cfg_select! {
@@ -235,6 +247,8 @@ impl Drop for StopSignalGuard {
         if let Some(previous) = &self.previous {
             restore_dispositions(STOP_SIGNALS, previous, STOP_SIGNALS.len());
         }
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        request_wake::set(None);
         RUNNER_TERMIOS_SAVED.store(false, Ordering::SeqCst);
         SUSPEND_REQUESTED.store(false, Ordering::SeqCst);
         STOPPED_IN_BACKGROUND.store(false, Ordering::SeqCst);
@@ -246,7 +260,13 @@ impl Drop for StopSignalGuard {
 ///
 /// `uses_alternate_screen` must match the running surface: a background stop
 /// leaves the alternate screen only when the app entered it.
-pub(crate) fn install_stop_handler(uses_alternate_screen: bool) -> StopSignalGuard {
+///
+/// `wake` is told of each request, unless the guard says it
+/// [cannot be](StopSignalGuard::wakes).
+pub(crate) fn install_stop_handler(
+    uses_alternate_screen: bool,
+    wake: &crate::callback::CommandWake,
+) -> StopSignalGuard {
     USES_ALTERNATE_SCREEN.store(uses_alternate_screen, Ordering::SeqCst);
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     {
@@ -262,12 +282,14 @@ pub(crate) fn install_stop_handler(uses_alternate_screen: bool) -> StopSignalGua
         };
         RUNNER_TERMIOS_SAVED.store(saved, Ordering::SeqCst);
         StopSignalGuard {
+            wakes: request_wake::set(Some(wake.clone())),
             previous: install_runner_dispositions(STOP_SIGNALS),
         }
     }
     #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
     {
-        StopSignalGuard {}
+        let _ = wake;
+        StopSignalGuard { wakes: true }
     }
 }
 
@@ -292,12 +314,78 @@ pub(crate) fn stop_until_continued() {
     }
 }
 
-/// `SIGTSTP` handler: an atomic store is all it does, because that is one of
-/// the few things a signal handler may safely do. The terminal work happens
-/// later, on the runner's own thread.
+/// `SIGTSTP` handler: it stores an atomic and wakes the runner, which is about all a signal handler
+/// may safely do. The terminal work happens later, on the runner's own thread.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 extern "C" fn note_stop_request(_signal: libc::c_int) {
     SUSPEND_REQUESTED.store(true, Ordering::SeqCst);
+    preserving_errno(request_wake::from_handler);
+}
+
+/// Wakes the runner for a request a signal handler made.
+///
+/// A handler may write to a pipe but not take a lock or send on a channel. A thread that lives as
+/// long as the process reads the other end and does the rest, and the pipe is never closed, so a
+/// handler cannot write to a descriptor that has become something else.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+mod request_wake {
+    use std::io::Read as _;
+    use std::os::fd::IntoRawFd as _;
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::{Mutex, Once};
+
+    use crate::callback::CommandWake;
+
+    static PIPE: AtomicI32 = AtomicI32::new(-1);
+    static WAKE: Mutex<Option<CommandWake>> = Mutex::new(None);
+
+    /// Wake `wake` from here on. Returns whether that is possible.
+    pub(super) fn set(wake: Option<CommandWake>) -> bool {
+        static STARTED: Once = Once::new();
+        STARTED.call_once(|| {
+            if super::errno::KNOWN {
+                let _ = start();
+            }
+        });
+        *slot() = wake;
+        PIPE.load(Ordering::SeqCst) >= 0
+    }
+
+    fn slot() -> std::sync::MutexGuard<'static, Option<CommandWake>> {
+        WAKE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn start() -> std::io::Result<()> {
+        let (mut reader, writer) = UnixStream::pair()?;
+        writer.set_nonblocking(true)?;
+        std::thread::Builder::new()
+            .name("tui-lipan-signals".into())
+            .spawn(move || {
+                let mut buffer = [0; 16];
+                while reader.read(&mut buffer).is_ok_and(|read| read > 0) {
+                    let wake = slot().clone();
+                    if let Some(wake) = wake {
+                        wake.notify();
+                    }
+                }
+            })?;
+        PIPE.store(writer.into_raw_fd(), Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Async-signal-safe. Full means a wake is under way already.
+    pub(super) fn from_handler() {
+        let pipe = PIPE.load(Ordering::SeqCst);
+        if pipe >= 0 {
+            // SAFETY: the descriptor is never closed, and the buffer is one byte long.
+            #[allow(unsafe_code)]
+            unsafe {
+                libc::write(pipe, [0u8].as_ptr().cast(), 1)
+            };
+        }
+    }
 }
 
 /// `SIGTTIN`/`SIGTTOU` handler: we have lost the terminal while its modes are
@@ -482,6 +570,7 @@ fn release_and_stop_body() {
     }
     STOPPED_IN_BACKGROUND.store(true, Ordering::SeqCst);
     RELEASE_IN_PROGRESS.store(false, Ordering::SeqCst);
+    request_wake::from_handler();
 }
 
 /// Whether our process group owns the terminal. A stdout that is not a
@@ -683,7 +772,7 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert!(!take_suspend_request(), "no request is pending initially");
 
-        let guard = install_stop_handler(true);
+        let guard = install_stop_handler(true, &Default::default());
         assert_eq!(
             guard.installed(),
             SUPPORTED,
@@ -747,7 +836,7 @@ mod tests {
         );
         assert_eq!([libc::SIGTSTP, libc::SIGTTIN].map(disposition), before);
 
-        let guard = install_stop_handler(true);
+        let guard = install_stop_handler(true, &Default::default());
         assert!(guard.installed());
         assert_eq!(disposition(libc::SIGTTIN), runner);
         assert_eq!(disposition(libc::SIGTTOU), runner);

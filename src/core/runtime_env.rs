@@ -586,6 +586,14 @@ impl RuntimeEnv {
         self.host_terminal_colors.get()
     }
 
+    /// Whether something was asked for that the next frame carries.
+    pub(crate) fn asks_for_a_frame(&self) -> bool {
+        self.full_repaint.get()
+            || self.title_request.borrow().is_some()
+            || self.focus_request.borrow().is_some()
+            || self.devtools_request.borrow().is_some()
+    }
+
     pub(crate) fn host_cell(&self) -> Option<PixelSize> {
         self.note_memo_dependency(MemoDependency::HostCell);
         self.host_cell.get()

@@ -165,7 +165,7 @@ impl<C: Component> HostedApp<C> {
             if self.runner.core.ctx.should_quit() {
                 return Ok(Wait::Exit);
             }
-            self.turn.drew = false;
+            self.turn.unsettled = false;
             let mut pass = self.runner.start_pass();
             self.sync_modifier_reporting(&mut pass);
             self.runner.advance_pass(&mut pass, &mut self.turn);

@@ -470,7 +470,9 @@ fn background_command_wakes_the_event_loop_once_until_drained() {
     let (command_tx, command_rx, wake) = crate::callback::CommandTx::channel();
     let (events_tx, events) = std::sync::mpsc::channel();
     let pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let hook = super::CommandWakeHook::install(&wake, &pending, events_tx);
+    let hook = super::CommandWakeHook::install(&wake, &pending, move || {
+        events_tx.send(super::RunnerEvent::Command).is_ok()
+    });
 
     let sender = command_tx.clone();
     std::thread::spawn(move || {
