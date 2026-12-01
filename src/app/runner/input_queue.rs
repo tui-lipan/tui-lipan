@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::RunnerEvent;
 use crate::Result;
-use crate::host::{HostEvent, HostPointer};
+use crate::host::{HostEvent, HostPointer, HostSize};
 
 /// Where the loop's events come from.
 pub(super) trait EventSource {
@@ -23,6 +23,10 @@ pub(super) struct InputQueue<S> {
 impl<S: EventSource> InputQueue<S> {
     pub(super) fn new(source: S) -> Self {
         Self { source, next: None }
+    }
+
+    pub(super) fn source(&mut self) -> &mut S {
+        &mut self.source
     }
 
     /// Whether an event was looked at and is still to be taken.
@@ -56,12 +60,15 @@ impl<S: EventSource> InputQueue<S> {
         Ok(Some(pointer))
     }
 
-    /// Take the resizes that are next and return the last one's size. Dragging a window's edge
-    /// floods the queue with them.
-    pub(super) fn last_resize(&mut self) -> Result<Option<(u16, u16)>> {
-        let mut last = None;
-        while let Some(RunnerEvent::Host(HostEvent::Resize { columns, rows })) = self.peek()? {
-            last = Some((*columns, *rows));
+    /// Take the resizes behind one to `first` and return the size they come to. Dragging a window's
+    /// edge floods the queue with them.
+    pub(super) fn last_resize(&mut self, first: HostSize) -> Result<HostSize> {
+        let mut last = first;
+        while let Some(RunnerEvent::Host(HostEvent::Resize(size))) = self.peek()? {
+            last = HostSize {
+                cell_size: size.cell_size.or(last.cell_size),
+                ..*size
+            };
             self.next = None;
         }
         Ok(last)
@@ -85,17 +92,6 @@ pub(super) mod tests {
     use crate::core::event::{KeyCode, MouseButton};
     use crate::host::{HostKey, HostKeyCode, HostModifiers, HostPointerKind, KeyEventKind};
 
-    /// Everything there will ever be.
-    impl EventSource for VecDeque<RunnerEvent> {
-        fn wait(&mut self, _timeout: Duration) -> Result<Option<RunnerEvent>> {
-            Ok(self.pop_front())
-        }
-
-        fn poll(&mut self) -> Result<Option<RunnerEvent>> {
-            Ok(self.pop_front())
-        }
-    }
-
     pub(in crate::app::runner) fn queue(
         events: impl IntoIterator<Item = HostEvent>,
     ) -> InputQueue<VecDeque<RunnerEvent>> {
@@ -110,8 +106,12 @@ pub(super) mod tests {
         ))
     }
 
+    const fn size(columns: u16) -> HostSize {
+        HostSize::new(columns, 24)
+    }
+
     const fn resize(columns: u16) -> HostEvent {
-        HostEvent::Resize { columns, rows: 24 }
+        HostEvent::Resize(size(columns))
     }
 
     fn click() -> HostPointer {
@@ -129,14 +129,14 @@ pub(super) mod tests {
         assert_eq!(queue.peek().unwrap(), Some(&RunnerEvent::Host(key())));
         assert!(queue.has_next());
         assert_eq!(queue.next_pointer().unwrap(), None, "not a pointer report");
-        assert_eq!(queue.last_resize().unwrap(), None);
+        assert_eq!(queue.last_resize(size(7)).unwrap(), size(7));
         assert_eq!(rest(queue), [key(), resize(80)].map(RunnerEvent::Host));
     }
 
     #[test]
     fn a_run_of_resizes_comes_to_its_last() {
         let mut queue = queue([resize(81), resize(82), key(), resize(83)]);
-        assert_eq!(queue.last_resize().unwrap(), Some((82, 24)));
+        assert_eq!(queue.last_resize(size(80)).unwrap(), size(82));
         assert_eq!(rest(queue), [key(), resize(83)].map(RunnerEvent::Host));
     }
 

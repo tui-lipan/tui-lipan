@@ -2,27 +2,7 @@
 use std::time::Duration;
 use web_time::Instant;
 
-/// What an app waits for before its next pass, besides events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Wait {
-    /// Nothing: there is work to do.
-    Now,
-    /// A point in time on the runtime clock.
-    Until(Instant),
-    /// Only events.
-    Idle,
-}
-
-impl Wait {
-    /// The earliest of `deadlines`.
-    pub(super) fn for_first(deadlines: impl IntoIterator<Item = Option<Instant>>) -> Self {
-        deadlines
-            .into_iter()
-            .flatten()
-            .min()
-            .map_or(Self::Idle, Self::Until)
-    }
-}
+use crate::host::Wait;
 
 /// How often the loop looks at what cannot wake it: inline input and app commands on an inline
 /// surface, the window size where no reader watches it, pictures encoded in the background.
@@ -38,7 +18,7 @@ pub(super) fn poll_timeout(
     host: impl IntoIterator<Item = Option<Duration>>,
 ) -> Duration {
     let app = match wait {
-        Wait::Now => return Duration::ZERO,
+        Wait::Now | Wait::Exit => return Duration::ZERO,
         Wait::Until(deadline) => deadline.saturating_duration_since(now),
         Wait::Idle => POLL,
     };
@@ -52,17 +32,6 @@ pub(super) fn poll_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_earliest_deadline_is_waited_for() {
-        let now = Instant::now();
-        let at = |ms| now + Duration::from_millis(ms);
-        assert_eq!(Wait::for_first([None, None]), Wait::Idle);
-        assert_eq!(
-            Wait::for_first([Some(at(9)), None, Some(at(4))]),
-            Wait::Until(at(4))
-        );
-    }
 
     #[test]
     fn the_terminal_is_looked_at_by_its_own_deadlines_and_at_least_every_poll() {

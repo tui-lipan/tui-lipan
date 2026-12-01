@@ -721,6 +721,15 @@ pub trait Component: Sized + 'static {
         Update::none()
     }
 
+    /// **Root only.** Called when the host is asked to close, as by a window's close button.
+    ///
+    /// Quits by default. An app that has something to ask or save first implements this without
+    /// quitting, and calls [`Context::quit`] once it is done. A terminal has no such request.
+    fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {
+        ctx.quit();
+        Update::none()
+    }
+
     /// Called on mounted components when the host terminal/window gains or loses focus.
     ///
     /// This is distinct from widget focus. Parents receive the event before their children.

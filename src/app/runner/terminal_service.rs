@@ -71,21 +71,26 @@ impl<C: Component> AppRunner<C> {
         &mut self,
         terminal: &mut crate::backend::ratatui_backend::Terminal,
     ) -> Result<bool> {
+        let changed = self.adopt_mouse_capture_preference();
+        if changed {
+            self.sync_mouse_capture_enabled(terminal)?;
+        }
+        Ok(changed)
+    }
+
+    /// Follow whether the app wants the mouse.
+    pub(super) fn adopt_mouse_capture_preference(&mut self) -> bool {
         let desired = self.mouse_capture_requested.get();
         if desired == self.mouse_enabled {
-            return Ok(false);
+            return false;
         }
-
         self.mouse_enabled = desired;
-        self.sync_mouse_capture_enabled(terminal)?;
-
         if !desired {
             self.drag.clear();
             self.mouse.hovered = None;
             self.mouse.hovered_item_index = None;
         }
-
-        Ok(true)
+        true
     }
 
     pub(super) fn sync_mouse_capture_enabled(

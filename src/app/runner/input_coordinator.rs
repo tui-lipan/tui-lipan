@@ -26,8 +26,8 @@ use crate::backend::ratatui_backend::terminal_handoff::{
 };
 use crate::core::event::{KeyCode, MouseButton};
 use crate::host::{
-    HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, KeyEventKind,
-    ModifierKey,
+    HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, HostSize,
+    KeyEventKind, ModifierKey,
 };
 use crate::style::HostTerminalColors;
 use crate::style::terminal_colors::{HostColorResponseParser, build_live_color_query_batch};
@@ -592,7 +592,7 @@ impl WorkerInput {
             let Some(event) = map_termina_event(event) else {
                 continue;
             };
-            resized |= matches!(event, HostEvent::Resize { .. });
+            resized |= matches!(event, HostEvent::Resize(_));
             // A report whose coordinates could mean either cells or pixels is not placed anywhere.
             if self.pixel.unsure && matches!(event, HostEvent::Pointer(_)) {
                 continue;
@@ -1107,7 +1107,9 @@ impl WindowSizeWatch {
         input.ask_cell_size(&mut io::stdout());
         input.sync_pixel_mouse(&mut io::stdout());
         events
-            .send(RunnerEvent::Host(HostEvent::Resize { columns, rows }))
+            .send(RunnerEvent::Host(HostEvent::Resize(HostSize::new(
+                columns, rows,
+            ))))
             .is_ok()
     }
 }
@@ -1278,10 +1280,7 @@ pub(crate) fn map_termina_event(event: TerminaEvent) -> Option<HostEvent> {
                 size.pixel_width,
                 size.pixel_height,
             );
-            HostEvent::Resize {
-                columns: size.cols,
-                rows: size.rows,
-            }
+            HostEvent::Resize(HostSize::new(size.cols, size.rows))
         }
         TerminaEvent::FocusIn => HostEvent::Focus(true),
         TerminaEvent::FocusOut => HostEvent::Focus(false),
@@ -1785,10 +1784,7 @@ mod tests {
                 pixel_width: None,
                 pixel_height: None,
             })),
-            Some(HostEvent::Resize {
-                columns: 80,
-                rows: 24,
-            })
+            Some(HostEvent::Resize(HostSize::new(80, 24)))
         );
         assert_eq!(
             map_termina_event(TerminaEvent::Paste("hello".into())),
@@ -1900,10 +1896,11 @@ mod tests {
         assert!(size.on_signal(&terminal, &events, &mut input));
         std::assert_matches!(
             receiver.try_recv(),
-            Ok(RunnerEvent::Host(HostEvent::Resize {
+            Ok(RunnerEvent::Host(HostEvent::Resize(HostSize {
                 columns: 83,
-                rows: 25
-            }))
+                rows: 25,
+                ..
+            })))
         );
         // Drained: the next poll waits for the next signal.
         assert!(

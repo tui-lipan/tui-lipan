@@ -220,8 +220,8 @@ pub(crate) mod crossterm_events {
 
     use crate::core::event::{KeyCode, MouseButton};
     use crate::host::{
-        HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, KeyEventKind,
-        ModifierKey,
+        HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, HostSize,
+        KeyEventKind, ModifierKey,
     };
 
     pub(crate) fn host_event(event: Event) -> HostEvent {
@@ -229,7 +229,7 @@ pub(crate) mod crossterm_events {
             Event::Key(event) => HostEvent::Key(key(event)),
             Event::Paste(text) => HostEvent::Paste(text),
             Event::Mouse(event) => HostEvent::Pointer(pointer(event)),
-            Event::Resize(columns, rows) => HostEvent::Resize { columns, rows },
+            Event::Resize(columns, rows) => HostEvent::Resize(HostSize::new(columns, rows)),
             Event::FocusGained => HostEvent::Focus(true),
             Event::FocusLost => HostEvent::Focus(false),
         }
@@ -325,7 +325,7 @@ mod tests {
     use super::crossterm_events::{key as host_key, modifiers as host_modifiers};
     use super::*;
     use crate::core::event::{KeyCode, MouseButton};
-    use crate::host::HostEvent;
+    use crate::host::{HostEvent, HostSize};
     use crossterm::event::{
         KeyCode as CrosstermKeyCode, KeyEvent as CrosstermKeyEvent, KeyModifiers,
     };
@@ -634,10 +634,7 @@ mod tests {
             (Event::Paste("a".into()), HostEvent::Paste("a".into())),
             (
                 Event::Resize(80, 24),
-                HostEvent::Resize {
-                    columns: 80,
-                    rows: 24,
-                },
+                HostEvent::Resize(HostSize::new(80, 24)),
             ),
             (Event::FocusGained, HostEvent::Focus(true)),
             (Event::FocusLost, HostEvent::Focus(false)),

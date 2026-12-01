@@ -1,0 +1,317 @@
+//! Drawing for a host outside a terminal: into the retained frame, which the host is handed.
+
+use std::cell::Cell as StdCell;
+use std::convert::Infallible;
+use std::time::Duration;
+
+use ratatui::backend::{Backend, ClearType, WindowSize};
+use ratatui::buffer::Cell;
+use ratatui::layout::{Position, Rect as RatatuiRect, Size};
+use ratatui::{Terminal as RatatuiTerminal, TerminalOptions, Viewport};
+#[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
+use web_time::Instant;
+
+use super::row_damage::{self, RowDamagePlan};
+use super::{DrawMode, Screen};
+use crate::Result;
+use crate::app::AppRunner;
+use crate::app::runner::pass::Redraw;
+use crate::backend::ratatui_backend::Terminal;
+use crate::backend::ratatui_backend::image_target::ImageTarget;
+use crate::core::component::Component;
+#[cfg(feature = "terminal")]
+use crate::core::node::{LiveTerminalRefresh, NodeKind};
+use crate::host::{HostSize, PixelSize};
+
+/// The frame of a host that presents it itself.
+pub(crate) struct HostScreen {
+    terminal: RatatuiTerminal<Nowhere>,
+    cell: PixelSize,
+    images: ImageTarget,
+}
+
+impl HostScreen {
+    pub(crate) fn new(columns: u16, rows: u16, cell: PixelSize) -> Self {
+        Self {
+            terminal: frame_of(columns, rows),
+            cell,
+            images: ImageTarget::host(cell),
+        }
+    }
+}
+
+/// A frame to paint into.
+fn frame_of(columns: u16, rows: u16) -> RatatuiTerminal<Nowhere> {
+    let area = RatatuiRect::new(0, 0, columns.max(1), rows.max(1));
+    let options = TerminalOptions {
+        viewport: Viewport::Fixed(area),
+    };
+    match RatatuiTerminal::with_options(Nowhere(area.as_size()), options) {
+        Ok(terminal) => terminal,
+        Err(never) => match never {},
+    }
+}
+
+impl Screen for HostScreen {
+    fn size(&self) -> Result<Size> {
+        Ok(self.terminal.backend().0)
+    }
+
+    fn fit(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    fn resized(&mut self, size: HostSize) {
+        let known = self.terminal.backend().0;
+        if (known.width, known.height) != (size.columns.max(1), size.rows.max(1)) {
+            self.terminal = frame_of(size.columns, size.rows);
+        }
+        if let Some(cell) = size.cell_size.filter(|cell| *cell != self.cell) {
+            self.cell = cell;
+            self.images = ImageTarget::host(cell);
+        }
+    }
+
+    fn forget(&mut self, _cause: Redraw) {}
+
+    fn area(&mut self) -> RatatuiRect {
+        self.terminal.get_frame().area()
+    }
+
+    fn draw_tree<C: Component>(
+        &mut self,
+        runner: &mut AppRunner<C>,
+        _mode: DrawMode,
+    ) -> Result<Duration> {
+        runner.draw_tree_to_host(self)
+    }
+
+    fn draw_rows<C: Component>(
+        &mut self,
+        runner: &mut AppRunner<C>,
+        plan: &RowDamagePlan,
+    ) -> Result<()> {
+        runner.draw_rows_to_host(self, plan)
+    }
+
+    #[cfg(feature = "terminal")]
+    fn draw_graphics<C: Component>(
+        &mut self,
+        runner: &mut AppRunner<C>,
+        refresh: &LiveTerminalRefresh,
+    ) -> Result<bool> {
+        let Some(plan) = runner.plan_host_graphics(refresh, self.area()) else {
+            return Ok(false);
+        };
+        runner.draw_rows_to_host(self, &plan)?;
+        Ok(true)
+    }
+
+    fn sync_mouse_motion<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<()> {
+        // A host reports all of it.
+        Ok(())
+    }
+
+    fn terminal(&mut self) -> Option<&mut Terminal> {
+        None
+    }
+}
+
+impl<C: Component> AppRunner<C> {
+    fn draw_tree_to_host(&mut self, screen: &mut HostScreen) -> Result<Duration> {
+        self.animation.paint_damage.clear();
+        self.host_patched_rows.clear();
+        self.core.clear_pending_transcript_entries();
+        self.images = screen.images.clone();
+        self.sync_pointer_item_hover_suppression();
+        // `init()` and render-time updates run after the pass took requests up; adopt theirs here
+        // so this frame carries it instead of the next.
+        self.apply_pending_title_request();
+        let _animations = crate::animation::registry::set_render_registry(
+            std::rc::Rc::clone(&self.core.ctx.env().animations),
+            self.core.ctx.env().clock.elapsed(),
+            crate::animation::registry::PaintExtent::Partial,
+        );
+        #[cfg(feature = "terminal")]
+        let presentations = crate::widgets::presentation::PresentationScope::begin();
+        #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
+        let draw_start = Instant::now();
+
+        let cursor_position = StdCell::new(None);
+        self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
+        let mut presentation = std::mem::take(&mut self.presentation);
+        let mut trail = self.begin_trail_pass();
+        let mut frame = screen.terminal.get_frame();
+        let area = frame.area();
+        frame.buffer_mut().reset();
+        self.with_render_context(&cursor_position, |ctx| {
+            // The whole tree paints: every slot with a reader on screen is read now.
+            self.core.ctx.env().animations.begin_paint();
+            trail.draw(&mut frame, ctx, &cursor_position);
+            presentation.painted(frame.buffer_mut(), ctx.extras.take());
+        });
+        presentation.take_images(&self.images);
+        self.presentation = presentation;
+
+        self.recorded_caret = cursor_position.get();
+        let caret = cursor_position.get().filter(|_| !trail.hides_caret());
+        self.finish_trail_pass(trail, cursor_position.get());
+        self.set_viewport_metrics(area);
+        self.finish_host_paint(area, caret);
+        #[cfg(feature = "terminal")]
+        self.presentation.hold_tokens(presentations.take());
+
+        #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
+        {
+            Ok(draw_start.elapsed())
+        }
+        #[cfg(not(any(feature = "devtools", feature = "profiling-tracing")))]
+        {
+            Ok(Duration::ZERO)
+        }
+    }
+
+    fn draw_rows_to_host(&mut self, screen: &mut HostScreen, plan: &RowDamagePlan) -> Result<()> {
+        let Some(mut retained) = self.presentation.frame.take() else {
+            return self.draw_tree_to_host(screen).map(|_| ());
+        };
+        self.images = screen.images.clone();
+        let _animations = crate::animation::registry::set_render_registry(
+            std::rc::Rc::clone(&self.core.ctx.env().animations),
+            self.core.ctx.env().clock.elapsed(),
+            crate::animation::registry::PaintExtent::Partial,
+        );
+        #[cfg(feature = "terminal")]
+        let presentations = crate::widgets::presentation::PresentationScope::begin();
+        let cursor_position = StdCell::new(None);
+        let area = screen.area();
+        let mut painted = Vec::new();
+        let result = self.with_render_context(&cursor_position, |ctx| {
+            let frame = &mut screen.terminal;
+            row_damage::paint_plan(frame, ctx, &mut retained, area, plan, &mut painted)
+        });
+        match result {
+            Ok(()) => {}
+            Err(never) => match never {},
+        }
+        self.presentation.frame = Some(retained);
+        self.presentation.take_images(&self.images);
+
+        if plan.keeps_caret && cursor_position.get().is_none() {
+            cursor_position.set(self.recorded_caret);
+        }
+        self.recorded_caret = cursor_position.get();
+        self.observe_cursor_trail(cursor_position.get());
+        let caret = cursor_position
+            .get()
+            .filter(|_| !self.cursor_trail.hides_caret());
+        #[cfg(test)]
+        self.assert_frame_is_a_full_paint();
+        self.finish_host_paint(area, caret);
+        #[cfg(feature = "terminal")]
+        self.presentation.hold_tokens(presentations.take());
+        Ok(())
+    }
+
+    fn finish_host_paint(&mut self, area: RatatuiRect, caret: Option<Position>) {
+        self.frame_rendered = true;
+        self.set_presented_cursor(area, caret);
+    }
+
+    /// The least to paint for new pictures of panes nothing else changed in. A paint of any row of a
+    /// pane tells of all its pictures.
+    #[cfg(feature = "terminal")]
+    fn plan_host_graphics(
+        &self,
+        refresh: &LiveTerminalRefresh,
+        frame_area: RatatuiRect,
+    ) -> Option<RowDamagePlan> {
+        if !refresh.text_damage.is_empty() || refresh.graphics_only.len() != refresh.damage.len() {
+            return None;
+        }
+        let rows: Option<Vec<u16>> = refresh
+            .graphics_only
+            .iter()
+            .map(|id| {
+                let node = self.core.tree.node(*id);
+                matches!(node.kind, NodeKind::Terminal(_))
+                    .then(|| u16::try_from(node.rect.y).ok())
+                    .flatten()
+                    .filter(|row| *row < frame_area.height)
+            })
+            .collect();
+        self.plan_graphics_rows(rows?, frame_area)
+    }
+}
+
+/// A backend that shows nothing: the frame is read from where it was painted.
+struct Nowhere(Size);
+
+impl Backend for Nowhere {
+    type Error = Infallible;
+
+    fn draw<'a, I>(&mut self, _content: I) -> std::result::Result<(), Infallible>
+    where
+        I: Iterator<Item = (u16, u16, &'a Cell)>,
+    {
+        Ok(())
+    }
+
+    fn hide_cursor(&mut self) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn show_cursor(&mut self) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn get_cursor_position(&mut self) -> std::result::Result<Position, Infallible> {
+        Ok(Position::ORIGIN)
+    }
+
+    fn set_cursor_position<P: Into<Position>>(
+        &mut self,
+        _position: P,
+    ) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn clear(&mut self) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn clear_region(&mut self, _clear_type: ClearType) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn size(&self) -> std::result::Result<Size, Infallible> {
+        Ok(self.0)
+    }
+
+    fn window_size(&mut self) -> std::result::Result<WindowSize, Infallible> {
+        Ok(WindowSize {
+            columns_rows: self.0,
+            pixels: Size::ZERO,
+        })
+    }
+
+    fn flush(&mut self) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn scroll_region_up(
+        &mut self,
+        _region: std::ops::Range<u16>,
+        _line_count: u16,
+    ) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn scroll_region_down(
+        &mut self,
+        _region: std::ops::Range<u16>,
+        _line_count: u16,
+    ) -> std::result::Result<(), Infallible> {
+        Ok(())
+    }
+}

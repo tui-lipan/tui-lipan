@@ -13,6 +13,7 @@ use crate::backend::ratatui_backend::Terminal;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
+use crate::host::HostSize;
 
 /// Where an app's frames go. How the tree is brought up to date is the same for all of them; what
 /// is drawn, and what becomes of it, is theirs.
@@ -24,7 +25,7 @@ pub(crate) trait Screen: Sized {
     fn fit(&mut self) -> Result<()>;
 
     /// The host has another size. A terminal is asked for its own whenever a frame is drawn.
-    fn resized(&mut self, columns: u16, rows: u16);
+    fn resized(&mut self, size: HostSize);
 
     /// Draw the next frame whole.
     fn forget(&mut self, cause: Redraw);
@@ -71,7 +72,7 @@ impl Screen for Terminal {
         Ok(self.autoresize()?)
     }
 
-    fn resized(&mut self, _columns: u16, _rows: u16) {}
+    fn resized(&mut self, _size: HostSize) {}
 
     fn forget(&mut self, cause: Redraw) {
         if cause.forgets_host() {

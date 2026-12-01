@@ -9,18 +9,20 @@ use web_time::Instant;
 
 use super::frame_pacer::{FramePacer, HeldFrame};
 use super::input_queue::{EventSource, InputQueue};
-use super::wait::Wait;
 use super::{ActiveDrag, AppRunner, DirtyLevel, DirtyTracker, Screen, SurfaceMode};
 use crate::Result;
 use crate::core::component::Component;
 use crate::core::event::KeyMods;
-use crate::host::{HostEvent, HostPointerKind};
+use crate::host::{HostEvent, HostPointerKind, Wait};
 
 /// What one pass leaves for the next.
 pub(super) struct Turn {
     pub(super) pacer: FramePacer,
     /// A snapshot callback ran after the last paint and may have queued a message.
     snapshot_answered: bool,
+    /// The last pass drew. What follows from the tree it drew, such as offering drags, is taken up by
+    /// the next one.
+    pub(super) drew: bool,
     /// Wakes the loop for a terminal that took output outside a pass.
     #[cfg(feature = "terminal")]
     pub(super) terminal_waker: Option<Rc<dyn Fn()>>,
@@ -31,6 +33,7 @@ impl Turn {
         Self {
             pacer: FramePacer::new(frame_interval),
             snapshot_answered: false,
+            drew: false,
             #[cfg(feature = "terminal")]
             terminal_waker: None,
         }
@@ -52,6 +55,8 @@ pub(super) struct Pass {
 pub(crate) enum Redraw {
     /// DevTools was shown or hidden.
     DevTools,
+    /// The host draws cells at another size.
+    CellSize,
     /// The host has other colors.
     HostColors,
     /// The app asked.
@@ -68,10 +73,25 @@ impl Redraw {
 }
 
 impl Pass {
+    /// A pass nothing has happened in.
+    pub(super) fn new() -> Self {
+        Self {
+            dirty: DirtyTracker::default(),
+            motion_only: false,
+            redraw: None,
+            #[cfg(feature = "profiling-tracing")]
+            started: Instant::now(),
+        }
+    }
+
     /// Draw a whole frame because of `cause`.
     pub(super) fn redraw(&mut self, cause: Redraw) {
         self.redraw = self.redraw.max(Some(cause));
         self.dirty.mark_full();
+    }
+
+    pub(super) fn redraw_cause(&self) -> Option<Redraw> {
+        self.redraw
     }
 
     /// What this pass draws.
@@ -87,13 +107,7 @@ impl Pass {
 
 impl<C: Component> AppRunner<C> {
     pub(super) fn start_pass(&mut self) -> Pass {
-        let mut pass = Pass {
-            dirty: DirtyTracker::default(),
-            motion_only: false,
-            redraw: None,
-            #[cfg(feature = "profiling-tracing")]
-            started: Instant::now(),
-        };
+        let mut pass = Pass::new();
         self.apply_lifecycle_updates(&mut pass.dirty);
         if std::mem::take(&mut self.render_stability_pending) {
             pass.dirty.merge_continuous_level(DirtyLevel::Full);
@@ -132,7 +146,8 @@ impl<C: Component> AppRunner<C> {
         let work = pass.dirty.is_dirty()
             || has_event
             || !self.core.queue.borrow().is_empty()
-            || std::mem::take(&mut turn.snapshot_answered);
+            || std::mem::take(&mut turn.snapshot_answered)
+            || std::mem::take(&mut turn.drew);
         if work {
             return Wait::Now;
         }
@@ -209,13 +224,20 @@ impl<C: Component> AppRunner<C> {
             HostEvent::Pointer(pointer) if self.mouse_enabled => {
                 pass.motion_only = self.handle_pointer(pointer, input, dirty)?;
             }
-            HostEvent::Resize { columns, rows } => {
-                let (columns, rows) = input.last_resize()?.unwrap_or((columns, rows));
-                screen.resized(columns, rows);
+            HostEvent::Resize(size) => {
+                let size = input.last_resize(size)?;
+                screen.resized(size);
                 self.handle_resize(dirty);
+                let cell = &self.core.ctx.env().host_cell;
+                if size.cell_size.is_some() && cell.replace(size.cell_size) != size.cell_size {
+                    pass.redraw(Redraw::CellSize);
+                }
             }
             HostEvent::PointerLeft => self.apply_pointer_leave(dirty),
-            HostEvent::CloseRequested => self.core.ctx.quit(),
+            HostEvent::CloseRequested => {
+                let level = self.core.on_close_requested();
+                self.apply_root_update(dirty, level);
+            }
             HostEvent::Pointer(_) | HostEvent::ColorScheme(_) | HostEvent::Palette(_) => {}
         }
         Ok(())
@@ -361,6 +383,7 @@ impl<C: Component> AppRunner<C> {
             turn.pacer.presented(self.clock_now());
         }
         if self.frame_rendered {
+            turn.drew = true;
             turn.snapshot_answered = self.apply_pending_ui_snapshot_request()?;
             turn.snapshot_answered |= self.deliver_painted_frame();
             #[cfg(feature = "terminal")]

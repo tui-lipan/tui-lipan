@@ -76,6 +76,7 @@ mod frame_pacer;
 mod graphics_plan;
 mod headless_record;
 mod headless_snapshot;
+mod hosted;
 mod input;
 #[cfg(unix)]
 pub(crate) mod input_coordinator;
@@ -97,6 +98,7 @@ pub(crate) use crate::app::interaction_state::{
     ActiveDrag, AnimationState, DirtyLevel, DirtyTracker, DragState, FocusState,
     MouseTrackingState, ViewportMetrics, WidgetState,
 };
+pub use hosted::HostedApp;
 use render_service::Screen;
 use surface_driver::SurfaceDriver;
 pub(crate) use terminal::TerminalManager;
@@ -325,7 +327,7 @@ struct KeyDispatchResult {
 fn host_colors_may_follow(event: &HostEvent) -> bool {
     matches!(
         event,
-        HostEvent::ColorScheme(_) | HostEvent::Focus(true) | HostEvent::Resize { .. }
+        HostEvent::ColorScheme(_) | HostEvent::Focus(true) | HostEvent::Resize(_)
     )
 }
 
@@ -728,14 +730,6 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn new(app: App, component: C, props: C::Properties) -> Self {
-        #[cfg(feature = "devtools")]
-        crate::debug::set_devtools_logs_enabled(app.devtools_config.logs);
-
-        let surface = SurfaceDriver::new(app.surface_mode);
-        let inline_mode = surface.is_inline();
-        let mouse_enabled = app.mouse_enabled.unwrap_or(!inline_mode);
-        let mouse_capture_requested = Rc::new(Cell::new(mouse_enabled));
-        let host_terminal_color_refresh_enabled = app.live_host_terminal_colors || app.system_theme;
         let clock_mode = if std::env::var_os("TUI_LIPAN_SNAPSHOT").is_some()
             || std::env::var_os("TUI_LIPAN_RECORD").is_some()
             || std::env::var_os(HEADLESS_AUTOMATION_ENV).is_some()
@@ -744,7 +738,23 @@ impl<C: Component> AppRunner<C> {
         } else {
             crate::automation::ClockMode::Realtime
         };
+        Self::with_clock(app, component, props, clock_mode)
+    }
 
+    pub(crate) fn with_clock(
+        app: App,
+        component: C,
+        props: C::Properties,
+        clock_mode: crate::automation::ClockMode,
+    ) -> Self {
+        #[cfg(feature = "devtools")]
+        crate::debug::set_devtools_logs_enabled(app.devtools_config.logs);
+
+        let surface = SurfaceDriver::new(app.surface_mode);
+        let inline_mode = surface.is_inline();
+        let mouse_enabled = app.mouse_enabled.unwrap_or(!inline_mode);
+        let mouse_capture_requested = Rc::new(Cell::new(mouse_enabled));
+        let host_terminal_color_refresh_enabled = app.live_host_terminal_colors || app.system_theme;
         let clipboard_config = app.clipboard_config;
         let system_provider: Box<dyn ClipboardProvider> =
             app.clipboard_provider.unwrap_or_else(|| {
@@ -1475,6 +1485,15 @@ impl<C: Component> AppRunner<C> {
             .broadcast_component_event(ComponentEvent::WindowFocus(focused));
         self.apply_lifecycle_updates(dirty);
         true
+    }
+
+    /// Whether the app is to hear of modifier keys now.
+    fn wants_modifier_reporting(&mut self) -> bool {
+        let wanted = self.core.ctx.modifier_key_reporting_enabled();
+        if !wanted || self.core.ctx.modifier_key_reporting_keeps_shift() {
+            self.shift_pause.reset();
+        }
+        wanted && !self.shift_pause.paused()
     }
 
     /// Follow modifier-key reporting turning on or off. On, the held set starts from the latest
@@ -2516,52 +2535,8 @@ impl<C: Component> AppRunner<C> {
                 panic_theme_notifications.store(notifications_enabled, Ordering::SeqCst);
             }
 
-            // Root init runs once with the initial viewport.
-            {
-                let size = terminal.size()?;
-
-                let bounds = self.content_bounds(size.width, size.height);
-                self.core.ctx.set_viewport(bounds);
-                self.last_bounds = bounds;
-                self.core.init();
-                self.sync_runtime_config_after_init();
-
-                if self.apply_pending_devtools_request() {
-                    self.core.ctx.request_full_repaint();
-                }
-
-                // Perform an initial render pass to build the tree and resolve focus.
-                self.push_drag_layout_collapse_hint();
-                self.core.render_element(
-                    bounds,
-                    None,
-                    self.focus.focused_key.as_ref(),
-                    self.mouse.hovered,
-                );
-                self.pop_drag_layout_collapse_hint();
-                // Honor a focus request issued during the initial expand
-                // (root `init()` or any child component's `init()`) before
-                // falling back to the first focusable node.
-                self.restore_focus_after_closed_overlays();
-                self.apply_pending_focus_request();
-                focus::restore_focus(
-                    &self.core.tree,
-                    &mut self.focus.focused,
-                    &mut self.focus.focused_key,
-                    &mut self.focus.focused_tag,
-                    self.focus.policy,
-                );
-                crate::app::focus_service::classify_focus_request(
-                    &self.core.tree,
-                    &mut self.focus.refs(),
-                );
-                self.ensure_overlay_focus();
-                self.core.focus.update_from_tree(
-                    &self.core.tree,
-                    self.focus.focused,
-                    self.focus.focused_key.as_ref(),
-                );
-            }
+            let size = terminal.size()?;
+            self.mount(self.content_bounds(size.width, size.height));
 
             // Initial render.
             self.render(&mut *terminal)?;
@@ -2633,11 +2608,7 @@ impl<C: Component> AppRunner<C> {
 
             while !self.core.ctx.should_quit() {
                 let mut pass = self.start_pass();
-                let modifier_reporting = self.core.ctx.modifier_key_reporting_enabled();
-                if !modifier_reporting || self.core.ctx.modifier_key_reporting_keeps_shift() {
-                    self.shift_pause.reset();
-                }
-                let modifier_reporting = modifier_reporting && !self.shift_pause.paused();
+                let modifier_reporting = self.wants_modifier_reporting();
                 if guard.set_modifier_key_reporting(modifier_reporting)? {
                     self.modifier_reporting_changed(modifier_reporting, &mut pass.dirty);
                 }
@@ -2864,6 +2835,47 @@ impl<C: Component> AppRunner<C> {
         crate::debug::clear_devtools_log_sink();
 
         result
+    }
+
+    /// Initialize the app in `bounds`, build its tree and resolve what has focus.
+    fn mount(&mut self, bounds: Rect) {
+        self.core.ctx.set_viewport(bounds);
+        self.last_bounds = bounds;
+        self.core.init();
+        self.sync_runtime_config_after_init();
+
+        if self.apply_pending_devtools_request() {
+            self.core.ctx.request_full_repaint();
+        }
+
+        // Perform an initial render pass to build the tree and resolve focus.
+        self.push_drag_layout_collapse_hint();
+        self.core.render_element(
+            bounds,
+            None,
+            self.focus.focused_key.as_ref(),
+            self.mouse.hovered,
+        );
+        self.pop_drag_layout_collapse_hint();
+        // Honor a focus request issued during the initial expand
+        // (root `init()` or any child component's `init()`) before
+        // falling back to the first focusable node.
+        self.restore_focus_after_closed_overlays();
+        self.apply_pending_focus_request();
+        focus::restore_focus(
+            &self.core.tree,
+            &mut self.focus.focused,
+            &mut self.focus.focused_key,
+            &mut self.focus.focused_tag,
+            self.focus.policy,
+        );
+        crate::app::focus_service::classify_focus_request(&self.core.tree, &mut self.focus.refs());
+        self.ensure_overlay_focus();
+        self.core.focus.update_from_tree(
+            &self.core.tree,
+            self.focus.focused,
+            self.focus.focused_key.as_ref(),
+        );
     }
 
     /// Set focus to the given node, updating the focused id, key, tag, and

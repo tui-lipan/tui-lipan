@@ -327,6 +327,17 @@ where
         self.finish_damage_plan(Vec::new(), areas, true, frame_area)
     }
 
+    /// Repaint `rows` for the pictures a paint of them tells of. Their cells are as they were.
+    #[cfg(feature = "terminal")]
+    pub(super) fn plan_graphics_rows(
+        &self,
+        rows: Vec<u16>,
+        frame_area: ratatui::layout::Rect,
+    ) -> Option<RowDamagePlan> {
+        self.validate_damage_surface(frame_area).ok()?;
+        self.finish_damage_plan(rows, &[], true, frame_area).ok()
+    }
+
     fn add_node_damage(
         &self,
         rows: &mut Vec<u16>,
@@ -505,21 +516,8 @@ where
             crossterm::style::Print("\x1b[?2026h")
         )?;
         let mut painted: Vec<u16> = Vec::with_capacity(plan.rows.len());
-        let result: crate::Result<()> = self.with_render_context(&cursor_position, |ctx| {
-            for band in plan.bands(frame_area.height) {
-                patch_rows(terminal, ctx, &mut snapshot, frame_area, band.clone())?;
-                painted.extend(band);
-            }
-            for &area in &plan.areas {
-                let rows = area.top()..area.bottom();
-                if !patch_area(terminal, ctx, &mut snapshot, area)? {
-                    // The new paint put a double-width glyph across the area's edge, so the rows
-                    // are painted whole instead.
-                    patch_rows(terminal, ctx, &mut snapshot, frame_area, rows.clone())?;
-                }
-                painted.extend(rows);
-            }
-            Ok(())
+        let result = self.with_render_context(&cursor_position, |ctx| {
+            paint_plan(terminal, ctx, &mut snapshot, frame_area, plan, &mut painted)
         });
         // Where the paint above asked for the caret, which is the whole answer because the plan
         // guaranteed the caret's own row was painted. The cursor trail sees it first: a jump a
@@ -579,6 +577,31 @@ where
         // `host_patched_rows` is what reconciles that with the rows written here.
         Ok(())
     }
+}
+
+/// Repaint what `plan` names, adding each row to `painted` once the host has it.
+pub(super) fn paint_plan<B: Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    ctx: &RenderContext<'_>,
+    snapshot: &mut RetainedFrame,
+    frame_area: RatatuiRect,
+    plan: &RowDamagePlan,
+    painted: &mut Vec<u16>,
+) -> std::result::Result<(), B::Error> {
+    for band in plan.bands(frame_area.height) {
+        patch_rows(terminal, ctx, snapshot, frame_area, band.clone())?;
+        painted.extend(band);
+    }
+    for &area in &plan.areas {
+        let rows = area.top()..area.bottom();
+        if !patch_area(terminal, ctx, snapshot, area)? {
+            // The new paint put a double-width glyph across the area's edge, so the rows
+            // are painted whole instead.
+            patch_rows(terminal, ctx, snapshot, frame_area, rows.clone())?;
+        }
+        painted.extend(rows);
+    }
+    Ok(())
 }
 
 /// Repaint a band of physical rows in one tree walk and send only what changed to the host.

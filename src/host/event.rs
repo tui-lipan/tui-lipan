@@ -1,6 +1,7 @@
 //! What a host tells an app about.
 
 use crate::core::event::{KeyCode, KeyMods, MouseButton};
+use crate::host::PixelSize;
 use crate::style::{ColorScheme, HostTerminalColors};
 
 /// Something that happened to an app's host, such as input.
@@ -17,21 +18,41 @@ pub enum HostEvent {
     Pointer(HostPointer),
     /// The pointer left.
     PointerLeft,
-    /// The host has another size, in cells.
-    Resize {
-        /// Columns.
-        columns: u16,
-        /// Rows.
-        rows: u16,
-    },
+    /// The host has another size, or draws its cells at another.
+    Resize(HostSize),
     /// The host gained or lost the keyboard focus.
     Focus(bool),
     /// The host turned light or dark.
     ColorScheme(ColorScheme),
     /// The host has other colors.
     Palette(HostTerminalColors),
-    /// The host is asked to close, as by a window's close button. The app quits.
+    /// The host is asked to close, as by a window's close button. The app
+    /// [decides](crate::Component::on_close_requested); one that quits says so with
+    /// [`Wait::Exit`](super::Wait::Exit).
     CloseRequested,
+}
+
+/// How large a host is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct HostSize {
+    /// Columns.
+    pub columns: u16,
+    /// Rows.
+    pub rows: u16,
+    /// How many pixels a cell covers, where that may have changed.
+    pub cell_size: Option<PixelSize>,
+}
+
+impl HostSize {
+    /// A size in cells, which are as large as before.
+    pub const fn new(columns: u16, rows: u16) -> Self {
+        Self {
+            columns,
+            rows,
+            cell_size: None,
+        }
+    }
 }
 
 /// A key event.

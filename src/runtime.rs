@@ -730,6 +730,13 @@ where
         (self.deliver_host_drag_and_drop(event), false)
     }
 
+    /// Ask the app what to do about its host being closed.
+    pub(crate) fn on_close_requested(&mut self) -> UpdateLevel {
+        self.ctx.set_active_theme(&self.theme);
+        let update = self.component.on_close_requested(&mut self.ctx);
+        self.run_root_update(update)
+    }
+
     fn deliver_host_drag_and_drop(&mut self, event: crate::dnd::TaggedEvent) -> UpdateLevel {
         self.ctx.set_active_theme(&self.theme);
         #[cfg(unix)]

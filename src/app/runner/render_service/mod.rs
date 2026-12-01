@@ -43,10 +43,12 @@ mod terminal_damage_tests;
 
 #[cfg(feature = "devtools")]
 mod devtools;
+mod host_screen;
 mod incremental_scroll;
 mod inline;
 mod screen;
 
+pub(crate) use host_screen::HostScreen;
 use inline::host_terminal_erase_scrollback_and_visible;
 pub(crate) use screen::Screen;
 
@@ -353,17 +355,28 @@ impl<C: Component> AppRunner<C> {
         let env = self.core.ctx.env();
         let (config, now) = (env.cursor_trail.get(), env.now());
         let look = self.caret_look();
-        self.cursor_trail.set_cell_size(host_cell_size());
+        self.cursor_trail.set_cell_size(self.known_cell_size());
         let owner = self.caret_owner();
         self.cursor_trail
             .observe(config, position, owner, look, now);
+    }
+
+    /// The host's cell size, where it is known.
+    fn known_cell_size(&self) -> Option<(u16, u16)> {
+        match self.core.ctx.env().host_cell.get() {
+            Some(cell) => Some((
+                u16::try_from(cell.width).ok()?,
+                u16::try_from(cell.height).ok()?,
+            )),
+            None => host_cell_size(),
+        }
     }
 
     /// Take the trail state out of the runner for the length of a draw, so the paint inside the
     /// frame can watch the caret the tree just placed and draw the trail over it in that frame.
     fn begin_trail_pass(&mut self) -> TrailPass {
         self.take_cursor_trail_skip();
-        self.cursor_trail.set_cell_size(host_cell_size());
+        self.cursor_trail.set_cell_size(self.known_cell_size());
         let env = self.core.ctx.env();
         TrailPass {
             config: env.cursor_trail.get(),
@@ -1561,12 +1574,10 @@ impl<C: Component> AppRunner<C> {
     /// What the host has yet to show, or `None` when it shows everything.
     pub(crate) fn presentation_frame(&mut self) -> Option<PresentationFrame<'_>> {
         let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
-        let cell_size = PixelSize {
+        let cell_size = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
             width: u32::from(width),
             height: u32::from(height),
-        };
-        #[cfg(feature = "image")]
-        let cell_size = self.images.host_cell().unwrap_or(cell_size);
+        });
         let background = self.resolved_screen_background().and_then(|style| style.bg);
         self.presentation.frame(
             cell_size,

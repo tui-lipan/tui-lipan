@@ -23,7 +23,7 @@ use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, IntoElement};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, MouseKind};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
-use crate::host::{HostEvent, HostPointer};
+use crate::host::{HostEvent, HostPointer, HostSize};
 use crate::layout::LayoutEngine;
 use crate::runtime::RuntimeCore;
 #[cfg(feature = "terminal")]
@@ -640,10 +640,9 @@ fn host_color_refresh_event_does_not_drop_queued_ordinary_input() {
     let colors = host_colors(Color::rgb(3, 4, 5));
     tx.send(super::RunnerEvent::Host(HostEvent::Palette(colors)))
         .unwrap();
-    tx.send(super::RunnerEvent::Host(HostEvent::Resize {
-        columns: 90,
-        rows: 30,
-    }))
+    tx.send(super::RunnerEvent::Host(HostEvent::Resize(HostSize::new(
+        90, 30,
+    ))))
     .unwrap();
     tx.send(super::RunnerEvent::Host(c_mouse(
         CMouseEventKind::ScrollDown,
@@ -661,10 +660,11 @@ fn host_color_refresh_event_does_not_drop_queued_ordinary_input() {
     );
     std::assert_matches!(
         super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Host(HostEvent::Resize {
+        Some(super::RunnerEvent::Host(HostEvent::Resize(HostSize {
             columns: 90,
-            rows: 30
-        }))
+            rows: 30,
+            ..
+        })))
     );
     std::assert_matches!(
         super::try_recv_channel(Some(&rx)).unwrap(),

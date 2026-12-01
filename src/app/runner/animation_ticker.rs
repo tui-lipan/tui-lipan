@@ -187,7 +187,8 @@ impl<C: Component> AppRunner<C> {
         // expired, trigger a repaint so images replace their placeholders.
         #[cfg(feature = "image")]
         {
-            let currently_suspended = image_support::image_rendering_suspended();
+            let currently_suspended =
+                !self.images.is_host() && image_support::image_rendering_suspended();
             if self.animation.image_rendering_was_suspended && !currently_suspended {
                 crate::debug::internal_log!(
                     "[tui-lipan] dirty: image rendering suspension expired"
@@ -409,7 +410,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         #[cfg(feature = "image")]
-        {
+        if !self.images.is_host() {
             let protocol_epoch =
                 crate::backend::ratatui_backend::renderers::image::image_protocol_ready_epoch();
             if protocol_epoch != self.animation.last_image_protocol_epoch {

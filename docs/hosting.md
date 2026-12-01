@@ -3,6 +3,57 @@
 A host shows a tui-lipan app somewhere other than a terminal. `tui_lipan::host` holds the types
 it works with.
 
+## Driving an app
+
+A `HostedApp` is an app whose loop is the host's. It stays on the thread it was made on.
+
+```rust,no_run
+use std::sync::Arc;
+use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome, Wait};
+use tui_lipan::prelude::*;
+
+fn drive<C: Component<Properties = ()>>(
+    component: C,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    mut next_event: impl FnMut(Wait) -> Option<HostEvent>,
+    mut present: impl FnMut(&tui_lipan::host::PresentationFrame<'_>) -> PresentOutcome,
+) -> tui_lipan::Result<()> {
+    let cell = PixelSize { width: 10, height: 20 };
+    let mut app = HostedApp::new(App::new(), component, (), HostProfile::new(80, 24, cell))?;
+    app.set_waker(wake);
+    loop {
+        match app.advance()? {
+            Wait::Exit => return Ok(()),
+            Wait::Now => {
+                if let Some(frame) = app.frame()? {
+                    let generation = frame.generation;
+                    let outcome = present(&frame);
+                    app.presented(generation, outcome);
+                }
+            }
+            wait => {
+                if let Some(event) = next_event(wait) {
+                    app.dispatch(event);
+                }
+            }
+        }
+    }
+}
+```
+
+- `advance` handles what was dispatched, runs what is due and says what to wait for. Advance again
+  after dispatching, after a wake, after a frame, and when `Wait::Until` has come. `Wait::Idle` means
+  nothing happens without an event or a wake: there is nothing to poll.
+- Events dispatched together are handled together. A burst of keys is one frame, in which each key
+  acted on what the one before it produced; motion and resizes come to their last.
+- A frame is the app's, not a copy, so its outcome is reported once it is let go. Until a frame is
+  `Presented`, what it changed is part of the next. After `Lost`, the next frame is damaged whole.
+- The waker can be called from any thread, and is called once until the app is advanced.
+- A command that runs on the app's thread (`Command::on_ui_thread`) runs inside `advance`, and the
+  host is not answered until it returns. Keep such work short, or the window stops responding.
+- With `ClockMode::Controlled`, time passes by `advance_clock` alone: nothing moves, and no held
+  frame comes due, until the host lets it.
+
 ## Events
 
 A `HostEvent` is something that happened to the host: a key, a paste, the pointer, a resize, focus,
@@ -12,7 +63,8 @@ these, and the run loop sees nothing else of it.
 - A `HostKey` goes down, repeats or comes up. `HostKeyCode::Key` is one an app can be told about;
   modifiers have their own, and every event carries the modifiers held.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
-- `CloseRequested` quits the app.
+- `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an
+  editor asks to save first and quits later, or not at all.
 
 ## Frames
 
