@@ -193,16 +193,19 @@ impl<'a> CellGrid<'a> {
     }
 
     /// Columns.
+    #[inline]
     pub fn width(&self) -> u16 {
         self.cells.area.width
     }
 
     /// Rows.
+    #[inline]
     pub fn height(&self) -> u16 {
         self.cells.area.height
     }
 
     /// The cells of row `row`, left to right. Empty past the last row.
+    #[inline]
     pub fn row(&self, row: u16) -> CellRow<'a> {
         let area = self.cells.area;
         let width = usize::from(area.width);
@@ -250,6 +253,7 @@ pub struct CellRow<'a> {
 impl<'a> Iterator for CellRow<'a> {
     type Item = CellRef<'a>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let (cell, rest) = self.cells.split_first()?;
         self.cells = rest;
@@ -266,10 +270,14 @@ impl<'a> Iterator for CellRow<'a> {
             self.covered -= 1;
             0
         } else {
-            let remaining = u16::try_from(rest.len()).unwrap_or(u16::MAX);
-            let width = cell_width(cell).clamp(1, remaining.saturating_add(1));
-            self.covered = width - 1;
-            width
+            match cell_width(cell) {
+                0 | 1 => 1,
+                wide => {
+                    let rest = u16::try_from(rest.len()).unwrap_or(u16::MAX);
+                    self.covered = (wide - 1).min(rest);
+                    self.covered + 1
+                }
+            }
         };
         Some(CellRef { cell, extra, width })
     }
@@ -282,6 +290,7 @@ impl<'a> Iterator for CellRow<'a> {
 impl ExactSizeIterator for CellRow<'_> {}
 
 /// Columns the glyph in `cell` covers, as Ratatui lays it out.
+#[inline]
 pub(crate) fn cell_width(cell: &Cell) -> u16 {
     if let CellDiffOption::ForcedWidth(width) = cell.diff_option {
         return width.get();
@@ -306,6 +315,7 @@ pub struct CellRef<'a> {
 impl<'a> CellRef<'a> {
     /// The grapheme drawn in this cell, a space where there is none. Empty in a cell covered by a
     /// wide glyph to its left.
+    #[inline]
     pub fn symbol(&self) -> &'a str {
         if self.is_continuation() {
             ""
@@ -316,26 +326,31 @@ impl<'a> CellRef<'a> {
 
     /// The columns the glyph covers, counting this one. `0` when a wide glyph to the left covers
     /// this cell.
+    #[inline]
     pub fn width(&self) -> u16 {
         self.width
     }
 
     /// Whether a wide glyph to the left covers this cell.
+    #[inline]
     pub fn is_continuation(&self) -> bool {
         self.width == 0
     }
 
     /// Foreground color, as the app or program named it.
+    #[inline]
     pub fn fg(&self) -> Color {
         from_ratatui_color(self.cell.fg)
     }
 
     /// Background color, as the app or program named it.
+    #[inline]
     pub fn bg(&self) -> Color {
         from_ratatui_color(self.cell.bg)
     }
 
     /// Underline color. [`Color::Reset`] is the color of the text.
+    #[inline]
     pub fn underline_color(&self) -> Color {
         from_ratatui_color(
             self.extra
@@ -345,6 +360,7 @@ impl<'a> CellRef<'a> {
     }
 
     /// Bold, italic and so on, with the underline's shape.
+    #[inline]
     pub fn modifiers(&self) -> CellModifiers {
         let modifier = self.cell.modifier;
         CellModifiers {
@@ -363,6 +379,7 @@ impl<'a> CellRef<'a> {
     }
 
     /// The link a program in a terminal pane made this cell part of.
+    #[inline]
     pub fn hyperlink(&self) -> Option<&'a Hyperlink> {
         self.extra?.link.as_ref()
     }

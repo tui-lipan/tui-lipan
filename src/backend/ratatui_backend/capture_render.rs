@@ -314,21 +314,23 @@ fn captured_frame(
     let area = *rendered.buffer.area();
     let mut cells = Vec::with_capacity(usize::from(area.width) * usize::from(area.height));
 
-    cells.extend(rendered.grid().rows().flatten().map(|cell| {
-        let modifiers = cell.modifiers();
-        CapturedCell {
-            // A wide glyph's second cell holds a space, as Ratatui leaves it.
-            symbol: if cell.is_continuation() || modifiers.hidden {
-                " ".to_owned()
-            } else {
-                cell.symbol().to_owned()
-            },
-            fg: cell.fg(),
-            bg: cell.bg(),
-            underline_color: cell.underline_color(),
-            modifiers,
+    for row in rendered.grid().rows() {
+        for cell in row {
+            let modifiers = cell.modifiers();
+            cells.push(CapturedCell {
+                // A wide glyph's second cell holds a space, as Ratatui leaves it.
+                symbol: if cell.is_continuation() || modifiers.hidden {
+                    " ".to_owned()
+                } else {
+                    cell.symbol().to_owned()
+                },
+                fg: cell.fg(),
+                bg: cell.bg(),
+                underline_color: cell.underline_color(),
+                modifiers,
+            });
         }
-    }));
+    }
 
     #[cfg(feature = "terminal-images")]
     let images = captured_images(&mut cells, area.width, drawn_images);

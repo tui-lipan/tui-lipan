@@ -29,6 +29,7 @@ pub(crate) fn to_ratatui_color(color: Color) -> RColor {
     }
 }
 
+#[inline]
 pub(crate) fn from_ratatui_color(color: RColor) -> Color {
     match color {
         RColor::Reset => Color::Reset,

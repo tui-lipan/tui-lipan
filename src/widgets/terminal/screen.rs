@@ -3850,6 +3850,7 @@ fn renderable_content_lines<E: TerminalEngine>(
         current_row = Some(row);
 
         let grid_row = engine.row(absolute);
+        let mut underlined = false;
         for (col, cell) in grid_row.cells().iter().enumerate().take(usize::from(cols)) {
             if let Some(link) = cell.hyperlink() {
                 if let Some(previous) = hyperlinks.last_mut()
@@ -3866,10 +3867,6 @@ fn renderable_content_lines<E: TerminalEngine>(
             if attrs.intersects(CellAttrs::SPACERS) {
                 continue;
             }
-            if attrs.intersects(CellAttrs::ALL_UNDERLINES) {
-                push_underline(&mut underlines, row, col, cell, attrs, &palette);
-            }
-
             // Detect during the snapshot's existing cell walk, only for changed rows.
             // Printable ASCII cells return before any Unicode width lookup.
             cell_layout_rows[row] = cell_layout_rows[row] || cells::needs_cell_layout(cell, attrs);
@@ -3878,6 +3875,7 @@ fn renderable_content_lines<E: TerminalEngine>(
             match style_run_progress(run_key.as_mut(), fg, bg, bits, &palette) {
                 None => {}
                 Some((mapped_fg, mapped_bg)) => {
+                    underlined |= bits & RUN_UNDERLINE != 0;
                     flush_run(row, &mut run_style, &mut run_key, &mut run_text, &mut lines);
                     run_style = Some(style_from_mapped(mapped_fg, mapped_bg, bits));
                     run_key = Some(StyleRunKey {
@@ -3890,6 +3888,10 @@ fn renderable_content_lines<E: TerminalEngine>(
                 }
             }
             push_cell_text(&mut run_text, cell, attrs);
+        }
+        if underlined {
+            let cells = grid_row.cells().iter().take(usize::from(cols));
+            collect_underlines(&mut underlines, row, cells, &palette);
         }
     }
 
@@ -3911,40 +3913,44 @@ fn renderable_content_lines<E: TerminalEngine>(
     }
 }
 
-/// Add an underlined cell to `underlines`, unless its underline is one line in the text's color.
-fn push_underline(
+/// Add the underlines of one row that are more than one line in the text's color. A pass of its
+/// own, over the few rows with any, keeps it out of the per-cell snapshot loop.
+fn collect_underlines<'a, C: CellRead + 'a>(
     underlines: &mut Vec<TerminalUnderline>,
     row: usize,
-    col: usize,
-    cell: &impl CellRead,
-    attrs: CellAttrs,
+    cells: impl Iterator<Item = &'a C>,
     palette: &TerminalColorPalette,
 ) {
-    // An image placeholder's underline color names a placement.
-    #[cfg(feature = "terminal-images")]
-    if cell.ch() == PLACEHOLDER {
-        return;
-    }
-    let Some(style) = capture_underline(attrs) else {
-        return;
-    };
-    let color = cell
-        .underline_color()
-        .and_then(|color| map_term_color(color, palette));
-    if style == UnderlineStyle::Single && color.is_none() {
-        return;
-    }
-    let end_col = col + 1 + usize::from(attrs.contains(CellAttrs::WIDE_CHAR));
-    match underlines.last_mut() {
-        Some(last)
-            if last.row == row
-                && last.end_col == col
-                && last.style == style
-                && last.color == color =>
-        {
-            last.end_col = end_col;
+    for (col, cell) in cells.enumerate() {
+        let attrs = cell.attrs();
+        // An image placeholder's underline color names a placement.
+        #[cfg(feature = "terminal-images")]
+        if cell.ch() == PLACEHOLDER {
+            continue;
         }
-        _ => underlines.push(TerminalUnderline::new(row, col..end_col, style, color)),
+        let Some(style) =
+            capture_underline(attrs).filter(|_| !attrs.intersects(CellAttrs::SPACERS))
+        else {
+            continue;
+        };
+        let color = cell
+            .underline_color()
+            .and_then(|color| map_term_color(color, palette));
+        if style == UnderlineStyle::Single && color.is_none() {
+            continue;
+        }
+        let end_col = col + 1 + usize::from(attrs.contains(CellAttrs::WIDE_CHAR));
+        match underlines.last_mut() {
+            Some(last)
+                if last.row == row
+                    && last.end_col == col
+                    && last.style == style
+                    && last.color == color =>
+            {
+                last.end_col = end_col;
+            }
+            _ => underlines.push(TerminalUnderline::new(row, col..end_col, style, color)),
+        }
     }
 }
 
