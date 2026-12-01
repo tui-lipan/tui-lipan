@@ -475,7 +475,7 @@ where
     /// That is the transaction boundary and it is not the end of this function: a band the backend
     /// rejected must not be recorded as shown, and a band it accepted must be recorded even if the
     /// cursor sync or the flush afterwards fails, because the host already has it.
-    pub(super) fn draw_row_damage(
+    pub(super) fn draw_rows_to_terminal(
         &mut self,
         terminal: &mut crate::backend::ratatui_backend::Terminal,
         plan: &RowDamagePlan,

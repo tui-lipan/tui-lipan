@@ -215,9 +215,9 @@ impl<C: Component> AppRunner<C> {
     /// neither repainted nor compared. Anything that rules out a partial repaint falls back to an
     /// ordinary draw of the tree. The frame is DevTools' own work: it records no metrics.
     #[cfg(feature = "devtools")]
-    pub(crate) fn render_devtools_panel_refresh(
+    pub(crate) fn render_devtools_panel_refresh<S: super::Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
     ) -> crate::Result<()> {
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
             return Ok(());
@@ -234,7 +234,7 @@ impl<C: Component> AppRunner<C> {
         self.devtools_metrics_suppressed = true;
         // What the app's frame has gathered so far stays its own, and the panel adds nothing.
         let diagnostics = crate::core::nested::set_aside_frame_diagnostics();
-        let result = self.refresh_devtools_panel(terminal);
+        let result = self.refresh_devtools_panel(screen);
         crate::core::nested::restore_frame_diagnostics(diagnostics);
         self.devtools_metrics_suppressed = false;
         self.frame_rendered = app_frame_rendered;
@@ -243,14 +243,11 @@ impl<C: Component> AppRunner<C> {
     }
 
     #[cfg(feature = "devtools")]
-    fn refresh_devtools_panel(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> crate::Result<()> {
+    fn refresh_devtools_panel<S: super::Screen>(&mut self, screen: &mut S) -> crate::Result<()> {
         let Some(scope) = self.core.extra_root_scope() else {
-            return self.render(terminal);
+            return self.render(screen);
         };
-        let size = terminal.size()?;
+        let size = screen.size()?;
         let bounds = self.content_bounds(size.width, size.height);
         let before = self.devtools_panel_rect();
         if !self
@@ -263,25 +260,25 @@ impl<C: Component> AppRunner<C> {
                 self.mouse.hovered,
             )
         {
-            return self.render(terminal);
+            return self.render(screen);
         }
         self.settle_after_reconcile()?;
         if self.skip_draw {
             return Ok(());
         }
-        let frame_area = terminal.get_frame().area();
+        let frame_area = screen.area();
         let areas: Vec<_> = [before, self.devtools_panel_rect()]
             .into_iter()
             .flatten()
             .collect();
         match self.plan_area_damage(&areas, frame_area) {
-            Ok(plan) => self.draw_row_damage(terminal, &plan)?,
+            Ok(plan) => screen.draw_rows(self, &plan)?,
             Err(super::row_damage::DamageRejection::NothingVisible) => {}
             Err(_) => {
-                self.draw_current_tree(terminal, DrawMode::LayoutOnly)?;
+                self.draw_current_tree(screen, DrawMode::LayoutOnly)?;
             }
         }
-        self.sync_mouse_motion_capture(terminal)?;
+        screen.sync_mouse_motion(self)?;
         Ok(())
     }
 

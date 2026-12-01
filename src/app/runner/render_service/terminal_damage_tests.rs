@@ -796,7 +796,7 @@ fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePl
                 "no glyph straddles {area:?} in these cases"
             );
         }
-        // As `draw_row_damage` does: a plan that keeps the caret re-places the recorded one.
+        // As `draw_rows_to_terminal` does: a plan that keeps the caret re-places the recorded one.
         if plan.keeps_caret && cursor_position.get().is_none() {
             cursor_position.set(runner.recorded_caret);
         }
@@ -1992,7 +1992,10 @@ fn an_unchanged_image_pane_survives_an_unrelated_terminal_update() {
         .runner
         .plan_live_damage(&refresh, &PaintDamage::default(), frame_area());
     match &plan {
-        Ok(plan) => harness.runner.draw_row_damage(&mut terminal, plan).unwrap(),
+        Ok(plan) => harness
+            .runner
+            .draw_rows_to_terminal(&mut terminal, plan)
+            .unwrap(),
         Err(_) => {
             harness.runner.images = terminal.backend().image_target();
             harness

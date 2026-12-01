@@ -45,8 +45,10 @@ mod terminal_damage_tests;
 mod devtools;
 mod incremental_scroll;
 mod inline;
+mod screen;
 
 use inline::host_terminal_erase_scrollback_and_visible;
+pub(crate) use screen::Screen;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawMode {
@@ -595,10 +597,7 @@ impl<C: Component> AppRunner<C> {
         self.mouse.pointer_driven_item_hover_selection.clear();
     }
 
-    pub(super) fn render(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = {
             let root = self.core.root_component_name();
@@ -609,10 +608,10 @@ impl<C: Component> AppRunner<C> {
         let total_start = Instant::now();
 
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return self.render_expanded_transcript(screen);
         }
 
-        let size = terminal.size()?;
+        let size = screen.size()?;
 
         let mut bounds = self.content_bounds(size.width, size.height);
         let mut overlay_bounds = self.overlay_bounds(size.width, size.height);
@@ -644,7 +643,7 @@ impl<C: Component> AppRunner<C> {
         // changing its natural height in response to the viewport.
         for _ in 0..RENDER_STABILITY_MAX_PASSES {
             let Some((new_bounds, new_overlay_bounds)) =
-                self.sync_inline_auto_height(terminal, bounds, overlay_bounds)?
+                self.sync_inline_auto_height(screen, bounds, overlay_bounds)?
             else {
                 break;
             };
@@ -662,7 +661,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "profiling-tracing")]
         drop(_reconcile_span);
 
-        let draw_duration = self.finalize_after_reconcile(terminal, DrawMode::Full)?;
+        let draw_duration = self.finalize_after_reconcile(screen, DrawMode::Full)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::Full,
@@ -675,12 +674,9 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    pub(super) fn render_layout_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_layout_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return self.render_expanded_transcript(screen);
         }
 
         #[cfg(feature = "devtools")]
@@ -689,7 +685,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_layout_only").entered();
 
-        let size = terminal.size()?;
+        let size = screen.size()?;
 
         let bounds = self.content_bounds(size.width, size.height);
         let overlay_bounds = self.overlay_bounds(size.width, size.height);
@@ -716,7 +712,7 @@ impl<C: Component> AppRunner<C> {
                 "[tui-lipan] layout-only fallback: refresh_cached_scopes failed for {:?}",
                 scopes
             );
-            return self.render(terminal);
+            return self.render(screen);
         }
 
         self.push_drag_layout_collapse_hint();
@@ -810,25 +806,25 @@ impl<C: Component> AppRunner<C> {
         let needs_full_render = needs_full_render?;
         self.restore_active_text_area_drag_snapshot(text_area_drag_snapshot);
         if needs_full_render {
-            return self.render(terminal);
+            return self.render(screen);
         }
 
         // A layout-only frame can still change the content's natural height
         // (e.g. a list gaining rows). When the auto inline height moves, fall
         // back to a full render so the tree is reconciled at the new bounds.
         if self
-            .sync_inline_auto_height(terminal, bounds, overlay_bounds)?
+            .sync_inline_auto_height(screen, bounds, overlay_bounds)?
             .is_some()
         {
             crate::debug::internal_log!(
                 "[tui-lipan] layout-only fallback: inline auto height moved"
             );
-            return self.render(terminal);
+            return self.render(screen);
         }
         #[cfg(feature = "devtools")]
         let reconcile_duration = reconcile_start.elapsed();
 
-        let draw_duration = self.finalize_after_reconcile(terminal, DrawMode::LayoutOnly)?;
+        let draw_duration = self.finalize_after_reconcile(screen, DrawMode::LayoutOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::LayoutOnly,
@@ -841,10 +837,10 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    fn render_expanded_transcript(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    fn render_expanded_transcript<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
+        let Some(terminal) = screen.terminal() else {
+            return Ok(());
+        };
         self.core.clear_pending_transcript_entries();
 
         let (width, screen_height) = crossterm::terminal::size()?;
@@ -917,18 +913,18 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    fn finalize_after_reconcile(
+    fn finalize_after_reconcile<S: Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
         draw_mode: DrawMode,
     ) -> Result<std::time::Duration> {
         self.settle_after_reconcile()?;
         let draw_duration = if self.skip_draw {
             std::time::Duration::ZERO
         } else {
-            self.draw_current_tree(terminal, draw_mode)?
+            self.draw_current_tree(screen, draw_mode)?
         };
-        self.sync_mouse_motion_capture(terminal)?;
+        screen.sync_mouse_motion(self)?;
         Ok(draw_duration)
     }
 
@@ -1014,11 +1010,11 @@ impl<C: Component> AppRunner<C> {
     /// how to draw. Anything it cannot handle falls through to the ordinary paint over the tree it
     /// already refreshed.
     #[cfg(feature = "terminal")]
-    pub(super) fn render_terminal_graphics_only(
+    pub(super) fn render_terminal_graphics_only<S: Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
     ) -> Result<()> {
-        self.render_terminal_paint_only(terminal)
+        self.render_terminal_paint_only(screen)
     }
 
     #[cfg(feature = "terminal-images")]
@@ -1098,21 +1094,18 @@ impl<C: Component> AppRunner<C> {
     }
 
     #[cfg(feature = "terminal")]
-    pub(super) fn render_terminal_paint_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_terminal_paint_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_terminal_paint_only").entered();
 
         #[cfg(debug_assertions)]
-        self.debug_paint_verify_root_view_claim(terminal);
+        self.debug_paint_verify_root_view_claim(screen);
 
         #[cfg(feature = "devtools")]
         let total_start = Instant::now();
 
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return self.render_expanded_transcript(screen);
         }
 
         let refresh = self.core.tree.refresh_live_terminals_detailed();
@@ -1120,12 +1113,11 @@ impl<C: Component> AppRunner<C> {
         if !refresh.visual_changed {
             return Ok(());
         }
-        #[cfg(feature = "terminal-images")]
-        if self.try_present_terminal_graphics(terminal, &refresh)? {
+        if screen.draw_graphics(self, &refresh)? {
             return Ok(());
         }
         let graphics_only = !refresh.graphics_only.is_empty() && refresh.text_damage.is_empty();
-        let frame_area = terminal.get_frame().area();
+        let frame_area = screen.area();
         let damage_plan = if self.cursor_trail_requires_full_draw() {
             None
         } else {
@@ -1139,7 +1131,7 @@ impl<C: Component> AppRunner<C> {
             }
             #[cfg(feature = "devtools")]
             let draw_start = Instant::now();
-            self.draw_row_damage(terminal, &plan)?;
+            screen.draw_rows(self, &plan)?;
             #[cfg(feature = "devtools")]
             self.record_devtools_frame_metrics(
                 DrawMode::PaintOnly,
@@ -1153,8 +1145,7 @@ impl<C: Component> AppRunner<C> {
         if graphics_only {
             crate::core::terminal_metrics::update(|metrics| metrics.graphics_widened_normal += 1);
         }
-        let draw_duration =
-            self.draw_current_tree_after_live_refresh(terminal, DrawMode::PaintOnly)?;
+        let draw_duration = screen.draw_tree(self, DrawMode::PaintOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::PaintOnly,
@@ -1170,20 +1161,17 @@ impl<C: Component> AppRunner<C> {
     /// Runtime-owned damage carries positive provenance: only these spinner nodes, the areas
     /// these render-resolved animations paint, and live content changed. A generic paint in the
     /// same frame widens the dirty level and never enters here.
-    pub(super) fn render_damage_paint_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_damage_paint_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_damage_paint_only").entered();
         if self.surface.is_inline() || self.cursor_trail_requires_full_draw() {
-            return self.render_paint_only(terminal);
+            return self.render_paint_only(screen);
         }
         #[cfg(feature = "devtools")]
         let total_start = Instant::now();
-        terminal.autoresize()?;
+        screen.fit()?;
         let damage = std::mem::take(&mut self.animation.paint_damage);
-        let frame_area = terminal.get_frame().area();
+        let frame_area = screen.area();
         #[cfg(feature = "terminal")]
         let plan = {
             let refresh = self.core.tree.refresh_live_terminals_detailed();
@@ -1197,11 +1185,11 @@ impl<C: Component> AppRunner<C> {
             self.plan_node_damage(&damage, frame_area)
         };
         match plan {
-            Ok(plan) => self.draw_row_damage(terminal, &plan),
+            Ok(plan) => screen.draw_rows(self, &plan),
             Err(row_damage::DamageRejection::NothingVisible) => Ok(()),
             Err(reason) => {
                 crate::debug::internal_log!("[tui-lipan] paint damage fallback: {reason:?}");
-                self.draw_current_tree_after_live_refresh(terminal, DrawMode::PaintOnly)?;
+                screen.draw_tree(self, DrawMode::PaintOnly)?;
                 Ok(())
             }
         }?;
@@ -1215,24 +1203,21 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    pub(super) fn render_paint_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_paint_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_paint_only").entered();
 
         #[cfg(debug_assertions)]
-        self.debug_paint_verify_root_view_claim(terminal);
+        self.debug_paint_verify_root_view_claim(screen);
 
         #[cfg(feature = "devtools")]
         let total_start = Instant::now();
 
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return self.render_expanded_transcript(screen);
         }
 
-        let draw_duration = self.draw_current_tree(terminal, DrawMode::PaintOnly)?;
+        let draw_duration = self.draw_current_tree(screen, DrawMode::PaintOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::PaintOnly,
@@ -1248,10 +1233,7 @@ impl<C: Component> AppRunner<C> {
     #[cfg(debug_assertions)]
     /// Root `Update::paint()` only: compares last committed root `view()` snapshot to a fresh `view()`.
     /// Nested scopes returning `Update::paint()` are not checked (would need per-scope snapshots).
-    fn debug_paint_verify_root_view_claim(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) {
+    fn debug_paint_verify_root_view_claim<S: Screen>(&mut self, screen: &mut S) {
         if !self.debug_paint_claim_root {
             return;
         }
@@ -1259,7 +1241,7 @@ impl<C: Component> AppRunner<C> {
         let Some(prev) = self.core.debug_last_root_view_before_expand.clone() else {
             return;
         };
-        let Ok(size) = terminal.size() else {
+        let Ok(size) = screen.size() else {
             return;
         };
         let bounds = self.content_bounds(size.width, size.height);
@@ -1274,9 +1256,9 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    fn draw_current_tree(
+    fn draw_current_tree<S: Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
         draw_mode: DrawMode,
     ) -> Result<std::time::Duration> {
         // Every render path funnels through here, so this is the one place a live terminal screen
@@ -1289,7 +1271,7 @@ impl<C: Component> AppRunner<C> {
         self.emit_terminal_focus_change();
         #[cfg(not(feature = "terminal"))]
         self.core.tree.refresh_live_texts();
-        self.draw_current_tree_after_live_refresh(terminal, draw_mode)
+        screen.draw_tree(self, draw_mode)
     }
 
     /// Draw the tree as it stands, with live terminals already refreshed.
@@ -1298,7 +1280,7 @@ impl<C: Component> AppRunner<C> {
     /// choosing how to draw can look at it and still fall back to exactly this. Fallback then
     /// means "do the ordinary paint from the tree that was already refreshed", with no second
     /// refresh and no terminal-specific branch inside the generic path.
-    fn draw_current_tree_after_live_refresh(
+    pub(super) fn draw_tree_to_terminal(
         &mut self,
         terminal: &mut crate::backend::ratatui_backend::Terminal,
         draw_mode: DrawMode,

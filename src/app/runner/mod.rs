@@ -96,6 +96,7 @@ pub(crate) use crate::app::interaction_state::{
     ActiveDrag, AnimationState, DirtyLevel, DirtyTracker, DragState, FocusState,
     MouseTrackingState, ViewportMetrics, WidgetState,
 };
+use render_service::Screen;
 use surface_driver::SurfaceDriver;
 pub(crate) use terminal::TerminalManager;
 
@@ -2554,7 +2555,7 @@ impl<C: Component> AppRunner<C> {
             }
 
             // Initial render.
-            self.render(&mut terminal)?;
+            self.render(&mut *terminal)?;
 
             // Held only for its Drop, which unlinks the socket when run() ends.
             let mut _control_guard = None;
@@ -2977,7 +2978,7 @@ impl<C: Component> AppRunner<C> {
                     && input.keyboard_is_next()?
                 {
                     let frame = HeldFrame {
-                        level: self.reconcile_for_queued_input(&mut terminal, frame_level)?,
+                        level: self.reconcile_for_queued_input(&mut *terminal, frame_level)?,
                         continuous: dirty.continuous_frame() || pointer_motion_only,
                         devtools_only: dirty.devtools_input_only(),
                     };
@@ -3013,22 +3014,22 @@ impl<C: Component> AppRunner<C> {
                             self.presentation.invalidate();
                             self.scroll_diff_snapshot = None;
                         }
-                        self.render(&mut terminal)?;
+                        self.render(&mut *terminal)?;
                     }
-                    DirtyLevel::LayoutOnly => self.render_layout_only(&mut terminal)?,
+                    DirtyLevel::LayoutOnly => self.render_layout_only(&mut *terminal)?,
                     DirtyLevel::PaintOnly => {
-                        self.render_paint_only(&mut terminal)?;
+                        self.render_paint_only(&mut *terminal)?;
                     }
                     DirtyLevel::DamagePaintOnly => {
-                        self.render_damage_paint_only(&mut terminal)?;
+                        self.render_damage_paint_only(&mut *terminal)?;
                     }
                     #[cfg(feature = "terminal")]
                     DirtyLevel::TerminalGraphicsOnly => {
-                        self.render_terminal_graphics_only(&mut terminal)?;
+                        self.render_terminal_graphics_only(&mut *terminal)?;
                     }
                     #[cfg(feature = "terminal")]
                     DirtyLevel::TerminalPaintOnly => {
-                        self.render_terminal_paint_only(&mut terminal)?;
+                        self.render_terminal_paint_only(&mut *terminal)?;
                     }
                     DirtyLevel::None => {}
                 }
@@ -3038,7 +3039,7 @@ impl<C: Component> AppRunner<C> {
                     let now = self.clock_now();
                     self.note_devtools_staleness(now);
                     if self.devtools_panel_due(now).is_some_and(|due| due <= now) {
-                        self.render_devtools_panel_refresh(&mut terminal)?;
+                        self.render_devtools_panel_refresh(&mut *terminal)?;
                     }
                 }
 
@@ -3199,14 +3200,13 @@ impl<C: Component> AppRunner<C> {
     /// Run the reconcile half of a frame at `level` without drawing it, and return the level
     /// the eventual frame still owes: a paint when the tree was brought up to date here, else
     /// `level`.
-    fn reconcile_for_queued_input(
+    fn reconcile_for_queued_input<S: Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
         level: DirtyLevel,
     ) -> Result<DirtyLevel> {
-        type Reconcile<C> =
-            fn(&mut AppRunner<C>, &mut crate::backend::ratatui_backend::Terminal) -> Result<()>;
-        let reconcile: Option<Reconcile<C>> = match level {
+        type Reconcile<C, S> = fn(&mut AppRunner<C>, &mut S) -> Result<()>;
+        let reconcile: Option<Reconcile<C, S>> = match level {
             DirtyLevel::Full => Some(Self::render),
             DirtyLevel::LayoutOnly => Some(Self::render_layout_only),
             // Paint-only levels leave the tree as it is; the whole draw can wait.
@@ -3219,7 +3219,7 @@ impl<C: Component> AppRunner<C> {
         let mut reconciled = false;
         if let Some(reconcile) = reconcile {
             self.skip_draw = true;
-            let result = reconcile(self, terminal);
+            let result = reconcile(self, screen);
             self.skip_draw = false;
             result?;
             reconciled = true;
@@ -3229,7 +3229,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "devtools")]
         if self.devtools_panel_refresh_now {
             self.skip_draw = true;
-            let result = self.render_devtools_panel_refresh(terminal);
+            let result = self.render_devtools_panel_refresh(screen);
             self.skip_draw = false;
             result?;
             reconciled = true;
