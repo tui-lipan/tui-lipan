@@ -8830,6 +8830,56 @@ fn forwarded_wheel_ticks_ignore_app_scroll_wheel_multiplier() {
     assert_eq!(emitted[0], b"\x1b[<64;3;2M".to_vec());
 }
 
+/// A wheel burst is reported where it turned, not where the pointer did what ended the burst.
+#[cfg(feature = "terminal")]
+#[test]
+fn a_wheel_burst_keeps_its_place_in_the_cell_when_another_report_ends_it() {
+    use crate::Mockup;
+    use crate::host::HostPointerKind;
+    use crate::widgets::{TerminalCellSize, TerminalScreen};
+
+    let mut screen = TerminalScreen::new(3, 8, 0);
+    screen.set_cell_size(TerminalCellSize::new(10, 20));
+    screen.process_bytes(b"\x1b[?1000;1016h");
+    let screen = Rc::new(RefCell::new(screen));
+    let pixels = Rc::new(RefCell::new(Vec::new()));
+    let component = || {
+        let (screen, pixels) = (screen.clone(), pixels.clone());
+        Mockup::new(move || {
+            let pixels = pixels.clone();
+            Terminal::new()
+                .screen(screen.clone())
+                .on_mouse_forward_event(Callback::new(move |event: crate::ForwardedMouseEvent| {
+                    pixels.borrow_mut().push(event.pixel);
+                }))
+                .into()
+        })
+    };
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 8,
+        h: 3,
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(&mut runner, component(), viewport);
+
+    let report = |kind, sub_cell| HostPointer {
+        sub_cell: Some(sub_cell),
+        ..HostPointer::new(kind, 1, 1)
+    };
+    let wheel = report(HostPointerKind::ScrollDown, (2, 3));
+    let up = report(HostPointerKind::ScrollUp, (8, 9));
+    let mut input = super::input_queue::tests::queue([wheel, up].map(HostEvent::Pointer));
+    runner.mouse.sub_cell.set(wheel.sub_cell);
+    let mut dirty = DirtyTracker::default();
+    runner
+        .handle_pointer(wheel, &mut input, &mut dirty)
+        .expect("pointer");
+
+    assert_eq!(*pixels.borrow(), [Some((12, 23)), Some((18, 29))]);
+}
+
 /// A terminal's own multiplier scales its scrollback only. A mouse-tracking child still gets one
 /// wheel report per host tick, so the child's own scroll step is not multiplied by it.
 #[cfg(feature = "terminal")]

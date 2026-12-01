@@ -208,9 +208,6 @@ impl<C: Component> AppRunner<C> {
     }
 
     fn finish_scroll(&mut self, burst: PointerBurst, dirty: &mut DirtyTracker) {
-        if let BurstEnd::Then(_, sub_cell) = burst.end {
-            self.mouse.sub_cell.set(sub_cell);
-        }
         // A scrolled view is re-reconciled from the cached element tree so newly visible children
         // are laid out, and a scrolled terminal is only repainted; neither reruns view().
         let level = self.dispatch_mouse_scroll_level(burst.mouse, burst.count);
@@ -225,7 +222,8 @@ impl<C: Component> AppRunner<C> {
         match burst.end {
             BurstEnd::Drained => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
-            BurstEnd::Then(next, _) => {
+            BurstEnd::Then(next, sub_cell) => {
+                self.mouse.sub_cell.set(sub_cell);
                 if self.dispatch_mouse(next) {
                     self.mark_input_dirty(dirty, DirtyLevel::Full, "input:mouse");
                 }
