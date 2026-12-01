@@ -285,6 +285,8 @@ pub struct AppRunner<C: Component> {
     shift_pause: crate::app::input::convert::ShiftPause,
     pointer_modifiers: crate::app::input::convert::PointerModifiers,
     scroll_left: scroll_input::ScrollLeft,
+    /// Messages were left to process.
+    behind: bool,
     pub(crate) drag: DragState,
     pub(crate) mouse: MouseTrackingState,
     pub(crate) animation: AnimationState,
@@ -677,6 +679,7 @@ impl<C: Component> AppRunner<C> {
             shift_pause: Default::default(),
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
+            behind: false,
             drag,
             mouse: MouseTrackingState::with_pointer_cell(last_mouse),
             animation,

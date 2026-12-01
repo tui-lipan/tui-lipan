@@ -93,14 +93,18 @@ impl FramePacer {
         self.batched = Some(frame);
     }
 
-    /// Whether `frame` waits for the frame clock, which then owes it. Ends the burst.
-    pub(super) fn hold(&mut self, frame: HeldFrame, now: Instant) -> bool {
+    /// Whether `frame` waits for the frame clock, which then owes it. Ends the burst. While the app
+    /// is `behind`, the answer to input waits too: it is not the only thing to do.
+    pub(super) fn hold(&mut self, frame: HeldFrame, behind: bool, now: Instant) -> bool {
         self.batch_started = None;
         if !frame.level.is_dirty() {
             return false;
         }
         let answering = self.answer_until.is_some_and(|until| now < until);
-        let Some(due) = self.clock.due(frame.continuous && !answering, now) else {
+        let Some(due) = self
+            .clock
+            .due(frame.continuous && (behind || !answering), now)
+        else {
             return false;
         };
         self.paced = Some((
@@ -146,7 +150,7 @@ mod tests {
     #[test]
     fn continuous_frames_wait_for_the_clock_and_join_the_next_that_is_drawn() {
         let (mut pacer, start) = pacer();
-        assert!(pacer.hold(PAINT, start + ms(1)));
+        assert!(pacer.hold(PAINT, false, start + ms(1)));
         assert_eq!(pacer.deadline(), Some(start + INTERVAL));
 
         let mut dirty = DirtyTracker::default();
@@ -158,9 +162,12 @@ mod tests {
         assert_eq!(dirty.level(), DirtyLevel::PaintOnly);
         assert!(dirty.continuous_frame(), "it stays continuous work");
         assert_eq!(pacer.deadline(), None);
-        assert!(!pacer.hold(PAINT, start + INTERVAL), "its slot has come");
+        assert!(
+            !pacer.hold(PAINT, false, start + INTERVAL),
+            "its slot has come"
+        );
 
-        assert!(pacer.hold(PAINT, start + ms(3)));
+        assert!(pacer.hold(PAINT, false, start + ms(3)));
         let mut dirty = DirtyTracker::default();
         dirty.mark_full();
         pacer.join_paced(&mut dirty, start + ms(4));
@@ -171,13 +178,13 @@ mod tests {
     #[test]
     fn a_pass_with_nothing_to_draw_leaves_the_held_frame_alone() {
         let (mut pacer, start) = pacer();
-        assert!(pacer.hold(PAINT, start + ms(1)));
+        assert!(pacer.hold(PAINT, false, start + ms(1)));
         // Pointer motion over nothing that shows it.
         let nothing = HeldFrame {
             level: DirtyLevel::None,
             ..PAINT
         };
-        pacer.hold(nothing, start + ms(2));
+        pacer.hold(nothing, false, start + ms(2));
 
         let mut dirty = DirtyTracker::default();
         pacer.join_paced(&mut dirty, start + INTERVAL);
@@ -191,13 +198,16 @@ mod tests {
             continuous: false,
             ..PAINT
         };
-        assert!(!pacer.hold(answer, start + ms(1)));
+        assert!(!pacer.hold(answer, false, start + ms(1)));
 
         pacer.input_arrived(start + ms(1));
-        assert!(!pacer.hold(PAINT, start + ms(2)), "from another thread");
+        assert!(
+            !pacer.hold(PAINT, false, start + ms(2)),
+            "from another thread"
+        );
         let after = start + ms(1) + ANSWER_WINDOW;
         pacer.presented(after);
-        assert!(pacer.hold(PAINT, after), "the window has passed");
+        assert!(pacer.hold(PAINT, false, after), "the window has passed");
     }
 
     #[test]
@@ -220,10 +230,21 @@ mod tests {
             !pacer.may_batch(start + INPUT_BATCH_BUDGET),
             "counted from where the burst began"
         );
-        assert!(!pacer.hold(key, start + INPUT_BATCH_BUDGET));
+        assert!(!pacer.hold(key, false, start + INPUT_BATCH_BUDGET));
         assert!(
             pacer.may_batch(start + INPUT_BATCH_BUDGET),
             "a frame ends the burst"
         );
+    }
+
+    #[test]
+    fn an_app_that_is_behind_keeps_to_the_frame_clock_even_to_answer() {
+        let start = Instant::now();
+        let mut pacer = FramePacer::new(INTERVAL);
+        pacer.presented(start);
+        pacer.input_arrived(start);
+        assert!(!pacer.hold(PAINT, false, start + ms(1)));
+        assert!(pacer.hold(PAINT, true, start + ms(1)));
+        assert_eq!(pacer.deadline(), Some(start + INTERVAL));
     }
 }

@@ -617,6 +617,21 @@ where
         self.lifecycle_updates.pop_front()
     }
 
+    /// Queue messages from other threads until `limit` are queued. Returns whether there may be
+    /// more of them.
+    pub(crate) fn queue_commands(&mut self, limit: usize) -> bool {
+        let mut queue = self.queue.borrow_mut();
+        while queue.len() < limit
+            && let Ok((scope, msg)) = self.command_rx.try_recv()
+        {
+            queue.push_back((scope, msg));
+        }
+        let full = queue.len() >= limit;
+        drop(queue);
+        self.ctx.env().host.deliver();
+        full
+    }
+
     pub(crate) fn drain_commands(&mut self) {
         let mut queue = self.queue.borrow_mut();
         while let Ok((scope, msg)) = self.command_rx.try_recv() {

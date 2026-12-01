@@ -601,7 +601,7 @@ impl<C: Component> AppRunner<C> {
                 // byte, and whatever else reads the terminal can swallow it.
                 command_wake_pending.store(false, Ordering::Release);
                 let mut pass = self.start_pass();
-                self.core.drain_commands();
+                self.queue_commands();
                 let modifier_reporting = self.wants_modifier_reporting();
                 if guard.set_modifier_key_reporting(modifier_reporting)? {
                     self.modifier_reporting_changed(modifier_reporting, &mut pass.dirty);
@@ -782,7 +782,7 @@ impl<C: Component> AppRunner<C> {
                     self.batch_pass(&mut *terminal, &pass, &mut turn)?;
                     continue;
                 }
-                if turn.pacer.hold(pass.frame(), self.clock_now()) {
+                if turn.pacer.hold(pass.frame(), pass.behind, self.clock_now()) {
                     continue;
                 }
                 self.draw_pass(&mut *terminal, &pass, &mut turn)?;

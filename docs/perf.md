@@ -358,6 +358,11 @@ For streamed views:
   views. Reject stale snapshots and mark invalidation explicitly.
 - Prune side maps and cached derived state when their owning rows are evicted.
 
+The runner processes messages for a few milliseconds at a time and then looks at input and draws, so
+a stream faster than the app delays neither. Frames keep to the frame rate meanwhile, and what input
+sends is queued behind a few messages of other threads, not all. Those wait in memory: a producer
+that can outrun the app has to be held back by what the app has consumed.
+
 These are app architecture decisions, but they determine how often tui-lipan is
 asked to reconcile and lay out a large tree.
 

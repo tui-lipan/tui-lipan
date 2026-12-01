@@ -155,6 +155,8 @@ Keyboard flow:
 - Keys and pastes already queued behind one being handled (an unbracketed paste, key
   repeat, scripted input) each run their update and reconcile the tree, but the draw waits
   for the last of them, within a few milliseconds, so a burst presents one frame.
+- Messages are processed within a time budget per pass. When some are left, the pass goes on to
+  input and drawing, its frame is paced, and messages of other threads stay in their channel.
 
 Mouse flow:
 

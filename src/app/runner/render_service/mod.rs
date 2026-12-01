@@ -111,7 +111,7 @@ impl<C: Component> AppRunner<C> {
 
     fn drain_render_time_messages(&mut self) -> Result<DirtyLevel> {
         let mut dirty = DirtyTracker::default();
-        self.drain_messages_and_commands(&mut dirty)?;
+        self.process_messages_in_time(&mut dirty)?;
         Ok(dirty.level())
     }
 

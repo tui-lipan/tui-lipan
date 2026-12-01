@@ -1,10 +1,26 @@
+use std::time::Duration;
+
+use web_time::Instant;
+
 use crate::Result;
+use crate::automation::ClockMode;
 use crate::callback::ScopeId;
 use crate::core::component::{Component, UpdateLevel};
 
 use crate::app::input::focus;
 
 use super::{AppRunner, DirtyTracker, FrameworkCommandAction};
+
+/// How long messages are processed before input is looked at and a frame is drawn.
+const BUDGET: Duration = Duration::from_millis(4);
+
+/// How many are processed however long that takes.
+const AT_LEAST: usize = 2;
+
+/// How many messages are queued before those of other threads wait where they are. What input sends
+/// is queued behind them, so there are few while the app is behind.
+const QUEUED: usize = 64;
+const QUEUED_BEHIND: usize = 4;
 
 impl<C: Component> AppRunner<C> {
     pub(super) fn drain_messages_and_commands(&mut self, dirty: &mut DirtyTracker) -> Result<()> {
@@ -15,8 +31,50 @@ impl<C: Component> AppRunner<C> {
         self.process_pending_messages(dirty)
     }
 
+    /// Take up messages of other threads. Returns whether there may be more.
+    pub(super) fn queue_commands(&mut self) -> bool {
+        self.core
+            .queue_commands(if self.behind { QUEUED_BEHIND } else { QUEUED })
+    }
+
+    /// Process what there is, as far as that takes no longer than [`BUDGET`]. Returns whether some
+    /// is left.
+    pub(super) fn process_messages_in_time(&mut self, dirty: &mut DirtyTracker) -> Result<bool> {
+        if self.core.ctx.env().clock.mode() == ClockMode::Controlled {
+            self.drain_messages_and_commands(dirty)?;
+            return Ok(false);
+        }
+        let until = Instant::now() + BUDGET;
+        let mut processed = 0;
+        // Twice, as what is sent meanwhile is often the answer to what was processed.
+        for round in 0.. {
+            let more = self.queue_commands();
+            self.process_messages_while(dirty, || {
+                processed += 1;
+                processed <= AT_LEAST || Instant::now() < until
+            })?;
+            let late = processed > AT_LEAST && Instant::now() >= until;
+            if late || (round > 0 && !more) {
+                break;
+            }
+        }
+        self.queue_commands();
+        self.behind = !self.core.queue.borrow().is_empty();
+        Ok(self.behind)
+    }
+
     pub(super) fn process_pending_messages(&mut self, dirty: &mut DirtyTracker) -> Result<()> {
-        while let Some((scope, msg)) = { self.core.queue.borrow_mut().pop_front() } {
+        self.process_messages_while(dirty, || true)
+    }
+
+    fn process_messages_while(
+        &mut self,
+        dirty: &mut DirtyTracker,
+        mut go_on: impl FnMut() -> bool,
+    ) -> Result<()> {
+        while go_on()
+            && let Some((scope, msg)) = { self.core.queue.borrow_mut().pop_front() }
+        {
             let update_level = self.core.update_from_boxed(scope, msg)?;
             if self.sync_theme_request(true) {
                 dirty.mark_full();

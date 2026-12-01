@@ -224,7 +224,7 @@ impl<C: Component> HostedApp<C> {
                 continue;
             }
             let now = self.runner.clock_now();
-            if pass.dirty.is_dirty() && !self.turn.pacer.hold(pass.frame(), now) {
+            if pass.dirty.is_dirty() && !self.turn.pacer.hold(pass.frame(), pass.behind, now) {
                 self.turn.pacer.batch(pass.frame(), now);
                 self.ready = true;
             }
@@ -678,6 +678,118 @@ mod tests {
         assert_eq!(app.advance().unwrap(), Wait::Now);
         let text = shown(&mut app, PresentOutcome::Presented).expect("a frame");
         assert!(text.contains("two"), "{text}");
+    }
+
+    #[test]
+    fn an_app_that_keeps_sending_itself_messages_still_shows_frames() {
+        struct Restless;
+
+        impl Component for Restless {
+            type Message = ();
+            type Properties = ();
+            type State = usize;
+
+            fn create_state(&self, _: &()) -> usize {
+                0
+            }
+
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                ctx.link().send(());
+                Update::none()
+            }
+
+            fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+                ctx.state += 1;
+                // Not for ever, so that a failure ends.
+                if ctx.state < 20_000_000 {
+                    ctx.link().send(());
+                }
+                Update::full()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                Text::new(ctx.state.to_string()).into()
+            }
+        }
+
+        let mut app = host(Restless);
+        for _ in 0..3 {
+            assert_eq!(app.advance().unwrap(), Wait::Now);
+            shown(&mut app, PresentOutcome::Presented);
+        }
+        assert!(app.runner.core.ctx.state < 10_000_000);
+        app.dispatch(HostEvent::CloseRequested);
+        while app.advance().unwrap() != Wait::Exit {}
+    }
+
+    #[test]
+    fn more_messages_than_there_is_time_for_keep_neither_input_nor_frames_waiting() {
+        struct Busy(Rc<Cell<bool>>);
+
+        impl Component for Busy {
+            type Message = usize;
+            type Properties = ();
+            type State = (usize, Option<usize>);
+
+            fn create_state(&self, _: &()) -> Self::State {
+                (0, None)
+            }
+
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                Update::command_only(ctx.link().command(|link| {
+                    for message in 0..5000 {
+                        link.send(message);
+                    }
+                }))
+            }
+
+            fn update(&mut self, message: usize, ctx: &mut Context<Self>) -> Update {
+                // A key's own.
+                if message == usize::MAX {
+                    ctx.state.1 = Some(ctx.state.0);
+                    return Update::full();
+                }
+                assert_eq!(message, ctx.state.0, "in order");
+                ctx.state.0 += 1;
+                if self.0.get() {
+                    std::thread::sleep(Duration::from_micros(100));
+                }
+                Update::full()
+            }
+
+            fn on_key(&mut self, _: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+                ctx.link().send(usize::MAX);
+                KeyUpdate::handled(Update::none())
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                Text::new(format!("{:?}", ctx.state)).into()
+            }
+        }
+
+        let slow = Rc::new(Cell::new(true));
+        let mut app = host(Busy(slow.clone()));
+        while app.runner.core.ctx.state.0 == 0 {
+            app.advance().unwrap();
+            shown(&mut app, PresentOutcome::Presented);
+        }
+        app.dispatch(key('a'));
+        let mut frames = 0;
+        while app.runner.core.ctx.state.1.is_none() {
+            assert_eq!(app.advance().unwrap(), Wait::Now);
+            frames += usize::from(shown(&mut app, PresentOutcome::Presented).is_some());
+        }
+        assert!(
+            app.runner.core.ctx.state.0 < 2500,
+            "{:?}",
+            app.runner.core.ctx.state
+        );
+        slow.set(false);
+        while app.runner.core.ctx.state.0 < 5000 {
+            app.advance().unwrap();
+            frames += usize::from(shown(&mut app, PresentOutcome::Presented).is_some());
+        }
+        assert!(frames > 0);
     }
 
     #[test]

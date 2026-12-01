@@ -45,6 +45,8 @@ pub(super) struct Pass {
     pub(super) dirty: DirtyTracker,
     /// It handled nothing but pointer motion, a drag, or the wheel.
     motion_only: bool,
+    /// Messages are left to process. Their frames keep to the frame clock.
+    pub(super) behind: bool,
     redraw: Option<Redraw>,
     #[cfg(feature = "profiling-tracing")]
     started: Instant,
@@ -78,6 +80,7 @@ impl Pass {
         Self {
             dirty: DirtyTracker::default(),
             motion_only: false,
+            behind: false,
             redraw: None,
             #[cfg(feature = "profiling-tracing")]
             started: Instant::now(),
@@ -98,7 +101,7 @@ impl Pass {
     pub(super) fn frame(&self) -> HeldFrame {
         HeldFrame {
             level: self.dirty.level(),
-            continuous: (self.dirty.continuous_frame() || self.motion_only)
+            continuous: (self.dirty.continuous_frame() || self.motion_only || self.behind)
                 && self.redraw.is_none(),
             devtools_only: self.dirty.devtools_input_only(),
         }
@@ -297,7 +300,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Run the updates an event caused.
     pub(super) fn run_updates(&mut self, pass: &mut Pass) -> Result<()> {
-        self.drain_messages_and_commands(&mut pass.dirty)?;
+        pass.behind = self.process_messages_in_time(&mut pass.dirty)?;
         if self.apply_framework_commands() {
             pass.dirty.mark_full();
         }
