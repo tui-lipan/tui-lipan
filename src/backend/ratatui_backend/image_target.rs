@@ -2,35 +2,55 @@
 //!
 //! A paint is told beforehand ([`RenderContext::images`]) and, once it ends, has left there what it
 //! made of them: for a terminal, the native graphics scene its backend presents with the cells; for
-//! a capture, the pictures it drew.
+//! a capture, the pictures it drew; for a host that draws images itself, where they all go.
 //!
 //! [`RenderContext::images`]: super::render::RenderContext::images
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "image")]
 use std::cell::{Cell, RefCell};
 #[cfg(feature = "terminal-images")]
 use std::collections::HashSet;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "image")]
 use std::rc::Rc;
 
 #[cfg(feature = "terminal-images")]
 use crate::core::node::NodeId;
+use crate::host::PixelSize;
 
+#[cfg(feature = "image")]
+use super::renderers::image::RecordedScene;
 #[cfg(feature = "terminal-images")]
 use super::renderers::image::{CaptureImageDraw, CommittedPlans, DesiredScene};
 
 /// See the [module](self).
 #[derive(Clone, Default)]
 pub(crate) struct ImageTarget {
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "image")]
     to: ImagesTo,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "image")]
 #[derive(Clone)]
+#[cfg_attr(not(feature = "terminal-images"), derive(Default))]
 enum ImagesTo {
+    #[cfg(feature = "terminal-images")]
     Terminal(TerminalTarget),
+    /// A terminal whose images are cells.
+    #[cfg(not(feature = "terminal-images"))]
+    #[default]
+    Terminal,
+    #[cfg(feature = "terminal-images")]
     Capture(Rc<RefCell<Vec<CaptureImageDraw>>>),
+    Host(HostTarget),
+}
+
+/// A host that draws images itself, and what paints recorded for it.
+#[cfg(feature = "image")]
+#[derive(Clone)]
+struct HostTarget {
+    cell: PixelSize,
+    recorded: Rc<RefCell<Vec<RecordedScene>>>,
+    deferred: Rc<Cell<bool>>,
 }
 
 #[cfg(feature = "terminal-images")]
@@ -107,11 +127,69 @@ impl ImageTarget {
         }
     }
 
+    /// Record where images go, for a host with cells of `cell` pixels that draws them itself. Read
+    /// them with [`Self::take_recorded`].
+    #[cfg_attr(not(feature = "image"), allow(unused_variables))]
+    pub(crate) fn host(cell: PixelSize) -> Self {
+        Self {
+            #[cfg(feature = "image")]
+            to: ImagesTo::Host(HostTarget {
+                cell,
+                recorded: Rc::default(),
+                deferred: Rc::default(),
+            }),
+        }
+    }
+
+    /// The cell size of a host that draws images itself.
+    #[cfg(feature = "image")]
+    pub(crate) fn host_cell(&self) -> Option<PixelSize> {
+        match &self.to {
+            ImagesTo::Host(host) => Some(host.cell),
+            _ => None,
+        }
+    }
+
+    /// Whether a host draws the images itself.
+    pub(crate) fn is_host(&self) -> bool {
+        #[cfg(feature = "image")]
+        {
+            self.host_cell().is_some()
+        }
+        #[cfg(not(feature = "image"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "image")]
+    pub(crate) fn finish_host(&self, scene: RecordedScene) {
+        if let ImagesTo::Host(host) = &self.to {
+            host.recorded.borrow_mut().push(scene);
+        }
+    }
+
+    /// What paints recorded for a host since the last call, in order.
+    #[cfg(feature = "image")]
+    pub(crate) fn take_recorded(&self) -> Vec<RecordedScene> {
+        match &self.to {
+            ImagesTo::Host(host) => host.recorded.take(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Record pictures instead of encoding them for a host. Read them with [`Self::captured`].
     pub(crate) fn capture() -> Self {
-        Self {
-            #[cfg(feature = "terminal-images")]
-            to: ImagesTo::Capture(Rc::default()),
+        #[cfg(feature = "terminal-images")]
+        {
+            Self {
+                to: ImagesTo::Capture(Rc::default()),
+            }
+        }
+        // Without terminal images, a capture's images are its cells.
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            Self::default()
         }
     }
 
@@ -119,7 +197,7 @@ impl ImageTarget {
     pub(crate) fn as_terminal(&self) -> Option<&TerminalTarget> {
         match &self.to {
             ImagesTo::Terminal(target) => Some(target),
-            ImagesTo::Capture(_) => None,
+            ImagesTo::Capture(_) | ImagesTo::Host(_) => None,
         }
     }
 
@@ -140,13 +218,24 @@ impl ImageTarget {
         }
     }
 
-    /// Whether a partial paint since the last call left a terminal's current images unpresented.
-    /// The runner answers with a complete paint, so they cannot wait for unrelated input or a
-    /// layout change.
-    #[cfg(feature = "terminal-images")]
+    /// Ask for a complete paint: a partial one could not present an image as it is now.
+    #[cfg(feature = "image")]
+    pub(crate) fn defer(&self) {
+        if let ImagesTo::Host(host) = &self.to {
+            host.deferred.set(true);
+        }
+    }
+
+    /// Whether a partial paint since the last call left images as they were. The runner answers
+    /// with a complete paint, so they cannot wait for unrelated input or a layout change.
+    #[cfg(feature = "image")]
     pub(crate) fn take_deferred(&self) -> bool {
-        self.as_terminal()
-            .is_some_and(|target| target.link.deferred.replace(false))
+        match &self.to {
+            #[cfg(feature = "terminal-images")]
+            ImagesTo::Terminal(target) => target.link.deferred.replace(false),
+            ImagesTo::Host(host) => host.deferred.replace(false),
+            _ => false,
+        }
     }
 
     #[cfg(feature = "terminal-images")]
@@ -161,7 +250,7 @@ impl ImageTarget {
     pub(crate) fn captured(&self) -> Vec<CaptureImageDraw> {
         match &self.to {
             ImagesTo::Capture(captured) => captured.take(),
-            ImagesTo::Terminal(_) => Vec::new(),
+            ImagesTo::Terminal(_) | ImagesTo::Host(_) => Vec::new(),
         }
     }
 

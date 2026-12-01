@@ -1,0 +1,506 @@
+//! The images of the retained frame, for a host that draws them itself.
+
+use std::collections::HashMap;
+
+use ratatui::layout::Rect as RRect;
+
+use crate::backend::ratatui_backend::renderers::image::{
+    CellRun, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
+};
+use crate::host::{
+    ImagePlacement, ImagePlane, ImageRevision, ImageSourceKey, PixelRect, PixelSize, RegionId,
+    SceneData,
+};
+
+/// What paints recorded, and the names a host knows it by.
+#[derive(Default)]
+pub(super) struct HostImages {
+    images: Vec<RecordedImage>,
+    keys: HashMap<SourceIdentity, ImageSourceKey>,
+    next_key: u64,
+}
+
+/// A partial paint could not tell where an image shows now. Only a complete one can.
+pub(super) struct NeedsCompletePaint;
+
+impl HostImages {
+    /// Take over a paint's images. The scene to present is stale after this, unless nothing was
+    /// painted that has any.
+    pub(super) fn record(&mut self, scene: RecordedScene) -> Result<(), NeedsCompletePaint> {
+        let Some(areas) = &scene.areas else {
+            self.images = scene.images;
+            return Ok(());
+        };
+        let mut result = Ok(());
+        for owner in scene.owners {
+            let painted = scene.images.iter().filter(|image| image.owner.0 == owner);
+            if !self.repaint(owner, areas, painted) {
+                result = Err(NeedsCompletePaint);
+            }
+        }
+        result
+    }
+
+    /// Take over an owner's images from a paint of `areas`, where that says all there is to know:
+    /// the images are where they were and no backdrop, which a partial paint sees only part of,
+    /// recolors them.
+    fn repaint<'a>(
+        &mut self,
+        owner: crate::core::node::NodeId,
+        areas: &[RRect],
+        painted: impl Iterator<Item = &'a RecordedImage> + Clone,
+    ) -> bool {
+        let recolored =
+            |image: &RecordedImage| matches!(image.identity, SourceIdentity::Recolored(..));
+        let mine = |image: &&mut RecordedImage| image.owner.0 == owner;
+        let known = self.images.iter().filter(|image| image.owner.0 == owner);
+        let count = known.clone().count();
+        let comparable = painted.clone().count() == count
+            && known.zip(painted.clone()).all(|(known, painted)| {
+                known.same_place(painted) && !recolored(known) && !recolored(painted)
+            });
+        if !comparable {
+            return false;
+        }
+        for (known, painted) in self.images.iter_mut().filter(mine).zip(painted) {
+            known.identity = painted.identity.clone();
+            known.revision = painted.revision;
+            known.pixels = painted.pixels.clone();
+            repaint_runs(&mut known.visible, areas, &painted.visible);
+        }
+        true
+    }
+
+    /// The scene a host draws, which differs from `previous` only where a host would.
+    pub(super) fn scene(&mut self, cell: PixelSize, previous: &SceneData) -> SceneData {
+        let mut scene = SceneData::default();
+        let mut keys = HashMap::new();
+        let mut revisions = HashMap::new();
+        let mut order: Vec<_> = self
+            .images
+            .iter()
+            .filter_map(|image| Some((image, pixel_region(image, cell)?)))
+            .collect();
+        order.sort_by_key(|(image, _)| (image.above_text, image.z));
+        for (image, region) in order {
+            // One image can show at two revisions, such as a live pane beside a frozen copy of it.
+            let revision = *revisions.entry(&image.identity).or_insert(image.revision);
+            let identity = if revision == image.revision {
+                image.identity.clone()
+            } else {
+                SourceIdentity::Frozen(Box::new(image.identity.clone()), image.revision)
+            };
+            let key = *keys.entry(identity).or_insert_with_key(|identity| {
+                self.keys.get(identity).copied().unwrap_or_else(|| {
+                    self.next_key += 1;
+                    ImageSourceKey::new(self.next_key)
+                })
+            });
+            let revision = ImageRevision::new(image.revision);
+            scene.placements.push(ImagePlacement {
+                source: key,
+                revision,
+                source_rect: image.source_rect,
+                dest: image.dest,
+                visible: RegionId(u32::try_from(scene.regions.len()).unwrap_or(u32::MAX)),
+                plane: if image.above_text {
+                    ImagePlane::AboveText
+                } else {
+                    ImagePlane::BelowText
+                },
+                z: image.z,
+            });
+            scene.regions.push(region);
+            let pixels = previous
+                .placements
+                .iter()
+                .any(|placement| placement.source == key && placement.revision == revision)
+                .then(|| previous.source(key).cloned())
+                .flatten()
+                .unwrap_or_else(|| image.pixels.clone());
+            scene.sources.push((key, pixels));
+        }
+        scene.sources.sort_by_key(|(key, _)| *key);
+        scene.sources.dedup_by_key(|(key, _)| *key);
+        self.keys = keys;
+        scene
+    }
+}
+
+/// The part of an image that shows, in pixels. `None` when none of it does.
+fn pixel_region(image: &RecordedImage, cell: PixelSize) -> Option<Vec<PixelRect>> {
+    let mut rects: Vec<(CellRun, u16)> = Vec::new();
+    // The rectangles that reach the row above the one being looked at.
+    let mut open: Vec<usize> = Vec::new();
+    let mut row = None;
+    let mut next_open = Vec::new();
+    for &run in &image.visible {
+        if row != Some(run.row) {
+            let follows = row.is_some_and(|row: u16| row.checked_add(1) == Some(run.row));
+            open = if follows {
+                std::mem::take(&mut next_open)
+            } else {
+                next_open.clear();
+                Vec::new()
+            };
+            row = Some(run.row);
+        }
+        let above = open.iter().copied().find(|&index| {
+            let (above, _) = rects[index];
+            above.left == run.left && above.right == run.right
+        });
+        let index = match above {
+            Some(index) => {
+                rects[index].1 += 1;
+                index
+            }
+            None => {
+                rects.push((run, 1));
+                rects.len() - 1
+            }
+        };
+        next_open.push(index);
+    }
+    let span = |start: u16, count: u16, cell: u32, within: i32, length: u32| {
+        let start = i64::from(start) * i64::from(cell);
+        let end = start + i64::from(count) * i64::from(cell);
+        let start = start.max(i64::from(within));
+        let end = end.min(i64::from(within) + i64::from(length));
+        let size = u32::try_from(end - start).ok().filter(|size| *size > 0)?;
+        Some((i32::try_from(start).ok()?, size))
+    };
+    let region: Vec<_> = rects
+        .into_iter()
+        .filter_map(|(run, rows)| {
+            let dest = image.dest;
+            let (x, width) = span(
+                run.left,
+                run.right - run.left,
+                cell.width,
+                dest.x,
+                dest.width,
+            )?;
+            let (y, height) = span(run.row, rows, cell.height, dest.y, dest.height)?;
+            Some(PixelRect {
+                x,
+                y,
+                width,
+                height,
+            })
+        })
+        .collect();
+    (!region.is_empty()).then_some(region)
+}
+
+#[cfg(all(test, feature = "terminal-images"))]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use base64::Engine as _;
+
+    use crate::host::{ImagePlane, PixelRect, PixelSize, PresentOutcome, PresentationFrame};
+    use crate::prelude::*;
+    use crate::{TerminalCellSize, TerminalScreen, TerminalScreenHandle, TestBackend};
+
+    const CELL: PixelSize = PixelSize {
+        width: 10,
+        height: 20,
+    };
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> PixelRect {
+        PixelRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// A pane 8 cells by 4, with whatever the test puts over it.
+    #[derive(Clone)]
+    struct Pane {
+        screen: Rc<RefCell<TerminalScreen>>,
+        over: fn() -> Vec<Element>,
+    }
+
+    impl Component for Pane {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let screen = TerminalScreenHandle::new(Rc::clone(&self.screen));
+            let mut layers = ZStack::new().child(Terminal::new().border(false).screen(screen));
+            for over in (self.over)() {
+                layers = layers.child(over);
+            }
+            layers.into()
+        }
+    }
+
+    fn pane(output: &str, over: fn() -> Vec<Element>) -> (Pane, TestBackend<Pane>) {
+        let mut screen = TerminalScreen::new(4, 8, 0);
+        screen.set_cell_size(TerminalCellSize::new(10, 20));
+        screen.process_bytes(output.as_bytes());
+        let pane = Pane {
+            screen: Rc::new(RefCell::new(screen)),
+            over,
+        };
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 4,
+        };
+        let mut backend = TestBackend::new_with_viewport(pane.clone(), viewport);
+        backend.render();
+        (pane, backend)
+    }
+
+    /// Transmit and place `size` pixels of `rgb`.
+    fn image(keys: &str, size: (u32, u32), rgb: [u8; 3]) -> String {
+        let pixels = rgb.repeat((size.0 * size.1) as usize);
+        let payload = base64::engine::general_purpose::STANDARD.encode(pixels);
+        let (s, v) = size;
+        format!("\x1b_Ga=T,f=24,q=2,C=1,s={s},v={v},{keys};{payload}\x1b\\")
+    }
+
+    fn present<C: Component, R>(
+        backend: &mut TestBackend<C>,
+        read: impl FnOnce(&PresentationFrame<'_>) -> R,
+    ) -> R {
+        let mut result = None;
+        assert!(backend.present(CELL, |frame| {
+            for cell in frame.surfaces[0].cells.rows().flatten() {
+                assert!(
+                    !cell.symbol().contains('\u{fdd1}'),
+                    "a mark was left behind"
+                );
+            }
+            result = Some(read(frame));
+            PresentOutcome::Presented
+        }));
+        result.expect("a frame was shown")
+    }
+
+    fn text(frame: &PresentationFrame<'_>, row: u16) -> String {
+        let cells = frame.surfaces[0].cells.row(row);
+        cells.map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn a_pane_s_images_keep_their_pixels_place_and_the_text_around_them() {
+        let output = format!(
+            "\x1b[2;1Hlong text\x1b[2;3H{}\x1b[1;1H{}",
+            image("i=1,X=3,Y=5,z=-1", (17, 23), [9, 8, 7]),
+            image("i=2,z=4", (10, 20), [1, 2, 3]),
+        );
+        let (_, mut backend) = pane(&output, Vec::new);
+        present(&mut backend, |frame| {
+            let images = frame.surfaces[0].images;
+            let placed: Vec<_> = images
+                .placements()
+                .iter()
+                .map(|image| (image.plane, image.z, image.dest, image.source_rect))
+                .collect();
+            assert_eq!(
+                placed,
+                [
+                    (
+                        ImagePlane::BelowText,
+                        -1,
+                        rect(23, 25, 17, 23),
+                        rect(0, 0, 17, 23)
+                    ),
+                    (
+                        ImagePlane::AboveText,
+                        4,
+                        rect(0, 0, 10, 20),
+                        rect(0, 0, 10, 20)
+                    ),
+                ]
+            );
+            let below = &images.placements()[0];
+            assert_eq!(images.region(below.visible), [rect(23, 25, 17, 23)]);
+            let pixels = images.pixels(below.source).unwrap();
+            assert_eq!((pixels.width(), pixels.height()), (17, 23));
+            assert_eq!(&pixels.data()[..4], [9, 8, 7, 255]);
+            assert_eq!(text(frame, 1), "long tex");
+        });
+    }
+
+    #[test]
+    fn what_is_painted_over_an_image_hides_it_there() {
+        let (_, mut backend) = pane(&image("i=1,z=1", (80, 80), [1, 2, 3]), || {
+            vec![
+                Text::new("X")
+                    .width(Length::Px(1))
+                    .height(Length::Px(1))
+                    .into(),
+            ]
+        });
+        present(&mut backend, |frame| {
+            let images = frame.surfaces[0].images;
+            assert_eq!(images.placements().len(), 1);
+            let region = images.region(images.placements()[0].visible);
+            let shown: u32 = region.iter().map(|rect| rect.width * rect.height).sum();
+            assert_eq!(shown, 80 * 80 - 10 * 20, "{region:?}");
+            let x = frame.surfaces[0].cells.rows().flatten();
+            assert_eq!(x.filter(|cell| cell.symbol() == "X").count(), 1);
+        });
+    }
+
+    #[test]
+    fn new_pixels_are_a_change_of_the_image_alone() {
+        let (pane, mut backend) = pane(&image("i=1,p=1", (10, 20), [1, 2, 3]), Vec::new);
+        let first = present(&mut backend, |frame| {
+            frame.surfaces[0].images.placements()[0]
+        });
+        assert!(!backend.present(CELL, |_| unreachable!("the host shows everything")));
+
+        let next = image("i=1,p=1", (10, 20), [4, 5, 6]);
+        pane.screen
+            .borrow_mut()
+            .process_bytes(format!("\x1b[H{next}").as_bytes());
+        backend.refresh_live_terminals();
+        let check = |frame: &PresentationFrame<'_>| {
+            let surface = &frame.surfaces[0];
+            assert!(surface.images_changed);
+            let next = surface.images.placements()[0];
+            assert_eq!((next.source, next.dest), (first.source, first.dest));
+            assert_ne!(next.revision, first.revision);
+            let pixels = surface.images.pixels(next.source).unwrap();
+            assert_eq!(&pixels.data()[..4], [4, 5, 6, 255]);
+            assert_eq!(surface.damage, crate::host::Damage::Rows(&[]));
+        };
+        // Until it shows, it is part of the next frame.
+        assert!(backend.present(CELL, |frame| {
+            check(frame);
+            PresentOutcome::NotPresented
+        }));
+        present(&mut backend, check);
+        assert!(!backend.present(CELL, |_| unreachable!("the host shows everything")));
+
+        // A host that lost what it had needs the images again, whatever the frame changed.
+        pane.screen.borrow_mut().process_bytes(b"\x1b[4;1Hx");
+        backend.refresh_live_terminals();
+        assert!(backend.present(CELL, |frame| {
+            assert!(!frame.surfaces[0].images_changed);
+            PresentOutcome::Lost
+        }));
+        present(&mut backend, |frame| {
+            assert!(frame.surfaces[0].images_changed);
+            assert_eq!(frame.surfaces[0].damage, crate::host::Damage::Full);
+        });
+    }
+
+    #[test]
+    fn a_backdrop_recolors_the_image_under_it() {
+        let (_, mut backend) = pane(&image("i=1,z=1", (80, 80), [200, 100, 50]), || {
+            vec![
+                VStack::new()
+                    .child(
+                        Canvas::new()
+                            .style(Style::new().dim_by(0.5))
+                            .height(Length::Px(2)),
+                    )
+                    .child(Spacer::new())
+                    .into(),
+            ]
+        });
+        present(&mut backend, |frame| {
+            let images = frame.surfaces[0].images;
+            let placement = images.placements()[0];
+            let pixels = images.pixels(placement.source).unwrap();
+            let pixel = |row: usize| {
+                let start = row * pixels.stride();
+                pixels.data()[start..start + 3].to_vec()
+            };
+            let rows: Vec<_> = (0..80).map(pixel).collect();
+            let dimmed = rows.iter().filter(|rgb| rgb[..] == [100, 50, 25]).count();
+            let plain = rows.iter().filter(|rgb| rgb[..] == [200, 100, 50]).count();
+            assert_eq!(
+                (dimmed, plain),
+                (40, 40),
+                "two rows of cells each: {rows:?}"
+            );
+        });
+    }
+
+    #[derive(Clone)]
+    struct Pictures;
+
+    impl Component for Pictures {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(40, 20, image::Rgba([1, 2, 3, 128]))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            let bytes: std::sync::Arc<[u8]> = bytes.into_inner().into();
+            let picture = |fit, width| {
+                Image::from_bytes(std::sync::Arc::clone(&bytes))
+                    .fit(fit)
+                    .width(Length::Px(width))
+                    .height(Length::Px(2))
+            };
+            VStack::new()
+                .child(picture(ImageFit::Scale, 8))
+                .child(picture(ImageFit::Cover, 4))
+                .child(picture(ImageFit::Crop, 8))
+                .into()
+        }
+    }
+
+    #[test]
+    fn image_widgets_fit_their_pictures() {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 6,
+        };
+        let mut backend = TestBackend::new_with_viewport(Pictures, viewport);
+        backend.render();
+        present(&mut backend, |frame| {
+            let images = frame.surfaces[0].images;
+            let placed: Vec<_> = images
+                .placements()
+                .iter()
+                .map(|image| (image.source_rect, image.dest))
+                .collect();
+            assert_eq!(
+                placed,
+                [
+                    (rect(0, 0, 40, 20), rect(0, 0, 80, 40)),
+                    (rect(10, 0, 20, 20), rect(0, 40, 40, 40)),
+                    (rect(0, 0, 40, 20), rect(0, 80, 40, 20)),
+                ]
+            );
+            let sources: std::collections::HashSet<_> = images
+                .placements()
+                .iter()
+                .map(|image| image.source)
+                .collect();
+            assert_eq!(sources.len(), 1, "one picture is one image");
+            let pixels = images.pixels(images.placements()[0].source).unwrap();
+            assert_eq!(&pixels.data()[..4], [1, 2, 3, 128]);
+        });
+    }
+}

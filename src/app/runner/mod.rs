@@ -77,7 +77,6 @@ mod key_dispatch;
 mod messages;
 mod mouse_clicks;
 mod overlay;
-pub(crate) mod presentation;
 mod render_service;
 mod scroll_optimize;
 mod surface_driver;
@@ -695,7 +694,7 @@ pub struct AppRunner<C: Component> {
     skip_draw: bool,
     host_frame_presented: bool,
     /// The latest paint, and what of it the host has not shown.
-    pub(crate) presentation: presentation::Presentation,
+    pub(crate) presentation: crate::app::presentation::Presentation,
     /// Where the latest draw left its images.
     pub(crate) images: crate::backend::ratatui_backend::image_target::ImageTarget,
     #[cfg(feature = "terminal-images")]
@@ -2751,7 +2750,7 @@ impl<C: Component> AppRunner<C> {
                 }
                 // The last partial paint kept a terminal's previous native image. Present the
                 // pending replacement now rather than when unrelated input next arrives.
-                #[cfg(feature = "terminal-images")]
+                #[cfg(feature = "image")]
                 if self.images.take_deferred() {
                     dirty.mark_paint();
                 }

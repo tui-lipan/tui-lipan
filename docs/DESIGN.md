@@ -259,7 +259,7 @@ scrollbars, and widget-specific painting.
 ### Frame contract
 
 A draw paints into Ratatui's buffer, and the paint goes into the runner's `Presentation`
-(`src/app/runner/presentation.rs`): the retained frame, what of it the host has not shown, and the
+(`src/app/presentation.rs`): the retained frame, what of it the host has not shown, and the
 presentation tokens that wait for that. Frames are handed out under a generation
 ([`host::PresentationFrame`](hosting.md)). The terminal answers `Presented` only when the flush
 succeeded and nothing of the frame was discarded, and `Lost` otherwise. Image uploads and retired
@@ -279,6 +279,20 @@ terminal is sent them. `cell_extras.rs` keeps them:
   anything diffs the buffer.
 - `RetainedFrame` owns cells and table after that. Scrolls and partial paints go through it, and
   it records damage by comparing.
+
+#### Images
+
+A paint is told where its images go (`image_target.rs`), and leaves them there when it ends:
+
+- A terminal backend gets the native graphics scene of the terminal panes that qualify for Kitty
+  placements: exact pixel geometry, a measured cell size, no overlap within a z plane, at most 512
+  regions. Everything else is composed into cells. The scene is committed when the flush succeeds.
+- A host that draws images itself gets all of them, with none of those rules. The paint marks the
+  cells an image covers, so that what is painted later over a cell hides the image there, and
+  restores their text at the end (`renderers/image/host_scene.rs`). `HostImages` keeps the scene
+  across partial paints and names its sources. A partial paint that cannot tell where an image shows
+  asks for a complete one.
+- A capture gets the pictures.
 
 In tests, every partial paint is compared with a full one, and every frame's damage is applied to
 what the previous frame showed.

@@ -10,13 +10,17 @@ use std::ops::{Deref, Range};
 use ratatui::buffer::{Buffer, Cell};
 
 use crate::backend::ratatui_backend::cell_extras::{CellExtras, embed};
+use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::host::{
-    CellGrid, Cursor, Damage, PixelSize, PresentOutcome, PresentationFrame, RowDamage, Surface,
-    cell_width,
+    CellGrid, Cursor, Damage, ImageScene, PixelSize, PresentOutcome, PresentationFrame, RowDamage,
+    SceneData, Surface, cell_width,
 };
 use crate::style::Color;
 #[cfg(feature = "terminal")]
 use crate::widgets::PresentedTerminal;
+
+#[cfg(feature = "image")]
+use super::host_images::HostImages;
 
 /// What changed, as a hull of columns for each row that did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,6 +237,7 @@ fn whole_glyphs(row: &[Cell], mut columns: Range<u16>) -> Range<u16> {
 struct Changes {
     damage: DamageLog,
     cursor: bool,
+    images: bool,
     #[cfg(feature = "terminal")]
     tokens: Vec<PresentedTerminal>,
 }
@@ -243,7 +248,7 @@ impl Changes {
         let tokens = !self.tokens.is_empty();
         #[cfg(not(feature = "terminal"))]
         let tokens = false;
-        self.damage.is_empty() && !self.cursor && !tokens
+        self.damage.is_empty() && !self.cursor && !self.images && !tokens
     }
 
     /// Keep the newest token of each terminal.
@@ -266,17 +271,22 @@ impl Changes {
     fn merge(&mut self, later: Self) {
         self.damage.merge(later.damage);
         self.cursor |= later.cursor;
+        self.images |= later.images;
         #[cfg(feature = "terminal")]
         self.hold(later.tokens);
     }
 }
 
 /// The retained frame on its way to a host.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Presentation {
     /// The latest paint. `None` when nothing painted so far still holds.
     pub(crate) frame: Option<RetainedFrame>,
     cursor: Option<Cursor>,
+    /// What a host that draws images itself draws.
+    scene: SceneData,
+    #[cfg(feature = "image")]
+    images: HostImages,
     generation: u64,
     /// Not yet handed out, besides the retained frame's own damage.
     pending: Changes,
@@ -291,6 +301,7 @@ impl Presentation {
     pub(crate) fn invalidate(&mut self) {
         self.frame = None;
         self.pending.damage = DamageLog::Full;
+        self.pending.images = true;
     }
 
     /// Take over a whole paint.
@@ -299,6 +310,42 @@ impl Presentation {
             Some(frame) => frame.replace(cells, extras),
             None => self.frame = Some(RetainedFrame::new(cells.clone(), extras)),
         }
+    }
+
+    /// Take over the images paints left with `target`, if it is a host that draws them.
+    #[cfg_attr(not(feature = "image"), allow(unused_variables))]
+    pub(crate) fn take_images(&mut self, target: &ImageTarget) {
+        #[cfg(feature = "image")]
+        if let Some(cell) = target.host_cell() {
+            let recorded = target.take_recorded();
+            if recorded.is_empty() {
+                return;
+            }
+            for scene in recorded {
+                if self.images.record(scene).is_err() {
+                    target.defer();
+                }
+            }
+            let scene = self.images.scene(cell, &self.scene);
+            self.pending.images |= !scene.draws_like(&self.scene);
+            self.scene = scene;
+        }
+    }
+
+    /// The images a host would draw, and where each shows.
+    #[cfg(all(test, feature = "terminal-images"))]
+    pub(crate) fn scene_for_test(
+        &self,
+    ) -> (
+        Vec<crate::host::ImagePlacement>,
+        Vec<Vec<crate::host::PixelRect>>,
+    ) {
+        (self.scene.placements.clone(), self.scene.regions.clone())
+    }
+
+    /// Whether a host draws any image of the frame.
+    pub(crate) fn has_images(&self) -> bool {
+        !self.scene.placements.is_empty()
     }
 
     /// Where the latest paint left the cursor.
@@ -341,6 +388,8 @@ impl Presentation {
             surfaces: vec![Surface::whole(
                 CellGrid::new(&frame.cells, &frame.extras),
                 changes.damage.as_damage(),
+                ImageScene::new(&self.scene),
+                changes.images,
                 cell_size,
             )],
             cursor: self.cursor,
@@ -369,6 +418,7 @@ impl Presentation {
             PresentOutcome::Lost => {
                 changes.damage = DamageLog::Full;
                 changes.cursor = true;
+                changes.images = true;
                 Released::default()
             }
         };

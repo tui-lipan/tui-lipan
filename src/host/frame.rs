@@ -13,6 +13,8 @@ use crate::capture::{CellModifiers, CursorShape, UnderlineStyle};
 use crate::core::node::NodeId;
 use crate::style::Color;
 
+use super::ImageScene;
+
 /// One painted frame: what a host shows until the next one.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -42,15 +44,27 @@ pub struct Surface<'a> {
     pub clip: PixelRect,
     /// From `0.0`, invisible, to `1.0`.
     pub opacity: f32,
-    /// The surface's cells.
+    /// The surface's cells. Those an image covers hold what is under it.
     pub cells: CellGrid<'a>,
+    /// The surface's images, over its cells.
+    pub images: ImageScene<'a>,
     /// What changed since the last frame the host reported as presented.
+    ///
+    /// Does not count images: see [`Self::images_changed`].
     pub damage: Damage<'a>,
+    /// Whether an image, where one shows, or its pixels changed since that frame.
+    pub images_changed: bool,
 }
 
 impl<'a> Surface<'a> {
     /// The one surface of a frame that is not split.
-    pub(crate) fn whole(cells: CellGrid<'a>, damage: Damage<'a>, cell: PixelSize) -> Self {
+    pub(crate) fn whole(
+        cells: CellGrid<'a>,
+        damage: Damage<'a>,
+        images: ImageScene<'a>,
+        images_changed: bool,
+        cell: PixelSize,
+    ) -> Self {
         Self {
             id: SurfaceId::FRAME,
             origin: PixelPoint::default(),
@@ -62,7 +76,9 @@ impl<'a> Surface<'a> {
             },
             opacity: 1.0,
             cells,
+            images,
             damage,
+            images_changed,
         }
     }
 }

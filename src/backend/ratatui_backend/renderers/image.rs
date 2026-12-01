@@ -1,4 +1,6 @@
+mod host_scene;
 mod paint_state;
+pub(crate) use host_scene::{CellRun, RecordedImage, RecordedScene, SourceIdentity, repaint_runs};
 pub(crate) use paint_state::ImagePaintState;
 #[cfg(feature = "terminal-images")]
 mod composed_scene;
@@ -56,6 +58,7 @@ use crate::backend::ratatui_backend::image_support;
 use crate::backend::ratatui_backend::renderers::image_effects::ReplayedEffect;
 #[cfg(feature = "terminal-images")]
 use crate::backend::ratatui_backend::shared_frame::{self, SharedFrame};
+use crate::host::PixelSize;
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Rect, Theme};
 use crate::widgets::internal::ImageNode;
@@ -151,13 +154,30 @@ impl BackdropMask {
         let row_of: Vec<u32> = (0..height)
             .map(|y| cell_of(y, height, fitted_h.max(1), cell_h, rows))
             .collect();
+        self.apply_to_cells(image, &column_of, &row_of, flatten)
+    }
 
-        let mut cell_layers = vec![0u64; (columns * rows) as usize];
+    /// [`Self::apply`], for pixels whose columns and rows land in the mask's `column_of` and
+    /// `row_of`. Those outside the mask stay as they are.
+    fn apply_to_cells(
+        &self,
+        image: &image::DynamicImage,
+        column_of: &[u32],
+        row_of: &[u32],
+        flatten: Option<(u8, u8, u8)>,
+    ) -> image::DynamicImage {
+        // One column and row more than the mask has, which no layer covers, stand for the outside.
+        let (columns, rows) = (u32::from(self.columns), u32::from(self.rows));
+        let stride = columns + 1;
+        let inside = |cells: &[u32], limit: u32| -> Vec<u32> {
+            cells.iter().map(|&cell| cell.min(limit)).collect()
+        };
+        let (column_of, row_of) = (inside(column_of, columns), inside(row_of, rows));
+        let mut cell_layers = vec![0u64; (stride * (rows + 1)) as usize];
         for (bit, (rect, _)) in self.layers.iter().enumerate() {
             for y in rect.top()..rect.bottom().min(self.rows) {
                 for x in rect.left()..rect.right().min(self.columns) {
-                    cell_layers[usize::from(y) * usize::from(self.columns) + usize::from(x)] |=
-                        1 << bit;
+                    cell_layers[(u32::from(y) * stride + u32::from(x)) as usize] |= 1 << bit;
                 }
             }
         }
@@ -165,7 +185,7 @@ impl BackdropMask {
         let mut recolorer = Recolorer::new(self);
         let mut recolor = |layers: u64, rgb: [u8; 3]| recolorer.recolor(layers, rgb);
         let layers_at = |x: u32, y: u32| {
-            cell_layers[(row_of[y as usize] * columns + column_of[x as usize]) as usize]
+            cell_layers[(row_of[y as usize] * stride + column_of[x as usize]) as usize]
         };
 
         if let (image::DynamicImage::ImageRgb8(rgb), None) = (image, flatten) {
@@ -552,7 +572,6 @@ fn capture_cell_shows_image(
 }
 
 /// Columns of `y` in `[x0, x1)` that no occlusion covers, as half-open spans.
-#[cfg(feature = "terminal-images")]
 fn uncovered_x_spans(x0: u16, x1: u16, y: u16, holes: &[ratatui::layout::Rect]) -> Vec<(u16, u16)> {
     if x0 >= x1 {
         return Vec::new();
@@ -2644,7 +2663,17 @@ fn fit_pixels_proportionally(
     (new_w, new_h)
 }
 
-fn resolve_image_render_rect(node: &ImageNode, bounds: Rect) -> Rect {
+/// The cell size the terminal's images are laid out with.
+fn terminal_cell() -> PixelSize {
+    let font = image_support::picker_snapshot().font_size();
+    PixelSize {
+        width: u32::from(font.width),
+        height: u32::from(font.height),
+    }
+}
+
+/// The cells an image is drawn over, at `cell` pixels each.
+fn resolve_image_render_rect(node: &ImageNode, bounds: Rect, cell: PixelSize) -> Rect {
     let Some(image) = node.current_image() else {
         return bounds;
     };
@@ -2652,10 +2681,7 @@ fn resolve_image_render_rect(node: &ImageNode, bounds: Rect) -> Rect {
         return bounds;
     }
 
-    let picker = image_support::picker_snapshot();
-    let font_size = picker.font_size();
-    let cell_w = u32::from(font_size.width.max(1));
-    let cell_h = u32::from(font_size.height.max(1));
+    let (cell_w, cell_h) = (cell.width.max(1), cell.height.max(1));
 
     let image_w = image.width();
     let image_h = image.height();
@@ -2953,6 +2979,26 @@ fn resolve_protocol_async(
 pub(crate) struct TerminalImageRender {
     pub(crate) alive: Option<Arc<AtomicBool>>,
     pub(crate) use_placements: bool,
+}
+
+/// Record a terminal's images for a host that draws them, if this paints for one.
+#[cfg(feature = "terminal-images")]
+pub(crate) fn record_terminal_images(
+    f: &mut ratatui::Frame<'_>,
+    owner: crate::core::node::NodeId,
+    placements: &[crate::widgets::TerminalImagePlacement],
+    content: Rect,
+    clip: ratatui::layout::Rect,
+    paint: &mut ImagePaintState,
+) -> bool {
+    let Some(cell) = paint.host_cell() else {
+        return false;
+    };
+    for placement in placements {
+        let image = host_scene::terminal_image(placement, content, cell);
+        paint.record_host_image(f.buffer_mut(), owner, image, clip, true);
+    }
+    true
 }
 
 /// Upload a cell-aligned immutable file without decoding or allocating host shared memory.
@@ -3254,6 +3300,7 @@ pub(crate) fn draw_encoded_region(
 
 pub(crate) fn render_image(
     f: &mut ratatui::Frame<'_>,
+    owner: crate::core::node::NodeId,
     node: &ImageNode,
     theme: &Theme,
     rect: Rect,
@@ -3275,7 +3322,8 @@ pub(crate) fn render_image(
     // that the image keeps its natural size.  Using the clipped draw_rect
     // would shrink the image when it is partially scrolled out of a
     // ScrollView.
-    let image_rect = resolve_image_render_rect(node, rect);
+    let cell = paint.host_cell().unwrap_or_else(terminal_cell);
+    let image_rect = resolve_image_render_rect(node, rect, cell);
 
     // The clip rect cuts into the image when it is partly scrolled out of a ScrollView. Only the
     // visible cells are drawn, cut from the image laid out at its full size.
@@ -3295,7 +3343,7 @@ pub(crate) fn render_image(
         style.bg = Some(ratatui::style::Color::Rgb(r, g, b));
     }
 
-    if image_support::image_rendering_suspended() {
+    if paint.host_cell().is_none() && image_support::image_rendering_suspended() {
         clear_image_region(f, draw_rect, style);
         render_placeholder_frame_clipped(f, image_rect, draw_rect, style, None);
         return;
@@ -3310,6 +3358,17 @@ pub(crate) fn render_image(
             style,
             Some("image decode error"),
         );
+        return;
+    }
+
+    // Half blocks are cells, for a host that draws images too.
+    if node.protocol != ImageProtocol::Halfblocks
+        && paint.host_cell().is_some()
+        && let Some(picture) = node.current_image()
+    {
+        let image = host_scene::widget_image(node, picture, image_rect, cell);
+        let clip = to_ratatui_rect(visible_rect.unwrap_or(image_rect));
+        paint.record_host_image(f.buffer_mut(), owner, image, clip, false);
         return;
     }
 
@@ -3431,7 +3490,7 @@ pub(crate) fn render_image_inline_fallback(
         return;
     }
 
-    let image_rect = resolve_image_render_rect(node, rect);
+    let image_rect = resolve_image_render_rect(node, rect, terminal_cell());
     let fallback_rect = image_rect.intersection(&draw_rect);
     let mut style = to_ratatui_style(resolve_base_style(theme, node.style));
     if style.bg.is_none()
@@ -3895,7 +3954,7 @@ mod tests {
                 w: 40,
                 h: 20,
             };
-            let rect = resolve_image_render_rect(&node, bounds);
+            let rect = resolve_image_render_rect(&node, bounds, terminal_cell());
             (rect.x, rect.y, rect.w, rect.h)
         };
         // 10x20 pixel cells: a 2:1 picture fills the width and half the height.

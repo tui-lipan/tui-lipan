@@ -744,7 +744,7 @@ mod tests {
     fn paint(target: &ImageTarget, partial: bool, paint: impl FnOnce(&mut ImagePaintState)) {
         let mut state = ImagePaintState::begin(target, partial.then_some(&[]));
         paint(&mut state);
-        state.finish(target);
+        state.finish(target, &mut ratatui::buffer::Buffer::default());
     }
 
     const REGION: native_patches::NativeRegion = native_patches::NativeRegion {

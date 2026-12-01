@@ -49,6 +49,50 @@ fn draw(frame: &PresentationFrame<'_>) {
 - Damage is relative to the last frame reported as presented. Drawing it over that frame gives the
   new one, and it never splits a wide glyph.
 
+## Images
+
+`surface.images` holds what to draw over the surface's cells, in order. Nothing in it depends on a
+graphics protocol: terminal panes and `Image` widgets are placed alike. Cells under an image hold
+the text that is there without it.
+
+```rust
+use tui_lipan::host::{ImageScene, ImageSourceKey, ImageRevision, PixelRect};
+
+fn draw_images(
+    images: ImageScene<'_>,
+    has: impl Fn(ImageSourceKey, ImageRevision) -> bool,
+    mut upload: impl FnMut(ImageSourceKey, &[u8], usize),
+    mut draw: impl FnMut(ImageSourceKey, PixelRect, PixelRect, &[PixelRect]),
+) {
+    for image in images.placements() {
+        if !has(image.source, image.revision) {
+            let Some(pixels) = images.pixels(image.source) else {
+                continue;
+            };
+            upload(image.source, pixels.data(), pixels.stride());
+        }
+        draw(
+            image.source,
+            image.source_rect,
+            image.dest,
+            images.region(image.visible),
+        );
+    }
+}
+```
+
+- A `source` names one image for as long as it is shown, and its `revision` the pixels it has.
+  Drop a texture once no placement names its source.
+- Draw `source_rect` scaled into `dest`, clipped to the rectangles of `visible`. Overlays and
+  whatever else was painted over the image are already taken out of them.
+- `plane` is below or above the surface's text, both above cell backgrounds.
+- Pixels under a dimming or tinting backdrop come recolored, as another source.
+- `images_changed` says whether any of this changed since the frame last presented. It is apart
+  from the cells' damage.
+
+`TestBackend::present` paints frames like this without a runner, for tests and for trying a host
+out.
+
 ## Presenting
 
 A host answers each frame by its `generation`:

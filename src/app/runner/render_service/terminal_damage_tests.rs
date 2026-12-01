@@ -18,7 +18,7 @@
 //! Rejected cases assert the typed reason instead. There is nothing to compare when no patch was
 //! ever going to happen, and a reason is a stronger statement than a `None`.
 
-use crate::app::runner::presentation::RetainedFrame;
+use crate::app::presentation::RetainedFrame;
 use std::cell::{Cell as StdCell, RefCell};
 use std::rc::Rc;
 
@@ -3874,4 +3874,80 @@ fn a_frame_waits_for_the_host_to_show_it() {
     assert_eq!(next(runner), Some((5, None)));
     assert_eq!(released(runner, 5, PresentOutcome::Presented), [3]);
     assert_eq!(next(runner), None);
+}
+
+/// A partial paint for a host that draws images leaves the scene a complete one would, or asks for
+/// one when it cannot.
+#[cfg(feature = "terminal-images")]
+#[test]
+fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
+    use crate::backend::ratatui_backend::image_target::ImageTarget;
+    use crate::host::PixelSize;
+    use base64::Engine as _;
+
+    let cell = PixelSize {
+        width: 10,
+        height: 20,
+    };
+    let mut harness = build(PaneCfg::new(), b"\x1b[?25l\x1b[H");
+    let upload = |harness: &mut Harness, at: &str, shade: u8| {
+        let payload =
+            base64::engine::general_purpose::STANDARD.encode([shade, 0, 0].repeat(50 * 60));
+        let mut screen = harness.screen.borrow_mut();
+        screen.set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
+        screen.process_bytes(
+            format!("\x1b[{at}H\x1b_Ga=T,i=7,p=9,f=24,s=50,v=60,z=1,q=2,C=1;{payload}\x1b\\")
+                .as_bytes(),
+        );
+    };
+    let paint = |harness: &mut Harness, rows: Option<std::ops::Range<u16>>| {
+        harness.runner.core.tree.refresh_live_terminals_detailed();
+        let mut terminal = Terminal::new(HostBackend::new(COLS, ROWS)).unwrap();
+        let mut frame = harness.runner.presentation.frame.take();
+        let painted = harness
+            .runner
+            .with_render_context(&StdCell::new(None), |ctx| match rows {
+                Some(rows) => {
+                    let frame = frame.as_mut().expect("a retained frame");
+                    patch_rows(&mut terminal, ctx, frame, frame_area(), rows).unwrap();
+                    None
+                }
+                None => {
+                    let buffer = terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone();
+                    Some((buffer, ctx.extras.take()))
+                }
+            });
+        harness.runner.presentation.frame = frame;
+        if let Some((buffer, extras)) = painted {
+            harness.runner.presentation.painted(&buffer, extras);
+        }
+        let images = harness.runner.images.clone();
+        harness.runner.presentation.take_images(&images);
+    };
+    harness.runner.images = ImageTarget::host(cell);
+    upload(&mut harness, "2;3", 1);
+    paint(&mut harness, None);
+    let (first, shown) = harness.runner.presentation.scene_for_test();
+    assert_eq!(first.len(), 1);
+    assert!(!shown[0].is_empty());
+
+    // New pixels, painted at one row only, and nothing at all at another.
+    upload(&mut harness, "2;3", 2);
+    for rows in [2..3, 0..1] {
+        paint(&mut harness, Some(rows));
+        let (next, regions) = harness.runner.presentation.scene_for_test();
+        assert_eq!(regions, shown);
+        assert_eq!(next[0].source, first[0].source);
+        assert!(!harness.runner.images.take_deferred());
+    }
+    let (partial, _) = harness.runner.presentation.scene_for_test();
+    assert_ne!(partial[0].revision, first[0].revision);
+    paint(&mut harness, None);
+    assert_eq!(harness.runner.presentation.scene_for_test().0, partial);
+
+    // An image that moved is not described by the rows one paint sees of it.
+    upload(&mut harness, "3;3", 3);
+    paint(&mut harness, Some(2..3));
+    assert!(harness.runner.images.take_deferred());
+    assert_eq!(harness.runner.presentation.scene_for_test().0, partial);
 }

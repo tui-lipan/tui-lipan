@@ -1455,6 +1455,7 @@ impl<C: Component> AppRunner<C> {
                 Ok(())
             }
         });
+        presentation.take_images(&self.images);
         self.presentation = presentation;
         self.scroll_diff_snapshot = diff_snapshot;
         draw_result?;
@@ -1533,7 +1534,7 @@ impl<C: Component> AppRunner<C> {
         let full = self.with_render_context(&StdCell::new(None), |ctx| {
             crate::backend::ratatui_backend::capture_render::paint_offscreen(frame.area, ctx)
         });
-        let full = crate::app::runner::presentation::RetainedFrame::new(full.buffer, full.extras);
+        let full = crate::app::presentation::RetainedFrame::new(full.buffer, full.extras);
         assert_eq!(*frame, full, "a partial paint differs from a full one");
     }
 
@@ -1578,12 +1579,15 @@ impl<C: Component> AppRunner<C> {
     /// What the host has yet to show, or `None` when it shows everything.
     pub(crate) fn presentation_frame(&mut self) -> Option<PresentationFrame<'_>> {
         let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
+        let cell_size = PixelSize {
+            width: u32::from(width),
+            height: u32::from(height),
+        };
+        #[cfg(feature = "image")]
+        let cell_size = self.images.host_cell().unwrap_or(cell_size);
         let background = self.resolved_screen_background().and_then(|style| style.bg);
         self.presentation.frame(
-            PixelSize {
-                width: u32::from(width),
-                height: u32::from(height),
-            },
+            cell_size,
             background.map(crate::backend::ratatui_backend::common::from_ratatui_color),
         )
     }

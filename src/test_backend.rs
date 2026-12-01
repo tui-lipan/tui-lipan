@@ -24,6 +24,7 @@ use crate::core::nested::ComponentEvent;
 
 use crate::app::focus_service::{self, FocusRefs, FocusStackEntry, OverlayKey};
 use crate::app::input::focus::FocusDirection;
+use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::callback::Link;
 use crate::capture::CapturedFrame;
 use crate::clipboard::ClipboardConfig;
@@ -32,6 +33,7 @@ use crate::core::element::{Element, Key};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
 use crate::core::node::{NodeId, OverlayRoot};
 use crate::core::runtime_env::TranscriptEntry;
+use crate::host::{PixelSize, PresentOutcome, PresentationFrame};
 use crate::layout::tag::Tag;
 
 /// Borrow `TestBackend`'s focus fields for the shared focus service.
@@ -96,6 +98,7 @@ pub struct TestBackend<C: Component> {
     key_dispatch_state: RuntimeKeyDispatchState,
     framework_effects: Vec<FrameworkSideEffect>,
     host_title: Option<String>,
+    presentation: crate::app::presentation::Presentation,
 }
 
 impl<C> TestBackend<C>
@@ -284,6 +287,7 @@ where
             key_dispatch_state,
             framework_effects: Vec::new(),
             host_title: app.title.clone(),
+            presentation: Default::default(),
         };
 
         backend.core.init();
@@ -1654,6 +1658,76 @@ where
             effect_phase,
             self.screen_background_ratatui(),
         )
+    }
+
+    /// Paint the current frame for a host and let `show` present it.
+    ///
+    /// The frame is what a host outside a terminal gets: cells `cell_size` pixels large, with
+    /// images to draw rather than half blocks. Its damage is relative to the last one `show`
+    /// answered with [`PresentOutcome::Presented`]. Returns `false`, without calling `show`, when
+    /// such a frame shows everything already.
+    ///
+    /// Call [`Self::render`] first so the node tree and layout reflect the latest state.
+    pub fn present(
+        &mut self,
+        cell_size: PixelSize,
+        show: impl FnOnce(&PresentationFrame<'_>) -> PresentOutcome,
+    ) -> bool {
+        use crate::backend::ratatui_backend::capture_render;
+
+        let images = ImageTarget::host(cell_size);
+        let background = self.screen_background_ratatui();
+        let mut presentation = std::mem::take(&mut self.presentation);
+        let cursor = {
+            let _animations = crate::animation::registry::set_render_registry(
+                std::rc::Rc::clone(&self.core.ctx.env().animations),
+                self.core.ctx.env().clock.elapsed(),
+                crate::animation::registry::PaintExtent::Full,
+            );
+            #[cfg(feature = "terminal")]
+            let tokens = crate::widgets::presentation::PresentationScope::begin();
+            let interaction = self.capture_interaction();
+            let painted = capture_render::paint_for_host(
+                &self.core.tree,
+                self.core.viewport(),
+                interaction,
+                background,
+                &images,
+            );
+            #[cfg(feature = "terminal")]
+            presentation.hold_tokens(tokens.take());
+            presentation.painted(&painted.buffer, painted.extras);
+            painted.cursor.map(|position| {
+                capture_render::frame_cursor(
+                    &self.core.tree,
+                    interaction.focused,
+                    interaction.static_caret_node,
+                    interaction.vim_mode,
+                    position,
+                )
+            })
+        };
+        presentation.take_images(&images);
+        presentation.set_cursor(cursor);
+        let background = background.and_then(|style| style.bg);
+        let background =
+            background.map(crate::backend::ratatui_backend::common::from_ratatui_color);
+        let outcome = presentation
+            .frame(cell_size, background)
+            .map(|frame| (frame.generation, show(&frame)));
+        if let Some((generation, outcome)) = outcome {
+            let released = presentation.presented(generation, outcome);
+            #[cfg(feature = "terminal")]
+            self.core
+                .ctx
+                .env()
+                .terminal_presentation_observers
+                .deliver(released.tokens);
+            #[cfg(not(feature = "terminal"))]
+            let _ = released;
+        }
+        self.presentation = presentation;
+        outcome.is_some()
     }
 
     /// Capture a frame using a temporary fit-to-content viewport plus margins.

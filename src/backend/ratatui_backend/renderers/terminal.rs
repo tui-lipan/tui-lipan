@@ -82,6 +82,7 @@ fn clip_spans_no_ellipsis<'a>(
 #[cfg(feature = "terminal-images")]
 fn render_terminal_images(
     f: &mut ratatui::Frame<'_>,
+    owner: NodeId,
     node: &crate::widgets::internal::TerminalNode,
     content_rect: Rect,
     effective: ratatui::layout::Rect,
@@ -89,6 +90,16 @@ fn render_terminal_images(
 ) {
     // Streamed video stacks each frame over the last; only the newest reaches the host.
     let placements = crate::widgets::unoccluded_terminal_images(&node.images);
+    if crate::backend::ratatui_backend::renderers::image::record_terminal_images(
+        f,
+        owner,
+        &placements,
+        content_rect,
+        effective,
+        paint,
+    ) {
+        return;
+    }
     if crate::backend::ratatui_backend::renderers::image::render_native_terminal_images(
         &placements,
         content_rect,
@@ -862,7 +873,7 @@ pub(crate) fn render_terminal(
         rendered_content = true;
 
         #[cfg(feature = "terminal-images")]
-        render_terminal_images(f, node, content_rect, effective, images);
+        render_terminal_images(f, pane, node, content_rect, effective, images);
     }
 
     // Render vertical scrollbar when scrollback is available.

@@ -17,9 +17,11 @@ use crate::backend::ratatui_backend::renderers::image_effects::{
     PendingImageEffect, PendingImageLayer,
 };
 use crate::core::node::NodeId;
+use crate::host::PixelSize;
 use crate::style::Rect;
 use crate::widgets::ImageProtocol;
 
+use super::host_scene::{HostImage, Recolor, SceneRecorder};
 #[cfg(feature = "terminal-images")]
 use super::native_patches::{NativeRegion, TerminalGraphicsPlan};
 use super::{BackdropMask, ImageBackdrop, MAX_BACKDROP_LAYERS};
@@ -41,6 +43,8 @@ pub(crate) struct ImagePaintState {
     placeholders_painted: bool,
     #[cfg(feature = "terminal-images")]
     capture_images: Option<Vec<CaptureImageDraw>>,
+    /// The images of a paint for a host that draws them.
+    host: Option<SceneRecorder>,
     /// The native graphics scene of a paint for a terminal.
     #[cfg(feature = "terminal-images")]
     native: NativePaint,
@@ -75,6 +79,18 @@ impl Default for NativePaint {
 impl ImagePaintState {
     /// The state to paint a frame, or the `partial` regions of one, for `target`.
     pub(crate) fn begin(target: &ImageTarget, partial: Option<&[Rect]>) -> Self {
+        if let Some(cell) = target.host_cell() {
+            let areas = partial.map(|regions| {
+                let areas = regions.iter().copied();
+                areas
+                    .map(crate::backend::ratatui_backend::common::to_ratatui_rect)
+                    .collect()
+            });
+            return Self {
+                host: Some(SceneRecorder::new(cell, areas)),
+                ..Self::default()
+            };
+        }
         #[cfg(feature = "terminal-images")]
         {
             if target.captures() {
@@ -108,8 +124,14 @@ impl ImagePaintState {
         }
     }
 
-    /// Leave what the paint made of its images with `target`.
-    pub(crate) fn finish(self, target: &ImageTarget) {
+    /// Leave what the paint made of its images with `target`, and `buffer` as it would be without
+    /// them.
+    pub(crate) fn finish(self, target: &ImageTarget, buffer: &mut ratatui::buffer::Buffer) {
+        if let Some(host) = self.host {
+            target.finish_host(host.finish(buffer));
+            return;
+        }
+        let _ = buffer;
         #[cfg(feature = "terminal-images")]
         match self.capture_images {
             Some(drawn) => target.finish_capture(drawn),
@@ -123,12 +145,50 @@ impl ImagePaintState {
         let _ = target;
     }
 
+    /// The cell size of a host that draws images itself, when this paints for one.
+    pub(crate) fn host_cell(&self) -> Option<PixelSize> {
+        self.host.as_ref().map(SceneRecorder::cell)
+    }
+
+    /// Record an image for a host that draws it, over the cells of `clip` that nothing above them
+    /// is known to cover.
+    pub(super) fn record_host_image(
+        &mut self,
+        buffer: &mut ratatui::buffer::Buffer,
+        owner: NodeId,
+        image: HostImage,
+        clip: ratatui::layout::Rect,
+        keeps_text: bool,
+    ) {
+        let Some(mut host) = self.host.take() else {
+            return;
+        };
+        let cells = host.layout_cells(image.dest);
+        let cell = host.cell();
+        let recolor = self.backdrop_mask_for(cells).map(|mask| Recolor {
+            mask,
+            origin: (
+                i32::from(cells.x) * cell.width as i32,
+                i32::from(cells.y) * cell.height as i32,
+            ),
+        });
+        #[cfg(feature = "terminal-images")]
+        let holes = self.combined_occlusions();
+        #[cfg(not(feature = "terminal-images"))]
+        let holes: [ratatui::layout::Rect; 0] = [];
+        host.begin_owner(owner);
+        host.record(buffer, owner, image, recolor, clip, &holes, keeps_text);
+        self.host = Some(host);
+    }
+
     /// Paint the images of terminal pane `owner` next.
     #[cfg(feature = "terminal-images")]
     pub(crate) fn begin_owner(&mut self, owner: NodeId, layers: bool) {
         self.native.owner = owner;
         self.native.layers = layers;
-        if !self.capturing_images() {
+        if let Some(host) = &mut self.host {
+            host.begin_owner(owner);
+        } else if !self.capturing_images() {
             self.native.scene.begin_owner(owner);
         }
     }

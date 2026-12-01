@@ -207,13 +207,24 @@ pub(crate) fn render_then(
     ctx: &RenderContext<'_>,
     over: impl FnOnce(&mut ratatui::Frame<'_>),
 ) {
+    #[cfg(feature = "image")]
+    let images = paint(f, ctx);
+    #[cfg(not(feature = "image"))]
     paint(f, ctx);
     over(f);
+    #[cfg(feature = "image")]
+    images.finish(&ctx.images, f.buffer_mut());
     let area = f.area();
     ctx.extras.settle(f.buffer_mut(), [area]);
 }
 
-fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
+/// What a paint leaves to finish once nothing more is drawn: its images.
+#[cfg(feature = "image")]
+type Painted = ImagePaintState;
+#[cfg(not(feature = "image"))]
+type Painted = ();
+
+fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
     let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
     if let Some(caches_cell) = ctx.paint_glyph_caches.as_ref() {
         caches_cell.borrow_mut().clear();
@@ -562,7 +573,7 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
     }
     tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Finish);
     #[cfg(feature = "image")]
-    state.images.finish(&ctx.images);
+    state.images
 }
 
 /// Colour of the inspector highlight outline.
@@ -686,10 +697,10 @@ pub(crate) fn render_regions(
 
     #[cfg(feature = "terminal-images")]
     flush_occluded_image_cells(state.f, &state.images);
+    #[cfg(feature = "image")]
+    state.images.finish(&ctx.images, state.f.buffer_mut());
     let areas = regions.iter().map(|region| to_ratatui_rect(*region));
     ctx.extras.settle(state.f.buffer_mut(), areas);
-    #[cfg(feature = "image")]
-    state.images.finish(&ctx.images);
 }
 
 fn overlay_animation_frame<'a>(
@@ -1668,6 +1679,7 @@ fn render_node(
             if state.ctx.images_enabled {
                 render_image(
                     state.f,
+                    node_id,
                     node,
                     state.ctx.tree.node(node_id).active_theme(),
                     rect,

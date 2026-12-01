@@ -16,7 +16,7 @@ use std::cell::Cell as StdCell;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
-use crate::app::runner::presentation::RetainedFrame;
+use crate::app::presentation::RetainedFrame;
 use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
 use crate::core::node::NodeId;
@@ -193,6 +193,10 @@ where
         &self,
         frame_area: ratatui::layout::Rect,
     ) -> Result<(), DamageRejection> {
+        // A host that draws images itself keeps each where the partial paint leaves it.
+        if self.images.is_host() {
+            return Ok(());
+        }
         // Static native images can keep their complete scene while cells are painted at a row
         // clip. Composed images still require a whole paint to preserve their protocol placements.
         let cached_plans_valid =
@@ -281,7 +285,7 @@ where
             return Err(DamageRejection::BorderedTerminal);
         }
         #[cfg(feature = "terminal-images")]
-        if !terminal.images.is_empty() {
+        if !terminal.images.is_empty() && !self.images.is_host() {
             return Err(DamageRejection::HasImages);
         }
         if node.rect.w == 0 || node.rect.h == 0 {
@@ -543,6 +547,7 @@ where
         )?;
 
         self.presentation.frame = Some(snapshot);
+        self.presentation.take_images(&self.images);
         // A continuously animated spinner may run for hours without a full paint. Retain each
         // physical row only once, rather than accumulating one entry per animation frame.
         for row in painted {

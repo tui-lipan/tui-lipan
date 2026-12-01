@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::Result;
-use crate::app::runner::presentation::RetainedFrame;
+use crate::app::presentation::RetainedFrame;
 use crate::backend::ratatui_backend::common::to_ratatui_rect;
 use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
@@ -43,6 +43,7 @@ impl<C: Component> AppRunner<C> {
             || !self.core.tree.overlay_roots().is_empty()
             || self.active_selection_drag_requires_full_repaint()
             || self.cursor_trail_requires_full_draw()
+            || (self.images.is_host() && self.presentation.has_images())
             || {
                 #[cfg(feature = "devtools")]
                 {

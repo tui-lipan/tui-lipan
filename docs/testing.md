@@ -2,6 +2,8 @@
 
 `TestBackend` supports headless snapshot testing via `capture_frame()`. After a `render()` (or `dispatch()` / `send_key()` which implicitly re-render), call `capture_frame()` to get a `CapturedFrame` containing the full rendered buffer as crate-owned types - no ratatui types leak.
 
+`present()` hands the same frame to a host instead, as one outside a terminal gets it: cells, damage, and images to draw rather than half blocks. See [Hosting](hosting.md).
+
 ### Plain-text snapshot with `insta`
 
 ```rust
