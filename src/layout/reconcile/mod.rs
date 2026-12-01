@@ -30,12 +30,14 @@ pub(crate) fn reconcile_with_overlays_mode(
     overlays: &[crate::overlay::OverlayEntry],
     allow_root_overlays: bool,
 ) {
+    let host_resized = tree.note_host_size((bounds.w, bounds.h));
     reconcile_with_overlay_bounds(
         tree,
         root,
         bounds,
         bounds,
         None,
+        host_resized,
         focus,
         overlays,
         allow_root_overlays,
@@ -49,6 +51,7 @@ pub(crate) fn reconcile_with_overlay_bounds(
     bounds: Rect,
     overlay_bounds: Rect,
     popover_expand_bounds: Option<Rect>,
+    host_resized: bool,
     focus: Option<&FocusContext>,
     overlays: &[crate::overlay::OverlayEntry],
     allow_root_overlays: bool,
@@ -75,7 +78,7 @@ pub(crate) fn reconcile_with_overlay_bounds(
     let mut overlay_state =
         OverlayState::with_bounds(overlay_bounds, popover_expand_bounds, allow_root_overlays);
     overlay_state.previous_entry_roots = previous_entry_roots;
-    overlay_state.resized = tree.note_layout_size((overlay_bounds.w, overlay_bounds.h));
+    overlay_state.resized = host_resized;
     let _root_id = {
         let mut ctx = ReconcileCtx {
             tree,

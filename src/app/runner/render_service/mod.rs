@@ -835,6 +835,7 @@ impl<C: Component> AppRunner<C> {
         self.core.clear_pending_transcript_entries();
 
         let (width, screen_height) = crossterm::terminal::size()?;
+        self.core.note_layout_host_size(width, screen_height);
         let initial_bounds = self.content_bounds(width, screen_height);
         self.core.set_inline_overlay_bounds(
             Some(Rect {
@@ -916,6 +917,7 @@ impl<C: Component> AppRunner<C> {
             self.draw_current_tree(terminal, draw_mode)?
         };
         self.sync_mouse_motion_capture(terminal)?;
+        self.core.finish_layout_frame();
         Ok(draw_duration)
     }
 

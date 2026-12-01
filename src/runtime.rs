@@ -143,6 +143,8 @@ pub(crate) struct RuntimeCore<C: Component> {
     /// Cached overlay entries with the generation they were cloned at.
     /// Avoids deep-cloning every frame when overlays haven't changed.
     cached_overlays: Option<(u64, Rc<[OverlayEntry]>)>,
+    /// Resize status for all reconciliation passes of a terminal frame.
+    layout_host_resized: Option<bool>,
     /// Visible overlay placement bounds when they differ from layout bounds
     /// (for example in `InlineHeight::Auto`, where the viewport can grow to fit
     /// open popovers or cap taller base content without stretching the layout).
@@ -404,11 +406,26 @@ where
             cached_extra_expanded_element: None,
             extra_root_element: None,
             cached_overlays: None,
+            layout_host_resized: None,
             overlay_bounds: None,
             popover_expand_bounds: None,
             #[cfg(debug_assertions)]
             debug_last_root_view_before_expand: None,
         }
+    }
+
+    pub(crate) fn note_layout_host_size(&mut self, width: u16, height: u16) {
+        let resized = self.tree.note_host_size((width, height));
+        *self.layout_host_resized.get_or_insert(false) |= resized;
+    }
+
+    pub(crate) fn finish_layout_frame(&mut self) {
+        self.layout_host_resized = None;
+    }
+
+    fn host_resized_for_layout(&mut self, bounds: Rect) -> bool {
+        self.layout_host_resized
+            .unwrap_or_else(|| self.tree.note_host_size((bounds.w, bounds.h)))
     }
 
     pub(crate) fn set_inline_overlay_bounds(
@@ -1002,6 +1019,7 @@ where
 
         #[cfg(feature = "profiling-tracing")]
         let reconcile_start = web_time::Instant::now();
+        let host_resized = self.host_resized_for_layout(bounds);
         let base = self
             .cached_expanded_element
             .as_ref()
@@ -1022,6 +1040,7 @@ where
                 bounds,
                 self.overlay_bounds.unwrap_or(bounds),
                 self.popover_expand_bounds,
+                host_resized,
                 Some(self.focus.as_ref()),
                 &overlays,
                 !self.surface_mode.is_inline(),
@@ -1074,6 +1093,7 @@ where
         self.hover.update_chain(&self.tree, hovered);
 
         let overlays = self.overlay_snapshot();
+        let host_resized = self.host_resized_for_layout(bounds);
         let base = self
             .cached_expanded_element
             .as_ref()
@@ -1092,6 +1112,7 @@ where
             bounds,
             self.overlay_bounds.unwrap_or(bounds),
             self.popover_expand_bounds,
+            host_resized,
             Some(self.focus.as_ref()),
             &overlays,
             !self.surface_mode.is_inline(),

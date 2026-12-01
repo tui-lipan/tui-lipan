@@ -1291,6 +1291,17 @@ mod tests {
             "the translation must start from where the element actually was, got {start}"
         );
 
+        let viewport = backend.core.viewport();
+        backend.set_viewport(crate::style::Rect {
+            w: viewport.w + 10,
+            ..viewport
+        });
+        backend.render();
+        let NodeKind::Animated(node) = &backend.core.tree.node(exiting).kind else {
+            panic!("the exiting widget should survive the resize");
+        };
+        assert_eq!(node.current_x_offset, start);
+
         if let NodeKind::Animated(node) = &mut backend.core.tree.node_mut(exiting).kind {
             node.tick(std::time::Duration::from_millis(300));
             assert!(
