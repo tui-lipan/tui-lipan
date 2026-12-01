@@ -219,6 +219,7 @@ pub(crate) enum MemoDependencyKind {
     Viewport,
     Transition,
     HostTerminalColors,
+    HostCell,
     Context(&'static str),
 }
 
@@ -332,6 +333,7 @@ pub(crate) fn memo_miss_reason_label(reason: MemoMissReason) -> String {
         MemoMissReason::DependencyChanged(MemoDependencyKind::HostTerminalColors) => {
             "dep:host-colors".into()
         }
+        MemoMissReason::DependencyChanged(MemoDependencyKind::HostCell) => "dep:host-cell".into(),
         MemoMissReason::DependencyChanged(MemoDependencyKind::Context(name)) => {
             format!("dep:ctx({})", short_type_name(name))
         }
@@ -1758,6 +1760,7 @@ mod tests {
                 full_repaint: Rc::new(Cell::new(false)),
                 title_request: Default::default(),
                 host_default_background: Default::default(),
+                host_cell: Default::default(),
                 host_drag_and_drop: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
@@ -2080,6 +2083,7 @@ mod tests {
                 full_repaint: Rc::new(Cell::new(false)),
                 title_request: Default::default(),
                 host_default_background: Default::default(),
+                host_cell: Default::default(),
                 host_drag_and_drop: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
@@ -2313,6 +2317,7 @@ mod tests {
                 full_repaint: Rc::new(Cell::new(false)),
                 title_request: Default::default(),
                 host_default_background: Default::default(),
+                host_cell: Default::default(),
                 host_drag_and_drop: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]

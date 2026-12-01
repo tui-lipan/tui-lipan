@@ -405,10 +405,6 @@ impl Component for ManagedTerminal {
         let mut screen =
             TerminalScreen::new(props.initial_rows, props.initial_cols, props.scrollback);
         screen.set_prompt_redraw_on_resize(cfg!(unix));
-        // Size images against the host's real cell, and tell the child the same thing through the
-        // PTY, so a picture the child sized for itself lands on the cells it reserved.
-        #[cfg(feature = "terminal-images")]
-        screen.set_cell_size(crate::host_cell_size());
 
         ManagedTerminalState {
             screen: Rc::new(RefCell::new(screen)),
@@ -424,15 +420,19 @@ impl Component for ManagedTerminal {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+        // Size images against the host's real cell, and tell the child the same thing through the
+        // PTY, so a picture the child sized for itself lands on the cells it reserved.
+        #[cfg(feature = "terminal-images")]
+        ctx.state.screen.borrow_mut().set_cell_size(cell_size(ctx));
         // Emit initial status
         if let Some(on_status) = &ctx.props.on_status {
             on_status.emit(ManagedTerminalStatus::Starting);
         }
 
         if ctx.props.auto_start {
-            let config = ctx.props.config.clone();
+            let config = spawn_config(ctx);
             Update::command_only(ctx.link().command(move |link| {
-                Self::spawn_pty(link, &config);
+                Self::spawn_pty(link, config);
             }))
         } else {
             Update::none()
@@ -544,9 +544,9 @@ impl Component for ManagedTerminal {
             }
             ManagedTerminalMsg::Start => {
                 if ctx.state.pty.is_none() {
-                    let config = ctx.props.config.clone();
+                    let config = spawn_config(ctx);
                     return Update::full_with_command(ctx.link().command(move |link| {
-                        Self::spawn_pty(link, &config);
+                        Self::spawn_pty(link, config);
                     }));
                 }
                 Update::none()
@@ -686,15 +686,28 @@ impl ManagedTerminal {
     }
 }
 
+/// The cell a picture is measured in: the host's, however it tells.
+#[cfg(feature = "terminal-images")]
+fn cell_size(ctx: &Context<ManagedTerminal>) -> crate::widgets::TerminalCellSize {
+    match ctx.cell_size() {
+        Some(cell) => crate::widgets::TerminalCellSize::new(
+            u16::try_from(cell.width).unwrap_or(u16::MAX),
+            u16::try_from(cell.height).unwrap_or(u16::MAX),
+        ),
+        None => crate::host_cell_size(),
+    }
+}
+
+fn spawn_config(ctx: &Context<ManagedTerminal>) -> TerminalPtyConfig {
+    let config = ctx.props.config.clone();
+    #[cfg(feature = "terminal-images")]
+    let config = config.cell_size(cell_size(ctx));
+    config
+}
+
 impl ManagedTerminal {
     /// Spawn the PTY and set up event handling.
-    fn spawn_pty(link: CommandLink<ManagedTerminalMsg>, config: &TerminalPtyConfig) {
-        #[cfg_attr(not(feature = "terminal-images"), allow(unused_mut))]
-        let mut config = config.clone();
-        #[cfg(feature = "terminal-images")]
-        {
-            config = config.cell_size(crate::host_cell_size());
-        }
+    fn spawn_pty(link: CommandLink<ManagedTerminalMsg>, config: TerminalPtyConfig) {
         let event_link = link.clone();
 
         match TerminalPty::spawn(config, move |event| {

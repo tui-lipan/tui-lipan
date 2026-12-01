@@ -335,6 +335,7 @@ where
             devtools_request,
             title_request: Rc::default(),
             host_default_background: Rc::default(),
+            host_cell: Default::default(),
             host_drag_and_drop: Rc::default(),
             #[cfg(feature = "devtools")]
             devtools_metrics,
@@ -896,6 +897,8 @@ where
         focused_key: Option<&Key>,
         hovered: Option<NodeId>,
     ) {
+        #[cfg(feature = "image")]
+        let _cells = crate::widgets::internal::layout_on_cells(self.ctx.env().host_cell.get());
         self.set_root_viewport(bounds);
         self.ctx.set_active_theme(&self.theme);
         self.focus
@@ -1067,6 +1070,8 @@ where
             return false;
         }
 
+        #[cfg(feature = "image")]
+        let _cells = crate::widgets::internal::layout_on_cells(self.ctx.env().host_cell.get());
         self.set_root_viewport(bounds);
         self.focus
             .update_from_tree(&self.tree, focused, focused_key);
@@ -1120,6 +1125,8 @@ where
             return true;
         }
 
+        #[cfg(feature = "image")]
+        let _cells = crate::widgets::internal::layout_on_cells(self.ctx.env().host_cell.get());
         self.set_root_viewport(viewport);
         self.hover.begin_scoped_view(&self.tree, hovered, scopes);
 

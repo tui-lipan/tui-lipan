@@ -1561,6 +1561,14 @@ impl<C: Component> Context<C> {
         self.env.host_cursor_style()
     }
 
+    /// The host's cell size in pixels, for a host that draws pixels itself.
+    ///
+    /// `None` in a terminal: see [`host_cell_size`](crate::host_cell_size) there. It can change while
+    /// the app runs, as when the user zooms.
+    pub fn cell_size(&self) -> Option<crate::host::PixelSize> {
+        self.env.host_cell()
+    }
+
     /// Return the generation for the cached host terminal colors.
     ///
     /// Starts at `0` and increments whenever the runner observes a different

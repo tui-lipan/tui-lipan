@@ -64,7 +64,8 @@ pub(crate) use super::heatmap::{HeatmapNode, measure_heatmap, reconcile_heatmap_
 pub(crate) use super::hex_area::{HexAreaNode, measure_hex_area, reconcile_hex_area};
 #[cfg(feature = "image")]
 pub(crate) use super::image::{
-    ImageNode, image_measure_invalidation_epoch, measure_image_constrained, reconcile_image,
+    ImageNode, image_measure_invalidation_epoch, layout_on_cells, measure_image_constrained,
+    reconcile_image,
 };
 pub(crate) use super::input::{InputGeometry, InputNode, measure_input, reconcile_input};
 pub(crate) use super::key_capture::{KeyCaptureNode, measure_key_capture, reconcile_key_capture};

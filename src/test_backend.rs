@@ -1667,7 +1667,8 @@ where
     /// answered with [`PresentOutcome::Presented`]. Returns `false`, without calling `show`, when
     /// such a frame shows everything already.
     ///
-    /// Call [`Self::render`] first so the node tree and layout reflect the latest state.
+    /// Call [`Self::render`] first so the node tree and layout reflect the latest state. A cell size
+    /// that differs from the last one is laid out here.
     pub fn present(
         &mut self,
         cell_size: PixelSize,
@@ -1675,6 +1676,10 @@ where
     ) -> bool {
         use crate::backend::ratatui_backend::capture_render;
 
+        let known = self.core.ctx.env().host_cell.replace(Some(cell_size));
+        if known != Some(cell_size) {
+            self.render();
+        }
         let images = ImageTarget::host(cell_size);
         let background = self.screen_background_ratatui();
         let mut presentation = std::mem::take(&mut self.presentation);

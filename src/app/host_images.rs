@@ -503,4 +503,44 @@ mod tests {
             assert_eq!(&pixels.data()[..4], [1, 2, 3, 128]);
         });
     }
+
+    #[test]
+    fn an_image_is_laid_out_on_the_host_s_cells_whatever_their_size() {
+        let bytes: std::sync::Arc<[u8]> = {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(40, 40, image::Rgba([1, 2, 3, 255]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("png");
+            png.into_inner().into()
+        };
+        let mut backend = TestBackend::new_with_viewport(
+            crate::Mockup::new(move || {
+                VStack::new()
+                    .child(Image::from_bytes(std::sync::Arc::clone(&bytes)))
+                    .child(Text::new("below"))
+                    .into()
+            }),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 20,
+                h: 10,
+            },
+        );
+        backend.render();
+        for (cell, rows) in [((10, 20), 2), ((10, 10), 4), ((20, 40), 1)] {
+            let cell = PixelSize {
+                width: cell.0,
+                height: cell.1,
+            };
+            let mut shown = None;
+            backend.present(cell, |frame| {
+                let image = frame.surfaces[0].images.placements()[0].dest;
+                let below = (0..10).find(|&row| text(frame, row).starts_with("below"));
+                shown = Some((image, below));
+                PresentOutcome::Presented
+            });
+            assert_eq!(shown, Some((rect(0, 0, 40, 40), Some(rows))), "{cell:?}");
+        }
+    }
 }
