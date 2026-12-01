@@ -205,6 +205,7 @@ pub struct DraggableTab {
     pub(crate) active_accent_style: Style,
     pub(crate) closeable: bool,
     pub(crate) reorderable: bool,
+    pub(crate) vacant: bool,
     pub(crate) icon: Option<Span>,
     pub(crate) leading: Option<TabLeadingContent>,
     pub(crate) path: Option<Arc<str>>,
@@ -229,6 +230,7 @@ impl DraggableTab {
             active_accent_style: Style::default(),
             closeable: false,
             reorderable: true,
+            vacant: false,
             icon: None,
             leading: None,
             path: None,
@@ -307,6 +309,23 @@ impl DraggableTab {
     /// Defaults to `true`.
     pub fn reorderable(mut self, reorderable: bool) -> Self {
         self.reorderable = reorderable;
+        self
+    }
+
+    /// Whether this tab is an empty slot that gives way to a reorder.
+    ///
+    /// Use it where tabs stand for numbered slots and some hold nothing. A
+    /// [`DragReorderMode::OnDrop`] preview moves the other tabs only as far as the vacant tab
+    /// nearest the drop, looking back toward the dragged tab, and that vacant tab takes the slot
+    /// the drag left. Dropping onto a vacant tab moves nothing else. With no vacant tab in the
+    /// way, every tab between moves one slot.
+    ///
+    /// [`DraggableTabBar::on_reorder`] still reports only `from` and `to`, so apply the same rule
+    /// there. `Live` drags cross one tab at a time and ignore this.
+    ///
+    /// Defaults to `false`.
+    pub fn vacant(mut self, vacant: bool) -> Self {
+        self.vacant = vacant;
         self
     }
 
@@ -1816,6 +1835,28 @@ pub(crate) fn reorderable_run(tabs: &[DraggableTab], index: usize) -> Option<(us
         end += 1;
     }
     Some((start, end))
+}
+
+/// The slot that absorbs moving tab `from` to `to`: the vacant tab nearest `to`, looking back
+/// toward `from`, or `from` itself, which the move empties.
+fn reorder_gap(tabs: &[DraggableTab], from: usize, to: usize) -> usize {
+    let vacant = |index: &usize| tabs[*index].vacant;
+    let gap = if from < to {
+        (from + 1..=to).rev().find(vacant)
+    } else {
+        (to..from).find(vacant)
+    };
+    gap.unwrap_or(from)
+}
+
+/// Source index of each tab, in the order the bar draws once tab `from` is dropped at `to`.
+pub(crate) fn reordered_indices(tabs: &[DraggableTab], from: usize, to: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tabs.len()).collect();
+    let gap = reorder_gap(tabs, from, to);
+    order.swap(from, gap);
+    let moved = order.remove(gap);
+    order.insert(to, moved);
+    order
 }
 
 fn clamp_reorder_target(

@@ -472,7 +472,7 @@ impl Component for OnDropSwapPreviewApp {
             ctx.state
                 .tabs
                 .iter()
-                .map(|label| DraggableTab::new(label.as_str())),
+                .map(|label| DraggableTab::new(label.as_str()).vacant(label.starts_with('-'))),
         )
         .selected(ctx.state.active)
         .reorder_mode(DragReorderMode::OnDrop)
@@ -589,6 +589,45 @@ fn on_drop_reorder_previews_the_moved_tabs_before_release_and_clears_when_return
         .unwrap();
     assert_eq!(b.state().active, 0);
     assert_eq!(row_text(&mut b), shifted_preview);
+}
+
+/// Only the tabs up to the vacant slot nearest the drop make room, in either direction. Labels
+/// starting with `-` are vacant.
+#[test]
+fn on_drop_preview_moves_tabs_only_as_far_as_the_nearest_vacant_slot() {
+    for (tabs, from, to, expected) in [
+        (["-a", "B", "C", "-d"], 2, 0, ["C", "B", "-a", "-d"]),
+        (["-a", "B", "C", "-d"], 1, 3, ["-a", "-d", "C", "B"]),
+        (["A", "-b", "-c", "D"], 3, 0, ["D", "A", "-c", "-b"]),
+        (["A", "-b", "C", "D"], 0, 3, ["-b", "C", "D", "A"]),
+        (["A", "B", "C", "-d"], 2, 0, ["C", "A", "B", "-d"]),
+    ] {
+        let mut b = TestBackend::new(OnDropSwapPreviewApp);
+        b.state_mut().tabs = tabs.map(String::from).to_vec();
+        // The active highlight must follow its tab through the preview.
+        b.state_mut().active = from;
+        b.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 1,
+        });
+        b.render();
+        let initial = b.capture_frame().to_fixed_grid_lines()[0].clone();
+        let source = initial.find(tabs[from]).expect("dragged tab") as u16;
+        let target = initial.find(tabs[to]).expect("target tab") as u16;
+        b.send_mouse(mouse(source, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(target, 0, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        let frame = b.capture_frame();
+        let preview = frame.to_fixed_grid_lines()[0].clone();
+        let drawn: Vec<&str> = preview.split_whitespace().collect();
+        assert_eq!(drawn, expected, "{tabs:?} dragging {from} to {to}");
+        let moved = preview.find(tabs[from]).expect("previewed tab") as u16;
+        assert_eq!(frame.cell(moved, 0).bg, Color::Blue, "{preview:?}");
+    }
 }
 
 /// A slot number belongs to where a tab is drawn, so the tabs an `OnDrop` preview moves name the
