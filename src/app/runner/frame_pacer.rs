@@ -96,6 +96,9 @@ impl FramePacer {
     /// Whether `frame` waits for the frame clock, which then owes it. Ends the burst.
     pub(super) fn hold(&mut self, frame: HeldFrame, now: Instant) -> bool {
         self.batch_started = None;
+        if !frame.level.is_dirty() {
+            return false;
+        }
         let answering = self.answer_until.is_some_and(|until| now < until);
         let Some(due) = self.clock.due(frame.continuous && !answering, now) else {
             return false;
@@ -163,6 +166,22 @@ mod tests {
         pacer.join_paced(&mut dirty, start + ms(4));
         assert_eq!(dirty.level(), DirtyLevel::Full);
         assert_eq!(pacer.deadline(), None, "drawn with the full frame");
+    }
+
+    #[test]
+    fn a_pass_with_nothing_to_draw_leaves_the_held_frame_alone() {
+        let (mut pacer, start) = pacer();
+        assert!(pacer.hold(PAINT, start + ms(1)));
+        // Pointer motion over nothing that shows it.
+        let nothing = HeldFrame {
+            level: DirtyLevel::None,
+            ..PAINT
+        };
+        pacer.hold(nothing, start + ms(2));
+
+        let mut dirty = DirtyTracker::default();
+        pacer.join_paced(&mut dirty, start + INTERVAL);
+        assert_eq!(dirty.level(), DirtyLevel::PaintOnly);
     }
 
     #[test]
