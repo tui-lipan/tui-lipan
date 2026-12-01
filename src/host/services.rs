@@ -1,0 +1,185 @@
+//! What an app asks of its host.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::clipboard::ClipboardProvider;
+use crate::dnd::TaggedCommand;
+use crate::style::{ColorScheme, HostTerminalColors, PointerShape, Rect};
+
+/// The result of asking a host for something.
+pub type ServiceResult<T = ()> = Result<T, ServiceError>;
+
+/// Why a host did not do what it was asked.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ServiceError {
+    /// The host has no such thing.
+    #[error("the host does not support this")]
+    Unsupported,
+    /// It is not allowed, and the host was not asked.
+    #[error("refused: {0}")]
+    Refused(&'static str),
+    /// The host tried and could not.
+    #[error("the host failed: {0}")]
+    Failed(String),
+}
+
+/// What a host can do besides showing frames.
+///
+/// Every method says [`ServiceError::Unsupported`] unless a host implements it. What an app may ask
+/// for, and what a program in a pane may, is decided before any of them is called.
+pub trait HostServices {
+    /// The host's clipboard, asked for once, when the app starts. An app that brings
+    /// [its own](crate::App::clipboard_provider) does not use it.
+    fn clipboard(&mut self) -> Option<Box<dyn ClipboardProvider>> {
+        None
+    }
+
+    /// Show `title` as the host's.
+    fn set_title(&mut self, _title: &str) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Show the pointer as `shape`, or as the host's own.
+    fn set_pointer(&mut self, _shape: Option<PointerShape>) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Text is entered at `area`, in cells, or nowhere. An input method opens beside it. Unlike the
+    /// cursor of a frame, it stays while that blinks.
+    fn set_caret_area(&mut self, _area: Option<Rect>) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Notify the user.
+    fn notify(&mut self, _notification: &Notification) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Open `url` in what the user opens such with.
+    fn open_url(&mut self, _url: &str) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Ring the bell.
+    fn ring_bell(&mut self) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Whether the host is light or dark. A host that can tell when that changes sends
+    /// [`HostEvent::ColorScheme`](super::HostEvent::ColorScheme).
+    fn color_scheme(&mut self) -> ServiceResult<ColorScheme> {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// The colors the host draws symbolic ones with. A host that can tell when they change sends
+    /// [`HostEvent::Palette`](super::HostEvent::Palette).
+    fn palette(&mut self) -> ServiceResult<HostTerminalColors> {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Whether drags and drops can reach the app. Asked for once, when it starts.
+    fn supports_drag_and_drop(&self) -> bool {
+        false
+    }
+
+    /// Follow a drag-and-drop command. What comes of it is told with
+    /// [`HostEvent::DragAndDrop`](super::HostEvent::DragAndDrop).
+    fn drag_and_drop(&mut self, _command: &TaggedCommand) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+}
+
+/// A host that can do nothing but show frames.
+impl HostServices for () {}
+
+/// Something to tell the user outside the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Notification {
+    /// What it is about.
+    pub title: String,
+    /// What it says.
+    pub body: String,
+}
+
+impl Notification {
+    /// A notification.
+    pub fn new(title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            body: body.into(),
+        }
+    }
+}
+
+/// Something a host was asked for.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum HostCall {
+    /// [`HostServices::set_title`].
+    Title(String),
+    /// [`HostServices::set_pointer`].
+    Pointer(Option<PointerShape>),
+    /// [`HostServices::set_caret_area`].
+    CaretArea(Option<Rect>),
+    /// [`HostServices::notify`].
+    Notify(Notification),
+    /// [`HostServices::open_url`].
+    OpenUrl(String),
+    /// [`HostServices::ring_bell`].
+    RingBell,
+    /// [`HostServices::drag_and_drop`].
+    DragAndDrop(TaggedCommand),
+}
+
+/// A host for tests, which does all it is asked by writing it down. Clones share what they wrote.
+#[derive(Clone, Debug, Default)]
+pub struct RecordingHost(Rc<RefCell<Vec<HostCall>>>);
+
+impl RecordingHost {
+    /// What the host was asked for since the last call, in order.
+    pub fn take(&self) -> Vec<HostCall> {
+        self.0.take()
+    }
+
+    fn record(&self, call: HostCall) -> ServiceResult {
+        self.0.borrow_mut().push(call);
+        Ok(())
+    }
+}
+
+impl HostServices for RecordingHost {
+    fn set_title(&mut self, title: &str) -> ServiceResult {
+        self.record(HostCall::Title(title.to_owned()))
+    }
+
+    fn set_pointer(&mut self, shape: Option<PointerShape>) -> ServiceResult {
+        self.record(HostCall::Pointer(shape))
+    }
+
+    fn set_caret_area(&mut self, area: Option<Rect>) -> ServiceResult {
+        self.record(HostCall::CaretArea(area))
+    }
+
+    fn notify(&mut self, notification: &Notification) -> ServiceResult {
+        self.record(HostCall::Notify(notification.clone()))
+    }
+
+    fn open_url(&mut self, url: &str) -> ServiceResult {
+        self.record(HostCall::OpenUrl(url.to_owned()))
+    }
+
+    fn ring_bell(&mut self) -> ServiceResult {
+        self.record(HostCall::RingBell)
+    }
+
+    fn supports_drag_and_drop(&self) -> bool {
+        true
+    }
+
+    fn drag_and_drop(&mut self, command: &TaggedCommand) -> ServiceResult {
+        self.record(HostCall::DragAndDrop(command.clone()))
+    }
+}

@@ -335,6 +335,7 @@ where
             devtools_request,
             title_request: Rc::default(),
             host_default_background: Rc::default(),
+            host: Default::default(),
             host_cell: Default::default(),
             host_drag_and_drop: Rc::default(),
             #[cfg(feature = "devtools")]
@@ -740,9 +741,18 @@ where
     fn deliver_host_drag_and_drop(&mut self, event: crate::dnd::TaggedEvent) -> UpdateLevel {
         self.ctx.set_active_theme(&self.theme);
         #[cfg(unix)]
-        let cell = crate::app::input::pixel_mouse::cell_size();
+        let terminal = crate::app::input::pixel_mouse::cell_size();
         #[cfg(not(unix))]
-        let cell = None;
+        let terminal = None;
+        let host = self.ctx.env().host_cell.get();
+        let cell = host
+            .and_then(|cell| {
+                Some((
+                    u16::try_from(cell.width).ok()?,
+                    u16::try_from(cell.height).ok()?,
+                ))
+            })
+            .or(terminal);
         let event = crate::dnd::host::host_event(event, cell, |x, y| self.tree.keyed_at(x, y));
         let update = self.component.on_host_drag_and_drop(event, &mut self.ctx);
         self.run_root_update(update)

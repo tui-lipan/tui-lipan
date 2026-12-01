@@ -626,7 +626,7 @@ impl ManagedTerminal {
         Self::respond_to_queries(ctx, screen.drain_responses());
         for event in screen.drain_clipboard_events() {
             if matches!(event.target, TerminalClipboardTarget::Clipboard) {
-                let _ = ctx.clipboard().accept_osc52_store(&event.text);
+                let _ = ctx.host().for_pane().copy(&event.text);
             }
         }
         drop(screen);

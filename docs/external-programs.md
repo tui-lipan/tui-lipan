@@ -18,6 +18,8 @@ handoff.
 
 ## `terminal_handoff` (crate root)
 
+For an app in a terminal. On another [host](hosting.md) it fails with `ErrorKind::Unsupported`.
+
 ```rust
 use std::io;
 use tui_lipan::terminal_handoff::{

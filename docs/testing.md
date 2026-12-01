@@ -73,6 +73,9 @@ messages, and re-render.
 
 ### Host window title
 
+`take_host_calls()` is what the app asked its [host](hosting.md#services) for since the last call,
+such as a URL to open.
+
 `host_title() -> Option<&str>` is the window title the runner would write with the last rendered
 frame: the latest `Context::set_title` a render picked up, else `App::title`, else `None`. The
 mount's own first render counts, so a title set from `init()` is visible as soon as construction

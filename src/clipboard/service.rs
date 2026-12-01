@@ -1,9 +1,10 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::clipboard::CopyFeedback;
 use crate::clipboard::error::ClipboardError;
+use crate::clipboard::osc52::write_osc52;
 #[cfg(feature = "terminal")]
 use crate::clipboard::provider::ClipboardPasteContent;
 use crate::clipboard::provider::{ClipboardProvider, ImageContent};
@@ -148,6 +149,8 @@ pub type ClipboardReporter = Rc<dyn Fn(ClipboardError) + 'static>;
 pub struct ClipboardService {
     provider: RefCell<Box<dyn ClipboardProvider>>,
     reporter: RefCell<ClipboardReporter>,
+    /// The app runs in a terminal, which takes text to copy through OSC 52.
+    in_terminal: Cell<bool>,
 }
 
 impl ClipboardService {
@@ -155,7 +158,21 @@ impl ClipboardService {
         Self {
             provider: RefCell::new(provider),
             reporter: RefCell::new(reporter),
+            in_terminal: Cell::new(true),
         }
+    }
+
+    /// The app does not run in a terminal.
+    pub(crate) fn leave_terminal(&self) {
+        self.in_terminal.set(false);
+    }
+
+    /// Have the terminal copy `text`. Returns whether there is one.
+    pub(crate) fn relay_osc52(&self, text: &str) -> bool {
+        if self.in_terminal.get() {
+            write_osc52(text);
+        }
+        self.in_terminal.get()
     }
 
     pub fn read_clipboard_text(&self) -> Result<String, ClipboardError> {

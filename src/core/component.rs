@@ -708,7 +708,7 @@ pub trait Component: Sized + 'static {
         Update::none()
     }
 
-    /// **Root only.** Called for every drag-and-drop event the host terminal sends.
+    /// **Root only.** Called for every drag-and-drop event the host sends.
     ///
     /// Hosts that speak the protocol (see [`crate::dnd`]) report drags over the window, drops, the
     /// data the app asked for, and the progress of drags the app started. Answer through
@@ -1313,6 +1313,15 @@ impl<C: Component> Context<C> {
     /// [`Component::on_host_drag_and_drop`]; this sends commands back. See [`crate::dnd`].
     pub fn host_drag_and_drop(&self) -> crate::dnd::HostDragAndDrop {
         crate::dnd::HostDragAndDrop::new(std::rc::Rc::clone(&self.env.host_drag_and_drop))
+    }
+
+    /// Ask the host the app runs on for things, such as to open a URL.
+    pub fn host(&self) -> crate::host::HostHandle {
+        crate::host::HostHandle::new(
+            self.env.host.clone(),
+            self.clipboard(),
+            self.env.title_request.clone(),
+        )
     }
 
     /// Access the clipboard API.

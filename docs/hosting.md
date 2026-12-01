@@ -19,7 +19,7 @@ fn drive<C: Component<Properties = ()>>(
     mut present: impl FnMut(&tui_lipan::host::PresentationFrame<'_>) -> PresentOutcome,
 ) -> tui_lipan::Result<()> {
     let cell = PixelSize { width: 10, height: 20 };
-    let mut app = HostedApp::new(App::new(), component, (), HostProfile::new(80, 24, cell))?;
+    let mut app = HostedApp::new(App::new(), component, (), HostProfile::new(80, 24, cell), ())?;
     app.set_waker(wake);
     loop {
         match app.advance()? {
@@ -54,10 +54,41 @@ fn drive<C: Component<Properties = ()>>(
 - With `ClockMode::Controlled`, time passes by `advance_clock` alone: nothing moves, and no held
   frame comes due, until the host lets it.
 
+## Services
+
+`HostServices` is what a host can do besides showing frames: clipboard, title, pointer shape, the area
+text is entered at (for an input method), notifications, URLs, the bell, colors, drag and drop. Every
+method says `ServiceError::Unsupported` unless the host implements it; `()` is a host with none.
+The runtime tells it the title, pointer and caret area after the frame that changed them.
+
+An app asks through `ctx.host()`, and gets the answer:
+
+```rust
+use tui_lipan::host::{Notification, ServiceResult};
+use tui_lipan::prelude::*;
+
+fn finished<C: Component>(ctx: &Context<C>, url_from_a_pane: &str) -> ServiceResult {
+    ctx.host().notify(&Notification::new("Build", "Finished"))?;
+    ctx.host().for_pane().open_url(url_from_a_pane)
+}
+```
+
+`for_pane()` is for what a program in a pane wants: a link it printed, the title, bell or
+notification it asked for, text it copies. `App::pane_policy` says what of that the host ever hears
+of (URLs and the title by default, not notifications nor the bell), and
+`ClipboardConfig::enable_osc52` whether panes may copy. URLs are `http`, `https` or `mailto` whoever
+asks, and control characters never reach the host. A host does not check any of this again.
+
+In a terminal, URLs open with the system's opener, the bell is BEL and a notification OSC 777.
+`RecordingHost` writes down what it is asked; `TestBackend` has one (`take_host_calls`).
+
+A host has no terminal to hand to another program: `terminal_handoff` fails with
+`ErrorKind::Unsupported`, and OSC 52 is not written.
+
 ## Events
 
 A `HostEvent` is something that happened to the host: a key, a paste, the pointer, a resize, focus,
-a color scheme or palette, a request to close. The terminal readers translate what they read to
+a color scheme or palette, drag and drop, a request to close. The terminal readers translate what they read to
 these, and the run loop sees nothing else of it.
 
 - A `HostKey` goes down, repeats or comes up. `HostKeyCode::Key` is one an app can be told about;

@@ -49,6 +49,7 @@ use input_queue::InputQueue;
 use pass::{Redraw, Turn};
 use pointer_burst::CoalescedPointer;
 use ratatui::Terminal as RatatuiTerminal;
+use terminal_services::TerminalServices;
 use wait::poll_timeout;
 
 #[cfg(feature = "devtools")]
@@ -92,6 +93,7 @@ mod scroll_optimize;
 mod surface_driver;
 mod terminal;
 mod terminal_service;
+mod terminal_services;
 mod wait;
 
 pub(crate) use crate::app::interaction_state::{
@@ -114,9 +116,6 @@ enum RunnerEvent {
     TerminalMutation,
     /// The input reader resumed after an external handoff, or the host asked for a re-probe.
     HostTerminalColorRefreshRequested,
-    /// A drag-and-drop event from the host terminal.
-    #[cfg(unix)]
-    HostDragAndDrop(crate::dnd::TaggedEvent),
     /// The host terminal has gone away. Input has stopped; see [`HOST_HANG_UP_GRACE`].
     #[cfg(unix)]
     HostHungUp,
@@ -836,6 +835,7 @@ impl<C: Component> AppRunner<C> {
         let framework_command_queue = Rc::new(std::cell::RefCell::new(Vec::new()));
 
         let command_registry = core.ctx.command_registry();
+        core.ctx.env().host.set_pane_policy(app.pane_policy);
         command_registry.register(
             CommandEntry::builder("app.quit")
                 .label("Quit application")
@@ -2520,6 +2520,12 @@ impl<C: Component> AppRunner<C> {
             let _stop_signal_guard =
                 crate::app::job_control::install_stop_handler(!self.surface.mode().is_inline());
             self.refresh_host_terminal_colors(false, None);
+            let outbox = terminal_services::Outbox::default();
+            self.core
+                .ctx
+                .env()
+                .host
+                .set_services(Box::new(TerminalServices::new(outbox.clone())));
 
             // Startup probing above deliberately finishes before the platform reader takes
             // ownership of terminal input.
@@ -2689,15 +2695,6 @@ impl<C: Component> AppRunner<C> {
                         return Err(std::io::Error::other(message).into());
                     }
                     #[cfg(unix)]
-                    Some(RunnerEvent::HostDragAndDrop(event)) => {
-                        let (update_level, started) = self.core.on_host_drag_and_drop(event);
-                        self.apply_root_update(&mut pass.dirty, update_level);
-                        if started {
-                            self.end_pointer_gesture_for_host_drag();
-                            pass.dirty.mark_paint();
-                        }
-                    }
-                    #[cfg(unix)]
                     Some(RunnerEvent::HostHungUp) => {
                         host_hung_up_at.get_or_insert_with(Instant::now);
                     }
@@ -2758,6 +2755,10 @@ impl<C: Component> AppRunner<C> {
 
                 self.update_mouse_pointer(terminal.backend_mut())?;
                 self.flush_host_drag_and_drop(terminal.backend_mut())?;
+                if !outbox.borrow().is_empty() {
+                    terminal.backend_mut().write_all(&outbox.take())?;
+                    terminal.backend_mut().flush()?;
+                }
                 if take_handoff_full_repaint_request() {
                     // Basic capture comes back with the terminal, but all-motion
                     // tracking (1003) does not: forget it so the next render

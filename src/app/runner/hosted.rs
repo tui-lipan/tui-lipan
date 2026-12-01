@@ -16,10 +16,12 @@ use super::{AppRunner, RunnerEvent, SurfaceDriver};
 use crate::Result;
 use crate::app::App;
 use crate::app::context::SurfaceMode;
+use crate::backend::ratatui_backend::terminal_handoff::NoTerminal;
 use crate::callback::CommandWake;
+use crate::clipboard::NoOpClipboardProvider;
 use crate::core::component::Component;
-use crate::host::{HostEvent, HostProfile, PresentOutcome, PresentationFrame, Wait};
-use crate::style::Rect;
+use crate::host::{HostEvent, HostProfile, HostServices, PresentOutcome, PresentationFrame, Wait};
+use crate::style::{PointerShape, Rect};
 
 /// An app a host drives.
 ///
@@ -39,6 +41,8 @@ pub struct HostedApp<C: Component> {
     #[cfg(feature = "terminal")]
     terminals_changed: Rc<Cell<bool>>,
     modifier_reporting: bool,
+    told: Told,
+    _no_terminal: NoTerminal,
     wake: Wake,
 }
 
@@ -64,8 +68,19 @@ impl<C: Component> HostedApp<C> {
         component: C,
         props: C::Properties,
         profile: HostProfile,
+        services: impl HostServices + 'static,
     ) -> Result<Self> {
+        let mut services: Box<dyn HostServices> = Box::new(services);
         app.surface_mode = SurfaceMode::Fullscreen;
+        // The host is asked for its colors, which costs nothing here.
+        app.live_host_terminal_colors = true;
+        if app.clipboard_provider.is_none() {
+            app.clipboard_provider = Some(
+                services
+                    .clipboard()
+                    .unwrap_or_else(|| Box::new(NoOpClipboardProvider)),
+            );
+        }
         let mut runner = AppRunner::with_clock(app, component, props, profile.clock);
         runner.surface = SurfaceDriver::new(SurfaceMode::Fullscreen);
         crate::debug::init_logging();
@@ -88,7 +103,11 @@ impl<C: Component> HostedApp<C> {
             }));
         }
 
+        runner.clipboard.leave_terminal();
         let env = runner.core.ctx.env();
+        env.host_drag_and_drop
+            .set_supported(services.supports_drag_and_drop());
+        env.host.set_services(services);
         env.host_cell.set(Some(profile.cell_size));
         if let Some(scheme) = profile.color_scheme {
             env.set_host_color_scheme(scheme);
@@ -110,6 +129,8 @@ impl<C: Component> HostedApp<C> {
             screen: HostScreen::new(columns, rows, profile.cell_size),
             input: InputQueue::new(Inbox::new()),
             turn,
+            told: Told::default(),
+            _no_terminal: NoTerminal::enter(),
             ready: true,
             redraw: Some(Redraw::App),
             #[cfg(feature = "terminal")]
@@ -167,6 +188,7 @@ impl<C: Component> HostedApp<C> {
                 )?;
             }
             self.runner.run_updates(&mut pass)?;
+            self.ask_host(&mut pass);
             self.runner.settle_pass(&mut pass, &mut self.turn);
             self.redraw = self.redraw.max(pass.redraw_cause());
             if self.runner.core.ctx.should_quit() {
@@ -215,6 +237,7 @@ impl<C: Component> HostedApp<C> {
         }
         self.runner
             .draw_pass(&mut self.screen, &pass, &mut self.turn)?;
+        self.tell_host();
         Ok(self.runner.presentation_frame())
     }
 
@@ -249,6 +272,54 @@ impl<C: Component> HostedApp<C> {
         self.runner.core.ctx.env().advance_clock(time);
     }
 
+    /// Ask the host what the app wants to know of it, and for what it wants dragged.
+    fn ask_host(&mut self, pass: &mut Pass) {
+        let host = self.runner.core.ctx.env().host.clone();
+        if self.runner.take_host_terminal_color_refresh_request() {
+            if let Some(scheme) = host.ask("color scheme", |host| host.color_scheme())
+                && self.runner.apply_host_color_scheme(scheme)
+            {
+                pass.dirty.mark_full();
+            }
+            if let Some(palette) = host.ask("palette", |host| host.palette())
+                && self.runner.apply_host_terminal_colors(palette, false)
+            {
+                pass.redraw(Redraw::HostColors);
+            }
+        }
+        self.runner.core.sync_host_drag_offering();
+        let channel = &self.runner.core.ctx.env().host_drag_and_drop;
+        if channel.has_output() {
+            let output = channel.take_output();
+            for (_, body) in crate::dnd::OscScanner::default().scan(&output) {
+                for command in self.told.drag_and_drop.push_body(&body) {
+                    host.ask("drag and drop", |host| host.drag_and_drop(&command));
+                }
+            }
+        }
+    }
+
+    /// Tell the host what it shows besides the frame, where that changed.
+    fn tell_host(&mut self) {
+        let host = &self.runner.core.ctx.env().host;
+        if self.told.title != self.runner.title {
+            self.told.title = self.runner.title.clone();
+            if let Some(title) = &self.told.title {
+                host.ask("title", |host| host.set_title(title));
+            }
+        }
+        let pointer = self.runner.wanted_pointer();
+        if self.told.pointer != pointer {
+            self.told.pointer = pointer;
+            host.ask("pointer", |host| host.set_pointer(pointer));
+        }
+        let caret = self.runner.caret_area();
+        if self.told.caret != caret {
+            self.told.caret = caret;
+            host.ask("caret area", |host| host.set_caret_area(caret));
+        }
+    }
+
     /// A host reports all keys, and the app hears of those it asked for.
     fn sync_modifier_reporting(&mut self, pass: &mut Pass) {
         let reporting = self.runner.wants_modifier_reporting();
@@ -265,6 +336,15 @@ impl<C: Component> Drop for HostedApp<C> {
     fn drop(&mut self) {
         crate::debug::clear_devtools_log_sink();
     }
+}
+
+/// What the host has been told.
+#[derive(Default)]
+struct Told {
+    title: Option<String>,
+    pointer: Option<PointerShape>,
+    caret: Option<Rect>,
+    drag_and_drop: crate::dnd::CommandDecoder,
 }
 
 /// Wakes the host, once until it has advanced the app.
@@ -393,6 +473,7 @@ mod tests {
             component,
             (),
             HostProfile::new(20, 4, CELL),
+            (),
         )
         .expect("app")
     }
@@ -554,6 +635,159 @@ mod tests {
     }
 
     #[test]
+    fn the_host_is_told_what_shows_besides_the_frame_when_it_changes() {
+        use crate::host::{HostCall, RecordingHost};
+
+        let host = RecordingHost::default();
+        let mut app = HostedApp::new(
+            App::new()
+                .title("start")
+                .focus_policy(crate::FocusPolicy::Auto),
+            Typist::default(),
+            (),
+            HostProfile::new(20, 4, CELL),
+            host.clone(),
+        )
+        .expect("app");
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        let told = host.take();
+        assert_eq!(told[0], HostCall::Title("start".into()));
+        let HostCall::CaretArea(Some(first)) = told[1] else {
+            panic!("{told:?}");
+        };
+
+        app.dispatch(key('a'));
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        let moved = HostCall::CaretArea(Some(Rect {
+            x: first.x + 1,
+            ..first
+        }));
+        assert_eq!(host.take(), [moved]);
+
+        app.dispatch(HostEvent::Focus(false));
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        assert_eq!(host.take(), [HostCall::CaretArea(None)]);
+    }
+
+    #[test]
+    fn a_host_s_clipboard_is_all_there_is_to_copy_to() {
+        struct Copies;
+        impl Component for Copies {
+            type Message = ();
+            type Properties = ();
+            type State = Option<bool>;
+
+            fn create_state(&self, _: &()) -> Option<bool> {
+                None
+            }
+
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                // A terminal would take it through OSC 52, and the copy would succeed.
+                ctx.state = Some(ctx.clipboard().copy("text").is_ok());
+                Update::none()
+            }
+
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                Text::new(format!("{:?}", ctx.state)).into()
+            }
+        }
+        let mut app = host(Copies);
+        app.advance().unwrap();
+        let text = shown(&mut app, PresentOutcome::Presented).expect("a frame");
+        assert!(text.starts_with("Some(false)"), "{text}");
+    }
+
+    #[test]
+    fn there_is_no_terminal_to_hand_over_while_a_host_drives_the_app() {
+        use crate::terminal_handoff::suspend_for_external_process;
+        let app = host(Typist::default());
+        let error = suspend_for_external_process(SurfaceMode::Fullscreen).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        drop(app);
+    }
+
+    #[test]
+    fn the_system_theme_follows_a_palette_that_comes_later() {
+        let palette = crate::HostTerminalColors {
+            fg: Color::rgb(1, 2, 3),
+            bg: Color::rgb(4, 5, 6),
+            ansi: [Color::rgb(7, 8, 9); 16],
+            ansi_reported: crate::HostTerminalColors::ALL_ANSI_REPORTED,
+            cursor: None,
+        };
+        let mut app = HostedApp::new(
+            App::new().system_theme(),
+            crate::Mockup::new(|| Text::new("text").into()),
+            (),
+            HostProfile::new(20, 4, CELL),
+            (),
+        )
+        .expect("app");
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        app.dispatch(HostEvent::Palette(palette));
+        assert_eq!(app.advance().unwrap(), Wait::Now);
+        let frame = app.frame().unwrap().expect("a frame in the theme");
+        let cell = frame.surfaces[0].cells.row(0).next().expect("a cell");
+        assert_eq!(cell.fg(), palette.fg);
+    }
+
+    #[test]
+    fn drag_and_drop_commands_reach_the_host_whole() {
+        use crate::dnd::ProgramCommand;
+        use crate::host::{HostCall, RecordingHost};
+
+        struct Accepts;
+        impl Component for Accepts {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _: &()) {}
+
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                ctx.host_drag_and_drop().send(&ProgramCommand::AcceptDrops {
+                    mimes: vec!["text/plain".into()],
+                });
+                Update::none()
+            }
+
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _: &Context<Self>) -> Element {
+                Text::new("").into()
+            }
+        }
+        let host = RecordingHost::default();
+        let profile = HostProfile::new(20, 4, CELL);
+        let mut app = HostedApp::new(App::new(), Accepts, (), profile, host.clone()).expect("app");
+        app.advance().unwrap();
+        let commands: Vec<_> = host
+            .take()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::DragAndDrop(command) => Some(command.command),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [ProgramCommand::AcceptDrops {
+                mimes: vec!["text/plain".into()]
+            }]
+        );
+    }
+
+    #[test]
     fn cells_drawn_at_another_size_are_all_drawn_again() {
         let mut app = host(Typist::default());
         app.advance().unwrap();
@@ -579,7 +813,7 @@ mod tests {
             ..HostProfile::new(20, 4, CELL)
         };
         let spinner = || crate::Mockup::new(|| Spinner::new().into());
-        let mut app = HostedApp::new(App::new(), spinner(), (), profile).expect("app");
+        let mut app = HostedApp::new(App::new(), spinner(), (), profile, ()).expect("app");
         app.advance().unwrap();
         let first = shown(&mut app, PresentOutcome::Presented);
         let Wait::Until(due) = app.advance().unwrap() else {
@@ -621,7 +855,7 @@ mod tests {
             clock: ClockMode::Controlled,
             ..HostProfile::new(20, 4, CELL)
         };
-        let mut app = HostedApp::new(App::new(), pane, (), profile).expect("app");
+        let mut app = HostedApp::new(App::new(), pane, (), profile, ()).expect("app");
         app.advance().unwrap();
         let frame = app.frame().unwrap().expect("the first frame");
         let first = frame.surfaces[0].images.placements()[0];

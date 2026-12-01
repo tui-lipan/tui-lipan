@@ -66,6 +66,36 @@ pub(crate) fn pause_input_for_terminal_restore() {
     }
 }
 
+thread_local! {
+    static HOSTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Held while this thread drives an app that has no terminal to hand over.
+pub(crate) struct NoTerminal(std::marker::PhantomData<*const ()>);
+
+impl NoTerminal {
+    pub(crate) fn enter() -> Self {
+        HOSTED.set(HOSTED.get() + 1);
+        Self(std::marker::PhantomData)
+    }
+}
+
+impl Drop for NoTerminal {
+    fn drop(&mut self) {
+        HOSTED.set(HOSTED.get() - 1);
+    }
+}
+
+fn require_terminal() -> io::Result<()> {
+    if HOSTED.get() == 0 {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the app's host has no terminal to hand over",
+    ))
+}
+
 /// Set when [`resume_after_external_process`] succeeds so the runner can clear ratatui buffers
 /// and schedule a full frame (host TTY may not match the last draw after alt-screen handoff).
 static FULL_REPAINT_AFTER_HANDOFF: AtomicBool = AtomicBool::new(false);
@@ -150,10 +180,13 @@ fn flush_stdin_input_queue_unix() {
 
 /// Release the terminal for an external full-screen program.
 ///
+/// An app on a host without a terminal gets [`io::ErrorKind::Unsupported`].
+///
 /// `surface_mode` must match the running app surface mode.
 /// Pass the same mode and `mouse_enabled` value to
 /// [`resume_after_external_process`] when the subprocess exits.
 pub fn suspend_for_external_process(surface_mode: SurfaceMode) -> io::Result<()> {
+    require_terminal()?;
     let policy = surface_terminal_policy(surface_mode);
     #[cfg(unix)]
     let termina_paused = if let Some(control) = input_handoff_control() {
@@ -233,6 +266,7 @@ pub fn resume_after_external_process(
     surface_mode: SurfaceMode,
     mouse_enabled: bool,
 ) -> io::Result<()> {
+    require_terminal()?;
     let policy = surface_terminal_policy(surface_mode);
     #[cfg(unix)]
     let termina_paused = input_handoff_control().is_some_and(|control| control.is_paused());

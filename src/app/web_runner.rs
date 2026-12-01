@@ -97,6 +97,8 @@ impl<C: Component> WebTerminal<C> {
                 .clipboard
                 .replace_provider(Box::new(WebClipboardProvider::new()));
         }
+        // A page shows frames and no more.
+        backend.core.ctx.env().host.set_services(Box::new(()));
         let _ = backend.pump()?;
         let mut s = Self {
             backend,

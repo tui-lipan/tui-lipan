@@ -1,6 +1,7 @@
 //! What a host tells an app about.
 
 use crate::core::event::{KeyCode, KeyMods, MouseButton};
+use crate::dnd::TaggedEvent;
 use crate::host::PixelSize;
 use crate::style::{ColorScheme, HostTerminalColors};
 
@@ -26,6 +27,8 @@ pub enum HostEvent {
     ColorScheme(ColorScheme),
     /// The host has other colors.
     Palette(HostTerminalColors),
+    /// Something came of a drag or a drop.
+    DragAndDrop(TaggedEvent),
     /// The host is asked to close, as by a window's close button. The app
     /// [decides](crate::Component::on_close_requested); one that quits says so with
     /// [`Wait::Exit`](super::Wait::Exit).

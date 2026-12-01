@@ -444,6 +444,7 @@ pub struct App {
     pub(crate) text_area_newline_binding: TextAreaNewlineBinding,
     pub(crate) contrast_policy: ContrastPolicy,
     pub(crate) clipboard_provider: Option<Box<dyn ClipboardProvider>>,
+    pub(crate) pane_policy: crate::host::PanePolicy,
     pub(crate) clipboard_reporter: ClipboardReporter,
     pub(crate) clipboard_error_handler: Option<ClipboardErrorHandler>,
     pub(crate) terminal_bg: Option<Color>,
@@ -483,6 +484,7 @@ impl Default for App {
             text_area_newline_binding: TextAreaNewlineBinding::default(),
             contrast_policy: ContrastPolicy::default(),
             clipboard_provider: None,
+            pane_policy: Default::default(),
             clipboard_reporter: crate::clipboard::default_clipboard_reporter(),
             clipboard_error_handler: None,
             terminal_bg: None,
@@ -759,6 +761,12 @@ impl App {
     /// Provide a custom clipboard provider implementation.
     pub fn clipboard_provider(mut self, provider: impl ClipboardProvider + 'static) -> Self {
         self.clipboard_provider = Some(Box::new(provider));
+        self
+    }
+
+    /// Say what programs in terminal panes may ask of the host.
+    pub fn pane_policy(mut self, policy: crate::host::PanePolicy) -> Self {
+        self.pane_policy = policy;
         self
     }
 

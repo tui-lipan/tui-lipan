@@ -418,6 +418,7 @@ pub(crate) struct RuntimeEnv {
     /// [`crate::Context::set_host_default_background`].
     pub host_default_background: Rc<Cell<Option<crate::style::Color>>>,
     /// Drag-and-drop commands queued for the host terminal; see [`crate::dnd::HostDragAndDrop`].
+    pub host: Rc<crate::host::HostGate>,
     /// The host's cell size, when it has told.
     pub host_cell: Rc<Cell<Option<PixelSize>>>,
     pub host_drag_and_drop: Rc<crate::dnd::host::HostChannel>,

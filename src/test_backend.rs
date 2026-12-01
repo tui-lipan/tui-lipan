@@ -97,6 +97,7 @@ pub struct TestBackend<C: Component> {
     key_dispatch_config: RuntimeKeyDispatchConfig,
     key_dispatch_state: RuntimeKeyDispatchState,
     framework_effects: Vec<FrameworkSideEffect>,
+    host: crate::host::RecordingHost,
     host_title: Option<String>,
     presentation: crate::app::presentation::Presentation,
 }
@@ -242,6 +243,9 @@ where
         let command_registry = core.ctx.command_registry();
         let key_dispatch_state =
             RuntimeKeyDispatchState::new(&command_registry, app.command_conflict_policy);
+        let host = crate::host::RecordingHost::default();
+        core.ctx.env().host.set_services(Box::new(host.clone()));
+        core.ctx.env().host.set_pane_policy(app.pane_policy);
         core.ctx
             .env()
             .command_chord_reveal_delay
@@ -286,6 +290,7 @@ where
             key_dispatch_config,
             key_dispatch_state,
             framework_effects: Vec::new(),
+            host,
             host_title: app.title.clone(),
             presentation: Default::default(),
         };
@@ -372,6 +377,11 @@ where
     /// `init()` is already here when construction returns.
     pub fn host_title(&self) -> Option<&str> {
         self.host_title.as_deref()
+    }
+
+    /// What the app asked the simulated host for since the last call, in order.
+    pub fn take_host_calls(&self) -> Vec<crate::host::HostCall> {
+        self.host.take()
     }
 
     /// The [`CursorTrail`](crate::CursorTrail) the runner would draw, as set by

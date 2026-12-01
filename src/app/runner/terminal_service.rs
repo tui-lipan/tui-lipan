@@ -118,16 +118,21 @@ impl<C: Component> AppRunner<C> {
         &mut self,
         backend: &mut impl std::io::Write,
     ) -> crate::Result<()> {
+        let desired = self.wanted_pointer();
+        self.terminal.pointer.update(backend, desired)
+    }
+
+    /// The shape the pointer is to have, unless that is the host's own.
+    pub(super) fn wanted_pointer(&self) -> Option<crate::style::PointerShape> {
         if !self.mouse_enabled || !self.focus.window_focused {
-            return self.terminal.pointer.update(backend, None);
+            return None;
         }
-        let desired = crate::app::pointer::interaction_pointer(
+        crate::app::pointer::interaction_pointer(
             &self.core.tree,
             &self.mouse,
             &self.drag,
             self.core.ctx.pointer_mode(),
-        );
-        self.terminal.pointer.update(backend, desired)
+        )
     }
 
     /// Write the drag-and-drop commands the app queued since the last pass.

@@ -2,8 +2,10 @@
 
 mod event;
 mod frame;
+mod gate;
 mod image;
 mod profile;
+mod services;
 mod wait;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,6 +19,8 @@ pub use frame::{
     CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink, PixelPoint, PixelRect, PixelSize,
     PresentOutcome, PresentationFrame, RowDamage, Surface, SurfaceId,
 };
+pub(crate) use gate::HostGate;
+pub use gate::{HostHandle, PanePolicy};
 pub(crate) use image::SceneData;
 #[cfg(feature = "image")]
 pub(crate) use image::SourcePixels;
@@ -24,4 +28,7 @@ pub use image::{
     ImagePixels, ImagePlacement, ImagePlane, ImageRevision, ImageScene, ImageSourceKey, RegionId,
 };
 pub use profile::HostProfile;
+pub use services::{
+    HostCall, HostServices, Notification, RecordingHost, ServiceError, ServiceResult,
+};
 pub use wait::Wait;

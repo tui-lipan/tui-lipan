@@ -10,8 +10,10 @@ pub use commands::ClipboardCommand;
 pub use error::{ClipboardError, ClipboardOperation};
 pub use feedback::{CopyFeedback, CopyFeedbackEffect, UnknownCopyFeedbackEffect};
 pub use handle::ClipboardHandle;
-pub(crate) use osc52::write_osc52;
-#[cfg(not(any(feature = "clipboard", all(target_arch = "wasm32", feature = "web"))))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    not(any(feature = "clipboard", feature = "web"))
+))]
 pub(crate) use provider::NoOpClipboardProvider;
 #[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]
 pub(crate) use provider::SystemClipboardProvider;

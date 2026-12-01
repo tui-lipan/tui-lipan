@@ -307,6 +307,21 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// The focused widget's caret shape and color, for the cursor trail.
+    /// The cell text is entered at, whether the caret shows just now or not.
+    pub(super) fn caret_area(&self) -> Option<Rect> {
+        let position = self
+            .focus
+            .window_focused
+            .then(|| self.incremental_cursor_position())
+            .flatten()?;
+        Some(Rect {
+            x: i16::try_from(position.x).ok()?,
+            y: i16::try_from(position.y).ok()?,
+            w: 1,
+            h: 1,
+        })
+    }
+
     fn caret_look(&self) -> crate::app::cursor_trail::CaretLook {
         crate::app::caret::focused_caret(&self.core.tree, self.focus.focused, None)
             .map(|caret| crate::app::cursor_trail::CaretLook {

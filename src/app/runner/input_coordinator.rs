@@ -535,7 +535,10 @@ impl WorkerInput {
                 }
                 HostReply::DragAndDrop(body) => {
                     for event in self.drag_and_drop_events.push_body(&body) {
-                        if events.send(RunnerEvent::HostDragAndDrop(event)).is_err() {
+                        if events
+                            .send(RunnerEvent::Host(HostEvent::DragAndDrop(event)))
+                            .is_err()
+                        {
                             return false;
                         }
                     }
@@ -1502,7 +1505,7 @@ mod tests {
                         code: HostKeyCode::Key(code),
                         ..
                     })) => format!("{code:?}"),
-                    RunnerEvent::HostDragAndDrop(tagged) => match tagged.event {
+                    RunnerEvent::Host(HostEvent::DragAndDrop(tagged)) => match tagged.event {
                         crate::dnd::TerminalEvent::DragOver { .. } => "over".into(),
                         crate::dnd::TerminalEvent::DragLeave => "leave".into(),
                         other => format!("{other:?}"),

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::callback::KeyHandler;
-use crate::clipboard::{ClipboardConfig, ClipboardPasteContent, ClipboardService, write_osc52};
+use crate::clipboard::{ClipboardConfig, ClipboardPasteContent, ClipboardService};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::utils::hints::{HintKind, HintScan, HintSpan};
@@ -281,7 +281,7 @@ pub(crate) fn preflight_key(
                     clipboard.report_error(err);
                 }
                 if clipboard_config.enable_osc52 {
-                    write_osc52(&text);
+                    clipboard.relay_osc52(&text);
                 }
                 if clipboard_config.enable_primary_selection
                     && clipboard.supports_primary_selection()

@@ -1,7 +1,7 @@
 use crate::app::input::keymap::{Action, BindingMatch, BindingMode, Keymap};
 use crate::clipboard::{
     ClipboardCommand, ClipboardConfig, ClipboardError, ClipboardService, CopyOnSelect,
-    ImageContent, PasteSource, write_osc52,
+    ImageContent, PasteSource,
 };
 use crate::core::event::KeyEvent;
 use crate::ui::capabilities::ClipboardContext;
@@ -380,10 +380,7 @@ pub(crate) fn write_to_clipboard(
         Err(err) => clipboard.report_error(err),
     }
 
-    if config.enable_osc52 {
-        write_osc52(text);
-        wrote = true;
-    }
+    wrote |= config.enable_osc52 && clipboard.relay_osc52(text);
 
     if config.enable_primary_selection && clipboard.supports_primary_selection() {
         match clipboard.write_primary_selection_text(text) {
@@ -424,10 +421,7 @@ fn write_regular_clipboard(
         Ok(()) => wrote = true,
         Err(err) => clipboard.report_error(err),
     }
-    if config.enable_osc52 {
-        write_osc52(text);
-        wrote = true;
-    }
+    wrote |= config.enable_osc52 && clipboard.relay_osc52(text);
     wrote
 }
 
