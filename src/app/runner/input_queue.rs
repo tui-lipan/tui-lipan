@@ -74,12 +74,14 @@ impl<S: EventSource> InputQueue<S> {
         Ok(last)
     }
 
-    /// Whether the next event, already there, is a key or a paste: the input a burst is made of,
+    /// Whether the next event, already there, is a key, text or a paste: the input a burst is made of,
     /// which acts on the reconciled tree rather than on what was last drawn.
     pub(super) fn keyboard_is_next(&mut self) -> Result<bool> {
         Ok(matches!(
             self.peek()?,
-            Some(RunnerEvent::Host(HostEvent::Key(_) | HostEvent::Paste(_)))
+            Some(RunnerEvent::Host(
+                HostEvent::Key(_) | HostEvent::Text(_) | HostEvent::Paste(_)
+            ))
         ))
     }
 }

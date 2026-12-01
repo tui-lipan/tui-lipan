@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use crate::callback::KeyHandler;
 use crate::clipboard::{ClipboardConfig, ClipboardPasteContent, ClipboardService};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
@@ -377,30 +376,49 @@ pub(crate) fn forward_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) -> Ter
         return TerminalKeyForward::default();
     };
 
-    let handle_key = |handler: &KeyHandler| -> bool { handler.handle(key) };
-    let has_selection = node.selection.as_ref().is_some_and(|sel| !sel.is_empty());
     let on_key_cb = node.on_key.clone();
-    let on_selection_cb = node.on_selection.clone();
-
-    let mut mutated = false;
-    if has_selection && on_key_cb.is_some() {
-        if let NodeKind::Terminal(term) = &mut tree.node_mut(id).kind {
-            term.selection = None;
-        }
-        mutated = true;
-        if let Some(cb) = on_selection_cb {
-            cb.emit(crate::widgets::TerminalSelectionEvent {
-                selection: None,
-                text: None,
-                pointer: None,
-            });
-        }
-    }
+    let mutated = on_key_cb.is_some() && drop_selection(tree, id);
 
     TerminalKeyForward {
-        handled: on_key_cb.as_ref().map(handle_key).unwrap_or(false),
+        handled: on_key_cb.is_some_and(|handler| handler.handle(key)),
         mutated,
     }
+}
+
+/// Drop the selection, as input does. Returns whether there was one.
+fn drop_selection(tree: &mut NodeTree, id: NodeId) -> bool {
+    let NodeKind::Terminal(node) = &mut tree.node_mut(id).kind else {
+        return false;
+    };
+    if node.selection.as_ref().is_none_or(|sel| sel.is_empty()) {
+        return false;
+    }
+    node.selection = None;
+    if let Some(cb) = node.on_selection.clone() {
+        cb.emit(crate::widgets::TerminalSelectionEvent {
+            selection: None,
+            text: None,
+            pointer: None,
+        });
+    }
+    true
+}
+
+/// Pass text on to the program as it is. Returns whether that dropped a selection.
+pub(crate) fn handle_text(tree: &mut NodeTree, id: NodeId, text: &str) -> bool {
+    let NodeKind::Terminal(node) = &tree.node(id).kind else {
+        return false;
+    };
+    let Some(on_input) = node.on_input.clone() else {
+        return false;
+    };
+    let dropped = drop_selection(tree, id);
+    on_input.emit(crate::widgets::TerminalInputEvent {
+        kind: TerminalInputKind::Text,
+        key: None,
+        bytes: text.as_bytes().into(),
+    });
+    dropped
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

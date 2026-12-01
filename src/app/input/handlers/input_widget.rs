@@ -7,7 +7,9 @@ use crate::callback::KeyHandler;
 use crate::core::event::KeyEvent;
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::text::input::TextInput;
-use crate::ui::capabilities::{InputClipboardContext, ReadOnlyClipboardContext, selection_range};
+use crate::ui::capabilities::{
+    ClipboardContext, InputClipboardContext, ReadOnlyClipboardContext, selection_range,
+};
 use crate::ui::router;
 use crate::widgets::InputEvent;
 
@@ -194,6 +196,28 @@ pub(crate) fn handle_paste(
     text: &str,
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
+    let limit = ctx.clipboard_config.paste_max_bytes;
+    insert(tree, id, ctx, |context| {
+        router::dispatch_text_paste(text, context, limit)
+    })
+}
+
+/// Type text that is not a key's.
+pub(crate) fn handle_text(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    insert(tree, id, ctx, |context| context.insert_text(text))
+}
+
+fn insert(
+    tree: &mut NodeTree,
+    id: NodeId,
+    ctx: &mut KeyCtx<'_>,
+    insert: impl FnOnce(&mut InputClipboardContext<'_>) -> bool,
+) -> bool {
     let node = tree.node(id);
     let NodeKind::Input(node) = &node.kind else {
         return false;
@@ -236,7 +260,7 @@ pub(crate) fn handle_paste(
             is_masked,
         );
 
-        router::dispatch_text_paste(text, &mut context, ctx.clipboard_config.paste_max_bytes)
+        insert(&mut context)
     };
     if handled {
         let reported_value: Arc<str> = Arc::from(input.text().to_owned());

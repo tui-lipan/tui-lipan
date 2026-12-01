@@ -122,7 +122,7 @@ same live screen does not repeat the report. Paint-only updates also synchronize
 | `padding` | `impl Into<Padding>` | Padding |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
-| `on_input` | `Callback<TerminalInputEvent>` | Keyboard/paste input from user |
+| `on_input` | `Callback<TerminalInputEvent>` | Key, entered text (`TerminalInputKind::Text`, see [Hosting](../hosting.md#events)), paste and focus input for the program |
 | `on_paste` | `Callback<TerminalPasteEvent>` | Optional text/image/file paste handler before PTY encoding |
 | `paste_shortcut_behavior` | `TerminalPasteShortcutBehavior` | Direct `Ctrl+V` routing (`Forward` by default; `Performable` pastes text and forwards rich/non-text content) |
 | `on_resize` | `Callback<TerminalViewport>` | Viewport size changed; emitted synchronously during reconciliation |

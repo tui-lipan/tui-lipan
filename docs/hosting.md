@@ -106,12 +106,16 @@ A host has no terminal to hand to another program: `terminal_handoff` fails with
 
 ## Events
 
-A `HostEvent` is something that happened to the host: a key, a paste, the pointer, a resize, focus,
+A `HostEvent` is something that happened to the host: a key, entered text, a paste, the pointer, a resize, focus,
 a color scheme or palette, drag and drop, a request to close. The terminal readers translate what they read to
 these, and the run loop sees nothing else of it.
 
 - A `HostKey` goes down, repeats or comes up. `HostKeyCode::Key` is one an app can be told about;
   modifiers have their own, and every event carries the modifiers held.
+- `Text` is what was entered without being one key's, such as what an input method commits. It is
+  typed into the focused `Input` or `TextArea` (in Vim, where that inserts) and reaches a pane's
+  program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
+  takes it. Report what was entered as this or as keys, not both.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
 - `FilesDropped` has no position, which most windows do not tell (`Component::on_files_dropped`). A
   host that knows sends `DragAndDrop` events.

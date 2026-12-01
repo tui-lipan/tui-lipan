@@ -15,6 +15,10 @@ use crate::style::{ColorScheme, HostTerminalColors};
 pub enum HostEvent {
     /// A key went down, repeats, or came up.
     Key(HostKey),
+    /// Text was entered that is not a key's alone, such as what an input method commits. It is typed
+    /// into what has the focus: no shortcut sees it, and a program in a pane gets it as it is. A host
+    /// reports what was entered as this or as keys, not both.
+    Text(String),
     /// Text was pasted.
     Paste(String),
     /// The pointer moved, or a button or the wheel was used.

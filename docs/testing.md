@@ -50,6 +50,11 @@ For explicit properties and app configuration, use
 `TestBackend::new_with_app_and_viewport(app, component, props, rect)`.
 `set_viewport` remains available for testing resize behavior after mounting.
 
+### Entered text
+
+`send_text(text)` enters text that is not a key's, as an input method commits it. See
+[Hosting](hosting.md#events) for what takes it.
+
 ### Host window focus
 
 `TestBackend` starts with host-window focus set to `true`. Use

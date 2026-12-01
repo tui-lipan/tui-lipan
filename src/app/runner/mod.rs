@@ -908,6 +908,40 @@ impl<C: Component> AppRunner<C> {
         result.handled || result.dirty
     }
 
+    /// Type `text` into what has the focus. Returns what that dirtied.
+    pub(crate) fn type_text(&mut self, text: &str) -> DirtyLevel {
+        self.keymap_runtime.reset();
+        let mut level = if self.reset_command_chord() {
+            DirtyLevel::Full
+        } else {
+            DirtyLevel::None
+        };
+        let focused = self.focus.focused.filter(|id| self.core.tree.is_valid(*id));
+        let Some(id) = focused.filter(|_| !text.is_empty()) else {
+            return level;
+        };
+        if self.top_capturing_overlay_is_empty() {
+            return level;
+        }
+        let mut key_ctx = crate::app::input::runtime_dispatch::make_key_ctx(
+            Some(&self.widgets.read_only_selection),
+            &mut self.widgets.input_history,
+            &mut self.widgets.textarea_history,
+            &mut self.widgets.text_area_vim_state,
+            &mut self.widgets.hex_history,
+            &mut self.widgets.hex_pending_edit,
+            &self.keymap,
+            self.text_area_newline_binding,
+            &self.clipboard,
+            &self.clipboard_config,
+            &mut self.copy_feedback,
+        );
+        if keyboard::dispatch_text(&mut self.core.tree, id, text, &mut key_ctx) {
+            level.set_layout();
+        }
+        level
+    }
+
     pub(crate) fn paste_from_source(&mut self, source: crate::clipboard::PasteSource) -> bool {
         self.last_paste = Some(LastPaste::Source(source));
         let Some(text) =
@@ -1127,8 +1161,10 @@ impl<C: Component> AppRunner<C> {
         DevtoolsEvent {
             app_work_before: dirty.begin_devtools_input(),
             #[cfg(feature = "devtools")]
-            to_focus: matches!(event, HostEvent::Key(_) | HostEvent::Paste(_))
-                && self.focus_in_devtools(),
+            to_focus: matches!(
+                event,
+                HostEvent::Key(_) | HostEvent::Text(_) | HostEvent::Paste(_)
+            ) && self.focus_in_devtools(),
             #[cfg(feature = "devtools")]
             pointer: matches!(event, HostEvent::Pointer(_)),
         }

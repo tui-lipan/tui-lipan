@@ -492,6 +492,19 @@ where
         true
     }
 
+    /// Enter text that is not a key's alone, as an input method commits it: typed into what has the
+    /// focus, past every shortcut.
+    ///
+    /// Returns `true` if that changed anything or something rendered.
+    pub fn send_text(&mut self, text: &str) -> Result<bool> {
+        let mut dirty = DirtyTracker::default();
+        match self.runner.type_text(text) {
+            DirtyLevel::None => {}
+            _ => dirty.mark_full(),
+        }
+        self.show(dirty)
+    }
+
     /// Inject a text paste event through the same focused-widget pipeline as the real runner.
     pub fn send_paste(&mut self, text: &str) -> Result<bool> {
         let handled = self.runner.paste(text);

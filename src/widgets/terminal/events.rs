@@ -21,6 +21,8 @@ pub struct TerminalPasteEvent {
 pub enum TerminalInputKind {
     /// Keyboard input encoded for the PTY.
     Key,
+    /// Text that was entered without being a key's, as from an input method, for the PTY as it is.
+    Text,
     /// Clipboard paste input encoded for the PTY.
     Paste,
     /// Focus-in notification.

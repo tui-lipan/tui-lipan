@@ -824,6 +824,22 @@ pub(crate) fn dispatch_paste(
     }
 }
 
+/// Type `text` into a widget. Returns whether that changed what it shows.
+pub(crate) fn dispatch_text(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    match handlers::classify_interactive(&tree.node(id).kind) {
+        handlers::InteractiveTag::Input => handlers::input_widget::handle_text(tree, id, text, ctx),
+        handlers::InteractiveTag::TextArea => handlers::text_area::handle_text(tree, id, text, ctx),
+        #[cfg(feature = "terminal")]
+        handlers::InteractiveTag::Terminal => handlers::terminal::handle_text(tree, id, text),
+        _ => false,
+    }
+}
+
 pub(crate) fn dispatch_ambient_page_scroll(tree: &mut NodeTree, key: KeyEvent) -> bool {
     if !matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
         return false;
