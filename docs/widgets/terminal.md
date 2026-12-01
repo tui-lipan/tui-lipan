@@ -1417,6 +1417,15 @@ Mode changes without visual effects update live input handling without painting 
 supply current keyboard, paste, mouse and focus modes directly rather than waiting for an app view
 rebuild. An unchanged native scene writes no synchronized-output wrapper and reports no presentation.
 
+### Output faster than it is shown
+
+`ManagedTerminal` reads ahead by about 64 KiB. Then its reader waits, the PTY fills, and the program
+is held back until the app has taken what was read. Panes take turns.
+
+`TerminalPty::spawn` calls `on_event` on the reader's thread. A callback that waits for its consumer
+holds the program back the same way; one that sends to an unbounded channel does not, and what is
+queued grows as long as the program is faster than the app. `Exited` still comes after the output.
+
 ### Per-PTY read credits
 
 `TerminalPty::read_gate()` returns a cloneable `TerminalReadGate`. Reads start unrestricted. A session
