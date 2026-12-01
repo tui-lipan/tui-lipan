@@ -198,10 +198,10 @@ pub trait ClipboardProvider {
 /// Clipboard provider that reports all operations as unsupported.
 ///
 /// Used as the default when the `clipboard` feature is disabled.
-#[cfg(any(not(feature = "clipboard"), not(target_arch = "wasm32")))]
+#[cfg(not(feature = "clipboard"))]
 pub(crate) struct NoOpClipboardProvider;
 
-#[cfg(any(not(feature = "clipboard"), not(target_arch = "wasm32")))]
+#[cfg(not(feature = "clipboard"))]
 impl ClipboardProvider for NoOpClipboardProvider {
     fn read_clipboard_text(&mut self) -> Result<String, ClipboardError> {
         Err(ClipboardError::unsupported(

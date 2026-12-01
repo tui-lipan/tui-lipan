@@ -61,17 +61,33 @@ text is entered at (for an input method), notifications, URLs, the bell, colors,
 method says `ServiceError::Unsupported` unless the host implements it; `()` is a host with none.
 The runtime tells it the title, pointer and caret area after the frame that changed them.
 
-An app asks through `ctx.host()`, and gets the answer:
+What another program has a say in is answered through a `Reply`: clipboard reads and writes,
+notifications and URLs. A host answers at once or later, once, from any thread, and the answer wakes
+the app. A reply dropped without an answer says that the host failed. A host decides how long it waits
+for another program, and never waits in the call.
+
+A paste happens when the clipboard answers, in the widget that asked and only while that has the
+focus. Keys typed meanwhile wait behind it, for five seconds at most.
+
+An app asks through `ctx.host()`:
 
 ```rust
 use tui_lipan::host::{Notification, ServiceResult};
 use tui_lipan::prelude::*;
 
-fn finished<C: Component>(ctx: &Context<C>, url_from_a_pane: &str) -> ServiceResult {
+fn finished<C: Component>(
+    ctx: &Context<C>,
+    url_from_a_pane: &str,
+    opened: Callback<ServiceResult>,
+) -> ServiceResult {
     ctx.host().notify(&Notification::new("Build", "Finished"))?;
-    ctx.host().for_pane().open_url(url_from_a_pane)
+    ctx.host().for_pane().on_done(opened).open_url(url_from_a_pane)
 }
 ```
+
+`Ok` means the request was let through. What came of it goes to `on_done`.
+`ctx.host().read_clipboard(..)` reads the clipboard on any host; `ctx.clipboard().read()` only where
+the answer comes at once, as in a terminal.
 
 `for_pane()` is for what a program in a pane wants: a link it printed, the title, bell or
 notification it asked for, text it copies. `App::pane_policy` says what of that the host ever hears
@@ -94,6 +110,8 @@ these, and the run loop sees nothing else of it.
 - A `HostKey` goes down, repeats or comes up. `HostKeyCode::Key` is one an app can be told about;
   modifiers have their own, and every event carries the modifiers held.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
+- `FilesDropped` has no position, which most windows do not tell (`Component::on_files_dropped`). A
+  host that knows sends `DragAndDrop` events.
 - `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an
   editor asks to save first and quits later, or not at all.
 

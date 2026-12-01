@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::host::{HostServices, Notification, ServiceError, ServiceResult};
+use crate::host::{HostServices, Notification, Reply, ServiceError, ServiceResult};
 use crate::utils::OpenUrlError;
 
 /// What the terminal is to be sent between frames.
@@ -22,7 +22,7 @@ impl TerminalServices {
 }
 
 impl HostServices for TerminalServices {
-    fn notify(&mut self, notification: &Notification) -> ServiceResult {
+    fn notify(&mut self, notification: &Notification, reply: Reply) {
         // A semicolon would end the title early.
         let title = notification.title.replace(';', ",");
         let body = &notification.body;
@@ -30,14 +30,14 @@ impl HostServices for TerminalServices {
         self.outbox
             .borrow_mut()
             .extend_from_slice(sequence.as_bytes());
-        Ok(())
+        reply.answer(Ok(()));
     }
 
-    fn open_url(&mut self, url: &str) -> ServiceResult {
-        crate::utils::open_url(url).map_err(|error| match error {
+    fn open_url(&mut self, url: &str, reply: Reply) {
+        reply.answer(crate::utils::open_url(url).map_err(|error| match error {
             OpenUrlError::UnsupportedTarget => ServiceError::Unsupported,
             error => ServiceError::Failed(error.to_string()),
-        })
+        }));
     }
 
     fn ring_bell(&mut self) -> ServiceResult {

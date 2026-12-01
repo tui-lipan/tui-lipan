@@ -1,5 +1,7 @@
 //! What a host tells an app about.
 
+use std::path::PathBuf;
+
 use crate::core::event::{KeyCode, KeyMods, MouseButton};
 use crate::dnd::TaggedEvent;
 use crate::host::PixelSize;
@@ -29,6 +31,9 @@ pub enum HostEvent {
     Palette(HostTerminalColors),
     /// Something came of a drag or a drop.
     DragAndDrop(TaggedEvent),
+    /// Files were dropped on the host, which does not say where. The app
+    /// [decides](crate::Component::on_files_dropped).
+    FilesDropped(Vec<PathBuf>),
     /// The host is asked to close, as by a window's close button. The app
     /// [decides](crate::Component::on_close_requested); one that quits says so with
     /// [`Wait::Exit`](super::Wait::Exit).

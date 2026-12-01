@@ -1,10 +1,16 @@
 //! What stands between an app and its host.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::mpsc;
 
-use super::{HostServices, Notification, ServiceError, ServiceResult};
-use crate::clipboard::ClipboardHandle;
+use super::{
+    ClipboardFormat, ClipboardSelection, HostServices, Notification, Reply, ServiceError,
+    ServiceResult,
+};
+use crate::callback::{Callback, CommandWake};
+use crate::clipboard::{ClipboardContent, ClipboardHandle};
 use crate::utils::open_url::{is_allowed_scheme, parse_scheme};
 
 /// What programs in panes may ask of the host, through the app. They are not trusted: what they
@@ -42,17 +48,36 @@ enum Origin {
     Pane,
 }
 
+/// An answer on its way to the app's thread.
+type Arrived = Box<dyn std::any::Any + Send>;
+
+/// What an answer is for. It runs on the app's thread.
+type Then = Box<dyn FnOnce(Arrived)>;
+
 /// The host's services, and what may reach them.
 pub(crate) struct HostGate {
     services: RefCell<Box<dyn HostServices>>,
     panes: Cell<PanePolicy>,
+    wake: RefCell<Option<CommandWake>>,
+    next: Cell<u64>,
+    asked: RefCell<HashMap<u64, Then>>,
+    answer: mpsc::Sender<(u64, Arrived)>,
+    answered: mpsc::Receiver<(u64, Arrived)>,
+    report: RefCell<Option<crate::clipboard::ClipboardReporter>>,
 }
 
 impl Default for HostGate {
     fn default() -> Self {
+        let (answer, answered) = mpsc::channel();
         Self {
             services: RefCell::new(Box::new(())),
             panes: Cell::default(),
+            wake: RefCell::default(),
+            next: Cell::default(),
+            asked: RefCell::default(),
+            answer,
+            answered,
+            report: RefCell::default(),
         }
     }
 }
@@ -64,6 +89,49 @@ impl HostGate {
 
     pub(crate) fn set_pane_policy(&self, policy: PanePolicy) {
         self.panes.set(policy);
+    }
+
+    /// Have an answer wake the app.
+    pub(crate) fn set_wake(&self, wake: CommandWake) {
+        self.wake.replace(Some(wake));
+    }
+
+    /// Where a clipboard write that failed later is reported.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_clipboard_reporter(&self, report: crate::clipboard::ClipboardReporter) {
+        self.report.replace(Some(report));
+    }
+
+    /// A reply whose answer goes to `then`, on this thread, when [`Self::deliver`] is next called.
+    fn reply<T: Send + 'static>(&self, then: impl FnOnce(ServiceResult<T>) + 'static) -> Reply<T> {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        self.asked.borrow_mut().insert(
+            id,
+            Box::new(move |arrived| {
+                if let Ok(result) = arrived.downcast() {
+                    then(*result);
+                }
+            }),
+        );
+        let (answer, wake) = (self.answer.clone(), self.wake.borrow().clone());
+        Reply::new(move |result: ServiceResult<T>| {
+            if answer.send((id, Box::new(result))).is_ok()
+                && let Some(wake) = wake
+            {
+                wake.notify();
+            }
+        })
+    }
+
+    /// Hand out the answers that have come.
+    pub(crate) fn deliver(&self) {
+        while let Ok((id, arrived)) = self.answered.try_recv() {
+            let then = self.asked.borrow_mut().remove(&id);
+            if let Some(then) = then {
+                then(arrived);
+            }
+        }
     }
 
     /// Ask the host for something of the runtime's own. A host that cannot is left at that.
@@ -81,27 +149,61 @@ impl HostGate {
         }
     }
 
-    /// Ask the host on someone's behalf, who may according to `allowed`.
-    fn request(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_primary_selection(&self) -> bool {
+        self.services.borrow().has_primary_selection()
+    }
+
+    pub(crate) fn read_clipboard(
         &self,
-        origin: Origin,
-        allowed: impl FnOnce(PanePolicy) -> bool,
-        ask: impl FnOnce(&mut dyn HostServices) -> ServiceResult,
-    ) -> ServiceResult {
-        if origin == Origin::Pane && !allowed(self.panes.get()) {
-            return Err(ServiceError::Refused("panes may not"));
-        }
-        ask(&mut **self.services.borrow_mut())
+        selection: ClipboardSelection,
+        format: ClipboardFormat,
+        then: impl FnOnce(ServiceResult<Option<ClipboardContent>>) + 'static,
+    ) {
+        let reply = self.reply(then);
+        self.services
+            .borrow_mut()
+            .read_clipboard(selection, format, reply);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn write_clipboard(&self, selection: ClipboardSelection, content: ClipboardContent) {
+        use crate::clipboard::ClipboardOperation;
+
+        let operation = match (selection, ClipboardFormat::of(&content)) {
+            (ClipboardSelection::Primary, _) => ClipboardOperation::WritePrimarySelection,
+            (_, ClipboardFormat::Text) => ClipboardOperation::WriteClipboard,
+            (_, ClipboardFormat::Image) => ClipboardOperation::WriteImageClipboard,
+            (_, ClipboardFormat::Files) => ClipboardOperation::WriteFileClipboard,
+        };
+        // Nobody asks for the primary selection: it follows what is copied or selected.
+        let report = self.report.borrow().clone();
+        let report = report.filter(|_| selection == ClipboardSelection::Clipboard);
+        let reply = self.reply(move |result| {
+            if let (Err(error), Some(report)) = (result, report) {
+                report(match error {
+                    ServiceError::Unsupported => crate::ClipboardError::unsupported(operation),
+                    error => crate::ClipboardError::provider(operation, error.to_string()),
+                });
+            }
+        });
+        self.services
+            .borrow_mut()
+            .write_clipboard(selection, content, reply);
     }
 }
 
 /// Asks the host for things, from [`Context::host`](crate::Context::host).
+///
+/// A method says whether the request was let through. What came of it may be known only later:
+/// [`Self::on_done`].
 #[derive(Clone)]
 pub struct HostHandle {
     gate: Rc<HostGate>,
     clipboard: ClipboardHandle,
     title: Rc<RefCell<Option<String>>>,
     origin: Origin,
+    done: Option<Callback<ServiceResult>>,
 }
 
 impl HostHandle {
@@ -115,6 +217,7 @@ impl HostHandle {
             clipboard,
             title,
             origin: Origin::App,
+            done: None,
         }
     }
 
@@ -128,6 +231,16 @@ impl HostHandle {
         }
     }
 
+    /// Call `done` with what came of [`Self::open_url`] or [`Self::notify`]. Not called for a
+    /// request that was refused.
+    #[must_use]
+    pub fn on_done(&self, done: Callback<ServiceResult>) -> Self {
+        Self {
+            done: Some(done),
+            ..self.clone()
+        }
+    }
+
     /// Open `url` in what the user opens such with. Only `http`, `https` and `mailto` are opened.
     pub fn open_url(&self, url: &str) -> ServiceResult {
         if url.chars().any(char::is_control) {
@@ -136,44 +249,40 @@ impl HostHandle {
         if !parse_scheme(url).is_some_and(is_allowed_scheme) {
             return Err(ServiceError::Refused("not a kind of URL that is opened"));
         }
-        self.gate
-            .request(self.origin, |panes| panes.urls, |host| host.open_url(url))
+        self.require(|panes| panes.urls)?;
+        let reply = self.reply();
+        self.gate.services.borrow_mut().open_url(url, reply);
+        Ok(())
     }
 
     /// Notify the user. Control characters are dropped, and a long text is cut.
     pub fn notify(&self, notification: &Notification) -> ServiceResult {
+        self.require(|panes| panes.notifications)?;
         let notification = Notification {
             title: plain(&notification.title, MAX_TITLE),
             body: plain(&notification.body, MAX_BODY),
         };
-        self.gate.request(
-            self.origin,
-            |panes| panes.notifications,
-            |host| host.notify(&notification),
-        )
+        let reply = self.reply();
+        self.gate.services.borrow_mut().notify(&notification, reply);
+        Ok(())
     }
 
     /// Ring the bell.
     pub fn ring_bell(&self) -> ServiceResult {
-        self.gate
-            .request(self.origin, |panes| panes.bell, |host| host.ring_bell())
+        self.require(|panes| panes.bell)?;
+        self.gate.services.borrow_mut().ring_bell()
     }
 
     /// Show `title` as the host's with the next frame, as
     /// [`Context::set_title`](crate::Context::set_title) does.
     pub fn set_title(&self, title: &str) -> ServiceResult {
-        let title = plain(title, usize::MAX);
-        self.gate.request(
-            self.origin,
-            |panes| panes.title,
-            |_| {
-                *self.title.borrow_mut() = Some(title);
-                Ok(())
-            },
-        )
+        self.require(|panes| panes.title)?;
+        *self.title.borrow_mut() = Some(plain(title, usize::MAX));
+        Ok(())
     }
 
-    /// Copy `text` to the host's clipboard.
+    /// Copy `text` to the host's clipboard. A host that cannot is reported as a failed
+    /// [copy](crate::Context::clipboard) is.
     pub fn copy(&self, text: &str) -> ServiceResult {
         let copied = match self.origin {
             Origin::App => self.clipboard.copy(text).map(|()| true),
@@ -185,6 +294,41 @@ impl HostHandle {
             Err(crate::ClipboardError::Unsupported { .. }) => Err(ServiceError::Unsupported),
             Err(error) => Err(ServiceError::Failed(error.to_string())),
         }
+    }
+
+    /// Read the host's clipboard, and call `then` with what is on it. Panes may not.
+    ///
+    /// [`Context::clipboard`](crate::Context::clipboard) reads at once, which only a terminal can.
+    pub fn read_clipboard(
+        &self,
+        selection: ClipboardSelection,
+        format: ClipboardFormat,
+        then: Callback<ServiceResult<Option<ClipboardContent>>>,
+    ) -> ServiceResult {
+        self.require(|_| false)?;
+        if let Some(read) = self.clipboard.read_at_once(selection, format) {
+            then.emit(read);
+        } else {
+            self.gate
+                .read_clipboard(selection, format, move |read| then.emit(read));
+        }
+        Ok(())
+    }
+
+    fn require(&self, allowed: impl FnOnce(PanePolicy) -> bool) -> ServiceResult {
+        if self.origin == Origin::Pane && !allowed(self.gate.panes.get()) {
+            return Err(ServiceError::Refused("panes may not"));
+        }
+        Ok(())
+    }
+
+    fn reply(&self) -> Reply {
+        let done = self.done.clone();
+        self.gate.reply(move |result| {
+            if let Some(done) = done {
+                done.emit(result);
+            }
+        })
     }
 }
 
@@ -327,10 +471,13 @@ mod tests {
             Rc::default(),
         );
         assert_eq!(handle.ring_bell(), Err(ServiceError::Unsupported));
-        assert_eq!(
-            handle.open_url("https://example.com"),
-            Err(ServiceError::Unsupported)
-        );
+        let outcome = Rc::new(RefCell::new(Vec::new()));
+        let outcomes = outcome.clone();
+        let done = Callback::new(move |result| outcomes.borrow_mut().push(result));
+        assert_eq!(handle.on_done(done).open_url("https://example.com"), Ok(()));
+        assert!(outcome.borrow().is_empty());
+        handle.gate.deliver();
+        assert_eq!(*outcome.borrow(), [Err(ServiceError::Unsupported)]);
         for url in [
             "file:///etc/passwd",
             "javascript:x",

@@ -368,6 +368,7 @@ where
             },
         );
 
+        env.host.set_wake(command_wake.clone());
         // A drag's file contents are read off the UI thread; reaching the outbox wakes the loop.
         {
             let wake = command_wake.clone();
@@ -619,6 +620,8 @@ where
             let msg: Box<dyn Any> = msg;
             queue.push_back((scope, msg));
         }
+        drop(queue);
+        self.ctx.env().host.deliver();
     }
 
     pub(crate) fn wait_for_command(&mut self, timeout: std::time::Duration) -> bool {
@@ -729,6 +732,13 @@ where
             return (UpdateLevel::None, started);
         }
         (self.deliver_host_drag_and_drop(event), false)
+    }
+
+    /// Tell the app of files dropped on its host.
+    pub(crate) fn on_files_dropped(&mut self, paths: &[std::path::PathBuf]) -> UpdateLevel {
+        self.ctx.set_active_theme(&self.theme);
+        let update = self.component.on_files_dropped(paths, &mut self.ctx);
+        self.run_root_update(update)
     }
 
     /// Ask the app what to do about its host being closed.

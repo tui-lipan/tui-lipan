@@ -245,6 +245,10 @@ impl<C: Component> AppRunner<C> {
                 }
             }
             HostEvent::PointerLeft => self.apply_pointer_leave(dirty),
+            HostEvent::FilesDropped(paths) => {
+                let level = self.core.on_files_dropped(&paths);
+                self.apply_root_update(dirty, level);
+            }
             HostEvent::CloseRequested => {
                 let level = self.core.on_close_requested();
                 self.apply_root_update(dirty, level);

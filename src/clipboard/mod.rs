@@ -1,3 +1,4 @@
+pub(crate) mod asking;
 mod commands;
 pub(crate) mod error;
 mod feedback;
@@ -10,10 +11,7 @@ pub use commands::ClipboardCommand;
 pub use error::{ClipboardError, ClipboardOperation};
 pub use feedback::{CopyFeedback, CopyFeedbackEffect, UnknownCopyFeedbackEffect};
 pub use handle::ClipboardHandle;
-#[cfg(any(
-    not(target_arch = "wasm32"),
-    not(any(feature = "clipboard", feature = "web"))
-))]
+#[cfg(not(any(feature = "clipboard", all(target_arch = "wasm32", feature = "web"))))]
 pub(crate) use provider::NoOpClipboardProvider;
 #[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]
 pub(crate) use provider::SystemClipboardProvider;

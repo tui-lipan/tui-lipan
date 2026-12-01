@@ -721,6 +721,16 @@ pub trait Component: Sized + 'static {
         Update::none()
     }
 
+    /// **Root only.** Called when files are dropped on a host that does not say where, as most windows
+    /// do not. One that does sends [`Self::on_host_drag_and_drop`] instead.
+    fn on_files_dropped(
+        &mut self,
+        _paths: &[std::path::PathBuf],
+        _ctx: &mut Context<Self>,
+    ) -> Update {
+        Update::none()
+    }
+
     /// **Root only.** Called when the host is asked to close, as by a window's close button.
     ///
     /// Quits by default. An app that has something to ask or save first implements this without

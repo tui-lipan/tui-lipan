@@ -3,13 +3,13 @@
 #[cfg(feature = "terminal")]
 use std::cell::Cell;
 use std::collections::VecDeque;
-#[cfg(feature = "terminal")]
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::input_queue::{EventSource, InputQueue};
+use super::late_paste::LatePaste;
 use super::pass::{Pass, Redraw, Turn};
 use super::render_service::HostScreen;
 use super::{AppRunner, RunnerEvent, SurfaceDriver};
@@ -18,7 +18,8 @@ use crate::app::App;
 use crate::app::context::SurfaceMode;
 use crate::backend::ratatui_backend::terminal_handoff::NoTerminal;
 use crate::callback::CommandWake;
-use crate::clipboard::NoOpClipboardProvider;
+use crate::clipboard::asking::{AskingClipboard, ClipboardReads};
+use crate::clipboard::{ClipboardError, ClipboardOperation, ClipboardProvider};
 use crate::core::component::Component;
 use crate::host::{HostEvent, HostProfile, HostServices, PresentOutcome, PresentationFrame, Wait};
 use crate::style::{PointerShape, Rect};
@@ -41,6 +42,8 @@ pub struct HostedApp<C: Component> {
     #[cfg(feature = "terminal")]
     terminals_changed: Rc<Cell<bool>>,
     modifier_reporting: bool,
+    reads: Rc<ClipboardReads>,
+    late_paste: Option<LatePaste>,
     told: Told,
     _no_terminal: NoTerminal,
     wake: Wake,
@@ -70,16 +73,14 @@ impl<C: Component> HostedApp<C> {
         profile: HostProfile,
         services: impl HostServices + 'static,
     ) -> Result<Self> {
-        let mut services: Box<dyn HostServices> = Box::new(services);
+        let services: Box<dyn HostServices> = Box::new(services);
         app.surface_mode = SurfaceMode::Fullscreen;
         // The host is asked for its colors, which costs nothing here.
         app.live_host_terminal_colors = true;
-        if app.clipboard_provider.is_none() {
-            app.clipboard_provider = Some(
-                services
-                    .clipboard()
-                    .unwrap_or_else(|| Box::new(NoOpClipboardProvider)),
-            );
+        let asks_host = app.clipboard_provider.is_none();
+        if asks_host {
+            // Until there is an app whose gate it can ask through.
+            app.clipboard_provider = Some(Box::new(Primary(services.has_primary_selection())));
         }
         let mut runner = AppRunner::with_clock(app, component, props, profile.clock);
         runner.surface = SurfaceDriver::new(SurfaceMode::Fullscreen);
@@ -108,6 +109,22 @@ impl<C: Component> HostedApp<C> {
         env.host_drag_and_drop
             .set_supported(services.supports_drag_and_drop());
         env.host.set_services(services);
+        let reads = Rc::new(ClipboardReads::default());
+        if asks_host {
+            let provider = AskingClipboard::new(
+                env.host.clone(),
+                reads.clone(),
+                env.host.has_primary_selection(),
+            );
+            runner.clipboard.replace_provider(Box::new(provider));
+            runner.clipboard.set_reads(reads.clone());
+            let clipboard = Rc::downgrade(&runner.clipboard);
+            env.host.set_clipboard_reporter(Rc::new(move |error| {
+                if let Some(clipboard) = clipboard.upgrade() {
+                    clipboard.report_error(error);
+                }
+            }));
+        }
         env.host_cell.set(Some(profile.cell_size));
         if let Some(scheme) = profile.color_scheme {
             env.set_host_color_scheme(scheme);
@@ -129,6 +146,8 @@ impl<C: Component> HostedApp<C> {
             screen: HostScreen::new(columns, rows, profile.cell_size),
             input: InputQueue::new(Inbox::new()),
             turn,
+            reads,
+            late_paste: None,
             told: Told::default(),
             _no_terminal: NoTerminal::enter(),
             ready: true,
@@ -176,16 +195,18 @@ impl<C: Component> HostedApp<C> {
             if self.runner.adopt_mouse_capture_preference() {
                 pass.dirty.mark_full();
             }
-            let event = self.input.wait(Duration::ZERO)?;
-            let had_event = event.is_some();
+            self.runner.run_updates(&mut pass)?;
+            let pasted = self.finish_late_paste(&mut pass);
+            // Keys wait behind a paste, so that they come after it and act on what it produced.
+            let held = pasted || self.keys_held()?;
+            let event = if held {
+                None
+            } else {
+                self.input.wait(Duration::ZERO)?
+            };
+            let had_event = pasted || event.is_some();
             if let Some(RunnerEvent::Host(event)) = event {
-                self.runner.handle_event(
-                    event,
-                    &mut self.screen,
-                    &mut self.input,
-                    &mut pass,
-                    &mut self.turn,
-                )?;
+                self.handle_event(event, &mut pass)?;
             }
             self.runner.run_updates(&mut pass)?;
             self.ask_host(&mut pass);
@@ -195,7 +216,7 @@ impl<C: Component> HostedApp<C> {
                 return Ok(Wait::Exit);
             }
 
-            if self.input.peek()?.is_some() {
+            if self.input.peek()?.is_some() && !self.keys_held()? {
                 if pass.dirty.is_dirty() {
                     self.runner
                         .batch_pass(&mut self.screen, &pass, &mut self.turn)?;
@@ -215,9 +236,14 @@ impl<C: Component> HostedApp<C> {
             if had_event {
                 continue;
             }
-            return Ok(self
+            let wait = self
                 .runner
-                .pass_wait(&Pass::new(), &mut self.turn, false, now));
+                .pass_wait(&Pass::new(), &mut self.turn, false, now);
+            return Ok(match (wait, &self.late_paste) {
+                (Wait::Idle, Some(late)) => Wait::Until(late.given_up),
+                (Wait::Until(due), Some(late)) => Wait::Until(due.min(late.given_up)),
+                _ => wait,
+            });
         }
     }
 
@@ -270,6 +296,51 @@ impl<C: Component> HostedApp<C> {
     /// ([`ClockMode::Controlled`](crate::automation::ClockMode::Controlled)).
     pub fn advance_clock(&mut self, time: Duration) {
         self.runner.core.ctx.env().advance_clock(time);
+    }
+
+    fn handle_event(&mut self, event: HostEvent, pass: &mut Pass) -> Result<()> {
+        let before = match &event {
+            HostEvent::Key(_) | HostEvent::Pointer(_) if self.late_paste.is_none() => {
+                Some(self.runner.before_late_paste(&event, &self.reads))
+            }
+            _ => None,
+        };
+        self.runner.handle_event(
+            event,
+            &mut self.screen,
+            &mut self.input,
+            pass,
+            &mut self.turn,
+        )?;
+        if let Some(before) = before {
+            let now = self.runner.clock_now();
+            self.late_paste = self.runner.after_late_paste(before, &self.reads, now);
+        }
+        Ok(())
+    }
+
+    /// Whether what is next waits behind a paste.
+    fn keys_held(&mut self) -> Result<bool> {
+        Ok(self.late_paste.is_some() && self.input.keyboard_is_next()?)
+    }
+
+    /// Paste what the host's clipboard has answered with. Returns whether there was a paste to do.
+    fn finish_late_paste(&mut self, pass: &mut Pass) -> bool {
+        let Some(late) = self.late_paste.take() else {
+            return false;
+        };
+        if self.reads.is_waiting() {
+            if self.runner.clock_now() < late.given_up {
+                self.late_paste = Some(late);
+            } else {
+                self.reads.finish();
+            }
+            return false;
+        }
+        self.late_paste = self
+            .runner
+            .finish_late_paste(late, &self.reads, &mut pass.dirty);
+        true
     }
 
     /// Ask the host what the app wants to know of it, and for what it wants dragged.
@@ -335,6 +406,27 @@ impl<C: Component> HostedApp<C> {
 impl<C: Component> Drop for HostedApp<C> {
     fn drop(&mut self) {
         crate::debug::clear_devtools_log_sink();
+    }
+}
+
+/// Says whether there is a primary selection, which an app's clipboard is set up by.
+struct Primary(bool);
+
+impl ClipboardProvider for Primary {
+    fn read_clipboard_text(&mut self) -> std::result::Result<String, ClipboardError> {
+        Err(ClipboardError::unsupported(
+            ClipboardOperation::ReadClipboard,
+        ))
+    }
+
+    fn write_clipboard_text(&mut self, _text: &str) -> std::result::Result<(), ClipboardError> {
+        Err(ClipboardError::unsupported(
+            ClipboardOperation::WriteClipboard,
+        ))
+    }
+
+    fn supports_primary_selection(&self) -> bool {
+        self.0
     }
 }
 
@@ -408,6 +500,8 @@ mod tests {
 
     use super::*;
     use crate::automation::ClockMode;
+    use crate::clipboard::ClipboardContent;
+    use crate::host::{ClipboardFormat, ClipboardSelection, Reply};
     use crate::host::{Damage, HostKey, HostKeyCode, HostModifiers, HostSize, KeyEventKind};
     use crate::host::{HostPointer, HostPointerKind, PixelSize};
     use crate::prelude::*;
@@ -672,21 +766,332 @@ mod tests {
         assert_eq!(host.take(), [HostCall::CaretArea(None)]);
     }
 
+    type Asked = (ClipboardFormat, Reply<Option<ClipboardContent>>);
+
+    /// A host whose clipboard answers when the test says.
+    #[derive(Clone, Default)]
+    struct Slow {
+        reads: Rc<std::cell::RefCell<Vec<Asked>>>,
+        written: Rc<std::cell::RefCell<Vec<ClipboardContent>>>,
+        refuse: bool,
+    }
+
+    impl HostServices for Slow {
+        fn has_primary_selection(&self) -> bool {
+            true
+        }
+
+        fn read_clipboard(
+            &mut self,
+            _selection: ClipboardSelection,
+            format: ClipboardFormat,
+            reply: Reply<Option<ClipboardContent>>,
+        ) {
+            self.reads.borrow_mut().push((format, reply));
+        }
+
+        fn write_clipboard(
+            &mut self,
+            _selection: ClipboardSelection,
+            content: ClipboardContent,
+            reply: Reply,
+        ) {
+            if self.refuse {
+                return;
+            }
+            self.written.borrow_mut().push(content);
+            reply.answer(Ok(()));
+        }
+    }
+
+    impl Slow {
+        /// Answer every read, from another thread.
+        fn answer(&self, text: &str) {
+            Self::answer_to(self.reads.take(), text);
+        }
+
+        fn answer_to(reads: Vec<Asked>, text: &str) {
+            assert!(!reads.is_empty(), "nothing was read");
+            let text = text.to_owned();
+            std::thread::spawn(move || {
+                for (format, reply) in reads {
+                    let content = (format == ClipboardFormat::Text)
+                        .then(|| ClipboardContent::Text(text.clone()));
+                    reply.answer(Ok(content));
+                }
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    fn ctrl(ch: char) -> HostEvent {
+        let held = HostModifiers {
+            ctrl: true,
+            ..HostModifiers::NONE
+        };
+        HostEvent::Key(HostKey::new(
+            HostKeyCode::Key(KeyCode::Char(ch)),
+            KeyEventKind::Press,
+            held,
+        ))
+    }
+
+    fn slow_host<C: Component<Properties = ()>>(component: C) -> (HostedApp<C>, Slow) {
+        let slow = Slow::default();
+        let mut app = HostedApp::new(
+            App::new().focus_policy(crate::FocusPolicy::Auto),
+            component,
+            (),
+            HostProfile::new(30, 4, CELL),
+            slow.clone(),
+        )
+        .expect("app");
+        settle(&mut app);
+        (app, slow)
+    }
+
+    /// Advance and present until there is nothing left to show, and return the last frame's text.
+    fn settle<C: Component>(app: &mut HostedApp<C>) -> String {
+        let mut text = String::new();
+        for _ in 0..20 {
+            match app.advance().expect("advance") {
+                Wait::Now => {
+                    if let Some(next) = shown(app, PresentOutcome::Presented) {
+                        text = next;
+                    }
+                }
+                _ => return text,
+            }
+        }
+        panic!("the app never settled");
+    }
+
     #[test]
-    fn a_host_s_clipboard_is_all_there_is_to_copy_to() {
+    fn a_paste_comes_when_the_host_answers_and_later_keys_come_after_it() {
+        let (mut app, slow) = slow_host(Typist::default());
+        let woken = Arc::new(AtomicUsize::new(0));
+        let wakes = woken.clone();
+        app.set_waker(Arc::new(move || {
+            wakes.fetch_add(1, Ordering::SeqCst);
+        }));
+        for event in [key('a'), ctrl('v'), key('b'), key('c')] {
+            app.dispatch(event);
+        }
+        let text = settle(&mut app);
+        assert!(text.contains('a') && !text.contains('b'), "{text}");
+        assert!(
+            matches!(app.advance().unwrap(), Wait::Until(_)),
+            "not for ever"
+        );
+
+        let before = woken.load(Ordering::SeqCst);
+        slow.answer("[pasted]");
+        assert!(woken.load(Ordering::SeqCst) > before);
+        let text = settle(&mut app);
+        assert!(text.contains("a[pasted]bc"), "{text}");
+        assert_eq!(app.advance().unwrap(), Wait::Idle);
+        assert!(slow.reads.borrow().is_empty(), "asked once");
+
+        // What was on the clipboard then is not pasted again.
+        app.dispatch(ctrl('v'));
+        settle(&mut app);
+        slow.answer("[new]");
+        let text = settle(&mut app);
+        assert!(text.contains("a[pasted]bc[new]"), "{text}");
+    }
+
+    #[test]
+    fn a_paste_the_host_never_answers_lets_the_keys_behind_it_through() {
+        let (mut app, slow) = slow_host(Typist::default());
+        app.dispatch(ctrl('v'));
+        app.dispatch(key('b'));
+        settle(&mut app);
+        slow.reads.borrow_mut().clear();
+        let text = settle(&mut app);
+        assert!(text.contains('b'), "{text}");
+
+        let profile = HostProfile {
+            clock: ClockMode::Controlled,
+            ..HostProfile::new(30, 4, CELL)
+        };
+        let slow = Slow::default();
+        let mut app = HostedApp::new(
+            App::new().focus_policy(crate::FocusPolicy::Auto),
+            Typist::default(),
+            (),
+            profile,
+            slow.clone(),
+        )
+        .expect("app");
+        settle(&mut app);
+        app.dispatch(ctrl('v'));
+        app.dispatch(key('b'));
+        settle(&mut app);
+        app.advance_clock(Duration::from_secs(60));
+        let text = settle(&mut app);
+        assert!(text.contains('b'), "{text}");
+        let late = slow.reads.take();
+        app.dispatch(ctrl('v'));
+        app.dispatch(key('c'));
+        settle(&mut app);
+        Slow::answer_to(late, "[too late]");
+        let text = settle(&mut app);
+        assert!(!text.contains("late") && !text.contains('c'), "{text}");
+        slow.answer("[new]");
+        let text = settle(&mut app);
+        assert!(text.contains("b[new]c"), "{text}");
+    }
+
+    /// Two inputs, and how many files were dropped.
+    struct Two;
+    impl Component for Two {
+        type Message = (usize, String);
+        type Properties = ();
+        type State = [String; 2];
+
+        fn create_state(&self, _: &()) -> [String; 2] {
+            Default::default()
+        }
+
+        fn update(&mut self, (which, text): (usize, String), ctx: &mut Context<Self>) -> Update {
+            ctx.state[which] = text;
+            Update::full()
+        }
+
+        fn on_files_dropped(
+            &mut self,
+            paths: &[std::path::PathBuf],
+            ctx: &mut Context<Self>,
+        ) -> Update {
+            ctx.state[0] = format!("{} files", paths.len());
+            Update::full()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut inputs = VStack::new();
+            for which in 0..2 {
+                inputs =
+                    inputs.child(
+                        Input::new(ctx.state[which].clone())
+                            .border(false)
+                            .on_change(ctx.link().callback(move |change: InputEvent| {
+                                (which, change.value.to_string())
+                            })),
+                    );
+            }
+            inputs.into()
+        }
+    }
+
+    #[test]
+    fn a_middle_click_pastes_the_primary_selection_when_the_host_answers() {
+        let (mut app, slow) = slow_host(Two);
+        for kind in [
+            HostPointerKind::Down(crate::core::event::MouseButton::Middle),
+            HostPointerKind::Up(crate::core::event::MouseButton::Middle),
+        ] {
+            app.dispatch(HostEvent::Pointer(HostPointer::new(kind, 2, 1)));
+        }
+        app.dispatch(key('!'));
+        settle(&mut app);
+        slow.answer("picked");
+        settle(&mut app);
+        assert_eq!(app.runner.core.ctx.state, ["", "picked!"]);
+    }
+
+    #[test]
+    fn a_paste_is_dropped_when_the_focus_has_moved_on() {
+        let (mut app, slow) = slow_host(Two);
+        app.dispatch(ctrl('v'));
+        app.dispatch(HostEvent::Pointer(HostPointer::new(
+            HostPointerKind::Down(crate::core::event::MouseButton::Left),
+            2,
+            1,
+        )));
+        settle(&mut app);
+        slow.answer("[pasted]");
+        app.dispatch(key('b'));
+        settle(&mut app);
+        assert_eq!(app.runner.core.ctx.state, ["", "b"]);
+    }
+
+    #[test]
+    fn dropped_files_reach_the_app() {
+        let (mut app, _) = slow_host(Two);
+        app.dispatch(HostEvent::FilesDropped(vec!["a".into(), "b".into()]));
+        settle(&mut app);
+        assert_eq!(app.runner.core.ctx.state[0], "2 files");
+    }
+
+    #[test]
+    fn a_vim_register_is_put_when_the_host_answers() {
+        struct Vim;
+        impl Component for Vim {
+            type Message = String;
+            type Properties = ();
+            type State = String;
+
+            fn create_state(&self, _: &()) -> String {
+                "xy".into()
+            }
+
+            fn update(&mut self, text: String, ctx: &mut Context<Self>) -> Update {
+                ctx.state = text;
+                Update::full()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                TextArea::new(ctx.state.clone())
+                    .vim_motions(true)
+                    .on_change(
+                        ctx.link()
+                            .callback(|change: TextAreaEvent| change.value.to_string()),
+                    )
+                    .into()
+            }
+        }
+        struct Now;
+        impl ClipboardProvider for Now {
+            fn read_clipboard_text(&mut self) -> std::result::Result<String, ClipboardError> {
+                Ok("-".into())
+            }
+
+            fn write_clipboard_text(&mut self, _: &str) -> std::result::Result<(), ClipboardError> {
+                Ok(())
+            }
+        }
+        // The deleted letter is in the register a put takes unless it is told of the clipboard's.
+        let keys = ['x', '"', '+', 'p', 'i', 'z'];
+        let app = || App::new().focus_policy(crate::FocusPolicy::Auto);
+        let profile = HostProfile::new(30, 4, CELL);
+        let at_once = app().clipboard_provider(Now);
+        let mut at_once = HostedApp::new(at_once, Vim, (), profile, ()).expect("app");
+        let (mut later, slow) = slow_host(Vim);
+        settle(&mut at_once);
+        for ch in keys {
+            at_once.dispatch(key(ch));
+            later.dispatch(key(ch));
+        }
+        let expected = settle(&mut at_once);
+        assert!(expected.contains('-'), "{expected}");
+        assert!(!settle(&mut later).contains('-'));
+        slow.answer("-");
+        assert_eq!(settle(&mut later), expected);
+    }
+
+    #[test]
+    fn a_copy_the_host_fails_at_is_reported_when_that_is_known() {
         struct Copies;
         impl Component for Copies {
             type Message = ();
             type Properties = ();
-            type State = Option<bool>;
+            type State = ();
 
-            fn create_state(&self, _: &()) -> Option<bool> {
-                None
-            }
+            fn create_state(&self, _: &()) {}
 
             fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-                // A terminal would take it through OSC 52, and the copy would succeed.
-                ctx.state = Some(ctx.clipboard().copy("text").is_ok());
+                assert!(ctx.clipboard().copy("text").is_ok());
                 Update::none()
             }
 
@@ -694,14 +1099,83 @@ mod tests {
                 Update::none()
             }
 
-            fn view(&self, ctx: &Context<Self>) -> Element {
-                Text::new(format!("{:?}", ctx.state)).into()
+            fn view(&self, _: &Context<Self>) -> Element {
+                Text::new("").into()
             }
         }
-        let mut app = host(Copies);
-        app.advance().unwrap();
-        let text = shown(&mut app, PresentOutcome::Presented).expect("a frame");
-        assert!(text.starts_with("Some(false)"), "{text}");
+        for refuse in [false, true] {
+            let reported = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let reports = reported.clone();
+            let slow = Slow {
+                refuse,
+                ..Slow::default()
+            };
+            let mut app = HostedApp::new(
+                App::new().clipboard_reporter(move |error| reports.borrow_mut().push(error)),
+                Copies,
+                (),
+                HostProfile::new(20, 4, CELL),
+                slow.clone(),
+            )
+            .expect("app");
+            settle(&mut app);
+            assert_eq!(reported.borrow().len(), usize::from(refuse));
+            assert_eq!(slow.written.borrow().is_empty(), refuse);
+        }
+    }
+
+    #[test]
+    fn an_app_reads_the_clipboard_and_hears_what_came_of_a_url_later() {
+        type Read = crate::host::ServiceResult<Option<ClipboardContent>>;
+
+        enum Msg {
+            Read(Read),
+            Opened(crate::host::ServiceResult),
+        }
+        struct Asks;
+        impl Component for Asks {
+            type Message = Msg;
+            type Properties = ();
+            type State = Vec<String>;
+
+            fn create_state(&self, _: &()) -> Vec<String> {
+                Vec::new()
+            }
+
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                let host = ctx.host();
+                let read = |host: &crate::host::HostHandle| {
+                    host.read_clipboard(
+                        ClipboardSelection::Clipboard,
+                        ClipboardFormat::Text,
+                        ctx.link().callback(Msg::Read),
+                    )
+                };
+                assert!(read(&host).is_ok());
+                assert!(read(&host.for_pane()).is_err());
+                let opened = ctx.link().callback(Msg::Opened);
+                assert!(host.on_done(opened).open_url("https://example.com").is_ok());
+                Update::none()
+            }
+
+            fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+                ctx.state.push(match msg {
+                    Msg::Read(read) => format!("{read:?}"),
+                    Msg::Opened(opened) => format!("{opened:?}"),
+                });
+                Update::full()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                Text::new(ctx.state.join(";")).into()
+            }
+        }
+        let (mut app, slow) = slow_host(Asks);
+        assert_eq!(app.runner.core.ctx.state, ["Err(Unsupported)"]);
+        assert_eq!(slow.reads.borrow().len(), 1);
+        slow.answer("text");
+        settle(&mut app);
+        assert_eq!(app.runner.core.ctx.state[1], "Ok(Some(Text(\"text\")))");
     }
 
     #[test]

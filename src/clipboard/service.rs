@@ -2,12 +2,15 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::clipboard::ClipboardContent;
 use crate::clipboard::CopyFeedback;
+use crate::clipboard::asking::ClipboardReads;
 use crate::clipboard::error::ClipboardError;
 use crate::clipboard::osc52::write_osc52;
 #[cfg(feature = "terminal")]
 use crate::clipboard::provider::ClipboardPasteContent;
 use crate::clipboard::provider::{ClipboardProvider, ImageContent};
+use crate::host::{ClipboardFormat, ClipboardSelection, ServiceError, ServiceResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Determines what Shift+Insert should paste.
@@ -151,6 +154,8 @@ pub struct ClipboardService {
     reporter: RefCell<ClipboardReporter>,
     /// The app runs in a terminal, which takes text to copy through OSC 52.
     in_terminal: Cell<bool>,
+    /// Set when reads are answered later.
+    reads: RefCell<Option<Rc<ClipboardReads>>>,
 }
 
 impl ClipboardService {
@@ -159,6 +164,7 @@ impl ClipboardService {
             provider: RefCell::new(provider),
             reporter: RefCell::new(reporter),
             in_terminal: Cell::new(true),
+            reads: RefCell::default(),
         }
     }
 
@@ -243,9 +249,56 @@ impl ClipboardService {
         self.provider.borrow().supports_file_clipboard()
     }
 
+    /// Reads are answered later, through `reads`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_reads(&self, reads: Rc<ClipboardReads>) {
+        self.reads.replace(Some(reads));
+    }
+
     pub fn report_error(&self, error: ClipboardError) {
+        // Not an error yet: the answer is on its way.
+        let waiting = self
+            .reads
+            .borrow()
+            .as_ref()
+            .is_some_and(|reads| reads.is_waiting());
+        if waiting && error.operation().is_read() {
+            return;
+        }
         let reporter = self.reporter.borrow().clone();
         reporter(error);
+    }
+
+    /// Read what is on the clipboard now, unless only the host can tell, later.
+    pub(crate) fn read_at_once(
+        &self,
+        selection: ClipboardSelection,
+        format: ClipboardFormat,
+    ) -> Option<ServiceResult<Option<ClipboardContent>>> {
+        if self.reads.borrow().is_some() {
+            return None;
+        }
+        Some(
+            match (selection, format) {
+                (ClipboardSelection::Clipboard, ClipboardFormat::Text) => self
+                    .read_clipboard_text()
+                    .map(|text| Some(ClipboardContent::Text(text))),
+                (ClipboardSelection::Clipboard, ClipboardFormat::Image) => self
+                    .read_clipboard_image()
+                    .map(|image| Some(ClipboardContent::Image(image))),
+                (ClipboardSelection::Clipboard, ClipboardFormat::Files) => self
+                    .read_clipboard_files()
+                    .map(|files| Some(ClipboardContent::Files(files))),
+                (ClipboardSelection::Primary, ClipboardFormat::Text) => self
+                    .read_primary_selection_text()
+                    .map(|text| Some(ClipboardContent::Text(text))),
+                (ClipboardSelection::Primary, _) => Ok(None),
+            }
+            .map_err(|error| match error {
+                ClipboardError::Unsupported { .. } => ServiceError::Unsupported,
+                error => ServiceError::Failed(error.to_string()),
+            }),
+        )
     }
 
     pub(crate) fn replace_provider(&self, provider: Box<dyn ClipboardProvider>) {

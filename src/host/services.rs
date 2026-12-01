@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::clipboard::ClipboardProvider;
+use super::Reply;
+use crate::clipboard::ClipboardContent;
 use crate::dnd::TaggedCommand;
 use crate::style::{ColorScheme, HostTerminalColors, PointerShape, Rect};
 
@@ -30,10 +31,31 @@ pub enum ServiceError {
 /// Every method says [`ServiceError::Unsupported`] unless a host implements it. What an app may ask
 /// for, and what a program in a pane may, is decided before any of them is called.
 pub trait HostServices {
-    /// The host's clipboard, asked for once, when the app starts. An app that brings
-    /// [its own](crate::App::clipboard_provider) does not use it.
-    fn clipboard(&mut self) -> Option<Box<dyn ClipboardProvider>> {
-        None
+    /// Whether there is a primary selection besides the clipboard. Asked for once, when the app
+    /// starts.
+    fn has_primary_selection(&self) -> bool {
+        false
+    }
+
+    /// Read a selection in one format, `None` when it has nothing in it. Another program may have to
+    /// be asked, so the answer need not come at once; the host decides how long it is waited for.
+    fn read_clipboard(
+        &mut self,
+        _selection: ClipboardSelection,
+        _format: ClipboardFormat,
+        reply: Reply<Option<ClipboardContent>>,
+    ) {
+        reply.answer(Err(ServiceError::Unsupported));
+    }
+
+    /// Put something on a selection.
+    fn write_clipboard(
+        &mut self,
+        _selection: ClipboardSelection,
+        _content: ClipboardContent,
+        reply: Reply,
+    ) {
+        reply.answer(Err(ServiceError::Unsupported));
     }
 
     /// Show `title` as the host's.
@@ -53,13 +75,13 @@ pub trait HostServices {
     }
 
     /// Notify the user.
-    fn notify(&mut self, _notification: &Notification) -> ServiceResult {
-        Err(ServiceError::Unsupported)
+    fn notify(&mut self, _notification: &Notification, reply: Reply) {
+        reply.answer(Err(ServiceError::Unsupported));
     }
 
     /// Open `url` in what the user opens such with.
-    fn open_url(&mut self, _url: &str) -> ServiceResult {
-        Err(ServiceError::Unsupported)
+    fn open_url(&mut self, _url: &str, reply: Reply) {
+        reply.answer(Err(ServiceError::Unsupported));
     }
 
     /// Ring the bell.
@@ -93,6 +115,37 @@ pub trait HostServices {
 
 /// A host that can do nothing but show frames.
 impl HostServices for () {}
+
+/// What a program copies to and pastes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ClipboardSelection {
+    /// What is copied and pasted on request.
+    #[default]
+    Clipboard,
+    /// What was selected last, on hosts that have it.
+    Primary,
+}
+
+/// What kind of thing is read from a [`ClipboardSelection`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClipboardFormat {
+    /// [`ClipboardContent::Text`].
+    Text,
+    /// [`ClipboardContent::Image`].
+    Image,
+    /// [`ClipboardContent::Files`].
+    Files,
+}
+
+impl ClipboardFormat {
+    pub(crate) fn of(content: &ClipboardContent) -> Self {
+        match content {
+            ClipboardContent::Text(_) => Self::Text,
+            ClipboardContent::Image(_) => Self::Image,
+            ClipboardContent::Files(_) => Self::Files,
+        }
+    }
+}
 
 /// Something to tell the user outside the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,18 +187,22 @@ pub enum HostCall {
     DragAndDrop(TaggedCommand),
 }
 
-/// A host for tests, which does all it is asked by writing it down. Clones share what they wrote.
+/// A host for tests, which does all it is asked by writing it down, and keeps what is copied to
+/// paste. Clones share both.
 #[derive(Clone, Debug, Default)]
-pub struct RecordingHost(Rc<RefCell<Vec<HostCall>>>);
+pub struct RecordingHost {
+    calls: Rc<RefCell<Vec<HostCall>>>,
+    copied: Rc<RefCell<Vec<(ClipboardSelection, ClipboardContent)>>>,
+}
 
 impl RecordingHost {
     /// What the host was asked for since the last call, in order.
     pub fn take(&self) -> Vec<HostCall> {
-        self.0.take()
+        self.calls.take()
     }
 
     fn record(&self, call: HostCall) -> ServiceResult {
-        self.0.borrow_mut().push(call);
+        self.calls.borrow_mut().push(call);
         Ok(())
     }
 }
@@ -163,12 +220,40 @@ impl HostServices for RecordingHost {
         self.record(HostCall::CaretArea(area))
     }
 
-    fn notify(&mut self, notification: &Notification) -> ServiceResult {
-        self.record(HostCall::Notify(notification.clone()))
+    fn notify(&mut self, notification: &Notification, reply: Reply) {
+        reply.answer(self.record(HostCall::Notify(notification.clone())));
     }
 
-    fn open_url(&mut self, url: &str) -> ServiceResult {
-        self.record(HostCall::OpenUrl(url.to_owned()))
+    fn open_url(&mut self, url: &str, reply: Reply) {
+        reply.answer(self.record(HostCall::OpenUrl(url.to_owned())));
+    }
+
+    fn has_primary_selection(&self) -> bool {
+        true
+    }
+
+    fn read_clipboard(
+        &mut self,
+        selection: ClipboardSelection,
+        format: ClipboardFormat,
+        reply: Reply<Option<ClipboardContent>>,
+    ) {
+        let copied = self.copied.borrow();
+        let content = copied
+            .iter()
+            .rev()
+            .find(|(of, content)| *of == selection && ClipboardFormat::of(content) == format);
+        reply.answer(Ok(content.map(|(_, content)| content.clone())));
+    }
+
+    fn write_clipboard(
+        &mut self,
+        selection: ClipboardSelection,
+        content: ClipboardContent,
+        reply: Reply,
+    ) {
+        self.copied.borrow_mut().push((selection, content));
+        reply.answer(Ok(()));
     }
 
     fn ring_bell(&mut self) -> ServiceResult {

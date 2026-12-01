@@ -5,6 +5,7 @@ mod frame;
 mod gate;
 mod image;
 mod profile;
+mod reply;
 mod services;
 mod wait;
 
@@ -28,7 +29,9 @@ pub use image::{
     ImagePixels, ImagePlacement, ImagePlane, ImageRevision, ImageScene, ImageSourceKey, RegionId,
 };
 pub use profile::HostProfile;
+pub use reply::Reply;
 pub use services::{
-    HostCall, HostServices, Notification, RecordingHost, ServiceError, ServiceResult,
+    ClipboardFormat, ClipboardSelection, HostCall, HostServices, Notification, RecordingHost,
+    ServiceError, ServiceResult,
 };
 pub use wait::Wait;

@@ -70,7 +70,18 @@ impl ClipboardHandle {
         Ok(true)
     }
 
+    pub(crate) fn read_at_once(
+        &self,
+        selection: crate::host::ClipboardSelection,
+        format: crate::host::ClipboardFormat,
+    ) -> Option<crate::host::ServiceResult<Option<crate::ClipboardContent>>> {
+        self.service.read_at_once(selection, format)
+    }
+
     /// Read text from the system clipboard.
+    ///
+    /// Outside a terminal it can only be read later, and this fails: see
+    /// [`HostHandle::read_clipboard`](crate::host::HostHandle::read_clipboard).
     pub fn read(&self) -> Result<String, super::error::ClipboardError> {
         self.service.read_clipboard_text()
     }

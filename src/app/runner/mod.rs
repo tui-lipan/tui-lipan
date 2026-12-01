@@ -83,6 +83,7 @@ mod input;
 pub(crate) mod input_coordinator;
 mod input_queue;
 mod key_dispatch;
+mod late_paste;
 mod messages;
 mod mouse_clicks;
 mod overlay;
@@ -120,6 +121,15 @@ enum RunnerEvent {
     #[cfg(unix)]
     HostHungUp,
     InputError(String),
+}
+
+/// How input pastes when handling its key again would not.
+#[derive(Clone, Copy, Debug)]
+enum LastPaste {
+    /// The pointer, from this source.
+    Source(crate::clipboard::PasteSource),
+    /// The last key of a chord.
+    Chord(Action),
 }
 
 type ExitViewFn<C> = dyn Fn(&C, &Context<C>) -> Element;
@@ -708,6 +718,8 @@ pub struct AppRunner<C: Component> {
     debug_paint_claim_root: bool,
     /// A render-time update arrived on the final bounded reconciliation pass.
     render_stability_pending: bool,
+    /// What input handled just now pasted from or by, besides the key itself.
+    last_paste: Option<LastPaste>,
 }
 
 impl<C: Component> AppRunner<C> {
@@ -1037,6 +1049,7 @@ impl<C: Component> AppRunner<C> {
             #[cfg(debug_assertions)]
             debug_paint_claim_root: false,
             render_stability_pending: false,
+            last_paste: None,
         }
     }
 
@@ -1222,6 +1235,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn paste_from_source(&mut self, source: crate::clipboard::PasteSource) -> bool {
+        self.last_paste = Some(LastPaste::Source(source));
         let Some(text) =
             crate::ui::router::read_paste_source(source, &self.clipboard, &self.clipboard_config)
         else {

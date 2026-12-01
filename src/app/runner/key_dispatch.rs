@@ -244,6 +244,7 @@ impl<C: Component> AppRunner<C> {
             copy_feedback,
             key_dispatch_state,
             framework_effects,
+            last_paste,
             ..
         } = self;
 
@@ -264,6 +265,7 @@ impl<C: Component> AppRunner<C> {
         };
 
         if let Some(action) = chord_text_action {
+            *last_paste = Some(super::LastPaste::Chord(action));
             keyboard::dispatch_chord_action(
                 &mut core.tree,
                 focus_state.focused,
