@@ -1,13 +1,14 @@
-//! Input that only a host has: text that is no key's.
+//! Input that only a host has: text that is no key's, and scrolling by parts of a notch.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::HostedApp;
 use crate::clipboard::PasteOrigin;
+use crate::core::event::MouseKind;
 use crate::host::{
-    HostEvent, HostKey, HostKeyCode, HostModifiers, HostProfile, KeyEventKind, PixelSize,
-    PresentOutcome, Wait,
+    HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, HostProfile,
+    HostScroll, KeyEventKind, PixelSize, PresentOutcome, ScrollDelta, Wait,
 };
 use crate::prelude::*;
 use crate::widgets::{TextAreaPasteEvent, TextAreaVimMode};
@@ -58,7 +59,9 @@ impl Component for Shown {
 fn host(view: impl Fn(&Context<Shown>, &Log) -> Element + 'static) -> (HostedApp<Shown>, Log) {
     let log = Log::default();
     let mut app = HostedApp::new(
-        App::new().focus_policy(crate::FocusPolicy::Auto),
+        App::new()
+            .focus_policy(crate::FocusPolicy::Auto)
+            .scroll_wheel_multiplier(3),
         Shown {
             view: Rc::new(view),
             log: log.clone(),
@@ -203,4 +206,153 @@ fn entered_text_reaches_a_pane_as_it_is() {
     app.dispatch(text("日本x"));
     settle(&mut app);
     assert_eq!(*log.borrow(), ["日本x"]);
+}
+
+fn scroll(delta: ScrollDelta, row: u16) -> HostEvent {
+    HostEvent::Scroll(HostScroll::new(delta, 3, row))
+}
+
+fn pixels(y: f64) -> HostEvent {
+    scroll(ScrollDelta::Pixels { x: 0.0, y }, 0)
+}
+
+fn notches(y: f64) -> HostEvent {
+    scroll(ScrollDelta::Notches { x: 0.0, y }, 0)
+}
+
+/// A scroll view over 50 rows, above another.
+fn scroll_views() -> (HostedApp<Shown>, Log) {
+    host(|_, log| {
+        let view = |name: &'static str| {
+            ScrollView::new()
+                .height(Length::Px(2))
+                .on_scroll(log_to(log, move |event: ScrollEvent| {
+                    format!("{name} {}", event.offset)
+                }))
+                .children((0..50).map(|row| Text::new(format!("row {row}")).into()))
+                .key(name)
+        };
+        VStack::new()
+            .child(view("top"))
+            .child(view("bottom"))
+            .into()
+    })
+}
+
+/// What came of `events`, each handled on its own.
+fn scrolled(events: impl IntoIterator<Item = HostEvent>) -> Vec<String> {
+    let (mut app, log) = scroll_views();
+    for event in events {
+        app.dispatch(event);
+        settle(&mut app);
+    }
+    log.take()
+}
+
+#[test]
+fn pixels_add_up_to_lines_and_parts_of_notches_to_notches() {
+    assert_eq!(
+        scrolled([pixels(-5.0), pixels(-5.0), pixels(-9.0)]),
+        [""; 0]
+    );
+    let lines = scrolled([pixels(-15.0), pixels(-15.0), pixels(-50.0)]);
+    assert_eq!(lines, ["top 1", "top 4"]);
+    assert_eq!(scrolled([notches(-0.5), notches(-0.5)]), ["top 3"]);
+    let wheel = HostPointer::new(HostPointerKind::ScrollDown, 3, 0);
+    assert_eq!(scrolled([HostEvent::Pointer(wheel)]), ["top 3"]);
+    assert_eq!(scrolled([pixels(f64::NAN), pixels(-20.0)]), ["top 1"]);
+}
+
+#[test]
+fn what_is_left_is_dropped_on_turning_back_and_for_another_target() {
+    assert_eq!(
+        scrolled([pixels(-60.0), pixels(-19.0), pixels(20.0)]),
+        ["top 3", "top 2"]
+    );
+    let below = || scroll(ScrollDelta::Pixels { x: 0.0, y: -15.0 }, 2);
+    assert_eq!(scrolled([pixels(-15.0), below(), pixels(-15.0)]), [""; 0]);
+    assert_eq!(scrolled([below(), below()]), ["bottom 1"]);
+    assert_eq!(
+        scrolled([pixels(-15.0), HostEvent::PointerLeft, pixels(-15.0)]),
+        [""; 0]
+    );
+    let notch = || HostEvent::Pointer(HostPointer::new(HostPointerKind::ScrollDown, 3, 0));
+    assert_eq!(scrolled([pixels(-15.0), notch(), pixels(-15.0)]), ["top 3"]);
+    let mut held = HostScroll::new(ScrollDelta::Pixels { x: 0.0, y: -15.0 }, 3, 0);
+    held.modifiers.ctrl = true;
+    assert_eq!(scrolled([pixels(-15.0), HostEvent::Scroll(held)]), [""; 0]);
+}
+
+#[test]
+fn a_run_of_scrolling_is_one_scroll() {
+    let (mut app, log) = scroll_views();
+    for _ in 0..8 {
+        app.dispatch(pixels(-15.0));
+    }
+    settle(&mut app);
+    assert_eq!(*log.borrow(), ["top 6"]);
+}
+
+#[test]
+fn each_axis_scrolls_its_own() {
+    let (mut app, log) = host(|_, log| {
+        PanView::new()
+            .key_step((8, 4))
+            .on_pan(log_to(log, |event: crate::widgets::PanEvent| {
+                format!("{} {}", event.x, event.y)
+            }))
+            .child(VStack::new().children((0..50).map(|_| Text::new("x".repeat(90)).into())))
+            .into()
+    });
+    let both = ScrollDelta::Pixels { x: -15.0, y: -45.0 };
+    app.dispatch(scroll(both, 0));
+    settle(&mut app);
+    assert_eq!(*log.borrow(), ["0 2", "1 2"], "a cell of each, not a step");
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn a_pane_that_has_the_mouse_is_told_of_a_notch_for_each_line() {
+    use crate::widgets::{ForwardedMouseEvent, TerminalScreen};
+
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+    screen.borrow_mut().process_bytes(b"\x1b[?1000h\x1b[?1006h");
+    let (mut app, log) = host(move |_, log| {
+        Terminal::new()
+            .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+            .on_mouse_forward_event(log_to(log, |event: ForwardedMouseEvent| {
+                assert_eq!(event.kind, MouseKind::ScrollDown);
+                String::from_utf8(event.bytes).expect("a report")
+            }))
+            .into()
+    });
+    for y in [-15.0, -30.0] {
+        app.dispatch(scroll(ScrollDelta::Pixels { x: -99.0, y }, 0));
+        settle(&mut app);
+    }
+    assert_eq!(*log.borrow(), ["\x1b[<65;4;1M\x1b[<65;4;1M"]);
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn a_pane_s_scrollback_follows_lines() {
+    use crate::widgets::TerminalScreen;
+
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+    for row in 0..50 {
+        screen
+            .borrow_mut()
+            .process_bytes(format!("row {row}\r\n").as_bytes());
+    }
+    let (mut app, log) = host(move |_, log| {
+        Terminal::new()
+            .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+            .on_scroll_to(log_to(log, |offset: usize| offset.to_string()))
+            .into()
+    });
+    for _ in 0..3 {
+        app.dispatch(pixels(15.0));
+        settle(&mut app);
+    }
+    assert_eq!(log.borrow().len(), 2, "{:?}", log.borrow());
 }

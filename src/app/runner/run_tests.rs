@@ -10805,15 +10805,24 @@ fn wheel_over_a_terminal_asks_only_for_a_repaint() {
     };
 
     assert_eq!(
-        runner.dispatch_mouse_scroll_level(wheel(MouseKind::ScrollUp), 1),
+        runner.dispatch_wheel(
+            wheel(MouseKind::ScrollUp),
+            crate::app::input::mouse::Wheel::notches(1)
+        ),
         DirtyLevel::PaintOnly
     );
     assert_eq!(
-        runner.dispatch_mouse_scroll_level(wheel(MouseKind::ScrollDown), 1),
+        runner.dispatch_wheel(
+            wheel(MouseKind::ScrollDown),
+            crate::app::input::mouse::Wheel::notches(1)
+        ),
         DirtyLevel::PaintOnly
     );
     assert_eq!(
-        runner.dispatch_mouse_scroll_level(wheel(MouseKind::ScrollDown), 1),
+        runner.dispatch_wheel(
+            wheel(MouseKind::ScrollDown),
+            crate::app::input::mouse::Wheel::notches(1)
+        ),
         DirtyLevel::None,
         "a terminal already at the bottom does not scroll"
     );
@@ -10867,10 +10876,10 @@ fn terminal_scroll_wheel_multiplier_overrides_the_app_default() {
             .expect("terminal widget")
     };
 
-    runner.dispatch_mouse_scroll_level(wheel, 1);
+    runner.dispatch_wheel(wheel, crate::app::input::mouse::Wheel::notches(1));
     assert_eq!(terminal_offset(&runner), 3);
 
-    runner.dispatch_mouse_scroll_level(wheel, 2);
+    runner.dispatch_wheel(wheel, crate::app::input::mouse::Wheel::notches(2));
     assert_eq!(terminal_offset(&runner), 9);
 }
 

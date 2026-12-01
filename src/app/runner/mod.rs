@@ -86,6 +86,7 @@ mod overlay;
 mod pass;
 mod pointer_burst;
 mod render_service;
+mod scroll_input;
 mod scroll_optimize;
 mod surface_driver;
 #[cfg(not(target_arch = "wasm32"))]
@@ -111,7 +112,7 @@ use surface_driver::SurfaceDriver;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use terminal::TerminalManager;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 enum RunnerEvent {
     Host(HostEvent),
     /// Wakeup for a queued live-control request.
@@ -283,6 +284,7 @@ pub struct AppRunner<C: Component> {
     alt_tracker: crate::app::input::convert::AltTracker,
     shift_pause: crate::app::input::convert::ShiftPause,
     pointer_modifiers: crate::app::input::convert::PointerModifiers,
+    scroll_left: scroll_input::ScrollLeft,
     pub(crate) drag: DragState,
     pub(crate) mouse: MouseTrackingState,
     pub(crate) animation: AnimationState,
@@ -674,6 +676,7 @@ impl<C: Component> AppRunner<C> {
             alt_tracker: Default::default(),
             shift_pause: Default::default(),
             pointer_modifiers: Default::default(),
+            scroll_left: Default::default(),
             drag,
             mouse: MouseTrackingState::with_pointer_cell(last_mouse),
             animation,
@@ -1166,7 +1169,7 @@ impl<C: Component> AppRunner<C> {
                 HostEvent::Key(_) | HostEvent::Text(_) | HostEvent::Paste(_)
             ) && self.focus_in_devtools(),
             #[cfg(feature = "devtools")]
-            pointer: matches!(event, HostEvent::Pointer(_)),
+            pointer: matches!(event, HostEvent::Pointer(_) | HostEvent::Scroll(_)),
         }
     }
 

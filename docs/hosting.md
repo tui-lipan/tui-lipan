@@ -117,6 +117,13 @@ these, and the run loop sees nothing else of it.
   program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
   takes it. Report what was entered as this or as keys, not both.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
+- `Scroll` is for a trackpad or a wheel finer than its notches. Pass on what the platform says,
+  unrounded: the app adds it up for each axis, and starts over when it turns back or the target or
+  the modifiers change, the pointer leaves or a whole notch comes. `ScrollDelta::Notches` (what winit
+  calls lines) scrolls as `ScrollUp` does, `scroll_wheel_multiplier` included, once it comes to one.
+  `ScrollDelta::Pixels` scrolls one line for each cell height, or column for each cell width, whatever
+  the multiplier, and tells a program in a pane that has the mouse of a notch for each line. Positive
+  is up and left. A program is not told of horizontal scrolling.
 - `FilesDropped` has no position, which most windows do not tell (`Component::on_files_dropped`). A
   host that knows sends `DragAndDrop` events.
 - `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an

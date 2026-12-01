@@ -240,6 +240,9 @@ impl<C: Component> AppRunner<C> {
             HostEvent::Pointer(pointer) if self.mouse_enabled => {
                 pass.motion_only = self.handle_pointer(pointer, input, dirty)?;
             }
+            HostEvent::Scroll(scroll) if self.mouse_enabled => {
+                pass.motion_only = self.handle_scroll(scroll, input, dirty)?;
+            }
             HostEvent::Resize(size) => {
                 let size = input.last_resize(size)?;
                 screen.resized(size);
@@ -259,6 +262,7 @@ impl<C: Component> AppRunner<C> {
                 self.apply_root_update(dirty, level);
             }
             HostEvent::Pointer(_)
+            | HostEvent::Scroll(_)
             | HostEvent::ColorScheme(_)
             | HostEvent::Palette(_)
             | HostEvent::DragAndDrop(_) => {}
@@ -433,7 +437,7 @@ impl<C: Component> AppRunner<C> {
 /// Whether whoever caused `event` waits to see what it did.
 fn awaits_answer(event: &HostEvent) -> bool {
     match event {
-        HostEvent::Key(_) | HostEvent::Text(_) | HostEvent::Paste(_) => true,
+        HostEvent::Key(_) | HostEvent::Text(_) | HostEvent::Paste(_) | HostEvent::Scroll(_) => true,
         HostEvent::Pointer(pointer) => !matches!(
             pointer.kind,
             HostPointerKind::Moved | HostPointerKind::Drag(_)

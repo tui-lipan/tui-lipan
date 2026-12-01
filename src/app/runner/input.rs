@@ -9,6 +9,7 @@ use crate::Result;
 use crate::app::input::convert::to_key_event;
 #[cfg(feature = "terminal")]
 use crate::app::input::convert::{key_modifier_state, modifier_key_state};
+use crate::app::input::mouse::Wheel;
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, MouseEvent, MouseKind};
 use crate::host::{HostKey, HostPointer, KeyEventKind};
@@ -209,17 +210,10 @@ impl<C: Component> AppRunner<C> {
     }
 
     fn finish_scroll(&mut self, burst: PointerBurst, dirty: &mut DirtyTracker) {
+        self.forget_scroll();
         // A scrolled view is re-reconciled from the cached element tree so newly visible children
         // are laid out, and a scrolled terminal is only repainted; neither reruns view().
-        let level = self.dispatch_mouse_scroll_level(burst.mouse, burst.count);
-        if level.is_dirty() {
-            apply_dirty_level(dirty, level);
-            #[cfg(feature = "devtools")]
-            self.note_attribution(
-                crate::devtools::state::UpdateSource::Input("input:scroll"),
-                level,
-            );
-        }
+        self.scroll_wheel(burst.mouse, Wheel::notches(burst.count), dirty);
         match burst.end {
             BurstEnd::Drained => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
@@ -229,6 +223,24 @@ impl<C: Component> AppRunner<C> {
                     self.mark_input_dirty(dirty, DirtyLevel::Full, "input:mouse");
                 }
             }
+        }
+    }
+
+    /// Turn the wheel over what the pointer is at.
+    pub(super) fn scroll_wheel(
+        &mut self,
+        mouse: MouseEvent,
+        wheel: Wheel,
+        dirty: &mut DirtyTracker,
+    ) {
+        let level = self.dispatch_wheel(mouse, wheel);
+        if level.is_dirty() {
+            apply_dirty_level(dirty, level);
+            #[cfg(feature = "devtools")]
+            self.note_attribution(
+                crate::devtools::state::UpdateSource::Input("input:scroll"),
+                level,
+            );
         }
     }
 

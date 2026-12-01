@@ -74,15 +74,25 @@ fn commit_pan(tree: &mut NodeTree, node_id: NodeId, action: PanAction) -> bool {
 /// stops moving and therefore keeps consuming, which is the intended
 /// behavior for an infinite surface.
 pub(crate) fn handle_scroll(tree: &mut NodeTree, node_id: NodeId, action: ScrollAction) -> bool {
-    let (step_x, step_y) = {
-        let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
-            return false;
-        };
-        if !pan.wheel_to_pan {
-            return false;
-        }
-        pan.key_step
+    let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
+        return false;
     };
+    handle_scroll_by(tree, node_id, action, pan.key_step)
+}
+
+/// [`handle_scroll`], with a tick of its own size.
+pub(crate) fn handle_scroll_by(
+    tree: &mut NodeTree,
+    node_id: NodeId,
+    action: ScrollAction,
+    (step_x, step_y): (u16, u16),
+) -> bool {
+    let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
+        return false;
+    };
+    if !pan.wheel_to_pan {
+        return false;
+    }
 
     let clamp_step = |step: u16, lines: usize| -> i16 {
         let cells = (step.max(1) as usize).saturating_mul(lines.max(1));

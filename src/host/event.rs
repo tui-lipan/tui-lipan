@@ -10,7 +10,7 @@ use crate::style::{ColorScheme, HostTerminalColors};
 /// Something that happened to an app's host, such as input.
 ///
 /// Every reader translates its platform's events to these before the app sees them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum HostEvent {
     /// A key went down, repeats, or came up.
@@ -23,6 +23,8 @@ pub enum HostEvent {
     Paste(String),
     /// The pointer moved, or a button or the wheel was used.
     Pointer(HostPointer),
+    /// Something was scrolled by less or more than a notch of a wheel, as with a trackpad.
+    Scroll(HostScroll),
     /// The pointer left.
     PointerLeft,
     /// The host has another size, or draws its cells at another.
@@ -215,6 +217,61 @@ impl HostPointer {
             modifiers: HostModifiers::NONE,
         }
     }
+}
+
+/// Scrolling at a cell, by as much as the platform says.
+///
+/// The app adds it up for each axis until it comes to a step, and starts over when it turns back or
+/// what is scrolled changes. A host passes on what it was told without rounding. Whole notches may
+/// as well be [`HostPointerKind::ScrollUp`] and the like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct HostScroll {
+    /// How far.
+    pub delta: ScrollDelta,
+    /// Column.
+    pub column: u16,
+    /// Row.
+    pub row: u16,
+    /// Where in the cell the pointer is, in pixels from the top-left, when the host knows.
+    pub sub_cell: Option<(u16, u16)>,
+    /// The modifiers held.
+    pub modifiers: HostModifiers,
+}
+
+impl HostScroll {
+    /// Scrolling at a cell, with no modifiers held.
+    pub const fn new(delta: ScrollDelta, column: u16, row: u16) -> Self {
+        Self {
+            delta,
+            column,
+            row,
+            sub_cell: None,
+            modifiers: HostModifiers::NONE,
+        }
+    }
+}
+
+/// How far something is scrolled. Positive `y` is up and positive `x` left, towards the start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ScrollDelta {
+    /// In notches of a wheel, which many platforms call lines. One scrolls as far as
+    /// [`HostPointerKind::ScrollUp`].
+    Notches {
+        /// Notches left.
+        x: f64,
+        /// Notches up.
+        y: f64,
+    },
+    /// In physical pixels. As many as a cell is high scroll by one line, or report one notch to a
+    /// program in a pane that asked for the mouse.
+    Pixels {
+        /// Pixels left.
+        x: f64,
+        /// Pixels up.
+        y: f64,
+    },
 }
 
 /// What a pointer did.

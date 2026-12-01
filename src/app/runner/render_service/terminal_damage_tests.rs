@@ -3719,7 +3719,10 @@ fn mouse_dispatch_quiets_the_focused_caret_s_jump_only_for_input_inside_it() {
     );
     assert!(
         !jump_trails(&mut runner, &|runner| {
-            runner.dispatch_mouse_scroll_level(mouse(20, MouseKind::ScrollDown), 1);
+            runner.dispatch_wheel(
+                mouse(20, MouseKind::ScrollDown),
+                crate::app::input::mouse::Wheel::notches(1),
+            );
         }),
         "a scroll in the input"
     );

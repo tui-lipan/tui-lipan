@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::RunnerEvent;
 use crate::Result;
-use crate::host::{HostEvent, HostPointer, HostSize};
+use crate::host::{HostEvent, HostPointer, HostScroll, HostSize};
 
 /// Where the loop's events come from.
 pub(super) trait EventSource {
@@ -58,6 +58,21 @@ impl<S: EventSource> InputQueue<S> {
         let pointer = *pointer;
         self.next = None;
         Ok(Some(pointer))
+    }
+
+    /// Take the next event if it is already there and scrolls on from `scroll`.
+    pub(super) fn next_scroll(&mut self, scroll: &HostScroll) -> Result<Option<HostScroll>> {
+        let Some(RunnerEvent::Host(HostEvent::Scroll(next))) = self.peek()? else {
+            return Ok(None);
+        };
+        let next = *next;
+        let carries_on = (next.column, next.row, next.modifiers)
+            == (scroll.column, scroll.row, scroll.modifiers)
+            && std::mem::discriminant(&next.delta) == std::mem::discriminant(&scroll.delta);
+        if carries_on {
+            self.next = None;
+        }
+        Ok(carries_on.then_some(next))
     }
 
     /// Take the resizes behind one to `first` and return the size they come to. Dragging a window's
