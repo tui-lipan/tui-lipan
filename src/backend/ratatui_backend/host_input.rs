@@ -14,14 +14,11 @@
 use std::io;
 use std::time::Duration;
 
-use crossterm::event::Event as CrosstermEvent;
+use crate::host::HostEvent;
 
 /// One step of reading the host terminal.
-pub(crate) enum HostEvent {
-    Input(CrosstermEvent),
-    /// A pointer report in pixels: the cell it landed in, and where inside that cell.
-    #[cfg(unix)]
-    Pointer(CrosstermEvent, (u16, u16)),
+pub(crate) enum HostRead {
+    Input(HostEvent),
     /// The host announced a theme change.
     #[cfg(unix)]
     ThemeRefresh,
@@ -47,8 +44,9 @@ mod imp {
     use termina::event::Event as TerminaEvent;
     use termina::{EventReader, PlatformTerminal, Terminal as _};
 
-    use super::HostEvent;
-    use crate::app::runner::input_coordinator::{TerminaEventAction, map_termina_event};
+    use super::HostRead;
+    use crate::app::runner::input_coordinator::map_termina_event;
+    use crate::host::HostEvent;
 
     /// The reader UI-thread consumers share while an inline runner owns input.
     static REGISTERED: Mutex<Option<Registered>> = Mutex::new(None);
@@ -99,14 +97,14 @@ mod imp {
             Ok(Self { _private: () })
         }
 
-        pub(crate) fn read(&self, wait: Duration) -> io::Result<HostEvent> {
+        pub(crate) fn read(&self, wait: Duration) -> io::Result<HostRead> {
             if let Some(event) = EARLY.lock().ok().and_then(|mut early| early.pop_front()) {
                 return Ok(host_event(event));
             }
             if INLINE_HUNG_UP.load(Ordering::SeqCst) {
                 // Asking again would fail at once; the runner is only waiting out its grace period.
                 std::thread::sleep(wait);
-                return Ok(HostEvent::Quiet);
+                return Ok(HostRead::Quiet);
             }
             with_reader(|reader, hung_up| read_one(reader, wait, hung_up))?
         }
@@ -144,36 +142,35 @@ mod imp {
         reader: &EventReader,
         wait: Duration,
         hung_up: &AtomicBool,
-    ) -> io::Result<HostEvent> {
+    ) -> io::Result<HostRead> {
         let event = match reader.poll(Some(wait), |_| true) {
             Ok(true) => reader.read(|_| true),
-            Ok(false) => return Ok(HostEvent::Quiet),
+            Ok(false) => return Ok(HostRead::Quiet),
             Err(err) => Err(err),
         };
         match event {
             Ok(event) => Ok(host_event(event)),
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => Ok(HostEvent::Quiet),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => Ok(HostRead::Quiet),
             Err(err) if is_hang_up(&err) => {
                 hung_up.store(true, Ordering::SeqCst);
-                Ok(HostEvent::HungUp)
+                Ok(HostRead::HungUp)
             }
             Err(err) => Err(err),
         }
     }
 
-    fn host_event(event: TerminaEvent) -> HostEvent {
+    fn host_event(event: TerminaEvent) -> HostRead {
         match map_termina_event(event) {
-            TerminaEventAction::Input(event) => HostEvent::Input(event),
-            TerminaEventAction::Pointer(event, sub_cell) => HostEvent::Pointer(event, sub_cell),
-            TerminaEventAction::ThemeReport(_) => HostEvent::ThemeRefresh,
-            TerminaEventAction::Ignore => HostEvent::Quiet,
+            Some(HostEvent::ColorScheme(_)) => HostRead::ThemeRefresh,
+            Some(event) => HostRead::Input(event),
+            None => HostRead::Quiet,
         }
     }
 
-    pub(crate) fn read_host_event(wait: Duration) -> io::Result<HostEvent> {
+    pub(crate) fn read_host_event(wait: Duration) -> io::Result<HostRead> {
         with_reader(|reader, hung_up| {
             if hung_up.load(Ordering::SeqCst) {
-                return Ok(HostEvent::HungUp);
+                return Ok(HostRead::HungUp);
             }
             read_one(reader, wait, hung_up)
         })?
@@ -254,13 +251,15 @@ mod imp {
 
     use crossterm::event;
 
-    use super::HostEvent;
+    use crate::app::input::convert::crossterm_events::host_event;
 
-    pub(crate) fn read_host_event(wait: Duration) -> io::Result<HostEvent> {
+    use super::HostRead;
+
+    pub(crate) fn read_host_event(wait: Duration) -> io::Result<HostRead> {
         Ok(if event::poll(wait)? {
-            HostEvent::Input(event::read()?)
+            HostRead::Input(host_event(event::read()?))
         } else {
-            HostEvent::Quiet
+            HostRead::Quiet
         })
     }
 
@@ -271,7 +270,7 @@ mod imp {
 }
 
 /// Read the next host event, waiting at most `wait` for one.
-pub(crate) fn read_host_event(wait: Duration) -> io::Result<HostEvent> {
+pub(crate) fn read_host_event(wait: Duration) -> io::Result<HostRead> {
     imp::read_host_event(wait)
 }
 
@@ -480,7 +479,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::pty_test::{child_report, cpu_time, run_and_hang_up};
-    use super::{HostEvent, InlineHostReader, cursor_position};
+    use super::{HostRead, InlineHostReader, cursor_position};
 
     fn test_path(name: &str) -> String {
         let module = module_path!();
@@ -496,7 +495,7 @@ mod tests {
             let started = Instant::now();
             loop {
                 match reader.read(Duration::from_millis(200)) {
-                    Ok(HostEvent::HungUp) => break,
+                    Ok(HostRead::HungUp) => break,
                     Ok(_) if started.elapsed() < Duration::from_secs(10) => {}
                     Ok(_) => {
                         report.line("error", "no hang-up within 10s");

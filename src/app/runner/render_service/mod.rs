@@ -3421,9 +3421,11 @@ mod tests {
         // Every input event the panel receives dirties only DevTools' frame, whatever the branch
         // handling it marks; the same event elsewhere, or app work joining it in either order,
         // makes the frame the app's.
+        use crate::app::input::convert::crossterm_events;
+        use crate::host::HostEvent;
         use crossterm::event::{
-            Event as CEvent, KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers,
-            MouseButton as CMouseButton, MouseEvent as CMouseEvent, MouseEventKind,
+            KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers, MouseButton as CMouseButton,
+            MouseEvent as CMouseEvent, MouseEventKind,
         };
         let filter = runner
             .core
@@ -3441,15 +3443,18 @@ mod tests {
             u16::try_from(panel.y).expect("y") + 1,
         );
         let mouse = |kind, (column, row)| {
-            CEvent::Mouse(CMouseEvent {
+            HostEvent::Pointer(crossterm_events::pointer(CMouseEvent {
                 kind,
                 column,
                 row,
                 modifiers: KeyModifiers::NONE,
-            })
+            }))
         };
-        let key = CEvent::Key(CKeyEvent::new(CKeyCode::Char('x'), KeyModifiers::NONE));
-        let paste = CEvent::Paste("pasted".into());
+        let key = HostEvent::Key(crossterm_events::key(CKeyEvent::new(
+            CKeyCode::Char('x'),
+            KeyModifiers::NONE,
+        )));
+        let paste = HostEvent::Paste("pasted".into());
         let scroll = MouseEventKind::ScrollDown;
         let drag = MouseEventKind::Drag(CMouseButton::Left);
         // (case, event, focus in the filter, pointer, DevTools' alone)

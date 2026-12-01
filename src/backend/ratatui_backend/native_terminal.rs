@@ -1409,10 +1409,11 @@ mod mouse_motion_tests {
 mod tests {
     use super::*;
     use crate::backend::ratatui_backend::host_input::{
-        HostEvent, InlineHostReader,
+        HostRead, InlineHostReader,
         pty_test::{child_report, run_with_text},
     };
-    use crossterm::event::{Event, KeyCode};
+    use crate::core::event::KeyCode;
+    use crate::host::{HostEvent, HostKeyCode};
 
     #[test]
     fn inline_modifier_request_preserves_shifted_and_composed_text() {
@@ -1447,9 +1448,9 @@ mod tests {
             let mut text = String::new();
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
             while text.chars().count() < 2 && std::time::Instant::now() < deadline {
-                if let HostEvent::Input(Event::Key(key)) =
+                if let HostRead::Input(HostEvent::Key(key)) =
                     reader.read(Duration::from_millis(50)).expect("inline key")
-                    && let KeyCode::Char(ch) = key.code
+                    && let HostKeyCode::Key(KeyCode::Char(ch)) = key.code
                 {
                     text.push(ch);
                 }

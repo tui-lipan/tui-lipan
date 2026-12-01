@@ -3,6 +3,17 @@
 A host shows a tui-lipan app somewhere other than a terminal. `tui_lipan::host` holds the types
 it works with.
 
+## Events
+
+A `HostEvent` is something that happened to the host: a key, a paste, the pointer, a resize, focus,
+a color scheme or palette, a request to close. The terminal readers translate what they read to
+these, and the run loop sees nothing else of it.
+
+- A `HostKey` goes down, repeats or comes up. `HostKeyCode::Key` is one an app can be told about;
+  modifiers have their own, and every event carries the modifiers held.
+- A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
+- `CloseRequested` quits the app.
+
 ## Frames
 
 A `PresentationFrame` is what to show until the next one: surfaces back to front, the cursor, and

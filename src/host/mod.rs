@@ -1,8 +1,13 @@
 //! What a program that hosts tui-lipan outside a terminal works with.
 
+mod event;
 mod frame;
 mod image;
 
+pub use event::{
+    HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, KeyEventKind,
+    ModifierKey,
+};
 pub(crate) use frame::cell_width;
 pub use frame::{
     CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink, PixelPoint, PixelRect, PixelSize,

@@ -1,0 +1,207 @@
+//! What a host tells an app about.
+
+use crate::core::event::{KeyCode, KeyMods, MouseButton};
+use crate::style::{ColorScheme, HostTerminalColors};
+
+/// Something that happened to an app's host, such as input.
+///
+/// Every reader translates its platform's events to these before the app sees them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HostEvent {
+    /// A key went down, repeats, or came up.
+    Key(HostKey),
+    /// Text was pasted.
+    Paste(String),
+    /// The pointer moved, or a button or the wheel was used.
+    Pointer(HostPointer),
+    /// The pointer left.
+    PointerLeft,
+    /// The host has another size, in cells.
+    Resize {
+        /// Columns.
+        columns: u16,
+        /// Rows.
+        rows: u16,
+    },
+    /// The host gained or lost the keyboard focus.
+    Focus(bool),
+    /// The host turned light or dark.
+    ColorScheme(ColorScheme),
+    /// The host has other colors.
+    Palette(HostTerminalColors),
+    /// The host is asked to close, as by a window's close button. The app quits.
+    CloseRequested,
+}
+
+/// A key event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct HostKey {
+    /// The key.
+    pub code: HostKeyCode,
+    /// Whether it went down, repeats, or came up.
+    pub kind: KeyEventKind,
+    /// The modifiers held, as the host saw them.
+    pub modifiers: HostModifiers,
+}
+
+impl HostKey {
+    /// A key event.
+    pub const fn new(code: HostKeyCode, kind: KeyEventKind, modifiers: HostModifiers) -> Self {
+        Self {
+            code,
+            kind,
+            modifiers,
+        }
+    }
+}
+
+/// What a key does in a [`HostKey`] event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyEventKind {
+    /// It went down.
+    Press,
+    /// It is held down.
+    Repeat,
+    /// It came up.
+    Release,
+}
+
+/// A key a host reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HostKeyCode {
+    /// A key an app can be told about.
+    Key(KeyCode),
+    /// A modifier on its own.
+    Modifier(ModifierKey),
+    /// Any other key, such as a lock or a media key. Its event still tells the modifiers held.
+    Other,
+}
+
+/// A modifier key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ModifierKey {
+    /// Left Shift.
+    LeftShift,
+    /// Right Shift.
+    RightShift,
+    /// Left Control.
+    LeftControl,
+    /// Right Control.
+    RightControl,
+    /// Left Alt.
+    LeftAlt,
+    /// Right Alt, where it is not AltGr.
+    RightAlt,
+    /// Left Super: the Windows or Command key.
+    LeftSuper,
+    /// Right Super.
+    RightSuper,
+    /// AltGr.
+    AltGraph,
+    /// A modifier an app is not told about, such as Hyper.
+    Other,
+}
+
+/// The modifiers held during an event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct HostModifiers {
+    /// Control.
+    pub ctrl: bool,
+    /// Alt.
+    pub alt: bool,
+    /// Shift.
+    pub shift: bool,
+    /// Super: the Windows or Command key.
+    pub super_key: bool,
+    /// One an app is not told about, such as Hyper.
+    pub other: bool,
+}
+
+impl HostModifiers {
+    /// None held.
+    pub const NONE: Self = Self {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        super_key: false,
+        other: false,
+    };
+
+    /// The modifiers an app is told about.
+    pub(crate) fn key_mods(self) -> KeyMods {
+        KeyMods {
+            ctrl: self.ctrl,
+            alt: self.alt,
+            shift: self.shift,
+            super_key: self.super_key,
+            alt_side: crate::AltSide::Unknown,
+        }
+    }
+}
+
+impl From<KeyMods> for HostModifiers {
+    fn from(mods: KeyMods) -> Self {
+        Self {
+            ctrl: mods.ctrl,
+            alt: mods.alt,
+            shift: mods.shift,
+            super_key: mods.super_key,
+            other: false,
+        }
+    }
+}
+
+/// A pointer event, at a cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct HostPointer {
+    /// What the pointer did.
+    pub kind: HostPointerKind,
+    /// Column.
+    pub column: u16,
+    /// Row.
+    pub row: u16,
+    /// Where in the cell it is, in pixels from the top-left, when the host knows.
+    pub sub_cell: Option<(u16, u16)>,
+    /// The modifiers held.
+    pub modifiers: HostModifiers,
+}
+
+impl HostPointer {
+    /// A pointer event at a cell, with no modifiers held.
+    pub const fn new(kind: HostPointerKind, column: u16, row: u16) -> Self {
+        Self {
+            kind,
+            column,
+            row,
+            sub_cell: None,
+            modifiers: HostModifiers::NONE,
+        }
+    }
+}
+
+/// What a pointer did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum HostPointerKind {
+    /// A button went down.
+    Down(MouseButton),
+    /// A button came up.
+    Up(MouseButton),
+    /// It moved with a button held.
+    Drag(MouseButton),
+    /// It moved with no button held.
+    Moved,
+    /// The wheel turned one notch up.
+    ScrollUp,
+    /// The wheel turned one notch down.
+    ScrollDown,
+    /// The wheel turned one notch left.
+    ScrollLeft,
+    /// The wheel turned one notch right.
+    ScrollRight,
+}

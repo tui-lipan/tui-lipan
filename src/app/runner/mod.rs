@@ -19,6 +19,8 @@ use std::time::SystemTime;
 use web_time::Instant;
 
 use crate::Result;
+#[cfg(not(unix))]
+use crate::app::input::convert::crossterm_events::host_event;
 use crate::backend::ratatui_backend::TerminalGuard;
 use crate::backend::ratatui_backend::render::JoinIndex;
 #[cfg(feature = "image")]
@@ -38,10 +40,12 @@ use crate::core::event::KeyMods;
 use crate::core::event::{KeyCode, MouseEvent, MouseKind};
 use crate::core::nested::ComponentEvent;
 use crate::core::node::NodeId;
+use crate::host::{HostEvent, HostModifiers, HostPointer, HostPointerKind, KeyEventKind};
+#[cfg(feature = "terminal")]
+use crate::host::{HostKeyCode, ModifierKey};
 use crate::runtime::{RuntimeCore, RuntimeCoreConfig};
 use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
-use crossterm::event::Event as CEvent;
 use crossterm::{cursor::MoveTo, execute, style::Print};
 use ratatui::Terminal as RatatuiTerminal;
 
@@ -92,15 +96,7 @@ pub(crate) use terminal::TerminalManager;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RunnerEvent {
-    Terminal(CEvent),
-    /// A pointer event the host reported in pixels: the cell it landed in, plus where inside that
-    /// cell it was. Only the latter distinguishes it from [`Self::Terminal`], and only a terminal
-    /// widget forwarding to a child that asked for pixels has any use for it.
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    Pointer {
-        event: CEvent,
-        sub_cell: (u16, u16),
-    },
+    Host(HostEvent),
     /// Wakeup for a queued live-control request.
     Control,
     /// A background command queued a message or finished.
@@ -109,10 +105,6 @@ enum RunnerEvent {
     TerminalMutation,
     /// The input reader resumed after an external handoff, or the host asked for a re-probe.
     HostTerminalColorRefreshRequested,
-    /// The host reported its light or dark preference (DEC mode 2031).
-    HostColorScheme(crate::style::ColorScheme),
-    /// A live color query completed inside the persistent input worker.
-    HostTerminalColors(HostTerminalColors),
     /// A drag-and-drop event from the host terminal.
     #[cfg(unix)]
     HostDragAndDrop(crate::dnd::TaggedEvent),
@@ -373,7 +365,7 @@ fn keyboard_input_queued(
     }
     Ok(matches!(
         pending_event,
-        Some(RunnerEvent::Terminal(CEvent::Key(_) | CEvent::Paste(_)))
+        Some(RunnerEvent::Host(HostEvent::Key(_) | HostEvent::Paste(_)))
     ))
 }
 
@@ -383,9 +375,6 @@ fn preserve_pending_event(pending_event: &mut Option<RunnerEvent>, event: Runner
     }
 }
 
-/// A pointer report, and where inside its cell it landed when the host reports pixels.
-type PointerReport = (CEvent, Option<(u16, u16)>);
-
 /// A coalesced host pointer mapped into app coordinates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CoalescedPointer {
@@ -394,22 +383,10 @@ enum CoalescedPointer {
     Ignored,
 }
 
-/// A pointer report in whichever spelling the running decoder produces; anything else is handed back
-/// untouched to be preserved.
-///
-/// The coalescing loops below have to accept both spellings. A host reporting pixels reports every
-/// pixel of motion rather than every cell crossing, so it produces roughly an order of magnitude
-/// more events during a drag - which is when coalescing matters most, and exactly when a loop
-/// matching only [`RunnerEvent::Terminal`] would stop doing it. Left uncoalesced, each report is
-/// dispatched, forwarded to a child, and rendered, so a fast drag runs the child a backlog behind
-/// the pointer: the grip trails the mouse and arrives in visible jumps.
-fn split_pointer_event(event: RunnerEvent) -> std::result::Result<PointerReport, Box<RunnerEvent>> {
+/// A pointer report; anything else is handed back untouched to be preserved.
+fn split_pointer_event(event: RunnerEvent) -> std::result::Result<HostPointer, Box<RunnerEvent>> {
     match event {
-        RunnerEvent::Terminal(event @ CEvent::Mouse(_)) => Ok((event, None)),
-        #[cfg(all(unix, not(target_arch = "wasm32")))]
-        RunnerEvent::Pointer { event, sub_cell } if matches!(event, CEvent::Mouse(_)) => {
-            Ok((event, Some(sub_cell)))
-        }
+        RunnerEvent::Host(HostEvent::Pointer(pointer)) => Ok(pointer),
         other => Err(Box::new(other)),
     }
 }
@@ -586,7 +563,7 @@ impl CrosstermReader {
                         match crossterm::event::poll(Duration::from_millis(100)) {
                             Ok(true) => match crossterm::event::read() {
                                 Ok(ev) => {
-                                    if tx.send(RunnerEvent::Terminal(ev)).is_err() {
+                                    if tx.send(RunnerEvent::Host(host_event(ev))).is_err() {
                                         break;
                                     }
                                 }
@@ -1495,14 +1472,14 @@ impl<C: Component> AppRunner<C> {
     /// Start an input event, noting what decides whether it goes to the DevTools panel: keys and
     /// pastes by the focus they arrive at, read now, before they can move it.
     #[cfg_attr(not(feature = "devtools"), allow(unused_variables))]
-    fn begin_devtools_event(&self, event: &CEvent, dirty: &DirtyTracker) -> DevtoolsEvent {
+    fn begin_devtools_event(&self, event: &HostEvent, dirty: &DirtyTracker) -> DevtoolsEvent {
         DevtoolsEvent {
             app_work_before: dirty.begin_devtools_input(),
             #[cfg(feature = "devtools")]
-            to_focus: matches!(event, CEvent::Key(_) | CEvent::Paste(_))
+            to_focus: matches!(event, HostEvent::Key(_) | HostEvent::Paste(_))
                 && self.focus_in_devtools(),
             #[cfg(feature = "devtools")]
-            pointer: matches!(event, CEvent::Mouse(_)),
+            pointer: matches!(event, HostEvent::Pointer(_)),
         }
     }
 
@@ -1577,7 +1554,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Record a mouse report's modifiers, including one consumed by coalescing.
-    fn observe_pointer_modifiers(&mut self, modifiers: crossterm::event::KeyModifiers) {
+    fn observe_pointer_modifiers(&mut self, modifiers: HostModifiers) {
         self.shift_pause.observe_mouse(modifiers);
         self.pointer_modifiers.observe_mouse(modifiers);
     }
@@ -2843,7 +2820,7 @@ impl<C: Component> AppRunner<C> {
                         self.request_host_terminal_color_refresh_from_event();
                         None
                     }
-                    Some(RunnerEvent::HostColorScheme(scheme)) => {
+                    Some(RunnerEvent::Host(HostEvent::ColorScheme(scheme))) => {
                         // A scheme change usually comes with a new palette: keep the re-probe.
                         if self.apply_host_color_scheme(scheme) {
                             dirty.mark_full();
@@ -2853,7 +2830,7 @@ impl<C: Component> AppRunner<C> {
                         self.request_host_terminal_color_refresh_from_event();
                         None
                     }
-                    Some(RunnerEvent::HostTerminalColors(colors)) => {
+                    Some(RunnerEvent::Host(HostEvent::Palette(colors))) => {
                         if self.apply_host_terminal_colors(colors, true) {
                             dirty.mark_full();
                         }
@@ -2894,14 +2871,9 @@ impl<C: Component> AppRunner<C> {
                         }
                         None
                     }
-                    #[cfg(all(unix, not(target_arch = "wasm32")))]
-                    Some(RunnerEvent::Pointer { event, sub_cell }) => {
-                        self.mouse.sub_cell.set(Some(sub_cell));
-                        Some(event)
-                    }
-                    Some(RunnerEvent::Terminal(event)) => {
-                        if matches!(event, CEvent::Mouse(_)) {
-                            self.mouse.sub_cell.set(None);
+                    Some(RunnerEvent::Host(event)) => {
+                        if let HostEvent::Pointer(pointer) = event {
+                            self.mouse.sub_cell.set(pointer.sub_cell);
                         }
                         Some(event)
                     }
@@ -2909,11 +2881,10 @@ impl<C: Component> AppRunner<C> {
                 };
                 if let Some(event) = maybe_event {
                     let answer_window = match &event {
-                        CEvent::Key(_) | CEvent::Paste(_) => true,
-                        CEvent::Mouse(mouse) => !matches!(
-                            mouse.kind,
-                            crossterm::event::MouseEventKind::Moved
-                                | crossterm::event::MouseEventKind::Drag(_)
+                        HostEvent::Key(_) | HostEvent::Paste(_) => true,
+                        HostEvent::Pointer(pointer) => !matches!(
+                            pointer.kind,
+                            HostPointerKind::Moved | HostPointerKind::Drag(_)
                         ),
                         _ => false,
                     };
@@ -2923,7 +2894,7 @@ impl<C: Component> AppRunner<C> {
                     // Whatever this event dirties is DevTools' own when it goes to the panel.
                     let devtools_event = self.begin_devtools_event(&event, &dirty);
                     match event {
-                        CEvent::FocusGained => {
+                        HostEvent::Focus(true) => {
                             self.set_window_focused(true, &mut dirty);
                             self.animation.reset_blink();
                             host_color_refresh_quiet_until =
@@ -2931,7 +2902,7 @@ impl<C: Component> AppRunner<C> {
                             self.request_host_terminal_color_refresh_from_event();
                             dirty.mark_paint();
                         }
-                        CEvent::FocusLost => {
+                        HostEvent::Focus(false) => {
                             self.set_window_focused(false, &mut dirty);
                             self.alt_tracker = Default::default();
                             self.shift_pause.reset();
@@ -2940,7 +2911,7 @@ impl<C: Component> AppRunner<C> {
                             self.animation.reset_blink();
                             dirty.mark_paint();
                         }
-                        CEvent::Key(k) => {
+                        HostEvent::Key(k) => {
                             let alt_side = self.alt_tracker.update(k);
                             self.shift_pause.observe_key(k);
                             self.pointer_modifiers.forget();
@@ -2956,17 +2927,17 @@ impl<C: Component> AppRunner<C> {
                                 mods.alt_side = alt_side;
                                 if matches!(
                                     k.code,
-                                    crossterm::event::KeyCode::Modifier(
-                                        crossterm::event::ModifierKeyCode::LeftAlt
-                                            | crossterm::event::ModifierKeyCode::RightAlt
-                                            | crossterm::event::ModifierKeyCode::IsoLevel3Shift
+                                    HostKeyCode::Modifier(
+                                        ModifierKey::LeftAlt
+                                            | ModifierKey::RightAlt
+                                            | ModifierKey::AltGraph
                                     )
                                 ) {
                                     mods.alt = alt_side != crate::AltSide::Unknown;
                                 }
                                 self.set_held_modifiers(mods, &mut dirty);
                             }
-                            let repeat = k.kind == crossterm::event::KeyEventKind::Repeat;
+                            let repeat = k.kind == KeyEventKind::Repeat;
                             if let Some(mut key) = to_key_event(k) {
                                 key.mods.alt_side = alt_side;
                                 if matches!(key.code, KeyCode::Esc)
@@ -3042,7 +3013,7 @@ impl<C: Component> AppRunner<C> {
                                 }
                             }
                         }
-                        CEvent::Paste(text) => {
+                        HostEvent::Paste(text) => {
                             self.animation.reset_blink();
                             if self
                                 .dispatch_focused_paste(text.as_str(), crate::PasteOrigin::Terminal)
@@ -3050,11 +3021,11 @@ impl<C: Component> AppRunner<C> {
                                 dirty.mark_layout();
                             }
                         }
-                        CEvent::Mouse(m) if self.mouse_enabled => {
+                        HostEvent::Pointer(pointer) if self.mouse_enabled => {
                             crate::debug::increment_mouse_events();
-                            self.observe_pointer_modifiers(m.modifiers);
+                            self.observe_pointer_modifiers(pointer.modifiers);
 
-                            match self.classify_host_mouse(m) {
+                            match self.classify_host_mouse(pointer) {
                                 CoalescedPointer::Ignored => {}
                                 CoalescedPointer::OutsideViewport => {
                                     self.apply_pointer_leave(&mut dirty);
@@ -3085,11 +3056,11 @@ impl<C: Component> AppRunner<C> {
                                         let mut left_viewport = false;
                                         while let Some(next_ev) = self.try_recv_event(event_rx)? {
                                             match split_pointer_event(next_ev) {
-                                                Ok((next_ev, next_sub_cell)) => {
-                                                    match self.convert_coalesced_pointer(
-                                                        next_ev,
-                                                        next_sub_cell,
-                                                    ) {
+                                                Ok(next_pointer) => {
+                                                    let next_sub_cell = next_pointer.sub_cell;
+                                                    match self
+                                                        .convert_coalesced_pointer(next_pointer)
+                                                    {
                                                         CoalescedPointer::Inside(next_mouse) => {
                                                             if matches!(
                                                                 next_mouse.kind,
@@ -3187,11 +3158,11 @@ impl<C: Component> AppRunner<C> {
                                                 self.try_recv_event(event_rx)?
                                             {
                                                 match split_pointer_event(next_ev) {
-                                                    Ok((next_ev, next_sub_cell)) => {
-                                                        match self.convert_coalesced_pointer(
-                                                            next_ev,
-                                                            next_sub_cell,
-                                                        ) {
+                                                    Ok(next_pointer) => {
+                                                        let next_sub_cell = next_pointer.sub_cell;
+                                                        match self
+                                                            .convert_coalesced_pointer(next_pointer)
+                                                        {
                                                             CoalescedPointer::Inside(
                                                                 next_mouse,
                                                             ) => {
@@ -3312,11 +3283,10 @@ impl<C: Component> AppRunner<C> {
                                                 self.try_recv_event(event_rx)?
                                             {
                                                 match split_pointer_event(next_ev) {
-                                                    Ok((next_ev, next_sub_cell)) => {
-                                                        match self.convert_coalesced_pointer(
-                                                            next_ev,
-                                                            next_sub_cell,
-                                                        ) {
+                                                    Ok(next_pointer) => {
+                                                        match self
+                                                            .convert_coalesced_pointer(next_pointer)
+                                                        {
                                                             CoalescedPointer::Inside(
                                                                 next_mouse,
                                                             ) => {
@@ -3437,7 +3407,7 @@ impl<C: Component> AppRunner<C> {
                             // After coalescing, so Ctrl and Shift follow the newest report.
                             self.sync_pointer_modifiers(&mut dirty);
                         }
-                        CEvent::Resize(_, _) => {
+                        HostEvent::Resize { .. } => {
                             host_color_refresh_quiet_until =
                                 Some(deferred_host_color_refresh_deadline(Instant::now()));
                             // Coalesce consecutive resize events, keeping only
@@ -3446,7 +3416,7 @@ impl<C: Component> AppRunner<C> {
                             // processing each one individually triggers a full
                             // render per tick.
                             while let Some(next_ev) = self.try_recv_event(event_rx)? {
-                                if matches!(next_ev, RunnerEvent::Terminal(CEvent::Resize(_, _))) {
+                                if matches!(next_ev, RunnerEvent::Host(HostEvent::Resize { .. })) {
                                     // Discard intermediate resize - the terminal
                                     // backend will query the real size on draw.
                                     continue;
@@ -3483,7 +3453,11 @@ impl<C: Component> AppRunner<C> {
                                 dirty.mark_full();
                             }
                         }
-                        _ => {}
+                        HostEvent::PointerLeft => self.apply_pointer_leave(&mut dirty),
+                        HostEvent::CloseRequested => self.core.ctx.quit(),
+                        HostEvent::Pointer(_)
+                        | HostEvent::ColorScheme(_)
+                        | HostEvent::Palette(_) => {}
                     }
                     self.end_devtools_event(devtools_event, &mut dirty);
                 }
@@ -3755,17 +3729,14 @@ impl<C: Component> AppRunner<C> {
     }
 
     #[cfg(test)]
-    pub(crate) fn convert_mouse_event(
-        &self,
-        event: crossterm::event::MouseEvent,
-    ) -> Option<MouseEvent> {
+    pub(crate) fn convert_mouse_event(&self, event: HostPointer) -> Option<MouseEvent> {
         match self.classify_host_mouse(event) {
             CoalescedPointer::Inside(mouse) => Some(mouse),
             CoalescedPointer::OutsideViewport | CoalescedPointer::Ignored => None,
         }
     }
 
-    fn classify_host_mouse(&self, event: crossterm::event::MouseEvent) -> CoalescedPointer {
+    fn classify_host_mouse(&self, event: HostPointer) -> CoalescedPointer {
         let Some(mouse) = to_mouse_event(event) else {
             return CoalescedPointer::Ignored;
         };
@@ -3785,18 +3756,11 @@ impl<C: Component> AppRunner<C> {
     /// to follow the report that is kept: it travels beside the event rather than inside it, and
     /// stale pixels within the right cell are a pointer that jitters where it should glide. Its
     /// modifiers are recorded for the same reason.
-    fn convert_coalesced_pointer(
-        &mut self,
-        event: CEvent,
-        sub_cell: Option<(u16, u16)>,
-    ) -> CoalescedPointer {
-        let CEvent::Mouse(event) = event else {
-            return CoalescedPointer::Ignored;
-        };
-        self.observe_pointer_modifiers(event.modifiers);
-        let converted = self.classify_host_mouse(event);
+    fn convert_coalesced_pointer(&mut self, pointer: HostPointer) -> CoalescedPointer {
+        self.observe_pointer_modifiers(pointer.modifiers);
+        let converted = self.classify_host_mouse(pointer);
         if matches!(converted, CoalescedPointer::Inside(_)) {
-            self.mouse.sub_cell.set(sub_cell);
+            self.mouse.sub_cell.set(pointer.sub_cell);
         }
         converted
     }
@@ -3853,25 +3817,24 @@ impl<C: Component> AppRunner<C> {
     ) -> Result<Option<RunnerEvent>> {
         #[cfg(unix)]
         {
-            use crate::backend::ratatui_backend::host_input::HostEvent;
+            use crate::backend::ratatui_backend::host_input::HostRead;
 
             let Some(reader) = &input.inline else {
                 return Ok(None);
             };
             Ok(match reader.read(timeout)? {
-                HostEvent::Input(event) => Some(RunnerEvent::Terminal(event)),
-                HostEvent::Pointer(event, sub_cell) => {
-                    Some(RunnerEvent::Pointer { event, sub_cell })
-                }
-                HostEvent::HungUp => Some(RunnerEvent::HostHungUp),
-                HostEvent::ThemeRefresh | HostEvent::Quiet => None,
+                HostRead::Input(event) => Some(RunnerEvent::Host(event)),
+                HostRead::HungUp => Some(RunnerEvent::HostHungUp),
+                HostRead::ThemeRefresh | HostRead::Quiet => None,
             })
         }
         #[cfg(not(unix))]
         {
             let _ = input;
             if crossterm::event::poll(timeout)? {
-                return Ok(Some(RunnerEvent::Terminal(crossterm::event::read()?)));
+                return Ok(Some(RunnerEvent::Host(host_event(
+                    crossterm::event::read()?
+                ))));
             }
             Ok(None)
         }

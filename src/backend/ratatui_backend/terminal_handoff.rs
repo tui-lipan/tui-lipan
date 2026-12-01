@@ -8,11 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use crossterm::event;
-
 use crate::app::context::SurfaceMode;
+use crate::host::HostEvent;
 
-use super::host_input::{HostEvent, read_host_event};
+use super::host_input::{HostRead, read_host_event};
 use super::native_terminal::surface_terminal_policy;
 use super::terminal_transition::{
     CrosstermTransitionExecutor, execute_plan_with_rollback, resume_plan, suspend_plan,
@@ -92,18 +91,16 @@ pub(crate) fn reset_handoff_state_for_terminal_restore() {
 fn for_each_host_event(
     max_events: usize,
     wait: Duration,
-    mut on_event: impl FnMut(event::Event),
+    mut on_event: impl FnMut(HostEvent),
 ) -> io::Result<()> {
     for _ in 0..max_events {
         match read_host_event(wait)? {
-            HostEvent::Input(ev) => on_event(ev),
+            HostRead::Input(event) => on_event(event),
             #[cfg(unix)]
-            HostEvent::Pointer(ev, _) => on_event(ev),
+            HostRead::ThemeRefresh => {}
             #[cfg(unix)]
-            HostEvent::ThemeRefresh => {}
-            #[cfg(unix)]
-            HostEvent::HungUp => break,
-            HostEvent::Quiet => break,
+            HostRead::HungUp => break,
+            HostRead::Quiet => break,
         }
     }
     Ok(())
@@ -112,7 +109,7 @@ fn for_each_host_event(
 /// Drop pending stdin so CSI/OSC/DA responses and mode-switch garbage are not read as keys.
 ///
 /// Must run while the fullscreen reader thread is still paused so only this call competes
-/// with [`event::read`]. On Unix, also flushes the kernel TTY input queue (`tcflush`).
+/// for it. On Unix, also flushes the kernel TTY input queue (`tcflush`).
 fn discard_pending_terminal_input() -> io::Result<()> {
     drain_crossterm_events(8192)?;
     #[cfg(unix)]

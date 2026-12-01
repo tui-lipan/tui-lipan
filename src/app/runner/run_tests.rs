@@ -16,6 +16,7 @@ use crate::animation::{Easing, TransitionConfig};
 #[cfg(feature = "devtools")]
 use crate::app::context::DevToolsConfig;
 use crate::app::context::{App, FocusPolicy, InlineHeight, SurfaceMode};
+use crate::app::input::convert::crossterm_events;
 use crate::app::input::runtime_dispatch::should_dispatch_text_area_tab_first;
 use crate::callback::{Callback, ScopeId};
 use crate::clipboard::{ClipboardConfig, ClipboardError, ClipboardProvider};
@@ -23,6 +24,7 @@ use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, IntoElement};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, MouseKind};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::host::{HostEvent, HostPointer};
 use crate::layout::LayoutEngine;
 use crate::runtime::RuntimeCore;
 #[cfg(feature = "terminal")]
@@ -37,7 +39,7 @@ use crate::widgets::{
     TextArea, TextAreaEvent, VStack,
 };
 use crossterm::event::{
-    Event as CEvent, KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers as CKeyModifiers,
+    KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers as CKeyModifiers,
     MouseButton as CMouseButton, MouseEvent as CMouseEvent, MouseEventKind as CMouseEventKind,
 };
 use ratatui::Terminal as RatatuiTerminal;
@@ -122,17 +124,24 @@ impl Component for RunnerKeymapSmoke {
     }
 }
 
-fn c_key(ch: char) -> CEvent {
-    CEvent::Key(CKeyEvent::new(CKeyCode::Char(ch), CKeyModifiers::NONE))
+fn c_key(ch: char) -> HostEvent {
+    HostEvent::Key(crossterm_events::key(CKeyEvent::new(
+        CKeyCode::Char(ch),
+        CKeyModifiers::NONE,
+    )))
 }
 
-fn c_mouse(kind: CMouseEventKind, column: u16, row: u16) -> CEvent {
-    CEvent::Mouse(CMouseEvent {
+fn c_pointer(kind: CMouseEventKind, column: u16, row: u16) -> HostPointer {
+    crossterm_events::pointer(CMouseEvent {
         kind,
         column,
         row,
         modifiers: CKeyModifiers::NONE,
     })
+}
+
+fn c_mouse(kind: CMouseEventKind, column: u16, row: u16) -> HostEvent {
+    HostEvent::Pointer(c_pointer(kind, column, row))
 }
 
 fn host_colors(bg: Color) -> HostTerminalColors {
@@ -491,15 +500,21 @@ fn background_command_wakes_the_event_loop_once_until_drained() {
 #[test]
 fn resize_burst_followed_by_key_preserves_key_as_pending_event() {
     let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Resize(81, 24)))
-        .unwrap();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Resize(82, 24)))
-        .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('x'))).unwrap();
+    tx.send(super::RunnerEvent::Host(HostEvent::Resize {
+        columns: 81,
+        rows: 24,
+    }))
+    .unwrap();
+    tx.send(super::RunnerEvent::Host(HostEvent::Resize {
+        columns: 82,
+        rows: 24,
+    }))
+    .unwrap();
+    tx.send(super::RunnerEvent::Host(c_key('x'))).unwrap();
 
     let mut pending_event = None;
     while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
-        if matches!(next_ev, super::RunnerEvent::Terminal(CEvent::Resize(_, _))) {
+        if matches!(next_ev, super::RunnerEvent::Host(HostEvent::Resize { .. })) {
             continue;
         }
         super::preserve_pending_event(&mut pending_event, next_ev);
@@ -508,34 +523,39 @@ fn resize_burst_followed_by_key_preserves_key_as_pending_event() {
 
     std::assert_matches!(
         pending_event,
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
+        Some(super::RunnerEvent::Host(HostEvent::Key(_)))
     );
     assert!(super::try_recv_channel(Some(&rx)).unwrap().is_none());
 }
 
 #[test]
 fn mouse_move_burst_followed_by_key_or_resize_preserves_non_mouse_event() {
-    for trailing in [c_key('m'), CEvent::Resize(100, 30)] {
+    for trailing in [
+        c_key('m'),
+        HostEvent::Resize {
+            columns: 100,
+            rows: 30,
+        },
+    ] {
         let runner = AppRunner::new(App::new(), RunnerKeymapSmoke, ());
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(super::RunnerEvent::Terminal(c_mouse(
+        tx.send(super::RunnerEvent::Host(c_mouse(
             CMouseEventKind::Moved,
             2,
             3,
         )))
         .unwrap();
-        tx.send(super::RunnerEvent::Terminal(c_mouse(
+        tx.send(super::RunnerEvent::Host(c_mouse(
             CMouseEventKind::Moved,
             3,
             4,
         )))
         .unwrap();
-        tx.send(super::RunnerEvent::Terminal(trailing.clone()))
-            .unwrap();
+        tx.send(super::RunnerEvent::Host(trailing.clone())).unwrap();
 
         let mut pending_event = None;
         while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
-            if let super::RunnerEvent::Terminal(CEvent::Mouse(next_m)) = next_ev {
+            if let super::RunnerEvent::Host(HostEvent::Pointer(next_m)) = next_ev {
                 if let Some(next_mouse) = runner.convert_mouse_event(next_m)
                     && matches!(next_mouse.kind, MouseKind::Moved)
                 {
@@ -547,7 +567,7 @@ fn mouse_move_burst_followed_by_key_or_resize_preserves_non_mouse_event() {
             }
         }
 
-        assert_eq!(pending_event, Some(super::RunnerEvent::Terminal(trailing)));
+        assert_eq!(pending_event, Some(super::RunnerEvent::Host(trailing)));
         assert!(super::try_recv_channel(Some(&rx)).unwrap().is_none());
     }
 }
@@ -556,23 +576,23 @@ fn mouse_move_burst_followed_by_key_or_resize_preserves_non_mouse_event() {
 fn scroll_burst_followed_by_non_scroll_event_preserves_event() {
     let runner = AppRunner::new(App::new(), RunnerKeymapSmoke, ());
     let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
+    tx.send(super::RunnerEvent::Host(c_mouse(
         CMouseEventKind::ScrollDown,
         2,
         3,
     )))
     .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
+    tx.send(super::RunnerEvent::Host(c_mouse(
         CMouseEventKind::ScrollDown,
         2,
         4,
     )))
     .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('s'))).unwrap();
+    tx.send(super::RunnerEvent::Host(c_key('s'))).unwrap();
 
     let mut pending_event = None;
     while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
-        if let super::RunnerEvent::Terminal(CEvent::Mouse(next_m)) = next_ev {
+        if let super::RunnerEvent::Host(HostEvent::Pointer(next_m)) = next_ev {
             if let Some(next_mouse) = runner.convert_mouse_event(next_m)
                 && next_mouse.kind == MouseKind::ScrollDown
             {
@@ -586,7 +606,7 @@ fn scroll_burst_followed_by_non_scroll_event_preserves_event() {
 
     std::assert_matches!(
         pending_event,
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
+        Some(super::RunnerEvent::Host(HostEvent::Key(_)))
     );
     assert!(super::try_recv_channel(Some(&rx)).unwrap().is_none());
 }
@@ -618,22 +638,23 @@ fn convert_coalesced_pointer_reports_outside_inline_viewport() {
     );
     set_inline_viewport(&mut runner, 4, 4);
 
-    let inside = runner.convert_coalesced_pointer(
-        c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 5),
-        None,
-    );
+    let inside = runner.convert_coalesced_pointer(c_pointer(
+        CMouseEventKind::Drag(CMouseButton::Left),
+        2,
+        5,
+    ));
     std::assert_matches!(inside, super::CoalescedPointer::Inside(mouse) if mouse.kind == MouseKind::Drag(MouseButton::Left) && mouse.y == 1,
         "{inside:?}"
     );
 
-    let outside = runner.convert_coalesced_pointer(
-        c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 2),
-        None,
-    );
+    let outside = runner.convert_coalesced_pointer(c_pointer(
+        CMouseEventKind::Drag(CMouseButton::Left),
+        2,
+        2,
+    ));
     assert_eq!(outside, super::CoalescedPointer::OutsideViewport);
 
-    let ignored =
-        runner.convert_coalesced_pointer(c_mouse(CMouseEventKind::ScrollLeft, 2, 5), None);
+    let ignored = runner.convert_coalesced_pointer(c_pointer(CMouseEventKind::ScrollLeft, 2, 5));
     assert_eq!(ignored, super::CoalescedPointer::Ignored);
 }
 
@@ -651,7 +672,7 @@ fn held_modifiers_follow_the_kept_mouse_report_and_forget_it_when_reporting_stop
         },
     );
     let moved = |column, modifiers| {
-        CEvent::Mouse(CMouseEvent {
+        crossterm_events::pointer(CMouseEvent {
             kind: CMouseEventKind::Moved,
             column,
             row: 2,
@@ -662,11 +683,11 @@ fn held_modifiers_follow_the_kept_mouse_report_and_forget_it_when_reporting_stop
     runner.core.ctx.set_modifier_key_reporting(true);
 
     // Ctrl was held as the pointer moved, then released while more motion was queued.
-    let _ = runner.convert_coalesced_pointer(moved(1, CKeyModifiers::CONTROL), None);
+    let _ = runner.convert_coalesced_pointer(moved(1, CKeyModifiers::CONTROL));
     runner.sync_pointer_modifiers(&mut dirty);
     assert!(runner.held_modifiers.ctrl);
-    let _ = runner.convert_coalesced_pointer(moved(2, CKeyModifiers::CONTROL), None);
-    let _ = runner.convert_coalesced_pointer(moved(3, CKeyModifiers::NONE), None);
+    let _ = runner.convert_coalesced_pointer(moved(2, CKeyModifiers::CONTROL));
+    let _ = runner.convert_coalesced_pointer(moved(3, CKeyModifiers::NONE));
     runner.sync_pointer_modifiers(&mut dirty);
     assert!(
         !runner.held_modifiers.ctrl,
@@ -674,7 +695,7 @@ fn held_modifiers_follow_the_kept_mouse_report_and_forget_it_when_reporting_stop
     );
 
     // A Ctrl seen before reporting stops is not replayed when it resumes with no new report.
-    let _ = runner.convert_coalesced_pointer(moved(4, CKeyModifiers::CONTROL), None);
+    let _ = runner.convert_coalesced_pointer(moved(4, CKeyModifiers::CONTROL));
     runner.modifier_reporting_changed(true, &mut dirty);
     assert!(runner.held_modifiers.ctrl);
     runner.modifier_reporting_changed(false, &mut dirty);
@@ -698,39 +719,37 @@ fn coalesced_drag_that_leaves_inline_viewport_is_not_skipped() {
     set_inline_viewport(&mut runner, 4, 4);
 
     let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
+    tx.send(super::RunnerEvent::Host(c_mouse(
         CMouseEventKind::Drag(CMouseButton::Left),
         2,
         5,
     )))
     .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
+    tx.send(super::RunnerEvent::Host(c_mouse(
         CMouseEventKind::Drag(CMouseButton::Left),
         2,
         2,
     )))
     .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('x'))).unwrap();
+    tx.send(super::RunnerEvent::Host(c_key('x'))).unwrap();
 
     let mut last_inside = None;
     let mut left_viewport = false;
     let mut pending_event = None;
     while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
         match super::split_pointer_event(next_ev) {
-            Ok((next_ev, next_sub_cell)) => {
-                match runner.convert_coalesced_pointer(next_ev, next_sub_cell) {
-                    super::CoalescedPointer::Inside(mouse)
-                        if matches!(mouse.kind, MouseKind::Drag(_)) =>
-                    {
-                        last_inside = Some(mouse);
-                    }
-                    super::CoalescedPointer::OutsideViewport => {
-                        left_viewport = true;
-                        break;
-                    }
-                    super::CoalescedPointer::Inside(_) | super::CoalescedPointer::Ignored => {}
+            Ok(next_pointer) => match runner.convert_coalesced_pointer(next_pointer) {
+                super::CoalescedPointer::Inside(mouse)
+                    if matches!(mouse.kind, MouseKind::Drag(_)) =>
+                {
+                    last_inside = Some(mouse);
                 }
-            }
+                super::CoalescedPointer::OutsideViewport => {
+                    left_viewport = true;
+                    break;
+                }
+                super::CoalescedPointer::Inside(_) | super::CoalescedPointer::Ignored => {}
+            },
             Err(other) => {
                 super::preserve_pending_event(&mut pending_event, *other);
                 break;
@@ -743,7 +762,7 @@ fn coalesced_drag_that_leaves_inline_viewport_is_not_skipped() {
     assert!(pending_event.is_none());
     std::assert_matches!(
         super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
+        Some(super::RunnerEvent::Host(HostEvent::Key(_)))
     );
 }
 
@@ -772,18 +791,20 @@ fn coalesced_drag_outside_viewport_clears_hover_after_last_in_bounds_drag() {
     assert!(runner.update_hover(0, 0));
     assert!(runner.mouse.hovered.is_some());
 
-    let super::CoalescedPointer::Inside(drag) = runner.convert_coalesced_pointer(
-        c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 5),
-        None,
-    ) else {
+    let super::CoalescedPointer::Inside(drag) = runner.convert_coalesced_pointer(c_pointer(
+        CMouseEventKind::Drag(CMouseButton::Left),
+        2,
+        5,
+    )) else {
         panic!("in-bounds drag should convert");
     };
     let _ = runner.dispatch_mouse(drag);
     assert_eq!(
-        runner.convert_coalesced_pointer(
-            c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 2),
-            None,
-        ),
+        runner.convert_coalesced_pointer(c_pointer(
+            CMouseEventKind::Drag(CMouseButton::Left),
+            2,
+            2
+        )),
         super::CoalescedPointer::OutsideViewport
     );
 
@@ -795,15 +816,18 @@ fn coalesced_drag_outside_viewport_clears_hover_after_last_in_bounds_drag() {
 
 #[test]
 fn frame_skip_preserve_does_not_overwrite_existing_pending_event() {
-    let mut pending_event = Some(super::RunnerEvent::Terminal(c_key('p')));
+    let mut pending_event = Some(super::RunnerEvent::Host(c_key('p')));
     super::preserve_pending_event(
         &mut pending_event,
-        super::RunnerEvent::Terminal(CEvent::Resize(120, 40)),
+        super::RunnerEvent::Host(HostEvent::Resize {
+            columns: 120,
+            rows: 40,
+        }),
     );
 
     std::assert_matches!(
         pending_event,
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
+        Some(super::RunnerEvent::Host(HostEvent::Key(_)))
     );
 }
 
@@ -811,39 +835,45 @@ fn frame_skip_preserve_does_not_overwrite_existing_pending_event() {
 fn host_color_refresh_event_does_not_drop_queued_ordinary_input() {
     let (tx, rx) = std::sync::mpsc::channel();
     let colors = host_colors(Color::rgb(3, 4, 5));
-    tx.send(super::RunnerEvent::HostTerminalColors(colors))
+    tx.send(super::RunnerEvent::Host(HostEvent::Palette(colors)))
         .unwrap();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Resize(90, 30)))
-        .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
+    tx.send(super::RunnerEvent::Host(HostEvent::Resize {
+        columns: 90,
+        rows: 30,
+    }))
+    .unwrap();
+    tx.send(super::RunnerEvent::Host(c_mouse(
         CMouseEventKind::ScrollDown,
         2,
         3,
     )))
     .unwrap();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Paste("paste".into())))
+    tx.send(super::RunnerEvent::Host(HostEvent::Paste("paste".into())))
         .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('k'))).unwrap();
+    tx.send(super::RunnerEvent::Host(c_key('k'))).unwrap();
 
     assert_eq!(
         super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::HostTerminalColors(colors))
+        Some(super::RunnerEvent::Host(HostEvent::Palette(colors)))
     );
     std::assert_matches!(
         super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Resize(90, 30)))
+        Some(super::RunnerEvent::Host(HostEvent::Resize {
+            columns: 90,
+            rows: 30
+        }))
     );
     std::assert_matches!(
         super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Mouse(_)))
+        Some(super::RunnerEvent::Host(HostEvent::Pointer(_)))
     );
     std::assert_matches!(
         super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Paste(_)))
+        Some(super::RunnerEvent::Host(HostEvent::Paste(_)))
     );
     std::assert_matches!(
         super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
+        Some(super::RunnerEvent::Host(HostEvent::Key(_)))
     );
 }
 
@@ -8937,52 +8967,32 @@ fn first_left_gesture_focuses_a_tracking_terminal_without_reaching_the_child() {
     );
 }
 
-/// Both spellings of a pointer report are pointer reports.
+/// A pointer report keeps where in its cell the pointer was.
 ///
 /// The runner's drag, motion, and wheel loops coalesce a burst of reports down to the newest one
 /// before dispatching, and they find those reports by matching this. A host reporting pixels reports
 /// every pixel of motion rather than every cell crossing, so it produces roughly an order of
-/// magnitude more of them during a drag - so a loop that recognised only the cell-precise spelling
-/// would stop coalescing exactly when there is most to coalesce, and nothing would say so. What the
-/// user sees then is a child running a backlog behind the pointer: a scrollbar grip that trails the
-/// mouse and catches up in jumps.
+/// magnitude more of them during a drag.
 #[test]
 fn a_pointer_report_is_recognised_in_either_precision() {
-    let mouse = crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Moved,
-        column: 4,
-        row: 2,
-        modifiers: crossterm::event::KeyModifiers::NONE,
-    };
-
-    let (event, sub_cell) =
-        split_pointer_event(RunnerEvent::Terminal(CEvent::Mouse(mouse))).expect("a pointer");
-    assert_eq!(event, CEvent::Mouse(mouse));
-    assert_eq!(
-        sub_cell, None,
-        "a cell-precise report says nothing about where in the cell the pointer was"
-    );
-
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    {
-        let (event, sub_cell) = split_pointer_event(RunnerEvent::Pointer {
-            event: CEvent::Mouse(mouse),
-            sub_cell: (3, 7),
-        })
-        .expect("a pointer");
-        assert_eq!(event, CEvent::Mouse(mouse));
-        assert_eq!(
+    for sub_cell in [None, Some((3, 7))] {
+        let pointer = HostPointer {
             sub_cell,
-            Some((3, 7)),
+            ..c_pointer(CMouseEventKind::Moved, 4, 2)
+        };
+        let split = split_pointer_event(RunnerEvent::Host(HostEvent::Pointer(pointer)));
+        assert_eq!(
+            split.expect("a pointer"),
+            pointer,
             "the sub-cell position has to survive coalescing to reach a child asking for pixels"
         );
     }
 
     let handed_back =
-        split_pointer_event(RunnerEvent::Terminal(CEvent::FocusGained)).expect_err("not a pointer");
+        split_pointer_event(RunnerEvent::Host(HostEvent::Focus(true))).expect_err("not a pointer");
     assert_eq!(
         *handed_back,
-        RunnerEvent::Terminal(CEvent::FocusGained),
+        RunnerEvent::Host(HostEvent::Focus(true)),
         "anything else must come back intact to be replayed, not swallowed by the loop"
     );
 }
@@ -14370,7 +14380,7 @@ fn queued_key_reaches_a_terminal_after_its_focus_in() {
     runner
         .reconcile_for_queued_input(&mut terminal, DirtyLevel::Full)
         .unwrap();
-    let CEvent::Key(key) = c_key('x') else {
+    let HostEvent::Key(key) = c_key('x') else {
         unreachable!("c_key builds a key event");
     };
     runner.dispatch_layered_key(super::to_key_event(key).unwrap());
@@ -14427,7 +14437,7 @@ fn queued_key_reaches_a_terminal_after_it_enables_focus_reports() {
         DirtyLevel::TerminalGraphicsOnly,
         "with nothing new to read, the owed frame keeps its level"
     );
-    let CEvent::Key(key) = c_key('x') else {
+    let HostEvent::Key(key) = c_key('x') else {
         unreachable!("c_key builds a key event");
     };
     runner.dispatch_layered_key(super::to_key_event(key).unwrap());
@@ -14499,7 +14509,7 @@ fn queued_keys_update_once_each_and_present_one_frame() {
         // The whole string arrives in one read, as an unbracketed paste does.
         let (tx, rx) = std::sync::mpsc::channel();
         for ch in TYPED.chars() {
-            tx.send(super::RunnerEvent::Terminal(c_key(ch))).unwrap();
+            tx.send(super::RunnerEvent::Host(c_key(ch))).unwrap();
         }
 
         // The event loop's per-event steps: dispatch, drain the update, then draw unless more
@@ -14511,7 +14521,7 @@ fn queued_keys_update_once_each_and_present_one_frame() {
             .take()
             .or_else(|| super::try_recv_channel(Some(&rx)).unwrap())
         {
-            let super::RunnerEvent::Terminal(CEvent::Key(k)) = event else {
+            let super::RunnerEvent::Host(HostEvent::Key(k)) = event else {
                 panic!("only keys were queued");
             };
             runner.dispatch_layered_key(super::to_key_event(k).unwrap());
@@ -14572,16 +14582,22 @@ fn only_queued_keyboard_input_holds_back_a_frame() {
 
     for (event, batched) in [
         (c_key('k'), true),
-        (CEvent::Paste("text".into()), true),
+        (HostEvent::Paste("text".into()), true),
         (
             c_mouse(CMouseEventKind::Down(CMouseButton::Left), 1, 1),
             false,
         ),
-        (CEvent::Resize(80, 24), false),
-        (CEvent::FocusLost, false),
+        (
+            HostEvent::Resize {
+                columns: 80,
+                rows: 24,
+            },
+            false,
+        ),
+        (HostEvent::Focus(false), false),
     ] {
         let mut pending_event = None;
-        let queued = super::RunnerEvent::Terminal(event.clone());
+        let queued = super::RunnerEvent::Host(event.clone());
         assert_eq!(
             super::keyboard_input_queued(&mut pending_event, || Ok(Some(queued.clone()))).unwrap(),
             batched,
@@ -14595,7 +14611,7 @@ fn only_queued_keyboard_input_holds_back_a_frame() {
     }
 
     // An event a coalescing loop already set aside counts without another receive.
-    let mut pending_event = Some(super::RunnerEvent::Terminal(c_key('p')));
+    let mut pending_event = Some(super::RunnerEvent::Host(c_key('p')));
     assert!(
         super::keyboard_input_queued(&mut pending_event, || panic!("must not receive")).unwrap()
     );
