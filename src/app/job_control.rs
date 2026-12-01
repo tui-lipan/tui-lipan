@@ -219,7 +219,6 @@ pub(crate) fn retry_background_stop() {
 /// it owns the terminal, and puts back whatever handled them before on the way
 /// out.
 pub(crate) struct StopSignalGuard {
-    wakes: bool,
     /// The dispositions the runner's replaced, all three or none: installing is
     /// all or nothing.
     #[cfg(all(unix, not(target_arch = "wasm32")))]
@@ -227,9 +226,12 @@ pub(crate) struct StopSignalGuard {
 }
 
 impl StopSignalGuard {
-    /// Whether a request wakes the runner. It has to be looked for otherwise.
+    /// Whether a request wakes the runner, which may stop being so. It has to be looked for otherwise.
     pub(crate) fn wakes(&self) -> bool {
-        self.wakes
+        cfg_select! {
+            all(unix, not(target_arch = "wasm32")) => request_wake::works(),
+            _ => true,
+        }
     }
 
     #[cfg(test)]
@@ -281,15 +283,15 @@ pub(crate) fn install_stop_handler(
                 && libc::tcgetattr(libc::STDIN_FILENO, (*RUNNER_TERMIOS.0.get()).as_mut_ptr()) == 0
         };
         RUNNER_TERMIOS_SAVED.store(saved, Ordering::SeqCst);
+        request_wake::set(Some(wake.clone()));
         StopSignalGuard {
-            wakes: request_wake::set(Some(wake.clone())),
             previous: install_runner_dispositions(STOP_SIGNALS),
         }
     }
     #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
     {
         let _ = wake;
-        StopSignalGuard { wakes: true }
+        StopSignalGuard {}
     }
 }
 
@@ -329,7 +331,7 @@ extern "C" fn note_stop_request(_signal: libc::c_int) {
 /// handler cannot write to a descriptor that has become something else.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod request_wake {
-    use std::io::Read as _;
+    use std::io::{self, Read};
     use std::os::fd::IntoRawFd as _;
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::{AtomicI32, Ordering};
@@ -340,8 +342,8 @@ mod request_wake {
     static PIPE: AtomicI32 = AtomicI32::new(-1);
     static WAKE: Mutex<Option<CommandWake>> = Mutex::new(None);
 
-    /// Wake `wake` from here on. Returns whether that is possible.
-    pub(super) fn set(wake: Option<CommandWake>) -> bool {
+    /// Wake `wake` from here on, as long as that [works](works).
+    pub(super) fn set(wake: Option<CommandWake>) {
         static STARTED: Once = Once::new();
         STARTED.call_once(|| {
             if super::errno::KNOWN {
@@ -349,6 +351,10 @@ mod request_wake {
             }
         });
         *slot() = wake;
+    }
+
+    /// Whether a request wakes anyone.
+    pub(super) fn works() -> bool {
         PIPE.load(Ordering::SeqCst) >= 0
     }
 
@@ -357,22 +363,44 @@ mod request_wake {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn start() -> std::io::Result<()> {
-        let (mut reader, writer) = UnixStream::pair()?;
+    fn start() -> io::Result<()> {
+        let (reader, writer) = UnixStream::pair()?;
         writer.set_nonblocking(true)?;
-        std::thread::Builder::new()
+        // Before there is a reader, which takes it back when it ends.
+        PIPE.store(writer.into_raw_fd(), Ordering::SeqCst);
+        let reading = std::thread::Builder::new()
             .name("tui-lipan-signals".into())
             .spawn(move || {
-                let mut buffer = [0; 16];
-                while reader.read(&mut buffer).is_ok_and(|read| read > 0) {
-                    let wake = slot().clone();
-                    if let Some(wake) = wake {
-                        wake.notify();
-                    }
-                }
-            })?;
-        PIPE.store(writer.into_raw_fd(), Ordering::SeqCst);
-        Ok(())
+                relay(reader, notify);
+                // Nobody is woken any more. Whoever waits to be looks for requests instead.
+                PIPE.store(-1, Ordering::SeqCst);
+                notify();
+            });
+        if reading.is_err() {
+            PIPE.store(-1, Ordering::SeqCst);
+        }
+        reading.map(|_| ())
+    }
+
+    /// Call `notify` for what `reader` has, until it can have no more. A signal ends a read, and
+    /// signals are what this is about.
+    fn relay(mut reader: impl Read, notify: impl Fn()) {
+        let mut buffer = [0; 16];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => return,
+                Ok(_) => notify(),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    fn notify() {
+        let wake = slot().clone();
+        if let Some(wake) = wake {
+            wake.notify();
+        }
     }
 
     /// Async-signal-safe. Full means a wake is under way already.
@@ -384,6 +412,39 @@ mod request_wake {
             unsafe {
                 libc::write(pipe, [0u8].as_ptr().cast(), 1)
             };
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::cell::Cell;
+        use std::collections::VecDeque;
+
+        use super::*;
+
+        struct Reads(VecDeque<io::Result<usize>>);
+
+        impl Read for Reads {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.0.pop_front().unwrap_or(Ok(0))
+            }
+        }
+
+        #[test]
+        fn an_interrupted_read_is_no_end_to_waking() {
+            let interrupted = || Err(io::ErrorKind::Interrupted.into());
+            let reads = [
+                interrupted(),
+                Ok(1),
+                interrupted(),
+                interrupted(),
+                Ok(3),
+                Err(io::ErrorKind::BrokenPipe.into()),
+                Ok(1),
+            ];
+            let woken = Cell::new(0);
+            relay(Reads(reads.into()), || woken.set(woken.get() + 1));
+            assert_eq!(woken.get(), 2);
         }
     }
 }

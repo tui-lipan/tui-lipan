@@ -2635,9 +2635,7 @@ impl<C: Component> AppRunner<C> {
             // Something may have come before there was anyone to wake.
             self.core.command_wake.notify();
             // A reader that says when the window is resized leaves nothing to look for.
-            let wakes_for_all = command_wake_hook.is_some()
-                && stop_signals.wakes()
-                && platform_input.watches_window_size();
+            let wakes_for_all = command_wake_hook.is_some() && platform_input.watches_window_size();
             #[cfg(feature = "image")]
             let _image_ready_wake =
                 crate::backend::ratatui_backend::renderers::image::wake_on_protocol_ready(
@@ -2729,7 +2727,10 @@ impl<C: Component> AppRunner<C> {
                         ),
                     ],
                     // A request that could not be carried out is tried again.
-                    if wakes_for_all && !crate::app::job_control::request_pending() {
+                    if wakes_for_all
+                        && stop_signals.wakes()
+                        && !crate::app::job_control::request_pending()
+                    {
                         wait::UNTIL_WOKEN
                     } else {
                         wait::POLL
