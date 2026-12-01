@@ -85,6 +85,7 @@ fn render_terminal_images(
     node: &crate::widgets::internal::TerminalNode,
     content_rect: Rect,
     effective: ratatui::layout::Rect,
+    paint: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 ) {
     // Streamed video stacks each frame over the last; only the newest reaches the host.
     let placements = crate::widgets::unoccluded_terminal_images(&node.images);
@@ -93,6 +94,7 @@ fn render_terminal_images(
         &placements,
         content_rect,
         effective,
+        paint,
     ) {
         return;
     }
@@ -128,7 +130,7 @@ fn render_terminal_images(
         let shared = crops
             .get(&crop_source_key(placement))
             .is_some_and(|count| *count > 1);
-        draw_composed_terminal_image(f, placement, origin, area, render.clone(), shared);
+        draw_composed_terminal_image(f, placement, origin, area, render.clone(), shared, paint);
     }
 }
 
@@ -201,13 +203,14 @@ fn draw_composed_terminal_image(
     area: ratatui::layout::Rect,
     render: crate::backend::ratatui_backend::renderers::image::TerminalImageRender,
     shared_with_other_crops: bool,
+    paint: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 ) {
     use crate::backend::ratatui_backend::renderers::image::draw_encoded_image;
     use crate::widgets::crop_for_visible_cells;
     use std::sync::Arc;
     // Asked before the decode, because everything below it - decode, encode, the copy into
     // shared memory - is work for a picture a later layer is going to cover completely.
-    if crate::backend::ratatui_backend::renderers::image::image_area_fully_occluded(area) {
+    if paint.area_fully_occluded(area) {
         return;
     }
 
@@ -236,6 +239,7 @@ fn draw_composed_terminal_image(
             full_crop,
         ),
         render.clone(),
+        paint,
     ) {
         return;
     }
@@ -274,6 +278,7 @@ fn draw_composed_terminal_image(
                 crop: source,
                 cells: (placement.cols, placement.rows),
             },
+            paint,
             pixels,
         )
         .is_some()
@@ -316,6 +321,7 @@ fn draw_composed_terminal_image(
         ),
         placement.z,
         render,
+        paint,
         || {
             if whole {
                 Arc::clone(pixels)
@@ -398,6 +404,8 @@ pub(crate) struct TerminalRenderCtx<'a> {
     /// The terminal's own node, which its links belong to.
     pub pane: NodeId,
     pub extras: &'a PaintExtras,
+    #[cfg(feature = "terminal-images")]
+    pub images: &'a mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 }
 
 /// Everything one terminal row needs in order to be painted, so the full and partial paths share
@@ -720,6 +728,8 @@ pub(crate) fn render_terminal(
         scan,
         pane,
         extras,
+        #[cfg(feature = "terminal-images")]
+        images,
     } = ctx;
     let theme = node_theme;
     let style = resolve_base_style(theme, node.style);
@@ -812,10 +822,7 @@ pub(crate) fn render_terminal(
     let mut rendered_content = false;
     if content_rect.w > 0 && content_rect.h > 0 && effective.width > 0 && effective.height > 0 {
         #[cfg(feature = "terminal-images")]
-        let presentation_visible =
-            !crate::backend::ratatui_backend::renderers::image::image_area_fully_occluded(
-                effective,
-            );
+        let presentation_visible = !images.area_fully_occluded(effective);
         #[cfg(not(feature = "terminal-images"))]
         let presentation_visible = true;
         if presentation_visible {
@@ -856,7 +863,7 @@ pub(crate) fn render_terminal(
         rendered_content = true;
 
         #[cfg(feature = "terminal-images")]
-        render_terminal_images(f, node, content_rect, effective);
+        render_terminal_images(f, node, content_rect, effective, images);
     }
 
     // Render vertical scrollbar when scrollback is available.
@@ -1201,7 +1208,10 @@ pub(crate) fn render_terminal_node(
 ) {
     #[cfg(feature = "terminal-images")]
     let _native_scene_scope =
-        crate::backend::ratatui_backend::renderers::image::native_scene_owner_scope(node_id);
+        crate::backend::ratatui_backend::renderers::image::native_scene_owner_scope(
+            node_id,
+            state.images.capturing_images(),
+        );
     let is_focused = Some(node_id) == state.ctx.focused;
     let is_hovered = Some(node_id) == state.ctx.hovered;
 
@@ -1245,15 +1255,13 @@ pub(crate) fn render_terminal_node(
         )
     };
     #[cfg(feature = "terminal-images")]
-    let _image_occlusion_scope = {
-        crate::backend::ratatui_backend::renderers::image::push_image_occlusions(
-            crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
-                state.ctx.tree,
-                node_id,
-                state.content,
-            ),
-        )
-    };
+    let image_occlusions_mark = state.images.push_occlusions(
+        crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
+            state.ctx.tree,
+            node_id,
+            state.content,
+        ),
+    );
     let f = &mut *state.f;
     render_terminal(
         f,
@@ -1274,8 +1282,12 @@ pub(crate) fn render_terminal_node(
             scan,
             pane: node_id,
             extras: &state.ctx.extras,
+            #[cfg(feature = "terminal-images")]
+            images: &mut state.images,
         },
     );
+    #[cfg(feature = "terminal-images")]
+    state.images.truncate_occlusions(image_occlusions_mark);
 }
 
 pub(crate) fn terminal_cursor_position(

@@ -162,6 +162,21 @@ pub(crate) struct RenderState<'a, 'b, 'c> {
     pub(crate) ctx: &'c RenderContext<'c>,
     pub(crate) focus_chain: &'c [NodeId],
     pub(crate) content: ratatui::layout::Rect,
+    #[cfg(feature = "image")]
+    pub(crate) images: crate::backend::ratatui_backend::renderers::image::ImagePaintState,
+}
+
+impl RenderState<'_, '_, '_> {
+    fn layer_draws_images(&self) -> bool {
+        #[cfg(feature = "image")]
+        {
+            self.images.layer_draws_images()
+        }
+        #[cfg(not(feature = "image"))]
+        {
+            false
+        }
+    }
 }
 
 fn build_focus_chain(tree: &NodeTree, focused: Option<NodeId>) -> Vec<NodeId> {
@@ -188,15 +203,59 @@ pub(crate) fn render_then(
     ctx: &RenderContext<'_>,
     over: impl FnOnce(&mut ratatui::Frame<'_>),
 ) {
-    paint(f, ctx);
+    #[cfg(feature = "image")]
+    let mut images = crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
+    render_with_images(
+        f,
+        ctx,
+        over,
+        #[cfg(feature = "image")]
+        &mut images,
+    );
+}
+
+#[cfg(feature = "terminal-images")]
+pub(crate) fn render_for_capture(
+    f: &mut ratatui::Frame<'_>,
+    ctx: &RenderContext<'_>,
+    regions: Option<&[Rect]>,
+    over: impl FnOnce(&mut ratatui::Frame<'_>),
+) -> Vec<crate::backend::ratatui_backend::renderers::image::CaptureImageDraw> {
+    let mut images =
+        crate::backend::ratatui_backend::renderers::image::ImagePaintState::for_capture();
+    match regions {
+        Some(regions) => render_regions_with_images(f, ctx, regions, &mut images),
+        None => render_with_images(f, ctx, over, &mut images),
+    }
+    images.take_capture_images()
+}
+
+fn render_with_images(
+    f: &mut ratatui::Frame<'_>,
+    ctx: &RenderContext<'_>,
+    over: impl FnOnce(&mut ratatui::Frame<'_>),
+    #[cfg(feature = "image")]
+    images: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
+) {
+    paint(
+        f,
+        ctx,
+        #[cfg(feature = "image")]
+        images,
+    );
     over(f);
     let area = f.area();
     ctx.extras.settle(f.buffer_mut(), [area]);
 }
 
-fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
+fn paint(
+    f: &mut ratatui::Frame<'_>,
+    ctx: &RenderContext<'_>,
+    #[cfg(feature = "image")]
+    images: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
+) {
     #[cfg(feature = "terminal-images")]
-    crate::backend::ratatui_backend::renderers::image::begin_kitty_frame();
+    crate::backend::ratatui_backend::renderers::image::begin_kitty_frame(images.capturing_images());
     let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
     if let Some(caches_cell) = ctx.paint_glyph_caches.as_ref() {
         caches_cell.borrow_mut().clear();
@@ -233,6 +292,8 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
         ctx,
         focus_chain: &focus_chain,
         content,
+        #[cfg(feature = "image")]
+        images: std::mem::take(images),
     };
 
     let extra_root = extra_root_wrapper_children(tree);
@@ -241,28 +302,22 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
     #[cfg(feature = "terminal-images")]
     let image_occlusions = image_occlusion_rects(tree, content_rect, extra_root);
     #[cfg(feature = "terminal-images")]
-    let _image_occlusion_guard = {
-        crate::backend::ratatui_backend::renderers::image::set_image_occlusions(
-            image_occlusions_above(&image_occlusions, None),
-        );
-        ImageOcclusionGuard
-    };
+    state
+        .images
+        .set_occlusions(image_occlusions_above(&image_occlusions, None));
     #[cfg(feature = "image")]
     let image_backdrops = overlay_image_backdrops(tree, content_rect, ctx.terminal_bg);
     #[cfg(feature = "image")]
-    let _image_backdrop_guard = {
-        crate::backend::ratatui_backend::renderers::image::set_image_backdrops(
-            image_backdrops
-                .iter()
-                .map(|(_, backdrop)| backdrop.clone())
-                .collect(),
-        );
-        ImageBackdropGuard
-    };
+    state.images.set_backdrops(
+        image_backdrops
+            .iter()
+            .map(|(_, backdrop)| backdrop.clone())
+            .collect(),
+    );
 
     if tree.is_valid(initial_root) && !overlay_nodes.contains(&initial_root) {
         #[cfg(feature = "image")]
-        install_pending_image_effects(pending_image_effects(
+        state.images.set_pending_effects(pending_image_effects(
             tree,
             initial_root,
             content_rect,
@@ -282,7 +337,7 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
             continue;
         }
         #[cfg(feature = "image")]
-        crate::backend::ratatui_backend::renderers::image::set_image_backdrops(
+        state.images.set_backdrops(
             image_backdrops
                 .iter()
                 .filter(|&&(index, _)| index > overlay_index)
@@ -290,11 +345,12 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
                 .collect(),
         );
         #[cfg(feature = "terminal-images")]
-        crate::backend::ratatui_backend::renderers::image::replace_image_occlusions(
-            image_occlusions_above(&image_occlusions, Some(overlay_index)),
-        );
+        state.images.replace_occlusions(image_occlusions_above(
+            &image_occlusions,
+            Some(overlay_index),
+        ));
         #[cfg(feature = "image")]
-        install_pending_image_effects(pending_image_effects(
+        state.images.set_pending_effects(pending_image_effects(
             tree,
             overlay.id,
             content_rect,
@@ -534,12 +590,12 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
         && !overlay_nodes.contains(&extra)
     {
         #[cfg(feature = "image")]
-        crate::backend::ratatui_backend::renderers::image_effects::clear_pending_image_effects();
+        state.images.clear_pending_effects();
         render_subtree(&mut state, extra, Some(content_rect), RenderOffset::ZERO);
     }
 
     #[cfg(feature = "terminal-images")]
-    flush_occluded_image_cells(state.f);
+    flush_occluded_image_cells(state.f, &state.images);
 
     // Last, so the inspector outline sits above overlays and chrome alike. It is
     // a debugging marker, not part of any widget's appearance.
@@ -547,6 +603,10 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
         draw_inspector_highlight(state.f, rect);
     }
     tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Finish);
+    #[cfg(feature = "image")]
+    {
+        *images = state.images;
+    }
 }
 
 /// Colour of the inspector highlight outline.
@@ -609,20 +669,35 @@ pub(crate) fn render_regions(
     ctx: &RenderContext<'_>,
     regions: &[Rect],
 ) {
+    #[cfg(feature = "image")]
+    let mut images = crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
+    render_regions_with_images(
+        f,
+        ctx,
+        regions,
+        #[cfg(feature = "image")]
+        &mut images,
+    );
+}
+
+fn render_regions_with_images(
+    f: &mut ratatui::Frame<'_>,
+    ctx: &RenderContext<'_>,
+    regions: &[Rect],
+    #[cfg(feature = "image")]
+    images: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
+) {
     #[cfg(feature = "terminal-images")]
-    crate::backend::ratatui_backend::renderers::image::begin_kitty_frame();
-    #[cfg(feature = "terminal-images")]
-    crate::backend::ratatui_backend::renderers::image::begin_partial_image_scene(regions);
+    {
+        let capturing = images.capturing_images();
+        crate::backend::ratatui_backend::renderers::image::begin_kitty_frame(capturing);
+        crate::backend::ratatui_backend::renderers::image::begin_partial_image_scene(
+            regions, capturing,
+        );
+    }
     let tree = ctx.tree;
     let content = f.area();
     let focus_chain = build_focus_chain(tree, ctx.focused);
-
-    let mut state = RenderState {
-        f,
-        ctx,
-        focus_chain: &focus_chain,
-        content,
-    };
 
     // A region no overlay reaches is the base tree alone. One an overlay paints into needs the
     // whole composite, which only the ordinary render produces.
@@ -637,35 +712,45 @@ pub(crate) fn render_regions(
             })
         });
     if !tree.is_valid(tree.root) || under_overlay {
-        render(state.f, ctx);
+        render_with_images(
+            f,
+            ctx,
+            |_| {},
+            #[cfg(feature = "image")]
+            images,
+        );
         return;
     }
 
+    let mut state = RenderState {
+        f,
+        ctx,
+        focus_chain: &focus_chain,
+        content,
+        #[cfg(feature = "image")]
+        images: std::mem::take(images),
+    };
+
     #[cfg(feature = "terminal-images")]
-    let _image_occlusion_guard = {
+    {
         let content_rect = Rect {
             x: content.x as i16,
             y: content.y as i16,
             w: content.width,
             h: content.height,
         };
-        crate::backend::ratatui_backend::renderers::image::set_image_occlusions(
-            image_occlusions_above(
-                &image_occlusion_rects(tree, content_rect, extra_root_wrapper_children(tree)),
-                None,
-            ),
-        );
-        ImageOcclusionGuard
-    };
+        state.images.set_occlusions(image_occlusions_above(
+            &image_occlusion_rects(tree, content_rect, extra_root_wrapper_children(tree)),
+            None,
+        ));
+    }
 
-    #[cfg(feature = "image")]
-    let _image_backdrop_guard = ImageBackdropGuard;
     for &region in regions {
         if region.is_empty() {
             continue;
         }
         #[cfg(feature = "image")]
-        install_pending_image_effects(pending_image_effects(
+        state.images.set_pending_effects(pending_image_effects(
             tree,
             tree.root,
             region,
@@ -676,9 +761,13 @@ pub(crate) fn render_regions(
     }
 
     #[cfg(feature = "terminal-images")]
-    flush_occluded_image_cells(state.f);
+    flush_occluded_image_cells(state.f, &state.images);
     let areas = regions.iter().map(|region| to_ratatui_rect(*region));
     ctx.extras.settle(state.f.buffer_mut(), areas);
+    #[cfg(feature = "image")]
+    {
+        *images = state.images;
+    }
 }
 
 fn overlay_animation_frame<'a>(
@@ -955,9 +1044,7 @@ fn render_subtree(
                 ) = render_node(state, node, node_clip, node_offset);
                 #[cfg(feature = "image")]
                 if !defer_effect_scope_render && !defer_animated_render {
-                    crate::backend::ratatui_backend::renderers::image_effects::image_effects_applied(
-                        id,
-                    );
+                    state.images.image_effects_applied(id);
                 }
                 if let Some(prepared) = prepared_divider {
                     divider_junctions.finish(state.f, prepared);
@@ -1044,12 +1131,16 @@ fn render_subtree(
                 node_offset,
                 effect_phase,
                 backdrop,
-                _image_mask,
+                image_mask,
             ) => {
+                #[cfg(feature = "terminal-images")]
+                if let Some(mark) = image_mask {
+                    state.images.truncate_occlusions(mark);
+                }
+                #[cfg(not(feature = "terminal-images"))]
+                let _ = image_mask;
                 #[cfg(feature = "image")]
-                crate::backend::ratatui_backend::renderers::image_effects::image_effects_applied(
-                    id,
-                );
+                state.images.image_effects_applied(id);
                 if !tree.is_valid(id) {
                     continue;
                 }
@@ -1061,7 +1152,8 @@ fn render_subtree(
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
                 let terminal_bg = state.ctx.terminal_bg;
-                keeping_kitty_placeholders(state.f, rect, current_clip, |f| {
+                let draws_images = state.layer_draws_images();
+                keeping_kitty_placeholders(state.f, rect, current_clip, draws_images, |f| {
                     apply_visual_effects_over_backdrop(
                         f,
                         rect,
@@ -1075,9 +1167,7 @@ fn render_subtree(
             }
             RenderStackItem::AnimatedPost(id, current_clip, node_offset, restore_snapshot) => {
                 #[cfg(feature = "image")]
-                crate::backend::ratatui_backend::renderers::image_effects::image_effects_applied(
-                    id,
-                );
+                state.images.image_effects_applied(id);
                 if !tree.is_valid(id) {
                     continue;
                 }
@@ -1097,7 +1187,8 @@ fn render_subtree(
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
                 let terminal_bg = state.ctx.terminal_bg;
-                keeping_kitty_placeholders(state.f, rect, current_clip, |f| {
+                let draws_images = state.layer_draws_images();
+                keeping_kitty_placeholders(state.f, rect, current_clip, draws_images, |f| {
                     render_animated(
                         f,
                         animated,
@@ -1201,15 +1292,14 @@ fn render_subtree(
 }
 
 #[cfg(feature = "terminal-images")]
-type EffectImageScope =
-    Option<crate::backend::ratatui_backend::renderers::image::ImageOcclusionScope>;
+type EffectImageScope = Option<usize>;
 /// Without terminal images an effect scope never has image holes: the mask is always `None`.
 #[cfg(not(feature = "terminal-images"))]
 type EffectImageScope = Option<std::convert::Infallible>;
 
 #[cfg(not(feature = "terminal-images"))]
 fn effect_scope_image_mask(
-    _state: &RenderState<'_, '_, '_>,
+    _state: &mut RenderState<'_, '_, '_>,
     _node: &crate::core::node::Node,
     _offset: RenderOffset,
 ) -> EffectImageScope {
@@ -1221,10 +1311,10 @@ fn effect_scope_image_mask(
 /// keeps its own committed plan, and that plan still has to leave the effect's holes.
 #[cfg(feature = "terminal-images")]
 fn effect_scope_image_mask(
-    state: &RenderState<'_, '_, '_>,
+    state: &mut RenderState<'_, '_, '_>,
     node: &crate::core::node::Node,
     offset: RenderOffset,
-) -> Option<crate::backend::ratatui_backend::renderers::image::ImageOcclusionScope> {
+) -> EffectImageScope {
     let NodeKind::EffectScope(scope) = &node.kind else {
         return None;
     };
@@ -1242,7 +1332,7 @@ fn effect_scope_image_mask(
         &scope.effects,
         ctx,
     );
-    Some(crate::backend::ratatui_backend::renderers::image::push_image_occlusions(holes))
+    Some(state.images.push_occlusions(holes))
 }
 
 #[cfg(feature = "diff-view")]
@@ -1549,7 +1639,8 @@ fn render_node(
         NodeKind::Canvas(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, |f| {
+            let draws_images = state.layer_draws_images();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             child_clip = Some(intersect_clip(rect));
@@ -1557,7 +1648,8 @@ fn render_node(
         NodeKind::Center(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, |f| {
+            let draws_images = state.layer_draws_images();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             child_clip = Some(intersect_clip(rect));
@@ -1573,7 +1665,8 @@ fn render_node(
         NodeKind::CenterPin(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, |f| {
+            let draws_images = state.layer_draws_images();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             child_clip = Some(intersect_clip(rect));
@@ -1581,7 +1674,8 @@ fn render_node(
         NodeKind::StatusBarLayout(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, |f| {
+            let draws_images = state.layer_draws_images();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             let inner = rect.inner(false, node.padding);
@@ -1656,6 +1750,7 @@ fn render_node(
                     state.ctx.tree.node(node_id).active_theme(),
                     rect,
                     clip_bounds,
+                    &mut state.images,
                 );
             } else {
                 render_image_inline_fallback(
@@ -2653,31 +2748,6 @@ fn visually_offset_node_rect(tree: &NodeTree, id: NodeId) -> Rect {
     render_offset_for_node(tree, id).apply_to_rect(tree.node(id).rect)
 }
 
-/// Drops the frame's Kitty occlusion list even if paint panics, so a later frame cannot
-/// inherit holes that no longer exist.
-#[cfg(feature = "terminal-images")]
-struct ImageOcclusionGuard;
-
-#[cfg(feature = "terminal-images")]
-impl Drop for ImageOcclusionGuard {
-    fn drop(&mut self) {
-        crate::backend::ratatui_backend::renderers::image::clear_image_occlusions();
-    }
-}
-
-/// Drops the frame's image backdrops even if paint panics, so a later frame cannot dim images under
-/// an overlay that has closed.
-#[cfg(feature = "image")]
-struct ImageBackdropGuard;
-
-#[cfg(feature = "image")]
-impl Drop for ImageBackdropGuard {
-    fn drop(&mut self) {
-        crate::backend::ratatui_backend::renderers::image::clear_image_backdrops();
-        crate::backend::ratatui_backend::renderers::image_effects::clear_pending_image_effects();
-    }
-}
-
 /// The passes in the layer rooted at `root` that recolor cells an image may already cover, in the
 /// order the layer applies them, or none when the layer draws no image.
 ///
@@ -2836,13 +2906,6 @@ fn pending_image_effects(
     }
 }
 
-#[cfg(feature = "image")]
-fn install_pending_image_effects(
-    layer: crate::backend::ratatui_backend::renderers::image_effects::PendingImageLayer,
-) {
-    crate::backend::ratatui_backend::renderers::image_effects::set_pending_image_effects(layer);
-}
-
 /// The dialog of a `Local` modal rooted at `node`, as the node that draws it and the cells it
 /// covers. A `Local` modal is a `ZStack` of its backdrop and then the dialog; only the dialog hides
 /// what is under it.
@@ -2880,17 +2943,18 @@ fn keeping_kitty_placeholders(
     f: &mut ratatui::Frame<'_>,
     rect: Rect,
     clip: Option<Rect>,
+    layer_draws_images: bool,
     pass: impl FnOnce(&mut ratatui::Frame<'_>),
 ) {
     #[cfg(feature = "image")]
-    if crate::backend::ratatui_backend::renderers::image_effects::layer_draws_images() {
+    if layer_draws_images {
         let area = clip.map_or(rect, |clip| rect.intersection(&clip));
         let placeholders = kitty_placeholder_foregrounds(f, area);
         pass(f);
         restore_kitty_placeholder_foregrounds(f, placeholders);
         return;
     }
-    let _ = (rect, clip);
+    let _ = (rect, clip, layer_draws_images);
     pass(f);
 }
 
@@ -3072,12 +3136,15 @@ fn keyed_descendant_rect(tree: &NodeTree, root: NodeId, key: &str) -> Option<Rec
 /// Covered cells that did not change still have to be re-emitted: a new image frame updates the
 /// native resource behind old placeholders, and without this the covered cells reveal that frame.
 #[cfg(feature = "terminal-images")]
-fn flush_occluded_image_cells(f: &mut ratatui::Frame<'_>) {
-    if !crate::backend::ratatui_backend::renderers::image::image_placeholders_painted() {
+fn flush_occluded_image_cells(
+    f: &mut ratatui::Frame<'_>,
+    images: &crate::backend::ratatui_backend::renderers::image::ImagePaintState,
+) {
+    if !images.placeholders_painted() {
         return;
     }
     let buf = f.buffer_mut();
-    for rect in crate::backend::ratatui_backend::renderers::image::painted_image_occlusions() {
+    for &rect in images.painted_occlusions() {
         for y in rect.y..rect.y.saturating_add(rect.height) {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y))

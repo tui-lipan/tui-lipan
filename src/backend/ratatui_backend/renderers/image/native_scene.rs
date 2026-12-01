@@ -138,8 +138,8 @@ pub(crate) fn take_desired() -> Option<DesiredScene> {
 
 pub(crate) struct OwnerScope(NodeId);
 
-pub(crate) fn owner_scope(owner: NodeId) -> OwnerScope {
-    if !capturing_images() {
+pub(crate) fn owner_scope(owner: NodeId, capturing: bool) -> OwnerScope {
+    if !capturing {
         DESIRED.with(|slot| {
             if let Some(scene) = slot.borrow_mut().as_mut() {
                 scene.owners.insert(owner);
@@ -281,7 +281,7 @@ impl HostGraphicsScene {
             // the newest one would otherwise overlap on one plane and refuse the update.
             let images = crate::widgets::unoccluded_terminal_images(images);
             let images = images.as_slice();
-            let regions = plan.regions(images)?;
+            let regions = plan.regions(images, None)?;
             desired.owners.insert(owner);
             desired.plans.insert(owner, plan.clone());
             for (source, regions) in images.iter().zip(regions) {
@@ -834,7 +834,7 @@ mod tests {
 
     fn stage_frame(screen: &mut crate::widgets::TerminalScreen) {
         begin(true);
-        let _owner = owner_scope(NodeId::new(1, 1));
+        let _owner = owner_scope(NodeId::new(1, 1), false);
         let placement = &screen.render_snapshot().images[0];
         stage(
             placement,
@@ -885,14 +885,16 @@ mod tests {
         let paint = |screen: &mut crate::widgets::TerminalScreen,
                      frame: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
                      clip| {
-            let _owner = owner_scope(NodeId::new(1, 1));
+            let paint_state = ImagePaintState::default();
+            let _owner = owner_scope(NodeId::new(1, 1), false);
             frame
                 .draw(|f| {
                     assert!(render_native_terminal_images(
                         f,
                         &screen.render_snapshot().images,
                         content,
-                        clip
+                        clip,
+                        &paint_state,
                     ))
                 })
                 .unwrap();
@@ -905,7 +907,7 @@ mod tests {
             );
         };
         upload(&mut screen, 1);
-        begin_kitty_frame();
+        begin_kitty_frame(false);
         paint(
             &mut screen,
             &mut frame,
@@ -917,7 +919,7 @@ mod tests {
 
         // A new producer frame is pending when a text-only update repaints one physical row.
         upload(&mut screen, 2);
-        begin_partial_image_scene(&[]);
+        begin_partial_image_scene(&[], false);
         let _plans = host.native_plan_scope();
         paint(
             &mut screen,
@@ -933,7 +935,7 @@ mod tests {
             "re-upload deletes the old placement, so the replacement must cover all three rows: {update:?}"
         );
 
-        begin_partial_image_scene(&[]);
+        begin_partial_image_scene(&[], false);
         paint(
             &mut screen,
             &mut frame,
@@ -957,17 +959,20 @@ mod tests {
             w: 8,
             h: 4,
         };
+        let mut paint_state = ImagePaintState::default();
         let paint = |screen: &mut crate::widgets::TerminalScreen,
                      frame: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
-                     clip| {
-            let _owner = owner_scope(NodeId::new(1, 1));
+                     clip,
+                     paint_state: &ImagePaintState| {
+            let _owner = owner_scope(NodeId::new(1, 1), false);
             frame
                 .draw(|f| {
                     assert!(render_native_terminal_images(
                         f,
                         &screen.render_snapshot().images,
                         content,
-                        clip
+                        clip,
+                        paint_state,
                     ))
                 })
                 .unwrap();
@@ -980,11 +985,12 @@ mod tests {
             );
         };
         upload(&mut screen, 1);
-        begin_kitty_frame();
+        begin_kitty_frame(false);
         paint(
             &mut screen,
             &mut frame,
             ratatui::layout::Rect::new(0, 0, 8, 4),
+            &paint_state,
         );
         draw(&mut host).unwrap();
         let initial = output.take();
@@ -993,15 +999,14 @@ mod tests {
         // A new producer frame is pending when a text-only update repaints one physical row.
         upload(&mut screen, 2);
         // An unrelated overlay outside the image changes the occlusion set.
-        crate::backend::ratatui_backend::renderers::image::set_image_occlusions(vec![
-            ratatui::layout::Rect::new(6, 3, 2, 1),
-        ]);
-        begin_partial_image_scene(&[]);
+        paint_state.set_occlusions(vec![ratatui::layout::Rect::new(6, 3, 2, 1)]);
+        begin_partial_image_scene(&[], false);
         let _plans = host.native_plan_scope();
         paint(
             &mut screen,
             &mut frame,
             ratatui::layout::Rect::new(0, 1, 8, 1),
+            &paint_state,
         );
         draw(&mut host).unwrap();
         let update = output.take();
@@ -1014,12 +1019,13 @@ mod tests {
 
         // An overlay that intersects the image must update occlusion across its full height.
         upload(&mut screen, 3);
-        set_image_occlusions(vec![ratatui::layout::Rect::new(0, 1, 1, 1)]);
-        begin_partial_image_scene(&[]);
+        paint_state.set_occlusions(vec![ratatui::layout::Rect::new(0, 1, 1, 1)]);
+        begin_partial_image_scene(&[], false);
         paint(
             &mut screen,
             &mut frame,
             ratatui::layout::Rect::new(0, 1, 8, 1),
+            &paint_state,
         );
         draw(&mut host).unwrap();
         let occluded = output.take();
@@ -1028,8 +1034,6 @@ mod tests {
         assert!(occluded.contains("x=0,y=0,w=20,h=20"));
         assert!(occluded.contains("x=10,y=20,w=10,h=20"));
         assert!(occluded.contains("x=0,y=40,w=20,h=20"));
-
-        crate::backend::ratatui_backend::renderers::image::clear_image_occlusions();
     }
 
     #[test]
@@ -1059,14 +1063,16 @@ mod tests {
                          frame: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
                          content,
                          clip| {
-                let _owner = owner_scope(NodeId::new(1, 1));
+                let paint_state = ImagePaintState::default();
+                let _owner = owner_scope(NodeId::new(1, 1), false);
                 frame
                     .draw(|f| {
                         assert!(render_native_terminal_images(
                             f,
                             &screen.render_snapshot().images,
                             content,
-                            clip
+                            clip,
+                            &paint_state,
                         ))
                     })
                     .unwrap();
@@ -1079,13 +1085,13 @@ mod tests {
                 );
             };
             upload(&mut screen, 1);
-            begin_kitty_frame();
+            begin_kitty_frame(false);
             paint(&mut screen, &mut frame, content, clip);
             draw(&mut host).unwrap();
             assert!(output.take().contains("w=20,h=60"));
 
             upload(&mut screen, 2);
-            begin_partial_image_scene(&[]);
+            begin_partial_image_scene(&[], false);
             {
                 let _plans = host.native_plan_scope();
                 if case == "missing plan" {
@@ -1120,7 +1126,7 @@ mod tests {
                 );
             }
             // The new revision stays pending and is presented in full by the next ordinary paint.
-            begin_kitty_frame();
+            begin_kitty_frame(false);
             paint(&mut screen, &mut frame, content, clip);
             draw(&mut host).unwrap();
             let complete = output.take();
@@ -1159,7 +1165,8 @@ mod tests {
             h: 4,
         };
         let mut native = |owner, clip| {
-            let _owner = owner_scope(owner);
+            let paint_state = ImagePaintState::default();
+            let _owner = owner_scope(owner, false);
             let mut handled = false;
             frame
                 .draw(|f| {
@@ -1168,6 +1175,7 @@ mod tests {
                         &screen.render_snapshot().images,
                         content,
                         clip,
+                        &paint_state,
                     )
                 })
                 .unwrap();
@@ -1177,7 +1185,7 @@ mod tests {
         // must not cause this composed terminal to defer.
         let output = Output::default();
         let mut host = HostBackend::new(output);
-        begin_kitty_frame();
+        begin_kitty_frame(false);
         assert!(native(
             NodeId::new(2, 1),
             ratatui::layout::Rect::new(0, 0, 8, 4)
@@ -1185,12 +1193,12 @@ mod tests {
         draw(&mut host).unwrap();
         let _plans = host.native_plan_scope();
         let _layers = native_layer_scope(false);
-        begin_kitty_frame();
+        begin_kitty_frame(false);
         assert!(
             !native(NodeId::new(1, 1), ratatui::layout::Rect::new(0, 0, 8, 4)),
             "full paint composes"
         );
-        begin_partial_image_scene(&[]);
+        begin_partial_image_scene(&[], false);
         assert!(
             !native(NodeId::new(1, 1), ratatui::layout::Rect::new(0, 1, 8, 1)),
             "partial paint claimed a composed terminal, skipping its composed fallback"
@@ -1207,17 +1215,17 @@ mod tests {
         let output = Output::default();
         let mut host = HostBackend::new(output.clone());
         stage_frame(&mut screen);
-        let _ = record_capture_images(|| {
-            begin_kitty_frame();
-            begin_partial_image_scene(&[]);
-            let _owner = owner_scope(NodeId::new(2, 1));
-        });
+        {
+            begin_kitty_frame(true);
+            begin_partial_image_scene(&[], true);
+            let _owner = owner_scope(NodeId::new(2, 1), true);
+        }
         draw(&mut host).unwrap();
         assert_eq!(output.take().matches("a=p").count(), 1);
         begin(false);
-        let _ = record_capture_images(|| {
-            let _owner = owner_scope(NodeId::new(1, 1));
-        });
+        {
+            let _owner = owner_scope(NodeId::new(1, 1), true);
+        }
         draw(&mut host).unwrap();
         assert!(!output.take().contains("\x1b_G"));
     }
@@ -1253,7 +1261,7 @@ mod tests {
         assert!(screen.render_snapshot().images.is_empty());
         begin(true);
         {
-            let _owner = owner_scope(NodeId::new(1, 1));
+            let _owner = owner_scope(NodeId::new(1, 1), false);
         }
         draw(&mut host).unwrap();
         let retired = output.take();
@@ -1416,7 +1424,7 @@ mod tests {
         };
         for rows in [vec![0, 2], vec![0, 1, 2]] {
             begin(true);
-            let _owner = owner_scope(NodeId::new(1, 1));
+            let _owner = owner_scope(NodeId::new(1, 1), false);
             stage(
                 &placement,
                 &rows.iter().map(|row| region(*row)).collect::<Vec<_>>(),
@@ -1552,7 +1560,7 @@ mod tests {
         let frame = host.begin_output_frame().unwrap();
         for _ in 0..3 {
             begin(false);
-            let _owner = owner_scope(NodeId::new(2, 1));
+            let _owner = owner_scope(NodeId::new(2, 1), false);
             draw(&mut host).unwrap();
         }
         host.finish_output_frame(frame).unwrap();

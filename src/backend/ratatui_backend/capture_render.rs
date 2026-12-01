@@ -42,6 +42,8 @@ pub(crate) struct RenderedBuffer {
     pub buffer: ratatui::buffer::Buffer,
     pub extras: CellExtras,
     pub cursor: Option<Position>,
+    #[cfg(feature = "terminal-images")]
+    pub drawn_images: Vec<super::renderers::image::CaptureImageDraw>,
 }
 
 impl RenderedBuffer {
@@ -51,6 +53,7 @@ impl RenderedBuffer {
 }
 
 /// Render `tree` headlessly and hand back the raw buffer.
+#[cfg(all(test, feature = "terminal"))]
 pub(crate) fn render_to_buffer_with_interaction(
     tree: &NodeTree,
     viewport: Rect,
@@ -66,9 +69,11 @@ pub(crate) fn render_to_buffer_with_interaction(
         screen_background,
         None,
         None,
+        false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_headless(
     tree: &NodeTree,
     viewport: Rect,
@@ -79,6 +84,7 @@ fn render_headless(
     // Prepares the destination before rendering, for a caller reproducing the incremental path's
     // scratch-buffer seeding. `None` everywhere but its tests.
     seed: Option<&dyn Fn(&mut ratatui::buffer::Buffer)>,
+    capture_images: bool,
 ) -> RenderedBuffer {
     let CaptureInteraction {
         focused,
@@ -131,7 +137,7 @@ fn render_headless(
     let _screen_bg_scope =
         crate::backend::ratatui_backend::common::push_render_screen_background(screen_background);
 
-    draw_offscreen(viewport, &ctx, regions, seed, |_| {})
+    draw_offscreen(viewport, &ctx, regions, seed, capture_images, |_| {})
 }
 
 /// Draw `ctx` into an off-screen buffer of `viewport`'s size.
@@ -144,17 +150,29 @@ fn draw_offscreen(
     ctx: &RenderContext<'_>,
     regions: Option<&[Rect]>,
     seed: Option<&dyn Fn(&mut ratatui::buffer::Buffer)>,
+    capture_images: bool,
     over: impl FnOnce(&mut ratatui::buffer::Buffer),
 ) -> RenderedBuffer {
     #[cfg(feature = "terminal")]
     let _presentation = crate::widgets::presentation::PresentationScope::suspend();
     let backend = TestBackend::new(viewport.w.max(1), viewport.h.max(1));
     let mut terminal = Terminal::new(backend).expect("capture terminal should init");
+    #[cfg(feature = "terminal-images")]
+    let mut drawn_images = Vec::new();
+    #[cfg(not(feature = "terminal-images"))]
+    let _ = capture_images;
 
     terminal
         .draw(|frame| {
             if let Some(seed) = seed {
                 seed(frame.buffer_mut());
+            }
+            #[cfg(feature = "terminal-images")]
+            if capture_images {
+                drawn_images = super::render::render_for_capture(frame, ctx, regions, |frame| {
+                    over(frame.buffer_mut());
+                });
+                return;
             }
             match regions {
                 Some(regions) => super::render::render_regions(frame, ctx, regions),
@@ -167,6 +185,8 @@ fn draw_offscreen(
         buffer: terminal.backend().buffer().clone(),
         extras: ctx.extras.take(),
         cursor: ctx.cursor_position.get(),
+        #[cfg(feature = "terminal-images")]
+        drawn_images,
     }
 }
 
@@ -182,7 +202,7 @@ pub(crate) fn paint_offscreen(
         w: area.width,
         h: area.height,
     };
-    draw_offscreen(viewport, ctx, None, None, |_| {})
+    draw_offscreen(viewport, ctx, None, None, false, |_| {})
 }
 
 /// Capture what the live runner draws with `ctx`, as a [`CapturedFrame`].
@@ -212,7 +232,7 @@ pub(crate) fn capture_live_frame(
         vim_mode,
         || {
             let mut hides_caret = false;
-            let mut rendered = draw_offscreen(viewport, &ctx, None, None, |buffer| {
+            let mut rendered = draw_offscreen(viewport, &ctx, None, None, true, |buffer| {
                 hides_caret = overlay(buffer);
             });
             if hides_caret {
@@ -245,6 +265,7 @@ pub(crate) fn render_regions_to_buffer_with_interaction(
         screen_background,
         Some(regions),
         None,
+        false,
     )
 }
 
@@ -270,6 +291,7 @@ pub(crate) fn render_regions_over_seeded_buffer(
         None,
         Some(regions),
         Some(seed),
+        false,
     )
 }
 
@@ -287,12 +309,15 @@ pub(crate) fn render_to_captured_frame_with_interaction(
         interaction.static_caret_node,
         interaction.vim_mode,
         || {
-            render_to_buffer_with_interaction(
+            render_headless(
                 tree,
                 viewport,
                 interaction,
                 effect_phase,
                 screen_background,
+                None,
+                None,
+                true,
             )
         },
     )
@@ -307,9 +332,6 @@ fn captured_frame(
     vim_mode: Option<TextAreaVimMode>,
     render: impl FnOnce() -> RenderedBuffer,
 ) -> CapturedFrame {
-    #[cfg(feature = "terminal-images")]
-    let (rendered, drawn_images) = super::renderers::image::record_capture_images(render);
-    #[cfg(not(feature = "terminal-images"))]
     let rendered = render();
     let area = *rendered.buffer.area();
     let mut cells = Vec::with_capacity(usize::from(area.width) * usize::from(area.height));
@@ -333,7 +355,7 @@ fn captured_frame(
     }
 
     #[cfg(feature = "terminal-images")]
-    let images = captured_images(&mut cells, area.width, drawn_images);
+    let images = captured_images(&mut cells, area.width, rendered.drawn_images);
     #[cfg(not(feature = "terminal-images"))]
     let images = Vec::new();
 

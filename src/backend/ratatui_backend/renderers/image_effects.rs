@@ -1,7 +1,7 @@
 //! Cell passes inside one render layer that recolor images drawn beneath them.
 //!
 //! A root overlay's backdrop is known before anything draws (see
-//! [`super::image::set_image_backdrops`]). The passes here live in the tree instead: an
+//! [`super::image::ImagePaintState::set_backdrops`]). The passes here live in the tree instead: an
 //! `EffectScope`, an `Animated` opacity toward a color, and a `Canvas` or `Center` whose style dims
 //! or tints the earlier siblings it is drawn over, such as a `Local` modal's backdrop. The renderer lists them before a
 //! layer draws, in the order they will apply, and drops each one once it has applied, so an image
@@ -100,14 +100,6 @@ fn append_mask_holes(
 }
 
 thread_local! {
-    /// Whether the layer drawing now holds anything that draws an image.
-    static LAYER_DRAWS_IMAGES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Cells of the layer drawing now that a `Local` modal will cover once its turn comes, by the
-    /// node that draws the modal.
-    static PENDING_IMAGE_OCCLUSIONS: RefCell<Vec<(NodeId, ratatui::layout::Rect)>> =
-        const { RefCell::new(Vec::new()) };
-    /// Passes of the layer drawing now that have yet to apply, in the order they will.
-    static PENDING_IMAGE_EFFECTS: RefCell<Vec<PendingImageEffect>> = const { RefCell::new(Vec::new()) };
     /// One cell that passes are replayed on to recolor a pixel.
     static REPLAY_TERMINAL: RefCell<Option<ratatui::Terminal<ratatui::backend::TestBackend>>> =
         const { RefCell::new(None) };
@@ -120,70 +112,13 @@ pub(crate) struct PendingImageEffect {
     pub(crate) backdrop: ImageBackdrop,
 }
 
-/// What the renderer found in a layer before drawing it. See [`set_pending_image_effects`].
+/// What the renderer found in a layer before drawing it. See
+/// [`super::image::ImagePaintState::set_pending_effects`].
 #[derive(Default)]
 pub(crate) struct PendingImageLayer {
     pub(crate) effects: Vec<PendingImageEffect>,
     pub(crate) occlusions: Vec<(NodeId, ratatui::layout::Rect)>,
     pub(crate) draws_images: bool,
-}
-
-/// Install what the layer about to draw does over the images in it.
-pub(crate) fn set_pending_image_effects(layer: PendingImageLayer) {
-    PENDING_IMAGE_EFFECTS.with(|slot| *slot.borrow_mut() = layer.effects);
-    PENDING_IMAGE_OCCLUSIONS.with(|slot| *slot.borrow_mut() = layer.occlusions);
-    LAYER_DRAWS_IMAGES.with(|slot| slot.set(layer.draws_images));
-}
-
-/// Drop whatever passes are left, at the end of a layer.
-pub(crate) fn clear_pending_image_effects() {
-    PENDING_IMAGE_EFFECTS.with(|slot| slot.borrow_mut().clear());
-    PENDING_IMAGE_OCCLUSIONS.with(|slot| slot.borrow_mut().clear());
-    LAYER_DRAWS_IMAGES.with(|slot| slot.set(false));
-}
-
-/// Rects that `Local` modals still to draw in this layer will cover.
-///
-/// A Kitty placeholder row is one escape in its first cell that walks the whole row, so a modal
-/// painted over the row later does not cut it on the host: the row has to leave the modal out, as
-/// it leaves out a root overlay.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn pending_image_occlusions() -> Vec<ratatui::layout::Rect> {
-    PENDING_IMAGE_OCCLUSIONS.with(|slot| slot.borrow().iter().map(|&(_, rect)| rect).collect())
-}
-
-/// Whether the layer drawing now draws images, so its passes may run over Kitty placeholders.
-pub(crate) fn layer_draws_images() -> bool {
-    LAYER_DRAWS_IMAGES.with(std::cell::Cell::get)
-}
-
-/// `node` has run its passes, or will not run them this frame; images drawn from here on are not
-/// under them.
-///
-/// All of a node's passes go at once: an `EffectScope` runs every effect in one post-pass, and a
-/// surface or `Animated` runs one pass. No image can draw between two passes of the same node.
-pub(crate) fn image_effects_applied(node: NodeId) {
-    PENDING_IMAGE_EFFECTS.with(|slot| {
-        let mut pending = slot.borrow_mut();
-        if !pending.is_empty() {
-            pending.retain(|effect| effect.node != node);
-        }
-    });
-    PENDING_IMAGE_OCCLUSIONS.with(|slot| {
-        let mut pending = slot.borrow_mut();
-        if !pending.is_empty() {
-            pending.retain(|&(owner, _)| owner != node);
-        }
-    });
-}
-
-/// Visit the passes still to apply, in order.
-pub(crate) fn for_each_pending_image_effect(mut visit: impl FnMut(&ImageBackdrop)) {
-    PENDING_IMAGE_EFFECTS.with(|slot| {
-        for effect in slot.borrow().iter() {
-            visit(&effect.backdrop);
-        }
-    });
 }
 
 /// What a node does to the cells beneath it.

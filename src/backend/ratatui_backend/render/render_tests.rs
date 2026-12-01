@@ -5996,9 +5996,7 @@ mod local_layers_over_images {
     #[cfg(feature = "terminal-images")]
     #[test]
     fn images_drawn_before_a_local_dialog_walk_around_it() {
-        use crate::backend::ratatui_backend::renderers::image_effects::{
-            image_effects_applied, pending_image_occlusions, set_pending_image_effects,
-        };
+        use crate::backend::ratatui_backend::renderers::image::ImagePaintState;
 
         let image = image::RgbImage::from_pixel(8, 8, image::Rgb([255, 0, 0]));
         let mut png = std::io::Cursor::new(Vec::new());
@@ -6042,11 +6040,12 @@ mod local_layers_over_images {
             "the hole is the dialog"
         );
 
-        set_pending_image_effects(layer);
-        assert_eq!(pending_image_occlusions(), vec![hole]);
-        image_effects_applied(owner);
+        let mut paint = ImagePaintState::default();
+        paint.set_pending_effects(layer);
+        assert_eq!(paint.pending_occlusions(), vec![hole]);
+        paint.image_effects_applied(owner);
         assert!(
-            pending_image_occlusions().is_empty(),
+            paint.pending_occlusions().is_empty(),
             "images inside the dialog, drawn after it, are not cut"
         );
     }
