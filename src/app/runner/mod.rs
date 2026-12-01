@@ -45,6 +45,7 @@ use crate::runtime::{RuntimeCore, RuntimeCoreConfig};
 use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
 use crossterm::{cursor::MoveTo, execute, style::Print};
+use frame_pacer::{FramePacer, HeldFrame};
 use input_queue::InputQueue;
 use pointer_burst::CoalescedPointer;
 use ratatui::Terminal as RatatuiTerminal;
@@ -70,6 +71,7 @@ pub(crate) mod events;
 mod exit_view;
 mod focus_events;
 mod frame_clock;
+mod frame_pacer;
 #[cfg(feature = "terminal-images")]
 mod graphics_plan;
 mod headless_record;
@@ -123,10 +125,6 @@ const HOST_COLOR_REFRESH_QUIET_WINDOW: Duration = Duration::from_millis(50);
 /// How often the run loop checks the host size for a resize whose event never arrived. A fallback,
 /// so it may lag a little; the host's own resize notification remains the prompt path.
 const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// How long queued keyboard input may hold back a frame. A burst (an unbracketed paste,
-/// key repeat, scripted input) shows once at its end; a stream that never empties the
-/// queue still presents at least this often.
-const INPUT_BATCH_BUDGET: Duration = Duration::from_millis(8);
 const HEADLESS_AUTOMATION_ENV: &str = "TUI_LIPAN_AUTOMATION_HEADLESS";
 const HEADLESS_AUTOMATION_VIEWPORT_ENV: &str = "TUI_LIPAN_AUTOMATION_VIEWPORT";
 
@@ -2613,19 +2611,8 @@ impl<C: Component> AppRunner<C> {
             let mut host_hung_up_at: Option<Instant> = None;
 
             let mut host_color_refresh_quiet_until: Option<Instant> = None;
-            // The dirty level of a pass whose draw waits for queued input, and whether it
-            // was continuous work.
-            // A held-back frame: its level, whether it is continuous, and whether only input
-            // aimed at the DevTools panel dirtied it.
-            let mut deferred_frame: Option<(DirtyLevel, bool, bool)> = None;
             // When queued input first held back a frame; cleared once one is presented.
-            let mut input_batch_started: Option<Instant> = None;
-            // Continuous work shares one phase-preserving presentation deadline.
-            // A frame held for the frame clock: its level, when it is due, and whether only input
-            // aimed at the DevTools panel dirtied it.
-            let mut paced_frame: Option<(DirtyLevel, Instant, bool)> = None;
-            let mut frame_clock = frame_clock::FrameClock::new(self.frame_interval);
-            let mut input_answer_until: Option<Instant> = None;
+            let mut pacer = FramePacer::new(self.frame_interval);
             // A snapshot callback ran after the last paint and may have queued a message.
             let mut snapshot_answered = false;
             // Last terminal size we observed. Used as a fallback for missed
@@ -2654,9 +2641,7 @@ impl<C: Component> AppRunner<C> {
                 }
                 #[cfg(feature = "devtools")]
                 self.ingest_pending_devtools_logs();
-                if let Some((level, continuous, devtools_only)) = deferred_frame.take() {
-                    dirty.merge_held_frame(level, continuous, devtools_only);
-                }
+                pacer.join_batched(&mut dirty);
                 // The last partial paint kept a terminal's previous native image. Present the
                 // pending replacement now rather than when unrelated input next arrives.
                 #[cfg(feature = "image")]
@@ -2730,7 +2715,7 @@ impl<C: Component> AppRunner<C> {
                 let wait = if work {
                     Wait::Now
                 } else {
-                    Wait::for_first([self.next_deadline(now), paced_frame.map(|(_, due, _)| due)])
+                    Wait::for_first([self.next_deadline(now), pacer.deadline()])
                 };
                 let timeout = poll_timeout(
                     wait,
@@ -2820,7 +2805,7 @@ impl<C: Component> AppRunner<C> {
                         _ => false,
                     };
                     if answer_window {
-                        input_answer_until = Some(self.clock_now() + Duration::from_millis(50));
+                        pacer.input_arrived(self.clock_now());
                     }
                     // Whatever this event dirties is DevTools' own when it goes to the panel.
                     let devtools_event = self.begin_devtools_event(&event, &dirty);
@@ -2977,12 +2962,7 @@ impl<C: Component> AppRunner<C> {
                 }
 
                 let now = self.clock_now();
-                // A held-back frame joins whatever this pass dirtied, or draws on its own once due.
-                if let Some((level, _, devtools_only)) =
-                    paced_frame.take_if(|(_, due, _)| dirty.is_dirty() || now >= *due)
-                {
-                    dirty.merge_held_frame(level, true, devtools_only);
-                }
+                pacer.join_paced(&mut dirty, now);
                 let frame_level = dirty.level();
 
                 // When keyboard input is already queued, bring the tree up to date but
@@ -2997,17 +2977,15 @@ impl<C: Component> AppRunner<C> {
                     && !force_host_redraw
                     && !self.surface.is_inline()
                     && !self.core.ctx.should_quit()
-                    && input_batch_started
-                        .is_none_or(|started| now.duration_since(started) < INPUT_BATCH_BUDGET)
+                    && pacer.may_batch(now)
                     && input.keyboard_is_next()?
                 {
-                    input_batch_started.get_or_insert(now);
-                    let carried = self.reconcile_for_queued_input(&mut terminal, frame_level)?;
-                    deferred_frame = Some((
-                        carried,
-                        dirty.continuous_frame() || pointer_motion_only,
-                        dirty.devtools_input_only(),
-                    ));
+                    let frame = HeldFrame {
+                        level: self.reconcile_for_queued_input(&mut terminal, frame_level)?,
+                        continuous: dirty.continuous_frame() || pointer_motion_only,
+                        devtools_only: dirty.devtools_input_only(),
+                    };
+                    pacer.batch(frame, now);
                     #[cfg(feature = "profiling-tracing")]
                     tracing::trace!(
                         target: "tui_lipan::perf",
@@ -3015,14 +2993,13 @@ impl<C: Component> AppRunner<C> {
                     );
                     continue;
                 }
-                input_batch_started = None;
-
-                let input_answering = input_answer_until.is_some_and(|until| now < until);
-                let continuous = (dirty.continuous_frame() || pointer_motion_only)
-                    && !force_host_redraw
-                    && !input_answering;
-                if let Some(due) = frame_clock.due(continuous, now) {
-                    paced_frame = Some((frame_level, due, dirty.devtools_input_only()));
+                let frame = HeldFrame {
+                    level: frame_level,
+                    continuous: (dirty.continuous_frame() || pointer_motion_only)
+                        && !force_host_redraw,
+                    devtools_only: dirty.devtools_input_only(),
+                };
+                if pacer.hold(frame, now) {
                     continue;
                 }
 
@@ -3070,7 +3047,7 @@ impl<C: Component> AppRunner<C> {
                 }
 
                 if self.host_frame_presented {
-                    frame_clock.presented(self.clock_now());
+                    pacer.presented(self.clock_now());
                 }
                 if self.frame_rendered {
                     snapshot_answered = self.apply_pending_ui_snapshot_request()?;
