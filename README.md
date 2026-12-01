@@ -289,6 +289,7 @@ reference on [docs.rs](https://docs.rs/tui-lipan). Good starting points:
 - [Components](docs/components.md): lifecycle, commands, async
 - [Widgets](docs/widgets/index.md): per-category reference with typed props
 - [Patterns](docs/patterns.md): common patterns and anti-patterns
+- [Hosting](docs/hosting.md): show an app somewhere other than a terminal
 - [Design](docs/DESIGN.md): runtime architecture and internals
 
 The same Markdown ships in [`docs/`](docs/).

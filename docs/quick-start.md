@@ -391,6 +391,7 @@ App::new()
     .clipboard_config(ClipboardConfig { .. })
     .contrast_policy(ContrastPolicy::Wcag)
     .cursor_trail(CursorTrail::new()) // Optional: smear the caret when focus moves
+    .pane_policy(tui_lipan::host::PanePolicy::default()) // What programs in panes may ask the host for (see docs/hosting.md)
     .host_background_hint(query_host_colors().map(|c| c.bg)) // enables Opacity through Color::Reset
     .live_host_terminal_colors(true)  // opt-in runner-managed live host palette refresh
     .mount(Root)

@@ -41,6 +41,8 @@ fn drive<C: Component<Properties = ()>>(
 }
 ```
 
+`cargo run --example hosted` is a whole host without a window.
+
 - `advance` handles what was dispatched, runs what is due and says what to wait for. Advance again
   after dispatching, after a wake, after a frame, and when `Wait::Until` has come. `Wait::Idle` means
   nothing happens without an event or a wake: there is nothing to poll.
@@ -51,6 +53,7 @@ fn drive<C: Component<Properties = ()>>(
 - The waker can be called from any thread, and is called once until the app is advanced.
 - A command that runs on the app's thread (`Command::on_ui_thread`) runs inside `advance`, and the
   host is not answered until it returns. Keep such work short, or the window stops responding.
+- Dropping the app unmounts it. What it asked of other threads is not waited for.
 - With `ClockMode::Controlled`, time passes by `advance_clock` alone: nothing moves, and no held
   frame comes due, until the host lets it.
 

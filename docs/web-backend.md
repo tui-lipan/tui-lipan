@@ -6,8 +6,8 @@ works unchanged - only the entry point and build toolchain differ.
 
 ## How it works
 
-The web backend reuses `TestBackend` (the headless render engine used for
-snapshot tests) as its runtime. After each key press or viewport change the
+The web backend drives the app's runner through `TestBackend`, one step for each
+call from the page. After each key press or viewport change the
 framework renders a `CapturedFrame` (a grid of styled cells), converts it to
 ANSI escape sequences, and writes them to the xterm.js `Terminal` object via
 `wasm-bindgen`. From xterm's perspective it's receiving normal VT100/ANSI

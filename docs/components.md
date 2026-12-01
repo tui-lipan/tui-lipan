@@ -36,6 +36,8 @@ instance (`self`). Use `type State = ()` when the component needs no local UI st
 | `on_host_theme_changed` | No | `(&mut self, &mut Context<Self>) -> Update` | React to host terminal palette or light/dark scheme changes |
 | `on_focus_changed` | No | `(&mut self, &FocusChanged, &mut Context<Self>) -> Update` | Observe a completed widget focus transition |
 | `on_host_drag_and_drop` | No, root only | `(&mut self, HostEvent, &mut Context<Self>) -> Update` | Respond to the host's drag-and-drop protocol |
+| `on_files_dropped` | No, root only | `(&mut self, &[PathBuf], &mut Context<Self>) -> Update` | Take files dropped on a [host](hosting.md#events) that does not say where |
+| `on_close_requested` | No, root only | `(&mut self, &mut Context<Self>) -> Update` | Answer a [host](hosting.md#events) asked to close, such as a window; quits by default |
 | `on_props_changed` | No | `(&mut self, &Props, &mut Context<Self>) -> Update` | React to property changes |
 | `unmount` | No | `(&mut self, &mut Context<Self>)` | Teardown before removal |
 
@@ -195,6 +197,8 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.theme_extension::<T>()` | Clone a typed app-specific theme extension |
 | `ctx.host_terminal_colors()` | Read the runner-managed `HostTerminalColors` cache when live host colors are enabled |
 | `ctx.set_host_default_background(color)` | Write cells whose background is `color` as the host terminal's default background, so a translucent terminal shows through them; `None` turns it off. Unlike `App::host_background_hint`, which gives blending a concrete color, this changes only the bytes sent to the host. Read `host_terminal_colors()` in `init` and `on_host_theme_changed` to follow the host palette. |
+| `ctx.host()` | Ask the host to notify, open a URL, ring the bell, copy or read the clipboard (see [Hosting](hosting.md#services)) |
+| `ctx.cell_size()` | Pixels a cell covers on a [host](hosting.md); `None` in a terminal |
 | `ctx.host_drag_and_drop()` | Send drag-and-drop commands to the host terminal; events arrive at `on_host_drag_and_drop` (see [Drag and drop](drag-and-drop.md)) |
 | `ctx.host_cursor_style()` | Read the host cursor shape and blink from the startup probe, or `None` when the host did not answer |
 | `ctx.host_color_scheme()` | Read the light or dark `ColorScheme` the host reported through DEC mode 2031, or `None` before it reports one |

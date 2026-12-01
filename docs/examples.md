@@ -197,6 +197,7 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `widget_gallery` | Built-in widgets: checkboxes, progress bars, spinners, sliders |
 | `widgets` | Filterable demo: tabs, list, table, scroll, border toggles |
 | `auto_height_test` | `TextArea` + `DocumentView` with `Length::Auto` height behavior |
+| `hosted` | A [host](hosting.md) without a window: its own event loop, frames drawn from their damage, and services |
 | `ansi_passthrough` | Render styled text from raw ANSI escape strings |
 | `ascii_canvas_exporter` | Materialize `AsciiCanvas` art + effects into `FrameSequence` JSON |
 | `paint` | Braille paint canvas demo |
