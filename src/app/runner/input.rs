@@ -1,6 +1,4 @@
 //! What a pass of the loop does with a host's input.
-use std::ops::ControlFlow;
-
 use super::input_queue::{EventSource, InputQueue};
 use super::pointer_burst::{BurstEnd, CoalescedPointer, PointerBurst};
 use super::{
@@ -18,12 +16,7 @@ use crate::host::{HostKey, HostPointer, KeyEventKind};
 use crate::host::{HostKeyCode, ModifierKey};
 
 impl<C: Component> AppRunner<C> {
-    /// Handle a key. `Break` ends the pass: the key cancelled a drag.
-    pub(super) fn handle_key(
-        &mut self,
-        host_key: HostKey,
-        dirty: &mut DirtyTracker,
-    ) -> ControlFlow<()> {
+    pub(super) fn handle_key(&mut self, host_key: HostKey, dirty: &mut DirtyTracker) {
         let alt_side = self.alt_tracker.update(host_key);
         self.shift_pause.observe_key(host_key);
         self.pointer_modifiers.forget();
@@ -31,7 +24,7 @@ impl<C: Component> AppRunner<C> {
         self.follow_held_keys(host_key, alt_side, dirty);
 
         let Some(mut key) = to_key_event(host_key) else {
-            return ControlFlow::Continue(());
+            return;
         };
         key.mods.alt_side = alt_side;
         if matches!(key.code, KeyCode::Esc)
@@ -40,7 +33,7 @@ impl<C: Component> AppRunner<C> {
         {
             self.animation.reset_blink();
             dirty.mark_full();
-            return ControlFlow::Break(());
+            return;
         }
 
         self.animation.reset_blink();
@@ -82,7 +75,6 @@ impl<C: Component> AppRunner<C> {
         if result.terminal_shift_navigation {
             dirty.mark_layout();
         }
-        ControlFlow::Continue(())
     }
 
     /// Follow the modifiers held for what shows or is told of them.

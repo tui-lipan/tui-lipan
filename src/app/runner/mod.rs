@@ -2827,11 +2827,7 @@ impl<C: Component> AppRunner<C> {
                             self.animation.reset_blink();
                             dirty.mark_paint();
                         }
-                        HostEvent::Key(key) => {
-                            if self.handle_key(key, &mut dirty).is_break() {
-                                continue;
-                            }
-                        }
+                        HostEvent::Key(key) => self.handle_key(key, &mut dirty),
                         HostEvent::Paste(text) => {
                             self.animation.reset_blink();
                             if self
