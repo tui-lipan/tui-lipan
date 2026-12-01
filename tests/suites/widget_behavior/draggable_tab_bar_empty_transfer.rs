@@ -441,23 +441,13 @@ impl Component for OnDropSwapPreviewApp {
             OnDropSwapPreviewMsg::Select(event) => ctx.state.active = event.index,
             OnDropSwapPreviewMsg::Reorder(event) => {
                 ctx.state.reorders.push((event.from, event.to));
-                let moved = ctx.state.tabs.remove(event.from);
-                ctx.state.tabs.insert(event.to, moved);
-                ctx.state.active = if ctx.state.active == event.from {
-                    event.to
-                } else if event.from < event.to
-                    && ctx.state.active > event.from
-                    && ctx.state.active <= event.to
-                {
-                    ctx.state.active.saturating_sub(1)
-                } else if event.to < event.from
-                    && ctx.state.active >= event.to
-                    && ctx.state.active < event.from
-                {
-                    ctx.state.active.saturating_add(1)
-                } else {
-                    ctx.state.active
-                };
+                let tabs = &ctx.state.tabs;
+                let order = event.order(tabs.len(), |index| tabs[index].starts_with('-'));
+                ctx.state.active = order
+                    .iter()
+                    .position(|&index| index == ctx.state.active)
+                    .expect("active tab");
+                ctx.state.tabs = order.iter().map(|&index| tabs[index].clone()).collect();
             }
         }
         Update::full()
@@ -591,8 +581,8 @@ fn on_drop_reorder_previews_the_moved_tabs_before_release_and_clears_when_return
     assert_eq!(row_text(&mut b), shifted_preview);
 }
 
-/// Only the tabs up to the vacant slot nearest the drop make room, in either direction. Labels
-/// starting with `-` are vacant.
+/// Only the tabs up to the vacant slot nearest the drop make room, in either direction, and the drop
+/// commits what was previewed. Labels starting with `-` are vacant.
 #[test]
 fn on_drop_preview_moves_tabs_only_as_far_as_the_nearest_vacant_slot() {
     for (tabs, from, to, expected) in [
@@ -627,6 +617,15 @@ fn on_drop_preview_moves_tabs_only_as_far_as_the_nearest_vacant_slot() {
         assert_eq!(drawn, expected, "{tabs:?} dragging {from} to {to}");
         let moved = preview.find(tabs[from]).expect("previewed tab") as u16;
         assert_eq!(frame.cell(moved, 0).bg, Color::Blue, "{preview:?}");
+
+        b.send_mouse(mouse(target, 0, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        assert_eq!(b.state().reorders, [(from, to)]);
+        assert_eq!(b.state().tabs, expected);
+        assert_eq!(b.state().active, to);
+        let committed = b.capture_frame().to_fixed_grid_lines()[0].clone();
+        assert_eq!(committed, preview, "the drop reads as previewed");
     }
 }
 

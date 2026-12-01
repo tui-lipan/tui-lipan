@@ -95,6 +95,39 @@ pub struct DraggableTabReorderEvent {
     pub to: usize,
 }
 
+impl DraggableTabReorderEvent {
+    /// A reorder of the tab at `from` to `to`, for moves that do not come from a drag, such as a
+    /// menu action.
+    pub const fn new(from: usize, to: usize) -> Self {
+        Self { from, to }
+    }
+
+    /// The order this reorder leaves `len` tabs in, as the index each tab had before it.
+    ///
+    /// `vacant` says which tabs are [vacant](DraggableTab::vacant). Pass the same answer the tabs
+    /// were built with, and the order is the one an [`DragReorderMode::OnDrop`] drag previewed. An
+    /// event that does not fit `len` leaves the order unchanged.
+    pub fn order(&self, len: usize, vacant: impl Fn(usize) -> bool) -> Vec<usize> {
+        let Self { from, to } = *self;
+        let mut order: Vec<usize> = (0..len).collect();
+        if from >= len || to >= len {
+            return order;
+        }
+        // The slot that absorbs the move: the vacant tab nearest `to`, looking back toward `from`,
+        // or `from` itself, which the move empties.
+        let gap = if from < to {
+            (from + 1..=to).rev().find(|&index| vacant(index))
+        } else {
+            (to..from).find(|&index| vacant(index))
+        }
+        .unwrap_or(from);
+        order.swap(from, gap);
+        let moved = order.remove(gap);
+        order.insert(to, moved);
+        order
+    }
+}
+
 /// Event emitted when a tab is transferred to another connected bar.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -320,8 +353,8 @@ impl DraggableTab {
     /// the drag left. Dropping onto a vacant tab moves nothing else. With no vacant tab in the
     /// way, every tab between moves one slot.
     ///
-    /// [`DraggableTabBar::on_reorder`] still reports only `from` and `to`, so apply the same rule
-    /// there. `Live` drags cross one tab at a time and ignore this.
+    /// Apply the drop with [`DraggableTabReorderEvent::order`], which follows the same rule. `Live`
+    /// drags cross one tab at a time and ignore this.
     ///
     /// Defaults to `false`.
     pub fn vacant(mut self, vacant: bool) -> Self {
@@ -1835,28 +1868,6 @@ pub(crate) fn reorderable_run(tabs: &[DraggableTab], index: usize) -> Option<(us
         end += 1;
     }
     Some((start, end))
-}
-
-/// The slot that absorbs moving tab `from` to `to`: the vacant tab nearest `to`, looking back
-/// toward `from`, or `from` itself, which the move empties.
-fn reorder_gap(tabs: &[DraggableTab], from: usize, to: usize) -> usize {
-    let vacant = |index: &usize| tabs[*index].vacant;
-    let gap = if from < to {
-        (from + 1..=to).rev().find(vacant)
-    } else {
-        (to..from).find(vacant)
-    };
-    gap.unwrap_or(from)
-}
-
-/// Source index of each tab, in the order the bar draws once tab `from` is dropped at `to`.
-pub(crate) fn reordered_indices(tabs: &[DraggableTab], from: usize, to: usize) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..tabs.len()).collect();
-    let gap = reorder_gap(tabs, from, to);
-    order.swap(from, gap);
-    let moved = order.remove(gap);
-    order.insert(to, moved);
-    order
 }
 
 fn clamp_reorder_target(

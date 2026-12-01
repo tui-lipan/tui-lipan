@@ -860,7 +860,8 @@ pub(crate) fn render_draggable_tab_bar_node(
         && to < tabs.len()
         && from != to
     {
-        let order = crate::widgets::draggable_tab_bar::reordered_indices(&tabs, from, to);
+        let order = crate::widgets::DraggableTabReorderEvent::new(from, to)
+            .order(tabs.len(), |index| tabs[index].vacant);
         tabs = order.iter().map(|&index| tabs[index].clone()).collect();
         selected = selected.map(|active| order.iter().position(|&i| i == active).unwrap_or(active));
         // A slot label names where a tab is, so the tabs the preview moved name their new slots.

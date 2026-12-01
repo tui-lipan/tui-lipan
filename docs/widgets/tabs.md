@@ -381,9 +381,16 @@ DraggableTab::new("").vacant(true)
 The `OnDrop` preview then moves the other tabs only as far as the vacant tab
 nearest the drop, looking back toward the dragged tab, and that vacant tab takes
 the slot the drag left. Dropping onto a vacant tab moves nothing else. With
-`[empty, A, B]`, dragging B first gives `[B, A, empty]`. `on_reorder` still
-reports only `from` and `to`, so apply the same rule there. `Live` drags cross
-one tab at a time and ignore `vacant`.
+`[empty, A, B]`, dragging B first gives `[B, A, empty]`. `Live` drags cross one
+tab at a time and ignore `vacant`.
+
+Apply the drop with the event's `order`, which follows the same rule and lists
+the index each tab had before:
+
+```rust
+let order = event.order(slots.len(), |index| slots[index].is_empty());
+slots = order.iter().map(|&index| slots[index].clone()).collect();
+```
 
 When the bar has no tabs, it stays blank by default (border/background still
 paint). Set a left-aligned placeholder with `empty_text` — useful for editor
