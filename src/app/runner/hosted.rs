@@ -43,7 +43,7 @@ pub struct HostedApp<C: Component> {
     terminals_changed: Rc<Cell<bool>>,
     modifier_reporting: bool,
     reads: Rc<ClipboardReads>,
-    late_paste: Option<LatePaste>,
+    late_pastes: VecDeque<LatePaste>,
     told: Told,
     _no_terminal: NoTerminal,
     wake: Wake,
@@ -147,7 +147,7 @@ impl<C: Component> HostedApp<C> {
             input: InputQueue::new(Inbox::new()),
             turn,
             reads,
-            late_paste: None,
+            late_pastes: VecDeque::new(),
             told: Told::default(),
             _no_terminal: NoTerminal::enter(),
             ready: true,
@@ -196,7 +196,7 @@ impl<C: Component> HostedApp<C> {
                 pass.dirty.mark_full();
             }
             self.runner.run_updates(&mut pass)?;
-            let pasted = self.finish_late_paste(&mut pass);
+            let pasted = self.finish_late_pastes(&mut pass);
             // Keys wait behind a paste, so that they come after it and act on what it produced.
             let held = pasted || self.keys_held()?;
             let event = if held {
@@ -239,7 +239,7 @@ impl<C: Component> HostedApp<C> {
             let wait = self
                 .runner
                 .pass_wait(&Pass::new(), &mut self.turn, false, now);
-            return Ok(match (wait, &self.late_paste) {
+            return Ok(match (wait, self.late_pastes.front()) {
                 (Wait::Idle, Some(late)) => Wait::Until(late.given_up),
                 (Wait::Until(due), Some(late)) => Wait::Until(due.min(late.given_up)),
                 _ => wait,
@@ -299,47 +299,52 @@ impl<C: Component> HostedApp<C> {
     }
 
     fn handle_event(&mut self, event: HostEvent, pass: &mut Pass) -> Result<()> {
-        let before = match &event {
-            HostEvent::Key(_) | HostEvent::Pointer(_) if self.late_paste.is_none() => {
-                Some(self.runner.before_late_paste(&event, &self.reads))
-            }
-            _ => None,
-        };
-        self.runner.handle_event(
+        self.reads.set_open(true);
+        let handled = self.runner.handle_event(
             event,
             &mut self.screen,
             &mut self.input,
             pass,
             &mut self.turn,
-        )?;
-        if let Some(before) = before {
-            let now = self.runner.clock_now();
-            self.late_paste = self.runner.after_late_paste(before, &self.reads, now);
-        }
+        );
+        self.reads.set_open(false);
+        handled?;
+        self.late_pastes
+            .extend(self.runner.begin_late_paste(&self.reads));
         Ok(())
     }
 
     /// Whether what is next waits behind a paste.
     fn keys_held(&mut self) -> Result<bool> {
-        Ok(self.late_paste.is_some() && self.input.keyboard_is_next()?)
+        Ok(!self.late_pastes.is_empty() && self.input.keyboard_is_next()?)
     }
 
     /// Paste what the host's clipboard has answered with. Returns whether there was a paste to do.
-    fn finish_late_paste(&mut self, pass: &mut Pass) -> bool {
-        let Some(late) = self.late_paste.take() else {
+    fn finish_late_pastes(&mut self, pass: &mut Pass) -> bool {
+        let Some(first) = self.late_pastes.front() else {
             return false;
         };
         if self.reads.is_waiting() {
-            if self.runner.clock_now() < late.given_up {
-                self.late_paste = Some(late);
-            } else {
+            if self.runner.clock_now() >= first.given_up {
+                self.late_pastes.clear();
                 self.reads.finish();
             }
             return false;
         }
-        self.late_paste = self
-            .runner
-            .finish_late_paste(late, &self.reads, &mut pass.dirty);
+        // One at a time, as the next acts on what it produced.
+        let Some(late) = self.late_pastes.pop_front() else {
+            return false;
+        };
+        self.reads.set_open(true);
+        self.runner.finish_late_paste(&late);
+        self.reads.set_open(false);
+        if let Some(again) = self.runner.begin_late_paste(&self.reads) {
+            self.late_pastes.push_front(again);
+        }
+        if self.late_pastes.is_empty() {
+            self.reads.finish();
+        }
+        pass.dirty.mark_full();
         true
     }
 
@@ -494,6 +499,8 @@ impl Wake {
 
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod paste_tests;
 
 #[cfg(test)]
 mod tests {
@@ -556,7 +563,7 @@ mod tests {
         }
     }
 
-    fn key(ch: char) -> HostEvent {
+    pub(super) fn key(ch: char) -> HostEvent {
         HostEvent::Key(HostKey::new(
             HostKeyCode::Key(KeyCode::Char(ch)),
             KeyEventKind::Press,
@@ -907,12 +914,12 @@ mod tests {
         assert_eq!(host.take(), [HostCall::CaretArea(None)]);
     }
 
-    type Asked = (ClipboardFormat, Reply<Option<ClipboardContent>>);
+    pub(super) type Asked = (ClipboardFormat, Reply<Option<ClipboardContent>>);
 
     /// A host whose clipboard answers when the test says.
     #[derive(Clone, Default)]
-    struct Slow {
-        reads: Rc<std::cell::RefCell<Vec<Asked>>>,
+    pub(super) struct Slow {
+        pub(super) reads: Rc<std::cell::RefCell<Vec<Asked>>>,
         written: Rc<std::cell::RefCell<Vec<ClipboardContent>>>,
         refuse: bool,
     }
@@ -947,7 +954,7 @@ mod tests {
 
     impl Slow {
         /// Answer every read, from another thread.
-        fn answer(&self, text: &str) {
+        pub(super) fn answer(&self, text: &str) {
             Self::answer_to(self.reads.take(), text);
         }
 
@@ -966,7 +973,7 @@ mod tests {
         }
     }
 
-    fn ctrl(ch: char) -> HostEvent {
+    pub(super) fn ctrl(ch: char) -> HostEvent {
         let held = HostModifiers {
             ctrl: true,
             ..HostModifiers::NONE
@@ -994,7 +1001,7 @@ mod tests {
     }
 
     /// Advance and present until there is nothing left to show, and return the last frame's text.
-    fn settle<C: Component>(app: &mut HostedApp<C>) -> String {
+    pub(super) fn settle<C: Component>(app: &mut HostedApp<C>) -> String {
         let mut text = String::new();
         for _ in 0..20 {
             match app.advance().expect("advance") {

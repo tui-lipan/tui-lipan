@@ -7,6 +7,7 @@
 use crate::app::input::drag::{self, document_view_selected_text_from_node};
 use crate::app::input::handlers::{self, KeyCtx};
 use crate::app::input::keymap::{Action, Keymap};
+use crate::clipboard::asking::Wanted;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::ui::capabilities::{
@@ -821,6 +822,39 @@ pub(crate) fn dispatch_paste(
             handlers::terminal::handle_paste(tree, id, text, origin, ctx)
         }
         _ => false,
+    }
+}
+
+/// Do a paste that waited for the clipboard. No key handler sees a key again.
+pub(crate) fn dispatch_late_paste(
+    tree: &mut NodeTree,
+    id: NodeId,
+    wanted: Wanted,
+    ctx: &mut KeyCtx<'_>,
+) {
+    use handlers::InteractiveTag;
+
+    match (handlers::classify_interactive(&tree.node(id).kind), wanted) {
+        (InteractiveTag::Input, Wanted::Command(command)) => {
+            handlers::input_widget::handle_late_command(tree, id, command, ctx);
+        }
+        (InteractiveTag::TextArea, Wanted::Command(command)) => {
+            handlers::text_area::handle_late_command(tree, id, command, ctx);
+        }
+        (InteractiveTag::TextArea, Wanted::Vim(key)) => {
+            ctx.chord_action = Some(ctx.keymap.resolve_action(key));
+            handlers::text_area::handle_key(tree, id, key, ctx);
+            ctx.chord_action = None;
+        }
+        #[cfg(feature = "terminal")]
+        (InteractiveTag::Terminal, Wanted::Pane(key)) => {
+            handlers::terminal::handle_late_key(tree, id, key, ctx);
+        }
+        #[cfg(feature = "terminal")]
+        (InteractiveTag::Terminal, Wanted::Content(origin)) => {
+            handlers::terminal::handle_paste(tree, id, "", origin, ctx);
+        }
+        _ => {}
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::app::input::keymap::{Action, BindingMatch, BindingMode, Keymap};
+use crate::clipboard::asking::Wanted;
 use crate::clipboard::{
     ClipboardCommand, ClipboardConfig, ClipboardError, ClipboardService, CopyOnSelect,
     ImageContent, PasteSource,
@@ -30,7 +31,7 @@ pub(crate) fn read_image_paste_content(
     clipboard: &ClipboardService,
     config: &ClipboardConfig,
 ) -> ImagePasteContent {
-    match clipboard.read_clipboard_image() {
+    match clipboard.paste(|clipboard| clipboard.read_clipboard_image()) {
         Ok(content) => {
             let byte_count = content.data.len() * 3 / 4; // approx decoded size
             if config.paste_max_image_bytes == 0 || byte_count <= config.paste_max_image_bytes {
@@ -45,7 +46,7 @@ pub(crate) fn read_image_paste_content(
         }
     }
 
-    match clipboard.read_clipboard_text() {
+    match clipboard.paste(|clipboard| clipboard.read_clipboard_text()) {
         Ok(text) => {
             if let Some(content) = try_load_image_from_text(&text, config.paste_max_image_bytes) {
                 return ImagePasteContent::Image(content);
@@ -162,9 +163,9 @@ pub(crate) fn dispatch_clipboard(
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ClipboardCommandOutcome {
+pub(crate) struct ClipboardCommandOutcome {
     copied: bool,
-    mutated: bool,
+    pub(crate) mutated: bool,
 }
 
 pub(crate) fn dispatch_text_paste(
@@ -191,11 +192,11 @@ pub(crate) fn read_paste_source(
 ) -> Option<String> {
     let result = match source {
         PasteSource::Disabled => return None,
-        PasteSource::Clipboard => clipboard.read_clipboard_text(),
+        PasteSource::Clipboard => clipboard.paste(|clipboard| clipboard.read_clipboard_text()),
         PasteSource::PrimarySelection
             if config.enable_primary_selection && clipboard.supports_primary_selection() =>
         {
-            clipboard.read_primary_selection_text()
+            clipboard.paste(|clipboard| clipboard.read_primary_selection_text())
         }
         PasteSource::PrimarySelection => return None,
     };
@@ -234,7 +235,19 @@ impl ClipboardBinding {
     }
 }
 
-fn perform_command(
+pub(crate) fn perform_command(
+    command: ClipboardCommand,
+    context: &mut dyn ClipboardContext,
+    clipboard: &ClipboardService,
+    config: &ClipboardConfig,
+    selection_text: Option<&str>,
+) -> ClipboardCommandOutcome {
+    let outcome = perform(command, context, clipboard, config, selection_text);
+    clipboard.paste_later(Wanted::Command(command));
+    outcome
+}
+
+fn perform(
     command: ClipboardCommand,
     context: &mut dyn ClipboardContext,
     clipboard: &ClipboardService,
@@ -285,7 +298,7 @@ fn perform_command(
                 }
             }
 
-            match clipboard.read_clipboard_text() {
+            match clipboard.paste(|clipboard| clipboard.read_clipboard_text()) {
                 Ok(text) => {
                     mutated = dispatch_text_paste(&text, context, config.paste_max_bytes);
                 }
@@ -303,7 +316,7 @@ fn perform_command(
 
             let mut text = None;
             if config.enable_primary_selection && clipboard.supports_primary_selection() {
-                match clipboard.read_primary_selection_text() {
+                match clipboard.paste(|clipboard| clipboard.read_primary_selection_text()) {
                     Ok(value) => text = Some(value),
                     Err(ClipboardError::Unsupported { .. }) => {}
                     Err(err) => clipboard.report_error(err),
@@ -311,7 +324,7 @@ fn perform_command(
             }
 
             if text.is_none() {
-                match clipboard.read_clipboard_text() {
+                match clipboard.paste(|clipboard| clipboard.read_clipboard_text()) {
                     Ok(value) => text = Some(value),
                     Err(err) => {
                         clipboard.report_error(err);
@@ -345,7 +358,7 @@ fn perform_command(
             }
 
             let mut mutated = false;
-            match clipboard.read_clipboard_image() {
+            match clipboard.paste(|clipboard| clipboard.read_clipboard_image()) {
                 Ok(content) => {
                     // Enforce max image size if configured
                     let byte_count = content.data.len() * 3 / 4; // approx decoded size

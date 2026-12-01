@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::clipboard::asking::Wanted;
 use crate::clipboard::{ClipboardConfig, ClipboardPasteContent, ClipboardService};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
@@ -207,6 +208,20 @@ pub(crate) fn handle_key(
     forward.handled
 }
 
+/// Paste with a key that waited for the clipboard, or pass it on when that has nothing for it.
+pub(crate) fn handle_late_key(
+    tree: &mut NodeTree,
+    id: NodeId,
+    key: KeyEvent,
+    ctx: &super::KeyCtx<'_>,
+) {
+    if preflight_key(tree, id, key, ctx.clipboard, ctx.clipboard_config)
+        == TerminalPreflightResult::Forward
+    {
+        forward_key(tree, id, key);
+    }
+}
+
 /// Performable terminal-local clipboard/paste handling before app commands.
 pub(crate) fn preflight_key(
     tree: &mut NodeTree,
@@ -236,12 +251,16 @@ pub(crate) fn preflight_key(
             && !key.mods.super_key
             && matches!(key.code, KeyCode::Char('V') | KeyCode::Char('v'));
     if is_clipboard_paste && let Some(callback) = node.on_paste.as_ref() {
-        return paste_clipboard_content(
+        let result = paste_clipboard_content(
             callback,
             clipboard,
             clipboard_config,
             crate::PasteOrigin::Clipboard,
         );
+        if clipboard.paste_later(Wanted::Pane(key)) {
+            return TerminalPreflightResult::Consumed;
+        }
+        return result;
     }
 
     if is_plain_ctrl_v && node.paste_shortcut_behavior == TerminalPasteShortcutBehavior::Performable
@@ -249,7 +268,11 @@ pub(crate) fn preflight_key(
         let Some(on_input) = node.on_input.as_ref() else {
             return TerminalPreflightResult::Forward;
         };
-        match clipboard.read_terminal_paste() {
+        let read = clipboard.paste(|clipboard| clipboard.read_terminal_paste());
+        if clipboard.paste_later(Wanted::Pane(key)) {
+            return TerminalPreflightResult::Consumed;
+        }
+        match read {
             Ok(ClipboardPasteContent::Text(text)) => {
                 let text = truncate_paste(&text, clipboard_config.paste_max_bytes);
                 let bytes = encode_paste(&text, node.input_key_modes());
@@ -302,7 +325,11 @@ pub(crate) fn preflight_key(
             return TerminalPreflightResult::NotApplicable;
         };
         if let Some(on_input) = node.on_input.as_ref() {
-            match clipboard.read_clipboard_text() {
+            let read = clipboard.paste(|clipboard| clipboard.read_clipboard_text());
+            if clipboard.paste_later(Wanted::Pane(key)) {
+                return TerminalPreflightResult::Consumed;
+            }
+            match read {
                 Ok(text) => {
                     let text = truncate_paste(&text, clipboard_config.paste_max_bytes);
                     let bytes = encode_paste(&text, node.input_key_modes());
@@ -332,7 +359,8 @@ fn paste_clipboard_content(
     config: &ClipboardConfig,
     origin: crate::PasteOrigin,
 ) -> TerminalPreflightResult {
-    let content = match clipboard.read_content(config) {
+    let read = clipboard.paste(|clipboard| clipboard.read_content(config));
+    let content = match read {
         Ok(Some(crate::ClipboardContent::Text(text))) => {
             crate::ClipboardContent::Text(truncate_paste(&text, config.paste_max_bytes))
         }
@@ -451,6 +479,7 @@ pub(crate) fn handle_paste(
         // Some host terminals signal an image paste with an empty bracketed paste.
         if text.is_empty() && origin == crate::PasteOrigin::Terminal {
             paste_clipboard_content(callback, ctx.clipboard, ctx.clipboard_config, origin);
+            ctx.clipboard.paste_later(Wanted::Content(origin));
             return true;
         }
         callback.emit(crate::widgets::TerminalPasteEvent {

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::clipboard::ClipboardContent;
 use crate::clipboard::CopyFeedback;
-use crate::clipboard::asking::ClipboardReads;
+use crate::clipboard::asking::{ClipboardReads, Wanted};
 use crate::clipboard::error::ClipboardError;
 use crate::clipboard::osc52::write_osc52;
 #[cfg(feature = "terminal")]
@@ -252,6 +252,26 @@ impl ClipboardService {
     /// Reads are answered later, through `reads`.
     pub(crate) fn set_reads(&self, reads: Rc<ClipboardReads>) {
         self.reads.replace(Some(reads));
+    }
+
+    /// Read for a paste, which can wait for the answer.
+    pub(crate) fn paste<T>(&self, read: impl FnOnce(&Self) -> T) -> T {
+        match self.reads.borrow().clone() {
+            Some(reads) => reads.paste(|| read(self)),
+            None => read(self),
+        }
+    }
+
+    /// Whether reads can be answered later.
+    pub(crate) fn answers_later(&self) -> bool {
+        self.reads.borrow().is_some()
+    }
+
+    /// Do `wanted` when the clipboard has answered, if the reads of the paste being done wait for
+    /// that. Returns whether they do.
+    pub(crate) fn paste_later(&self, wanted: Wanted) -> bool {
+        let reads = self.reads.borrow();
+        reads.as_ref().is_some_and(|reads| reads.want(wanted))
     }
 
     pub fn report_error(&self, error: ClipboardError) {

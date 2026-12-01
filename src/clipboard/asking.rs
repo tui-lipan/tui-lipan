@@ -6,21 +6,46 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::{
-    ClipboardContent, ClipboardError, ClipboardOperation, ClipboardProvider, ImageContent,
+    ClipboardCommand, ClipboardContent, ClipboardError, ClipboardOperation, ClipboardProvider,
+    ImageContent, PasteSource,
 };
+#[cfg(feature = "terminal")]
+use super::{ClipboardPasteContent, PasteOrigin};
+use crate::core::event::KeyEvent;
 use crate::host::{ClipboardFormat, ClipboardSelection, HostGate, ServiceError, ServiceResult};
 
 type Key = (ClipboardSelection, ClipboardFormat);
 type Answer = ServiceResult<Option<ClipboardContent>>;
 
-/// What has been asked of the clipboard for the input being handled, and answered.
+/// A paste that waits for the clipboard, and is done again when that has answered. Nothing else of
+/// the input that asked for it is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Wanted {
+    /// A clipboard command of a text widget.
+    Command(ClipboardCommand),
+    /// A key that Vim puts with.
+    Vim(KeyEvent),
+    /// A key a pane pastes with.
+    #[cfg(feature = "terminal")]
+    Pane(KeyEvent),
+    /// What is on the clipboard, for a pane.
+    #[cfg(feature = "terminal")]
+    Content(PasteOrigin),
+    /// A pointer's paste.
+    Source(PasteSource),
+}
+
+/// What has been asked of the clipboard for a paste, and answered.
 ///
-/// A read that has no answer yet asks for one and fails. Once all have come, the input is handled
-/// again and reads them.
+/// A read that has no answer yet asks for one and fails. Once all have come, the paste is done again
+/// and reads them.
 #[derive(Default)]
 pub(crate) struct ClipboardReads {
-    /// Reads ask, rather than fail for good.
+    /// A paste can wait.
     open: Cell<bool>,
+    /// A paste is reading. Nothing an app reads by itself is asked for.
+    pasting: Cell<bool>,
+    wanted: Cell<Option<Wanted>>,
     waiting: Cell<usize>,
     answers: RefCell<HashMap<Key, Option<Answer>>>,
     /// Counts the inputs reads were asked for, to tell apart answers that come too late.
@@ -28,9 +53,31 @@ pub(crate) struct ClipboardReads {
 }
 
 impl ClipboardReads {
-    /// Have reads ask, or fail for good.
+    /// Have pastes ask, or fail for good.
     pub(crate) fn set_open(&self, open: bool) {
         self.open.set(open);
+    }
+
+    /// Read for a paste.
+    pub(super) fn paste<T>(&self, read: impl FnOnce() -> T) -> T {
+        self.pasting.set(true);
+        let read = read();
+        self.pasting.set(false);
+        read
+    }
+
+    /// Have `wanted` done later if the paste being done waits. Returns whether it does.
+    pub(super) fn want(&self, wanted: Wanted) -> bool {
+        let waits = self.open.get() && self.is_waiting();
+        if waits {
+            self.wanted.set(Some(wanted));
+        }
+        waits
+    }
+
+    /// The paste that waits since the last call.
+    pub(crate) fn take_wanted(&self) -> Option<Wanted> {
+        self.wanted.take()
     }
 
     /// Whether an answer is still to come.
@@ -78,7 +125,7 @@ impl AskingClipboard {
                 Some(Err(error)) => Err(ClipboardError::provider(operation, error.to_string())),
             };
         }
-        if self.reads.open.get() {
+        if self.reads.open.get() && self.reads.pasting.get() {
             self.reads.answers.borrow_mut().insert(key, None);
             self.reads.waiting.set(self.reads.waiting.get() + 1);
             let (reads, round) = (self.reads.clone(), self.reads.round.get());
@@ -114,6 +161,16 @@ impl ClipboardProvider for AskingClipboard {
             ClipboardSelection::Clipboard,
             ClipboardOperation::ReadClipboard,
         )
+    }
+
+    #[cfg(feature = "terminal")]
+    fn read_terminal_paste(&mut self) -> Result<ClipboardPasteContent, ClipboardError> {
+        let operation = ClipboardOperation::ReadClipboard;
+        let format = ClipboardFormat::Text;
+        match self.read(ClipboardSelection::Clipboard, format, operation)? {
+            Some(ClipboardContent::Text(text)) => Ok(ClipboardPasteContent::Text(text)),
+            _ => Ok(ClipboardPasteContent::Unavailable),
+        }
     }
 
     fn write_clipboard_text(&mut self, text: &str) -> Result<(), ClipboardError> {

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::app::input::handlers::KeyCtx;
 use crate::callback::KeyHandler;
+use crate::clipboard::ClipboardCommand;
 use crate::core::event::KeyEvent;
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::text::input::TextInput;
@@ -199,6 +200,19 @@ pub(crate) fn handle_paste(
     let limit = ctx.clipboard_config.paste_max_bytes;
     insert(tree, id, ctx, |context| {
         router::dispatch_text_paste(text, context, limit)
+    })
+}
+
+/// Do a clipboard command that waited for its answer.
+pub(crate) fn handle_late_command(
+    tree: &mut NodeTree,
+    id: NodeId,
+    command: ClipboardCommand,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    let (clipboard, config) = (ctx.clipboard, ctx.clipboard_config);
+    insert(tree, id, ctx, |context| {
+        router::perform_command(command, context, clipboard, config, None).mutated
     })
 }
 

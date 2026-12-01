@@ -70,7 +70,9 @@ the app. A reply dropped without an answer says that the host failed. A host dec
 for another program, and never waits in the call.
 
 A paste happens when the clipboard answers, in the widget that asked and only while that has the
-focus. Keys typed meanwhile wait behind it, for five seconds at most.
+focus. Keys typed meanwhile wait behind it, for five seconds at most. The app is told of the input
+that pasted once, as if the clipboard had answered at once. Only a paste waits: what an app reads
+itself through `ctx.clipboard()` fails.
 
 An app asks through `ctx.host()`:
 
