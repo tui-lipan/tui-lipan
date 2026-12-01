@@ -1364,6 +1364,7 @@ Source: `src/widgets/terminal/mod.rs` (`Terminal`).
 | `color_cache_key` | `0` |
 | `wrapped_rows` | `Arc::from([])` |
 | `hyperlinks` | `Arc::from([])` |
+| `underlines` | `Arc::from([])` |
 | `screen` | `None` |
 | `decorations` | `Arc::from([] as [TerminalDecoration; 0])` |
 | `scrollback_offset` | `0` |

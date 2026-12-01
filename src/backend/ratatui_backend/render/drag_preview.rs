@@ -1,3 +1,4 @@
+use crate::backend::ratatui_backend::cell_extras::detach;
 use ratatui::style::{Color as RColor, Style as RStyle};
 use ratatui::widgets::Paragraph;
 
@@ -240,6 +241,7 @@ fn write_snapshot_cell(
     } else {
         *dst = src.clone();
     }
+    detach(dst);
 }
 
 /// Prefix/suffix cells that do not share the row's fill background keep the destination

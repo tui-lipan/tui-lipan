@@ -6,18 +6,20 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::copy_feedback::{CopyFeedbackRange, FeedbackFrame};
+use crate::backend::ratatui_backend::cell_extras::PaintExtras;
 use crate::backend::ratatui_backend::common::{
     CursorPlacement, DEFAULT_SCROLLBAR_THUMB, IntegratedScrollbarAppearance, ScrollbarAppearance,
     ScrollbarScrollState, calculate_visible_borders, integrated_vscrollbar_track_char,
     is_cursor_visible, render_integrated_scrollbar, render_vscrollbar,
     resolve_scrollbar_thumb_style, style_paints_bg, to_ratatui_border_set, to_ratatui_border_type,
-    to_ratatui_rect, to_ratatui_span, to_ratatui_style,
+    to_ratatui_color, to_ratatui_rect, to_ratatui_span, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::{
     FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack,
     apply_copy_feedback_to_selection_style,
 };
 use crate::core::node::NodeId;
+use crate::host::Hyperlink;
 use crate::style::resolve::{
     resolve_base_style, resolve_focus_style_defaults, resolve_scrollbar_theme,
 };
@@ -393,6 +395,9 @@ pub(crate) struct TerminalRenderCtx<'a> {
     /// A positional copy effect, styled cell by cell over the selection. `selection_style` is the
     /// plain selection while it runs.
     pub scan: Option<FeedbackFrame>,
+    /// The terminal's own node, which its links belong to.
+    pub pane: NodeId,
+    pub extras: &'a PaintExtras,
 }
 
 /// Everything one terminal row needs in order to be painted, so the full and partial paths share
@@ -406,6 +411,8 @@ struct TerminalRowPaint<'a> {
     selection_style: Style,
     content_style: Style,
     content_w: u16,
+    pane: NodeId,
+    extras: &'a PaintExtras,
 }
 
 /// Paint `rows` of terminal content into `area`, which is the region those rows occupy.
@@ -433,6 +440,7 @@ fn paint_terminal_rows(
         selection_style,
         content_style,
         content_w,
+        ..
     } = *paint;
     // `Paragraph` clips its area to the buffer before placing anything, which moves where a row
     // starts when the area hangs off the buffer's left or top. Rows are placed the same way here.
@@ -461,6 +469,7 @@ fn paint_terminal_rows(
             .and_then(|screen| screen.render_cell_row(row, &node.decorations))
         {
             paint_terminal_cell_row(buf, paint, row, row_area, dx, cells);
+            paint_row_extras(buf, paint, row, row_area, dx);
             continue;
         }
         let spans = {
@@ -510,6 +519,50 @@ fn paint_terminal_rows(
             }
         };
         paint_terminal_row(buf, spans, row_area, content_w, dx);
+        if flash_snapshot.is_none() {
+            paint_row_extras(buf, paint, row, row_area, dx);
+        }
+    }
+}
+
+/// Give the cells of one painted row what the program asked of them and a style cannot say: the
+/// underline's shape and color, and the link they belong to.
+fn paint_row_extras(
+    buf: &mut ratatui::buffer::Buffer,
+    paint: &TerminalRowPaint<'_>,
+    row: usize,
+    area: ratatui::layout::Rect,
+    dx: u16,
+) {
+    let columns = |start: usize, end: usize| {
+        let right = usize::from(dx.saturating_add(area.width).min(paint.content_w));
+        let start = start.max(usize::from(dx)).min(right);
+        let end = end.max(start).min(right);
+        let x = |column: usize| area.x + (column - usize::from(dx)) as u16;
+        if start < end { x(start)..x(end) } else { 0..0 }
+    };
+    let underlines = &paint.node.underlines;
+    for underline in underlines
+        .iter()
+        .skip(underlines.partition_point(|underline| underline.row < row))
+        .take_while(|underline| underline.row == row)
+    {
+        paint.extras.underline(
+            buf,
+            area.y,
+            columns(underline.start_col, underline.end_col),
+            underline.style,
+            underline.color.map(to_ratatui_color),
+        );
+    }
+    let links = &paint.node.hyperlinks;
+    for link in links.iter().filter(|link| link.row == row) {
+        paint.extras.link(
+            buf,
+            area.y,
+            columns(link.start_col, link.end_col),
+            &Hyperlink::new(paint.pane, link.uri.clone()),
+        );
     }
 }
 
@@ -665,6 +718,8 @@ pub(crate) fn render_terminal(
         selection_style,
         flash_range,
         scan,
+        pane,
+        extras,
     } = ctx;
     let theme = node_theme;
     let style = resolve_base_style(theme, node.style);
@@ -789,6 +844,8 @@ pub(crate) fn render_terminal(
             selection_style,
             content_style,
             content_w,
+            pane,
+            extras,
         };
         // Only the rows `effective` can actually show: `Paragraph` used to be handed every content
         // row and told to skip `dy` of them, which built lines nothing would draw. `effective`
@@ -1215,6 +1272,8 @@ pub(crate) fn render_terminal_node(
             selection_style,
             flash_range,
             scan,
+            pane: node_id,
+            extras: &state.ctx.extras,
         },
     );
 }

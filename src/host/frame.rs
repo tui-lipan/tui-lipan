@@ -1,0 +1,381 @@
+//! A painted frame, as a host presents it.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use ratatui::buffer::{Buffer, Cell, CellDiffOption};
+use ratatui::style::Modifier;
+use unicode_width::UnicodeWidthStr;
+
+use crate::backend::ratatui_backend::cell_extras::{CellExtra, CellExtras};
+use crate::backend::ratatui_backend::common::from_ratatui_color;
+use crate::capture::{CellModifiers, CursorShape, UnderlineStyle};
+use crate::core::node::NodeId;
+use crate::style::Color;
+
+/// One painted frame: what a host shows until the next one.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct PresentationFrame<'a> {
+    /// Counts the frames painted, and names this one when the host reports its outcome.
+    pub generation: u64,
+    /// The surfaces to draw, back to front.
+    pub surfaces: Vec<Surface<'a>>,
+    /// The text cursor, when one shows.
+    pub cursor: Option<Cursor>,
+    /// What shows where no surface does, such as a margin narrower than a cell. `None` leaves it
+    /// to the host.
+    pub background: Option<Color>,
+    /// The cell size every pixel measure of this frame was computed with.
+    pub cell_size: PixelSize,
+}
+
+/// One layer of a frame.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Surface<'a> {
+    /// Stable while the surface lives, and never reused for another.
+    pub id: SurfaceId,
+    /// Where the surface's top-left cell goes. Aligned to cells unless the surface is moving.
+    pub origin: PixelPoint,
+    /// The part of the frame the surface may draw in.
+    pub clip: PixelRect,
+    /// From `0.0`, invisible, to `1.0`.
+    pub opacity: f32,
+    /// The surface's cells.
+    pub cells: CellGrid<'a>,
+    /// What changed since the last frame the host reported as presented.
+    pub damage: Damage<'a>,
+}
+
+/// Names a [`Surface`] across frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SurfaceId(u64);
+
+/// A position in physical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PixelPoint {
+    /// Pixels from the left.
+    pub x: i32,
+    /// Pixels from the top.
+    pub y: i32,
+}
+
+/// A size in physical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PixelSize {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+}
+
+/// A rectangle in physical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PixelRect {
+    /// Pixels from the left.
+    pub x: i32,
+    /// Pixels from the top.
+    pub y: i32,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+}
+
+/// What changed in a surface.
+///
+/// Applying the damage to the frame last presented gives this one, cell for cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Damage<'a> {
+    /// Anything may have: draw the whole surface.
+    Full,
+    /// Only these cells, each row at most once and from the top down. Empty when nothing did.
+    Rows(&'a [RowDamage]),
+}
+
+/// The cells of one row that changed. Never splits a wide glyph, old or new.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RowDamage {
+    /// Row in the surface.
+    pub row: u16,
+    /// Columns in the surface.
+    pub columns: Range<u16>,
+}
+
+/// The text cursor of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Cursor {
+    /// The surface it is in.
+    pub surface: SurfaceId,
+    /// Column in the surface.
+    pub column: u16,
+    /// Row in the surface.
+    pub row: u16,
+    /// Its shape, or `None` for the host's own.
+    pub shape: Option<CursorShape>,
+    /// Its color, or `None` for the host's own.
+    pub color: Option<Color>,
+    /// Whether it blinks. A blinking cursor's dark phase is a frame without one.
+    pub blinking: bool,
+}
+
+/// What became of a frame a host was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PresentOutcome {
+    /// It shows. What it changed is done with, and what waited for it is released.
+    Presented,
+    /// It does not show, and what the host showed before still does. Its changes stay pending and
+    /// are part of the next frame.
+    NotPresented,
+    /// It does not show, and neither may anything the host had. The next frame is damaged in full.
+    Lost,
+}
+
+/// The cells of a surface.
+#[derive(Clone, Copy)]
+pub struct CellGrid<'a> {
+    cells: &'a Buffer,
+    extras: &'a CellExtras,
+}
+
+impl std::fmt::Debug for CellGrid<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CellGrid")
+            .field("width", &self.width())
+            .field("height", &self.height())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> CellGrid<'a> {
+    pub(crate) fn new(cells: &'a Buffer, extras: &'a CellExtras) -> Self {
+        Self { cells, extras }
+    }
+
+    /// Columns.
+    pub fn width(&self) -> u16 {
+        self.cells.area.width
+    }
+
+    /// Rows.
+    pub fn height(&self) -> u16 {
+        self.cells.area.height
+    }
+
+    /// The cells of row `row`, left to right. Empty past the last row.
+    pub fn row(&self, row: u16) -> CellRow<'a> {
+        let area = self.cells.area;
+        let width = usize::from(area.width);
+        let start = usize::from(row) * width;
+        CellRow {
+            cells: self
+                .cells
+                .content
+                .get(start..start + width)
+                .unwrap_or_default(),
+            extras: self.extras.row(area.y.saturating_add(row)),
+            left: area.x,
+            column: 0,
+            covered: 0,
+        }
+    }
+
+    /// Every row, top to bottom.
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = CellRow<'a>> + use<'a> {
+        let grid = *self;
+        (0..self.height()).map(move |row| grid.row(row))
+    }
+
+    /// The cell at `column` of `row`, if both are inside.
+    ///
+    /// Reads the row up to the cell, since a wide glyph to its left may cover it. Read whole rows
+    /// with [`Self::row`].
+    pub fn cell(&self, column: u16, row: u16) -> Option<CellRef<'a>> {
+        self.row(row).nth(usize::from(column))
+    }
+}
+
+/// The cells of one row, left to right, one for each column.
+#[derive(Clone, Debug)]
+pub struct CellRow<'a> {
+    cells: &'a [Cell],
+    /// The row's extras from `column` on.
+    extras: &'a [(u16, CellExtra)],
+    left: u16,
+    column: u16,
+    /// Columns still covered by a wide glyph to the left.
+    covered: u16,
+}
+
+impl<'a> Iterator for CellRow<'a> {
+    type Item = CellRef<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (cell, rest) = self.cells.split_first()?;
+        self.cells = rest;
+        let x = self.left.saturating_add(self.column);
+        self.column += 1;
+        let extra = match self.extras.split_first() {
+            Some(((at, extra), rest)) if *at == x => {
+                self.extras = rest;
+                Some(extra)
+            }
+            _ => None,
+        };
+        let width = if self.covered > 0 {
+            self.covered -= 1;
+            0
+        } else {
+            let remaining = u16::try_from(rest.len()).unwrap_or(u16::MAX);
+            let width = cell_width(cell).clamp(1, remaining.saturating_add(1));
+            self.covered = width - 1;
+            width
+        };
+        Some(CellRef { cell, extra, width })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.cells.len(), Some(self.cells.len()))
+    }
+}
+
+impl ExactSizeIterator for CellRow<'_> {}
+
+fn cell_width(cell: &Cell) -> u16 {
+    if let CellDiffOption::ForcedWidth(width) = cell.diff_option {
+        return width.get();
+    }
+    let symbol = cell.symbol();
+    if symbol.len() == 1 {
+        return 1;
+    }
+    // The two halfwidth sound marks combine in Unicode and stand alone in a cell grid.
+    let marks = symbol.chars().filter(|c| matches!(c, 'ﾞ' | 'ﾟ')).count();
+    u16::try_from(symbol.width() + marks).unwrap_or(u16::MAX)
+}
+
+/// One cell of a [`CellGrid`].
+#[derive(Clone, Copy)]
+pub struct CellRef<'a> {
+    cell: &'a Cell,
+    extra: Option<&'a CellExtra>,
+    width: u16,
+}
+
+impl<'a> CellRef<'a> {
+    /// The grapheme drawn in this cell, a space where there is none. Empty in a cell covered by a
+    /// wide glyph to its left.
+    pub fn symbol(&self) -> &'a str {
+        if self.is_continuation() {
+            ""
+        } else {
+            self.cell.symbol()
+        }
+    }
+
+    /// The columns the glyph covers, counting this one. `0` when a wide glyph to the left covers
+    /// this cell.
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    /// Whether a wide glyph to the left covers this cell.
+    pub fn is_continuation(&self) -> bool {
+        self.width == 0
+    }
+
+    /// Foreground color, as the app or program named it.
+    pub fn fg(&self) -> Color {
+        from_ratatui_color(self.cell.fg)
+    }
+
+    /// Background color, as the app or program named it.
+    pub fn bg(&self) -> Color {
+        from_ratatui_color(self.cell.bg)
+    }
+
+    /// Underline color. [`Color::Reset`] is the color of the text.
+    pub fn underline_color(&self) -> Color {
+        from_ratatui_color(
+            self.extra
+                .and_then(|extra| extra.underline_color)
+                .unwrap_or(self.cell.underline_color),
+        )
+    }
+
+    /// Bold, italic and so on, with the underline's shape.
+    pub fn modifiers(&self) -> CellModifiers {
+        let modifier = self.cell.modifier;
+        CellModifiers {
+            bold: modifier.contains(Modifier::BOLD),
+            dim: modifier.contains(Modifier::DIM),
+            italic: modifier.contains(Modifier::ITALIC),
+            underline: modifier.contains(Modifier::UNDERLINED).then(|| {
+                self.extra
+                    .and_then(|extra| extra.underline)
+                    .unwrap_or(UnderlineStyle::Single)
+            }),
+            reverse: modifier.contains(Modifier::REVERSED),
+            strikethrough: modifier.contains(Modifier::CROSSED_OUT),
+            hidden: modifier.contains(Modifier::HIDDEN),
+        }
+    }
+
+    /// The link a program in a terminal pane made this cell part of.
+    pub fn hyperlink(&self) -> Option<&'a Hyperlink> {
+        self.extra?.link.as_ref()
+    }
+}
+
+impl PartialEq for CellRef<'_> {
+    /// Whether the two cells look the same and belong to the same link.
+    fn eq(&self, other: &Self) -> bool {
+        self.symbol() == other.symbol()
+            && self.width == other.width
+            && self.cell.fg == other.cell.fg
+            && self.cell.bg == other.cell.bg
+            && self.underline_color() == other.underline_color()
+            && self.modifiers() == other.modifiers()
+            && self.hyperlink() == other.hyperlink()
+    }
+}
+
+impl Eq for CellRef<'_> {}
+
+impl std::fmt::Debug for CellRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CellRef")
+            .field("symbol", &self.symbol())
+            .field("width", &self.width)
+            .field("fg", &self.fg())
+            .field("bg", &self.bg())
+            .field("underline_color", &self.underline_color())
+            .field("modifiers", &self.modifiers())
+            .field("hyperlink", &self.hyperlink())
+            .finish()
+    }
+}
+
+/// The hyperlink (`OSC 8`) a cell belongs to.
+///
+/// Two cells belong to the same link when their hyperlinks are equal, which takes the same pane
+/// and the same destination. The destination is what a program wrote: show it, and leave opening
+/// it to the app, which applies its own policy when the link is activated.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Hyperlink {
+    pane: NodeId,
+    uri: Arc<str>,
+}
+
+impl Hyperlink {
+    pub(crate) fn new(pane: NodeId, uri: Arc<str>) -> Self {
+        Self { pane, uri }
+    }
+
+    /// The destination.
+    pub fn uri(&self) -> &str {
+        &self.uri
+    }
+}

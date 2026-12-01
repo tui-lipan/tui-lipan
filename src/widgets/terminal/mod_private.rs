@@ -13,7 +13,8 @@ use super::events::{
 #[cfg(feature = "terminal-images")]
 use super::graphics::TerminalImagePlacement;
 use super::screen::{
-    TerminalDecoration, TerminalHyperlink, TerminalScreenHandle, TerminalViewport,
+    TerminalDecoration, TerminalHyperlink, TerminalScreenHandle, TerminalUnderline,
+    TerminalViewport,
 };
 use super::selection::{TerminalSelection, TerminalSelectionEvent};
 
@@ -34,6 +35,7 @@ pub struct Terminal {
     pub(crate) color_cache_key: u64,
     pub(crate) wrapped_rows: Arc<[bool]>,
     pub(crate) hyperlinks: Arc<[TerminalHyperlink]>,
+    pub(crate) underlines: Arc<[TerminalUnderline]>,
     /// Set by [`Terminal::screen`](super::Terminal::screen): the widget reads this screen itself
     /// instead of being handed a snapshot, so output can repaint without a rebuild.
     pub(crate) screen: Option<TerminalScreenHandle>,

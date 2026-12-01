@@ -1,8 +1,9 @@
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect as RRect;
-use ratatui::style::{Color as RColor, Modifier as RMod, Style as RStyle};
+use ratatui::style::{Color as RColor, Style as RStyle};
 
 use crate::app::ContrastPolicy;
+use crate::backend::ratatui_backend::cell_extras::{clear_modifiers, replacing_extras};
 use crate::style::{Color, Rect, Style};
 
 use super::colors::to_ratatui_color;
@@ -145,6 +146,7 @@ pub(super) fn resolve_style_for_cell(
             .bg
             .or_else(|| (cell_bg != RColor::Reset).then_some(cell_bg));
         out.underline_color = backdrop.and_then(|bg| blend_paint_over_ratatui(underline, bg));
+        out = replacing_extras(out, style.underline.is_some());
     }
 
     out
@@ -301,8 +303,8 @@ pub(crate) fn clear_fg_preserve_bg_clipped(
             if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
                 cell.set_symbol(" ");
                 cell.fg = RColor::Reset;
+                clear_modifiers(cell);
                 cell.underline_color = RColor::Reset;
-                cell.modifier = RMod::empty();
                 #[allow(deprecated)]
                 {
                     cell.skip = false;

@@ -46,6 +46,10 @@ pub(crate) fn reconcile_terminal(
         || terminal.hyperlinks.clone(),
         |snapshot| snapshot.hyperlinks.clone(),
     );
+    let underlines = live.as_ref().map_or_else(
+        || terminal.underlines.clone(),
+        |snapshot| snapshot.underlines.clone(),
+    );
     let total_scrollback_rows = live
         .as_ref()
         .map_or(terminal.total_scrollback_rows, |snapshot| {
@@ -178,6 +182,7 @@ pub(crate) fn reconcile_terminal(
         lines,
         wrapped_rows,
         hyperlinks,
+        underlines,
         link_hover: old_link_hover,
         cursor_row: match (terminal.cursor_position_override, live.as_ref()) {
             (Some((row, _)), _) => row,

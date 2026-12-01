@@ -605,6 +605,45 @@ pub struct TerminalRenderSnapshot {
     /// Each entry covers one contiguous run on one row. A link crossing a soft wrap therefore has
     /// one entry per row, all carrying the same URI.
     pub hyperlinks: Arc<[TerminalHyperlink]>,
+    /// Underlines in the visible viewport that are more than one line in the text's color, by row
+    /// and column.
+    ///
+    /// [`Self::color_lines`] says only whether text is underlined. A host that draws the shapes
+    /// and colors takes them from here; a terminal is sent a plain underline.
+    pub underlines: Arc<[TerminalUnderline]>,
+}
+
+/// One visible row span whose underline has a shape or a color of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TerminalUnderline {
+    /// Zero-based visible viewport row.
+    pub row: usize,
+    /// First underlined display column, inclusive.
+    pub start_col: usize,
+    /// Last underlined display column, exclusive.
+    pub end_col: usize,
+    /// Shape of the underline (`SGR 4:n`).
+    pub style: UnderlineStyle,
+    /// Color of the underline (`SGR 58`), or `None` for the color of the text.
+    pub color: Option<UiColor>,
+}
+
+impl TerminalUnderline {
+    /// Create one underline span.
+    pub fn new(
+        row: usize,
+        cols: std::ops::Range<usize>,
+        style: UnderlineStyle,
+        color: impl Into<Option<UiColor>>,
+    ) -> Self {
+        Self {
+            row,
+            start_col: cols.start,
+            end_col: cols.end,
+            style,
+            color: color.into(),
+        }
+    }
 }
 
 /// One visible row span carrying an explicit OSC 8 hyperlink.
@@ -728,6 +767,7 @@ impl Default for TerminalRenderSnapshot {
             images: Arc::from([]),
             wrapped_rows: Arc::from([]),
             hyperlinks: Arc::from([]),
+            underlines: Arc::from([]),
         }
     }
 }
@@ -789,6 +829,14 @@ impl TerminalRenderSnapshot {
         self
     }
 
+    /// Attach underline shapes and colors to an externally built snapshot.
+    ///
+    /// They apply to text that [`Self::color_lines`] underlines, in order of row and column.
+    pub fn with_underlines(mut self, underlines: impl Into<Arc<[TerminalUnderline]>>) -> Self {
+        self.underlines = underlines.into();
+        self
+    }
+
     /// Attach scrollback lineage counters to an externally built snapshot.
     pub fn with_scrollback_lineage(mut self, evicted_lines: u64, history_epoch: u64) -> Self {
         self.evicted_lines = evicted_lines;
@@ -836,6 +884,7 @@ impl TerminalRenderSnapshot {
             images: Arc::from([]),
             wrapped_rows: Arc::from([]),
             hyperlinks: Arc::from([]),
+            underlines: Arc::from([]),
         }
     }
 
@@ -878,6 +927,7 @@ impl TerminalRenderSnapshot {
         }
 
         let mut color_lines: Vec<Vec<Span>> = self.color_lines.iter().cloned().collect();
+        let mut underlines = self.underlines.to_vec();
         for (row, decorations) in rows {
             let Some(line) = color_lines.get_mut(row) else {
                 continue;
@@ -899,6 +949,12 @@ impl TerminalRenderSnapshot {
             // caller passed. Inserts then run right to left as before.
             for (decoration, _) in &sorted {
                 if let Some(DecorationText::Overlay(overlay)) = decoration.text.clone() {
+                    let covered = crate::utils::spans::overwritten_columns(
+                        line,
+                        decoration.start_col,
+                        &overlay,
+                    );
+                    cut_underlines(&mut underlines, row, &covered, 0);
                     *line = crate::utils::spans::overwrite_at_column(
                         line,
                         decoration.start_col,
@@ -908,18 +964,48 @@ impl TerminalRenderSnapshot {
             }
             for (decoration, _) in sorted.iter().rev() {
                 if let Some(DecorationText::Insert(insert)) = decoration.text.clone() {
+                    let start = crate::utils::spans::insertion_column(line, decoration.start_col);
+                    let width = unicode_width::UnicodeWidthStr::width(insert.content.as_ref());
+                    cut_underlines(&mut underlines, row, &(start..start), width);
                     *line =
                         crate::utils::spans::insert_at_column(line, decoration.start_col, insert);
                 }
             }
         }
 
+        underlines.sort_by_key(|underline| (underline.row, underline.start_col));
         Self {
             color_lines: color_lines.into(),
+            underlines: underlines.into(),
             sequence,
             ..self.clone()
         }
     }
+}
+
+/// Take `cut` out of `row`'s underlines and move what is right of it `shift` columns right.
+fn cut_underlines(
+    underlines: &mut Vec<TerminalUnderline>,
+    row: usize,
+    cut: &std::ops::Range<usize>,
+    shift: usize,
+) {
+    let mut kept = Vec::with_capacity(underlines.len() + 1);
+    for underline in underlines.drain(..) {
+        if underline.row != row {
+            kept.push(underline);
+            continue;
+        }
+        let left = underline.start_col..underline.end_col.min(cut.start);
+        let right = underline.start_col.max(cut.end) + shift..underline.end_col + shift;
+        for cols in [left, right] {
+            if !cols.is_empty() {
+                let TerminalUnderline { style, color, .. } = underline;
+                kept.push(TerminalUnderline::new(row, cols, style, color));
+            }
+        }
+    }
+    *underlines = kept;
 }
 
 /// Color palette used to resolve terminal ANSI/default colors into concrete UI colors.
@@ -2562,12 +2648,12 @@ impl TerminalScreen {
             };
             let (rows, cols, palette) = (self.rows, self.cols, self.palette);
             self.cell_layout_rows.resize(usize::from(rows), false);
-            let (mut visible, hyperlinks) = if let Some(damaged) = partial {
+            let content = if let Some(damaged) = partial {
                 let mut lines = self.cache.color_lines.to_vec();
                 for row in damaged {
                     lines[usize::from(row.row)].clear();
                 }
-                let (lines, mut changed_links, cell_layout_rows) = with_engine!(&self.engine, engine => {
+                let mut content = with_engine!(&self.engine, engine => {
                     renderable_content_lines(
                         engine,
                         damaged.iter().map(|row| usize::from(row.row)),
@@ -2578,21 +2664,26 @@ impl TerminalScreen {
                         lines,
                     )
                 });
+                let kept =
+                    |row: usize| !damaged.iter().any(|damage| usize::from(damage.row) == row);
                 for row in damaged {
                     let row = usize::from(row.row);
-                    self.cell_layout_rows[row] = cell_layout_rows[row];
+                    self.cell_layout_rows[row] = content.cell_layout_rows[row];
                 }
-                changed_links.extend(
-                    self.cache
-                        .hyperlinks
-                        .iter()
-                        .filter(|link| !damaged.iter().any(|row| usize::from(row.row) == link.row))
-                        .cloned(),
-                );
-                changed_links.sort_by_key(|link| (link.row, link.start_col));
-                (lines, changed_links)
+                let cached = self.cache.hyperlinks.iter().filter(|link| kept(link.row));
+                content.hyperlinks.extend(cached.cloned());
+                content
+                    .hyperlinks
+                    .sort_by_key(|link| (link.row, link.start_col));
+                let cached = self.cache.underlines.iter();
+                let cached = cached.filter(|underline| kept(underline.row));
+                content.underlines.extend(cached.cloned());
+                content
+                    .underlines
+                    .sort_by_key(|underline| (underline.row, underline.start_col));
+                content
             } else {
-                let (lines, links, cell_layout_rows) = with_engine!(&self.engine, engine => {
+                let mut content = with_engine!(&self.engine, engine => {
                     renderable_content_lines(
                         engine,
                         0..usize::from(rows),
@@ -2603,9 +2694,15 @@ impl TerminalScreen {
                         vec![Vec::new(); usize::from(rows)],
                     )
                 });
-                self.cell_layout_rows = cell_layout_rows;
-                (lines, links)
+                self.cell_layout_rows = std::mem::take(&mut content.cell_layout_rows);
+                content
             };
+            let ViewportContent {
+                lines: mut visible,
+                hyperlinks,
+                underlines,
+                ..
+            } = content;
             if visible.is_empty() {
                 visible.push(vec![Span::new("")]);
             }
@@ -2650,6 +2747,7 @@ impl TerminalScreen {
                 images: images.into(),
                 wrapped_rows: wrapped_rows.into(),
                 hyperlinks: hyperlinks.into(),
+                underlines: underlines.into(),
             };
             self.dirty = false;
         }
@@ -3649,7 +3747,16 @@ fn export_text<E: TerminalEngine>(engine: &E, start: usize, end: usize) -> Strin
     text
 }
 
-/// Styled spans and hyperlinks for the viewport `rows` given, written into `lines`.
+/// What one snapshot read from the engine's cells.
+struct ViewportContent {
+    lines: Vec<Vec<Span>>,
+    hyperlinks: Vec<TerminalHyperlink>,
+    underlines: Vec<TerminalUnderline>,
+    /// Rows that cannot be painted as joined text (see [`cells`]).
+    cell_layout_rows: Vec<bool>,
+}
+
+/// Styled spans, hyperlinks and underlines for the viewport `rows` given, written into `lines`.
 fn renderable_content_lines<E: TerminalEngine>(
     engine: &E,
     rows: impl Iterator<Item = usize>,
@@ -3658,9 +3765,10 @@ fn renderable_content_lines<E: TerminalEngine>(
     cols: u16,
     palette: TerminalColorPalette,
     mut lines: Vec<Vec<Span>>,
-) -> (Vec<Vec<Span>>, Vec<TerminalHyperlink>, Vec<bool>) {
+) -> ViewportContent {
     let mut cell_layout_rows = vec![false; usize::from(viewport_rows)];
     let mut hyperlinks: Vec<TerminalHyperlink> = Vec::new();
+    let mut underlines: Vec<TerminalUnderline> = Vec::new();
     let mut current_row: Option<usize> = None;
     let mut run_style: Option<Style> = None;
     let mut run_key: Option<StyleRunKey> = None;
@@ -3718,6 +3826,9 @@ fn renderable_content_lines<E: TerminalEngine>(
             if attrs.intersects(CellAttrs::SPACERS) {
                 continue;
             }
+            if attrs.intersects(CellAttrs::ALL_UNDERLINES) {
+                push_underline(&mut underlines, row, col, cell, attrs, &palette);
+            }
 
             // Detect during the snapshot's existing cell walk, only for changed rows.
             // Printable ASCII cells return before any Unicode width lookup.
@@ -3752,7 +3863,49 @@ fn renderable_content_lines<E: TerminalEngine>(
         }
     }
 
-    (lines, hyperlinks, cell_layout_rows)
+    ViewportContent {
+        lines,
+        hyperlinks,
+        underlines,
+        cell_layout_rows,
+    }
+}
+
+/// Add an underlined cell to `underlines`, unless its underline is one line in the text's color.
+fn push_underline(
+    underlines: &mut Vec<TerminalUnderline>,
+    row: usize,
+    col: usize,
+    cell: &impl CellRead,
+    attrs: CellAttrs,
+    palette: &TerminalColorPalette,
+) {
+    // An image placeholder's underline color names a placement.
+    #[cfg(feature = "terminal-images")]
+    if cell.ch() == PLACEHOLDER {
+        return;
+    }
+    let Some(style) = capture_underline(attrs) else {
+        return;
+    };
+    let color = cell
+        .underline_color()
+        .and_then(|color| map_term_color(color, palette));
+    if style == UnderlineStyle::Single && color.is_none() {
+        return;
+    }
+    let end_col = col + 1 + usize::from(attrs.contains(CellAttrs::WIDE_CHAR));
+    match underlines.last_mut() {
+        Some(last)
+            if last.row == row
+                && last.end_col == col
+                && last.style == style
+                && last.color == color =>
+        {
+            last.end_col = end_col;
+        }
+        _ => underlines.push(TerminalUnderline::new(row, col..end_col, style, color)),
+    }
 }
 
 fn push_cell_text_str(out: &mut String, cell: &impl CellRead) {
@@ -3806,6 +3959,7 @@ fn capture_cell(cell: &impl CellRead) -> CapturedCell {
             underline: capture_underline(attrs),
             reverse: attrs.contains(CellAttrs::INVERSE),
             strikethrough: attrs.contains(CellAttrs::STRIKEOUT),
+            hidden: attrs.contains(CellAttrs::HIDDEN),
         },
     }
 }

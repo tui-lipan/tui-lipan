@@ -88,6 +88,7 @@ fn render_to_writer(
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
+        extras: Default::default(),
     };
 
     // This runs after the input reader and the main terminal have shut down. Render in memory so

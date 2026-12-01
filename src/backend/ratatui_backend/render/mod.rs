@@ -11,6 +11,7 @@ use ratatui::widgets::{Block, Clear};
 
 use crate::app::ContrastPolicy;
 use crate::app::copy_feedback::CopyFeedbackState;
+use crate::backend::ratatui_backend::cell_extras::{PaintExtras, inherit_underline_color};
 #[cfg(feature = "diff-view")]
 use crate::backend::ratatui_backend::common::finalize_style;
 use crate::backend::ratatui_backend::common::{
@@ -130,6 +131,9 @@ pub(crate) struct RenderContext<'a> {
     pub drop_slot_source_preview_rect: Option<ratatui::layout::Rect>,
     /// Slab reused each draw: glyphs + readable-fg memo for WCAG/APCA contrast (`None` disables).
     pub paint_glyph_caches: Option<Rc<RefCell<PaintGlyphCaches>>>,
+    /// What painted cells hold beyond Ratatui's, and, once [`render`] or [`render_regions`]
+    /// returns, what the paint left there.
+    pub extras: PaintExtras,
 }
 
 /// The copy-feedback style `node_id` merges onto its whole selection this frame.
@@ -175,6 +179,22 @@ fn build_focus_chain(tree: &NodeTree, focused: Option<NodeId>) -> Vec<NodeId> {
 }
 
 pub(crate) fn render(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
+    render_then(f, ctx, |_| {});
+}
+
+/// [`render`], with `over` drawing on top of the tree before the frame's cells are settled.
+pub(crate) fn render_then(
+    f: &mut ratatui::Frame<'_>,
+    ctx: &RenderContext<'_>,
+    over: impl FnOnce(&mut ratatui::Frame<'_>),
+) {
+    paint(f, ctx);
+    over(f);
+    let area = f.area();
+    ctx.extras.settle(f.buffer_mut(), [area]);
+}
+
+fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
     #[cfg(feature = "terminal-images")]
     crate::backend::ratatui_backend::renderers::image::begin_kitty_frame();
     let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
@@ -393,9 +413,7 @@ pub(crate) fn render(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
                                 if cell.fg == RColor::Reset {
                                     cell.fg = saved_bg.fg;
                                 }
-                                if cell.underline_color == RColor::Reset {
-                                    cell.underline_color = saved_bg.underline_color;
-                                }
+                                inherit_underline_color(cell, saved_bg);
                             }
                         }
                     }
@@ -659,6 +677,8 @@ pub(crate) fn render_regions(
 
     #[cfg(feature = "terminal-images")]
     flush_occluded_image_cells(state.f);
+    let areas = regions.iter().map(|region| to_ratatui_rect(*region));
+    ctx.extras.settle(state.f.buffer_mut(), areas);
 }
 
 fn overlay_animation_frame<'a>(

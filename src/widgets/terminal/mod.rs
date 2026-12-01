@@ -91,7 +91,7 @@ pub use screen::{
     SemanticMark, SemanticMarkKind, TerminalCellSize, TerminalClipboardEvent,
     TerminalClipboardTarget, TerminalColorPalette, TerminalDecoration, TerminalEngineKind,
     TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot, TerminalScreen,
-    TerminalScreenHandle, TerminalTextPosition, TerminalViewport,
+    TerminalScreenHandle, TerminalTextPosition, TerminalUnderline, TerminalViewport,
 };
 #[cfg(feature = "terminal")]
 pub use selection::{
@@ -160,6 +160,7 @@ impl Default for Terminal {
             color_cache_key: 0,
             wrapped_rows: Arc::from([]),
             hyperlinks: Arc::from([]),
+            underlines: Arc::from([]),
             screen: None,
             decorations: Arc::from([] as [TerminalDecoration; 0]),
             scrollback_offset: 0,
@@ -337,6 +338,7 @@ impl Terminal {
         self.color_cache_key = snapshot.sequence;
         self.wrapped_rows = snapshot.wrapped_rows;
         self.hyperlinks = snapshot.hyperlinks;
+        self.underlines = snapshot.underlines;
         self.scrollback_offset = snapshot.scrollback_offset;
         self.total_scrollback_rows = snapshot.total_scrollback_rows;
         self.mouse_mode = snapshot.mouse_mode;

@@ -11,12 +11,13 @@ use tracing::trace_span;
 
 use crate::Result;
 use crate::backend::ratatui_backend::common::caret_occluded;
+use crate::backend::ratatui_backend::render::render_then;
 #[cfg(feature = "terminal")]
 use crate::backend::ratatui_backend::renderers::terminal_cursor_position;
 use crate::backend::ratatui_backend::renderers::{
     input_cursor_position, text_area_cursor_position,
 };
-use crate::backend::ratatui_backend::{RenderContext, create_inline_terminal, render};
+use crate::backend::ratatui_backend::{RenderContext, create_inline_terminal};
 use crate::core::component::Component;
 use crate::core::node::{NodeId, NodeKind};
 use crate::layout::drag_source_layout_hint::{
@@ -1536,13 +1537,11 @@ impl<C: Component> AppRunner<C> {
                 self.core.ctx.viewport(),
                 ctx,
                 vim_mode,
-                |rendered| {
-                    if let Some(trail) = trail.as_ref() {
-                        trail.paint(&mut rendered.buffer, host_colors);
-                        if trail.hides_caret() {
-                            rendered.cursor = None;
-                        }
-                    }
+                |buffer| {
+                    trail.as_ref().is_some_and(|trail| {
+                        trail.paint(buffer, host_colors);
+                        trail.hides_caret()
+                    })
                 },
             )
         })
@@ -1730,6 +1729,7 @@ impl<C: Component> AppRunner<C> {
             paint_glyph_caches: Some(self.paint_glyph_caches.clone()),
             copy_feedback: Some(&self.copy_feedback),
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
+            extras: Default::default(),
         };
 
         self.paint_glyph_caches.borrow_mut().clear();
@@ -1874,9 +1874,8 @@ impl TrailPass {
     ) {
         {
             let _deferred = crate::backend::ratatui_backend::common::defer_host_caret();
-            render(f, ctx);
+            render_then(f, ctx, |f| self.paint(f, cursor_position.get()));
         }
-        self.paint(f, cursor_position.get());
         if let Some(position) = cursor_position.get()
             && !self.hides_caret()
         {

@@ -15431,6 +15431,7 @@ fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
             paint_glyph_caches: None,
             copy_feedback: None,
             copy_feedback_style: Style::default(),
+            extras: Default::default(),
         };
         terminal
             .draw(|frame| {

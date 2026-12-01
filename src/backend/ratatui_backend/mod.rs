@@ -1,4 +1,5 @@
 pub(crate) mod capture_render;
+pub(crate) mod cell_extras;
 pub(crate) mod common;
 #[cfg(feature = "terminal-images")]
 pub(crate) mod file_frame;

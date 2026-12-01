@@ -321,10 +321,10 @@ pub use terminal::{
     TerminalPtyError, TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats,
     TerminalRenderSnapshot, TerminalScreen, TerminalScreenHandle, TerminalSelection,
     TerminalSelectionEvent, TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition,
-    TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource, absolute_line,
-    encode_mouse_event, encode_paste, focus_sequences, from_viewport, key_event_to_bytes,
-    mouse_event_to_bytes, paste_sequences, rebase_selection, terminal_selection_text, to_viewport,
-    viewport_row,
+    TerminalUnderline, TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource,
+    absolute_line, encode_mouse_event, encode_paste, focus_sequences, from_viewport,
+    key_event_to_bytes, mouse_event_to_bytes, paste_sequences, rebase_selection,
+    terminal_selection_text, to_viewport, viewport_row,
 };
 #[cfg(feature = "terminal-images")]
 pub use terminal::{

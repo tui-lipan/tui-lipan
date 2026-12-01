@@ -252,7 +252,7 @@ can uncover text. Image pixel buffers are unchanged; this method does not redact
 serializer that carries images beside the cells (`ui-snapshot-png`). See
 [terminal-images.md](widgets/terminal-images.md#captures).
 
-`CapturedCell` fields: `symbol`, `fg`, `bg`, `underline_color`, `modifiers` (`CellModifiers` with bool fields `bold`, `dim`, `italic`, `reverse`, `strikethrough`, and `underline: Option<UnderlineStyle>`: `Single`, `Double`, `Curly`, `Dotted`, or `Dashed`). UI renders only produce `Single`; terminal captures keep the shape the program asked for.
+`CapturedCell` fields: `symbol`, `fg`, `bg`, `underline_color`, `modifiers` (`CellModifiers` with bool fields `bold`, `dim`, `italic`, `reverse`, `strikethrough`, `hidden`, and `underline: Option<UnderlineStyle>`: `Single`, `Double`, `Curly`, `Dotted`, or `Dashed`). Widgets draw `Single`; a terminal pane keeps the shape its program asked for.
 
 ### Agent / design-review snapshots
 

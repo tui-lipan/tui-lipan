@@ -621,12 +621,14 @@ ignored and produce no PTY response.
 | `key_modes` | `TerminalKeyModes` | PTY input modes (DECCKM, bracketed paste) |
 | `wrapped_rows` | `Arc<[bool]>` | Whether each visible row soft-wraps into the next |
 | `hyperlinks` | `Arc<[TerminalHyperlink]>` | Visible row-local OSC 8 destination spans |
+| `underlines` | `Arc<[TerminalUnderline]>` | Visible row-local underlines with a shape or color of their own |
 
 `TerminalRenderSnapshot::from_parts(...)` rebuilds a snapshot from owned parts. It is intended for
 applications that define their own versioned external snapshot transport. `TerminalRenderSnapshot`
 itself is not a stable wire protocol. Such a transport attaches wrap flags with
-`with_wrapped_rows(...)` and explicit links with `with_hyperlinks(...)`; a transport that cannot
-carry them omits them, and callers see a viewport where nothing wraps and no OSC 8 metadata exists.
+`with_wrapped_rows(...)`, explicit links with `with_hyperlinks(...)` and underline shapes and colors
+with `with_underlines(...)`; a transport that cannot carry them omits them, and callers see a viewport
+where nothing wraps, no OSC 8 metadata exists and every underline is one plain line.
 Plain-text URL activation still works from `text`.
 
 `wrapped_rows` is what turns visible rows back into logical lines. A row is one grid row, not one
