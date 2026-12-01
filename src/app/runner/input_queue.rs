@@ -56,13 +56,15 @@ impl<S: EventSource> InputQueue<S> {
         Ok(Some(pointer))
     }
 
-    /// Drop the resizes that are next. Dragging a window's edge floods the queue with them, and the
-    /// frame asks the host for its size.
-    pub(super) fn skip_resizes(&mut self) -> Result<()> {
-        while let Some(RunnerEvent::Host(HostEvent::Resize { .. })) = self.peek()? {
+    /// Take the resizes that are next and return the last one's size. Dragging a window's edge
+    /// floods the queue with them.
+    pub(super) fn last_resize(&mut self) -> Result<Option<(u16, u16)>> {
+        let mut last = None;
+        while let Some(RunnerEvent::Host(HostEvent::Resize { columns, rows })) = self.peek()? {
+            last = Some((*columns, *rows));
             self.next = None;
         }
-        Ok(())
+        Ok(last)
     }
 
     /// Whether the next event, already there, is a key or a paste: the input a burst is made of,
@@ -127,14 +129,14 @@ pub(super) mod tests {
         assert_eq!(queue.peek().unwrap(), Some(&RunnerEvent::Host(key())));
         assert!(queue.has_next());
         assert_eq!(queue.next_pointer().unwrap(), None, "not a pointer report");
-        queue.skip_resizes().unwrap();
+        assert_eq!(queue.last_resize().unwrap(), None);
         assert_eq!(rest(queue), [key(), resize(80)].map(RunnerEvent::Host));
     }
 
     #[test]
-    fn a_run_of_resizes_is_dropped_up_to_what_follows_it() {
+    fn a_run_of_resizes_comes_to_its_last() {
         let mut queue = queue([resize(81), resize(82), key(), resize(83)]);
-        queue.skip_resizes().unwrap();
+        assert_eq!(queue.last_resize().unwrap(), Some((82, 24)));
         assert_eq!(rest(queue), [key(), resize(83)].map(RunnerEvent::Host));
     }
 

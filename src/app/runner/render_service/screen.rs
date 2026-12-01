@@ -8,6 +8,7 @@ use super::DrawMode;
 use super::row_damage::RowDamagePlan;
 use crate::Result;
 use crate::app::AppRunner;
+use crate::app::runner::pass::Redraw;
 use crate::backend::ratatui_backend::Terminal;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
@@ -21,6 +22,12 @@ pub(crate) trait Screen: Sized {
 
     /// Follow the size of what shows the frames.
     fn fit(&mut self) -> Result<()>;
+
+    /// The host has another size. A terminal is asked for its own whenever a frame is drawn.
+    fn resized(&mut self, columns: u16, rows: u16);
+
+    /// Draw the next frame whole.
+    fn forget(&mut self, cause: Redraw);
 
     /// The cells a frame covers.
     fn area(&mut self) -> RatatuiRect;
@@ -62,6 +69,15 @@ impl Screen for Terminal {
 
     fn fit(&mut self) -> Result<()> {
         Ok(self.autoresize()?)
+    }
+
+    fn resized(&mut self, _columns: u16, _rows: u16) {}
+
+    fn forget(&mut self, cause: Redraw) {
+        if cause.forgets_host() {
+            self.backend_mut().invalidate_host_state();
+        }
+        crate::app::runner::invalidate_previous_frame(self);
     }
 
     fn area(&mut self) -> RatatuiRect {

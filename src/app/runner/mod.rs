@@ -40,16 +40,16 @@ use crate::core::event::KeyMods;
 use crate::core::event::{MouseEvent, MouseKind};
 use crate::core::nested::ComponentEvent;
 use crate::core::node::NodeId;
-use crate::host::{HostEvent, HostModifiers, HostPointer, HostPointerKind};
+use crate::host::{HostEvent, HostModifiers, HostPointer};
 use crate::runtime::{RuntimeCore, RuntimeCoreConfig};
 use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
 use crossterm::{cursor::MoveTo, execute, style::Print};
-use frame_pacer::{FramePacer, HeldFrame};
 use input_queue::InputQueue;
+use pass::{Redraw, Turn};
 use pointer_burst::CoalescedPointer;
 use ratatui::Terminal as RatatuiTerminal;
-use wait::{Wait, poll_timeout};
+use wait::poll_timeout;
 
 #[cfg(feature = "devtools")]
 use crate::app::context::DevToolsConfig;
@@ -84,6 +84,7 @@ mod key_dispatch;
 mod messages;
 mod mouse_clicks;
 mod overlay;
+mod pass;
 mod pointer_burst;
 mod render_service;
 mod scroll_optimize;
@@ -318,6 +319,14 @@ struct KeyDispatchResult {
     /// meaningful: the key was handled but no render is needed (for example a
     /// copy with feedback disabled or a clipboard no-op).
     dirty_override: Option<DirtyLevel>,
+}
+
+/// Whether the terminal may have other colors after `event`.
+fn host_colors_may_follow(event: &HostEvent) -> bool {
+    matches!(
+        event,
+        HostEvent::ColorScheme(_) | HostEvent::Focus(true) | HostEvent::Resize { .. }
+    )
 }
 
 fn deferred_host_color_refresh_deadline(now: Instant) -> Instant {
@@ -2612,48 +2621,27 @@ impl<C: Component> AppRunner<C> {
             let mut host_hung_up_at: Option<Instant> = None;
 
             let mut host_color_refresh_quiet_until: Option<Instant> = None;
-            // When queued input first held back a frame; cleared once one is presented.
-            let mut pacer = FramePacer::new(self.frame_interval);
-            // A snapshot callback ran after the last paint and may have queued a message.
-            let mut snapshot_answered = false;
+            let mut turn = Turn::new(self.frame_interval);
+            #[cfg(feature = "terminal")]
+            {
+                turn.terminal_waker = terminal_waker;
+            }
             // Last terminal size we observed. Used as a fallback for missed
             // SIGWINCH/Resize events (see the size-poll check below).
             let mut last_known_size = terminal.size().unwrap_or_default();
             let mut last_size_poll = Instant::now();
 
             while !self.core.ctx.should_quit() {
-                #[cfg(feature = "profiling-tracing")]
-                let frame_start = Instant::now();
-
-                let mut dirty = DirtyTracker::default();
-                self.apply_lifecycle_updates(&mut dirty);
-                if std::mem::take(&mut self.render_stability_pending) {
-                    dirty.merge_continuous_level(DirtyLevel::Full);
-                }
-                // Whether this pass handled nothing but pointer motion, a drag, or the wheel.
-                let mut pointer_motion_only = false;
+                let mut pass = self.start_pass();
                 let modifier_reporting = self.core.ctx.modifier_key_reporting_enabled();
                 if !modifier_reporting || self.core.ctx.modifier_key_reporting_keeps_shift() {
                     self.shift_pause.reset();
                 }
                 let modifier_reporting = modifier_reporting && !self.shift_pause.paused();
                 if guard.set_modifier_key_reporting(modifier_reporting)? {
-                    self.modifier_reporting_changed(modifier_reporting, &mut dirty);
+                    self.modifier_reporting_changed(modifier_reporting, &mut pass.dirty);
                 }
-                #[cfg(feature = "devtools")]
-                self.ingest_pending_devtools_logs();
-                pacer.join_batched(&mut dirty);
-                // The last partial paint kept a terminal's previous native image. Present the
-                // pending replacement now rather than when unrelated input next arrives.
-                #[cfg(feature = "image")]
-                if self.images.take_deferred() {
-                    dirty.mark_paint();
-                }
-                #[cfg(feature = "terminal")]
-                if let Some(wake) = &terminal_waker {
-                    self.core.tree.set_terminal_mutation_waker(wake.clone());
-                }
-                self.advance_timers(&mut dirty);
+                self.advance_pass(&mut pass, &mut turn);
 
                 // Fallback for missed Resize events. In fullscreen mode the
                 // loop relies on crossterm delivering a Resize event (driven by
@@ -2683,11 +2671,11 @@ impl<C: Component> AppRunner<C> {
                     host_color_refresh_quiet_until =
                         Some(deferred_host_color_refresh_deadline(Instant::now()));
                     crate::debug::internal_log!("[tui-lipan] dirty: resize (size poll)");
-                    dirty.mark_full();
+                    pass.dirty.mark_full();
                 }
 
                 if self.sync_mouse_capture_preference(&mut terminal)? {
-                    dirty.mark_full();
+                    pass.dirty.mark_full();
                 }
                 #[cfg(feature = "terminal")]
                 platform_input.sync_pixel_mouse(self.core.tree.has_terminal_pixel_mouse());
@@ -2706,18 +2694,8 @@ impl<C: Component> AppRunner<C> {
                     .into());
                 }
 
-                // The message a snapshot callback sent is its caller's answer; it must not wait for
-                // unrelated input.
-                let work = dirty.is_dirty()
-                    || input.has_next()
-                    || !self.core.queue.borrow().is_empty()
-                    || std::mem::take(&mut snapshot_answered);
                 let now = self.clock_now();
-                let wait = if work {
-                    Wait::Now
-                } else {
-                    Wait::for_first([self.next_deadline(now), pacer.deadline()])
-                };
+                let wait = self.pass_wait(&pass, &mut turn, input.has_next(), now);
                 let timeout = poll_timeout(
                     wait,
                     now,
@@ -2730,28 +2708,11 @@ impl<C: Component> AppRunner<C> {
                     ],
                 );
 
-                let maybe_event = match input.wait(timeout)? {
+                match input.wait(timeout)? {
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
                         host_color_refresh_quiet_until =
                             Some(deferred_host_color_refresh_deadline(Instant::now()));
                         self.request_host_terminal_color_refresh_from_event();
-                        None
-                    }
-                    Some(RunnerEvent::Host(HostEvent::ColorScheme(scheme))) => {
-                        // A scheme change usually comes with a new palette: keep the re-probe.
-                        if self.apply_host_color_scheme(scheme) {
-                            dirty.mark_full();
-                        }
-                        host_color_refresh_quiet_until =
-                            Some(deferred_host_color_refresh_deadline(Instant::now()));
-                        self.request_host_terminal_color_refresh_from_event();
-                        None
-                    }
-                    Some(RunnerEvent::Host(HostEvent::Palette(colors))) => {
-                        if self.apply_host_terminal_colors(colors, true) {
-                            dirty.mark_full();
-                        }
-                        None
                     }
                     Some(RunnerEvent::InputError(message)) => {
                         return Err(std::io::Error::other(message).into());
@@ -2759,133 +2720,41 @@ impl<C: Component> AppRunner<C> {
                     #[cfg(unix)]
                     Some(RunnerEvent::HostDragAndDrop(event)) => {
                         let (update_level, started) = self.core.on_host_drag_and_drop(event);
-                        self.apply_root_update(&mut dirty, update_level);
+                        self.apply_root_update(&mut pass.dirty, update_level);
                         if started {
                             self.end_pointer_gesture_for_host_drag();
-                            dirty.mark_paint();
+                            pass.dirty.mark_paint();
                         }
-                        None
                     }
                     #[cfg(unix)]
                     Some(RunnerEvent::HostHungUp) => {
                         host_hung_up_at.get_or_insert_with(Instant::now);
-                        None
                     }
                     #[cfg(feature = "terminal")]
                     Some(RunnerEvent::TerminalMutation) => {
                         terminal_wake_pending.set(false);
-                        dirty.mark_terminal_graphics();
-                        None
+                        pass.dirty.mark_terminal_graphics();
                     }
                     Some(RunnerEvent::Command) => {
                         // Cleared before this pass drains commands, so a later send wakes again.
                         command_wake_pending.store(false, Ordering::Release);
-                        None
                     }
                     Some(RunnerEvent::Control) => {
                         if self.drain_control_requests() {
-                            dirty.mark_full();
+                            pass.dirty.mark_full();
                         }
-                        None
                     }
                     Some(RunnerEvent::Host(event)) => {
-                        if let HostEvent::Pointer(pointer) = event {
-                            self.mouse.sub_cell.set(pointer.sub_cell);
-                        }
-                        Some(event)
-                    }
-                    None => None,
-                };
-                if let Some(event) = maybe_event {
-                    let answer_window = match &event {
-                        HostEvent::Key(_) | HostEvent::Paste(_) => true,
-                        HostEvent::Pointer(pointer) => !matches!(
-                            pointer.kind,
-                            HostPointerKind::Moved | HostPointerKind::Drag(_)
-                        ),
-                        _ => false,
-                    };
-                    if answer_window {
-                        pacer.input_arrived(self.clock_now());
-                    }
-                    // Whatever this event dirties is DevTools' own when it goes to the panel.
-                    let devtools_event = self.begin_devtools_event(&event, &dirty);
-                    match event {
-                        HostEvent::Focus(true) => {
-                            self.set_window_focused(true, &mut dirty);
-                            self.animation.reset_blink();
+                        if host_colors_may_follow(&event) {
                             host_color_refresh_quiet_until =
                                 Some(deferred_host_color_refresh_deadline(Instant::now()));
-                            self.request_host_terminal_color_refresh_from_event();
-                            dirty.mark_paint();
                         }
-                        HostEvent::Focus(false) => {
-                            self.set_window_focused(false, &mut dirty);
-                            self.alt_tracker = Default::default();
-                            self.shift_pause.reset();
-                            self.pointer_modifiers.forget();
-                            self.set_held_modifiers(KeyMods::NONE, &mut dirty);
-                            self.animation.reset_blink();
-                            dirty.mark_paint();
-                        }
-                        HostEvent::Key(key) => self.handle_key(key, &mut dirty),
-                        HostEvent::Paste(text) => {
-                            self.animation.reset_blink();
-                            if self
-                                .dispatch_focused_paste(text.as_str(), crate::PasteOrigin::Terminal)
-                            {
-                                dirty.mark_layout();
-                            }
-                        }
-                        HostEvent::Pointer(pointer) if self.mouse_enabled => {
-                            pointer_motion_only =
-                                self.handle_pointer(pointer, &mut input, &mut dirty)?;
-                        }
-                        HostEvent::Resize { .. } => {
-                            host_color_refresh_quiet_until =
-                                Some(deferred_host_color_refresh_deadline(Instant::now()));
-                            input.skip_resizes()?;
-
-                            // In inline mode, ratatui computes the next viewport from the
-                            // previous cursor offset plus the live backend cursor. Repositioning
-                            // the cursor before draw pins the viewport and breaks shell reflow
-                            // following (fzf-style behavior).
-                            if matches!(self.drag.active, ActiveDrag::Scrollbar(_)) {
-                                self.drag.scrollbar_recalc = true;
-                            }
-                            #[cfg(feature = "image")]
-                            self.pause_images_after_resize();
-                            if matches!(self.surface.mode(), SurfaceMode::InlineTranscript { .. }) {
-                                self.surface.inline.transcript_expanded = true;
-                                self.surface.inline.transcript_reset_pending = true;
-                                self.surface.inline.expanded_live_viewport_height = 0;
-                                self.surface.inline.last_terminal_size = (0, 0);
-                                self.presentation.invalidate();
-                                self.scroll_diff_snapshot = None;
-                                self.last_scroll_frames.clear();
-                                crate::debug::internal_log!(
-                                    "[tui-lipan] dirty: resize (transcript expand)"
-                                );
-                                dirty.mark_full();
-                            } else {
-                                crate::debug::internal_log!("[tui-lipan] dirty: resize");
-                                dirty.mark_full();
-                            }
-                        }
-                        HostEvent::PointerLeft => self.apply_pointer_leave(&mut dirty),
-                        HostEvent::CloseRequested => self.core.ctx.quit(),
-                        HostEvent::Pointer(_)
-                        | HostEvent::ColorScheme(_)
-                        | HostEvent::Palette(_) => {}
+                        self.handle_event(event, &mut *terminal, &mut input, &mut pass, &mut turn)?;
                     }
-                    self.end_devtools_event(devtools_event, &mut dirty);
+                    None => {}
                 }
 
-                self.drain_messages_and_commands(&mut dirty)?;
-
-                if self.apply_framework_commands() {
-                    dirty.mark_full();
-                }
+                self.run_updates(&mut pass)?;
 
                 // A FocusIn refresh is commonly followed by resize events. Keep
                 // the request pending until queued events drain and focus/resize
@@ -2918,154 +2787,36 @@ impl<C: Component> AppRunner<C> {
 
                 self.update_mouse_pointer(terminal.backend_mut())?;
                 self.flush_host_drag_and_drop(terminal.backend_mut())?;
-                let ctx_repaint = self.core.take_full_repaint_request();
-                let devtools_request = self.apply_pending_devtools_request();
-                let handoff_repaint = take_handoff_full_repaint_request();
-                if handoff_repaint {
+                if take_handoff_full_repaint_request() {
                     // Basic capture comes back with the terminal, but all-motion
                     // tracking (1003) does not: forget it so the next render
                     // re-enables it and hover keeps working.
                     self.mouse_all_motion_enabled = false;
                     self.terminal.pointer.invalidate();
+                    pass.redraw(Redraw::Handoff);
                 }
-                let force_host_redraw =
-                    ctx_repaint || handoff_repaint || devtools_request || host_color_refresh;
-                if force_host_redraw {
-                    dirty.mark_full();
+                if host_color_refresh {
+                    pass.redraw(Redraw::HostColors);
                 }
-
-                if self.core.ctx.env().focus_request.borrow().is_some() {
-                    dirty.mark_full();
-                }
-
-                if self.apply_pending_title_request()
-                    || terminal
-                        .backend()
-                        .default_background_differs(self.core.ctx.host_default_background())
+                if terminal
+                    .backend()
+                    .default_background_differs(self.core.ctx.host_default_background())
                 {
-                    dirty.mark_paint();
+                    pass.dirty.mark_paint();
                 }
-
                 if self.sync_mouse_capture_preference(&mut terminal)? {
-                    dirty.mark_full();
+                    pass.dirty.mark_full();
                 }
+                self.settle_pass(&mut pass, &mut turn);
 
-                if self.core.has_pending_transcript_entries() {
-                    dirty.mark_paint();
-                }
-
-                if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-                    dirty.mark_full();
-                }
-
-                let now = self.clock_now();
-                pacer.join_paced(&mut dirty, now);
-                let frame_level = dirty.level();
-
-                // When keyboard input is already queued, bring the tree up to date but
-                // present this pass's frame together with the next one, so a burst of
-                // keys (an unbracketed paste, key repeat) draws once. The tree must
-                // still be reconciled per event: the next key acts on the props, focus
-                // and overlays this one produced, and a controlled input fed a stale
-                // value would collapse a typed string to its last character. Only the
-                // draw waits. Forced repaints and inline surfaces are never held back,
-                // and the budget keeps a stream that never drains from starving frames.
-                if frame_level.is_dirty()
-                    && !force_host_redraw
-                    && !self.surface.is_inline()
-                    && !self.core.ctx.should_quit()
-                    && pacer.may_batch(now)
-                    && input.keyboard_is_next()?
-                {
-                    let frame = HeldFrame {
-                        level: self.reconcile_for_queued_input(&mut *terminal, frame_level)?,
-                        continuous: dirty.continuous_frame() || pointer_motion_only,
-                        devtools_only: dirty.devtools_input_only(),
-                    };
-                    pacer.batch(frame, now);
-                    #[cfg(feature = "profiling-tracing")]
-                    tracing::trace!(
-                        target: "tui_lipan::perf",
-                        "frame draw deferred: keyboard input queued",
-                    );
+                if self.batches_pass(&pass, &mut input, &turn)? {
+                    self.batch_pass(&mut *terminal, &pass, &mut turn)?;
                     continue;
                 }
-                let frame = HeldFrame {
-                    level: frame_level,
-                    continuous: (dirty.continuous_frame() || pointer_motion_only)
-                        && !force_host_redraw,
-                    devtools_only: dirty.devtools_input_only(),
-                };
-                if pacer.hold(frame, now) {
+                if turn.pacer.hold(pass.frame(), self.clock_now()) {
                     continue;
                 }
-
-                self.frame_rendered = false;
-                self.host_frame_presented = false;
-                #[cfg(feature = "devtools")]
-                self.note_devtools_frame_provenance(&dirty);
-                match frame_level {
-                    DirtyLevel::Full => {
-                        if force_host_redraw {
-                            if ctx_repaint || handoff_repaint {
-                                terminal.backend_mut().invalidate_host_state();
-                            }
-                            invalidate_previous_frame(&mut terminal);
-                            self.presentation.invalidate();
-                            self.scroll_diff_snapshot = None;
-                        }
-                        self.render(&mut *terminal)?;
-                    }
-                    DirtyLevel::LayoutOnly => self.render_layout_only(&mut *terminal)?,
-                    DirtyLevel::PaintOnly => {
-                        self.render_paint_only(&mut *terminal)?;
-                    }
-                    DirtyLevel::DamagePaintOnly => {
-                        self.render_damage_paint_only(&mut *terminal)?;
-                    }
-                    #[cfg(feature = "terminal")]
-                    DirtyLevel::TerminalGraphicsOnly => {
-                        self.render_terminal_graphics_only(&mut *terminal)?;
-                    }
-                    #[cfg(feature = "terminal")]
-                    DirtyLevel::TerminalPaintOnly => {
-                        self.render_terminal_paint_only(&mut *terminal)?;
-                    }
-                    DirtyLevel::None => {}
-                }
-
-                #[cfg(feature = "devtools")]
-                {
-                    let now = self.clock_now();
-                    self.note_devtools_staleness(now);
-                    if self.devtools_panel_due(now).is_some_and(|due| due <= now) {
-                        self.render_devtools_panel_refresh(&mut *terminal)?;
-                    }
-                }
-
-                if self.host_frame_presented {
-                    pacer.presented(self.clock_now());
-                }
-                if self.frame_rendered {
-                    snapshot_answered = self.apply_pending_ui_snapshot_request()?;
-                    snapshot_answered |= self.deliver_painted_frame();
-                    #[cfg(feature = "terminal")]
-                    {
-                        snapshot_answered |= self
-                            .core
-                            .ctx
-                            .env()
-                            .terminal_presentation_observers
-                            .take_delivered();
-                    }
-                }
-
-                #[cfg(feature = "profiling-tracing")]
-                tracing::trace!(
-                    target: "tui_lipan::perf",
-                    frame_ms = frame_start.elapsed().as_secs_f64() * 1000.0,
-                    dirty = ?frame_level
-                );
+                self.draw_pass(&mut *terminal, &pass, &mut turn)?;
             }
 
             if let Some(f) = &self.exit_view_fn {
