@@ -14,6 +14,10 @@ const INPUT_BATCH_BUDGET: Duration = Duration::from_millis(8);
 /// How long after input its answer is shown at once: an app may answer from another thread.
 const ANSWER_WINDOW: Duration = Duration::from_millis(50);
 
+/// How long an app that is behind goes between frames that answer nothing. What drawing them more
+/// often took would leave it further behind.
+const BEHIND_INTERVAL: Duration = Duration::from_millis(33);
+
 /// A frame still to be drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct HeldFrame {
@@ -41,6 +45,10 @@ pub(super) struct FramePacer {
     /// A frame held for the frame clock, and when it is due.
     paced: Option<(HeldFrame, Instant)>,
     answer_until: Option<Instant>,
+    /// Input came since the last frame.
+    unanswered: bool,
+    /// When the last frame was shown.
+    shown: Option<Instant>,
 }
 
 impl FramePacer {
@@ -51,12 +59,15 @@ impl FramePacer {
             batch_started: None,
             paced: None,
             answer_until: None,
+            unanswered: false,
+            shown: None,
         }
     }
 
     /// Input came that the user waits to see answered.
     pub(super) fn input_arrived(&mut self, now: Instant) {
         self.answer_until = Some(now + ANSWER_WINDOW);
+        self.unanswered = true;
     }
 
     /// When the frame held for the frame clock is due.
@@ -101,10 +112,15 @@ impl FramePacer {
             return false;
         }
         let answering = self.answer_until.is_some_and(|until| now < until);
-        let Some(due) = self
+        let due = self
             .clock
-            .due(frame.continuous && (behind || !answering), now)
-        else {
+            .due(frame.continuous && (behind || !answering), now);
+        let spared = self
+            .shown
+            .filter(|_| behind && frame.continuous && !self.unanswered)
+            .map(|shown| shown + BEHIND_INTERVAL)
+            .filter(|due| now < *due);
+        let Some(due) = due.max(spared) else {
             return false;
         };
         self.paced = Some((
@@ -120,6 +136,8 @@ impl FramePacer {
     /// The host was shown a frame.
     pub(super) fn presented(&mut self, now: Instant) {
         self.clock.presented(now);
+        self.unanswered = false;
+        self.shown = Some(now);
     }
 }
 
@@ -238,13 +256,24 @@ mod tests {
     }
 
     #[test]
-    fn an_app_that_is_behind_keeps_to_the_frame_clock_even_to_answer() {
+    fn an_app_that_is_behind_keeps_to_the_frame_clock_and_draws_less_for_itself() {
         let start = Instant::now();
         let mut pacer = FramePacer::new(INTERVAL);
         pacer.presented(start);
+        assert!(!pacer.hold(PAINT, true, start + BEHIND_INTERVAL));
+        assert!(pacer.hold(PAINT, true, start + INTERVAL));
+        assert_eq!(pacer.deadline(), Some(start + BEHIND_INTERVAL));
+        assert!(!pacer.hold(PAINT, false, start + INTERVAL));
+
         pacer.input_arrived(start);
         assert!(!pacer.hold(PAINT, false, start + ms(1)));
         assert!(pacer.hold(PAINT, true, start + ms(1)));
         assert_eq!(pacer.deadline(), Some(start + INTERVAL));
+        assert!(!pacer.hold(PAINT, true, start + INTERVAL));
+        pacer.presented(start + INTERVAL);
+        assert!(
+            pacer.hold(PAINT, true, start + INTERVAL * 2),
+            "it was answered"
+        );
     }
 }
