@@ -678,8 +678,8 @@ impl TerminalHyperlink {
 
 /// A display-column decoration applied to a terminal render snapshot.
 ///
-/// Decorations affect only [`TerminalRenderSnapshot::color_lines`]. The snapshot's plain `text`
-/// remains unchanged so callers that scan plain snapshot text continue to see the terminal's
+/// Decorations affect [`TerminalRenderSnapshot::color_lines`], and the columns of the hyperlinks and
+/// underlines in them. The snapshot's plain `text` remains unchanged so callers that scan plain snapshot text continue to see the terminal's
 /// original contents. Use [`Self::highlight`] for a restyled range, [`Self::label`] for a span
 /// inserted between existing columns, and [`Self::overlay`] for one painted over them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -928,6 +928,7 @@ impl TerminalRenderSnapshot {
 
         let mut color_lines: Vec<Vec<Span>> = self.color_lines.iter().cloned().collect();
         let mut underlines = self.underlines.to_vec();
+        let mut hyperlinks = self.hyperlinks.to_vec();
         for (row, decorations) in rows {
             let Some(line) = color_lines.get_mut(row) else {
                 continue;
@@ -954,7 +955,8 @@ impl TerminalRenderSnapshot {
                         decoration.start_col,
                         &overlay,
                     );
-                    cut_underlines(&mut underlines, row, &covered, 0);
+                    cut_spans(&mut underlines, row, &covered, 0);
+                    cut_spans(&mut hyperlinks, row, &covered, 0);
                     *line = crate::utils::spans::overwrite_at_column(
                         line,
                         decoration.start_col,
@@ -966,46 +968,84 @@ impl TerminalRenderSnapshot {
                 if let Some(DecorationText::Insert(insert)) = decoration.text.clone() {
                     let start = crate::utils::spans::insertion_column(line, decoration.start_col);
                     let width = unicode_width::UnicodeWidthStr::width(insert.content.as_ref());
-                    cut_underlines(&mut underlines, row, &(start..start), width);
+                    cut_spans(&mut underlines, row, &(start..start), width);
+                    cut_spans(&mut hyperlinks, row, &(start..start), width);
                     *line =
                         crate::utils::spans::insert_at_column(line, decoration.start_col, insert);
                 }
             }
         }
 
-        underlines.sort_by_key(|underline| (underline.row, underline.start_col));
         Self {
             color_lines: color_lines.into(),
             underlines: underlines.into(),
+            hyperlinks: hyperlinks.into(),
             sequence,
             ..self.clone()
         }
     }
 }
 
-/// Take `cut` out of `row`'s underlines and move what is right of it `shift` columns right.
-fn cut_underlines(
-    underlines: &mut Vec<TerminalUnderline>,
+/// A span of one snapshot row, which a decoration can cut into or move.
+trait RowSpan: Clone {
+    fn row(&self) -> usize;
+    fn cols(&self) -> std::ops::Range<usize>;
+    fn with_cols(&self, cols: std::ops::Range<usize>) -> Self;
+}
+
+impl RowSpan for TerminalHyperlink {
+    fn row(&self) -> usize {
+        self.row
+    }
+
+    fn cols(&self) -> std::ops::Range<usize> {
+        self.start_col..self.end_col
+    }
+
+    fn with_cols(&self, cols: std::ops::Range<usize>) -> Self {
+        Self::new(self.uri.clone(), self.row, cols)
+    }
+}
+
+impl RowSpan for TerminalUnderline {
+    fn row(&self) -> usize {
+        self.row
+    }
+
+    fn cols(&self) -> std::ops::Range<usize> {
+        self.start_col..self.end_col
+    }
+
+    fn with_cols(&self, cols: std::ops::Range<usize>) -> Self {
+        Self::new(self.row, cols, self.style, self.color)
+    }
+}
+
+/// Take `cut` out of `row`'s spans and move what is right of it `shift` columns right.
+fn cut_spans<S: RowSpan>(
+    spans: &mut Vec<S>,
     row: usize,
     cut: &std::ops::Range<usize>,
     shift: usize,
 ) {
-    let mut kept = Vec::with_capacity(underlines.len() + 1);
-    for underline in underlines.drain(..) {
-        if underline.row != row {
-            kept.push(underline);
+    let mut kept = Vec::with_capacity(spans.len() + 1);
+    for span in spans.drain(..) {
+        if span.row() != row {
+            kept.push(span);
             continue;
         }
-        let left = underline.start_col..underline.end_col.min(cut.start);
-        let right = underline.start_col.max(cut.end) + shift..underline.end_col + shift;
-        for cols in [left, right] {
-            if !cols.is_empty() {
-                let TerminalUnderline { style, color, .. } = underline;
-                kept.push(TerminalUnderline::new(row, cols, style, color));
-            }
-        }
+        let cols = span.cols();
+        let left = cols.start..cols.end.min(cut.start);
+        let right = cols.start.max(cut.end) + shift..cols.end + shift;
+        kept.extend(
+            [left, right]
+                .into_iter()
+                .filter(|cols| !cols.is_empty())
+                .map(|cols| span.with_cols(cols)),
+        );
     }
-    *underlines = kept;
+    kept.sort_by_key(|span| (span.row(), span.cols().start));
+    *spans = kept;
 }
 
 /// Color palette used to resolve terminal ANSI/default colors into concrete UI colors.

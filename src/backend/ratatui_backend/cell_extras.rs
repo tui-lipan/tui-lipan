@@ -517,9 +517,9 @@ mod tests {
     }
 
     #[test]
-    fn decorations_take_underlines_along_with_their_text() {
+    fn decorations_take_underlines_and_links_along_with_their_text() {
         let decorated = paint(
-            pane("ab\x1b[4:3mcd界fg\x1b[0m")
+            pane("ab\x1b[4:3m\x1b]8;;https://e.com\x1b\\cd界fg\x1b]8;;\x1b\\\x1b[0m")
                 .decorations(vec![
                     TerminalDecoration::label(0, 3, Span::new("++")),
                     TerminalDecoration::overlay(0, 5, Span::new("-")),
@@ -533,6 +533,12 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert_eq!(curly, "cdfg", "{:?}", grid.row(0).collect::<Vec<_>>());
+        let linked: String = grid
+            .row(0)
+            .filter(|cell| cell.hyperlink().is_some())
+            .map(|cell| cell.symbol())
+            .collect();
+        assert_eq!(linked, "cdfg");
     }
 
     #[test]
