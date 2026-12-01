@@ -7,8 +7,11 @@ use crate::core::component::Component;
 
 use super::{AppRunner, DirtyTracker};
 
+/// How long a caret the framework blinks stays shown, or hidden.
+const BLINK_INTERVAL: Duration = Duration::from_millis(500);
+
 impl<C: Component> AppRunner<C> {
-    fn clock_now(&self) -> Instant {
+    pub(super) fn clock_now(&self) -> Instant {
         self.core.ctx.env().now()
     }
 
@@ -30,6 +33,109 @@ impl<C: Component> AppRunner<C> {
     pub(super) fn until_next_effect_tick(&self) -> Option<Duration> {
         let interval = self.core.tree.animated_effect_scope_interval()?;
         Some(interval.saturating_sub(self.clock_elapsed(self.animation.last_effect_tick)))
+    }
+
+    /// How long after the last image tick the next animation frame is due. `None` while nothing
+    /// animates or playback is paused.
+    #[cfg(feature = "image")]
+    fn image_frame_interval(&self) -> Option<Duration> {
+        if !self.core.tree.has_animated_images() || self.image_animations_suspended() {
+            return None;
+        }
+        let due = self.next_image_frame_due_in_ms()?;
+        Some(Duration::from_millis(u64::from(
+            due.max(super::image_tick_floor_ms()),
+        )))
+    }
+
+    /// Only software-blinking carets need paint ticks. Static carets never schedule them.
+    fn caret_blinks(&self) -> bool {
+        self.focus.window_focused
+            && crate::app::caret::focused_caret(&self.core.tree, self.focus.focused, None)
+                .is_some_and(|caret| caret.framework_blinks && caret.blinking)
+    }
+
+    /// When the app next has something to do on its own, as of `now` on the runtime clock.
+    ///
+    /// Read off the state [`Self::advance_timers`] leaves, which moves everything due by `now` past
+    /// it: a deadline that has passed is one no tick would clear.
+    pub(super) fn next_deadline(&self, now: Instant) -> Option<Instant> {
+        // An interval too long to count to never ends.
+        let after = |since: Instant, interval: Duration| since.checked_add(interval);
+        let animation = &self.animation;
+        let deadlines = [
+            // There is no wake for image rendering resuming, nor for a terminal source that cannot
+            // announce its output: they are looked at every frame.
+            self.polls_every_frame()
+                .then(|| after(now, self.frame_interval))
+                .flatten(),
+            self.stationary_drag_autoscroll_pending()
+                .then(|| match self.drag.last_autoscroll_tick {
+                    Some(last) => after(last, self.stationary_drag_autoscroll_interval()),
+                    None => Some(now),
+                })
+                .flatten(),
+            // The DevTools panel refreshes itself, outside any app frame.
+            #[cfg(feature = "devtools")]
+            self.devtools_panel_due(now),
+            self.core
+                .tree
+                .has_spinners()
+                .then(|| after(animation.last_spinner_tick, animation.spinner_tick_interval))
+                .flatten(),
+            self.active_animation_interval()
+                .and_then(|interval| after(animation.last_animated_tick, interval)),
+            self.core
+                .tree
+                .animated_effect_scope_interval()
+                .and_then(|interval| after(animation.last_effect_tick, interval)),
+            #[cfg(feature = "image")]
+            match self.image_frame_interval() {
+                Some(interval) => after(animation.last_image_tick, interval),
+                // Playback resumes when its pause ends.
+                None => animation
+                    .image_animation_suspend_until
+                    .filter(|until| now < *until && self.core.tree.has_animated_images()),
+            },
+            self.caret_blinks()
+                .then(|| after(animation.last_blink, BLINK_INTERVAL))
+                .flatten(),
+            self.core
+                .ctx
+                .env()
+                .command_chord_reveal_due_in()
+                .and_then(|remaining| after(now, remaining)),
+            self.copy_feedback.next_due(now),
+            self.cursor_trail.next_due(
+                self.core.ctx.env().cursor_trail.get(),
+                self.frame_interval,
+                now,
+            ),
+            self.overlay_deadline(),
+        ];
+        deadlines.into_iter().flatten().min()
+    }
+
+    fn polls_every_frame(&self) -> bool {
+        #[cfg(feature = "image")]
+        if self.animation.image_rendering_was_suspended {
+            return true;
+        }
+        #[cfg(feature = "terminal")]
+        if self.core.tree.has_polling_terminals() {
+            return true;
+        }
+        false
+    }
+
+    fn overlay_deadline(&self) -> Option<Instant> {
+        let overlay_manager = self.core.overlay_manager.borrow();
+        if overlay_manager.entries().is_empty() {
+            return None;
+        }
+        self.animation
+            .last_overlay_tick
+            .checked_add(overlay_tick_interval(&overlay_manager))
     }
 
     /// Step the shared `EffectScope` phase once its animation interval has elapsed.
@@ -69,15 +175,13 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    pub(super) fn update_animation_cycle(&mut self, dirty: &mut DirtyTracker) -> Duration {
+    /// Move everything the app does on its own up to now: animations, carets, spinners, overlays.
+    pub(super) fn advance_timers(&mut self, dirty: &mut DirtyTracker) {
         // Suppress framework-internal debug_log! entries (cursor blink, spinner
         // tick, etc.) from appearing in the devtools panel — they are not useful
         // to the application developer and would pollute the log view.
         #[cfg(feature = "devtools")]
         let _devtools_guard = crate::debug::suppress_devtools_log();
-
-        // Base timeout keeps command/message responsiveness acceptable when idle.
-        let mut poll_timeout = Duration::from_millis(50);
 
         // Detect image rendering suspension transitions: when suspension just
         // expired, trigger a repaint so images replace their placeholders.
@@ -91,94 +195,26 @@ impl<C: Component> AppRunner<C> {
                 dirty.mark_paint();
             }
             self.animation.image_rendering_was_suspended = currently_suspended;
-            if currently_suspended {
-                // Ensure the poll timeout is short enough to wake up when the
-                // suspension expires so we can trigger the repaint promptly.
-                poll_timeout = poll_timeout.min(self.frame_interval);
-            }
         }
 
-        // Legacy sources without a registered wakeup retain the compatibility cadence.
-        #[cfg(feature = "terminal")]
-        if self.core.tree.has_polling_terminals() {
-            poll_timeout = poll_timeout.min(self.frame_interval);
-        }
-
-        if self.stationary_drag_autoscroll_pending() {
-            let interval = self.stationary_drag_autoscroll_interval();
-            let until_due = self
-                .drag
-                .last_autoscroll_tick
-                .map(|last| interval.saturating_sub(self.clock_elapsed(last)))
-                .unwrap_or(Duration::ZERO);
-            poll_timeout = poll_timeout.min(until_due);
-        }
-
-        // The DevTools panel refreshes itself, outside any app frame; wake the loop when it is due.
         #[cfg(feature = "devtools")]
-        if let Some(wait) = self.devtools_panel_refresh_wait(Instant::now()) {
-            poll_timeout = poll_timeout.min(wait);
-        }
-
-        if self.core.tree.has_spinners() {
-            poll_timeout = poll_timeout.min(
-                self.animation
-                    .spinner_tick_interval
-                    .saturating_sub(self.clock_elapsed(self.animation.last_spinner_tick)),
-            );
-        }
+        self.note_devtools_staleness(self.clock_now());
 
         let animation_interval = self.active_animation_interval();
-        if let Some(interval) = animation_interval {
-            poll_timeout = poll_timeout.min(
-                interval.saturating_sub(self.clock_elapsed(self.animation.last_animated_tick)),
-            );
-        }
-
-        if let Some(until_effect) = self.until_next_effect_tick() {
-            poll_timeout = poll_timeout.min(until_effect);
-        }
 
         #[cfg(feature = "image")]
-        let next_image_due_ms = {
-            let image_animations_suspended = self.image_animations_suspended();
-            if self.core.tree.has_animated_images() && !image_animations_suspended {
-                self.next_image_frame_due_in_ms()
-                    .map(|due| due.max(super::image_tick_floor_ms()))
-            } else {
-                None
-            }
-        };
-
+        let image_interval = self.image_frame_interval();
         #[cfg(feature = "image")]
-        if let Some(due_ms) = next_image_due_ms {
-            let until_due = Duration::from_millis(due_ms as u64)
-                .saturating_sub(self.clock_elapsed(self.animation.last_image_tick));
-            poll_timeout = poll_timeout.min(until_due);
-        } else {
+        if image_interval.is_none() {
             // Avoid large catch-up jumps when playback is paused.
             self.animation.last_image_tick = self.clock_now();
         }
 
-        // Only software-blinking carets need paint ticks. Static carets never schedule them.
-        if self.focus.window_focused {
-            let has_blinking_cursor =
-                crate::app::caret::focused_caret(&self.core.tree, self.focus.focused, None)
-                    .is_some_and(|caret| caret.framework_blinks && caret.blinking);
-
-            if has_blinking_cursor {
-                let blink_elapsed = self.clock_elapsed(self.animation.last_blink);
-                if blink_elapsed >= Duration::from_millis(500) {
-                    self.animation.blink_visible = !self.animation.blink_visible;
-                    self.animation.last_blink = self.clock_now();
-                    crate::debug::internal_log!("[tui-lipan] dirty: cursor blink toggle");
-                    dirty.mark_paint();
-                    poll_timeout = poll_timeout.min(Duration::from_millis(500));
-                } else {
-                    poll_timeout =
-                        poll_timeout.min(Duration::from_millis(500).saturating_sub(blink_elapsed));
-                }
-            }
+        if self.caret_blinks() && self.clock_elapsed(self.animation.last_blink) >= BLINK_INTERVAL {
+            self.animation.blink_visible = !self.animation.blink_visible;
+            self.animation.last_blink = self.clock_now();
+            crate::debug::internal_log!("[tui-lipan] dirty: cursor blink toggle");
+            dirty.mark_paint();
         }
 
         // A deferred chord reveal is the one piece of chord chrome no key event can schedule: the
@@ -201,9 +237,6 @@ impl<C: Component> AppRunner<C> {
                 // subtree it did not return before, and a paint-only frame redraws the existing
                 // tree without ever re-running `view`. This fires once per chord, not per frame.
                 dirty.mark_full();
-            }
-            if let Some(remaining) = self.core.ctx.env().command_chord_reveal_due_in() {
-                poll_timeout = poll_timeout.min(remaining);
             }
         }
 
@@ -246,23 +279,16 @@ impl<C: Component> AppRunner<C> {
                 dirty.mark_full();
             }
         }
-        if let Some(next_due) = copy_feedback_tick.next_due {
-            poll_timeout = poll_timeout.min(next_due);
-        }
         if copy_feedback_tick.needs_paint {
             crate::debug::internal_log!("[tui-lipan] dirty: copy feedback expired");
             dirty.mark_paint();
         }
 
-        let trail = self.cursor_trail.tick(
+        if self.cursor_trail.tick(
             self.core.ctx.env().cursor_trail.get(),
             self.frame_interval,
             self.clock_now(),
-        );
-        if let Some(next_due) = trail.next_due {
-            poll_timeout = poll_timeout.min(next_due);
-        }
-        if trail.needs_paint {
+        ) {
             crate::debug::internal_log!("[tui-lipan] dirty: cursor trail");
             dirty.mark_paint();
         }
@@ -348,9 +374,8 @@ impl<C: Component> AppRunner<C> {
         }
 
         #[cfg(feature = "image")]
-        if let Some(due_ms) = next_image_due_ms
-            && self.clock_elapsed(self.animation.last_image_tick)
-                >= Duration::from_millis(due_ms as u64)
+        if let Some(interval) = image_interval
+            && self.clock_elapsed(self.animation.last_image_tick) >= interval
         {
             let delta_ms = self
                 .clock_elapsed(self.animation.last_image_tick)
@@ -383,16 +408,6 @@ impl<C: Component> AppRunner<C> {
             self.animation.last_overlay_tick = self.clock_now();
         }
 
-        {
-            let overlay_manager = self.core.overlay_manager.borrow();
-            if !overlay_manager.entries().is_empty() {
-                let interval = overlay_tick_interval(&overlay_manager);
-                poll_timeout = poll_timeout.min(
-                    interval.saturating_sub(self.clock_elapsed(self.animation.last_overlay_tick)),
-                );
-            }
-        }
-
         #[cfg(feature = "image")]
         {
             let protocol_epoch =
@@ -403,8 +418,6 @@ impl<C: Component> AppRunner<C> {
                 dirty.mark_paint();
             }
         }
-
-        poll_timeout
     }
 }
 

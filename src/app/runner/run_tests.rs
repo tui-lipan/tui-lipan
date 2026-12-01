@@ -124,6 +124,14 @@ impl Component for RunnerKeymapSmoke {
     }
 }
 
+/// How long the app has before it next does something on its own.
+fn until_deadline<C: Component>(runner: &AppRunner<C>) -> Option<Duration> {
+    let now = runner.clock_now();
+    runner
+        .next_deadline(now)
+        .map(|due| due.saturating_duration_since(now))
+}
+
 fn c_key(ch: char) -> HostEvent {
     HostEvent::Key(crossterm_events::key(CKeyEvent::new(
         CKeyCode::Char(ch),
@@ -2877,7 +2885,7 @@ fn the_color_cadence_shortens_the_paint_count_not_the_fade() {
         elapsed += step;
         assert!(elapsed < Duration::from_millis(500), "the fade never ended");
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         if dirty.level() == DirtyLevel::PaintOnly {
             paints += 1;
         }
@@ -3059,7 +3067,7 @@ fn an_animated_tint_amount_ticks_as_paint_only() {
         elapsed += step;
         assert!(elapsed < Duration::from_millis(500), "the fade never ended");
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         match dirty.level() {
             DirtyLevel::None => {}
             DirtyLevel::PaintOnly => paints += 1,
@@ -3398,7 +3406,7 @@ fn a_pulsing_amount_breathes_on_paints_alone_wherever_it_is_used() {
                 .env()
                 .advance_clock(Duration::from_millis(100));
             let mut dirty = DirtyTracker::default();
-            runner.update_animation_cycle(&mut dirty);
+            runner.advance_timers(&mut dirty);
             match dirty.level() {
                 DirtyLevel::None => {}
                 DirtyLevel::PaintOnly => paints += 1,
@@ -3618,7 +3626,7 @@ fn a_stalled_runner_samples_the_pulse_at_the_real_elapsed_time() {
         .env()
         .advance_clock(Duration::from_millis(350));
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
     assert_eq!(dirty.level(), DirtyLevel::PaintOnly);
     assert_eq!(
         runner.capture_painted_frame().cell(0, 0).bg,
@@ -5359,14 +5367,16 @@ fn copy_feedback_expiry_marks_paint_only() {
     );
 
     let mut dirty = DirtyTracker::default();
-    let poll_timeout = runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
+    let until_due = until_deadline(&runner);
 
     assert_eq!(dirty.level(), DirtyLevel::None);
-    assert!(poll_timeout <= Duration::from_millis(2));
+    assert!(until_due.is_some());
+    assert!(until_due <= Some(Duration::from_millis(2)));
 
     std::thread::sleep(Duration::from_millis(8));
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
 
     assert_eq!(dirty.level(), DirtyLevel::PaintOnly);
 }
@@ -5416,18 +5426,20 @@ fn a_chord_reveal_marks_a_full_frame_so_the_view_runs_again() {
 
     // Before the delay: nothing to redraw, but the loop must wake in time to draw the reveal.
     let mut dirty = DirtyTracker::default();
-    let poll_timeout = runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
+    let until_due = until_deadline(&runner);
     assert_eq!(dirty.level(), DirtyLevel::None);
-    assert!(poll_timeout <= delay);
+    assert!(until_due.is_some());
+    assert!(until_due <= Some(delay));
 
     std::thread::sleep(delay + Duration::from_millis(10));
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
     assert_eq!(dirty.level(), DirtyLevel::Full);
 
     // Idempotent once revealed - the reveal is an edge, not a per-frame repaint.
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
     assert_eq!(dirty.level(), DirtyLevel::None);
 }
 
@@ -7560,7 +7572,7 @@ fn standalone_text_widget_stationary_drag_autoscroll_ticks_without_mouse_motion(
 
         assert!(runner.stationary_drag_autoscroll_pending());
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
 
         let NodeKind::TextArea(node) = &runner.core.tree.node(text_area_id).kind else {
             unreachable!()
@@ -7612,7 +7624,7 @@ fn standalone_text_widget_stationary_drag_autoscroll_ticks_without_mouse_motion(
 
         assert!(runner.stationary_drag_autoscroll_pending());
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
 
         let NodeKind::DocumentView(node) = &runner.core.tree.node(document_view_id).kind else {
             unreachable!()
@@ -7667,7 +7679,7 @@ fn standalone_text_area_stationary_drag_keeps_scrolling_after_anchor_leaves_view
                 - Duration::from_millis(1),
         );
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         if matches!(dirty.level(), DirtyLevel::LayoutOnly | DirtyLevel::Full) {
             runner.core.render_element(viewport, None, None, None);
         }
@@ -7742,7 +7754,8 @@ fn stationary_document_drag_autoscroll_ticks_without_mouse_motion() {
     };
 
     let mut dirty = DirtyTracker::default();
-    let poll_timeout = runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
+    let until_due = until_deadline(&runner);
 
     let end_offset = match &runner.core.tree.node(scroll_view_id).kind {
         NodeKind::ScrollView(node) => node.offset,
@@ -7756,7 +7769,8 @@ fn stationary_document_drag_autoscroll_ticks_without_mouse_motion() {
     assert!(end_offset > start_offset);
     assert!(end_cursor > start_cursor);
     assert_eq!(dirty.level(), DirtyLevel::LayoutOnly);
-    assert!(poll_timeout <= runner.stationary_drag_autoscroll_interval());
+    assert!(until_due.is_some());
+    assert!(until_due <= Some(runner.stationary_drag_autoscroll_interval()));
 }
 
 #[test]
@@ -11213,9 +11227,10 @@ fn an_unfocused_live_terminal_paces_the_loop_at_the_configured_frame_rate() {
         runner.focus.focused = None;
 
         let mut dirty = DirtyTracker::default();
+        runner.advance_timers(&mut dirty);
         assert_eq!(
-            runner.update_animation_cycle(&mut dirty),
-            Duration::from_micros(expected),
+            until_deadline(&runner),
+            Some(Duration::from_micros(expected)),
             "{fps} fps"
         );
     }
@@ -13565,13 +13580,9 @@ fn notifying_live_terminals_do_not_poll_at_frame_cadence() {
     runner.core.tree.set_terminal_mutation_waker(wake.clone());
     let mut dirty = DirtyTracker::default();
     assert!(!runner.core.tree.has_polling_terminals());
+    runner.advance_timers(&mut dirty);
     #[cfg(not(feature = "image"))]
-    assert_eq!(
-        runner.update_animation_cycle(&mut dirty),
-        Duration::from_millis(50)
-    );
-    #[cfg(feature = "image")]
-    let _ = runner.update_animation_cycle(&mut dirty);
+    assert_eq!(until_deadline(&runner), None);
     screen.borrow_mut().process_bytes(b"x");
     assert_eq!(wakes.get(), 1);
     screen.borrow_mut().process_bytes(b"\x1b_G");
@@ -14310,7 +14321,7 @@ fn carried_caret_frames(modal: bool) -> Vec<(u16, u16)> {
     for step in 0..4 {
         env.advance_clock(Duration::from_millis(50));
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         paint(&mut runner, &format!("step {step}"));
     }
     assert!(
@@ -15905,4 +15916,57 @@ fn stationary_drag_drop_autoscroll_follows_reconciled_tree() {
     assert!(!runner.stationary_drag_autoscroll_pending());
     assert!(!runner.tick_stationary_drag_autoscroll());
     assert_eq!(scroll_view_offset(&runner, right_sv), after_replace);
+}
+
+/// A deadline the ticks leave behind at or before now would turn the loop without end.
+#[test]
+fn every_deadline_is_moved_past_by_the_tick_it_is_for() {
+    use crate::Mockup;
+    use crate::widgets::{Input, Spinner, VStack};
+
+    let component = || {
+        Mockup::new(|| {
+            VStack::new()
+                .child(Spinner::new())
+                .child(
+                    Input::new("text")
+                        .caret_shape(crate::style::CaretShape::Bar)
+                        .caret_blinking(true),
+                )
+                .into()
+        })
+    };
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 4,
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(&mut runner, component(), viewport);
+    let input = runner.core.tree.focusables()[0];
+    runner.set_focus(input);
+    runner
+        .copy_feedback
+        .trigger(input, crate::clipboard::CopyFeedback::default());
+    // Ahead of the real clock, so that only the test moves time.
+    runner
+        .core
+        .ctx
+        .env()
+        .advance_clock(Duration::from_secs(3600));
+
+    let mut ticked = Vec::new();
+    for _ in 0..40 {
+        let mut dirty = DirtyTracker::default();
+        runner.advance_timers(&mut dirty);
+        ticked.push(dirty.is_dirty());
+        let due = until_deadline(&runner).expect("a spinner always has another frame");
+        assert!(!due.is_zero(), "a deadline was left behind");
+        runner.core.ctx.env().advance_clock(due);
+    }
+    assert!(
+        ticked.iter().filter(|dirty| **dirty).count() >= 30,
+        "waking without anything to do: {ticked:?}"
+    );
 }

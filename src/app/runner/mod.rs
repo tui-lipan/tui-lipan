@@ -48,6 +48,7 @@ use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
 use crossterm::{cursor::MoveTo, execute, style::Print};
 use ratatui::Terminal as RatatuiTerminal;
+use wait::{Wait, poll_timeout};
 
 #[cfg(feature = "devtools")]
 use crate::app::context::DevToolsConfig;
@@ -86,6 +87,7 @@ mod scroll_optimize;
 mod surface_driver;
 mod terminal;
 mod terminal_service;
+mod wait;
 
 pub(crate) use crate::app::interaction_state::{
     ActiveDrag, AnimationState, DirtyLevel, DirtyTracker, DragState, FocusState,
@@ -2294,7 +2296,7 @@ impl<C: Component> AppRunner<C> {
             let step = remaining.min(STEP);
             self.core.ctx.env().advance_clock(step);
             let mut dirty = DirtyTracker::default();
-            self.update_animation_cycle(&mut dirty);
+            self.advance_timers(&mut dirty);
             self.drain_messages_and_commands(&mut dirty)?;
             if dirty.is_dirty() {
                 self.headless_render(bounds);
@@ -2305,7 +2307,7 @@ impl<C: Component> AppRunner<C> {
         // One more ticker pass so a reveal that landed on the last step still
         // rebuilds the view, then a settle render for the capture.
         let mut dirty = DirtyTracker::default();
-        self.update_animation_cycle(&mut dirty);
+        self.advance_timers(&mut dirty);
         self.drain_messages_and_commands(&mut dirty)?;
         self.headless_render(bounds);
         Ok(())
@@ -2337,7 +2339,7 @@ impl<C: Component> AppRunner<C> {
             }
             std::thread::sleep(remaining.min(STEP));
             let mut dirty = DirtyTracker::default();
-            self.update_animation_cycle(&mut dirty);
+            self.advance_timers(&mut dirty);
             self.drain_messages_and_commands(&mut dirty)?;
             if dirty.is_dirty() {
                 self.headless_render(bounds);
@@ -2735,16 +2737,7 @@ impl<C: Component> AppRunner<C> {
                 if let Some(wake) = &terminal_waker {
                     self.core.tree.set_terminal_mutation_waker(wake.clone());
                 }
-                let mut poll_timeout = self.update_animation_cycle(&mut dirty);
-                if let Some((_, due, _)) = paced_frame {
-                    poll_timeout = poll_timeout.min(due.saturating_duration_since(Instant::now()));
-                }
-                if let Some(remaining) = host_color_refresh_wait_remaining(
-                    host_color_refresh_quiet_until,
-                    Instant::now(),
-                ) {
-                    poll_timeout = poll_timeout.min(remaining);
-                }
+                self.advance_timers(&mut dirty);
 
                 // Fallback for missed Resize events. In fullscreen mode the
                 // loop relies on crossterm delivering a Resize event (driven by
@@ -2783,35 +2776,48 @@ impl<C: Component> AppRunner<C> {
                 #[cfg(feature = "terminal")]
                 platform_input.sync_pixel_mouse(self.core.tree.has_terminal_pixel_mouse());
 
-                #[cfg_attr(not(unix), allow(unused_mut))]
+                // A host that hung up is given a while to come back.
+                #[cfg(unix)]
+                let hang_up_left =
+                    host_hung_up_at.map(|at| HOST_HANG_UP_GRACE.saturating_sub(at.elapsed()));
+                #[cfg(not(unix))]
+                let hang_up_left = None;
+                if hang_up_left == Some(Duration::ZERO) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "the host terminal hung up",
+                    )
+                    .into());
+                }
+
                 // The message a snapshot callback sent is its caller's answer; it must not wait for
                 // unrelated input.
-                let mut actual_timeout = if dirty.is_dirty()
+                let work = dirty.is_dirty()
                     || pending_event.is_some()
                     || !self.core.queue.borrow().is_empty()
-                    || std::mem::take(&mut snapshot_answered)
-                {
-                    Duration::from_millis(0)
+                    || std::mem::take(&mut snapshot_answered);
+                let now = self.clock_now();
+                let wait = if work {
+                    Wait::Now
                 } else {
-                    poll_timeout.max(Duration::from_millis(1))
+                    Wait::for_first([self.next_deadline(now), paced_frame.map(|(_, due, _)| due)])
                 };
-                #[cfg(unix)]
-                if let Some(hung_up_at) = host_hung_up_at {
-                    let remaining = HOST_HANG_UP_GRACE.saturating_sub(hung_up_at.elapsed());
-                    if remaining.is_zero() {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            "the host terminal hung up",
-                        )
-                        .into());
-                    }
-                    actual_timeout = actual_timeout.min(remaining);
-                }
+                let timeout = poll_timeout(
+                    wait,
+                    now,
+                    [
+                        hang_up_left,
+                        host_color_refresh_wait_remaining(
+                            host_color_refresh_quiet_until,
+                            Instant::now(),
+                        ),
+                    ],
+                );
 
                 let maybe_event = if let Some(ev) = pending_event.take() {
                     Some(ev)
                 } else {
-                    self.recv_event(actual_timeout, event_rx)?
+                    self.recv_event(timeout, event_rx)?
                 };
                 let maybe_event = match maybe_event {
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
@@ -2889,7 +2895,7 @@ impl<C: Component> AppRunner<C> {
                         _ => false,
                     };
                     if answer_window {
-                        input_answer_until = Some(Instant::now() + Duration::from_millis(50));
+                        input_answer_until = Some(self.clock_now() + Duration::from_millis(50));
                     }
                     // Whatever this event dirties is DevTools' own when it goes to the panel.
                     let devtools_event = self.begin_devtools_event(&event, &dirty);
@@ -3543,7 +3549,7 @@ impl<C: Component> AppRunner<C> {
                     dirty.mark_full();
                 }
 
-                let now = Instant::now();
+                let now = self.clock_now();
                 // A held-back frame joins whatever this pass dirtied, or draws on its own once due.
                 if let Some((level, _, devtools_only)) =
                     paced_frame.take_if(|(_, due, _)| dirty.is_dirty() || now >= *due)
@@ -3628,12 +3634,16 @@ impl<C: Component> AppRunner<C> {
                 }
 
                 #[cfg(feature = "devtools")]
-                if self.devtools_panel_refresh_wait(Instant::now()) == Some(Duration::ZERO) {
-                    self.render_devtools_panel_refresh(&mut terminal)?;
+                {
+                    let now = self.clock_now();
+                    self.note_devtools_staleness(now);
+                    if self.devtools_panel_due(now).is_some_and(|due| due <= now) {
+                        self.render_devtools_panel_refresh(&mut terminal)?;
+                    }
                 }
 
                 if self.host_frame_presented {
-                    frame_clock.presented(Instant::now());
+                    frame_clock.presented(self.clock_now());
                 }
                 if self.frame_rendered {
                     snapshot_answered = self.apply_pending_ui_snapshot_request()?;

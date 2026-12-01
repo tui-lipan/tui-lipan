@@ -139,7 +139,7 @@ impl<C: Component> AppRunner<C> {
         self.devtools_state
             .borrow_mut()
             .push_frame_metrics(crate::devtools::FrameMetrics {
-                timestamp: Instant::now(),
+                timestamp: self.clock_now(),
                 dirty_level: dirty_level_label(draw_mode).to_string(),
                 total_duration,
                 reconcile_duration,
@@ -170,16 +170,13 @@ impl<C: Component> AppRunner<C> {
         self.devtools_input_frame = dirty.devtools_input_only();
     }
 
-    /// How long until the panel should be rebuilt on its own: `Some(ZERO)` when due now, `None`
-    /// when it shows everything there is to show and nothing needs to wake the loop for it.
-    ///
-    /// Folds in the staleness sources that are polled rather than pushed: app metric rows the host
-    /// published and frame samples ageing out of the FPS window.
+    /// Note what made the panel stale without anyone saying so: app metric rows the host published
+    /// and frame samples ageing out of the FPS window.
     #[cfg(feature = "devtools")]
-    pub(crate) fn devtools_panel_refresh_wait(&mut self, now: Instant) -> Option<Duration> {
+    pub(crate) fn note_devtools_staleness(&mut self, now: Instant) {
         let mut state = self.devtools_state.borrow_mut();
         if !state.visible {
-            return None;
+            return;
         }
         if state.app_metrics.take_changed() && state.is_app_tab_active() {
             self.devtools_panel_stale = true;
@@ -187,19 +184,28 @@ impl<C: Component> AppRunner<C> {
         if state.expire_fps_samples(now) && state.is_stats_tab_active() {
             self.devtools_panel_stale = true;
         }
+    }
+
+    /// When the panel should be rebuilt on its own, `now` or earlier being at once, and `None` when
+    /// it shows everything there is to show.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn devtools_panel_due(&self, now: Instant) -> Option<Instant> {
+        let state = self.devtools_state.borrow();
+        if !state.visible {
+            return None;
+        }
         if self.devtools_panel_refresh_now {
-            return Some(Duration::ZERO);
+            return Some(now);
         }
         if self.devtools_panel_stale {
-            let due = self
-                .devtools_panel_refreshed_at
-                .map_or(now, |at| at + DEVTOOLS_PANEL_REFRESH_INTERVAL);
-            return Some(due.saturating_duration_since(now));
+            return Some(
+                self.devtools_panel_refreshed_at
+                    .map_or(now, |at| at + DEVTOOLS_PANEL_REFRESH_INTERVAL),
+            );
         }
         state
             .next_fps_expiry()
             .filter(|_| state.is_stats_tab_active())
-            .map(|expiry| expiry.saturating_duration_since(now))
     }
 
     /// Rebuild the DevTools panel alone and repaint only the cells it covers.
@@ -218,7 +224,7 @@ impl<C: Component> AppRunner<C> {
         }
         self.devtools_panel_stale = false;
         self.devtools_panel_refresh_now = false;
-        self.devtools_panel_refreshed_at = Some(Instant::now());
+        self.devtools_panel_refreshed_at = Some(self.clock_now());
         // The host is shown DevTools' cells, not an app frame: paint observers, captures and frame
         // pacing must not count it, so the app frame state this iteration had is put back after.
         let app_frame_rendered = self.frame_rendered;

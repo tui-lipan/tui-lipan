@@ -2530,7 +2530,7 @@ mod tests {
                             .env()
                             .advance_clock(std::time::Duration::from_millis(100));
                         let mut dirty = DirtyTracker::default();
-                        runner.update_animation_cycle(&mut dirty);
+                        runner.advance_timers(&mut dirty);
                         assert_eq!(
                             dirty.level() == DirtyLevel::PaintOnly,
                             software_blinks && frame % 5 == 0,
@@ -3263,10 +3263,7 @@ mod tests {
             .core
             .ctx
             .set_devtools_metrics(|| [crate::DevToolsMetric::new("Age", "from update")]);
-        assert_eq!(
-            runner.devtools_panel_refresh_wait(Instant::now()),
-            Some(Duration::ZERO)
-        );
+        assert_eq!(panel_wait(&mut runner), Some(Duration::ZERO));
         runner
             .render_devtools_panel_refresh(&mut terminal)
             .expect("panel refresh");
@@ -3290,7 +3287,7 @@ mod tests {
         assert_eq!(runner.presentation.frame.as_deref(), Some(&expected));
 
         // Nothing new to show: nothing to wake for.
-        assert_eq!(runner.devtools_panel_refresh_wait(Instant::now()), None);
+        assert_eq!(panel_wait(&mut runner), None);
 
         // On Stats, a new app frame waits out the refresh interval instead of refreshing at once.
         runner.devtools_state.borrow_mut().set_active_tab(0);
@@ -3300,10 +3297,18 @@ mod tests {
             Duration::ZERO,
             Duration::ZERO,
         );
-        let wait = runner
-            .devtools_panel_refresh_wait(Instant::now())
-            .expect("a recorded frame makes the panel stale");
+        let wait = panel_wait(&mut runner).expect("a recorded frame makes the panel stale");
         assert!(wait > Duration::ZERO && wait <= Duration::from_millis(250));
+    }
+
+    /// How long until the panel is rebuilt on its own, as the loop sees it.
+    #[cfg(feature = "devtools")]
+    fn panel_wait<C: Component>(runner: &mut AppRunner<C>) -> Option<Duration> {
+        let now = runner.clock_now();
+        runner.note_devtools_staleness(now);
+        runner
+            .devtools_panel_due(now)
+            .map(|due| due.saturating_duration_since(now))
     }
 
     /// Using the panel is DevTools' business, not the app's: a panel message rebuilds only the
@@ -3350,7 +3355,7 @@ mod tests {
             "no app frame for a tab switch"
         );
         assert_eq!(
-            runner.devtools_panel_refresh_wait(Instant::now()),
+            panel_wait(&mut runner),
             Some(Duration::ZERO),
             "a tab switch is shown at once, not after the refresh interval"
         );
@@ -3401,10 +3406,7 @@ mod tests {
             DirtyLevel::None,
             "no app frame for the log view"
         );
-        assert_eq!(
-            runner.devtools_panel_refresh_wait(Instant::now()),
-            Some(Duration::ZERO)
-        );
+        assert_eq!(panel_wait(&mut runner), Some(Duration::ZERO));
         runner
             .render_devtools_panel_refresh(&mut terminal)
             .expect("panel refresh");
@@ -3416,7 +3418,7 @@ mod tests {
             Duration::ZERO,
             Duration::ZERO,
         );
-        assert_eq!(runner.devtools_panel_refresh_wait(Instant::now()), None);
+        assert_eq!(panel_wait(&mut runner), None);
 
         // Every input event the panel receives dirties only DevTools' frame, whatever the branch
         // handling it marks; the same event elsewhere, or app work joining it in either order,

@@ -3254,7 +3254,7 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
             crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
         let dirty_level = |runner: &mut AppRunner<Pane>| {
             let mut dirty = DirtyTracker::default();
-            runner.update_animation_cycle(&mut dirty);
+            runner.advance_timers(&mut dirty);
             dirty.level()
         };
 
