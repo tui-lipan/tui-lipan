@@ -5,10 +5,41 @@ use crate::widgets::{TerminalImageCrop, TerminalImagePlacement};
 
 thread_local! {
     static NATIVE_LAYERS_SUPPORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Cells later layers may overwrite one at a time, for the terminal drawing now.
+    static UNCERTAIN_LAYERS: RefCell<Vec<ratatui::layout::Rect>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(super) fn terminal_image_rows_can_batch() -> bool {
-    NATIVE_LAYERS_SUPPORTED.with(|slot| slot.get())
+/// Columns of `span` on row `y` a later layer may overwrite, as half-open runs.
+pub(super) fn uncertain_x_spans(span: (u16, u16), y: u16) -> Vec<(u16, u16)> {
+    UNCERTAIN_LAYERS.with(|slot| {
+        let layers = slot.borrow();
+        let mut covered = Vec::new();
+        let mut left = span.0;
+        for (start, end) in uncovered_x_spans(span.0, span.1, y, &layers) {
+            if left < start {
+                covered.push((left, start));
+            }
+            left = end;
+        }
+        if left < span.1 {
+            covered.push((left, span.1));
+        }
+        covered
+    })
+}
+
+pub(crate) struct UncertainLayerScope(Vec<ratatui::layout::Rect>);
+
+/// Later layers that may paint over the terminal drawing now without exact coverage. Any of them
+/// rules out native placements; only their own cells need individually erasable placements.
+pub(crate) fn uncertain_layer_scope(layers: Vec<ratatui::layout::Rect>) -> UncertainLayerScope {
+    UncertainLayerScope(UNCERTAIN_LAYERS.with(|slot| slot.replace(layers)))
+}
+
+impl Drop for UncertainLayerScope {
+    fn drop(&mut self) {
+        UNCERTAIN_LAYERS.with(|slot| slot.replace(std::mem::take(&mut self.0)));
+    }
 }
 
 pub(crate) struct NativeLayerScope(bool);
@@ -357,6 +388,7 @@ fn native_scene_supported(clip: ratatui::layout::Rect) -> bool {
     if capturing_images()
         || image_support::image_rendering_suspended()
         || !NATIVE_LAYERS_SUPPORTED.with(|slot| slot.get())
+        || UNCERTAIN_LAYERS.with(|slot| !slot.borrow().is_empty())
     {
         return false;
     }
