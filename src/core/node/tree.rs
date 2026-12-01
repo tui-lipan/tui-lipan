@@ -341,6 +341,8 @@ pub(crate) struct NodeTree {
     animated_image_ids: Vec<NodeId>,
     epoch: u32,
     session_now: Instant,
+    /// The size of the area the last layout filled, so the next one can tell a resize from a move.
+    laid_out_size: Option<(u16, u16)>,
     /// Cached tree-ordered focusable node list, lazily populated on first
     /// `focusables()` call per epoch and cleared in `begin_epoch()`.
     cached_focusables: RefCell<Option<Vec<NodeId>>>,
@@ -427,6 +429,7 @@ impl NodeTree {
             animated_image_ids: Vec::new(),
             epoch: 0,
             session_now: Instant::now(),
+            laid_out_size: None,
             cached_focusables: RefCell::new(None),
             tab_drop_bar_ids: Vec::new(),
             cached_tab_drop_areas: RefCell::new(None),
@@ -439,6 +442,13 @@ impl NodeTree {
             #[cfg(feature = "diff-view")]
             diff_line_range_preview: None,
         }
+    }
+
+    /// Record the size of the area this layout fills, and whether it differs from the last one's.
+    pub(crate) fn note_layout_size(&mut self, size: (u16, u16)) -> bool {
+        self.laid_out_size
+            .replace(size)
+            .is_some_and(|last| last != size)
     }
 
     pub(crate) fn set_session_now(&mut self, now: Instant) {

@@ -75,6 +75,7 @@ pub(crate) fn reconcile_with_overlay_bounds(
     let mut overlay_state =
         OverlayState::with_bounds(overlay_bounds, popover_expand_bounds, allow_root_overlays);
     overlay_state.previous_entry_roots = previous_entry_roots;
+    overlay_state.resized = tree.note_layout_size((overlay_bounds.w, overlay_bounds.h));
     let _root_id = {
         let mut ctx = ReconcileCtx {
             tree,
