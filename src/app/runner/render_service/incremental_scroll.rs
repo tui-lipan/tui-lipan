@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::Result;
+use crate::app::runner::presentation::RetainedFrame;
+use crate::backend::ratatui_backend::common::to_ratatui_rect;
 use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
 use crate::core::node::NodeId;
@@ -78,7 +80,7 @@ impl<C: Component> AppRunner<C> {
             return None;
         }
 
-        let snapshot = self.last_frame_snapshot.as_ref()?;
+        let snapshot = self.presentation.frame.as_ref()?;
         if snapshot.area != frame_area {
             return None;
         }
@@ -200,11 +202,11 @@ impl<C: Component> AppRunner<C> {
         terminal: &mut crate::backend::ratatui_backend::Terminal,
         ctx: &RenderContext<'_>,
         plan: &IncrementalScrollPlan,
-        last_snapshot: &mut Buffer,
+        retained: &mut RetainedFrame,
         diff_snapshot: &mut Buffer,
         _cursor_requested: bool,
     ) -> Result<()> {
-        diff_snapshot.clone_from(last_snapshot);
+        diff_snapshot.clone_from(retained);
 
         let exposed_rows = if plan.delta_rows > 0 {
             plan.scroll_rows.end - plan.delta_rows as u16..plan.scroll_rows.end
@@ -213,13 +215,25 @@ impl<C: Component> AppRunner<C> {
         };
         {
             let mut frame = terminal.get_frame();
+            let mut extras = retained.extras().clone();
+            extras.scroll(&plan.scroll_rows, plan.delta_rows);
+            let regions = plan.repaint_regions.iter();
+            let regions: Vec<_> = regions.map(|region| to_ratatui_rect(*region)).collect();
             {
                 let rendered = frame.buffer_mut();
-                rendered.clone_from(last_snapshot);
+                rendered.clone_from(retained);
                 apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows, &exposed_rows);
+                // The regions are painted over what they hold, which may stay.
+                for &region in &regions {
+                    extras.embed(rendered, region, &ctx.extras);
+                }
             }
             render_regions(&mut frame, ctx, &plan.repaint_regions);
-            last_snapshot.clone_from(frame.buffer_mut());
+            let painted = ctx.extras.take();
+            for &region in &regions {
+                extras.replace_area(region, &painted);
+            }
+            retained.replace(frame.buffer_mut(), extras);
         }
 
         // The diff baseline is what the terminal shows once it has run the
@@ -232,7 +246,7 @@ impl<C: Component> AppRunner<C> {
             &exposed_rows,
         );
 
-        let updates = diff_snapshot.diff(last_snapshot);
+        let updates = diff_snapshot.diff(retained);
 
         if plan.delta_rows > 0 {
             terminal

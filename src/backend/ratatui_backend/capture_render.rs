@@ -8,7 +8,7 @@ use crate::app::ContrastPolicy;
 use crate::app::caret::active_caret;
 use crate::capture::{CapturedCell, CapturedFrame, CursorShape, CursorState};
 use crate::core::node::{NodeId, NodeTree};
-use crate::host::CellGrid;
+use crate::host::{CellGrid, Cursor};
 use crate::style::{CaretShape, Rect, Style};
 use crate::widgets::TextAreaVimMode;
 
@@ -170,6 +170,21 @@ fn draw_offscreen(
     }
 }
 
+/// The whole frame `ctx` paints, to hold a partial paint to.
+#[cfg(test)]
+pub(crate) fn paint_offscreen(
+    area: ratatui::layout::Rect,
+    ctx: &RenderContext<'_>,
+) -> RenderedBuffer {
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: area.width,
+        h: area.height,
+    };
+    draw_offscreen(viewport, ctx, None, None, |_| {})
+}
+
 /// Capture what the live runner draws with `ctx`, as a [`CapturedFrame`].
 ///
 /// `ctx` is the runner's own render context, so blink, effect phase, contrast, selection, copy
@@ -320,26 +335,13 @@ fn captured_frame(
     #[cfg(not(feature = "terminal-images"))]
     let images = Vec::new();
 
-    let caret = active_caret(tree, focused, static_caret_node, vim_mode);
-    let cursor = rendered.cursor.map(|pos| {
-        let cursor = CursorState::new(pos.x, pos.y);
-        match caret {
-            // `TerminalDefault` defers to a terminal the capture does not have, so it keeps the
-            // default steady block (or steady bar when preserved statically).
-            Some((caret, is_static)) if !caret.shape.is_terminal_default() => cursor
-                .shape(match caret.shape {
-                    CaretShape::Bar => CursorShape::Bar,
-                    CaretShape::Underline => CursorShape::Underline,
-                    CaretShape::Block | CaretShape::TerminalDefault => CursorShape::Block,
-                })
-                .blinking(caret.blinking && !is_static)
-                .color(caret.color),
-            Some((caret, true)) => cursor
-                .shape(CursorShape::Bar)
-                .blinking(false)
-                .color(caret.color),
-            Some((caret, false)) => cursor.color(caret.color),
-            None => cursor,
+    let cursor = rendered.cursor.map(|position| {
+        let cursor = frame_cursor(tree, focused, static_caret_node, vim_mode, position);
+        // A shape left to the host is a steady block in a capture, which has no host.
+        let state = CursorState::new(cursor.column, cursor.row).color(cursor.color);
+        match cursor.shape {
+            Some(shape) => state.shape(shape).blinking(cursor.blinking),
+            None => state,
         }
     });
 
@@ -351,6 +353,28 @@ fn captured_frame(
         cursor,
         images,
     }
+}
+
+/// The cursor a frame shows at `position`, with the look of the caret that asked for it.
+pub(crate) fn frame_cursor(
+    tree: &NodeTree,
+    focused: Option<NodeId>,
+    static_caret_node: Option<NodeId>,
+    vim_mode: Option<TextAreaVimMode>,
+    position: Position,
+) -> Cursor {
+    let mut cursor = Cursor::new(position.x, position.y);
+    if let Some((caret, is_static)) = active_caret(tree, focused, static_caret_node, vim_mode) {
+        cursor.shape = match caret.shape {
+            CaretShape::Bar => Some(CursorShape::Bar),
+            CaretShape::Underline => Some(CursorShape::Underline),
+            CaretShape::Block => Some(CursorShape::Block),
+            CaretShape::TerminalDefault => is_static.then_some(CursorShape::Bar),
+        };
+        cursor.blinking = caret.blinking && !is_static;
+        cursor.color = caret.color;
+    }
+    cursor
 }
 
 /// Turn the images drawn during a capture into the frame's image layer.

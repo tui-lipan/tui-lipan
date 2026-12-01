@@ -16,6 +16,7 @@ use std::cell::Cell as StdCell;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
+use crate::app::runner::presentation::RetainedFrame;
 use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
 use crate::core::node::NodeId;
@@ -177,7 +178,8 @@ where
             return Err(DamageRejection::NodeMissing);
         }
         let snapshot = self
-            .last_frame_snapshot
+            .presentation
+            .frame
             .as_ref()
             .ok_or(DamageRejection::NoMatchingRetainedFrame)?;
         if *snapshot.area() != frame_area || frame_area.width == 0 || frame_area.height == 0 {
@@ -428,7 +430,7 @@ where
             let area = RatatuiRect::new(area.x as u16, area.y as u16, area.w, area.h);
             merge_area(&mut planned, area);
         }
-        let snapshot = self.last_frame_snapshot.as_ref();
+        let snapshot = self.presentation.frame.as_ref();
         // An area as wide as the frame is a band of rows, and bands already join their neighbours.
         planned.retain(|area| {
             let whole_rows = area.width >= frame_area.width
@@ -487,11 +489,11 @@ where
         #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
-        let output_epoch = terminal.backend().output_epoch();
         let frame_area = terminal.get_frame().area();
         let cursor_position = StdCell::new(None);
         let mut snapshot = self
-            .last_frame_snapshot
+            .presentation
+            .frame
             .take()
             .expect("the plan proved a retained frame of this geometry");
 
@@ -526,9 +528,10 @@ where
             cursor_position.set(self.recorded_caret);
         }
         self.recorded_caret = cursor_position.get();
+        let mut caret = None;
         let placed = if result.is_ok() {
             self.observe_cursor_trail(cursor_position.get());
-            let caret = cursor_position
+            caret = cursor_position
                 .get()
                 .filter(|_| !self.cursor_trail.hides_caret());
             place_caret(terminal, caret)
@@ -540,7 +543,7 @@ where
             crossterm::style::Print("\x1b[?2026l")
         )?;
 
-        self.last_frame_snapshot = Some(snapshot);
+        self.presentation.frame = Some(snapshot);
         // A continuously animated spinner may run for hours without a full paint. Retain each
         // physical row only once, rather than accumulating one entry per animation frame.
         for row in painted {
@@ -561,16 +564,12 @@ where
             self.core.ctx.host_cursor_style(),
             &self.widgets.text_area_vim_state,
         )?;
-        terminal.backend_mut().finish_output_frame(output_frame)?;
-        self.host_frame_presented = terminal.backend().output_epoch() == output_epoch;
+        #[cfg(test)]
+        self.assert_frame_is_a_full_paint();
+        self.set_presented_cursor(frame_area, caret);
         #[cfg(feature = "terminal")]
-        if self.host_frame_presented {
-            self.core
-                .ctx
-                .env()
-                .terminal_presentation_observers
-                .deliver(presentations.take());
-        }
+        self.presentation.hold_tokens(presentations.take());
+        self.present_to_terminal(terminal, output_frame)?;
         // Deliberately no `swap_buffers`. Ratatui's current buffer was borrowed as scratch and put
         // back as it was found; its previous buffer still describes the last full draw, and
         // `host_patched_rows` is what reconciles that with the rows written here.
@@ -587,7 +586,7 @@ where
 pub(super) fn patch_rows<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
     ctx: &RenderContext<'_>,
-    snapshot: &mut Buffer,
+    snapshot: &mut RetainedFrame,
     frame_area: RatatuiRect,
     rows: std::ops::Range<u16>,
 ) -> std::result::Result<(), B::Error> {
@@ -608,7 +607,7 @@ pub(super) fn patch_rows<B: Backend>(
 pub(super) fn patch_area<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
     ctx: &RenderContext<'_>,
-    snapshot: &mut Buffer,
+    snapshot: &mut RetainedFrame,
     area: RatatuiRect,
 ) -> std::result::Result<bool, B::Error> {
     paint_and_send(terminal, ctx, snapshot, area, true)
@@ -626,7 +625,7 @@ pub(super) fn patch_area<B: Backend>(
 fn paint_and_send<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
     ctx: &RenderContext<'_>,
-    snapshot: &mut Buffer,
+    snapshot: &mut RetainedFrame,
     area: RatatuiRect,
     check_edges: bool,
 ) -> std::result::Result<bool, B::Error> {
@@ -679,7 +678,7 @@ fn paint_and_send<B: Backend>(
         terminal.backend_mut().draw(updates.into_iter())?;
     }
     // The host has these cells. Recording them cannot wait for the rest of the frame to succeed.
-    write_area(snapshot, &next);
+    snapshot.patch(&next, &ctx.extras.take());
     Ok(true)
 }
 

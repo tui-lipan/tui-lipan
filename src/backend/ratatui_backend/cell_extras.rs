@@ -9,7 +9,8 @@
 //!
 //! [`PaintExtras::settle`] ends a paint. It moves everything into a [`CellExtras`] table and
 //! leaves the buffer as Ratatui would have had it, so neither diffing nor the bytes a terminal
-//! receives depend on any of this.
+//! receives depend on any of this. [`CellExtras::embed`] is the inverse, for a paint that starts
+//! from cells already settled.
 
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
@@ -159,6 +160,7 @@ pub(crate) struct PaintExtras {
 
 impl PaintExtras {
     /// Give the underlined cells among `columns` of `row` an underline's shape and color.
+    #[cfg(feature = "terminal")]
     pub(crate) fn underline(
         &self,
         buffer: &mut Buffer,
@@ -175,6 +177,7 @@ impl PaintExtras {
     }
 
     /// Make `columns` of `row` part of `link`, as they are painted now.
+    #[cfg(feature = "terminal")]
     pub(crate) fn link(
         &self,
         buffer: &mut Buffer,
@@ -280,6 +283,125 @@ impl CellExtras {
 
     pub(crate) fn row(&self, row: u16) -> &[(u16, CellExtra)] {
         self.rows.get(&row).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The columns of `row` that `columns` covers.
+    fn within(&self, row: u16, columns: Range<u16>) -> &[(u16, CellExtra)] {
+        let entries = self.row(row);
+        let start = entries.partition_point(|(x, _)| *x < columns.start);
+        let end = entries.partition_point(|(x, _)| *x < columns.end);
+        entries.get(start..end).unwrap_or(&[])
+    }
+
+    pub(crate) fn get(&self, x: u16, y: u16) -> Option<&CellExtra> {
+        let row = self.row(y);
+        let index = row.binary_search_by_key(&x, |(at, _)| *at).ok()?;
+        row.get(index).map(|(_, extra)| extra)
+    }
+
+    /// The columns of `row`, among `columns`, between the first and last where `other` differs.
+    pub(crate) fn changed(
+        &self,
+        other: &Self,
+        row: u16,
+        columns: &Range<u16>,
+    ) -> Option<Range<u16>> {
+        let here = self.within(row, columns.clone());
+        let there = other.within(row, columns.clone());
+        if here == there {
+            return None;
+        }
+        let prefix = here.iter().zip(there).take_while(|(a, b)| a == b).count();
+        let (here, there) = (&here[prefix..], &there[prefix..]);
+        let suffix = here
+            .iter()
+            .rev()
+            .zip(there.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let rest = |entries: &[(u16, CellExtra)]| {
+            let entries = &entries[..entries.len() - suffix];
+            Some((entries.first()?.0, entries.last()?.0))
+        };
+        match (rest(here), rest(there)) {
+            (Some(a), Some(b)) => Some(a.0.min(b.0)..a.1.max(b.1) + 1),
+            (Some(a), None) | (None, Some(a)) => Some(a.0..a.1 + 1),
+            (None, None) => None,
+        }
+    }
+
+    /// Replace what `area` holds with what `other` holds there.
+    pub(crate) fn replace_area(&mut self, area: RRect, other: &Self) {
+        if self.is_empty() && other.is_empty() {
+            return;
+        }
+        for y in area.top()..area.bottom() {
+            let columns = area.left()..area.right();
+            let next = other.within(y, columns.clone());
+            match self.rows.get_mut(&y) {
+                Some(row) => {
+                    let start = row.partition_point(|(x, _)| *x < columns.start);
+                    let end = row.partition_point(|(x, _)| *x < columns.end);
+                    row.splice(start..end, next.iter().cloned());
+                    if row.is_empty() {
+                        self.rows.remove(&y);
+                    }
+                }
+                None if !next.is_empty() => {
+                    self.rows.insert(y, next.to_vec());
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Move `rows` up by `delta` rows, or down when it is negative. What leaves the range is
+    /// dropped and the rows exposed hold nothing.
+    pub(crate) fn scroll(&mut self, rows: &Range<u16>, delta: i16) {
+        if self.is_empty() {
+            return;
+        }
+        let moved: Vec<_> = rows
+            .clone()
+            .filter_map(|row| self.rows.remove(&row).map(|entries| (row, entries)))
+            .collect();
+        for (row, entries) in moved {
+            let Ok(target) = u16::try_from(i32::from(row) - i32::from(delta)) else {
+                continue;
+            };
+            if rows.contains(&target) {
+                self.rows.insert(target, entries);
+            }
+        }
+    }
+
+    /// Put `area`'s extras back into the settled cells of `buffer`, for a paint over them.
+    pub(crate) fn embed(&self, buffer: &mut Buffer, area: RRect, paint: &PaintExtras) {
+        let area = area.intersection(buffer.area);
+        for y in area.top()..area.bottom() {
+            for (x, extra) in self.within(y, area.left()..area.right()) {
+                let cell = &mut buffer[(*x, y)];
+                self::embed(cell, extra);
+                if let Some(link) = &extra.link {
+                    paint.link_cell(cell, (*x, y), link);
+                }
+            }
+        }
+    }
+}
+
+/// Put an extra back into a settled cell, except its link, which belongs to a position.
+pub(crate) fn embed(cell: &mut BufferCell, extra: &CellExtra) {
+    if extra.underline.is_some() || extra.underline_color.is_some() {
+        set_underline(
+            cell,
+            extra.underline.unwrap_or(UnderlineStyle::Single),
+            extra.underline_color,
+        );
     }
 }
 
@@ -411,5 +533,27 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert_eq!(curly, "cdfg", "{:?}", grid.row(0).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_table_keeps_up_with_moves_and_comes_back_from_a_buffer() {
+        let painted = paint(pane(DECORATED).into());
+        let area = painted.buffer.area;
+        let links = PaintExtras::default();
+        let mut buffer = painted.buffer.clone();
+        painted.extras.embed(&mut buffer, area, &links);
+        assert_ne!(buffer, painted.buffer);
+        links.settle(&mut buffer, [area]);
+        assert_eq!(buffer, painted.buffer);
+        assert_eq!(links.take(), painted.extras);
+
+        let mut moved = painted.extras.clone();
+        moved.scroll(&(0..2), -1);
+        assert!(moved.row(0).is_empty());
+        assert_eq!(moved.row(1), painted.extras.row(0));
+        moved.replace_area(RRect::new(1, 1, 11, 1), &CellExtras::default());
+        assert_eq!(moved.row(1), &painted.extras.row(0)[..1]);
+        moved.scroll(&(0..2), -1);
+        assert_eq!(moved, CellExtras::default());
     }
 }

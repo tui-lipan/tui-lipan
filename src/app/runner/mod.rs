@@ -77,6 +77,7 @@ mod key_dispatch;
 mod messages;
 mod mouse_clicks;
 mod overlay;
+pub(crate) mod presentation;
 mod render_service;
 mod scroll_optimize;
 mod surface_driver;
@@ -688,13 +689,13 @@ pub struct AppRunner<C: Component> {
     /// Cached terminal cells for `DragPreview::SourceSnapshot` after the source subtree is collapsed.
     pub(crate) dnd_snapshot_cells:
         std::cell::RefCell<Option<(u16, u16, Vec<ratatui::buffer::Cell>)>>,
-    /// Copy of the last presented terminal buffer for scroll fast paths.
     frame_rendered: bool,
     /// Reconcile without drawing: more keyboard input is queued, and this pass's frame
     /// is presented together with that input's.
     skip_draw: bool,
     host_frame_presented: bool,
-    pub(crate) last_frame_snapshot: Option<ratatui::buffer::Buffer>,
+    /// The latest paint, and what of it the host has not shown.
+    pub(crate) presentation: presentation::Presentation,
     #[cfg(feature = "terminal-images")]
     graphics_plan_epoch: Option<graphics_plan::GraphicsPresentationEpochs>,
     #[cfg(feature = "terminal-images")]
@@ -1051,7 +1052,7 @@ impl<C: Component> AppRunner<C> {
             frame_rendered: false,
             skip_draw: false,
             host_frame_presented: false,
-            last_frame_snapshot: None,
+            presentation: Default::default(),
             #[cfg(feature = "terminal-images")]
             graphics_plan_epoch: None,
             #[cfg(feature = "terminal-images")]
@@ -3468,7 +3469,7 @@ impl<C: Component> AppRunner<C> {
                                 self.surface.inline.transcript_reset_pending = true;
                                 self.surface.inline.expanded_live_viewport_height = 0;
                                 self.surface.inline.last_terminal_size = (0, 0);
-                                self.last_frame_snapshot = None;
+                                self.presentation.invalidate();
                                 self.scroll_diff_snapshot = None;
                                 self.last_scroll_frames.clear();
                                 crate::debug::internal_log!(
@@ -3627,7 +3628,7 @@ impl<C: Component> AppRunner<C> {
                                 terminal.backend_mut().invalidate_host_state();
                             }
                             invalidate_previous_frame(&mut terminal);
-                            self.last_frame_snapshot = None;
+                            self.presentation.invalidate();
                             self.scroll_diff_snapshot = None;
                         }
                         self.render(&mut terminal)?;

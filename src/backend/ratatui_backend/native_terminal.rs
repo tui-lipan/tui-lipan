@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::app::context::SurfaceMode;
+use crate::host::PresentOutcome;
 use crate::style::{
     drain_pending_terminal_responses, flush_pending_terminal_responses_on_exit, host_renders_utf8,
     query_host_capabilities_with,
@@ -433,7 +434,11 @@ impl<W: io::Write> HostBackend<W> {
         })
     }
 
-    pub(crate) fn finish_output_frame(&mut self, mut frame: HostFrame) -> io::Result<()> {
+    /// Flush what the frame wrote. Only then is it known whether the terminal took all of it.
+    pub(crate) fn finish_output_frame(
+        &mut self,
+        mut frame: HostFrame,
+    ) -> io::Result<PresentOutcome> {
         frame.active.set(false);
         self.flush_frame()?;
         frame.committed = frame.epoch == self.output_epoch();
@@ -449,8 +454,9 @@ impl<W: io::Write> HostBackend<W> {
                         .min(u128::from(u64::MAX)) as u64
                 });
             }
+            return Ok(PresentOutcome::Presented);
         }
-        Ok(())
+        Ok(PresentOutcome::Lost)
     }
 
     #[cfg(feature = "terminal-images")]
@@ -515,8 +521,8 @@ impl<W: io::Write> HostBackend<W> {
         if let Some((_, _, ready)) = self.pending_scene.as_mut() {
             *ready = true;
         }
-        self.finish_output_frame(output_frame)?;
-        Ok(if epoch == self.dropped.load(Ordering::Relaxed) {
+        let outcome = self.finish_output_frame(output_frame)?;
+        Ok(if outcome == PresentOutcome::Presented {
             crate::core::terminal_metrics::update(|metrics| metrics.graphics_direct += 1);
             GraphicsPresentation::Written
         } else {

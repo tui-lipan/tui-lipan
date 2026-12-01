@@ -68,6 +68,7 @@ Primary runtime modules:
 | Overlay state and routing | `src/overlay.rs`, app runner overlay handlers |
 | Internal terminal backend | `src/backend/ratatui_backend/` |
 | Headless test runtime | `src/test_backend.rs` |
+| Host API | `src/host/` |
 | Widgets | `src/widgets/` |
 | Styling and themes | `src/style/` |
 
@@ -254,6 +255,33 @@ Render invalidation has three broad levels:
 
 Renderer responsibilities include clipping, overlay clears, chrome frames,
 scrollbars, and widget-specific painting.
+
+### Frame contract
+
+A draw paints into Ratatui's buffer, and the paint goes into the runner's `Presentation`
+(`src/app/runner/presentation.rs`): the retained frame, what of it the host has not shown, and the
+presentation tokens that wait for that. Frames are handed out under a generation
+([`host::PresentationFrame`](hosting.md)). The terminal answers `Presented` only when the flush
+succeeded and nothing of the frame was discarded, and `Lost` otherwise. Image uploads and retired
+placements wait for the same flush.
+
+`host::CellGrid` reads Ratatui's buffer in place. On a full 400x120 frame, reading every cell
+takes about 0.25 ms and copying it into a buffer of our own about 0.4 ms, so there is no second
+buffer.
+
+Underline shapes, a pane's underline colors and OSC 8 links do not fit a Ratatui cell, and no
+terminal is sent them. `cell_extras.rs` keeps them:
+
+- While painting, they travel inside the cell in unused modifier bits, so whatever moves, blends,
+  copies or overwrites a cell takes them along. A link is kept by position and holds only while
+  the cell keeps its mark and its glyph.
+- `render` and `render_regions` settle them into a sparse table and clear the bits before
+  anything diffs the buffer.
+- `RetainedFrame` owns cells and table after that. Scrolls and partial paints go through it, and
+  it records damage by comparing.
+
+In tests, every partial paint is compared with a full one, and every frame's damage is applied to
+what the previous frame showed.
 
 ## Overlays
 

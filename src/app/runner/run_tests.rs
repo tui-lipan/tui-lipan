@@ -2029,7 +2029,7 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
     init_runner(&mut runner, component, viewport);
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 12).unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
-    let initial = runner.last_frame_snapshot.clone().unwrap();
+    let initial = runner.presentation.frame.clone().unwrap();
     let view_count = views.get();
     for tick in (2..=80).step_by(2) {
         runner.animation.spinner_frame = tick;
@@ -2038,7 +2038,7 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
         assert_eq!(runner.host_patched_rows, vec![0]);
         assert!(runner.animation.paint_damage.nodes.is_empty());
         assert_eq!(views.get(), view_count);
-        let frame = runner.last_frame_snapshot.as_ref().unwrap();
+        let frame = runner.presentation.frame.as_ref().unwrap();
         for y in 1..12 {
             for x in 0..40 {
                 assert_eq!(frame[(x, y)], initial[(x, y)], "unchanged cell {x},{y}");
@@ -2046,9 +2046,9 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
         }
     }
     // Includes returning to the original glyph, followed by Ratatui's ordinary full diff.
-    let patched = runner.last_frame_snapshot.clone().unwrap();
+    let patched = runner.presentation.frame.clone().unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
-    assert_eq!(runner.last_frame_snapshot.as_ref(), Some(&patched));
+    assert_eq!(runner.presentation.frame.as_ref(), Some(&patched));
     assert!(runner.host_patched_rows.is_empty());
 }
 

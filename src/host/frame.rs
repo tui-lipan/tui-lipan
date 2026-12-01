@@ -48,9 +48,33 @@ pub struct Surface<'a> {
     pub damage: Damage<'a>,
 }
 
+impl<'a> Surface<'a> {
+    /// The one surface of a frame that is not split.
+    pub(crate) fn whole(cells: CellGrid<'a>, damage: Damage<'a>, cell: PixelSize) -> Self {
+        Self {
+            id: SurfaceId::FRAME,
+            origin: PixelPoint::default(),
+            clip: PixelRect {
+                x: 0,
+                y: 0,
+                width: u32::from(cells.width()) * cell.width,
+                height: u32::from(cells.height()) * cell.height,
+            },
+            opacity: 1.0,
+            cells,
+            damage,
+        }
+    }
+}
+
 /// Names a [`Surface`] across frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SurfaceId(u64);
+
+impl SurfaceId {
+    /// The surface holding the whole frame, for a host that takes one.
+    pub(crate) const FRAME: Self = Self(0);
+}
 
 /// A position in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -119,6 +143,20 @@ pub struct Cursor {
     pub color: Option<Color>,
     /// Whether it blinks. A blinking cursor's dark phase is a frame without one.
     pub blinking: bool,
+}
+
+impl Cursor {
+    /// A cursor in the one surface of a frame that is not split.
+    pub(crate) fn new(column: u16, row: u16) -> Self {
+        Self {
+            surface: SurfaceId::FRAME,
+            column,
+            row,
+            shape: None,
+            color: None,
+            blinking: false,
+        }
+    }
 }
 
 /// What became of a frame a host was given.
@@ -243,7 +281,8 @@ impl<'a> Iterator for CellRow<'a> {
 
 impl ExactSizeIterator for CellRow<'_> {}
 
-fn cell_width(cell: &Cell) -> u16 {
+/// Columns the glyph in `cell` covers, as Ratatui lays it out.
+pub(crate) fn cell_width(cell: &Cell) -> u16 {
     if let CellDiffOption::ForcedWidth(width) = cell.diff_option {
         return width.get();
     }
@@ -370,6 +409,7 @@ pub struct Hyperlink {
 }
 
 impl Hyperlink {
+    #[cfg(feature = "terminal")]
     pub(crate) fn new(pane: NodeId, uri: Arc<str>) -> Self {
         Self { pane, uri }
     }
