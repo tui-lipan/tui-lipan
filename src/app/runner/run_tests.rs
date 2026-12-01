@@ -15174,6 +15174,47 @@ fn inline_auto_height_keeps_a_position_transition_until_the_host_resizes() {
     assert_eq!(ended.get(), 1);
 }
 
+#[cfg(feature = "devtools")]
+#[test]
+fn devtools_refresh_keeps_inline_position_transitions_running() {
+    let shifted = Rc::new(Cell::new(false));
+    let ended = Rc::new(Cell::new(0));
+    let mut runner = AppRunner::new(
+        App::new().inline_ephemeral(InlineHeight::Fixed(8)),
+        AnimatedPositionSmoke {
+            shifted: shifted.clone(),
+            ended: ended.clone(),
+            duration: Duration::from_millis(100),
+            shifted_height: 1,
+        },
+        (),
+    );
+    assert!(runner.set_devtools_visible(true));
+    runner.core.init();
+    runner.skip_draw = true;
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 24).unwrap();
+    runner.render(&mut terminal).unwrap();
+    assert!(runner.core.extra_root_scope().is_some());
+
+    for (index, (is_shifted, offset)) in [(true, -10), (false, 10)].into_iter().enumerate() {
+        shifted.set(is_shifted);
+        runner.render(&mut terminal).unwrap();
+        assert_eq!(
+            animated_node_by_key(&runner, "moving").visual_position_offset_cells(),
+            (offset, 0)
+        );
+
+        runner.render_devtools_panel_refresh(&mut terminal).unwrap();
+        assert_eq!(
+            animated_node_by_key(&runner, "moving").visual_position_offset_cells(),
+            (offset, 0)
+        );
+        assert_eq!(ended.get() as usize, index);
+        runner.update_animated_widgets(Duration::from_millis(100));
+        assert_eq!(ended.get() as usize, index + 1);
+    }
+}
+
 #[test]
 fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
     for app in [

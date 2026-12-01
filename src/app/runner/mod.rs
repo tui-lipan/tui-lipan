@@ -2603,6 +2603,7 @@ impl<C: Component> AppRunner<C> {
                 }
 
                 // Perform an initial render pass to build the tree and resolve focus.
+                self.core.note_layout_host_size(size.width, size.height);
                 self.push_drag_layout_collapse_hint();
                 self.core.render_element(
                     bounds,
