@@ -382,3 +382,29 @@ fn an_idle_inline_app_hears_of_all_background_work() {
     let pty = Pty::run("an_idle_inline_app_hears_of_all_background_work", "waiting");
     pty.wait_for(0, "########");
 }
+
+/// A stop that nobody is there to continue from, as in a process group of its own, comes to nothing.
+/// The app does not run on the thread signals go to first.
+#[test]
+fn a_stop_request_is_carried_out_once() {
+    if is_app() {
+        std::thread::spawn(|| App::new().mount(Asks).run().expect("run"))
+            .join()
+            .expect("the app");
+        return;
+    }
+    let mut pty = Pty::run("a_stop_request_is_carried_out_once", "asks");
+    for _ in 0..5 {
+        let mark = pty.mark();
+        // SAFETY: a plain syscall on a job of ours.
+        unsafe { libc::kill(pty.job(), libc::SIGTSTP) };
+        pty.wait_for(mark, "\x1b[?1049h");
+        std::thread::sleep(Duration::from_millis(100));
+        let shown = pty.shown.lock().unwrap();
+        let left = shown[mark..].windows(8).filter(|w| *w == b"\x1b[?1049l");
+        assert_eq!(left.count(), 1);
+    }
+    let mark = pty.mark();
+    pty.type_bytes(b"a");
+    pty.wait_for(mark, "\x07");
+}

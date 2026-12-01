@@ -306,11 +306,17 @@ pub(crate) fn stop_until_continued() {
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     {
         set_stop_dispositions(StopDispositions::Default);
-        // SAFETY: `killpg(0, …)` targets the caller's own process group and
-        // takes no pointers. It returns once we are continued (`SIGCONT`).
+        // SAFETY: `killpg(0, …)` targets the caller's own process group, `pthread_kill` this
+        // thread, and neither takes pointers.
         #[allow(unsafe_code)]
         unsafe {
-            libc::killpg(0, libc::SIGTSTP)
+            // Any thread of ours may get it, at any time after this returns, and the runner's
+            // handler would take it for another request once that is back in place.
+            libc::killpg(0, libc::SIGTSTP);
+            // This thread gets this one before the call returns, which it does once we are
+            // continued (`SIGCONT`). That discards the other if nobody has taken it yet; when there
+            // is nothing to stop for, as in an orphaned process group, this thread takes both.
+            libc::pthread_kill(libc::pthread_self(), libc::SIGTSTP);
         };
         set_stop_dispositions(StopDispositions::Runner);
     }
