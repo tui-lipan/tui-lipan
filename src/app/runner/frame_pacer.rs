@@ -5,6 +5,7 @@ use web_time::Instant;
 use super::DirtyLevel;
 use super::frame_clock::FrameClock;
 use crate::app::interaction_state::DirtyTracker;
+use crate::core::node::NodeId;
 
 /// How long queued keyboard input may hold back a frame. A burst (an unbracketed paste, key repeat,
 /// scripted input) shows once at its end; a stream that never empties the queue still presents at
@@ -17,6 +18,13 @@ const ANSWER_WINDOW: Duration = Duration::from_millis(50);
 /// How long an app that is behind goes between frames that answer nothing. What drawing them more
 /// often took would leave it further behind.
 const BEHIND_INTERVAL: Duration = Duration::from_millis(33);
+
+/// The pane that has the focus, and how often it has changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PaneOutput {
+    pub(super) pane: NodeId,
+    pub(super) changes: u64,
+}
 
 /// A frame still to be drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +55,10 @@ pub(super) struct FramePacer {
     answer_until: Option<Instant>,
     /// Input came since the last frame.
     unanswered: bool,
+    /// The pane that input went to as it was then, until a frame shows what it wrote since.
+    echo_of: Option<PaneOutput>,
+    /// It has written something since.
+    echoed: bool,
     /// When the last frame was shown.
     shown: Option<Instant>,
 }
@@ -60,14 +72,27 @@ impl FramePacer {
             paced: None,
             answer_until: None,
             unanswered: false,
+            echo_of: None,
+            echoed: false,
             shown: None,
         }
     }
 
-    /// Input came that the user waits to see answered.
-    pub(super) fn input_arrived(&mut self, now: Instant) {
+    /// Input came that the user waits to see answered, for `pane` if that has the focus.
+    pub(super) fn input_arrived(&mut self, pane: Option<PaneOutput>, now: Instant) {
         self.answer_until = Some(now + ANSWER_WINDOW);
         self.unanswered = true;
+        self.echo_of = pane;
+        self.echoed = false;
+    }
+
+    /// What `pane`, which has the focus, has come to. Its answer to input is worth a frame of its
+    /// own: the one that answered the input itself was drawn before.
+    pub(super) fn pane_came_to(&mut self, pane: Option<PaneOutput>) {
+        self.echoed = self
+            .echo_of
+            .zip(pane)
+            .is_some_and(|(before, now)| before.pane == now.pane && before != now);
     }
 
     /// When the frame held for the frame clock is due.
@@ -115,9 +140,10 @@ impl FramePacer {
         let due = self
             .clock
             .due(frame.continuous && (behind || !answering), now);
+        let answers = self.unanswered || (self.echoed && answering);
         let spared = self
             .shown
-            .filter(|_| behind && frame.continuous && !self.unanswered)
+            .filter(|_| behind && frame.continuous && !answers)
             .map(|shown| shown + BEHIND_INTERVAL)
             .filter(|due| now < *due);
         let Some(due) = due.max(spared) else {
@@ -137,6 +163,9 @@ impl FramePacer {
     pub(super) fn presented(&mut self, now: Instant) {
         self.clock.presented(now);
         self.unanswered = false;
+        if std::mem::take(&mut self.echoed) {
+            self.echo_of = None;
+        }
         self.shown = Some(now);
     }
 }
@@ -218,7 +247,7 @@ mod tests {
         };
         assert!(!pacer.hold(answer, false, start + ms(1)));
 
-        pacer.input_arrived(start + ms(1));
+        pacer.input_arrived(None, start + ms(1));
         assert!(
             !pacer.hold(PAINT, false, start + ms(2)),
             "from another thread"
@@ -265,7 +294,7 @@ mod tests {
         assert_eq!(pacer.deadline(), Some(start + BEHIND_INTERVAL));
         assert!(!pacer.hold(PAINT, false, start + INTERVAL));
 
-        pacer.input_arrived(start);
+        pacer.input_arrived(None, start);
         assert!(!pacer.hold(PAINT, false, start + ms(1)));
         assert!(pacer.hold(PAINT, true, start + ms(1)));
         assert_eq!(pacer.deadline(), Some(start + INTERVAL));
@@ -274,6 +303,45 @@ mod tests {
         assert!(
             pacer.hold(PAINT, true, start + INTERVAL * 2),
             "it was answered"
+        );
+    }
+
+    #[test]
+    fn a_pane_that_echoes_input_gets_one_frame_more_for_it() {
+        let pane = |index, changes| {
+            let pane = NodeId {
+                index,
+                generation: 0,
+            };
+            Some(PaneOutput { pane, changes })
+        };
+        let start = Instant::now();
+        let after = |frames: u32| start + INTERVAL * frames;
+        let mut pacer = FramePacer::new(INTERVAL);
+        pacer.presented(start);
+        pacer.input_arrived(pane(0, 7), start);
+        pacer.pane_came_to(pane(0, 7));
+        assert!(!pacer.hold(PAINT, true, after(1)), "the input's own frame");
+        pacer.presented(after(1));
+
+        pacer.pane_came_to(pane(0, 7));
+        assert!(pacer.hold(PAINT, true, after(2)), "others wrote");
+        pacer.pane_came_to(pane(1, 8));
+        assert!(pacer.hold(PAINT, true, after(2)), "another has the focus");
+        pacer.pane_came_to(pane(0, 8));
+        assert!(!pacer.hold(PAINT, true, after(2)));
+        pacer.presented(after(2));
+
+        pacer.pane_came_to(pane(0, 9));
+        assert!(pacer.hold(PAINT, true, after(3)), "it had its frame");
+        pacer.input_arrived(pane(0, 9), after(3));
+        pacer.presented(after(3));
+        let late = after(3) + ANSWER_WINDOW;
+        pacer.presented(late);
+        pacer.pane_came_to(pane(0, 10));
+        assert!(
+            pacer.hold(PAINT, true, late + INTERVAL),
+            "too late to be one"
         );
     }
 }

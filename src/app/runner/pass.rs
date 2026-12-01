@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use super::frame_pacer::{FramePacer, HeldFrame};
+use super::frame_pacer::{FramePacer, HeldFrame, PaneOutput};
 use super::input_queue::{EventSource, InputQueue};
 use super::{ActiveDrag, AppRunner, DirtyLevel, DirtyTracker, Screen, SurfaceMode};
 use crate::Result;
@@ -196,7 +196,8 @@ impl<C: Component> AppRunner<C> {
             _ => {}
         }
         if awaits_answer(&event) {
-            turn.pacer.input_arrived(self.clock_now());
+            let pane = self.focused_pane_output();
+            turn.pacer.input_arrived(pane, self.clock_now());
         }
         // Whatever this event dirties is DevTools' own when it goes to the panel.
         let devtools_event = self.begin_devtools_event(&event, &pass.dirty);
@@ -328,6 +329,27 @@ impl<C: Component> AppRunner<C> {
             pass.dirty.mark_full();
         }
         turn.pacer.join_paced(&mut pass.dirty, self.clock_now());
+        turn.pacer.pane_came_to(self.focused_pane_output());
+    }
+
+    /// The pane that has the focus, as its program has it now.
+    fn focused_pane_output(&self) -> Option<PaneOutput> {
+        #[cfg(feature = "terminal")]
+        {
+            let id = self.focus.focused?;
+            if !self.core.tree.is_valid(id) {
+                return None;
+            }
+            let crate::core::node::NodeKind::Terminal(pane) = &self.core.tree.node(id).kind else {
+                return None;
+            };
+            Some(PaneOutput {
+                pane: id,
+                changes: pane.screen.as_ref()?.mutation_generation(),
+            })
+        }
+        #[cfg(not(feature = "terminal"))]
+        None
     }
 
     /// Bring the tree up to date and leave the drawing to the pass that handles the event behind

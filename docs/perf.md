@@ -360,7 +360,7 @@ For streamed views:
 
 The runner processes messages for a few milliseconds at a time and then looks at input and draws, so
 a stream faster than the app delays neither. Meanwhile some 30 frames a second are drawn, one more at
-the frame rate after input, and what input sends is queued behind a few messages of other threads, not all. Those wait in memory: a producer
+the frame rate after input and one for what the pane it went to writes back, and what input sends is queued behind a few messages of other threads, not all. Those wait in memory: a producer
 that can outrun the app has to be held back by what the app has consumed.
 
 These are app architecture decisions, but they determine how often tui-lipan is
