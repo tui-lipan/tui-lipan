@@ -37,16 +37,16 @@ use crate::clipboard::{ClipboardConfig, ClipboardProvider, ClipboardService};
 use crate::core::component::{Component, Context};
 use crate::core::element::Element;
 use crate::core::event::KeyMods;
-use crate::core::event::{KeyCode, MouseEvent, MouseKind};
+use crate::core::event::{MouseEvent, MouseKind};
 use crate::core::nested::ComponentEvent;
 use crate::core::node::NodeId;
-use crate::host::{HostEvent, HostModifiers, HostPointer, HostPointerKind, KeyEventKind};
-#[cfg(feature = "terminal")]
-use crate::host::{HostKeyCode, ModifierKey};
+use crate::host::{HostEvent, HostModifiers, HostPointer, HostPointerKind};
 use crate::runtime::{RuntimeCore, RuntimeCoreConfig};
 use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
 use crossterm::{cursor::MoveTo, execute, style::Print};
+use input_queue::InputQueue;
+use pointer_burst::CoalescedPointer;
 use ratatui::Terminal as RatatuiTerminal;
 use wait::{Wait, poll_timeout};
 
@@ -54,9 +54,7 @@ use wait::{Wait, poll_timeout};
 use crate::app::context::DevToolsConfig;
 use crate::app::context::{App, ContrastPolicy, SurfaceMode, TextAreaNewlineBinding};
 use crate::app::input::command_registry::CommandEntry;
-#[cfg(feature = "terminal")]
-use crate::app::input::convert::{key_modifier_state, modifier_key_state};
-use crate::app::input::convert::{to_key_event, to_mouse_event};
+use crate::app::input::convert::to_mouse_event;
 use crate::app::input::focus;
 use crate::app::input::keyboard;
 use crate::app::input::keymap::{Action, Keymap, KeymapConfig, KeymapRuntime};
@@ -76,12 +74,15 @@ mod frame_clock;
 mod graphics_plan;
 mod headless_record;
 mod headless_snapshot;
+mod input;
 #[cfg(unix)]
 pub(crate) mod input_coordinator;
+mod input_queue;
 mod key_dispatch;
 mod messages;
 mod mouse_clicks;
 mod overlay;
+mod pointer_burst;
 mod render_service;
 mod scroll_optimize;
 mod surface_driver;
@@ -285,40 +286,6 @@ fn mouse_dispatch_dirty_level(
         })
 }
 
-/// When a frame of continuous pointer input should draw instead of now, or `None` to draw now.
-///
-/// A fast wheel or drag reports hundreds of times a second, and each report used to cost a whole
-/// frame - several times what any display can show. Only a paint-only frame from a pass that
-/// handled nothing but motion, drags, and the wheel is held back, and only until one frame
-/// interval after the last paint of any kind: a report that finds the last frame at least that old
-/// draws at once, and the rest draw together in the next frame-rate slot. The deadline is fixed by
-/// the last paint, so sustained input cannot push it back. Keys, clicks, releases, and anything
-/// needing layout or a rebuild always draw immediately.
-#[cfg(test)]
-fn paced_pointer_frame_due(
-    level: DirtyLevel,
-    pointer_motion_only: bool,
-    last_paint_at: Option<Instant>,
-    frame_interval: Duration,
-    now: Instant,
-) -> Option<Instant> {
-    #[cfg(feature = "terminal")]
-    let paint_only = matches!(
-        level,
-        DirtyLevel::PaintOnly
-            | DirtyLevel::DamagePaintOnly
-            | DirtyLevel::TerminalPaintOnly
-            | DirtyLevel::TerminalGraphicsOnly
-    );
-    #[cfg(not(feature = "terminal"))]
-    let paint_only = matches!(level, DirtyLevel::PaintOnly | DirtyLevel::DamagePaintOnly);
-    if !pointer_motion_only || !paint_only {
-        return None;
-    }
-    let due = last_paint_at? + frame_interval;
-    (now < due).then_some(due)
-}
-
 fn apply_dirty_level(dirty: &mut DirtyTracker, level: DirtyLevel) {
     match level {
         DirtyLevel::None => {}
@@ -352,45 +319,6 @@ struct KeyDispatchResult {
     /// meaningful: the key was handled but no render is needed (for example a
     /// copy with feedback disabled or a clipboard no-op).
     dirty_override: Option<DirtyLevel>,
-}
-
-/// Whether the next event, already queued, is a key press or a paste: the input a burst is
-/// made of, which acts on the reconciled tree rather than on what was last drawn. Never
-/// waits: `try_recv` must not block, and an empty queue answers `false`. A received event is
-/// kept in `pending_event` for the next pass.
-fn keyboard_input_queued(
-    pending_event: &mut Option<RunnerEvent>,
-    try_recv: impl FnOnce() -> Result<Option<RunnerEvent>>,
-) -> Result<bool> {
-    if pending_event.is_none() {
-        *pending_event = try_recv()?;
-    }
-    Ok(matches!(
-        pending_event,
-        Some(RunnerEvent::Host(HostEvent::Key(_) | HostEvent::Paste(_)))
-    ))
-}
-
-fn preserve_pending_event(pending_event: &mut Option<RunnerEvent>, event: RunnerEvent) {
-    if pending_event.is_none() {
-        *pending_event = Some(event);
-    }
-}
-
-/// A coalesced host pointer mapped into app coordinates.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum CoalescedPointer {
-    Inside(MouseEvent),
-    OutsideViewport,
-    Ignored,
-}
-
-/// A pointer report; anything else is handed back untouched to be preserved.
-fn split_pointer_event(event: RunnerEvent) -> std::result::Result<HostPointer, Box<RunnerEvent>> {
-    match event {
-        RunnerEvent::Host(HostEvent::Pointer(pointer)) => Ok(pointer),
-        other => Err(Box::new(other)),
-    }
 }
 
 fn deferred_host_color_refresh_deadline(now: Instant) -> Instant {
@@ -2666,7 +2594,10 @@ impl<C: Component> AppRunner<C> {
                     }
                 }) as Rc<dyn Fn()>
             });
-            let event_rx = &platform_input;
+            let mut input = InputQueue::new(PlatformEvents {
+                input: &platform_input,
+                inline: self.surface.is_inline(),
+            });
             // Background commands wake the loop through its event channel; without this, their
             // messages would wait for the next unrelated event or idle timeout.
             let command_wake_pending = Arc::new(AtomicBool::new(false));
@@ -2681,7 +2612,6 @@ impl<C: Component> AppRunner<C> {
             #[cfg(unix)]
             let mut host_hung_up_at: Option<Instant> = None;
 
-            let mut pending_event: Option<RunnerEvent> = None;
             let mut host_color_refresh_quiet_until: Option<Instant> = None;
             // The dirty level of a pass whose draw waits for queued input, and whether it
             // was continuous work.
@@ -2753,7 +2683,7 @@ impl<C: Component> AppRunner<C> {
                 // size is not free - crossterm opens and closes `/dev/tty` for every answer - and
                 // this loop turns once per input event, which pointer motion alone can make
                 // hundreds of times a second. A reader that watches the size itself needs no poll.
-                let size_poll_due = event_rx.receiver().is_some()
+                let size_poll_due = platform_input.receiver().is_some()
                     && !platform_input.watches_window_size()
                     && last_size_poll.elapsed() >= SIZE_POLL_INTERVAL;
                 if size_poll_due {
@@ -2793,7 +2723,7 @@ impl<C: Component> AppRunner<C> {
                 // The message a snapshot callback sent is its caller's answer; it must not wait for
                 // unrelated input.
                 let work = dirty.is_dirty()
-                    || pending_event.is_some()
+                    || input.has_next()
                     || !self.core.queue.borrow().is_empty()
                     || std::mem::take(&mut snapshot_answered);
                 let now = self.clock_now();
@@ -2814,12 +2744,7 @@ impl<C: Component> AppRunner<C> {
                     ],
                 );
 
-                let maybe_event = if let Some(ev) = pending_event.take() {
-                    Some(ev)
-                } else {
-                    self.recv_event(timeout, event_rx)?
-                };
-                let maybe_event = match maybe_event {
+                let maybe_event = match input.wait(timeout)? {
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
                         host_color_refresh_quiet_until =
                             Some(deferred_host_color_refresh_deadline(Instant::now()));
@@ -2917,106 +2842,9 @@ impl<C: Component> AppRunner<C> {
                             self.animation.reset_blink();
                             dirty.mark_paint();
                         }
-                        HostEvent::Key(k) => {
-                            let alt_side = self.alt_tracker.update(k);
-                            self.shift_pause.observe_key(k);
-                            self.pointer_modifiers.forget();
-                            #[cfg(feature = "terminal")]
-                            if let Some(mods) = modifier_key_state(k)
-                                && self.refresh_terminal_link_hover_at_pointer(mods)
-                            {
-                                dirty.mark_paint();
-                            }
-                            #[cfg(feature = "terminal")]
-                            if self.core.ctx.modifier_key_reporting_enabled() {
-                                let mut mods = key_modifier_state(k);
-                                mods.alt_side = alt_side;
-                                if matches!(
-                                    k.code,
-                                    HostKeyCode::Modifier(
-                                        ModifierKey::LeftAlt
-                                            | ModifierKey::RightAlt
-                                            | ModifierKey::AltGraph
-                                    )
-                                ) {
-                                    mods.alt = alt_side != crate::AltSide::Unknown;
-                                }
-                                self.set_held_modifiers(mods, &mut dirty);
-                            }
-                            let repeat = k.kind == KeyEventKind::Repeat;
-                            if let Some(mut key) = to_key_event(k) {
-                                key.mods.alt_side = alt_side;
-                                if matches!(key.code, KeyCode::Esc)
-                                    && matches!(self.drag.active, ActiveDrag::DragDrop(_))
-                                    && self.cancel_drag_drop()
-                                {
-                                    self.animation.reset_blink();
-                                    dirty.mark_full();
-                                    continue;
-                                }
-
-                                self.animation.reset_blink();
-
-                                #[cfg(feature = "devtools")]
-                                let _devtools_guard = self
-                                    .focus
-                                    .focused
-                                    .filter(|id| self.core.tree.is_valid(*id))
-                                    .is_some_and(|id| {
-                                        self.core.tree.node_has_ancestor_with_key(
-                                            id,
-                                            crate::devtools::DEVTOOLS_KEY,
-                                        )
-                                    })
-                                    .then(crate::debug::suppress_devtools_log);
-
-                                crate::debug::internal_log!(
-                                    "[tui-lipan] event: key {:?}",
-                                    key.code
-                                );
-
-                                let key_result = self.dispatch_layered_key_event(key, repeat);
-                                self.notify_focus_change();
-
-                                if self.drain_framework_effects() {
-                                    dirty.mark_full();
-                                }
-
-                                if key_result.quit {
-                                    crate::debug::internal_log!(
-                                        "[tui-lipan] action: quit via key {:?}",
-                                        key.code
-                                    );
-                                    self.core.ctx.quit();
-                                    dirty.mark_full();
-                                } else if let Some(level) = key_result.dirty_override {
-                                    #[cfg(feature = "devtools")]
-                                    self.apply_input_dirty(&mut dirty, level, "input:key");
-                                    #[cfg(not(feature = "devtools"))]
-                                    apply_dirty_level(&mut dirty, level);
-                                } else if key_result.mark_full {
-                                    #[cfg(feature = "devtools")]
-                                    self.apply_input_dirty(
-                                        &mut dirty,
-                                        DirtyLevel::Full,
-                                        "input:key",
-                                    );
-                                    #[cfg(not(feature = "devtools"))]
-                                    dirty.mark_full();
-                                } else if key_result.mark_layout {
-                                    #[cfg(feature = "devtools")]
-                                    self.apply_input_dirty(
-                                        &mut dirty,
-                                        DirtyLevel::LayoutOnly,
-                                        "input:key",
-                                    );
-                                    #[cfg(not(feature = "devtools"))]
-                                    dirty.mark_layout();
-                                }
-
-                                if key_result.terminal_shift_navigation {
-                                    dirty.mark_layout();
-                                }
+                        HostEvent::Key(key) => {
+                            if self.handle_key(key, &mut dirty).is_break() {
+                                continue;
                             }
                         }
                         HostEvent::Paste(text) => {
@@ -3028,410 +2856,13 @@ impl<C: Component> AppRunner<C> {
                             }
                         }
                         HostEvent::Pointer(pointer) if self.mouse_enabled => {
-                            crate::debug::increment_mouse_events();
-                            self.observe_pointer_modifiers(pointer.modifiers);
-
-                            match self.classify_host_mouse(pointer) {
-                                CoalescedPointer::Ignored => {}
-                                CoalescedPointer::OutsideViewport => {
-                                    self.apply_pointer_leave(&mut dirty);
-                                }
-                                CoalescedPointer::Inside(mut mouse) => {
-                                    pointer_motion_only = matches!(
-                                        mouse.kind,
-                                        MouseKind::Moved
-                                            | MouseKind::Drag(_)
-                                            | MouseKind::ScrollUp
-                                            | MouseKind::ScrollDown
-                                    );
-                                    let mut handled = false;
-
-                                    let needs_motion = self.needs_mouse_motion();
-                                    if matches!(mouse.kind, MouseKind::Moved) && !needs_motion {
-                                        let (x, y) = self.to_content_coords(mouse.x, mouse.y);
-                                        self.mouse.last_mouse.set(Some((x, y)));
-                                        handled = true;
-                                    }
-
-                                    if !handled && matches!(mouse.kind, MouseKind::Drag(_)) {
-                                        let mut sub_cell = self.mouse.sub_cell.get();
-                                        let mut pending_non_drag: Option<(
-                                            MouseEvent,
-                                            Option<(u16, u16)>,
-                                        )> = None;
-                                        let mut left_viewport = false;
-                                        while let Some(next_ev) = self.try_recv_event(event_rx)? {
-                                            match split_pointer_event(next_ev) {
-                                                Ok(next_pointer) => {
-                                                    let next_sub_cell = next_pointer.sub_cell;
-                                                    match self
-                                                        .convert_coalesced_pointer(next_pointer)
-                                                    {
-                                                        CoalescedPointer::Inside(next_mouse) => {
-                                                            if matches!(
-                                                                next_mouse.kind,
-                                                                MouseKind::Drag(_)
-                                                            ) {
-                                                                mouse = next_mouse;
-                                                                sub_cell = next_sub_cell;
-                                                            } else {
-                                                                pending_non_drag = Some((
-                                                                    next_mouse,
-                                                                    next_sub_cell,
-                                                                ));
-                                                                break;
-                                                            }
-                                                        }
-                                                        CoalescedPointer::OutsideViewport => {
-                                                            left_viewport = true;
-                                                            break;
-                                                        }
-                                                        CoalescedPointer::Ignored => {}
-                                                    }
-                                                }
-                                                Err(other) => {
-                                                    preserve_pending_event(
-                                                        &mut pending_event,
-                                                        *other,
-                                                    );
-                                                    break;
-                                                }
-                                            }
-                                        }
-
-                                        // Dispatch the (possibly coalesced) drag event.
-                                        // This is important for forwarding drag events to
-                                        // terminal PTY applications that have mouse mode enabled.
-                                        self.mouse.sub_cell.set(sub_cell);
-                                        let drag_before =
-                                            effective_active_drag_dirty_level(&self.drag);
-                                        if self.dispatch_mouse(mouse) {
-                                            let after =
-                                                effective_active_drag_dirty_level(&self.drag);
-                                            let hover_level = self.motion_hover_dirty_level();
-                                            let level = mouse_dispatch_dirty_level(
-                                                mouse.kind,
-                                                drag_before,
-                                                after,
-                                                hover_level,
-                                            );
-                                            #[cfg(feature = "devtools")]
-                                            self.apply_input_dirty(&mut dirty, level, "input:drag");
-                                            #[cfg(not(feature = "devtools"))]
-                                            apply_dirty_level(&mut dirty, level);
-                                        }
-
-                                        if left_viewport {
-                                            self.apply_pointer_leave(&mut dirty);
-                                        }
-
-                                        if let Some((non_drag, non_drag_sub_cell)) =
-                                            pending_non_drag
-                                        {
-                                            pointer_motion_only = false;
-                                            self.mouse.sub_cell.set(non_drag_sub_cell);
-                                            let drag_before =
-                                                effective_active_drag_dirty_level(&self.drag);
-                                            if self.dispatch_mouse(non_drag) {
-                                                let after =
-                                                    effective_active_drag_dirty_level(&self.drag);
-                                                let hover_level = self.motion_hover_dirty_level();
-                                                let level = mouse_dispatch_dirty_level(
-                                                    non_drag.kind,
-                                                    drag_before,
-                                                    after,
-                                                    hover_level,
-                                                );
-                                                #[cfg(feature = "devtools")]
-                                                self.apply_input_dirty(
-                                                    &mut dirty,
-                                                    level,
-                                                    "input:drag",
-                                                );
-                                                #[cfg(not(feature = "devtools"))]
-                                                apply_dirty_level(&mut dirty, level);
-                                            }
-                                        }
-                                        handled = true;
-                                    }
-
-                                    if !handled {
-                                        if matches!(mouse.kind, MouseKind::Moved) {
-                                            let mut sub_cell = self.mouse.sub_cell.get();
-                                            let mut dispatched_coalesced_move = false;
-                                            let mut left_viewport = false;
-                                            while let Some(next_ev) =
-                                                self.try_recv_event(event_rx)?
-                                            {
-                                                match split_pointer_event(next_ev) {
-                                                    Ok(next_pointer) => {
-                                                        let next_sub_cell = next_pointer.sub_cell;
-                                                        match self
-                                                            .convert_coalesced_pointer(next_pointer)
-                                                        {
-                                                            CoalescedPointer::Inside(
-                                                                next_mouse,
-                                                            ) => {
-                                                                if matches!(
-                                                                    next_mouse.kind,
-                                                                    MouseKind::Moved
-                                                                ) {
-                                                                    mouse = next_mouse;
-                                                                    sub_cell = next_sub_cell;
-                                                                } else {
-                                                                    self.mouse
-                                                                        .sub_cell
-                                                                        .set(sub_cell);
-                                                                    if self.dispatch_mouse(mouse) {
-                                                                        let hover_level = self
-                                                                        .motion_hover_dirty_level();
-                                                                        apply_dirty_level(
-                                                                        &mut dirty,
-                                                                        mouse_dispatch_dirty_level(
-                                                                            mouse.kind,
-                                                                            None,
-                                                                            None,
-                                                                            hover_level,
-                                                                        ),
-                                                                    );
-                                                                    }
-                                                                    dispatched_coalesced_move =
-                                                                        true;
-                                                                    pointer_motion_only = false;
-                                                                    self.mouse
-                                                                        .sub_cell
-                                                                        .set(next_sub_cell);
-                                                                    let drag_before =
-                                                                        active_drag_dirty_level(
-                                                                            &self.drag.active,
-                                                                        );
-                                                                    if self
-                                                                        .dispatch_mouse(next_mouse)
-                                                                    {
-                                                                        let after =
-                                                                            active_drag_dirty_level(
-                                                                                &self.drag.active,
-                                                                            );
-                                                                        let hover_level = self
-                                                                        .motion_hover_dirty_level();
-                                                                        let level =
-                                                                        mouse_dispatch_dirty_level(
-                                                                            next_mouse.kind,
-                                                                            drag_before,
-                                                                            after,
-                                                                            hover_level,
-                                                                        );
-                                                                        #[cfg(
-                                                                            feature = "devtools"
-                                                                        )]
-                                                                        self.apply_input_dirty(
-                                                                            &mut dirty,
-                                                                            level,
-                                                                            "input:mouse",
-                                                                        );
-                                                                        #[cfg(not(
-                                                                            feature = "devtools"
-                                                                        ))]
-                                                                        apply_dirty_level(
-                                                                            &mut dirty, level,
-                                                                        );
-                                                                    }
-                                                                    break;
-                                                                }
-                                                            }
-                                                            CoalescedPointer::OutsideViewport => {
-                                                                left_viewport = true;
-                                                                break;
-                                                            }
-                                                            CoalescedPointer::Ignored => {}
-                                                        }
-                                                    }
-                                                    Err(other) => {
-                                                        preserve_pending_event(
-                                                            &mut pending_event,
-                                                            *other,
-                                                        );
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            if left_viewport {
-                                                self.apply_pointer_leave(&mut dirty);
-                                            } else if !dispatched_coalesced_move {
-                                                self.mouse.sub_cell.set(sub_cell);
-                                                if self.dispatch_mouse(mouse) {
-                                                    let hover_level =
-                                                        self.motion_hover_dirty_level();
-                                                    apply_dirty_level(
-                                                        &mut dirty,
-                                                        mouse_dispatch_dirty_level(
-                                                            mouse.kind,
-                                                            None,
-                                                            None,
-                                                            hover_level,
-                                                        ),
-                                                    );
-                                                }
-                                            }
-                                        } else if matches!(
-                                            mouse.kind,
-                                            MouseKind::ScrollUp | MouseKind::ScrollDown
-                                        ) {
-                                            // Coalesce consecutive scroll events of the
-                                            // same direction into a single dispatch.  A
-                                            // fast scroll wheel can emit many events
-                                            // between frames; processing each one
-                                            // individually triggers a full render per tick.
-                                            let mut count: u16 = 1;
-                                            let direction = mouse.kind;
-                                            let mut left_viewport = false;
-                                            while let Some(next_ev) =
-                                                self.try_recv_event(event_rx)?
-                                            {
-                                                match split_pointer_event(next_ev) {
-                                                    Ok(next_pointer) => {
-                                                        match self
-                                                            .convert_coalesced_pointer(next_pointer)
-                                                        {
-                                                            CoalescedPointer::Inside(
-                                                                next_mouse,
-                                                            ) => {
-                                                                if next_mouse.kind == direction {
-                                                                    count = count.saturating_add(1);
-                                                                    // Keep the latest position
-                                                                    mouse = MouseEvent {
-                                                                        kind: direction,
-                                                                        ..next_mouse
-                                                                    };
-                                                                } else {
-                                                                    // Different event - dispatch the
-                                                                    // coalesced scroll first, then handle
-                                                                    // the non-scroll event.
-                                                                    let level = self
-                                                                        .dispatch_mouse_scroll_level(
-                                                                            mouse, count,
-                                                                        );
-                                                                    if level.is_dirty() {
-                                                                        // Neither a scrolled view nor a
-                                                                        // scrolled terminal reruns view().
-                                                                        apply_dirty_level(
-                                                                            &mut dirty, level,
-                                                                        );
-                                                                        #[cfg(feature = "devtools")]
-                                                            self.note_attribution(
-                                                                crate::devtools::state::UpdateSource::Input(
-                                                                    "input:scroll",
-                                                                ),
-                                                                level,
-                                                            );
-                                                                    }
-                                                                    if self
-                                                                        .dispatch_mouse(next_mouse)
-                                                                    {
-                                                                        #[cfg(
-                                                                            feature = "devtools"
-                                                                        )]
-                                                                        self.apply_input_dirty(
-                                                                            &mut dirty,
-                                                                            DirtyLevel::Full,
-                                                                            "input:mouse",
-                                                                        );
-                                                                        #[cfg(not(
-                                                                            feature = "devtools"
-                                                                        ))]
-                                                                        dirty.mark_full();
-                                                                    }
-                                                                    count = 0; // Already dispatched
-                                                                    pointer_motion_only = false;
-                                                                    break;
-                                                                }
-                                                            }
-                                                            CoalescedPointer::OutsideViewport => {
-                                                                left_viewport = true;
-                                                                break;
-                                                            }
-                                                            CoalescedPointer::Ignored => {}
-                                                        }
-                                                    }
-                                                    Err(other) => {
-                                                        preserve_pending_event(
-                                                            &mut pending_event,
-                                                            *other,
-                                                        );
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            let level = if count > 0 {
-                                                self.dispatch_mouse_scroll_level(mouse, count)
-                                            } else {
-                                                DirtyLevel::None
-                                            };
-                                            if level.is_dirty() {
-                                                // A scrolled view is re-reconciled from the
-                                                // cached element tree so newly visible children
-                                                // are laid out, and a scrolled terminal is only
-                                                // repainted; neither reruns view().
-                                                apply_dirty_level(&mut dirty, level);
-                                                #[cfg(feature = "devtools")]
-                                                self.note_attribution(
-                                                    crate::devtools::state::UpdateSource::Input(
-                                                        "input:scroll",
-                                                    ),
-                                                    level,
-                                                );
-                                            }
-                                            if left_viewport {
-                                                self.apply_pointer_leave(&mut dirty);
-                                            }
-                                        } else {
-                                            let drag_before =
-                                                effective_active_drag_dirty_level(&self.drag);
-                                            if self.dispatch_mouse(mouse) {
-                                                let after =
-                                                    effective_active_drag_dirty_level(&self.drag);
-                                                let hover_level = self.motion_hover_dirty_level();
-                                                let level = mouse_dispatch_dirty_level(
-                                                    mouse.kind,
-                                                    drag_before,
-                                                    after,
-                                                    hover_level,
-                                                );
-                                                #[cfg(feature = "devtools")]
-                                                self.apply_input_dirty(
-                                                    &mut dirty,
-                                                    level,
-                                                    "input:mouse",
-                                                );
-                                                #[cfg(not(feature = "devtools"))]
-                                                apply_dirty_level(&mut dirty, level);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            // After coalescing, so Ctrl and Shift follow the newest report.
-                            self.sync_pointer_modifiers(&mut dirty);
+                            pointer_motion_only =
+                                self.handle_pointer(pointer, &mut input, &mut dirty)?;
                         }
                         HostEvent::Resize { .. } => {
                             host_color_refresh_quiet_until =
                                 Some(deferred_host_color_refresh_deadline(Instant::now()));
-                            // Coalesce consecutive resize events, keeping only
-                            // the final dimensions.  A window drag can flood the
-                            // channel with many Resize events between frames;
-                            // processing each one individually triggers a full
-                            // render per tick.
-                            while let Some(next_ev) = self.try_recv_event(event_rx)? {
-                                if matches!(next_ev, RunnerEvent::Host(HostEvent::Resize { .. })) {
-                                    // Discard intermediate resize - the terminal
-                                    // backend will query the real size on draw.
-                                    continue;
-                                }
-                                // Non-resize event: stop coalescing and preserve
-                                // the event for the next loop iteration.
-                                preserve_pending_event(&mut pending_event, next_ev);
-                                break;
-                            }
+                            input.skip_resizes()?;
 
                             // In inline mode, ratatui computes the next viewport from the
                             // previous cursor offset plus the live backend cursor. Repositioning
@@ -3479,16 +2910,12 @@ impl<C: Component> AppRunner<C> {
                 // activity has been quiet briefly, then pause whichever input
                 // reader owns the terminal and perform one complete OSC 4/10/11
                 // probe.
-                let host_color_refresh = if pending_event.is_some() {
-                    false
-                } else if let Some(next) = self.try_recv_event(event_rx)? {
-                    preserve_pending_event(&mut pending_event, next);
-                    false
-                } else if host_color_refresh_wait_remaining(
-                    host_color_refresh_quiet_until,
-                    Instant::now(),
-                )
-                .is_some()
+                let host_color_refresh = if input.peek()?.is_some()
+                    || host_color_refresh_wait_remaining(
+                        host_color_refresh_quiet_until,
+                        Instant::now(),
+                    )
+                    .is_some()
                 {
                     false
                 } else {
@@ -3572,7 +2999,7 @@ impl<C: Component> AppRunner<C> {
                     && !self.core.ctx.should_quit()
                     && input_batch_started
                         .is_none_or(|started| now.duration_since(started) < INPUT_BATCH_BUDGET)
-                    && keyboard_input_queued(&mut pending_event, || self.try_recv_event(event_rx))?
+                    && input.keyboard_is_next()?
                 {
                     input_batch_started.get_or_insert(now);
                     let carried = self.reconcile_for_queued_input(&mut terminal, frame_level)?;
@@ -3738,14 +3165,6 @@ impl<C: Component> AppRunner<C> {
         );
     }
 
-    #[cfg(test)]
-    pub(crate) fn convert_mouse_event(&self, event: HostPointer) -> Option<MouseEvent> {
-        match self.classify_host_mouse(event) {
-            CoalescedPointer::Inside(mouse) => Some(mouse),
-            CoalescedPointer::OutsideViewport | CoalescedPointer::Ignored => None,
-        }
-    }
-
     fn classify_host_mouse(&self, event: HostPointer) -> CoalescedPointer {
         let Some(mouse) = to_mouse_event(event) else {
             return CoalescedPointer::Ignored;
@@ -3757,22 +3176,6 @@ impl<C: Component> AppRunner<C> {
             Some(mouse) => CoalescedPointer::Inside(mouse),
             None => CoalescedPointer::OutsideViewport,
         }
-    }
-
-    /// A coalesced pointer report, with its sub-cell position recorded as the one a forwarded report
-    /// should carry.
-    ///
-    /// Coalescing keeps the newest report and drops the ones behind it, so the sub-cell position has
-    /// to follow the report that is kept: it travels beside the event rather than inside it, and
-    /// stale pixels within the right cell are a pointer that jitters where it should glide. Its
-    /// modifiers are recorded for the same reason.
-    fn convert_coalesced_pointer(&mut self, pointer: HostPointer) -> CoalescedPointer {
-        self.observe_pointer_modifiers(pointer.modifiers);
-        let converted = self.classify_host_mouse(pointer);
-        if matches!(converted, CoalescedPointer::Inside(_)) {
-            self.mouse.sub_cell.set(pointer.sub_cell);
-        }
-        converted
     }
 
     pub(crate) fn set_viewport_metrics(&mut self, area: ratatui::layout::Rect) {
@@ -3818,54 +3221,6 @@ impl<C: Component> AppRunner<C> {
         execute!(terminal.backend_mut(), MoveTo(0, row), Print("\n"))?;
         terminal.backend_mut().flush()?;
         Ok(())
-    }
-
-    /// Read one inline-surface event on the UI thread, waiting at most `timeout`.
-    fn recv_inline_event(
-        input: &PlatformInputCoordinator,
-        timeout: Duration,
-    ) -> Result<Option<RunnerEvent>> {
-        #[cfg(unix)]
-        {
-            use crate::backend::ratatui_backend::host_input::HostRead;
-
-            let Some(reader) = &input.inline else {
-                return Ok(None);
-            };
-            Ok(match reader.read(timeout)? {
-                HostRead::Input(event) => Some(RunnerEvent::Host(event)),
-                HostRead::HungUp => Some(RunnerEvent::HostHungUp),
-                HostRead::ThemeRefresh | HostRead::Quiet => None,
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = input;
-            if crossterm::event::poll(timeout)? {
-                return Ok(Some(RunnerEvent::Host(host_event(
-                    crossterm::event::read()?
-                ))));
-            }
-            Ok(None)
-        }
-    }
-
-    fn recv_event(
-        &self,
-        timeout: Duration,
-        input: &PlatformInputCoordinator,
-    ) -> Result<Option<RunnerEvent>> {
-        if self.surface.is_inline() {
-            return Self::recv_inline_event(input, timeout);
-        }
-        recv_channel(input.receiver(), timeout)
-    }
-
-    fn try_recv_event(&self, input: &PlatformInputCoordinator) -> Result<Option<RunnerEvent>> {
-        if self.surface.is_inline() {
-            return Self::recv_inline_event(input, Duration::ZERO);
-        }
-        try_recv_channel(input.receiver())
     }
 
     /// Run the reconcile half of a frame at `level` without drawing it, and return the level
@@ -3947,6 +3302,58 @@ impl CommandWakeHook {
 impl Drop for CommandWakeHook {
     fn drop(&mut self) {
         self.0.set_hook(None);
+    }
+}
+
+/// The events of the reader this run has.
+struct PlatformEvents<'a> {
+    input: &'a PlatformInputCoordinator,
+    inline: bool,
+}
+
+impl input_queue::EventSource for PlatformEvents<'_> {
+    fn wait(&mut self, timeout: Duration) -> Result<Option<RunnerEvent>> {
+        if self.inline {
+            return recv_inline_event(self.input, timeout);
+        }
+        recv_channel(self.input.receiver(), timeout)
+    }
+
+    fn poll(&mut self) -> Result<Option<RunnerEvent>> {
+        if self.inline {
+            return recv_inline_event(self.input, Duration::ZERO);
+        }
+        try_recv_channel(self.input.receiver())
+    }
+}
+
+/// Read one inline-surface event on the UI thread, waiting at most `timeout`.
+fn recv_inline_event(
+    input: &PlatformInputCoordinator,
+    timeout: Duration,
+) -> Result<Option<RunnerEvent>> {
+    #[cfg(unix)]
+    {
+        use crate::backend::ratatui_backend::host_input::HostRead;
+
+        let Some(reader) = &input.inline else {
+            return Ok(None);
+        };
+        Ok(match reader.read(timeout)? {
+            HostRead::Input(event) => Some(RunnerEvent::Host(event)),
+            HostRead::HungUp => Some(RunnerEvent::HostHungUp),
+            HostRead::ThemeRefresh | HostRead::Quiet => None,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = input;
+        if crossterm::event::poll(timeout)? {
+            return Ok(Some(RunnerEvent::Host(host_event(
+                crossterm::event::read()?
+            ))));
+        }
+        Ok(None)
     }
 }
 
