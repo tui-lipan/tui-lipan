@@ -14,6 +14,7 @@ use crossterm::style::Print;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::{TerminalOptions, Viewport};
 
+use super::image_target::ImageTarget;
 use super::terminal_handoff::reset_handoff_state_for_terminal_restore;
 #[cfg(unix)]
 use super::terminal_transition::theme_notification_plan;
@@ -304,6 +305,8 @@ pub(crate) struct HostBackend<W: io::Write> {
     test_output: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
     dropped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(feature = "terminal-images")]
+    images: super::image_target::TerminalTarget,
+    #[cfg(feature = "terminal-images")]
     composed_scene: super::renderers::image::HostComposedScene,
     #[cfg(feature = "terminal-images")]
     kitty_uploads: super::renderers::image::HostKittyUploads,
@@ -339,6 +342,8 @@ impl<W: io::Write> HostBackend<W> {
             dropped: Default::default(),
             #[cfg(feature = "terminal-images")]
             uploads: Vec::new(),
+            #[cfg(feature = "terminal-images")]
+            images: Default::default(),
             #[cfg(feature = "terminal-images")]
             composed_scene: Default::default(),
             #[cfg(feature = "terminal-images")]
@@ -473,9 +478,28 @@ impl<W: io::Write> HostBackend<W> {
         self.graphics_scene.prepare(desired, None)
     }
 
-    #[cfg(feature = "terminal-images")]
-    pub(crate) fn native_plan_scope(&self) -> super::renderers::image::NativePlanScope {
-        self.graphics_scene.native_plan_scope()
+    /// Where a paint of a whole frame leaves its images for this terminal.
+    pub(crate) fn image_target(&self) -> ImageTarget {
+        #[cfg(feature = "terminal-images")]
+        {
+            ImageTarget::terminal(self.images.for_draw())
+        }
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            ImageTarget::default()
+        }
+    }
+
+    /// [`Self::image_target`] for a paint of part of the frame the terminal shows.
+    pub(crate) fn partial_image_target(&self) -> ImageTarget {
+        #[cfg(feature = "terminal-images")]
+        {
+            ImageTarget::terminal(self.images.over(self.graphics_scene.committed_plans()))
+        }
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            ImageTarget::default()
+        }
     }
 
     #[cfg(feature = "terminal-images")]
@@ -678,7 +702,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
         #[cfg(feature = "terminal-images")]
         {
             let epoch = self.dropped.load(Ordering::Relaxed);
-            if let Some(desired) = super::renderers::image::take_desired() {
+            if let Some(desired) = self.images.take_scene() {
                 let transition = self.prepare_scene(desired)?;
                 self.pending_scene = Some((transition, epoch, false));
                 if let Some((transition, _, _)) = &self.pending_scene {

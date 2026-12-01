@@ -6,6 +6,7 @@ pub(crate) mod file_frame;
 pub(crate) mod glyph_paint_cache;
 #[cfg(feature = "image")]
 pub(crate) mod image_support;
+pub(crate) mod image_target;
 #[cfg(all(test, feature = "terminal"))]
 mod region_clip_tests;
 pub(crate) mod render;

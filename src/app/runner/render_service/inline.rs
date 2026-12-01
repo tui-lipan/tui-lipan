@@ -236,6 +236,7 @@ impl<C: Component> AppRunner<C> {
             copy_feedback: None,
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
             extras: Default::default(),
+            images: self.images.clone(),
         };
 
         let _host_palette_scope = crate::backend::ratatui_backend::common::push_render_host_palette(

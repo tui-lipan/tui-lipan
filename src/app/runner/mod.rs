@@ -696,6 +696,8 @@ pub struct AppRunner<C: Component> {
     host_frame_presented: bool,
     /// The latest paint, and what of it the host has not shown.
     pub(crate) presentation: presentation::Presentation,
+    /// Where the latest draw left its images.
+    pub(crate) images: crate::backend::ratatui_backend::image_target::ImageTarget,
     #[cfg(feature = "terminal-images")]
     graphics_plan_epoch: Option<graphics_plan::GraphicsPresentationEpochs>,
     #[cfg(feature = "terminal-images")]
@@ -1053,6 +1055,7 @@ impl<C: Component> AppRunner<C> {
             skip_draw: false,
             host_frame_presented: false,
             presentation: Default::default(),
+            images: Default::default(),
             #[cfg(feature = "terminal-images")]
             graphics_plan_epoch: None,
             #[cfg(feature = "terminal-images")]
@@ -2749,7 +2752,7 @@ impl<C: Component> AppRunner<C> {
                 // The last partial paint kept a terminal's previous native image. Present the
                 // pending replacement now rather than when unrelated input next arrives.
                 #[cfg(feature = "terminal-images")]
-                if crate::backend::ratatui_backend::renderers::image::take_deferred_presentation() {
+                if self.images.take_deferred() {
                     dirty.mark_paint();
                 }
                 #[cfg(feature = "terminal")]

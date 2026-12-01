@@ -3,26 +3,6 @@
 use super::*;
 use crate::widgets::{TerminalImageCrop, TerminalImagePlacement};
 
-thread_local! {
-    static NATIVE_LAYERS_SUPPORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-pub(super) fn terminal_image_rows_can_batch() -> bool {
-    NATIVE_LAYERS_SUPPORTED.with(|slot| slot.get())
-}
-
-pub(crate) struct NativeLayerScope(bool);
-
-pub(crate) fn native_layer_scope(supported: bool) -> NativeLayerScope {
-    NativeLayerScope(NATIVE_LAYERS_SUPPORTED.with(|slot| slot.replace(supported && slot.get())))
-}
-
-impl Drop for NativeLayerScope {
-    fn drop(&mut self) {
-        NATIVE_LAYERS_SUPPORTED.with(|slot| slot.set(self.0));
-    }
-}
-
 static NEXT_NATIVE_ID: AtomicU64 = AtomicU64::new(1 << 31);
 type RetiredNativeIds = HashMap<std::thread::ThreadId, Vec<u32>>;
 fn retired_ids() -> &'static Mutex<RetiredNativeIds> {
@@ -246,52 +226,47 @@ impl NativeRegion {
 }
 
 pub(crate) fn render_native_terminal_images(
-    f: &mut ratatui::Frame<'_>,
     placements: &[TerminalImagePlacement],
     content: Rect,
     clip: ratatui::layout::Rect,
-    paint: &ImagePaintState,
+    paint: &mut ImagePaintState,
 ) -> bool {
-    let partial = !paint.capturing_images() && native_scene::partial_frame();
-    let defer = partial && native_scene::committed_owner();
+    let defer = paint.keeps_committed_owner();
     if defer {
-        native_scene::defer_owner();
+        paint.defer_owner();
     }
-    let Some(regions) = plan_for_paint(content, clip, partial, paint).and_then(|plan| {
-        plan.regions(placements, Some(paint))
-            .map(|regions| (plan, regions))
-    }) else {
+    let planned = plan_for_paint(content, clip, paint).and_then(|plan| {
+        let regions = plan.regions(placements, Some(paint))?;
+        Some((plan, regions))
+    });
+    let Some((plan, regions)) = planned else {
         // Composition at the damage clip would also replace a complete image with a strip.
         // Keep the previous native scene until a full paint can choose a new presentation path.
         if defer {
-            native_scene::request_complete_paint();
+            paint.request_complete_paint();
         }
         return defer;
     };
-    let (plan, regions) = regions;
-    native_scene::stage_plan(plan);
+    paint.stage_plan(plan);
     for (placement, regions) in placements.iter().zip(regions) {
-        native_scene::stage(placement, &regions);
+        paint.stage(placement, &regions);
     }
-    let _ = f;
-
     true
 }
 
 fn plan_for_paint(
     content: Rect,
     damage_clip: ratatui::layout::Rect,
-    partial: bool,
     paint: &ImagePaintState,
 ) -> Option<TerminalGraphicsPlan> {
     if !native_scene_supported(damage_clip, Some(paint)) {
         return None;
     }
     let cell = image_support::measured_host_cell_size()?;
-    let clip = if partial {
+    let clip = if paint.partial() {
         // The cached bounds came from a complete paint. Changed holes or cell dimensions need a
         // new region calculation within those bounds, never within the text damage rectangle.
-        let previous = native_scene::cached_plan()?;
+        let previous = paint.committed_plan()?;
         if previous.content != content || previous.clip.intersection(damage_clip) != damage_clip {
             return None;
         }
@@ -310,7 +285,7 @@ fn plan_for_paint(
 
 /// Geometry and occlusion captured by a successful ordinary render.
 #[derive(Clone)]
-pub(super) struct TerminalGraphicsPlan {
+pub(crate) struct TerminalGraphicsPlan {
     content: Rect,
     clip: ratatui::layout::Rect,
     holes: Vec<ratatui::layout::Rect>,
@@ -357,9 +332,8 @@ impl TerminalGraphicsPlan {
 }
 
 fn native_scene_supported(clip: ratatui::layout::Rect, paint: Option<&ImagePaintState>) -> bool {
-    if paint.is_some_and(ImagePaintState::capturing_images)
+    if paint.is_some_and(|paint| paint.capturing_images() || !paint.native_layers())
         || image_support::image_rendering_suspended()
-        || !NATIVE_LAYERS_SUPPORTED.with(|slot| slot.get())
     {
         return false;
     }
@@ -693,7 +667,7 @@ mod tests {
 
     #[test]
     fn native_rows_survive_lost_upload_anchors_and_are_deleted_when_the_pane_closes() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let paint = ImagePaintState::default();
         let p = scene("i=1,X=3,Y=5,z=2", (17, 43)).remove(0);
         let geometry = NativeGeometry::new(&p, Rect::default(), (10, 20)).unwrap();
@@ -718,7 +692,7 @@ mod tests {
             host.draw((1..3).map(|y| (0, y, &buffer[(0, y)]))).unwrap();
             Backend::flush(&mut host).unwrap();
             assert!(!encoded.transmission_pending());
-            begin_kitty_frame(false);
+            begin_kitty_frame();
             host.draw(std::iter::empty()).unwrap();
             Backend::flush(&mut host).unwrap();
         }
@@ -733,7 +707,7 @@ mod tests {
 
     #[test]
     fn many_native_anchors_retire_only_surviving_placements_and_share_uploads() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let paint = ImagePaintState::default();
         let mut p = scene("i=1,z=2", (10, 20)).remove(0);
         let base = CompressedKitty::new(
@@ -777,7 +751,7 @@ mod tests {
             host.draw((0..64).rev().map(|x| (x, 0, &buffer[(x, 0)])))
                 .unwrap();
             Backend::flush(&mut host).unwrap();
-            begin_kitty_frame(false);
+            begin_kitty_frame();
             host.draw(std::iter::empty()).unwrap();
             Backend::flush(&mut host).unwrap();
         }
@@ -791,7 +765,7 @@ mod tests {
 
     #[test]
     fn native_rows_cut_holes_without_stretching_pixels() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let mut paint = ImagePaintState::default();
         paint.set_occlusions(vec![ratatui::layout::Rect::new(1, 0, 1, 2)]);
         let p = scene("i=1,z=-1", (30, 40)).remove(0);
@@ -815,7 +789,7 @@ mod tests {
             assert!(buffer[(2, y)].symbol().contains("x=20,"));
             assert!(buffer[(0, y)].symbol().contains("w=10,h=20,X=0,Y=0,z=-1"));
         }
-        begin_kitty_frame(false);
+        begin_kitty_frame();
     }
     #[test]
     fn source_and_staged_upload_keep_the_native_image_alive_until_host_cleanup() {
@@ -969,7 +943,7 @@ mod tests {
     }
     #[test]
     fn one_source_upload_serves_placements_at_different_depths_and_offsets() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let paint = ImagePaintState::default();
         let p = scene("i=1,z=-1", (17, 23)).remove(0);
         let mut upper = p.clone();
@@ -1016,7 +990,7 @@ mod tests {
         assert_eq!(output.matches("a=p,").count(), 4);
         assert_eq!(output.matches("z=-1,C=1").count(), 2);
         assert_eq!(output.matches("z=3,C=1").count(), 2);
-        begin_kitty_frame(false);
+        begin_kitty_frame();
     }
     #[test]
     fn same_anchor_depths_emit_one_upload_before_both_placements() {
@@ -1029,7 +1003,7 @@ mod tests {
     }
 
     fn assert_native_upload_lifecycle(evict: bool) {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let paint = ImagePaintState::default();
         let p = scene("i=1,z=0", (10, 20)).remove(0);
         let mut upper = p.clone();
@@ -1081,12 +1055,12 @@ mod tests {
             image.pending_transmission().is_none(),
             "only the emitted upload is acknowledged"
         );
-        begin_kitty_frame(false);
+        begin_kitty_frame();
     }
 
     #[test]
     fn discarded_native_upload_retries_after_cache_eviction() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let paint = ImagePaintState::default();
         let p = scene("i=1,z=0", (10, 20)).remove(0);
         let protocol = native_protocol(&p).unwrap();
@@ -1128,28 +1102,23 @@ mod tests {
         assert_eq!(output.matches("a=p,").count(), 1);
         assert!(output.find("a=T").unwrap() < output.find("a=p,").unwrap());
         assert!(image.pending_transmission().is_none());
-        begin_kitty_frame(false);
+        begin_kitty_frame();
     }
 
     #[test]
     fn matching_guessed_cells_cannot_enable_native_placements() {
         let p = scene("i=1", (10, 20));
-        let paint = ImagePaintState::default();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(2, 1)).unwrap();
+        let mut paint = ImagePaintState::default();
         for measured in [false, true] {
             let _host = image_support::test_kitty_host((10, 20), measured);
-            begin_kitty_frame(false);
-            terminal
-                .draw(|f| {
-                    assert_eq!(
-                        render_native_terminal_images(f, &p, Rect::default(), f.area(), &paint),
-                        measured
-                    );
-                })
-                .unwrap();
+            begin_kitty_frame();
+            let clip = ratatui::layout::Rect::new(0, 0, 2, 1);
+            assert_eq!(
+                render_native_terminal_images(&p, Rect::default(), clip, &mut paint),
+                measured
+            );
         }
-        begin_kitty_frame(false);
+        begin_kitty_frame();
     }
 
     #[test]

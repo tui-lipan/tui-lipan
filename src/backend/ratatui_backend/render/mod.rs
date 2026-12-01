@@ -21,11 +21,12 @@ use crate::backend::ratatui_backend::common::{
     to_ratatui_style,
 };
 use crate::backend::ratatui_backend::glyph_paint_cache::{ActiveMemoGuard, PaintGlyphCaches};
+use crate::backend::ratatui_backend::image_target::ImageTarget;
 #[cfg(feature = "big-text")]
 use crate::backend::ratatui_backend::renderers::big_text::render_big_text;
 #[cfg(feature = "image")]
 use crate::backend::ratatui_backend::renderers::image::{
-    render_image, render_image_inline_fallback,
+    ImagePaintState, render_image, render_image_inline_fallback,
 };
 #[cfg(feature = "terminal")]
 use crate::backend::ratatui_backend::renderers::terminal::render_terminal_node;
@@ -134,6 +135,9 @@ pub(crate) struct RenderContext<'a> {
     /// What painted cells hold beyond Ratatui's, and, once [`render`] or [`render_regions`]
     /// returns, what the paint left there.
     pub extras: PaintExtras,
+    /// Where the images go.
+    #[cfg_attr(not(feature = "image"), allow(dead_code))]
+    pub images: ImageTarget,
 }
 
 /// The copy-feedback style `node_id` merges onto its whole selection this frame.
@@ -163,7 +167,7 @@ pub(crate) struct RenderState<'a, 'b, 'c> {
     pub(crate) focus_chain: &'c [NodeId],
     pub(crate) content: ratatui::layout::Rect,
     #[cfg(feature = "image")]
-    pub(crate) images: crate::backend::ratatui_backend::renderers::image::ImagePaintState,
+    pub(crate) images: ImagePaintState,
 }
 
 impl RenderState<'_, '_, '_> {
@@ -203,59 +207,13 @@ pub(crate) fn render_then(
     ctx: &RenderContext<'_>,
     over: impl FnOnce(&mut ratatui::Frame<'_>),
 ) {
-    #[cfg(feature = "image")]
-    let mut images = crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
-    render_with_images(
-        f,
-        ctx,
-        over,
-        #[cfg(feature = "image")]
-        &mut images,
-    );
-}
-
-#[cfg(feature = "terminal-images")]
-pub(crate) fn render_for_capture(
-    f: &mut ratatui::Frame<'_>,
-    ctx: &RenderContext<'_>,
-    regions: Option<&[Rect]>,
-    over: impl FnOnce(&mut ratatui::Frame<'_>),
-) -> Vec<crate::backend::ratatui_backend::renderers::image::CaptureImageDraw> {
-    let mut images =
-        crate::backend::ratatui_backend::renderers::image::ImagePaintState::for_capture();
-    match regions {
-        Some(regions) => render_regions_with_images(f, ctx, regions, &mut images),
-        None => render_with_images(f, ctx, over, &mut images),
-    }
-    images.take_capture_images()
-}
-
-fn render_with_images(
-    f: &mut ratatui::Frame<'_>,
-    ctx: &RenderContext<'_>,
-    over: impl FnOnce(&mut ratatui::Frame<'_>),
-    #[cfg(feature = "image")]
-    images: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
-) {
-    paint(
-        f,
-        ctx,
-        #[cfg(feature = "image")]
-        images,
-    );
+    paint(f, ctx);
     over(f);
     let area = f.area();
     ctx.extras.settle(f.buffer_mut(), [area]);
 }
 
-fn paint(
-    f: &mut ratatui::Frame<'_>,
-    ctx: &RenderContext<'_>,
-    #[cfg(feature = "image")]
-    images: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
-) {
-    #[cfg(feature = "terminal-images")]
-    crate::backend::ratatui_backend::renderers::image::begin_kitty_frame(images.capturing_images());
+fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
     let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
     if let Some(caches_cell) = ctx.paint_glyph_caches.as_ref() {
         caches_cell.borrow_mut().clear();
@@ -293,7 +251,7 @@ fn paint(
         focus_chain: &focus_chain,
         content,
         #[cfg(feature = "image")]
-        images: std::mem::take(images),
+        images: ImagePaintState::begin(&ctx.images, None),
     };
 
     let extra_root = extra_root_wrapper_children(tree);
@@ -604,9 +562,7 @@ fn paint(
     }
     tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Finish);
     #[cfg(feature = "image")]
-    {
-        *images = state.images;
-    }
+    state.images.finish(&ctx.images);
 }
 
 /// Colour of the inspector highlight outline.
@@ -669,32 +625,6 @@ pub(crate) fn render_regions(
     ctx: &RenderContext<'_>,
     regions: &[Rect],
 ) {
-    #[cfg(feature = "image")]
-    let mut images = crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
-    render_regions_with_images(
-        f,
-        ctx,
-        regions,
-        #[cfg(feature = "image")]
-        &mut images,
-    );
-}
-
-fn render_regions_with_images(
-    f: &mut ratatui::Frame<'_>,
-    ctx: &RenderContext<'_>,
-    regions: &[Rect],
-    #[cfg(feature = "image")]
-    images: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
-) {
-    #[cfg(feature = "terminal-images")]
-    {
-        let capturing = images.capturing_images();
-        crate::backend::ratatui_backend::renderers::image::begin_kitty_frame(capturing);
-        crate::backend::ratatui_backend::renderers::image::begin_partial_image_scene(
-            regions, capturing,
-        );
-    }
     let tree = ctx.tree;
     let content = f.area();
     let focus_chain = build_focus_chain(tree, ctx.focused);
@@ -712,13 +642,7 @@ fn render_regions_with_images(
             })
         });
     if !tree.is_valid(tree.root) || under_overlay {
-        render_with_images(
-            f,
-            ctx,
-            |_| {},
-            #[cfg(feature = "image")]
-            images,
-        );
+        render(f, ctx);
         return;
     }
 
@@ -728,7 +652,7 @@ fn render_regions_with_images(
         focus_chain: &focus_chain,
         content,
         #[cfg(feature = "image")]
-        images: std::mem::take(images),
+        images: ImagePaintState::begin(&ctx.images, Some(regions)),
     };
 
     #[cfg(feature = "terminal-images")]
@@ -765,9 +689,7 @@ fn render_regions_with_images(
     let areas = regions.iter().map(|region| to_ratatui_rect(*region));
     ctx.extras.settle(state.f.buffer_mut(), areas);
     #[cfg(feature = "image")]
-    {
-        *images = state.images;
-    }
+    state.images.finish(&ctx.images);
 }
 
 fn overlay_animation_frame<'a>(

@@ -11,6 +11,7 @@ use tracing::trace_span;
 
 use crate::Result;
 use crate::backend::ratatui_backend::common::caret_occluded;
+use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::backend::ratatui_backend::render::render_then;
 #[cfg(feature = "terminal")]
 use crate::backend::ratatui_backend::renderers::terminal_cursor_position;
@@ -1303,6 +1304,7 @@ impl<C: Component> AppRunner<C> {
         draw_mode: DrawMode,
     ) -> Result<std::time::Duration> {
         self.animation.paint_damage.clear();
+        self.images = terminal.backend().image_target();
         #[cfg(feature = "profiling-tracing")]
         let _draw_span = trace_span!("app.draw_current_tree").entered();
 
@@ -1430,7 +1432,7 @@ impl<C: Component> AppRunner<C> {
                         Err(error) if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(&error) => {
                             // Preparation failed before any native commands were written. Retry
                             // the retained scene through composition for this whole frame.
-                            let _native_scope = crate::backend::ratatui_backend::renderers::image::native_layer_scope(false);
+                            ctx.images.compose_only();
                             let completed = terminal.draw(|f| {
                                 trail.draw(f, ctx, &cursor_position);
                             })?;
@@ -1632,6 +1634,25 @@ impl<C: Component> AppRunner<C> {
         })
     }
 
+    /// Where the images of a draw go, with every terminal that still exists.
+    fn frame_images(&self) -> ImageTarget {
+        #[cfg(feature = "terminal-images")]
+        {
+            let panes = self
+                .core
+                .tree
+                .iter()
+                .filter(|node| matches!(node.kind, NodeKind::Terminal(_)));
+            self.images
+                .clone()
+                .with_alive_owners(panes.map(|node| node.id).collect())
+        }
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            self.images.clone()
+        }
+    }
+
     /// Build the production [`RenderContext`] and run `f` inside it.
     ///
     /// The context borrows a dozen values that live only as long as one draw, so it is handed to
@@ -1649,16 +1670,6 @@ impl<C: Component> AppRunner<C> {
         cursor_position: &StdCell<Option<Position>>,
         f: impl FnOnce(&RenderContext<'_>) -> R,
     ) -> R {
-        #[cfg(feature = "terminal-images")]
-        let _native_owners = crate::backend::ratatui_backend::renderers::image::native_owners_scope(
-            self.core
-                .tree
-                .iter()
-                .filter_map(|node| {
-                    matches!(node.kind, crate::core::node::NodeKind::Terminal(_)).then_some(node.id)
-                })
-                .collect(),
-        );
         let tab_drag_preview_label: Option<std::sync::Arc<str>> = match &self.drag.active {
             // Suppress text label when a snapshot preview is available.
             ActiveDrag::DraggableTabBar(d) if d.started && d.preview_snapshot_anchor.is_none() => {
@@ -1815,6 +1826,7 @@ impl<C: Component> AppRunner<C> {
             copy_feedback: Some(&self.copy_feedback),
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
             extras: Default::default(),
+            images: self.frame_images(),
         };
 
         self.paint_glyph_caches.borrow_mut().clear();

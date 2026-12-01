@@ -6,8 +6,13 @@
 #[cfg(feature = "terminal-images")]
 use std::borrow::Cow;
 #[cfg(feature = "terminal-images")]
+use std::rc::Rc;
+#[cfg(feature = "terminal-images")]
 use std::sync::Arc;
 
+use crate::backend::ratatui_backend::image_target::ImageTarget;
+#[cfg(feature = "terminal-images")]
+use crate::backend::ratatui_backend::image_target::TerminalTarget;
 use crate::backend::ratatui_backend::renderers::image_effects::{
     PendingImageEffect, PendingImageLayer,
 };
@@ -15,9 +20,11 @@ use crate::core::node::NodeId;
 use crate::style::Rect;
 use crate::widgets::ImageProtocol;
 
+#[cfg(feature = "terminal-images")]
+use super::native_patches::{NativeRegion, TerminalGraphicsPlan};
 use super::{BackdropMask, ImageBackdrop, MAX_BACKDROP_LAYERS};
 #[cfg(feature = "terminal-images")]
-use super::{CaptureImageDraw, uncovered_x_spans};
+use super::{CaptureImageDraw, CommittedPlans, DesiredScene, uncovered_x_spans};
 
 /// Image-related state accumulated and scoped while painting a single frame.
 #[derive(Default)]
@@ -34,17 +41,160 @@ pub(crate) struct ImagePaintState {
     placeholders_painted: bool,
     #[cfg(feature = "terminal-images")]
     capture_images: Option<Vec<CaptureImageDraw>>,
+    /// The native graphics scene of a paint for a terminal.
+    #[cfg(feature = "terminal-images")]
+    native: NativePaint,
+}
+
+/// Native graphics while they are painted. See [`TerminalTarget`].
+#[cfg(feature = "terminal-images")]
+struct NativePaint {
+    scene: DesiredScene,
+    committed: Option<Rc<CommittedPlans>>,
+    /// The terminal pane being painted, and whether what is around it allows native layers.
+    owner: NodeId,
+    layers: bool,
+    supported: bool,
+    deferred: bool,
+}
+
+#[cfg(feature = "terminal-images")]
+impl Default for NativePaint {
+    fn default() -> Self {
+        Self {
+            scene: DesiredScene::new(true, None),
+            committed: None,
+            owner: NodeId::INVALID,
+            layers: true,
+            supported: true,
+            deferred: false,
+        }
+    }
 }
 
 impl ImagePaintState {
-    /// Start an explicit paint state that records images for headless frame capture
-    /// instead of encoding them for a host terminal.
-    #[cfg(feature = "terminal-images")]
-    pub(crate) fn for_capture() -> Self {
-        Self {
-            capture_images: Some(Vec::new()),
-            ..Self::default()
+    /// The state to paint a frame, or the `partial` regions of one, for `target`.
+    pub(crate) fn begin(target: &ImageTarget, partial: Option<&[Rect]>) -> Self {
+        #[cfg(feature = "terminal-images")]
+        {
+            if target.captures() {
+                return Self {
+                    capture_images: Some(Vec::new()),
+                    ..Self::default()
+                };
+            }
+            super::begin_kitty_frame();
+            if let Some(regions) = partial {
+                super::begin_partial_image_scene(regions);
+            }
+            let terminal = target.as_terminal();
+            let owners = terminal
+                .filter(|_| partial.is_none())
+                .and_then(|target| target.alive_owners.as_deref().cloned());
+            Self {
+                native: NativePaint {
+                    scene: DesiredScene::new(partial.is_none(), owners),
+                    committed: terminal.and_then(|target| target.committed.clone()),
+                    supported: terminal.is_some_and(TerminalTarget::native),
+                    ..NativePaint::default()
+                },
+                ..Self::default()
+            }
         }
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            let _ = (target, partial);
+            Self::default()
+        }
+    }
+
+    /// Leave what the paint made of its images with `target`.
+    pub(crate) fn finish(self, target: &ImageTarget) {
+        #[cfg(feature = "terminal-images")]
+        match self.capture_images {
+            Some(drawn) => target.finish_capture(drawn),
+            None => {
+                if let Some(target) = target.as_terminal() {
+                    target.finish(self.native.scene, self.native.deferred);
+                }
+            }
+        }
+        #[cfg(not(feature = "terminal-images"))]
+        let _ = target;
+    }
+
+    /// Paint the images of terminal pane `owner` next.
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn begin_owner(&mut self, owner: NodeId, layers: bool) {
+        self.native.owner = owner;
+        self.native.layers = layers;
+        if !self.capturing_images() {
+            self.native.scene.begin_owner(owner);
+        }
+    }
+
+    /// Leave the terminal pane [`Self::begin_owner`] named.
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn end_owner(&mut self) {
+        self.native.owner = NodeId::INVALID;
+        self.native.layers = true;
+    }
+
+    /// Whether images may be placed on the host's own layers rather than as cells.
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn native_layers(&self) -> bool {
+        self.native.supported && self.native.layers
+    }
+
+    /// Whether this paints part of a frame in which the host shows the owner natively.
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn keeps_committed_owner(&self) -> bool {
+        !self.capturing_images()
+            && self.partial()
+            && self
+                .native
+                .committed
+                .as_ref()
+                .is_some_and(|plans| plans.contains_key(&self.native.owner))
+    }
+
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn partial(&self) -> bool {
+        !self.capturing_images() && !self.native.scene.is_full()
+    }
+
+    /// The plan the host shows the owner by.
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn committed_plan(&self) -> Option<TerminalGraphicsPlan> {
+        let plans = self.native.committed.as_ref()?;
+        plans.get(&self.native.owner).cloned()
+    }
+
+    /// A partial paint may only replace an owner's scene when it can describe all visible regions.
+    /// Otherwise leave the committed scene and its source revision intact until a complete paint.
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn defer_owner(&mut self) {
+        self.native.scene.remove_owner(self.native.owner);
+    }
+
+    /// Ask for a complete paint, which presents what this one deferred.
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn request_complete_paint(&mut self) {
+        self.native.deferred = true;
+    }
+
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn stage_plan(&mut self, plan: TerminalGraphicsPlan) {
+        self.native.scene.stage_plan(self.native.owner, plan);
+    }
+
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn stage(
+        &mut self,
+        source: &crate::widgets::TerminalImagePlacement,
+        regions: &[NativeRegion],
+    ) {
+        self.native.scene.stage(self.native.owner, source, regions);
     }
 
     /// Install the backdrops that will recolor cells painted from here on in this frame.
@@ -240,11 +390,6 @@ impl ImagePaintState {
     #[cfg(feature = "terminal-images")]
     pub(crate) fn capturing_images(&self) -> bool {
         self.capture_images.is_some()
-    }
-
-    #[cfg(feature = "terminal-images")]
-    pub(crate) fn take_capture_images(&mut self) -> Vec<CaptureImageDraw> {
-        self.capture_images.take().unwrap_or_default()
     }
 
     #[cfg(feature = "terminal-images")]

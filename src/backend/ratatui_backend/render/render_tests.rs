@@ -150,6 +150,7 @@ fn render_runtime_with_hover<C: Component>(
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -1544,6 +1545,7 @@ fn frame_header_renders_on_border_row() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -1614,6 +1616,7 @@ fn effect_scope_applies_post_render_style_effects() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -1686,6 +1689,7 @@ fn visual_effect_color_transform_can_target_foreground_only() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -1748,6 +1752,7 @@ fn effect_scope_monochrome_remaps_fg_bg() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -1810,6 +1815,7 @@ fn effect_scope_palette_quantize_clamps_to_palette() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -1873,6 +1879,7 @@ fn effect_scope_rainbow_wave_phase_is_deterministic() {
             copy_feedback: None,
             copy_feedback_style: Style::default(),
             extras: Default::default(),
+            images: Default::default(),
         };
         terminal
             .draw(|f| render(f, &ctx))
@@ -1939,6 +1946,7 @@ fn effect_scope_reset_cells_skipped_by_color_remap() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2001,6 +2009,7 @@ fn effect_scope_scanlines_dim_only_matching_rows() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2072,6 +2081,7 @@ fn effect_scope_ancestor_applies_to_nested_root_portal_overlay() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2144,6 +2154,7 @@ fn effect_scope_wrapping_component_root_portal_does_not_affect_backdrop_area() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2211,6 +2222,7 @@ fn nested_effect_scope_composition_order_inner_then_outer() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2272,6 +2284,7 @@ fn transparent_modal_overlay_preserves_underlying_cells() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2343,6 +2356,7 @@ fn overlay_clear_is_clipped_when_overlay_extends_below_viewport() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2404,6 +2418,7 @@ fn explicit_overlay_background_paint_is_not_restored() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2525,6 +2540,7 @@ fn toast_transition_blends_against_the_rendered_underlay() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2633,6 +2649,7 @@ fn explicit_overlay_spaces_with_only_fg_are_restored() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2696,6 +2713,7 @@ fn transparent_modal_border_preserves_underlying_background() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2760,6 +2778,7 @@ fn default_modal_clears_underlying_text_and_background() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2897,6 +2916,7 @@ fn transparent_modal_border_preserves_underlying_foreground() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -2961,6 +2981,7 @@ fn transparent_frame_decoration_preserves_underlying_background() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3029,6 +3050,7 @@ fn extra_root_renders_above_app_modal_backdrop_and_effect_scope() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3145,6 +3167,7 @@ fn effect_scope_dim_keeps_case2_resolved_fg_matching_dimmed_backdrop() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3215,6 +3238,7 @@ fn animated_opacity_zero_restores_pre_render_cells() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3279,6 +3303,7 @@ fn animated_opacity_zero_does_not_cover_zstack_content() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3345,6 +3370,7 @@ fn animated_opacity_zero_fg_only_does_not_cover_zstack_content() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3411,6 +3437,7 @@ fn animated_opacity_blends_toward_underlay_not_terminal_bg() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3495,6 +3522,7 @@ fn animated_color_targets_override_rendered_cell_channels() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3559,6 +3587,7 @@ fn compact_frame_only_paints_the_visible_row() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3621,6 +3650,7 @@ fn compact_frame_with_footer_right_fills_the_visible_row() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3712,6 +3742,7 @@ fn horizontal_caps_frame_renders_corners_without_vertical_edges() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3812,6 +3843,7 @@ fn integrated_scrollbar_track_uses_parent_frame_border_style() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -3935,6 +3967,7 @@ fn frame_border_overlap_merges_symbols_by_default() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4010,6 +4043,7 @@ fn frame_border_overlap_replace_strategy_keeps_last_symbol() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4130,6 +4164,7 @@ fn fuzzy_merge_preserves_neighbor_border_title_on_shared_seam() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4227,6 +4262,7 @@ fn fuzzy_border_still_draws_over_styled_backdrop_spaces() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4691,6 +4727,7 @@ fn adjacent_frames_without_join_keep_double_seam() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4755,6 +4792,7 @@ fn adjacent_frames_with_join_collapse_seam() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4819,6 +4857,7 @@ fn adjacent_frames_with_join_do_not_add_left_content_margin() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4890,6 +4929,7 @@ fn stacked_frames_with_join_do_not_add_top_content_margin() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -4962,6 +5002,7 @@ fn nested_splitter_join_merges_frame_seam() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -5026,6 +5067,7 @@ fn divider_join_frame_uses_merged_border_intersections() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -5137,6 +5179,7 @@ fn animated_position_offset_renders_subtree_at_visual_offset() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -5218,6 +5261,7 @@ fn animated_position_offset_post_pass_uses_shifted_rect() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
 
     terminal
@@ -5298,6 +5342,7 @@ fn translucent_overlay_surface_blends_with_the_cells_it_covers() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
     terminal
         .draw(|f| render(f, &ctx))
@@ -5395,6 +5440,7 @@ fn translucent_toast_surface_is_uniform_behind_its_text() {
         copy_feedback: None,
         copy_feedback_style: Style::default(),
         extras: Default::default(),
+        images: Default::default(),
     };
     terminal
         .draw(|f| render(f, &ctx))
@@ -5857,6 +5903,7 @@ mod local_layers_over_images {
             copy_feedback: None,
             copy_feedback_style: Style::default(),
             extras: Default::default(),
+            images: Default::default(),
         };
         terminal.draw(|f| render(f, &ctx)).unwrap();
         terminal.backend().buffer().clone()

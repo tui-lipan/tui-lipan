@@ -484,8 +484,7 @@ where
             crate::animation::registry::PaintExtent::Partial,
         );
 
-        #[cfg(feature = "terminal-images")]
-        let _native_plans = terminal.backend().native_plan_scope();
+        self.images = terminal.backend().partial_image_target();
         #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;

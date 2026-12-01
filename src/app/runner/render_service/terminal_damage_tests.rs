@@ -1994,6 +1994,7 @@ fn an_unchanged_image_pane_survives_an_unrelated_terminal_update() {
     match &plan {
         Ok(plan) => harness.runner.draw_row_damage(&mut terminal, plan).unwrap(),
         Err(_) => {
+            harness.runner.images = terminal.backend().image_target();
             harness
                 .runner
                 .with_render_context(&cursor, |ctx| terminal.draw(|f| render(f, ctx)).unwrap());
@@ -2090,6 +2091,7 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
     let mut last: RetainedFrame = Buffer::empty(frame_area()).into();
     let mut diff = Buffer::empty(frame_area());
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
         AppRunner::<Pane>::draw_incremental_scroll(
             &mut terminal,
@@ -2163,7 +2165,7 @@ fn composed_terminal_images_reach_the_host_in_partial_frames() {
     upload(2u8);
     harness.runner.core.tree.refresh_live_terminals_detailed();
     let cursor = StdCell::new(None);
-    let _plans = terminal.backend().native_plan_scope();
+    harness.runner.images = terminal.backend().partial_image_target();
     let mut snapshot = harness.runner.presentation.frame.clone().unwrap();
     harness.runner.with_render_context(&cursor, |ctx| {
         patch_rows(&mut terminal, ctx, &mut snapshot, frame_area(), 1..2).unwrap();
@@ -2434,6 +2436,7 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
     }
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     let rendered = harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
     });
@@ -2548,6 +2551,7 @@ fn assert_transparent_modal_text_above_positive_z_images(translated: bool) {
         let mut terminal =
             crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
         let cursor = StdCell::new(None);
+        harness.runner.images = terminal.backend().image_target();
         let rendered = harness.runner.with_render_context(&cursor, |ctx| {
             terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
         });
@@ -2601,6 +2605,7 @@ fn terminal_inside_declarative_portal_emits_native_placements() {
     assert_eq!(harness.runner.core.tree.overlay_roots().len(), 1);
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap();
     });
@@ -2621,6 +2626,7 @@ fn parser_queries_do_not_write_a_terminal_paint_frame() {
     let mut harness = build(PaneCfg::new(), b"stable");
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap();
     });
@@ -2896,6 +2902,7 @@ fn paint_dimmed_terminal(setup: String) -> (Buffer, String) {
     runner.core.render_element(bounds, None, None, None);
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 20).unwrap();
     let cursor = StdCell::new(None);
+    runner.images = terminal.backend().image_target();
     let rendered = runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
     });
@@ -3038,7 +3045,7 @@ fn a_cell_effect_removes_native_picture_fragments_on_paint_only_frames() {
     let mut offset = 0;
     for visible in [12, 6, 0] {
         columns.store(visible, Ordering::Relaxed);
-        let _plans = terminal.backend().native_plan_scope();
+        runner.images = terminal.backend().partial_image_target();
         let buffer = runner.with_render_context(&cursor, |ctx| {
             terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
         });
@@ -3178,7 +3185,7 @@ fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(12, 6).unwrap();
     let cursor = StdCell::new(None);
     {
-        let _plans = terminal.backend().native_plan_scope();
+        runner.images = terminal.backend().partial_image_target();
         runner.with_render_context(&cursor, |ctx| {
             terminal.draw(|f| render(f, ctx)).unwrap();
         });
@@ -3198,7 +3205,7 @@ fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
         h: 2,
     };
     {
-        let _plans = terminal.backend().native_plan_scope();
+        runner.images = terminal.backend().partial_image_target();
         runner.with_render_context(&cursor, |ctx| {
             terminal
                 .draw(|f| crate::backend::ratatui_backend::render_regions(f, ctx, &[damage]))
@@ -3790,6 +3797,7 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
             h: 1,
         }],
     };
+    harness.runner.images = terminal.backend().image_target();
     harness
         .runner
         .with_render_context(&StdCell::new(None), |ctx| {

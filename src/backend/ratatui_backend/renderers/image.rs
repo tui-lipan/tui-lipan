@@ -10,17 +10,13 @@ mod native_patches;
 mod native_scene;
 #[cfg(feature = "terminal-images")]
 pub(crate) use native_patches::{
-    NativeImageLease, native_layer_scope, render_native_terminal_images, take_retired_native_ids,
+    NativeImageLease, render_native_terminal_images, take_retired_native_ids,
 };
 #[cfg(feature = "terminal-images")]
 pub(crate) use native_scene::{
-    DesiredScene, HostGraphicsScene, NativePlanScope, SceneTransition, native_owners_scope,
-    native_source_unavailable, owner_scope as native_scene_owner_scope, take_deferred_presentation,
-    take_desired,
+    CommittedPlans, DesiredScene, HostGraphicsScene, SceneTransition, native_source_unavailable,
 };
 
-#[cfg(feature = "terminal-images")]
-use std::cell::Cell;
 #[cfg(feature = "terminal-images")]
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -683,8 +679,8 @@ impl EncodedProtocol {
 /// A later ordinary widget can overwrite individual anchors. Batched rows would leave Skip
 /// cells, or an ordinary placement anchored outside the widget, covering its middle instead.
 #[cfg(feature = "terminal-images")]
-fn terminal_image_cell_spans(spans: Vec<(u16, u16)>) -> Vec<(u16, u16)> {
-    if native_patches::terminal_image_rows_can_batch() {
+fn terminal_image_cell_spans(spans: Vec<(u16, u16)>, paint: &ImagePaintState) -> Vec<(u16, u16)> {
+    if paint.native_layers() {
         return spans;
     }
     spans
@@ -890,8 +886,10 @@ impl CompressedKitty {
                 continue;
             }
             let row_y = row_y as u16;
-            let spans =
-                terminal_image_cell_spans(uncovered_x_spans(row_start, row_end, row_y, &holes));
+            let spans = terminal_image_cell_spans(
+                uncovered_x_spans(row_start, row_end, row_y, &holes),
+                paint,
+            );
             for &(start, end) in &spans {
                 let span = PlaceholderSpan {
                     anchor: (start, row_y),
@@ -991,7 +989,7 @@ impl CompressedKitty {
         let mut transmit = self.pending_transmission();
         for y in clip.y..clip.bottom() {
             for (left, right) in
-                terminal_image_cell_spans(uncovered_x_spans(clip.x, clip.right(), y, &holes))
+                terminal_image_cell_spans(uncovered_x_spans(clip.x, clip.right(), y, &holes), paint)
             {
                 self.place_row(f, origin, (left, right, y), region, &mut transmit);
             }
@@ -1249,27 +1247,21 @@ impl Drop for KittyUpload {
 }
 
 #[cfg(feature = "terminal-images")]
-pub(crate) fn begin_partial_image_scene(regions: &[Rect], capturing: bool) {
-    if !capturing {
-        native_scene::begin(false);
-        composed_scene::begin_partial_frame(regions);
-    }
+fn begin_partial_image_scene(regions: &[Rect]) {
+    composed_scene::begin_partial_frame(regions);
 }
 
 /// Keep this frame's uploads alive through cache eviction, but release discarded paints on the
 /// next frame. Captures must not clear uploads staged by an outer live paint.
 #[cfg(feature = "terminal-images")]
-pub(crate) fn begin_kitty_frame(capturing: bool) {
-    if !capturing {
-        native_scene::begin(true);
-        composed_scene::begin_frame();
-        PENDING_KITTY_UPLOADS.with(|pending| pending.borrow_mut().clear());
-        PENDING_KITTY_PLACEMENTS.with(|pending| pending.borrow_mut().clear());
-        if let Some(encoder) = ENCODER.get()
-            && let Ok(mut inner) = encoder.inner.lock()
-        {
-            inner.cache.remove_unowned_native_images();
-        }
+fn begin_kitty_frame() {
+    composed_scene::begin_frame();
+    PENDING_KITTY_UPLOADS.with(|pending| pending.borrow_mut().clear());
+    PENDING_KITTY_PLACEMENTS.with(|pending| pending.borrow_mut().clear());
+    if let Some(encoder) = ENCODER.get()
+        && let Ok(mut inner) = encoder.inner.lock()
+    {
+        inner.cache.remove_unowned_native_images();
     }
 }
 
@@ -1772,6 +1764,7 @@ impl EncodeRequest {
     /// the two cell shapes differ, and one row more or fewer moves the picture on the host, which
     /// fits it into whatever box it is given. Keeping the box also keeps it the same for every
     /// variant of the stream, dimmed or not.
+    #[cfg(feature = "terminal-images")]
     fn filling_its_box(mut self) -> Self {
         self.fills_box = true;
         self
@@ -4522,7 +4515,7 @@ mod tests {
     #[cfg(feature = "terminal-images")]
     #[test]
     fn clipped_upload_moves_before_the_first_surviving_placeholder() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(1, 3),
             ratatui::layout::Size::new(1, 3),
@@ -4560,7 +4553,7 @@ mod tests {
     #[cfg(feature = "terminal-images")]
     #[test]
     fn a_relocated_upload_is_not_sent_again_at_its_original_cell() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(1, 2),
             ratatui::layout::Size::new(1, 2),
@@ -4581,13 +4574,13 @@ mod tests {
         assert_eq!(uploads.len(), 1);
         assert!(cells[0].2.symbol().starts_with("\x1b_G"));
         assert!(!cells[1].2.symbol().contains("\x1b_G"));
-        begin_kitty_frame(false);
+        begin_kitty_frame();
     }
 
     #[cfg(feature = "terminal-images")]
     #[test]
     fn queued_upload_survives_cache_eviction_until_host_write() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(1, 1),
             ratatui::layout::Size::new(1, 1),
@@ -4619,7 +4612,7 @@ mod tests {
     #[cfg(feature = "terminal-images")]
     #[test]
     fn next_frame_releases_discarded_uploads() {
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(1, 1),
             ratatui::layout::Size::new(1, 1),
@@ -4631,7 +4624,7 @@ mod tests {
         encoded.pending_transmission().unwrap();
         drop(encoded);
         assert!(upload.upgrade().is_some());
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         assert!(upload.upgrade().is_none());
     }
 
@@ -4668,7 +4661,7 @@ mod tests {
             &placements,
             image_support::host_is_behind_tmux(),
         );
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let mut paint = ImagePaintState::default();
         frame
             .draw(|f| {
@@ -4895,7 +4888,7 @@ mod tests {
     #[test]
     fn ordinary_kitty_planes_preserve_text_and_cleanup_on_the_next_frame() {
         use ratatui::backend::Backend;
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let size = ratatui::layout::Size::new(1, 2);
         let base = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(10, 40),
@@ -4935,7 +4928,7 @@ mod tests {
             assert!(!base.transmission_pending());
             assert!(!patch.transmission_pending());
             // The next frame removed the pane. Every surviving placement must be deleted.
-            begin_kitty_frame(false);
+            begin_kitty_frame();
             Backend::draw(&mut host, std::iter::empty()).unwrap();
             Backend::flush(&mut host).unwrap();
         }
@@ -4965,7 +4958,7 @@ mod tests {
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(output.clone());
         let paint = ImagePaintState::default();
         for text in ["a", "b", "c"] {
-            begin_kitty_frame(false);
+            begin_kitty_frame();
             frame
                 .draw(|f| {
                     f.buffer_mut()[(0, 0)].set_symbol(text);
@@ -4985,7 +4978,7 @@ mod tests {
         }
         // The bottom row is not repainted. Its placement must remain, while an anchor overwritten
         // by an ordinary widget retires only the placement that actually disappeared.
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         frame
             .draw(|f| {
                 image.render_placed(f, (0, 0), f.area(), &paint);
@@ -5017,7 +5010,7 @@ mod tests {
         let mut host =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(output.clone());
         let paint = ImagePaintState::default();
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         frame
             .draw(|f| image.render_placed(f, (0, 0), f.area(), &paint))
             .unwrap();
@@ -5027,8 +5020,8 @@ mod tests {
         let initial = String::from_utf8(std::mem::take(&mut *output.0.borrow_mut())).unwrap();
         assert_eq!(initial.matches("a=p,").count(), 3);
         for row in [1, 1, 0, 2] {
-            begin_kitty_frame(false);
-            begin_partial_image_scene(&[], false);
+            begin_kitty_frame();
+            begin_partial_image_scene(&[]);
             frame
                 .draw(|f| {
                     image.render_placed(f, (0, 0), ratatui::layout::Rect::new(0, row, 2, 1), &paint)
@@ -5048,7 +5041,7 @@ mod tests {
                 "partial paints must preserve unchanged span IDs: {wire:?}"
             );
         }
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         host.draw(std::iter::empty()).unwrap();
         Backend::flush(&mut host).unwrap();
         let cleanup = String::from_utf8(std::mem::take(&mut *output.0.borrow_mut())).unwrap();
@@ -5075,7 +5068,7 @@ mod tests {
         let mut host =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(output.clone());
         let paint = ImagePaintState::default();
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         frame
             .draw(|f| image.render_placed(f, (0, 0), f.area(), &paint))
             .unwrap();
@@ -5084,16 +5077,13 @@ mod tests {
         Backend::flush(&mut host).unwrap();
         output.0.borrow_mut().clear();
 
-        begin_kitty_frame(false);
-        begin_partial_image_scene(
-            &[Rect {
-                x: 1,
-                y: 0,
-                w: 1,
-                h: 1,
-            }],
-            false,
-        );
+        begin_kitty_frame();
+        begin_partial_image_scene(&[Rect {
+            x: 1,
+            y: 0,
+            w: 1,
+            h: 1,
+        }]);
         let text = ratatui::buffer::Cell::new("X");
         host.draw(std::iter::once((1, 0, &text))).unwrap();
         Backend::flush(&mut host).unwrap();
@@ -5114,16 +5104,13 @@ mod tests {
         assert!(wire.contains("\x1b[1;3H\x1b_Ga=p,"));
         assert!(!wire.contains("a=T"));
 
-        begin_kitty_frame(false);
-        begin_partial_image_scene(
-            &[Rect {
-                x: 1,
-                y: 0,
-                w: 1,
-                h: 1,
-            }],
-            false,
-        );
+        begin_kitty_frame();
+        begin_partial_image_scene(&[Rect {
+            x: 1,
+            y: 0,
+            w: 1,
+            h: 1,
+        }]);
         host.draw(std::iter::once((1, 0, &text))).unwrap();
         Backend::flush(&mut host).unwrap();
         let wire = String::from_utf8(std::mem::take(&mut *output.0.borrow_mut())).unwrap();
@@ -5149,7 +5136,7 @@ mod tests {
             -1,
         )
         .unwrap();
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         frame
             .draw(|f| image.render_placed(f, (0, 0), f.area(), &paint))
             .unwrap();
@@ -5165,16 +5152,13 @@ mod tests {
             -1,
         )
         .unwrap();
-        begin_kitty_frame(false);
-        begin_partial_image_scene(
-            &[Rect {
-                x: 0,
-                y: 1,
-                w: 2,
-                h: 1,
-            }],
-            false,
-        );
+        begin_kitty_frame();
+        begin_partial_image_scene(&[Rect {
+            x: 0,
+            y: 1,
+            w: 2,
+            h: 1,
+        }]);
         frame
             .draw(|f| {
                 replacement.render_placed(f, (0, 0), ratatui::layout::Rect::new(0, 1, 2, 1), &paint)
@@ -5201,7 +5185,7 @@ mod tests {
     #[test]
     fn discarded_placement_cleanup_is_retried_after_recovery() {
         use ratatui::backend::Backend;
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(10, 20),
             ratatui::layout::Size::new(1, 1),
@@ -5223,7 +5207,7 @@ mod tests {
         .unwrap();
         Backend::flush(&mut host).unwrap();
         let before = host.test_output().len();
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         Backend::draw(&mut host, std::iter::empty()).unwrap();
         crate::app::job_control::with_released_terminal(&_state, || {
             Backend::flush(&mut host).unwrap()
@@ -5328,7 +5312,7 @@ mod tests {
             }
         }
 
-        begin_kitty_frame(false);
+        begin_kitty_frame();
         let mut frame = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
         let mut paint = ImagePaintState::default();
         frame
