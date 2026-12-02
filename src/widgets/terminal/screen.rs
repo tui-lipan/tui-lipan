@@ -358,7 +358,6 @@ pub struct TerminalScreen {
     /// Splits `APC _G` graphics commands out of the byte stream before the grid parser sees it.
     #[cfg(feature = "terminal-images")]
     graphics_scanner: GraphicsScanner,
-    modify_other_keys: super::keys::ModifyOtherKeysScanner,
     key_encoder: super::keys::TerminalKeyEncoder,
     /// Decoded images and their placements, anchored to the same absolute lines as the marks.
     #[cfg(feature = "terminal-images")]
@@ -1260,7 +1259,6 @@ impl TerminalScreen {
             prompt_redraw_on_resize: true,
             #[cfg(feature = "terminal-images")]
             graphics_scanner: GraphicsScanner::default(),
-            modify_other_keys: Default::default(),
             key_encoder: Default::default(),
             #[cfg(feature = "terminal-images")]
             input_revision: 0,
@@ -1355,7 +1353,6 @@ impl TerminalScreen {
             self.input_revision = self.input_revision.wrapping_add(1);
         }
         self.grid_mutated = false;
-        self.modify_other_keys.scan(bytes);
         let before = self.mutation_baseline();
         let mut stops = self.chunk_stops(bytes);
         let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
@@ -2797,7 +2794,7 @@ impl TerminalScreen {
                 evicted_lines: self.evicted_lines,
                 history_epoch: self.history_epoch,
                 mouse_mode: self.mouse_mode,
-                key_modes: key_modes_from_modes(mode, self.modify_other_keys.level()),
+                key_modes: key_modes_from_modes(mode, self.engine.modify_other_keys()),
                 #[cfg(feature = "terminal-images")]
                 images: images.into(),
                 wrapped_rows: wrapped_rows.into(),
@@ -3344,7 +3341,6 @@ impl TerminalScreen {
         self.semantic.pointer = Default::default();
         self.program_status.reset();
         self.program_status_scanner = Default::default();
-        self.modify_other_keys.reset();
         self.drag_and_drop.reset();
         self.mouse_mode = MouseModeState::default();
         self.scrollback_offset = 0;
@@ -3385,7 +3381,7 @@ impl TerminalScreen {
     /// Pass this to [`key_event_to_bytes`](super::key_event_to_bytes) and
     /// [`encode_paste`](super::encode_paste) when wiring a `TerminalPty` by hand.
     pub fn key_modes(&self) -> TerminalKeyModes {
-        key_modes_from_modes(self.engine.modes(), self.modify_other_keys.level())
+        key_modes_from_modes(self.engine.modes(), self.engine.modify_other_keys())
     }
 
     /// The window title the program has set via OSC 0/2 (e.g. the shell's
@@ -5945,6 +5941,33 @@ mod tests {
             ]
         );
         assert!(screen.render_snapshot().text.trim().is_empty());
+    }
+
+    #[test]
+    fn the_modify_other_keys_level_follows_xtmodkeys_across_reads_and_strings() {
+        let mut screen = TerminalScreen::new(4, 20, 0);
+        use crate::widgets::terminal::ModifyOtherKeys;
+        let level = |screen: &TerminalScreen| screen.key_modes().modify_other_keys;
+        screen.process_bytes(b"\x1b[>4;");
+        screen.process_bytes(b"2m");
+        assert_eq!(level(&screen), ModifyOtherKeys::Level2);
+        screen.process_bytes(b"\x1b]0;[>4;1m\x07\x1bP>4;1m\x1b\\");
+        assert_eq!(
+            level(&screen),
+            ModifyOtherKeys::Level2,
+            "in a title and a DCS"
+        );
+        screen.process_bytes(b"text \x1b[38;5;1mred\x1b[4;1m");
+        assert_eq!(level(&screen), ModifyOtherKeys::Level2, "no `CSI >`");
+        screen.process_bytes(b"\x1b[>4;1m");
+        assert_eq!(level(&screen), ModifyOtherKeys::Level1);
+        screen.process_bytes(b"\x1b[>4n");
+        assert_eq!(level(&screen), ModifyOtherKeys::Off);
+        screen.process_bytes(b"\x1b[>4;2m\x1bc");
+        assert_eq!(level(&screen), ModifyOtherKeys::Off, "a hard reset");
+        screen.process_bytes(b"\x1b[>4;2m");
+        screen.reset();
+        assert_eq!(level(&screen), ModifyOtherKeys::Off, "a new program");
     }
 
     #[test]

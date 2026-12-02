@@ -473,6 +473,8 @@ pub(super) trait TerminalEngine: Sized {
     fn scroll_display_to(&mut self, offset: usize);
 
     fn modes(&self) -> ModeFlags;
+    /// The `modifyOtherKeys` level the program set.
+    fn modify_other_keys(&self) -> crate::widgets::terminal::ModifyOtherKeys;
     /// Changes whenever any mode does, including those [`ModeFlags`] leaves out.
     fn mode_fingerprint(&self) -> u64;
     /// Where the next character goes.
@@ -598,6 +600,7 @@ impl Engine {
         fn history_size(&self) -> usize;
         fn display_offset(&self) -> usize;
         fn modes(&self) -> ModeFlags;
+        fn modify_other_keys(&self) -> crate::widgets::terminal::ModifyOtherKeys;
         fn mode_fingerprint(&self) -> u64;
         fn cursor(&self) -> GridPoint;
         fn display_cursor(&self) -> GridPoint;

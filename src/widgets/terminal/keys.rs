@@ -844,94 +844,6 @@ impl TerminalKeyEncoder {
     }
 }
 
-/// Follows the `modifyOtherKeys` level a child sets with xterm's `CSI > 4 ; <level> m`, which the
-/// terminal engines do not keep. Sequences may be split across reads; strings are skipped.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ModifyOtherKeysScanner {
-    level: ModifyOtherKeys,
-    state: ScanState,
-    params: Vec<u8>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ScanState {
-    #[default]
-    Ground,
-    Escape,
-    Csi,
-    String,
-    StringEscape,
-}
-
-impl ModifyOtherKeysScanner {
-    /// Longest parameter run kept; anything longer is no `XTMODKEYS`.
-    const MAX_PARAMS: usize = 16;
-
-    pub(crate) fn level(&self) -> ModifyOtherKeys {
-        self.level
-    }
-
-    pub(crate) fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    pub(crate) fn scan(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.state = match (self.state, byte) {
-                (ScanState::String, 0x07) => ScanState::Ground,
-                (ScanState::String, 0x1b) => ScanState::StringEscape,
-                (ScanState::String, _) => ScanState::String,
-                (ScanState::StringEscape, b'\\') => ScanState::Ground,
-                (ScanState::StringEscape, _) => ScanState::String,
-                (_, 0x1b) => ScanState::Escape,
-                (ScanState::Escape, b'[') => {
-                    self.params.clear();
-                    ScanState::Csi
-                }
-                (ScanState::Escape, b']' | b'P' | b'_' | b'^' | b'X') => ScanState::String,
-                (ScanState::Escape, b'c') => {
-                    self.level = ModifyOtherKeys::Off;
-                    ScanState::Ground
-                }
-                (ScanState::Csi, 0x20..=0x3f) => {
-                    if self.params.len() < Self::MAX_PARAMS {
-                        self.params.push(byte);
-                    }
-                    ScanState::Csi
-                }
-                (ScanState::Csi, 0x40..=0x7e) => {
-                    self.finish(byte);
-                    ScanState::Ground
-                }
-                (ScanState::Csi, 0x18 | 0x1a) => ScanState::Ground,
-                (ScanState::Csi, _) => ScanState::Csi,
-                _ => ScanState::Ground,
-            };
-        }
-    }
-
-    fn finish(&mut self, last: u8) {
-        let Some(params) = self.params.strip_prefix(b">") else {
-            return;
-        };
-        let mut fields = params.split(|&byte| byte == b';');
-        let resource = fields.next().unwrap_or_default();
-        let value = fields.next();
-        match (last, resource, value) {
-            // `CSI > m` and `CSI > 4 m` restore the initial level; `CSI > 4 n` turns it off.
-            (b'm', b"" | b"4", None) | (b'n', b"4", _) => self.level = ModifyOtherKeys::Off,
-            (b'm', b"4", Some(value)) => {
-                self.level = match value {
-                    b"" | b"0" => ModifyOtherKeys::Off,
-                    b"1" => ModifyOtherKeys::Level1,
-                    _ => ModifyOtherKeys::Level2,
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 #[cfg(all(test, feature = "terminal-ghostty"))]
 mod ghostty_tests;
 
@@ -1114,21 +1026,5 @@ mod tests {
         };
         assert_eq!(encode(keypad_enter, keypad), "\x1bOM");
         assert_eq!(encode(keypad_enter, legacy), "\r");
-    }
-
-    #[test]
-    fn scanner_follows_modify_other_keys_across_reads_and_strings() {
-        let mut scanner = ModifyOtherKeysScanner::default();
-        scanner.scan(b"\x1b[>4;");
-        scanner.scan(b"2m");
-        assert_eq!(scanner.level(), ModifyOtherKeys::Level2);
-        scanner.scan(b"\x1b]0;\x1b[>4;1m\x07");
-        assert_eq!(scanner.level(), ModifyOtherKeys::Level2, "inside a title");
-        scanner.scan(b"\x1b[>4;1m");
-        assert_eq!(scanner.level(), ModifyOtherKeys::Level1);
-        scanner.scan(b"\x1b[>4n");
-        assert_eq!(scanner.level(), ModifyOtherKeys::Off);
-        scanner.scan(b"\x1b[>4;2m\x1bc");
-        assert_eq!(scanner.level(), ModifyOtherKeys::Off, "a hard reset");
     }
 }
