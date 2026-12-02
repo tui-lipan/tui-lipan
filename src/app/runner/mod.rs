@@ -108,7 +108,7 @@ pub(crate) use crate::app::interaction_state::{
     MouseTrackingState, ViewportMetrics, WidgetState,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use hosted::HostedApp;
+pub use hosted::{BoxedHostedApp, HostedApp};
 use render_service::Screen;
 use surface_driver::SurfaceDriver;
 #[cfg(not(target_arch = "wasm32"))]

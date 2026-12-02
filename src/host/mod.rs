@@ -10,7 +10,7 @@ mod services;
 mod wait;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use crate::app::runner::HostedApp;
+pub use crate::app::runner::{BoxedHostedApp, HostedApp};
 pub use event::{
     HostEvent, HostPointer, HostPointerKind, HostScroll, HostSemanticAction,
     HostSemanticActionKind, HostSize, Preedit, ScrollDelta, SemanticScrollDirection,
@@ -34,6 +34,7 @@ pub use profile::HostProfile;
 pub use reply::Reply;
 pub use services::{
     ActivationOutcome, ActivationToken, ClipboardFormat, ClipboardSelection, HostCall,
-    HostServices, Notification, RecordingHost, ServiceError, ServiceResult,
+    HostServices, HostWindowId, Notification, RecordingHost, ServiceError, ServiceResult,
+    WindowContent, WindowRequest, WindowSizeHint,
 };
 pub use wait::Wait;

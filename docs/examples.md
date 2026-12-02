@@ -61,6 +61,7 @@ cargo run --example markdown_editor_sync --features markdown,syntax-syntect
 | `powerline_bar` | Badge cap styles and neighbor-background threading for compact segment chains |
 | `flow_badges` | `Flow` chip/badge wrapping |
 | `context_provider` | `ContextProvider` DI example |
+| `multi_window` | Multiple OS windows sharing state via `HostServices::open_window` / `focus_window` / `close_window` (graceful fallback in terminals) |
 
 ---
 
