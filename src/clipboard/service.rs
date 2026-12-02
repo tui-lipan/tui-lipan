@@ -288,13 +288,17 @@ impl ClipboardService {
         reporter(error);
     }
 
+    pub(super) fn reads_are_deferred(&self) -> bool {
+        self.reads.borrow().is_some()
+    }
+
     /// Read what is on the clipboard now, unless only the host can tell, later.
     pub(crate) fn read_at_once(
         &self,
         selection: ClipboardSelection,
         format: ClipboardFormat,
     ) -> Option<ServiceResult<Option<ClipboardContent>>> {
-        if self.reads.borrow().is_some() {
+        if self.reads_are_deferred() {
             return None;
         }
         Some(
@@ -329,8 +333,10 @@ impl ClipboardService {
     }
 }
 
-#[cfg(feature = "terminal")]
-fn validate_image_size(image: &ImageContent, limit: usize) -> Result<(), ClipboardError> {
+pub(crate) fn validate_image_size(
+    image: &ImageContent,
+    limit: usize,
+) -> Result<(), ClipboardError> {
     use crate::clipboard::error::ClipboardOperation;
     let bytes = image.to_bytes().map_err(|err| {
         ClipboardError::provider(ClipboardOperation::ReadImageClipboard, err.to_string())

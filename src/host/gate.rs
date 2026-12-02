@@ -293,6 +293,46 @@ impl HostHandle {
         }
     }
 
+    /// Relay an OSC 52 store to the outer terminal or, on a hosted surface, its clipboard.
+    /// This respects the app's OSC 52 policy and does not also update the terminal's local
+    /// clipboard provider when the outer terminal accepted the request.
+    pub fn relay_clipboard(&self, text: &str) -> ServiceResult {
+        if !self.clipboard.osc52_enabled() {
+            return Err(ServiceError::Refused("OSC 52 is disabled"));
+        }
+        self.clipboard.relay_osc52(text);
+        Ok(())
+    }
+
+    /// Read the host's clipboard, preferring files, then an image, then plain text.
+    /// This is the asynchronous counterpart to [`Context::clipboard`](crate::Context::clipboard)'s
+    /// rich read. Panes may not read.
+    pub fn read_clipboard_content(
+        &self,
+        then: Callback<ServiceResult<Option<ClipboardContent>>>,
+    ) -> ServiceResult {
+        self.require(|_| false)?;
+        #[cfg(feature = "terminal")]
+        if let Some(result) = self.clipboard.read_content_at_once() {
+            then.emit(result.map_err(|error| match error {
+                crate::ClipboardError::Unsupported { .. } => ServiceError::Unsupported,
+                error => ServiceError::Failed(error.to_string()),
+            }));
+            return Ok(());
+        }
+        read_rich_clipboard(
+            &self.gate,
+            &[
+                ClipboardFormat::Files,
+                ClipboardFormat::Image,
+                ClipboardFormat::Text,
+            ],
+            self.clipboard.paste_max_image_bytes(),
+            then,
+        );
+        Ok(())
+    }
+
     /// Read the host's clipboard, and call `then` with what is on it. Panes may not.
     ///
     /// [`Context::clipboard`](crate::Context::clipboard) reads at once, which only a terminal can.
@@ -327,6 +367,38 @@ impl HostHandle {
             }
         })
     }
+}
+
+fn read_rich_clipboard(
+    gate: &Rc<HostGate>,
+    formats: &'static [ClipboardFormat],
+    image_limit: usize,
+    then: Callback<ServiceResult<Option<ClipboardContent>>>,
+) {
+    let Some((&format, rest)) = formats.split_first() else {
+        then.emit(Ok(None));
+        return;
+    };
+    let next = Rc::downgrade(gate);
+    gate.read_clipboard(ClipboardSelection::Clipboard, format, move |result| {
+        let missing = matches!(&result, Ok(None) | Err(ServiceError::Unsupported))
+            || matches!(&result, Ok(Some(ClipboardContent::Files(files))) if files.is_empty());
+        if missing
+            && !rest.is_empty()
+            && let Some(gate) = next.upgrade()
+        {
+            read_rich_clipboard(&gate, rest, image_limit, then);
+            return;
+        }
+        let result = result.and_then(|content| {
+            if let Some(ClipboardContent::Image(image)) = &content {
+                crate::clipboard::validate_image_size(image, image_limit)
+                    .map_err(|error| ServiceError::Failed(error.to_string()))?;
+            }
+            Ok(content)
+        });
+        then.emit(result);
+    });
 }
 
 const MAX_TITLE: usize = 256;
@@ -454,6 +526,50 @@ mod tests {
                 ..ClipboardConfig::default()
             });
         assert_eq!(ask(sealed, true), (Vec::new(), Vec::new(), None));
+    }
+
+    #[test]
+    fn a_rich_read_checks_formats_until_one_is_available() {
+        struct TextClipboard(Rc<RefCell<Vec<ClipboardFormat>>>);
+        impl HostServices for TextClipboard {
+            fn read_clipboard(
+                &mut self,
+                _selection: ClipboardSelection,
+                format: ClipboardFormat,
+                reply: Reply<Option<ClipboardContent>>,
+            ) {
+                self.0.borrow_mut().push(format);
+                reply.answer(Ok((format == ClipboardFormat::Text)
+                    .then(|| ClipboardContent::Text("pasted".into()))));
+            }
+        }
+
+        let gate = Rc::new(HostGate::default());
+        let provider = crate::clipboard::test_clipboard();
+        provider.set_reads(Rc::new(Default::default()));
+        let clipboard =
+            ClipboardHandle::new(provider, Rc::new(RefCell::new(ClipboardConfig::default())));
+        let host = HostHandle::new(gate.clone(), clipboard, Rc::default());
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        gate.set_services(Box::new(TextClipboard(reads.clone())));
+        let pasted = Rc::new(RefCell::new(None));
+        let answer = pasted.clone();
+        let reply = Callback::new(move |result| *answer.borrow_mut() = Some(result));
+        host.read_clipboard_content(reply).unwrap();
+        assert!(pasted.borrow().is_none());
+        gate.deliver();
+        assert_eq!(
+            *reads.borrow(),
+            [
+                ClipboardFormat::Files,
+                ClipboardFormat::Image,
+                ClipboardFormat::Text
+            ]
+        );
+        assert_eq!(
+            *pasted.borrow(),
+            Some(Ok(Some(ClipboardContent::Text("pasted".into()))))
+        );
     }
 
     #[test]

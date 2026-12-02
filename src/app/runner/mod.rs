@@ -284,6 +284,8 @@ pub struct AppRunner<C: Component> {
     pub(crate) title: Option<String>,
     pub(crate) surface: SurfaceDriver,
     pub(crate) core: crate::session::SessionEngine<C>,
+    #[cfg(not(target_arch = "wasm32"))]
+    terminal_host_services: Option<Box<dyn crate::host::HostServices>>,
     pub(crate) focus: FocusState,
     held_modifiers: KeyMods,
     side_tracker: crate::app::input::convert::SideTracker,
@@ -678,6 +680,8 @@ impl<C: Component> AppRunner<C> {
             title: app.title,
             surface,
             core: core.into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            terminal_host_services: app.terminal_host_services,
             focus,
             held_modifiers: KeyMods::NONE,
             side_tracker: Default::default(),

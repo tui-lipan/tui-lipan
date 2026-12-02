@@ -499,11 +499,11 @@ impl<C: Component> AppRunner<C> {
             );
             self.refresh_host_terminal_colors(false, None);
             let outbox = terminal_services::Outbox::default();
-            self.core
-                .ctx
-                .env()
-                .host
-                .set_services(Box::new(TerminalServices::new(outbox.clone())));
+            let services = self
+                .terminal_host_services
+                .take()
+                .unwrap_or_else(|| Box::new(TerminalServices::new(outbox.clone())));
+            self.core.ctx.env().host.set_services(services);
 
             // Startup probing above deliberately finishes before the platform reader takes
             // ownership of terminal input.
