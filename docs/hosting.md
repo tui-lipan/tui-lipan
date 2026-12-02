@@ -255,3 +255,10 @@ A host answers each frame by its `generation`:
 
 A frame the host was given but never answered for counts as `NotPresented` once the next is asked
 for, and an answer for an older generation is ignored.
+
+
+## Accessibility
+
+A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
+and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
+with no accessible action, and `DraggableTab::semantic_description` for a tab's status.

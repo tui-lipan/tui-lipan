@@ -144,6 +144,7 @@ pub(crate) struct Node {
     /// Live-region politeness override.
     pub(crate) semantic_live: Option<crate::automation::SemanticLive>,
     /// Whether semantic output must redact this node's value.
+    pub(crate) semantic_hidden: bool,
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
     pub pointer_focus: bool,
@@ -286,6 +287,7 @@ impl Node {
             semantic_selected: None,
             semantic_expanded: None,
             semantic_live: None,
+            semantic_hidden: false,
             semantic_value_sensitive: false,
             pointer_focus: true,
             pointer_shape: None,
@@ -310,6 +312,7 @@ impl Node {
         self.semantic_selected = None;
         self.semantic_expanded = None;
         self.semantic_live = None;
+        self.semantic_hidden = false;
         self.semantic_value_sensitive = false;
         self.pointer_focus = true;
         self.pointer_shape = None;

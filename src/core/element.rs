@@ -99,6 +99,7 @@ pub struct Element {
     /// Optional live-region politeness override.
     pub(crate) semantic_live: Option<crate::automation::SemanticLive>,
     /// Whether automation must redact this widget's value.
+    pub(crate) semantic_hidden: bool,
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
     pub(crate) pointer_focus: bool,
@@ -133,6 +134,7 @@ impl Element {
             semantic_selected: None,
             semantic_expanded: None,
             semantic_live: None,
+            semantic_hidden: false,
             semantic_value_sensitive: false,
             pointer_focus: true,
             pointer_shape: None,
@@ -190,8 +192,15 @@ impl Element {
         self
     }
 
-    pub(crate) fn semantic_role(mut self, role: crate::automation::SemanticRole) -> Self {
+    /// Override the role exposed in the accessibility tree.
+    pub fn semantic_role(mut self, role: crate::automation::SemanticRole) -> Self {
         self.semantic_role = Some(role);
+        self
+    }
+
+    /// Exclude this element and its descendants from the accessibility tree.
+    pub fn semantic_hidden(mut self) -> Self {
+        self.semantic_hidden = true;
         self
     }
 
