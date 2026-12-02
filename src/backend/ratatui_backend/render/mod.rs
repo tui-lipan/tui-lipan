@@ -12,13 +12,11 @@ use ratatui::widgets::{Block, Clear};
 use crate::app::ContrastPolicy;
 use crate::app::copy_feedback::CopyFeedbackState;
 use crate::backend::ratatui_backend::cell_extras::{PaintExtras, inherit_underline_color};
-#[cfg(feature = "diff-view")]
-use crate::backend::ratatui_backend::common::finalize_style;
 use crate::backend::ratatui_backend::common::{
     BufferSnapshot, apply_effect_style_clipped, apply_visual_effects_clipped,
-    apply_visual_effects_over_backdrop, current_render_screen_background, from_ratatui_color,
-    push_render_terminal_bg, render_placeholder_frame, snapshot_buffer_rect, to_ratatui_rect,
-    to_ratatui_style,
+    apply_visual_effects_over_backdrop, current_render_screen_background, finalize_style,
+    from_ratatui_color, push_render_terminal_bg, render_placeholder_frame, snapshot_buffer_rect,
+    to_ratatui_rect, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::glyph_paint_cache::{ActiveMemoGuard, PaintGlyphCaches};
 use crate::backend::ratatui_backend::image_target::ImageTarget;
@@ -211,7 +209,11 @@ pub(crate) fn render_then(
     let images = paint(f, ctx);
     #[cfg(not(feature = "image"))]
     paint(f, ctx);
-    preedit::paint(f.buffer_mut(), ctx.cursor_position);
+    preedit::paint(
+        f.buffer_mut(),
+        ctx.cursor_position,
+        preedit_selection_style(ctx),
+    );
     over(f);
     #[cfg(feature = "image")]
     images.finish(&ctx.images, f.buffer_mut());
@@ -3137,6 +3139,21 @@ mod surfaces;
 
 pub(crate) use surfaces::render_host_surfaces;
 pub(crate) mod preedit;
+
+/// How an input method's converting clause shows: as the focused widget's theme selects text.
+fn preedit_selection_style(ctx: &RenderContext<'_>) -> ratatui::style::Style {
+    let id = ctx
+        .focused
+        .filter(|&id| ctx.tree.is_valid(id))
+        .unwrap_or(ctx.tree.root);
+    let theme = ctx.tree.node(id).active_theme();
+    let style = crate::style::resolve_slot(
+        theme,
+        crate::style::ThemeRole::TextSelection,
+        &crate::style::StyleSlot::Inherit,
+    );
+    to_ratatui_style(finalize_style(style, None, ctx.contrast_policy))
+}
 
 pub(crate) use drag_preview::*;
 pub(crate) use frame_integration::*;

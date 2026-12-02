@@ -138,7 +138,11 @@ fn finish_base_surface(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>, over
     let images = paint_with_overlay_limit(f, ctx, overlay_limit);
     #[cfg(not(feature = "image"))]
     paint_with_overlay_limit(f, ctx, overlay_limit);
-    preedit::paint(f.buffer_mut(), ctx.cursor_position);
+    preedit::paint(
+        f.buffer_mut(),
+        ctx.cursor_position,
+        super::preedit_selection_style(ctx),
+    );
     #[cfg(feature = "image")]
     images.finish(&ctx.images, f.buffer_mut());
     let area = f.area();

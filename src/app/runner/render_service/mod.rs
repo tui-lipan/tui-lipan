@@ -307,6 +307,14 @@ impl<C: Component> AppRunner<C> {
         (!caret_occluded(&self.core.tree, id, position)).then_some(position)
     }
 
+    /// Whether a blinking caret is in its lit phase. It is always lit while the window is not
+    /// focused, so the host can outline it, and while an input method composes at it.
+    pub(super) fn caret_blink_lit(&self) -> bool {
+        !self.focus.window_focused
+            || self.animation.blink_visible
+            || self.focused_preedit().is_some()
+    }
+
     /// The focused widget's caret shape and color, for the cursor trail.
     /// The cell text is entered at, whether the caret shows just now or not.
     pub(super) fn caret_area(&self) -> Option<Rect> {
@@ -822,6 +830,8 @@ impl<C: Component> AppRunner<C> {
                     DirtyLevel::TerminalPaintOnly | DirtyLevel::TerminalGraphicsOnly => {
                         return Ok(false);
                     }
+                    #[cfg(feature = "image")]
+                    DirtyLevel::ImageFramesOnly => return Ok(false),
                 }
 
                 if pass + 1 == RENDER_STABILITY_MAX_PASSES {
@@ -1431,7 +1441,7 @@ impl<C: Component> AppRunner<C> {
             hovered: self.mouse.hovered,
             mouse_pos: self.mouse.last_mouse.get(),
             suppress_pointer_item_hover_nodes: Some(&self.mouse.suppress_pointer_item_hover_nodes),
-            blink_visible: !self.focus.window_focused || self.animation.blink_visible,
+            blink_visible: self.caret_blink_lit(),
             effect_phase: self.animation.effect_phase_tick,
             images_enabled: !self.surface.is_inline(),
             contrast_policy: self.contrast_policy,
@@ -1517,7 +1527,7 @@ impl<C: Component> AppRunner<C> {
             // render its native unfocused glyph (outlined block). Hiding the
             // cursor during the blink-off half-cycle would leave nothing for
             // the emulator to outline.
-            let blink_on = !self.focus.window_focused || self.animation.blink_visible;
+            let blink_on = self.caret_blink_lit();
             if !crate::app::caret::caret_is_lit(&self.core.tree, id, blink_on) {
                 return false;
             }

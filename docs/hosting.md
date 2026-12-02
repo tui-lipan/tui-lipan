@@ -122,8 +122,11 @@ these, and the run loop sees nothing else of it.
   program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
   takes it. Report what was entered as this or as keys, not both.
 - `Preedit` is what an input method composes. The focused `Input`, `TextArea` or terminal pane
-  shows it underlined at its caret, which moves to the input method's cursor, and the caret area
-  the host is told follows it. It is never typed and never reaches a pane's program: the input
+  shows it underlined at its caret, which moves to the start of the input method's cursor, and the
+  caret area the host is told follows it. A cursor that spans text, the clause being converted,
+  shows in the theme's text selection style. In an `Input` or `TextArea` the rest of the line moves
+  right to make room; in a pane it covers the cells after the program's cursor, as terminals draw
+  it. A blinking caret stays lit while it shows. It is never typed and never reaches a pane's program: the input
   method commits with `Text`, and empty preedit text clears it. A preedit belongs to the widget
   that had the focus.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
@@ -228,13 +231,21 @@ fn draw_images(
   A source that stops showing and comes back keeps its name, so a texture kept for it a while
   (an animation's frames, an image scrolled out and back) is drawn again without an upload.
 - `ImageScene::source` gives an `ImageSource` the host may keep while it draws the image, to read
-  the pixels again after losing its textures. Pixels are decoded or recolored once per source.
+  the pixels again after losing its textures. Pixels are decoded once per source.
 - Draw `source_rect` scaled into `dest`, clipped to the rectangles of `visible`. Overlays and
   whatever else was painted over the image are already taken out of them.
 - `plane` is below or above the surface's text, both above cell backgrounds.
-- Pixels under a dimming or tinting backdrop come recolored, as another source.
+- What is drawn over an image can recolor it, as a modal's dimming backdrop does. The pixels stay
+  the source's own: `recolored` names areas of `dest`, from `ImageScene::recoloring`, each with a
+  recolor to apply before filtering. `ImageScene::recolor` gives its `RecolorTable`, which maps
+  a pixel's color exactly as the cells over it map a background of that color: three 256-entry
+  tables, or a cube of 64 levels a channel where the layers mix channels. A recolor's key names
+  one table, so a host keeps each table it was given and draws a backdrop opening, fading or
+  closing, or a pane's next picture under it, without uploading the image again.
 - `images_changed` says whether any of this changed since the frame last presented. It is apart
   from the cells' damage.
+- A pane's next picture, and an animated `Image` widget's next frame, come as a frame whose only
+  change is its images: nothing is painted for them while they stay where they are.
 
 `TestBackend::present` paints frames like this without a runner, for tests and for trying a host
 out.

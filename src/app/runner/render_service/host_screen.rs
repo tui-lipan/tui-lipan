@@ -20,7 +20,9 @@ use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::backend::ratatui_backend::render::render_host_surfaces;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
-use crate::core::node::{LiveTerminalRefresh, NodeKind};
+use crate::core::node::LiveTerminalRefresh;
+#[cfg(any(feature = "terminal", feature = "image"))]
+use crate::core::node::NodeKind;
 use crate::host::{HostSize, PixelSize, SurfaceId};
 
 /// The frame of a host that presents it itself.
@@ -111,6 +113,11 @@ impl Screen for HostScreen {
         };
         runner.draw_rows_to_host(self, &plan)?;
         Ok(true)
+    }
+
+    #[cfg(feature = "image")]
+    fn draw_image_frames<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<bool> {
+        Ok(runner.refresh_host_image_frames(self.cell))
     }
 
     fn sync_mouse_motion<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<()> {
@@ -274,6 +281,29 @@ impl<C: Component> AppRunner<C> {
             })
             .collect();
         self.presentation.hold_tokens(tokens);
+        self.frame_rendered = true;
+        crate::core::terminal_metrics::update(|metrics| metrics.graphics_direct += 1);
+        true
+    }
+
+    /// Hand the host the frames animated `Image` widgets moved to, without painting, when each is
+    /// the next frame of the picture painted there.
+    #[cfg(feature = "image")]
+    fn refresh_host_image_frames(&mut self, cell: PixelSize) -> bool {
+        let advanced = std::mem::take(&mut self.animation.advanced_images);
+        let tree = &self.core.tree;
+        let nodes: Option<Vec<_>> = (advanced.iter())
+            .map(|id| match &tree.node(*id).kind {
+                NodeKind::Image(node) if tree.is_valid(*id) => Some((*id, node)),
+                _ => None,
+            })
+            .collect();
+        let Some(nodes) = nodes else {
+            return false;
+        };
+        if !self.presentation.next_image_frames(&nodes, cell) {
+            return false;
+        }
         self.frame_rendered = true;
         crate::core::terminal_metrics::update(|metrics| metrics.graphics_direct += 1);
         true

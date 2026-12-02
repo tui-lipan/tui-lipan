@@ -253,6 +253,8 @@ fn apply_dirty_level(dirty: &mut DirtyTracker, level: DirtyLevel) {
         DirtyLevel::TerminalGraphicsOnly => dirty.mark_terminal_graphics(),
         #[cfg(feature = "terminal")]
         DirtyLevel::TerminalPaintOnly => dirty.mark_terminal_paint(),
+        #[cfg(feature = "image")]
+        DirtyLevel::ImageFramesOnly => dirty.mark_image_frames(),
         DirtyLevel::LayoutOnly => dirty.mark_layout(),
         DirtyLevel::Full => dirty.mark_full(),
     }

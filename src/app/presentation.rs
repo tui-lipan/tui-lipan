@@ -622,6 +622,26 @@ impl Presentation {
         true
     }
 
+    /// Take the frames `Image` widgets show now without a paint, for a host whose frame has not
+    /// moved otherwise. `false` unless each is the next frame of the picture painted there.
+    #[cfg(feature = "image")]
+    pub(crate) fn next_image_frames(
+        &mut self,
+        nodes: &[(
+            crate::core::node::NodeId,
+            &crate::widgets::internal::ImageNode,
+        )],
+        cell: PixelSize,
+    ) -> bool {
+        if self.frame.is_none() || !self.images.next_frames(nodes) {
+            return false;
+        }
+        let scene = self.images.scene(cell, &self.scene, &mut self.image_keys);
+        self.pending.images |= !scene.draws_like(&self.scene);
+        self.scene = scene;
+        true
+    }
+
     /// The images a host would draw, and where each shows.
     #[cfg(all(test, feature = "terminal-images"))]
     pub(crate) fn scene_for_test(

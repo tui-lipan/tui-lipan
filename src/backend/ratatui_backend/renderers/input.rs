@@ -454,9 +454,11 @@ pub(crate) fn render_input(
             && cy >= effective_rrect.y as i16
             && cy < (effective_rrect.y as i32 + effective_rrect.height as i32) as i16
         {
-            caret.place(
-                f,
-                ratatui::layout::Position::new(cx.max(0) as u16, cy.max(0) as u16),
+            let position = ratatui::layout::Position::new(cx.max(0) as u16, cy.max(0) as u16);
+            caret.place(f, position);
+            crate::backend::ratatui_backend::render::preedit::text_line(
+                position,
+                effective_rrect.x.saturating_add(effective_rrect.width),
             );
         }
     }
