@@ -479,6 +479,18 @@ impl Presentation {
         !self.overlays.is_empty()
     }
 
+    /// Whether every active overlay surface is at rest (full opacity and cell-aligned origin).
+    #[cfg(test)]
+    pub(crate) fn overlays_at_rest(&self, cell_size: PixelSize) -> bool {
+        let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
+        let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
+        self.overlays.iter().all(|overlay| {
+            (overlay.opacity - 1.0).abs() <= f32::EPSILON
+                && overlay.origin.x % cw == 0
+                && overlay.origin.y % ch == 0
+        })
+    }
+
     /// The [`SurfaceId`] currently assigned to `key`, if it is active as a split surface.
     pub(crate) fn overlay_surface_id(&self, key: OverlaySurfaceKey) -> Option<SurfaceId> {
         self.surface_ids.get(&key).copied()

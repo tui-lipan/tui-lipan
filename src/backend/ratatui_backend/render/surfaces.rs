@@ -29,8 +29,8 @@ use crate::style::Rect;
 
 use super::offset::RenderOffset;
 use super::overlay::{
-    OverlayClearRestoreMode, clip_overlay_clear_rect, overlay_clear_restore_mode,
-    overlay_surface_alpha, overlay_surface_node,
+    OverlayClearRestoreMode, overlay_clear_restore_mode, overlay_surface_alpha,
+    overlay_surface_node,
 };
 use super::{
     RenderContext, RenderState, apply_overlay_ancestor_effect_scopes, build_focus_chain,
@@ -191,6 +191,30 @@ fn overlay_is_invisible_noop(tree: &NodeTree, overlay: &OverlayRoot) -> bool {
     overlay_visibility(tree, overlay) <= f32::EPSILON
 }
 
+fn overlay_fractional_offset(tree: &NodeTree, overlay: &OverlayRoot) -> (f32, f32) {
+    let (sx, sy) = overlay_animation_frame(tree, overlay)
+        .filter(|(recipe, _)| recipe.slides())
+        .map(|(recipe, context)| {
+            let rect = tree.node(overlay.id).rect;
+            recipe.slide_offset_fractional(context.progress, rect.w, rect.h)
+        })
+        .unwrap_or((0.0, 0.0));
+    let (ax, ay) = match &tree.node(overlay.id).kind {
+        NodeKind::Animated(animated) => animated.visual_position_offset(),
+        _ => (0.0, 0.0),
+    };
+    (sx + ax, sy + ay)
+}
+
+fn overlay_content_opacity(tree: &NodeTree, overlay: &OverlayRoot) -> f32 {
+    let animation = overlay_animation_frame(tree, overlay);
+    if animation.is_some_and(|(recipe, _)| recipe.paints_effect()) {
+        1.0
+    } else {
+        overlay_visibility(tree, overlay)
+    }
+}
+
 fn overlay_pre_eligible(tree: &NodeTree, overlay: &OverlayRoot, content_rect: Rect) -> bool {
     if overlay_is_invisible_noop(tree, overlay) {
         return true;
@@ -202,16 +226,7 @@ fn overlay_pre_eligible(tree: &NodeTree, overlay: &OverlayRoot, content_rect: Re
         return false;
     }
     let animation = overlay_animation_frame(tree, overlay);
-    let overlay_opacity = overlay_visibility(tree, overlay);
     let custom_effect = animation.and_then(|(recipe, context)| recipe.effect_at(context));
-    let content_opacity = if animation.is_some_and(|(recipe, _)| recipe.paints_effect()) {
-        1.0
-    } else {
-        overlay_opacity
-    };
-    if content_opacity < 1.0 - f32::EPSILON {
-        return false;
-    }
     if custom_effect
         .as_ref()
         .is_some_and(crate::style::VisualEffect::uses_backdrop)
@@ -231,6 +246,8 @@ fn overlay_pre_eligible(tree: &NodeTree, overlay: &OverlayRoot, content_rect: Re
         return false;
     }
 
+    let (fx, fy) = overlay_fractional_offset(tree, overlay);
+    let is_moving = fx.abs() > f32::EPSILON || fy.abs() > f32::EPSILON;
     let paint_offset = overlay_paint_offset(tree, overlay);
     let overlay_rect = paint_offset.apply_to_rect(tree.node(overlay.id).rect);
     if overlay_rect.w == 0 || overlay_rect.h == 0 {
@@ -238,7 +255,7 @@ fn overlay_pre_eligible(tree: &NodeTree, overlay: &OverlayRoot, content_rect: Re
     }
     // At rest, an overlay overflowing the viewport merges so wide-glyph edge clipping stays
     // identical to the one-surface renderer.
-    if paint_offset == RenderOffset::ZERO && !rect_contains(content_rect, overlay_rect) {
+    if !is_moving && !rect_contains(content_rect, overlay_rect) {
         return false;
     }
     let slide_offset = overlay_slide_offset(tree, overlay);
@@ -451,31 +468,43 @@ fn paint_overlay_surface(
 
     let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
     let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
-    let ox = i32::from(overlay_rect.x) - i32::from(content_rect.x);
-    let oy = i32::from(overlay_rect.y) - i32::from(content_rect.y);
-    let origin = PixelPoint {
-        x: ox.saturating_mul(cw),
-        y: oy.saturating_mul(ch),
-    };
-    let clear_rect = clip_overlay_clear_rect(content_rect, overlay_rect);
+    let (fx, fy) = overlay_fractional_offset(tree, overlay);
+    let ox_px = (i32::from(base_rect.x) - i32::from(content_rect.x))
+        .saturating_mul(cw)
+        .saturating_add((fx * cw as f32).round() as i32);
+    let oy_px = (i32::from(base_rect.y) - i32::from(content_rect.y))
+        .saturating_mul(ch)
+        .saturating_add((fy * ch as f32).round() as i32);
+    let origin = PixelPoint { x: ox_px, y: oy_px };
+
+    let vp_w = i64::from(content_rect.w) * i64::from(cell_size.width.max(1));
+    let vp_h = i64::from(content_rect.h) * i64::from(cell_size.height.max(1));
+    let surf_l = i64::from(ox_px);
+    let surf_t = i64::from(oy_px);
+    let surf_r = surf_l + i64::from(overlay_rect.w) * i64::from(cell_size.width.max(1));
+    let surf_b = surf_t + i64::from(overlay_rect.h) * i64::from(cell_size.height.max(1));
+    let clip_l = surf_l.clamp(0, vp_w);
+    let clip_t = surf_t.clamp(0, vp_h);
+    let clip_r = surf_r.clamp(0, vp_w);
+    let clip_b = surf_b.clamp(0, vp_h);
     let clip = PixelRect {
-        x: (i32::from(clear_rect.x) - i32::from(content_rect.x)).saturating_mul(cw),
-        y: (i32::from(clear_rect.y) - i32::from(content_rect.y)).saturating_mul(ch),
-        width: u32::from(clear_rect.width).saturating_mul(cell_size.width),
-        height: u32::from(clear_rect.height).saturating_mul(cell_size.height),
+        x: clip_l as i32,
+        y: clip_t as i32,
+        width: (clip_r - clip_l).max(0) as u32,
+        height: (clip_b - clip_t).max(0) as u32,
     };
 
+    let opacity = overlay_content_opacity(tree, overlay);
     let cursor = local_cursor.get().and_then(|pos| {
-        let sx = i32::from(overlay_rect.x) + i32::from(pos.x);
-        let sy = i32::from(overlay_rect.y) + i32::from(pos.y);
-        let cx = i32::from(clear_rect.x);
-        let cy = i32::from(clear_rect.y);
-        let inside = sx >= cx
-            && sx < cx + i32::from(clear_rect.width)
-            && sy >= cy
-            && sy < cy + i32::from(clear_rect.height);
+        let px = i64::from(ox_px) + i64::from(pos.x) * i64::from(cw) + i64::from(cw / 2);
+        let py = i64::from(oy_px) + i64::from(pos.y) * i64::from(ch) + i64::from(ch / 2);
+        let inside = px >= clip_l && px < clip_r && py >= clip_t && py < clip_b;
+        let sx = (px.div_euclid(i64::from(cw)) + i64::from(content_rect.x))
+            .clamp(0, i64::from(u16::MAX)) as u16;
+        let sy = (py.div_euclid(i64::from(ch)) + i64::from(content_rect.y))
+            .clamp(0, i64::from(u16::MAX)) as u16;
         inside
-            .then_some(Position::new(sx as u16, sy as u16))
+            .then_some(Position::new(sx, sy))
             .map(|screen| (pos, screen))
     });
 
@@ -484,7 +513,7 @@ fn paint_overlay_surface(
             key: overlay_key(overlay),
             origin,
             clip,
-            opacity: 1.0,
+            opacity,
             cells,
             extras,
             transparent: None,

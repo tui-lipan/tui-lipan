@@ -1191,6 +1191,9 @@ impl<C: Component> AppRunner<C> {
                 width: u32::from(width),
                 height: u32::from(height),
             });
+            if !self.presentation.overlays_at_rest(cell_size) {
+                return;
+            }
             let flattened = self
                 .presentation
                 .flattened_for_test(cell_size)

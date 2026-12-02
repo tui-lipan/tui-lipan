@@ -485,9 +485,11 @@ fn restacking_solid_toasts_move_origin_without_damaging_cells() {
     multi.dispatch(key_event(KeyCode::Char('2')));
     let _ = drive_to_rest(&mut single);
 
+    let ch = i32::try_from(CELL.height).unwrap();
     let mut moved_with_zero_cell_damage = false;
+    let mut saw_subcell_origin = false;
     let mut last_origin = initial_origin;
-    for _ in 0..8 {
+    for _ in 0..10 {
         if multi.advance().unwrap() == Wait::Now
             && let Some(frame) = multi.frame().unwrap()
         {
@@ -501,6 +503,9 @@ fn restacking_solid_toasts_move_origin_without_damaging_cells() {
                     Damage::Rows(&[]),
                     "a gliding toast should move its origin without damaging cells"
                 );
+                if first.origin.y % ch != 0 {
+                    saw_subcell_origin = true;
+                }
                 moved_with_zero_cell_damage = true;
                 last_origin = first.origin;
             }
@@ -508,14 +513,18 @@ fn restacking_solid_toasts_move_origin_without_damaging_cells() {
             drop(frame);
             multi.presented(generation, PresentOutcome::Presented);
         }
-        single.advance_clock(Duration::from_millis(50));
-        multi.advance_clock(Duration::from_millis(50));
+        single.advance_clock(Duration::from_millis(24));
+        multi.advance_clock(Duration::from_millis(24));
         let _ = single.advance().unwrap();
         let _ = present_next(&mut single);
     }
     assert!(
         moved_with_zero_cell_damage,
         "expected gliding toast to move origin with zero cell damage"
+    );
+    assert!(
+        saw_subcell_origin,
+        "expected gliding toast to step through sub-cell pixel origins"
     );
 
     // At rest after the glide finishes, flattened surfaces match single surface cell for cell.
@@ -859,5 +868,208 @@ fn not_presented_and_lost_preserve_overlay_surface_damage() {
         let generation = frame.generation;
         drop(frame);
         app.presented(generation, PresentOutcome::Presented);
+    }
+}
+
+// --- Sub-cell slide + host-composited opacity fade ---
+
+struct FadeSlideModalApp;
+
+#[derive(Default)]
+struct FadeSlideState {
+    open: bool,
+}
+
+enum FadeSlideMsg {
+    Toggle,
+    Close,
+}
+
+impl Component for FadeSlideModalApp {
+    type Message = FadeSlideMsg;
+    type Properties = ();
+    type State = FadeSlideState;
+
+    fn create_state(&self, _: &()) -> FadeSlideState {
+        FadeSlideState::default()
+    }
+
+    fn update(&mut self, msg: FadeSlideMsg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            FadeSlideMsg::Toggle => ctx.state.open = !ctx.state.open,
+            FadeSlideMsg::Close => ctx.state.open = false,
+        }
+        Update::render()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        if key.code == KeyCode::Char('m') && key.mods == KeyMods::NONE {
+            ctx.link().send(FadeSlideMsg::Toggle);
+            return KeyUpdate::handled(Update::render());
+        }
+        KeyUpdate::unhandled(Update::none())
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let mut root = ZStack::new().child(
+            VStack::new()
+                .style(Style::new().bg(Color::Rgb(16, 20, 28)).fg(Color::White))
+                .padding(1)
+                .child(Text::new(
+                    "Host fade + sub-cell slide background\n".repeat(12),
+                )),
+        );
+        if ctx.state.open {
+            let anim = VisibilityAnimation::new()
+                .enter(TransitionConfig {
+                    duration: Duration::from_millis(200),
+                    easing: Easing::Linear,
+                })
+                .exit(TransitionConfig {
+                    duration: Duration::from_millis(200),
+                    easing: Easing::Linear,
+                })
+                .slide(0.0, 0.5);
+            let modal: Element = Modal::new()
+                .title("Animated Modal")
+                .width(Length::Px(36))
+                .animation(anim)
+                .on_close(ctx.link().callback(|_| FadeSlideMsg::Close))
+                .child(Text::new("Fades on GPU and slides by pixels"))
+                .into();
+            root = root.child(modal.key("fade-slide-modal"));
+        }
+        root.into()
+    }
+}
+
+#[test]
+fn fading_and_sliding_modal_uses_host_opacity_and_subcell_origin_with_zero_cell_damage() {
+    let mut single = make_host(FadeSlideModalApp, 80, 24, 1);
+    let mut multi = make_host(FadeSlideModalApp, 80, 24, 16);
+    assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
+
+    single.dispatch(key_event(KeyCode::Char('m')));
+    multi.dispatch(key_event(KeyCode::Char('m')));
+    let _ = single.advance().unwrap();
+    let _ = present_next(&mut single);
+    let _ = multi.advance().unwrap();
+    let _ = present_next(&mut multi);
+
+    let ch = i32::try_from(CELL.height).unwrap();
+    let mut modal_id = None;
+    let mut saw_partial_opacity = false;
+    let mut saw_subcell_origin = false;
+    let mut zero_damage_enter_frames = 0usize;
+    for _ in 0..8 {
+        single.advance_clock(Duration::from_millis(24));
+        multi.advance_clock(Duration::from_millis(24));
+        let _ = single.advance().unwrap();
+        let _ = present_next(&mut single);
+        if multi.advance().unwrap() == Wait::Now
+            && let Some(frame) = multi.frame().unwrap()
+        {
+            if frame.surfaces.len() == 2 {
+                assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+                let modal = &frame.surfaces[1];
+                if let Some(expected_id) = modal_id {
+                    assert_eq!(modal.id, expected_id);
+                    assert_eq!(
+                        modal.damage,
+                        Damage::Rows(&[]),
+                        "enter fade/slide frame should not re-damage overlay cells"
+                    );
+                    zero_damage_enter_frames += 1;
+                } else {
+                    modal_id = Some(modal.id);
+                }
+                if modal.opacity > 0.0 && modal.opacity < 1.0 {
+                    saw_partial_opacity = true;
+                }
+                if modal.origin.y % ch != 0 {
+                    saw_subcell_origin = true;
+                }
+            }
+            let generation = frame.generation;
+            drop(frame);
+            multi.presented(generation, PresentOutcome::Presented);
+        }
+    }
+    assert!(
+        saw_partial_opacity,
+        "expected host-composited partial opacity"
+    );
+    assert!(
+        saw_subcell_origin,
+        "expected sub-cell pixel origin during slide"
+    );
+    assert!(
+        zero_damage_enter_frames >= 3,
+        "expected multiple zero-damage enter motion frames, got {zero_damage_enter_frames}"
+    );
+
+    // At rest after enter finishes: opacity == 1.0, cell-aligned, matches single-surface frame.
+    single.advance_clock(Duration::from_millis(200));
+    multi.advance_clock(Duration::from_millis(200));
+    let single_open = drive_to_rest(&mut single);
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let multi_open = {
+        let frame = multi.frame().unwrap().expect("settled open");
+        assert_eq!(frame.surfaces.len(), 2);
+        let modal = &frame.surfaces[1];
+        assert_eq!(modal.id, modal_id.unwrap());
+        assert!((modal.opacity - 1.0).abs() <= f32::EPSILON);
+        assert_eq!(modal.origin.y % ch, 0);
+        assert_eq!(modal.damage, Damage::Rows(&[]));
+        let flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+        flat
+    };
+    assert_eq!(multi_open, single_open);
+
+    // Close modal: fades and slides out with zero cell damage on both surfaces.
+    single.dispatch(key_event(KeyCode::Esc));
+    multi.dispatch(key_event(KeyCode::Esc));
+    let _ = single.advance().unwrap();
+    let _ = present_next(&mut single);
+    let _ = multi.advance().unwrap();
+    let _ = present_next(&mut multi);
+
+    let mut zero_damage_exit_frames = 0usize;
+    for _ in 0..8 {
+        single.advance_clock(Duration::from_millis(24));
+        multi.advance_clock(Duration::from_millis(24));
+        let _ = single.advance().unwrap();
+        let _ = present_next(&mut single);
+        if multi.advance().unwrap() == Wait::Now
+            && let Some(frame) = multi.frame().unwrap()
+        {
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            if frame.surfaces.len() == 2 {
+                assert_eq!(frame.surfaces[1].id, modal_id.unwrap());
+                assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+                zero_damage_exit_frames += 1;
+            }
+            let generation = frame.generation;
+            drop(frame);
+            multi.presented(generation, PresentOutcome::Presented);
+        }
+    }
+    assert!(
+        zero_damage_exit_frames >= 3,
+        "expected multiple zero-damage exit motion frames, got {zero_damage_exit_frames}"
+    );
+
+    // Settled after exit: back to 1 surface matching single-surface frame.
+    single.advance_clock(Duration::from_millis(200));
+    multi.advance_clock(Duration::from_millis(200));
+    let _ = single.advance().unwrap();
+    let single_closed = present_next(&mut single);
+    let _ = multi.advance().unwrap();
+    let multi_closed = present_next(&mut multi);
+    if let (Some(a), Some(b)) = (single_closed, multi_closed) {
+        assert_eq!(b, a);
     }
 }
