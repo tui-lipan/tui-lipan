@@ -26,6 +26,43 @@ pub enum ServiceError {
     Failed(String),
 }
 
+/// A launch token issued by a desktop compositor or window manager.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ActivationToken(String);
+
+impl ActivationToken {
+    /// Wrap the token delivered by the windowing system. Its contents are opaque to the app.
+    pub fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    /// The original token, for transfer to the host or an existing instance.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Consume the wrapper when handing the token to the windowing system.
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::fmt::Debug for ActivationToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActivationToken").finish_non_exhaustive()
+    }
+}
+
+/// How the window host answered an activation request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ActivationOutcome {
+    /// The window has keyboard focus.
+    Activated,
+    /// The host asked the window system to draw attention to the window.
+    AttentionRequested,
+}
+
 /// What a host can do besides showing frames.
 ///
 /// Every method says [`ServiceError::Unsupported`] unless a host implements it. What an app may ask
@@ -61,6 +98,11 @@ pub trait HostServices {
     /// Show `title` as the host's.
     fn set_title(&mut self, _title: &str) -> ServiceResult {
         Err(ServiceError::Unsupported)
+    }
+
+    /// Bring the app's window forward using the launch token when the host needs one.
+    fn activate(&mut self, _token: Option<ActivationToken>, reply: Reply<ActivationOutcome>) {
+        reply.answer(Err(ServiceError::Unsupported));
     }
 
     /// Show the pointer as `shape`, or as the host's own.
@@ -173,6 +215,8 @@ impl Notification {
 pub enum HostCall {
     /// [`HostServices::set_title`].
     Title(String),
+    /// [`HostServices::activate`].
+    Activate(Option<ActivationToken>),
     /// [`HostServices::set_pointer`].
     Pointer(Option<PointerShape>),
     /// [`HostServices::set_caret_area`].
@@ -210,6 +254,13 @@ impl RecordingHost {
 impl HostServices for RecordingHost {
     fn set_title(&mut self, title: &str) -> ServiceResult {
         self.record(HostCall::Title(title.to_owned()))
+    }
+
+    fn activate(&mut self, token: Option<ActivationToken>, reply: Reply<ActivationOutcome>) {
+        reply.answer(
+            self.record(HostCall::Activate(token))
+                .map(|()| ActivationOutcome::Activated),
+        );
     }
 
     fn set_pointer(&mut self, shape: Option<PointerShape>) -> ServiceResult {

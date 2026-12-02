@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use super::{
-    ClipboardFormat, ClipboardSelection, HostServices, Notification, Reply, ServiceError,
-    ServiceResult,
+    ActivationOutcome, ActivationToken, ClipboardFormat, ClipboardSelection, HostServices,
+    Notification, Reply, ServiceError, ServiceResult,
 };
 use crate::callback::{Callback, CommandWake};
 use crate::clipboard::{ClipboardContent, ClipboardHandle};
@@ -275,6 +275,20 @@ impl HostHandle {
     pub fn set_title(&self, title: &str) -> ServiceResult {
         self.require(|panes| panes.title)?;
         *self.title.borrow_mut() = Some(plain(title, usize::MAX));
+        Ok(())
+    }
+
+    /// Ask the host to activate this window. A launch token can authorize focus on hosts that
+    /// require one. The result arrives through `then` on the app thread. Panes may not activate
+    /// the window, and terminal hosts answer [`ServiceError::Unsupported`].
+    pub fn activate(
+        &self,
+        token: Option<ActivationToken>,
+        then: Callback<ServiceResult<ActivationOutcome>>,
+    ) -> ServiceResult {
+        self.require(|_| false)?;
+        let reply = self.gate.reply(move |result| then.emit(result));
+        self.gate.services.borrow_mut().activate(token, reply);
         Ok(())
     }
 
@@ -602,6 +616,40 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_app_can_request_host_activation() {
+        let gate = Rc::new(HostGate::default());
+        let provider = crate::clipboard::test_clipboard();
+        let clipboard =
+            ClipboardHandle::new(provider, Rc::new(RefCell::new(ClipboardConfig::default())));
+        let host = HostHandle::new(gate.clone(), clipboard, Rc::default());
+        let outcome = Rc::new(RefCell::new(Vec::new()));
+        let outcomes = outcome.clone();
+        let done = Callback::new(move |result| outcomes.borrow_mut().push(result));
+        host.activate(None, done.clone()).unwrap();
+        gate.deliver();
+        assert_eq!(*outcome.borrow(), [Err(ServiceError::Unsupported)]);
+
+        let record = super::super::RecordingHost::default();
+        gate.set_services(Box::new(record.clone()));
+        let token = ActivationToken::new("launched".into());
+        assert!(matches!(
+            host.for_pane().activate(Some(token.clone()), done.clone()),
+            Err(ServiceError::Refused(_))
+        ));
+        assert!(record.take().is_empty());
+        host.activate(Some(token.clone()), done).unwrap();
+        gate.deliver();
+        assert_eq!(
+            record.take(),
+            [super::super::HostCall::Activate(Some(token))]
+        );
+        assert_eq!(
+            outcome.borrow().last(),
+            Some(&Ok(ActivationOutcome::Activated))
+        );
     }
 
     #[test]

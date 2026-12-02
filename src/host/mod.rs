@@ -32,7 +32,7 @@ pub(crate) use image::{RecolorTables, SourcePixels};
 pub use profile::HostProfile;
 pub use reply::Reply;
 pub use services::{
-    ClipboardFormat, ClipboardSelection, HostCall, HostServices, Notification, RecordingHost,
-    ServiceError, ServiceResult,
+    ActivationOutcome, ActivationToken, ClipboardFormat, ClipboardSelection, HostCall,
+    HostServices, Notification, RecordingHost, ServiceError, ServiceResult,
 };
 pub use wait::Wait;
