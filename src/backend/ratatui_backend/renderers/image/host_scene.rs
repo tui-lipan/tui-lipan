@@ -12,9 +12,11 @@ use std::sync::Arc;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect as RRect;
 
-use super::{BackdropMask, uncovered_x_spans};
+use super::{BackdropMask, PixelEffect, uncovered_x_spans};
 use crate::core::node::NodeId;
-use crate::host::{ImagePixels, PixelRect, PixelSize, SourcePixels};
+use crate::host::{
+    ImagePixels, PixelRect, PixelSize, RecolorKey, RecolorTable, RecolorTables, SourcePixels,
+};
 use crate::widgets::ImageFit;
 #[cfg(feature = "terminal-images")]
 use crate::widgets::TerminalImagePlacement;
@@ -33,8 +35,6 @@ pub(crate) enum SourceIdentity {
     Terminal(crate::widgets::ImageSourceKey),
     /// Pixels without an identity beyond themselves: a still image, or one frame of a moving one.
     Pixels { hash: u64, frame: usize },
-    /// A recolored image belongs to the widget whose backdrop recolors it.
-    Recolored(Box<SourceIdentity>, ImageOwner),
     /// Pixels that show beside another revision of the same image.
     Frozen(Box<SourceIdentity>, u64),
 }
@@ -59,6 +59,8 @@ pub(crate) struct RecordedImage {
     pub(crate) z: i32,
     pub(crate) above_text: bool,
     pub(crate) pixels: Rc<dyn SourcePixels>,
+    /// How what is drawn over it recolors it.
+    pub(crate) recolor: Option<Rc<Recolor>>,
     /// The cells that show it, top to bottom.
     pub(crate) visible: Vec<CellRun>,
     /// For a terminal program's image, the pane's content it was laid out in.
@@ -76,8 +78,8 @@ impl RecordedImage {
             && self.above_text == other.above_text
     }
 
-    /// The pixels `placement` now has, where it is the same terminal image at the same place,
-    /// shown as it was painted: nothing recolors it.
+    /// The pixels `placement` now has, where it is the same terminal image at the same place. What
+    /// recolors it there still does.
     #[cfg(feature = "terminal-images")]
     pub(crate) fn refreshed(
         &self,
@@ -85,9 +87,6 @@ impl RecordedImage {
         cell: PixelSize,
     ) -> Option<Refreshed> {
         let pane = self.pane?;
-        if matches!(self.identity, SourceIdentity::Recolored(..)) {
-            return None;
-        }
         let image = terminal_image(placement, pane, cell);
         let same = image.source_rect == self.source_rect
             && image.dest == self.dest
@@ -98,10 +97,90 @@ impl RecordedImage {
             revision: image.revision,
             pixels: Rc::new(ScenePixels {
                 picture: image.picture,
-                recolor: None,
-                prepared: OnceCell::new(),
+                converted: OnceCell::new(),
             }),
         })
+    }
+
+    /// The parts of [`Self::dest`] that are recolored, each with the layers that recolor it, in
+    /// the order they apply.
+    pub(crate) fn recolor_areas(&self, cell: PixelSize) -> Vec<(PixelRect, RecolorLayers)> {
+        let Some(recolor) = &self.recolor else {
+            return Vec::new();
+        };
+        let mask = &recolor.mask;
+        let (columns, rows) = (usize::from(mask.columns), usize::from(mask.rows));
+        let mut cells = vec![0u64; columns * rows];
+        for (bit, (rect, _)) in mask.layers.iter().enumerate() {
+            for y in rect.top()..rect.bottom().min(mask.rows) {
+                for x in rect.left()..rect.right().min(mask.columns) {
+                    cells[usize::from(y) * columns + usize::from(x)] |= 1 << bit;
+                }
+            }
+        }
+        // Rectangles of cells under the same layers: a run of a row, and the rows below it that
+        // have the same run.
+        let mut rects: Vec<(usize, usize, usize, usize, u64)> = Vec::new();
+        let mut above: Vec<usize> = Vec::new();
+        for y in 0..rows {
+            let row = &cells[y * columns..(y + 1) * columns];
+            let mut open = Vec::new();
+            let mut x = 0;
+            while x < columns {
+                let layers = row[x];
+                let start = x;
+                while x < columns && row[x] == layers {
+                    x += 1;
+                }
+                if layers == 0 {
+                    continue;
+                }
+                let same = above.iter().copied().find(|&index| {
+                    let (left, _, right, _, seen) = rects[index];
+                    (left, right, seen) == (start, x, layers)
+                });
+                let index = same.unwrap_or_else(|| {
+                    rects.push((start, y, x, y, layers));
+                    rects.len() - 1
+                });
+                rects[index].3 = y + 1;
+                open.push(index);
+            }
+            above = open;
+        }
+        let dest = self.dest;
+        let clip = |start: i64, end: i64, low: i32, length: u32| {
+            let low = i64::from(low);
+            let (start, end) = (start.max(low), end.min(low + i64::from(length)));
+            Some((i32::try_from(start).ok()?, u32::try_from(end - start).ok()?))
+                .filter(|(_, size)| *size > 0)
+        };
+        rects
+            .into_iter()
+            .filter_map(|(left, top, right, bottom, layers)| {
+                let along = |cell: usize, size: u32, origin: i32| {
+                    i64::from(origin) + cell as i64 * i64::from(size)
+                };
+                let x = along(left, cell.width, recolor.origin.0);
+                let x_end = along(right, cell.width, recolor.origin.0);
+                let y = along(top, cell.height, recolor.origin.1);
+                let y_end = along(bottom, cell.height, recolor.origin.1);
+                let (x, width) = clip(x, x_end, dest.x, dest.width)?;
+                let (y, height) = clip(y, y_end, dest.y, dest.height)?;
+                let effects = mask.layers.iter().enumerate();
+                let effects = effects
+                    .filter(|(bit, _)| layers & (1 << bit) != 0)
+                    .map(|(_, (_, effect))| effect.clone())
+                    .collect();
+                let rect = PixelRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                Some((rect, RecolorLayers(effects)))
+            })
+            .collect()
     }
 
     /// Take what [`Self::refreshed`] found.
@@ -159,67 +238,109 @@ impl Picture {
 }
 
 /// How the cells over an image recolor it.
-pub(super) struct Recolor {
+pub(crate) struct Recolor {
     pub(super) mask: Arc<BackdropMask>,
     /// The mask's top-left cell, in frame pixels.
     pub(super) origin: (i32, i32),
 }
 
-struct ScenePixels {
-    picture: Picture,
-    recolor: Option<(Recolor, PixelRect, PixelRect, PixelSize)>,
-    /// The pixels where they are not simply the picture's own.
-    prepared: OnceCell<Option<image::RgbaImage>>,
+/// The layers over part of an image, in the order they recolor it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct RecolorLayers(Vec<PixelEffect>);
+
+impl RecolorLayers {
+    /// The name of what these layers do to a color.
+    pub(crate) fn key(&self) -> RecolorKey {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut hasher);
+        RecolorKey(hasher.finish())
+    }
+
+    /// What these layers do to a color, worked out when a host first asks.
+    pub(crate) fn tables(self) -> Rc<dyn RecolorTables> {
+        Rc::new(LayerTables {
+            layers: self,
+            table: OnceCell::new(),
+        })
+    }
+
+    fn apply(&self, rgb: [u8; 3]) -> [u8; 3] {
+        let color = self
+            .0
+            .iter()
+            .fold((rgb[0], rgb[1], rgb[2]), |color, effect| {
+                effect.apply_rgb(color)
+            });
+        [color.0, color.1, color.2]
+    }
 }
 
-impl ScenePixels {
-    fn prepare(&self) -> Option<image::RgbaImage> {
-        let image = self.picture.decoded()?;
-        let Some((recolor, source, dest, cell)) = &self.recolor else {
-            return Some(image.to_rgba8());
-        };
-        // Which of the mask's cells each pixel column or row of the image lands in.
-        let cells = |pixels: u32, at: i32, from: u32, start: i32, length: u32, cell: u32| {
-            (0..pixels)
-                .map(|pixel| {
-                    let along = i64::from(pixel) - i64::from(at);
-                    let drawn = along * i64::from(length) / i64::from(from.max(1));
-                    let offset = drawn + i64::from(start);
-                    u32::try_from(offset.div_euclid(i64::from(cell.max(1)))).unwrap_or(u32::MAX)
-                })
-                .collect::<Vec<_>>()
-        };
-        let columns = cells(
-            image.width(),
-            source.x,
-            source.width,
-            dest.x - recolor.origin.0,
-            dest.width,
-            cell.width,
-        );
-        let rows = cells(
-            image.height(),
-            source.y,
-            source.height,
-            dest.y - recolor.origin.1,
-            dest.height,
-            cell.height,
-        );
-        let recolored = recolor.mask.apply_to_cells(image, &columns, &rows, None);
-        Some(recolored.to_rgba8())
+struct LayerTables {
+    layers: RecolorLayers,
+    table: OnceCell<Table>,
+}
+
+enum Table {
+    Channels(Box<[[u8; 256]; 3]>),
+    Cube(Box<[[u8; 3]]>),
+}
+
+impl LayerTables {
+    /// Tables a channel when every layer works channel by channel, as the cells over the image
+    /// do; a cube of the colors otherwise.
+    fn compute(&self) -> Table {
+        let layers = &self.layers;
+        if layers.0.iter().all(PixelEffect::is_per_channel) {
+            let mut channels = Box::new([[0u8; 256]; 3]);
+            for value in 0..=255u8 {
+                let out = layers.apply([value; 3]);
+                for (channel, table) in channels.iter_mut().enumerate() {
+                    table[usize::from(value)] = out[channel];
+                }
+            }
+            return Table::Channels(channels);
+        }
+        let levels = RecolorTable::CUBE_LEVELS;
+        let step = 256 / levels;
+        let middle = |level: usize| (level * step + step / 2) as u8;
+        let mut cube = Vec::with_capacity(levels.pow(3));
+        for r in 0..levels {
+            for g in 0..levels {
+                for b in 0..levels {
+                    cube.push(layers.apply([middle(r), middle(g), middle(b)]));
+                }
+            }
+        }
+        Table::Cube(cube.into_boxed_slice())
     }
+}
+
+impl RecolorTables for LayerTables {
+    fn table(&self) -> RecolorTable<'_> {
+        match self.table.get_or_init(|| self.compute()) {
+            Table::Channels(channels) => RecolorTable::Channels(channels),
+            Table::Cube(cube) => RecolorTable::Cube(cube),
+        }
+    }
+}
+
+struct ScenePixels {
+    picture: Picture,
+    /// The pixels as 8-bit RGBA, where the picture's own are not.
+    converted: OnceCell<Option<image::RgbaImage>>,
 }
 
 impl SourcePixels for ScenePixels {
     fn pixels(&self) -> Option<ImagePixels<'_>> {
-        let own = self
-            .picture
-            .decoded()
-            .filter(|_| self.recolor.is_none())
-            .and_then(|image| image.as_rgba8());
-        let image = match own {
+        let decoded = self.picture.decoded()?;
+        let image = match decoded.as_rgba8() {
             Some(image) => image,
-            None => self.prepared.get_or_init(|| self.prepare()).as_ref()?,
+            None => self
+                .converted
+                .get_or_init(|| Some(decoded.to_rgba8()))
+                .as_ref()?,
         };
         let stride = usize::try_from(image.width()).ok()?.checked_mul(4)?;
         ImagePixels::new(
@@ -343,13 +464,6 @@ impl SceneRecorder {
             above_text,
             pane,
         } = image;
-        let (identity, revision) = match &recolor {
-            Some(recolor) => (
-                SourceIdentity::Recolored(Box::new(identity), owner),
-                recolored_revision(revision, recolor, dest),
-            ),
-            None => (identity, revision),
-        };
         self.images.push(RecordedImage {
             owner,
             identity,
@@ -360,9 +474,9 @@ impl SceneRecorder {
             above_text,
             pixels: Rc::new(ScenePixels {
                 picture,
-                recolor: recolor.map(|recolor| (recolor, source_rect, dest, self.cell)),
-                prepared: OnceCell::new(),
+                converted: OnceCell::new(),
             }),
+            recolor: recolor.map(Rc::new),
             visible: Vec::new(),
             pane,
         });
@@ -439,22 +553,6 @@ impl SceneRecorder {
             images: self.images,
         }
     }
-}
-
-fn recolored_revision(revision: u64, recolor: &Recolor, dest: PixelRect) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (revision, recolor.mask.key()).hash(&mut hasher);
-    // Where the image lies among the mask's cells.
-    (
-        dest.x - recolor.origin.0,
-        dest.y - recolor.origin.1,
-        dest.width,
-        dest.height,
-    )
-        .hash(&mut hasher);
-    hasher.finish()
 }
 
 /// Add a cell right of, or below, every cell in `runs`.
