@@ -208,6 +208,14 @@ fn draw(frame: &PresentationFrame<'_>) {
   until the motion settles so the PTY keeps its pre-motion size throughout the transition.
   Components can check `ctx.host_surface_limit()` to opt in when the host supports multiple
   surfaces and keep their usual layout transitions in a terminal.
+- Trackpad pixel scrolling (`ScrollDelta::Pixels`) in `Terminal` scrollback promotes the terminal's
+  viewport to a clipped surface with one row of overscan so sub-row motion moves by physical pixels
+  without converting cells, while live output keeps rendering and mouse-tracking child programs
+  continue receiving wheel bytes unless `Shift` is held.
+- Overlays (`Modal`, `CommandPalette`, `Popover`, `Toast`) and `Theme::overlay_chrome` can opt in
+  to host-drawn rounded corners and soft drop shadows via `OverlayChrome` (off by default);
+  resolved pixel values are exposed on `Surface::corner_radius` and `Surface::shadow`, and ignored
+  by terminal frontends.
 
 ## Images
 

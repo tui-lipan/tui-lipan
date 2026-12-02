@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::id::NodeId;
 use crate::callback::Callback;
 use crate::overlay::{DismissPolicy, OverlayId, OverlayLayer, PointerCapture};
-use crate::style::{Rect, ScrollbarVariant, Style};
+use crate::style::{OverlayChrome, Rect, ScrollbarVariant, Style};
 
 #[derive(Clone)]
 pub(crate) enum OverlayAnimationSource {
@@ -24,6 +24,7 @@ pub(crate) struct OverlayRoot {
     pub(crate) on_dismiss: Option<Callback<()>>,
     pub(crate) on_click: Option<Callback<()>>,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) opacity: f32,
     pub(crate) animation: Option<OverlayAnimationSource>,
     pub(crate) captures_focus: bool,

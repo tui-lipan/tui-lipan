@@ -356,6 +356,7 @@ pub(crate) fn reconcile_overlay_entries(ctx: &mut ReconcileCtx<'_>, overlays: &[
                 entry.on_click.clone()
             },
             backdrop: entry.backdrop,
+            chrome: entry.chrome,
             opacity: entry.opacity(),
             animation: Some(OverlayAnimationSource::Snapshot(
                 entry.animation.clone(),
@@ -449,6 +450,7 @@ fn collect_popover_overlay_root(
             .flatten(),
         on_click: None,
         backdrop: None,
+        chrome: popover_node.chrome,
         opacity: 1.0,
         animation: popover_node
             .animation
@@ -571,6 +573,7 @@ pub(crate) fn collect_portal_overlay_roots(tree: &NodeTree, overlay_state: &mut 
             },
             on_click: None,
             backdrop: presentation.backdrop,
+            chrome: presentation.chrome,
             opacity: 1.0,
             animation: portal
                 .animation

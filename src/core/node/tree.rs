@@ -2486,6 +2486,7 @@ mod tests {
             on_dismiss: None,
             on_click: None,
             backdrop: None,
+            chrome: None,
             opacity: 1.0,
             animation: None,
             captures_focus: false,

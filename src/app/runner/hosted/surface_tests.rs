@@ -2046,3 +2046,379 @@ fn surface_motion_falls_back_on_scroll_direction_reversal() {
         "reversing overscan direction must fall back to repaint the new overscan edge"
     );
 }
+
+#[cfg(feature = "terminal")]
+mod terminal_pixel_scroll_tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::widgets::{Terminal, TerminalScreen, TerminalScreenHandle};
+
+    struct TerminalScrollApp {
+        screen: Rc<RefCell<TerminalScreen>>,
+        forwarded: Rc<RefCell<Vec<Vec<u8>>>>,
+    }
+
+    #[derive(Clone, Debug)]
+    enum TerminalScrollMsg {
+        ScrollTo(usize),
+    }
+
+    impl Component for TerminalScrollApp {
+        type Message = TerminalScrollMsg;
+        type State = ();
+        type Properties = ();
+
+        fn create_state(&self, _props: &()) {}
+
+        fn update(&mut self, msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            match msg {
+                TerminalScrollMsg::ScrollTo(offset) => {
+                    self.screen.borrow_mut().set_scrollback(offset);
+                    Update::paint()
+                }
+            }
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let handle = TerminalScreenHandle::new(Rc::clone(&self.screen));
+            let forwarded = Rc::clone(&self.forwarded);
+            VStack::new()
+                .child(Text::new("Terminal header chrome"))
+                .child(
+                    Terminal::new()
+                        .screen(handle)
+                        .border(true)
+                        .scrollbar(true)
+                        .cursor_blinking(false)
+                        .on_scroll_to(ctx.link().callback(TerminalScrollMsg::ScrollTo))
+                        .on_mouse_forward(Callback::new(move |bytes: Vec<u8>| {
+                            forwarded.borrow_mut().push(bytes);
+                        }))
+                        .width(Length::Flex(1))
+                        .height(Length::Flex(1)),
+                )
+                .into()
+        }
+    }
+
+    fn seeded_screen(rows: u16, cols: u16, lines: usize) -> Rc<RefCell<TerminalScreen>> {
+        let mut screen = TerminalScreen::new(rows, cols, 200);
+        for i in 0..lines {
+            let line = format!("term-line-{i:03}: alpha beta gamma delta\r\n");
+            screen.process_bytes(line.as_bytes());
+        }
+        Rc::new(RefCell::new(screen))
+    }
+
+    #[test]
+    fn terminal_scrollback_pixel_scrolls_with_zero_damage_live_output_and_settles() {
+        let screen = seeded_screen(10, 46, 40);
+        let forwarded = Rc::new(RefCell::new(Vec::new()));
+        let mut multi = make_host(
+            TerminalScrollApp {
+                screen: Rc::clone(&screen),
+                forwarded: Rc::clone(&forwarded),
+            },
+            50,
+            14,
+            16,
+        );
+        multi.set_waker(Arc::new(|| {}));
+        let _ = drive_to_rest(&mut multi);
+        assert_eq!(multi.advance().unwrap(), Wait::Idle);
+
+        // Step 1: +6 px scrolls up into scrollback (< half of 20 px cell height).
+        multi.dispatch(pixel_scroll_event(10, 5, 0.0, 6.0));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        let (clip_y, scroll_id) = {
+            let frame = multi.frame().unwrap().expect("first terminal pixel scroll");
+            assert_eq!(frame.surfaces.len(), 2, "terminal content must split");
+            let s = &frame.surfaces[1];
+            // Scrolling up overscans 1 row above -> origin.y = clip_y - 20 + 6 = clip_y - 14.
+            assert_eq!(s.origin.y, s.clip.y - 14);
+            let info = (s.clip.y, s.id);
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+            info
+        };
+
+        // Step 2: +6 px more -> total +12 px (>= half cell), 0 cell damage, hits fast path.
+        let before_fast = multi.surface_motion_draws_for_test();
+        multi.dispatch(pixel_scroll_event(10, 5, 0.0, 6.0));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        {
+            let frame = multi
+                .frame()
+                .unwrap()
+                .expect("second terminal pixel scroll");
+            assert_eq!(frame.surfaces.len(), 2);
+            assert_eq!(frame.surfaces[1].id, scroll_id);
+            assert_eq!(frame.surfaces[1].origin.y, clip_y - 8);
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+        }
+        assert!(
+            multi.surface_motion_draws_for_test() > before_fast,
+            "sub-row terminal pixel scroll must use zero-repaint surface-motion fast path"
+        );
+
+        // Live PTY output arrives while sub-row pixel scrolling is active.
+        screen
+            .borrow_mut()
+            .process_bytes(b"live-output-during-pixel-scroll\r\n");
+        let _ = multi.advance().unwrap();
+        if let Some(frame) = multi.frame().unwrap() {
+            assert_eq!(
+                frame.surfaces.len(),
+                2,
+                "live output must preserve the active terminal scroll surface"
+            );
+            assert_eq!(frame.surfaces[1].origin.y, clip_y - 8);
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+        }
+
+        // Pause 95 ms to enter settle; ease-out moves origin toward clip_y (1 row up) with 0 cell
+        // damage, then settles to 1 surface with scrollback_offset == 1.
+        multi.advance_clock(Duration::from_millis(95));
+        let _ = multi.advance().unwrap();
+        let mut settle_ys = Vec::new();
+        for _ in 0..12 {
+            multi.advance_clock(Duration::from_millis(20));
+            if multi.advance().unwrap() == Wait::Now
+                && let Some(frame) = multi.frame().unwrap()
+            {
+                if frame.surfaces.len() == 2 {
+                    assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+                    assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+                    settle_ys.push(frame.surfaces[1].origin.y);
+                }
+                let gen_id = frame.generation;
+                drop(frame);
+                multi.presented(gen_id, PresentOutcome::Presented);
+            }
+        }
+        assert!(
+            !settle_ys.is_empty() && settle_ys.windows(2).all(|w| w[1] >= w[0]),
+            "terminal settle must ease monotonically toward the next row: {settle_ys:?}"
+        );
+        assert_eq!(multi.advance().unwrap(), Wait::Idle);
+        assert_eq!(
+            screen.borrow().scrollback_offset(),
+            1,
+            "settling past half a cell must advance scrollback by 1 row"
+        );
+
+        // Enable mouse tracking (1000h): pixel scroll without Shift must forward to child, not split.
+        screen.borrow_mut().process_bytes(b"\x1b[?1000h");
+        let _ = multi.advance().unwrap();
+        let _ = present_next(&mut multi);
+        multi.dispatch(pixel_scroll_event(10, 5, 0.0, 24.0));
+        let _ = multi.advance().unwrap();
+        if let Some(frame) = multi.frame().unwrap() {
+            assert_eq!(
+                frame.surfaces.len(),
+                1,
+                "mouse-tracking child must not split a pixel-scroll surface"
+            );
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+        }
+        assert!(
+            !forwarded.borrow().is_empty(),
+            "mouse-tracking child must still receive forwarded wheel bytes"
+        );
+    }
+}
+
+#[test]
+fn overlay_chrome_is_opt_in_by_widget_or_theme_and_scales_with_cell_width() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::style::{OverlayChrome, OverlayChromePalette, OverlayShadow, Theme};
+    use crate::widgets::{Modal, Popover, Toast};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Default,
+        WidgetOptIn,
+        ThemeOptIn,
+        WidgetOptOutOverTheme,
+    }
+
+    struct ChromeApp {
+        link: Rc<RefCell<Option<crate::callback::Link<Mode>>>>,
+    }
+
+    impl Component for ChromeApp {
+        type Message = Mode;
+        type Properties = ();
+        type State = Mode;
+
+        fn create_state(&self, _: &()) -> Mode {
+            Mode::Default
+        }
+
+        fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+            *self.link.borrow_mut() = Some(ctx.link().clone());
+            Update::none()
+        }
+
+        fn update(&mut self, msg: Mode, ctx: &mut Context<Self>) -> Update {
+            ctx.state = msg;
+            if msg == Mode::WidgetOptIn {
+                ctx.toast().push(
+                    Toast::new("rounded toast")
+                        .frame_style(Style::new().bg(Color::Rgb(30, 40, 60)).fg(Color::White))
+                        .chrome(OverlayChrome::subtle()),
+                );
+            }
+            Update::full()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let modal_chrome = match ctx.state {
+                Mode::Default | Mode::ThemeOptIn => None,
+                Mode::WidgetOptIn => Some(OverlayChrome::soft()),
+                Mode::WidgetOptOutOverTheme => Some(OverlayChrome::NONE),
+            };
+            let popover_chrome = match ctx.state {
+                Mode::WidgetOptIn => Some(OverlayChrome::rounded(0.5)),
+                _ => None,
+            };
+            let trigger = Popover::new()
+                .open(true)
+                .chrome(popover_chrome)
+                .trigger(Text::new("trigger"))
+                .content(
+                    Frame::new()
+                        .style(Style::default().bg(Color::Rgb(30, 34, 44)))
+                        .child(Text::new("pop")),
+                );
+            let modal = Modal::new()
+                .chrome(modal_chrome)
+                .width(Length::Px(24))
+                .height(Length::Px(5))
+                .frame_style(Style::default().bg(Color::Rgb(24, 28, 38)))
+                .child(Text::new("dialog"));
+            let body: Element = VStack::new().child(trigger).child(modal).into();
+            if matches!(ctx.state, Mode::ThemeOptIn | Mode::WidgetOptOutOverTheme) {
+                let theme = Theme {
+                    overlay_chrome: OverlayChromePalette::all(
+                        OverlayChrome::rounded(1.0).shadow(OverlayShadow::soft()),
+                    ),
+                    ..Theme::default()
+                };
+                crate::widgets::ThemeProvider::new(theme).child(body).into()
+            } else {
+                body
+            }
+        }
+    }
+
+    let mut profile = HostProfile::new(
+        80,
+        24,
+        PixelSize {
+            width: 10,
+            height: 20,
+        },
+    );
+    profile.max_surfaces = 8;
+    profile.clock = ClockMode::Controlled;
+    let link_slot = Rc::new(RefCell::new(None));
+    let mut host = HostedApp::new(
+        App::new(),
+        ChromeApp {
+            link: Rc::clone(&link_slot),
+        },
+        (),
+        profile,
+        crate::host::RecordingHost::default(),
+    )
+    .expect("hosted app");
+    let link = link_slot.borrow().clone().expect("component link");
+
+    let _ = host.advance().unwrap();
+    let frame = host.frame().unwrap().expect("initial frame");
+    assert!(
+        frame.surfaces.len() >= 3,
+        "popover and modal should split into surfaces"
+    );
+    for surface in &frame.surfaces[1..] {
+        assert_eq!(surface.corner_radius, 0.0, "default overlay must be square");
+        assert!(surface.shadow.is_none(), "default overlay has no shadow");
+    }
+    let gen_id = frame.generation;
+    drop(frame);
+    host.presented(gen_id, PresentOutcome::Presented);
+
+    // Widget opt-in (modal soft, popover rounded-only, toast subtle).
+    link.send(Mode::WidgetOptIn);
+    let _ = host.advance().unwrap();
+    host.advance_clock(Duration::from_millis(250));
+    let _ = host.advance().unwrap();
+    let frame = host.frame().unwrap().expect("widget opt-in frame");
+    assert_eq!(frame.surfaces.len(), 4);
+    let radii: Vec<f32> = frame.surfaces[1..]
+        .iter()
+        .map(|s| s.corner_radius)
+        .collect();
+    assert!(
+        radii.contains(&8.5) && radii.contains(&5.0) && radii.contains(&7.0),
+        "expected scaled radii 8.5, 5.0, 7.0 in {radii:?}"
+    );
+    let shadow_count = frame.surfaces[1..]
+        .iter()
+        .filter(|s| s.shadow.is_some())
+        .count();
+    assert_eq!(
+        shadow_count, 2,
+        "modal and toast have shadows, popover does not"
+    );
+    let gen_id = frame.generation;
+    drop(frame);
+    host.presented(gen_id, PresentOutcome::Presented);
+
+    // Theme opt-in applies to modal and popover (radius 10.0), while the still-live toast keeps
+    // its explicit widget chrome (radius 7.0).
+    link.send(Mode::ThemeOptIn);
+    let _ = host.advance().unwrap();
+    let frame = host.frame().unwrap().expect("theme opt-in frame");
+    let themed_count = frame.surfaces[1..]
+        .iter()
+        .filter(|s| s.corner_radius == 10.0 && s.shadow.is_some_and(|sh| sh.blur == 22.0))
+        .count();
+    assert_eq!(
+        themed_count, 2,
+        "modal and popover must inherit theme chrome"
+    );
+    assert!(
+        frame.surfaces[1..].iter().any(|s| s.corner_radius == 7.0),
+        "toast must keep its explicit widget chrome over theme"
+    );
+    let gen_id = frame.generation;
+    drop(frame);
+    host.presented(gen_id, PresentOutcome::Presented);
+
+    // Explicit widget NONE overrides theme opt-in.
+    link.send(Mode::WidgetOptOutOverTheme);
+    let _ = host.advance().unwrap();
+    let frame = host.frame().unwrap().expect("opt-out frame");
+    let modal_surface = frame
+        .surfaces
+        .iter()
+        .skip(1)
+        .find(|s| s.corner_radius == 0.0)
+        .expect("modal should opt out of theme chrome");
+    assert!(modal_surface.shadow.is_none());
+}

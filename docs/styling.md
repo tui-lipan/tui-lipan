@@ -762,6 +762,31 @@ let full_custom = Theme::default()
     .git_status(GitStatusPalette { /* ... */ });
 ```
 
+### Overlay Chrome (Native Hosts Only)
+
+`Theme::overlay_chrome` (`OverlayChromePalette`) lets a theme opt in to host-drawn rounded corners
+and soft drop shadows for overlay surfaces (`modal`, `popover`, `toast`). All three slots default
+to `None` (off: square corners, no shadow), and terminal frontends ignore `OverlayChrome` and
+`OverlayShadow` completely.
+
+- `OverlayChrome::NONE` — square corners and no shadow (also lets a widget opt out over a theme).
+- `OverlayChrome::rounded(radius)` — rounded clip radius in cell-width units, no shadow.
+- `OverlayChrome::soft()` / `OverlayChrome::subtle()` — rounded corners paired with
+  `OverlayShadow::soft()` / `OverlayShadow::subtle()` (offset, blur, spread in cell-width units;
+  color and peak opacity).
+- Per-widget `.chrome(...)` on `Modal`, `CommandPalette`, `Popover`, and `Toast` overrides the
+  theme slot.
+
+```rust
+use tui_lipan::style::{OverlayChrome, OverlayChromePalette, OverlayShadow};
+
+let theme = Theme::one_dark().overlay_chrome(OverlayChromePalette {
+    modal: Some(OverlayChrome::soft()),
+    popover: Some(OverlayChrome::subtle()),
+    toast: Some(OverlayChrome::rounded(0.7).shadow(OverlayShadow::subtle())),
+});
+```
+
 ### Theme Hot Reload (feature: `theme-reload`)
 
 Watch TOML theme files on disk and reload them at runtime so theme authors

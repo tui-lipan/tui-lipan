@@ -6,7 +6,7 @@ use crate::callback::Callback;
 use crate::core::component::{Component, Context, Update};
 use crate::core::element::Element;
 use crate::overlay::OverlayScope;
-use crate::style::{Align, BorderStyle, Length, Padding, RichText, Style};
+use crate::style::{Align, BorderStyle, Length, OverlayChrome, Padding, RichText, Style};
 use crate::widgets::{ItemDescription, Modal, SearchEntry, SearchPalette};
 
 #[derive(Clone, PartialEq)]
@@ -25,6 +25,7 @@ struct CommandPaletteProps {
     title_alignment: Align,
     scope: OverlayScope,
     animation: Option<VisibilityAnimation>,
+    chrome: Option<OverlayChrome>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -66,6 +67,7 @@ impl Component for CommandPaletteComponent {
             || old_props.title_style != ctx.props.title_style
             || old_props.title_alignment != ctx.props.title_alignment
             || old_props.scope != ctx.props.scope
+            || old_props.chrome != ctx.props.chrome
         {
             rebuild_state(ctx);
             return Update::full();
@@ -96,6 +98,7 @@ impl Component for CommandPaletteComponent {
 
         let mut modal = Modal::new()
             .animation(ctx.props.animation.clone())
+            .chrome(ctx.props.chrome)
             .child(palette)
             .width(ctx.props.width)
             .height(ctx.props.height)
@@ -184,6 +187,14 @@ impl CommandPalette {
     /// Animate the complete palette frame with shared visibility timing and effects.
     pub fn animation(mut self, animation: impl Into<Option<VisibilityAnimation>>) -> Self {
         self.props.animation = animation.into();
+        self
+    }
+
+    /// Opt in to host-drawn rounded corners and/or a soft drop shadow for this palette.
+    ///
+    /// Defaults to `None` (inherit `Theme::overlay_chrome.modal`). Ignored by terminal frontends.
+    pub fn chrome(mut self, chrome: impl Into<Option<OverlayChrome>>) -> Self {
+        self.props.chrome = chrome.into();
         self
     }
 
@@ -289,6 +300,7 @@ impl Default for CommandPalette {
                 title_alignment: Align::Start,
                 scope: OverlayScope::RootPortal,
                 animation: None,
+                chrome: None,
             },
         }
     }

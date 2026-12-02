@@ -9,7 +9,7 @@ pub(crate) use reconcile::*;
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind, IntoElement};
 use crate::overlay::OverlayScope;
-use crate::style::Length;
+use crate::style::{Length, OverlayChrome};
 
 /// Popover placement relative to the trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -72,6 +72,7 @@ pub struct Popover {
     pub(crate) on_close: Option<Callback<()>>,
     pub(crate) open: bool,
     pub(crate) animation: Option<VisibilityAnimation>,
+    pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) scope: OverlayScope,
     pub(crate) placement: PopoverPlacement,
     pub(crate) offset: PopoverOffset,
@@ -105,6 +106,16 @@ impl Popover {
         self
     }
 
+    /// Opt in to host-drawn rounded corners and/or a soft drop shadow for this popover.
+    ///
+    /// Defaults to `None` (inherit `Theme::overlay_chrome.popover`, which itself defaults to
+    /// `None`). Pass `Some(OverlayChrome::NONE)` to force square corners and no shadow even when
+    /// the theme opts in. Ignored by terminal frontends and local-scope popovers.
+    pub fn chrome(mut self, chrome: impl Into<Option<OverlayChrome>>) -> Self {
+        self.chrome = chrome.into();
+        self
+    }
+
     /// Create a new popover.
     pub fn new() -> Self {
         Self {
@@ -113,6 +124,7 @@ impl Popover {
             on_close: None,
             open: false,
             animation: None,
+            chrome: None,
             scope: OverlayScope::RootPortal,
             placement: PopoverPlacement::default(),
             offset: PopoverOffset::ZERO,

@@ -29,6 +29,7 @@ controlled overlay closed.
 | `child` | `Element` | Dialog content |
 | `scope` | `OverlayScope` | `RootPortal` (default) or `Local` |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in enter/exit timing and custom paint effects for a complete root-portal frame; `None` disables it |
+| `chrome` | `impl Into<Option<OverlayChrome>>` | Opt-in host-drawn rounded corners and soft drop shadow (`None` inherits `Theme::overlay_chrome.modal`, off by default; `Some(OverlayChrome::NONE)` forces square/unshadowed). Ignored in a terminal |
 | `auto_focus` | `bool` | Focus the first focusable descendant (`true` by default); `false` suspends focus while retaining the modal trap |
 | `on_close` | `Callback<()>` | Close callback (Esc/backdrop click) |
 | `dismiss_on_escape` | `bool` | Whether Esc fires `on_close` (`true` by default). Without `on_close`, the default traps Esc. `false` always lets Esc reach focused widgets; backdrop clicks still close when `on_close` is set |
@@ -262,6 +263,7 @@ let toast = Toast::new("Saved")
 | `max_width` | `Length` | Maximum width |
 | `wrap` | `bool` | Wrap long messages |
 | `animation` | `VisibilityAnimation` | Entry and exit timing, slide, and custom effects |
+| `chrome` | `impl Into<Option<OverlayChrome>>` | Opt-in host-drawn rounded corners and soft drop shadow (`None` inherits `Theme::overlay_chrome.toast`, off by default; `Some(OverlayChrome::NONE)` forces square/unshadowed). Ignored in a terminal |
 | `restack` | `TransitionConfig` | Glide to a new stack position; zero duration (the default) jumps |
 | `decoration` / `decorations` | `FrameDecoration` | Edge decorations |
 
@@ -318,6 +320,7 @@ inherit ScrollView clipping from the overlay's declaration site.
 | `open` | `bool` | Controlled open state |
 | `scope` | `OverlayScope` | `RootPortal` (default) or `Local` |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup lifecycle timing and custom effects; keep the widget mounted and change `open` |
+| `chrome` | `impl Into<Option<OverlayChrome>>` | Opt-in host-drawn rounded corners and soft drop shadow for root-portal popovers (`None` inherits `Theme::overlay_chrome.popover`, off by default; `Some(OverlayChrome::NONE)` forces square/unshadowed). Ignored in a terminal |
 | `capture_focus` | `bool` | Capture and trap focus in a root-portal popover (`true` by default); disable for passive overlays whose trigger retains keyboard focus |
 | `capture_pointer` | `bool` | Block unhandled pointer events inside root-portal content (`true` by default); `false` lets non-interactive popup space pass through while interactive descendants still receive events |
 | `auto_focus` | `bool` | Focus the first focusable descendant (`true` by default); `false` suspends focus while retaining capture/trapping |
@@ -549,6 +552,7 @@ description or keybinding hint.
 | `height` | `Length` | Modal height |
 | `scope` | `OverlayScope` | `RootPortal` (default) or `Local` |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in enter/exit timing and custom paint effects for a complete root-portal frame; `None` disables it |
+| `chrome` | `impl Into<Option<OverlayChrome>>` | Opt-in host-drawn rounded corners and soft drop shadow, forwarded to its `Modal` (`None` inherits `Theme::overlay_chrome.modal`, off by default; `Some(OverlayChrome::NONE)` forces square/unshadowed). Ignored in a terminal |
 | `backdrop_style` | `Style` | Backdrop overlay style |
 | `frame_style` | `Style` | Modal frame style |
 | `border` | `bool` | Show modal border |

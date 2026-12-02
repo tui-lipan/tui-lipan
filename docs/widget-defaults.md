@@ -659,6 +659,7 @@ Source: `src/widgets/modal.rs` (`Modal`).
 | `title_alignment` | `Align::Start` |
 | `dismiss_on_escape` | `true` |
 | `animation` | `None` |
+| `chrome` | `None` |
 
 ## Popover
 
@@ -671,6 +672,7 @@ Source: `src/widgets/popover/mod.rs` (`Popover`).
 | `on_close` | `None` |
 | `open` | `false` |
 | `animation` | `None` |
+| `chrome` | `None` |
 | `scope` | `OverlayScope::RootPortal` |
 | `placement` | `PopoverPlacement::default()` |
 | `offset` | `PopoverOffset::ZERO` |
@@ -1520,7 +1522,7 @@ Source: `src/widgets/command_palette.rs` (`CommandPalette`).
 
 | Field | Default initializer |
 |---|---|
-| `props` | `CommandPaletteProps { on_close: None, show_disabled: false, width: Length::Px(80), height: Length::Px(20), backdrop_style: Style::default(), frame_style: Style::default(), border: true, border_style: BorderStyle::Plain, padding: 0.into(), title: None, title_style: Style::default(), title_alignment: Align::Start, scope: OverlayScope::RootPortal, animation: None, }` |
+| `props` | `CommandPaletteProps { on_close: None, show_disabled: false, width: Length::Px(80), height: Length::Px(20), backdrop_style: Style::default(), frame_style: Style::default(), border: true, border_style: BorderStyle::Plain, padding: 0.into(), title: None, title_style: Style::default(), title_alignment: Align::Start, scope: OverlayScope::RootPortal, animation: None, chrome: None, }` |
 
 ## ContextMenu
 
