@@ -35,7 +35,7 @@ use crate::backend::ratatui_backend::renderers::text_area::{
 use crate::core::node::{NodeId, NodeKind, NodeTree, OverlayRoot};
 use crate::host::{BackdropTransform, PixelPoint, PixelRect, PixelSize};
 use crate::style::resolve::resolve_base_style;
-use crate::style::{Color, ColorTransform, Rect, ScrollbarVariant};
+use crate::style::{Color, ColorTransform, Rect, ScrollbarVariant, Style};
 
 use super::offset::RenderOffset;
 use super::overlay::{
@@ -820,6 +820,18 @@ fn has_later_overlapping_node(
     has_later_overlapping_node_skipping(tree, owner_root, target, viewport, &[])
 }
 
+fn canvas_paints_cells(style: Style) -> bool {
+    use crate::backend::ratatui_backend::common::{style_paints_bg, style_uses_backdrop_bg};
+
+    style_paints_bg(style)
+        || style_uses_backdrop_bg(style)
+        || style.fg_transform.is_some()
+        || style.bg_transform.is_some()
+        || style.dim_amount.is_some()
+        || style.tint.is_some()
+        || style.contrast_policy.is_some()
+}
+
 fn has_later_overlapping_node_skipping(
     tree: &NodeTree,
     owner_root: NodeId,
@@ -855,9 +867,22 @@ fn has_later_overlapping_node_skipping(
         }
         let node = tree.node(id);
         if *after_target {
-            let rect = render_offset_for_node(tree, id).apply_to_rect(node.rect);
-            if rects_intersect(rect, viewport) {
-                return true;
+            let paints_cells = match &node.kind {
+                NodeKind::Canvas(canvas) => {
+                    canvas_paints_cells(resolve_base_style(node.active_theme(), canvas.style))
+                }
+                NodeKind::Popover(_)
+                | NodeKind::Portal(_)
+                | NodeKind::Group(_)
+                | NodeKind::Spacer(_)
+                | NodeKind::KeyCapture(_) => false,
+                _ => true,
+            };
+            if paints_cells {
+                let rect = render_offset_for_node(tree, id).apply_to_rect(node.rect);
+                if rects_intersect(rect, viewport) {
+                    return true;
+                }
             }
         }
         for &child in &node.children {

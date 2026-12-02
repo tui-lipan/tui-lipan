@@ -421,6 +421,7 @@ pub(crate) struct RuntimeEnv {
     pub host: Rc<crate::host::HostGate>,
     /// The host's cell size, when it has told.
     pub host_cell: Rc<Cell<Option<PixelSize>>>,
+    pub host_surface_limit: Rc<Cell<usize>>,
     pub host_drag_and_drop: Rc<crate::dnd::host::HostChannel>,
     /// Host-application metric rows shown by the DevTools App tab.
     #[cfg(feature = "devtools")]

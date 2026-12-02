@@ -203,6 +203,8 @@ fn draw(frame: &PresentationFrame<'_>) {
   above surface `0` and below split overlays. Its `origin` and `clip` animate at physical-pixel
   granularity without damaging cells, and descendant `Terminal::on_resize` callbacks are deferred
   until the motion settles so the PTY keeps its pre-motion size throughout the transition.
+  Components can check `ctx.host_surface_limit()` to opt in when the host supports multiple
+  surfaces and keep their usual layout transitions in a terminal.
 
 ## Images
 

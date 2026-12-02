@@ -74,6 +74,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             host_default_background: Default::default(),
             host: Default::default(),
             host_cell: Default::default(),
+            host_surface_limit: Default::default(),
             host_drag_and_drop: Default::default(),
             devtools_request: Rc::new(RefCell::new(None)),
             #[cfg(feature = "devtools")]

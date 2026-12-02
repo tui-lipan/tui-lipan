@@ -126,6 +126,7 @@ impl<C: Component> HostedApp<C> {
             }));
         }
         env.host_cell.set(Some(profile.cell_size));
+        env.host_surface_limit.set(profile.max_surfaces);
         if let Some(scheme) = profile.color_scheme {
             env.set_host_color_scheme(scheme);
         }

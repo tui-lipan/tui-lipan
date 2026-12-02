@@ -221,6 +221,7 @@ pub struct PanView {
     pub(crate) on_pan: Option<Callback<PanEvent>>,
     pub(crate) clamp: bool,
     pub(crate) center_content: bool,
+    pub(crate) fill_content: bool,
     pub(crate) free_pan_margin: Option<(u16, u16)>,
     pub(crate) drag_to_pan: bool,
     pub(crate) wheel_to_pan: bool,
@@ -243,6 +244,7 @@ impl Default for PanView {
             on_pan: None,
             clamp: true,
             center_content: false,
+            fill_content: false,
             free_pan_margin: None,
             drag_to_pan: true,
             wheel_to_pan: true,
@@ -279,6 +281,14 @@ impl PanView {
     /// Set requested viewport height.
     pub fn height(mut self, height: Length) -> Self {
         self.height = height;
+        self
+    }
+
+    /// Allocate the child at least as much space as the viewport on each axis.
+    ///
+    /// Larger content remains pannable. By default the child uses its measured dimensions.
+    pub fn fill_content(mut self, enabled: bool) -> Self {
+        self.fill_content = enabled;
         self
     }
 
@@ -413,6 +423,7 @@ impl crate::layout::hash::LayoutHash for PanView {
         self.height.hash(hasher);
         self.clamp.hash(hasher);
         self.center_content.hash(hasher);
+        self.fill_content.hash(hasher);
         self.free_pan_margin.hash(hasher);
         self.drag_to_pan.hash(hasher);
         self.wheel_to_pan.hash(hasher);
@@ -533,6 +544,40 @@ mod tests {
         assert_eq!(child.rect.y, -1);
         assert_eq!(child.rect.w, 10);
         assert_eq!(child.rect.h, 3);
+    }
+
+    #[test]
+    fn pan_view_can_fill_the_viewport_and_keep_larger_content_pannable() {
+        let root: Element = PanView::new()
+            .fill_content(true)
+            .offset((5, 6))
+            .child(
+                crate::widgets::Frame::new()
+                    .border(false)
+                    .child(wide_tall_child()),
+            )
+            .into();
+        let mut tree = NodeTree::new();
+        LayoutEngine::reconcile_with_focus(
+            &mut tree,
+            &root,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 5,
+                h: 8,
+            },
+            None,
+        );
+
+        let node = tree.node(tree.root);
+        let NodeKind::PanView(pan) = &node.kind else {
+            panic!("expected PanView root");
+        };
+        assert_eq!((pan.content_w, pan.content_h), (10, 8));
+        assert_eq!((pan.offset_x, pan.offset_y), (5, 0));
+        let child = tree.node(node.children[0]);
+        assert_eq!((child.rect.w, child.rect.h), (10, 8));
     }
 
     #[test]

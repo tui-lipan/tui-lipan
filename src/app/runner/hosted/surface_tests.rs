@@ -1749,10 +1749,14 @@ mod pane_motion_tests {
                 )
             };
 
-            VStack::new()
+            let panes = VStack::new()
                 .style(Style::new().bg(Color::Rgb(10, 14, 20)))
                 .child(Text::new("Animated panes header"))
-                .child(HStack::new().child(first).child(second))
+                .child(HStack::new().child(first).child(second));
+            ZStack::new()
+                .child(panes)
+                .child(Canvas::new())
+                .child(Spacer::new())
                 .into()
         }
     }

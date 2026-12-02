@@ -339,6 +339,7 @@ where
             host_default_background: Rc::default(),
             host: Default::default(),
             host_cell: Default::default(),
+            host_surface_limit: Default::default(),
             host_drag_and_drop: Rc::default(),
             #[cfg(feature = "devtools")]
             devtools_metrics,

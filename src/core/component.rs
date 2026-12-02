@@ -1597,6 +1597,12 @@ impl<C: Component> Context<C> {
         self.env.host_cell()
     }
 
+    /// Maximum number of presentation surfaces supported by the host, including the base
+    /// surface. This is fixed at mount and returns one in a terminal.
+    pub fn host_surface_limit(&self) -> usize {
+        self.env.host_surface_limit.get().max(1)
+    }
+
     /// Return the generation for the cached host terminal colors.
     ///
     /// Starts at `0` and increments whenever the runner observes a different
