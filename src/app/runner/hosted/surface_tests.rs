@@ -1,0 +1,863 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::HostedApp;
+use crate::OverlayId;
+use crate::automation::ClockMode;
+use crate::capture::{CellModifiers, CursorShape};
+use crate::core::component::Component;
+use crate::core::event::MouseButton;
+use crate::host::{
+    Damage, HostEvent, HostPointer, HostPointerKind, HostProfile, Hyperlink, PixelSize,
+    PresentOutcome, PresentationFrame, SurfaceId, Wait,
+};
+use crate::prelude::*;
+use crate::{CellEffect, EffectCell, EffectContext};
+
+const CELL: PixelSize = PixelSize {
+    width: 10,
+    height: 20,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FlatCell {
+    symbol: String,
+    width: u16,
+    fg: Color,
+    bg: Color,
+    underline_color: Color,
+    modifiers: CellModifiers,
+    hyperlink: Option<Hyperlink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FlatCursor {
+    column: u16,
+    row: u16,
+    shape: Option<CursorShape>,
+    color: Option<Color>,
+    blinking: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FlatFrame {
+    width: u16,
+    height: u16,
+    cells: Vec<FlatCell>,
+    cursor: Option<FlatCursor>,
+}
+
+fn flatten_frame(frame: &PresentationFrame<'_>) -> FlatFrame {
+    assert!(!frame.surfaces.is_empty(), "a frame always has surface 0");
+    let base = &frame.surfaces[0];
+    let width = base.cells.width();
+    let height = base.cells.height();
+    let mut cells = Vec::with_capacity(usize::from(width) * usize::from(height));
+    for row in base.cells.rows() {
+        for cell in row {
+            assert!(
+                !cell.is_transparent(),
+                "surface 0 cells are never transparent"
+            );
+            cells.push(FlatCell {
+                symbol: cell.symbol().to_owned(),
+                width: cell.width(),
+                fg: cell.fg(),
+                bg: cell.bg(),
+                underline_color: cell.underline_color(),
+                modifiers: cell.modifiers(),
+                hyperlink: cell.hyperlink().cloned(),
+            });
+        }
+    }
+
+    let cw = i32::try_from(frame.cell_size.width.max(1)).unwrap_or(1);
+    let ch = i32::try_from(frame.cell_size.height.max(1)).unwrap_or(1);
+    for surface in &frame.surfaces[1..] {
+        let ox = surface.origin.x / cw;
+        let oy = surface.origin.y / ch;
+        let clip_l = surface.clip.x / cw;
+        let clip_t = surface.clip.y / ch;
+        let clip_r = (surface.clip.x + i32::try_from(surface.clip.width).unwrap_or(0)) / cw;
+        let clip_b = (surface.clip.y + i32::try_from(surface.clip.height).unwrap_or(0)) / ch;
+        for (ly, row) in surface.cells.rows().enumerate() {
+            let sy = oy + i32::try_from(ly).unwrap_or(0);
+            if sy < clip_t || sy >= clip_b || sy < 0 || sy >= i32::from(height) {
+                continue;
+            }
+            for (lx, cell) in row.enumerate() {
+                if cell.is_transparent() {
+                    continue;
+                }
+                let sx = ox + i32::try_from(lx).unwrap_or(0);
+                if sx < clip_l || sx >= clip_r || sx < 0 || sx >= i32::from(width) {
+                    continue;
+                }
+                let idx = usize::try_from(sy).unwrap() * usize::from(width)
+                    + usize::try_from(sx).unwrap();
+                cells[idx] = FlatCell {
+                    symbol: cell.symbol().to_owned(),
+                    width: cell.width(),
+                    fg: cell.fg(),
+                    bg: cell.bg(),
+                    underline_color: cell.underline_color(),
+                    modifiers: cell.modifiers(),
+                    hyperlink: cell.hyperlink().cloned(),
+                };
+            }
+        }
+    }
+
+    let cursor = frame.cursor.map(|cursor| {
+        let surface = frame
+            .surfaces
+            .iter()
+            .find(|s| s.id == cursor.surface)
+            .expect("cursor names an active surface");
+        let ox = surface.origin.x / cw;
+        let oy = surface.origin.y / ch;
+        FlatCursor {
+            column: u16::try_from(ox + i32::from(cursor.column)).unwrap(),
+            row: u16::try_from(oy + i32::from(cursor.row)).unwrap(),
+            shape: cursor.shape,
+            color: cursor.color,
+            blinking: cursor.blinking,
+        }
+    });
+
+    FlatFrame {
+        width,
+        height,
+        cells,
+        cursor,
+    }
+}
+
+fn make_host<C: Component<Properties = ()>>(
+    component: C,
+    cols: u16,
+    rows: u16,
+    max_surfaces: usize,
+) -> HostedApp<C> {
+    let mut profile = HostProfile::new(cols, rows, CELL);
+    profile.clock = ClockMode::Controlled;
+    profile.max_surfaces = max_surfaces;
+    let app = HostedApp::new(
+        App::new().focus_policy(crate::FocusPolicy::Auto),
+        component,
+        (),
+        profile,
+        (),
+    )
+    .expect("host app");
+    #[cfg(feature = "devtools")]
+    crate::debug::clear_devtools_log_sink();
+    app
+}
+
+fn present_next<C: Component>(app: &mut HostedApp<C>) -> Option<FlatFrame> {
+    let frame = app.frame().expect("frame")?;
+    let generation = frame.generation;
+    let flat = flatten_frame(&frame);
+    drop(frame);
+    app.presented(generation, PresentOutcome::Presented);
+    Some(flat)
+}
+
+fn drive_to_rest<C: Component>(app: &mut HostedApp<C>) -> FlatFrame {
+    let mut last = None;
+    for _ in 0..16 {
+        match app.advance().expect("advance") {
+            Wait::Now => {
+                if let Some(flat) = present_next(app) {
+                    last = Some(flat);
+                }
+            }
+            Wait::Until(_) | Wait::Idle | Wait::Exit => break,
+        }
+    }
+    last.expect("produced at least one frame")
+}
+
+fn key_event(code: KeyCode) -> HostEvent {
+    HostEvent::Key(KeyEvent::new(code, KeyMods::NONE))
+}
+
+// --- Command palette test component ---
+
+struct PaletteApp;
+
+#[derive(Default)]
+struct PaletteState {
+    open: bool,
+}
+
+enum PaletteMsg {
+    Toggle,
+    Close,
+}
+
+impl Component for PaletteApp {
+    type Message = PaletteMsg;
+    type Properties = ();
+    type State = PaletteState;
+
+    fn create_state(&self, _: &()) -> PaletteState {
+        PaletteState::default()
+    }
+
+    fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+        let registry = ctx.command_registry();
+        for (id, label) in [
+            ("file.open", "Open file"),
+            ("file.save", "Save file"),
+            ("view.wrap", "Toggle word wrap"),
+            ("app.quit", "Quit application"),
+        ] {
+            registry.register(
+                CommandEntry::builder(id)
+                    .label(label)
+                    .category("Commands")
+                    .enabled(true)
+                    .handler(Callback::new(|_| {}))
+                    .build(),
+            );
+        }
+        Update::none()
+    }
+
+    fn update(&mut self, msg: PaletteMsg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            PaletteMsg::Toggle => ctx.state.open = !ctx.state.open,
+            PaletteMsg::Close => ctx.state.open = false,
+        }
+        Update::render()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        if key.code == KeyCode::Char('p') && key.mods == KeyMods::NONE {
+            ctx.link().send(PaletteMsg::Toggle);
+            return KeyUpdate::handled(Update::render());
+        }
+        KeyUpdate::unhandled(Update::none())
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let mut root = VStack::new()
+            .style(Style::new().bg(Color::Rgb(16, 22, 32)).fg(Color::White))
+            .padding(1)
+            .gap(1)
+            .child(Text::new("Base workspace header"))
+            .child(Frame::new().title("Editor").border(true).child(Text::new(
+                "Line 1 of background editor\nLine 2 of background editor",
+            )));
+        if ctx.state.open {
+            root = root.child(
+                CommandPalette::new()
+                    .title("Commands")
+                    .width(Length::Px(50))
+                    .height(Length::Px(12))
+                    .on_close(ctx.link().callback(|_| PaletteMsg::Close)),
+            );
+        }
+        root.into()
+    }
+}
+
+#[test]
+fn command_palette_splits_updates_and_never_reuses_surface_ids() {
+    let mut single = make_host(PaletteApp, 80, 24, 1);
+    let mut multi = make_host(PaletteApp, 80, 24, 16);
+
+    assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
+
+    // Open palette: surface 0 has zero damaged rows, surface 1 holds the opaque modal.
+    single.dispatch(key_event(KeyCode::Char('p')));
+    multi.dispatch(key_event(KeyCode::Char('p')));
+    let single_open = drive_to_rest(&mut single);
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let (first_id, multi_open) = {
+        let frame = multi.frame().unwrap().expect("open frame");
+        assert_eq!(frame.surfaces.len(), 2, "command palette should split");
+        assert_eq!(
+            frame.surfaces[0].damage,
+            Damage::Rows(&[]),
+            "opening palette must not damage base surface"
+        );
+        let palette = &frame.surfaces[1];
+        assert_ne!(palette.id, SurfaceId::FRAME);
+        assert_eq!(palette.damage, Damage::Full);
+        assert!(
+            palette.cells.rows().flatten().all(|c| !c.is_transparent()),
+            "opaque modal cells (including Color::Reset) are not transparent"
+        );
+        let cursor = frame.cursor.expect("palette search input places cursor");
+        assert_eq!(cursor.surface, palette.id);
+        let id = palette.id;
+        let flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+        (id, flat)
+    };
+    assert_eq!(multi_open, single_open);
+
+    // Typing inside the palette damages only surface 1, never surface 0.
+    single.dispatch(key_event(KeyCode::Char('s')));
+    multi.dispatch(key_event(KeyCode::Char('s')));
+    let single_typed = drive_to_rest(&mut single);
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let multi_typed = {
+        let frame = multi.frame().unwrap().expect("typed frame");
+        assert_eq!(frame.surfaces.len(), 2);
+        assert_eq!(frame.surfaces[1].id, first_id);
+        assert_eq!(
+            frame.surfaces[0].damage,
+            Damage::Rows(&[]),
+            "typing in palette must not damage base surface"
+        );
+        assert!(
+            matches!(frame.surfaces[1].damage, Damage::Rows(rows) if !rows.is_empty()),
+            "expected partial row damage on palette surface, got {:?}",
+            frame.surfaces[1].damage
+        );
+        let flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+        flat
+    };
+    assert_eq!(multi_typed, single_typed);
+
+    // Closing the palette removes surface 1 with zero damage to surface 0.
+    single.dispatch(key_event(KeyCode::Esc));
+    multi.dispatch(key_event(KeyCode::Esc));
+    let single_closed = drive_to_rest(&mut single);
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let multi_closed = {
+        let frame = multi.frame().unwrap().expect("closed frame");
+        assert_eq!(frame.surfaces.len(), 1);
+        assert_eq!(
+            frame.surfaces[0].damage,
+            Damage::Rows(&[]),
+            "closing palette must not damage base surface"
+        );
+        let flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+        flat
+    };
+    assert_eq!(multi_closed, single_closed);
+
+    // Re-opening allocates a fresh SurfaceId (never reused).
+    multi.dispatch(key_event(KeyCode::Char('p')));
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let frame = multi.frame().unwrap().expect("reopen frame");
+    assert_eq!(frame.surfaces.len(), 2);
+    assert_ne!(
+        frame.surfaces[1].id, first_id,
+        "surface ids must never be reused within a host lifetime"
+    );
+    let generation = frame.generation;
+    drop(frame);
+    multi.presented(generation, PresentOutcome::Presented);
+}
+
+// --- Sliding / restacking solid-bg toasts ---
+
+struct ToastApp;
+
+#[derive(Default)]
+struct ToastState {
+    first: Option<OverlayId>,
+    second: Option<OverlayId>,
+}
+
+enum ToastMsg {
+    PushTwoSolid,
+    DismissFirst,
+    PushDefault,
+}
+
+impl Component for ToastApp {
+    type Message = ToastMsg;
+    type Properties = ();
+    type State = ToastState;
+
+    fn create_state(&self, _: &()) -> ToastState {
+        ToastState::default()
+    }
+
+    fn update(&mut self, msg: ToastMsg, ctx: &mut Context<Self>) -> Update {
+        let restack = TransitionConfig {
+            duration: Duration::from_millis(200),
+            easing: Easing::Linear,
+        };
+        let instant_cfg = TransitionConfig {
+            duration: Duration::ZERO,
+            easing: Easing::Linear,
+        };
+        let instant = VisibilityAnimation::new()
+            .enter(instant_cfg)
+            .exit(instant_cfg);
+        match msg {
+            ToastMsg::PushTwoSolid => {
+                let first = ctx.toast().push(
+                    Toast::new("First notification")
+                        .frame_style(Style::new().bg(Color::Rgb(30, 40, 60)).fg(Color::White))
+                        .duration(30.0)
+                        .animation(instant.clone())
+                        .restack(restack),
+                );
+                let second = ctx.toast().push(
+                    Toast::new("Second notification")
+                        .frame_style(Style::new().bg(Color::Rgb(40, 50, 70)).fg(Color::White))
+                        .duration(30.0)
+                        .animation(instant)
+                        .restack(restack),
+                );
+                ctx.state.first = Some(first);
+                ctx.state.second = Some(second);
+            }
+            ToastMsg::DismissFirst => {
+                if let Some(id) = ctx.state.second.take() {
+                    ctx.toast().dismiss(id);
+                }
+            }
+            ToastMsg::PushDefault => {
+                ctx.toast().push(
+                    Toast::new("Plain default toast")
+                        .duration(30.0)
+                        .animation(instant),
+                );
+            }
+        }
+        Update::render()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        let msg = match key.code {
+            KeyCode::Char('1') => ToastMsg::PushTwoSolid,
+            KeyCode::Char('2') => ToastMsg::DismissFirst,
+            KeyCode::Char('3') => ToastMsg::PushDefault,
+            _ => return KeyUpdate::unhandled(Update::none()),
+        };
+        KeyUpdate::handled(self.update(msg, ctx))
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        VStack::new()
+            .style(Style::new().bg(Color::Rgb(12, 16, 24)).fg(Color::White))
+            .child(Text::new(
+                "Toast host backdrop line 1\nToast host backdrop line 2",
+            ))
+            .into()
+    }
+}
+
+#[test]
+fn restacking_solid_toasts_move_origin_without_damaging_cells() {
+    let mut single = make_host(ToastApp, 80, 24, 1);
+    let mut multi = make_host(ToastApp, 80, 24, 16);
+
+    assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
+
+    single.dispatch(key_event(KeyCode::Char('1')));
+    multi.dispatch(key_event(KeyCode::Char('1')));
+    let single_two = drive_to_rest(&mut single);
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let (first_id, initial_origin, multi_two) = {
+        let frame = multi.frame().unwrap().expect("two toasts");
+        assert_eq!(frame.surfaces.len(), 3, "two solid toasts should split");
+        assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+        let first = &frame.surfaces[1];
+        let result = (first.id, first.origin, flatten_frame(&frame));
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+        result
+    };
+    assert_eq!(multi_two, single_two);
+
+    // Dismiss the bottom (newest) toast; the first (older) toast glides down into its slot.
+    single.dispatch(key_event(KeyCode::Char('2')));
+    multi.dispatch(key_event(KeyCode::Char('2')));
+    let _ = drive_to_rest(&mut single);
+
+    let mut moved_with_zero_cell_damage = false;
+    let mut last_origin = initial_origin;
+    for _ in 0..8 {
+        if multi.advance().unwrap() == Wait::Now
+            && let Some(frame) = multi.frame().unwrap()
+        {
+            assert_eq!(frame.surfaces.len(), 2);
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            let first = &frame.surfaces[1];
+            assert_eq!(first.id, first_id);
+            if first.origin != last_origin {
+                assert_eq!(
+                    first.damage,
+                    Damage::Rows(&[]),
+                    "a gliding toast should move its origin without damaging cells"
+                );
+                moved_with_zero_cell_damage = true;
+                last_origin = first.origin;
+            }
+            let generation = frame.generation;
+            drop(frame);
+            multi.presented(generation, PresentOutcome::Presented);
+        }
+        single.advance_clock(Duration::from_millis(50));
+        multi.advance_clock(Duration::from_millis(50));
+        let _ = single.advance().unwrap();
+        let _ = present_next(&mut single);
+    }
+    assert!(
+        moved_with_zero_cell_damage,
+        "expected gliding toast to move origin with zero cell damage"
+    );
+
+    // At rest after the glide finishes, flattened surfaces match single surface cell for cell.
+    single.advance_clock(Duration::from_millis(500));
+    multi.advance_clock(Duration::from_millis(500));
+    let single_settled = {
+        let _ = single.advance().unwrap();
+        present_next(&mut single)
+    };
+    let multi_settled = {
+        let _ = multi.advance().unwrap();
+        present_next(&mut multi)
+    };
+    if let (Some(a), Some(b)) = (single_settled, multi_settled) {
+        assert_eq!(b, a);
+    }
+}
+
+#[test]
+fn default_toast_without_solid_bg_merges_and_flattens_identically() {
+    let mut single = make_host(ToastApp, 80, 24, 1);
+    let mut multi = make_host(ToastApp, 80, 24, 16);
+    assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
+
+    single.dispatch(key_event(KeyCode::Char('3')));
+    multi.dispatch(key_event(KeyCode::Char('3')));
+    let single_flat = drive_to_rest(&mut single);
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let frame = multi.frame().unwrap().expect("default toast frame");
+    assert_eq!(
+        frame.surfaces.len(),
+        1,
+        "PreserveBackgroundOnly toast with Reset bg reads underlying bg and must merge"
+    );
+    let multi_flat = flatten_frame(&frame);
+    let generation = frame.generation;
+    drop(frame);
+    multi.presented(generation, PresentOutcome::Presented);
+    assert_eq!(multi_flat, single_flat);
+}
+
+// --- Merge-first & stacking order & surface limit tests ---
+
+#[derive(Debug)]
+struct BackdropReaderEffect;
+
+impl CellEffect for BackdropReaderEffect {
+    fn apply(&self, _: &mut EffectCell, _: &EffectContext) {}
+    fn uses_backdrop(&self) -> bool {
+        true
+    }
+    fn apply_with_backdrop(&self, cell: &mut EffectCell, backdrop: &EffectCell, _: &EffectContext) {
+        *cell = backdrop.clone();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StackScenario {
+    DimBackdropModal,
+    CustomBackdropEffectModal,
+    TranslucentAlphaModal,
+    DimModalUnderTwoSolidToasts,
+    OpaqueModalUnderDimModal,
+    SolidPopover,
+}
+
+struct ScenarioApp {
+    scenario: StackScenario,
+    clicked: bool,
+    toasts_pushed: bool,
+}
+
+impl ScenarioApp {
+    fn new(scenario: StackScenario) -> Self {
+        Self {
+            scenario,
+            clicked: false,
+            toasts_pushed: false,
+        }
+    }
+}
+
+impl Component for ScenarioApp {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _: &()) {}
+
+    fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+        if matches!(self.scenario, StackScenario::DimModalUnderTwoSolidToasts)
+            && !self.toasts_pushed
+        {
+            self.toasts_pushed = true;
+            let instant_cfg = TransitionConfig {
+                duration: Duration::ZERO,
+                easing: Easing::Linear,
+            };
+            let instant = VisibilityAnimation::new()
+                .enter(instant_cfg)
+                .exit(instant_cfg);
+            ctx.toast().push(
+                Toast::new("Toast A")
+                    .frame_style(Style::new().bg(Color::Rgb(30, 60, 90)).fg(Color::White))
+                    .duration(30.0)
+                    .animation(instant.clone()),
+            );
+            ctx.toast().push(
+                Toast::new("Toast B")
+                    .frame_style(Style::new().bg(Color::Rgb(60, 30, 90)).fg(Color::White))
+                    .duration(30.0)
+                    .animation(instant),
+            );
+        }
+        Update::none()
+    }
+
+    fn update(&mut self, _: (), _ctx: &mut Context<Self>) -> Update {
+        self.clicked = true;
+        Update::render()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let base = VStack::new()
+            .style(Style::new().bg(Color::Rgb(18, 24, 34)).fg(Color::White))
+            .padding(1)
+            .child(Text::new(format!("clicked={}", self.clicked)))
+            .child(Text::new("Underlying content line ".repeat(3)));
+
+        let mut root = ZStack::new().child(base);
+        match self.scenario {
+            StackScenario::DimBackdropModal => {
+                root = root.child(
+                    Modal::new()
+                        .title("Dimmed")
+                        .width(Length::Px(30))
+                        .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
+                        .child(Text::new("Modal over dim backdrop")),
+                );
+            }
+            StackScenario::CustomBackdropEffectModal => {
+                let anim = VisibilityAnimation::new()
+                    .enter(TransitionConfig {
+                        duration: Duration::from_millis(200),
+                        easing: Easing::Linear,
+                    })
+                    .effect(|_| VisualEffect::Custom(Arc::new(BackdropReaderEffect)));
+                root = root.child(
+                    Modal::new()
+                        .title("Custom")
+                        .width(Length::Px(30))
+                        .animation(anim)
+                        .child(Text::new("Custom backdrop reader")),
+                );
+            }
+            StackScenario::TranslucentAlphaModal => {
+                root = root.child(
+                    Modal::new()
+                        .title("Glass")
+                        .width(Length::Px(30))
+                        .frame_style(Style::new().bg(Paint::Alpha {
+                            color: Color::Rgb(30, 40, 60),
+                            alpha: 180,
+                        }))
+                        .child(Text::new("Translucent surface")),
+                );
+            }
+            StackScenario::DimModalUnderTwoSolidToasts => {
+                root = root.child(
+                    Modal::new()
+                        .title("Dimmed")
+                        .width(Length::Px(30))
+                        .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
+                        .child(Text::new("Modal below toasts")),
+                );
+            }
+            StackScenario::OpaqueModalUnderDimModal => {
+                root = root
+                    .child(
+                        Modal::new()
+                            .title("Lower opaque")
+                            .width(Length::Px(36))
+                            .child(Text::new("Lower modal")),
+                    )
+                    .child(
+                        Modal::new()
+                            .title("Upper dim")
+                            .width(Length::Px(26))
+                            .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.4)))
+                            .child(Text::new("Upper modal reads below")),
+                    );
+            }
+            StackScenario::SolidPopover => {
+                let popup = Frame::new()
+                    .title("Popover")
+                    .border(true)
+                    .style(Style::new().bg(Color::Rgb(25, 35, 50)).fg(Color::White))
+                    .width(Length::Px(26))
+                    .child(
+                        Button::new("Tap me")
+                            .on_click(ctx.link().callback(|_| ()))
+                            .automation_id("pop-btn"),
+                    );
+                return VStack::new()
+                    .style(Style::new().bg(Color::Rgb(18, 24, 34)).fg(Color::White))
+                    .child(Text::new(format!("clicked={}", self.clicked)))
+                    .child(
+                        Popover::new()
+                            .trigger(Button::new("Trigger"))
+                            .content(popup)
+                            .open(true),
+                    )
+                    .into();
+            }
+        }
+        root.into()
+    }
+}
+
+#[test]
+fn merge_first_and_surface_limits_flatten_to_single_surface() {
+    let cases = [
+        (StackScenario::DimBackdropModal, 16, 1),
+        (StackScenario::CustomBackdropEffectModal, 16, 1),
+        (StackScenario::TranslucentAlphaModal, 16, 1),
+        (StackScenario::DimModalUnderTwoSolidToasts, 16, 3),
+        (StackScenario::DimModalUnderTwoSolidToasts, 2, 2),
+        (StackScenario::OpaqueModalUnderDimModal, 16, 1),
+        (StackScenario::SolidPopover, 16, 2),
+    ];
+
+    for (scenario, max_surfaces, expected_surfaces) in cases {
+        let mut single = make_host(ScenarioApp::new(scenario), 80, 24, 1);
+        let mut multi = make_host(ScenarioApp::new(scenario), 80, 24, max_surfaces);
+
+        let single_flat = drive_to_rest(&mut single);
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        let frame = multi.frame().unwrap().expect("scenario frame");
+        assert_eq!(
+            frame.surfaces.len(),
+            expected_surfaces,
+            "unexpected surface count for max_surfaces={max_surfaces}"
+        );
+        let multi_flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+        assert_eq!(multi_flat, single_flat);
+    }
+}
+
+#[test]
+fn pointer_hit_testing_routes_through_tui_lipan_for_split_popover() {
+    let mut app = make_host(ScenarioApp::new(StackScenario::SolidPopover), 80, 24, 16);
+    assert_eq!(app.advance().unwrap(), Wait::Now);
+    let button_pos = {
+        let frame = app.frame().unwrap().expect("popover frame");
+        assert_eq!(frame.surfaces.len(), 2);
+        let pop = &frame.surfaces[1];
+        let cw = i32::try_from(CELL.width).unwrap();
+        let ch = i32::try_from(CELL.height).unwrap();
+        let mut found = None;
+        for (y, row) in pop.cells.rows().enumerate() {
+            let line: String = row.map(|c| c.symbol()).collect();
+            if let Some(col) = line.find("Tap") {
+                found = Some((
+                    (pop.origin.x / cw + col as i32) as u16,
+                    (pop.origin.y / ch + y as i32) as u16,
+                ));
+                break;
+            }
+        }
+        let generation = frame.generation;
+        drop(frame);
+        app.presented(generation, PresentOutcome::Presented);
+        found.expect("Tap me button visible on popover surface")
+    };
+
+    let (x, y) = button_pos;
+    app.dispatch(HostEvent::Pointer(HostPointer::new(
+        HostPointerKind::Down(MouseButton::Left),
+        x,
+        y,
+    )));
+    app.dispatch(HostEvent::Pointer(HostPointer::new(
+        HostPointerKind::Up(MouseButton::Left),
+        x,
+        y,
+    )));
+    let flat = drive_to_rest(&mut app);
+    let top_row: String = flat.cells[..usize::from(flat.width) * 2]
+        .iter()
+        .map(|c| c.symbol.as_str())
+        .collect();
+    assert!(
+        top_row.contains("clicked=true"),
+        "expected click on split popover button to route into tui-lipan, got: {top_row}"
+    );
+}
+
+#[test]
+fn not_presented_and_lost_preserve_overlay_surface_damage() {
+    let mut app = make_host(PaletteApp, 80, 24, 16);
+    let _ = drive_to_rest(&mut app);
+
+    app.dispatch(key_event(KeyCode::Char('p')));
+    assert_eq!(app.advance().unwrap(), Wait::Now);
+    {
+        let frame = app.frame().unwrap().expect("open");
+        assert_eq!(frame.surfaces.len(), 2);
+        let generation = frame.generation;
+        drop(frame);
+        app.presented(generation, PresentOutcome::NotPresented);
+    }
+
+    // Re-requested frame still carries the overlay and its full damage.
+    {
+        let frame = app.frame().unwrap().expect("re-emitted after NotPresented");
+        assert_eq!(frame.surfaces.len(), 2);
+        assert_eq!(frame.surfaces[1].damage, Damage::Full);
+        let generation = frame.generation;
+        drop(frame);
+        app.presented(generation, PresentOutcome::Presented);
+    }
+
+    // Typing then reporting Lost forces Full damage on BOTH surface 0 and surface 1.
+    app.dispatch(key_event(KeyCode::Char('s')));
+    assert_eq!(app.advance().unwrap(), Wait::Now);
+    {
+        let frame = app.frame().unwrap().expect("typed");
+        let generation = frame.generation;
+        drop(frame);
+        app.presented(generation, PresentOutcome::Lost);
+    }
+    assert_eq!(app.advance().unwrap(), Wait::Now);
+    {
+        let frame = app.frame().unwrap().expect("recovered after Lost");
+        assert_eq!(frame.surfaces.len(), 2);
+        assert_eq!(frame.surfaces[0].damage, Damage::Full);
+        assert_eq!(frame.surfaces[1].damage, Damage::Full);
+        let generation = frame.generation;
+        drop(frame);
+        app.presented(generation, PresentOutcome::Presented);
+    }
+}

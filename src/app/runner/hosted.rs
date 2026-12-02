@@ -509,6 +509,8 @@ impl Wake {
 mod input_tests;
 #[cfg(test)]
 mod paste_tests;
+#[cfg(test)]
+mod surface_tests;
 
 #[cfg(test)]
 mod tests {
