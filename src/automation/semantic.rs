@@ -346,6 +346,8 @@ pub struct SemanticNode {
     pub selected: Option<bool>,
     /// Expansion state where applicable.
     pub expanded: Option<bool>,
+    /// 1-based hierarchical level (for tree items and headings).
+    pub level: Option<usize>,
     /// Checked state where applicable.
     pub checked: Option<SemanticChecked>,
     /// Layout bounds before clipping.
@@ -561,6 +563,7 @@ pub(crate) fn project_semantic_tree(
             modal: false,
             selected: None,
             expanded: None,
+            level: None,
             checked: None,
             bounds: viewport,
             clipped_bounds: viewport,
@@ -619,6 +622,11 @@ fn inherit_portal_semantics(node: &mut SemanticNode, root: &Node, placeholder: &
         && let Some(live) = placeholder.semantic_live
     {
         node.live = live;
+    }
+    if root.semantic_level.is_none()
+        && let Some(level) = placeholder.semantic_level
+    {
+        node.level = Some(level);
     }
 }
 
@@ -714,6 +722,7 @@ fn project_node(
         modal,
         selected,
         expanded,
+        level: node.semantic_level,
         checked,
         bounds: node.rect,
         clipped_bounds,
@@ -891,27 +900,60 @@ fn synthetic_semantic_children(
                         h: height,
                     };
                     line = line.saturating_add(height);
-                    let name = item
-                        .spans
-                        .iter()
-                        .map(|span| span.content.as_ref())
-                        .collect::<String>();
+                    let sem = item.semantic.as_deref();
+                    let role = sem.and_then(|s| s.role).unwrap_or(SemanticRole::ListItem);
+                    let name = if let Some(override_name) = sem.and_then(|s| s.name.as_ref()) {
+                        Some(override_name.to_string())
+                    } else if role == SemanticRole::Separator {
+                        None
+                    } else {
+                        Some(
+                            item.spans
+                                .iter()
+                                .map(|span| span.content.as_ref())
+                                .collect::<String>(),
+                        )
+                    };
+                    let item_enabled = enabled && !item.disabled;
+                    let selectable = item.is_selectable();
+                    let selected = selectable
+                        .then(|| list.selected.map(|selected| selected == index))
+                        .flatten();
+                    let actions = if selectable && item_enabled {
+                        semantic_actions(node)
+                    } else {
+                        Vec::new()
+                    };
                     let id =
                         synthetic_semantic_id(node.id, SYNTHETIC_LIST_ITEM, index, 0, used_ids);
-                    synthetic_node(
+                    let mut synth = synthetic_node(
                         id,
-                        SemanticRole::ListItem,
-                        Some(name),
-                        list.selected.map(|selected| selected == index),
+                        role,
+                        name,
+                        selected,
                         bounds,
                         clipped_bounds,
                         viewport,
-                        enabled,
-                        semantic_actions(node),
+                        item_enabled,
+                        actions,
                         node.id,
                         overlay_order,
                         Vec::new(),
-                    )
+                    );
+                    if let Some(sem) = sem {
+                        synth.description = sem.description.as_ref().map(ToString::to_string);
+                        synth.expanded = sem.expanded;
+                        synth.checked = sem.checked;
+                        synth.level = sem.level;
+                        if role == SemanticRole::TreeItem && item_enabled {
+                            if sem.expanded == Some(false) {
+                                synth.actions.push(SemanticAction::Expand);
+                            } else if sem.expanded == Some(true) {
+                                synth.actions.push(SemanticAction::Collapse);
+                            }
+                        }
+                    }
+                    synth
                 })
                 .collect()
         }
@@ -1110,12 +1152,13 @@ fn synthetic_semantic_children(
         }
         NodeKind::DraggableTabBar(tabs) => {
             let content = node.rect.inner(tabs.border, tabs.padding);
+            let (displayed, selected) = tabs.displayed_tabs();
             let layout = crate::widgets::DraggableTabBar::viewport_layout(
-                &tabs.tabs,
+                &displayed,
                 &tabs.display_options(),
                 &tabs.viewport_options(usize::from(content.w)),
             );
-            tabs.tabs
+            displayed
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
@@ -1135,7 +1178,7 @@ fn synthetic_semantic_children(
                         id,
                         SemanticRole::Tab,
                         Some(tab.label.to_string()),
-                        Some(tabs.selected == Some(index)),
+                        Some(selected == Some(index)),
                         Rect {
                             x: content
                                 .x
@@ -1196,6 +1239,7 @@ fn synthetic_node(
         modal: false,
         selected,
         expanded: None,
+        level: None,
         checked: None,
         bounds,
         clipped_bounds,
@@ -1242,12 +1286,13 @@ fn role_for_node(node: &Node) -> SemanticRole {
         NodeKind::Spinner(_) => SemanticRole::Status,
         NodeKind::Divider(_) => SemanticRole::Separator,
         NodeKind::StatusBarLayout(_) => SemanticRole::Status,
-        NodeKind::Canvas(_) | NodeKind::AsciiCanvas(_) => SemanticRole::Image,
+        NodeKind::AsciiCanvas(_) => SemanticRole::Image,
         #[cfg(feature = "image")]
         NodeKind::Image(_) => SemanticRole::Image,
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(_) => SemanticRole::Terminal,
-        NodeKind::Group(_)
+        NodeKind::Canvas(_)
+        | NodeKind::Group(_)
         | NodeKind::Portal(_)
         | NodeKind::VStack(_)
         | NodeKind::HStack(_)
@@ -1311,6 +1356,7 @@ fn is_read_only_node(node: &Node) -> bool {
     match &node.kind {
         NodeKind::Input(input) => input.read_only,
         NodeKind::TextArea(text_area) => text_area.read_only,
+        NodeKind::DocumentView(_) => true,
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(_) => true,
         _ => false,
@@ -1462,9 +1508,120 @@ fn text_for_node(node: &Node) -> Option<SemanticText> {
                 masked: false,
             })
         }
+        NodeKind::DocumentView(dv) => Some(document_view_semantic_text(node.rect, dv)),
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(terminal) => Some(terminal_semantic_text(node.rect, terminal)),
         _ => None,
+    }
+}
+
+fn document_view_offset_to_position(
+    dv: &crate::widgets::document_view::node::DocumentViewNode,
+    byte_offset: usize,
+) -> SemanticTextPosition {
+    let cache = &dv.visual_cache;
+    if cache.line_texts.is_empty() {
+        return byte_offset_to_line_char(&dv.value, byte_offset);
+    }
+    let clamped = byte_offset.min(cache.flat_text.len());
+    let line_idx = match cache.line_starts.binary_search(&clamped) {
+        Ok(idx) => {
+            // If multiple zero-length rows share the same start offset, pick the last one whose
+            // start equals `clamped` so selection lands on the content row rather than chrome.
+            let mut idx = idx;
+            while idx + 1 < cache.line_starts.len() && cache.line_starts[idx + 1] == clamped {
+                idx += 1;
+            }
+            idx
+        }
+        Err(next) => next.saturating_sub(1),
+    };
+    let line_idx = line_idx.min(cache.line_texts.len().saturating_sub(1));
+    let start = cache.line_starts.get(line_idx).copied().unwrap_or(0);
+    let line_text = &cache.line_texts[line_idx];
+    let local_bytes = clamped.saturating_sub(start);
+    let character = byte_offset_to_char_index(line_text, local_bytes);
+    SemanticTextPosition {
+        line: line_idx,
+        character,
+    }
+}
+
+fn document_view_semantic_text(
+    rect: Rect,
+    dv: &crate::widgets::document_view::node::DocumentViewNode,
+) -> SemanticText {
+    let inner = rect.inner(dv.border, dv.padding);
+    let layout = dv.content_layout(inner);
+    let scroll = dv.scroll_override.unwrap_or(dv.scroll_offset);
+    let cache = &dv.visual_cache;
+
+    let lines = if !cache.line_texts.is_empty() {
+        let count = cache.line_texts.len();
+        cache
+            .line_texts
+            .iter()
+            .enumerate()
+            .map(|(idx, line)| {
+                let bounds = idx
+                    .checked_sub(scroll)
+                    .filter(|&row| row < usize::from(layout.content_height))
+                    .map(|row| Rect {
+                        x: layout.content_x,
+                        y: layout
+                            .content_y
+                            .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
+                        w: layout.content_width,
+                        h: 1,
+                    });
+                let soft_wrapped = idx + 1 < count && cache.newline_after(idx).is_none();
+                SemanticTextLine {
+                    text: line.to_string(),
+                    soft_wrapped,
+                    bounds,
+                }
+            })
+            .collect()
+    } else {
+        dv.value
+            .split('\n')
+            .enumerate()
+            .map(|(idx, line)| {
+                let bounds = idx
+                    .checked_sub(scroll)
+                    .filter(|&row| row < usize::from(layout.content_height))
+                    .map(|row| Rect {
+                        x: layout.content_x,
+                        y: layout
+                            .content_y
+                            .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
+                        w: layout.content_width,
+                        h: 1,
+                    });
+                SemanticTextLine {
+                    text: line.to_owned(),
+                    soft_wrapped: false,
+                    bounds,
+                }
+            })
+            .collect()
+    };
+
+    let (caret, selection_anchor) = match dv.selection_anchor {
+        Some(anchor) => (
+            Some(document_view_offset_to_position(dv, dv.selection_cursor)),
+            Some(document_view_offset_to_position(dv, anchor)),
+        ),
+        None => (None, None),
+    };
+
+    SemanticText {
+        lines,
+        caret,
+        selection_anchor,
+        read_only: true,
+        multiline: true,
+        masked: false,
     }
 }
 
@@ -2097,6 +2254,480 @@ mod tests {
                 line: 0,
                 character: 5
             })
+        );
+    }
+
+    #[test]
+    fn canvas_is_group_while_ascii_canvas_stays_image() {
+        use crate::prelude::*;
+
+        struct CanvasApp;
+        impl Component for CanvasApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                Canvas::new()
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 0,
+                            w: 20,
+                            h: 1,
+                        },
+                        Button::new("Inside Canvas"),
+                    )
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 2,
+                            w: 10,
+                            h: 3,
+                        },
+                        AsciiCanvas::new(["###", "# #", "###"]),
+                    )
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            CanvasApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 10,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let root_canvas = tree.root.children.first().expect("canvas root");
+        assert_eq!(root_canvas.role, SemanticRole::Group);
+        assert!(
+            tree.nodes()
+                .any(|n| n.role == SemanticRole::Button
+                    && n.name.as_deref() == Some("Inside Canvas"))
+        );
+        assert!(
+            tree.nodes().any(|n| n.role == SemanticRole::Image),
+            "AsciiCanvas should remain SemanticRole::Image"
+        );
+    }
+
+    #[test]
+    fn draggable_tab_bar_semantic_names_include_position_label() {
+        use crate::prelude::*;
+
+        struct TabBarApp;
+        impl Component for TabBarApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                DraggableTabBar::new()
+                    .tabs([DraggableTab::new("dev"), DraggableTab::new("ops")])
+                    .selected(1)
+                    .position_label(|slot, base| format!("{}:{base}", slot + 1).into())
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TabBarApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 3,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let tabs: Vec<(&str, Option<bool>)> = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Tab)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.selected))
+            .collect();
+        assert_eq!(tabs, vec![("1:dev", Some(false)), ("2:ops", Some(true))]);
+
+        // Also verify pending_swap drag preview renumbers slot labels and selected index.
+        let bar_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::TabList)
+            .and_then(|n| n.runtime_node)
+            .expect("tab bar node");
+        let mut swapped_tree = backend.runner.core.tree.clone();
+        if let NodeKind::DraggableTabBar(bar) = &mut swapped_tree.node_mut(bar_id).kind {
+            bar.pending_swap = Some((1, 0));
+        }
+        let preview = project_semantic_tree(
+            &swapped_tree,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 3,
+            },
+            None,
+            2,
+        );
+        let preview_tabs: Vec<(&str, Option<bool>)> = preview
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Tab)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.selected))
+            .collect();
+        assert_eq!(
+            preview_tabs,
+            vec![("1:ops", Some(true)), ("2:dev", Some(false))]
+        );
+    }
+
+    #[test]
+    fn document_view_exposes_lines_wrap_and_selection() {
+        use crate::prelude::*;
+
+        struct DocApp;
+        impl Component for DocApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                DocumentView::new("alpha beta gamma\nsecond line")
+                    .wrap(true)
+                    .line_numbers(false)
+                    .border(false)
+                    .width(Length::Px(12))
+                    .height(Length::Px(5))
+                    .into()
+            }
+        }
+
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 5,
+        };
+        let mut backend =
+            crate::TestBackend::new_with_app_and_viewport(App::new(), DocApp, (), viewport);
+        backend.render();
+        let tree = backend.semantics();
+
+        let doc = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::ScrollView)
+            .expect("document view node");
+        assert!(doc.read_only);
+        let text = doc.text.as_ref().expect("document view semantic text");
+        assert!(text.read_only);
+        assert!(text.multiline);
+        assert_eq!(text.caret, None);
+        assert_eq!(text.selection_anchor, None);
+        assert!(
+            text.lines.len() >= 3,
+            "wrapped first line + second line: {:?}",
+            text.lines
+        );
+        assert!(
+            text.lines.iter().any(|line| line.text.contains("alpha")),
+            "lines: {:?}",
+            text.lines
+        );
+        assert!(
+            text.lines.iter().any(|line| line.text == "second line"),
+            "lines: {:?}",
+            text.lines
+        );
+
+        // Verify selection byte offsets in visual_cache.flat_text project to caret & anchor.
+        let doc_id = doc.runtime_node.expect("runtime node");
+        let mut selected_tree = backend.runner.core.tree.clone();
+        let (anchor, cursor) =
+            if let NodeKind::DocumentView(dv) = &mut selected_tree.node_mut(doc_id).kind {
+                let start = dv
+                    .visual_cache
+                    .flat_text
+                    .find("second")
+                    .expect("second in flat_text");
+                let end = start + "second".len();
+                dv.selection_anchor = Some(start);
+                dv.selection_cursor = end;
+                (start, end)
+            } else {
+                panic!("expected DocumentView node");
+            };
+        assert!(cursor > anchor);
+
+        let selected_sem = project_semantic_tree(&selected_tree, viewport, None, 2);
+        let selected_doc = selected_sem
+            .nodes()
+            .find(|n| n.role == SemanticRole::ScrollView)
+            .expect("selected doc");
+        let selected_text = selected_doc.text.as_ref().expect("selected doc text");
+        let second_line_idx = selected_text
+            .lines
+            .iter()
+            .position(|l| l.text == "second line")
+            .expect("second line index");
+        assert_eq!(
+            selected_text.selection_anchor,
+            Some(SemanticTextPosition {
+                line: second_line_idx,
+                character: 0
+            })
+        );
+        assert_eq!(
+            selected_text.caret,
+            Some(SemanticTextPosition {
+                line: second_line_idx,
+                character: 6
+            })
+        );
+    }
+
+    #[test]
+    fn context_menu_exposes_menu_and_menu_items() {
+        use crate::prelude::*;
+
+        struct MenuApp;
+        impl Component for MenuApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                ContextMenu::new(Text::new("Trigger"))
+                    .open(true)
+                    .anchor(Some((0, 0)))
+                    .entries([
+                        ContextMenuEntry::header("Pane"),
+                        ContextMenuEntry::action("copy", "Copy").detail("Ctrl+C"),
+                        ContextMenuEntry::action("wrap", "Word wrap").checked(true),
+                        ContextMenuEntry::action("paste", "Paste").disabled(true),
+                        ContextMenuEntry::separator(),
+                        ContextMenuEntry::submenu(
+                            "move",
+                            "Move to",
+                            [ContextMenuEntry::action("w1", "Workspace 1")],
+                        ),
+                    ])
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            MenuApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 50,
+                h: 20,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let menu = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Menu)
+            .expect("menu node");
+        assert!(
+            menu.children
+                .iter()
+                .any(|n| n.role == SemanticRole::Heading && n.name.as_deref() == Some("Pane")),
+            "header child: {:?}",
+            menu.children
+        );
+        let copy = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Copy"))
+            .expect("Copy menu item");
+        assert_eq!(copy.description.as_deref(), Some("Ctrl+C"));
+        assert_eq!(copy.selected, Some(true));
+        assert!(copy.enabled);
+
+        let wrap = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Word wrap"))
+            .expect("Word wrap menu item");
+        assert_eq!(wrap.checked, Some(SemanticChecked::True));
+
+        let paste = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Paste"))
+            .expect("Paste menu item");
+        assert!(!paste.enabled);
+
+        assert!(
+            menu.children
+                .iter()
+                .any(|n| n.role == SemanticRole::Separator)
+        );
+
+        let submenu = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Move to"))
+            .expect("Move to submenu item");
+        assert_eq!(submenu.expanded, Some(false));
+    }
+
+    #[test]
+    fn tree_and_file_tree_expose_tree_items_with_expanded_and_level() {
+        use crate::prelude::*;
+        use crate::{FileTree, FileTreeDirectoryListing, FileTreeEntry, FileTreeEntrySource};
+
+        struct TreeApp;
+        impl Component for TreeApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                let plain = Tree::forest([
+                    TreeNode::new("src")
+                        .expanded(true)
+                        .child(TreeNode::new("lib.rs")),
+                    TreeNode::new("tests")
+                        .expanded(false)
+                        .child(TreeNode::new("it.rs")),
+                ])
+                .height(Length::Px(5));
+
+                let composed = Tree::forest([TreeNode::new(
+                    ListItem::new("Session A").content(Text::new("Session A")),
+                )
+                .expanded(true)
+                .child(TreeNode::new(
+                    ListItem::new("Pane 1").content(Text::new("Pane 1")),
+                ))])
+                .height(Length::Px(4));
+
+                let files = FileTree::new("/repo")
+                    .entry_source(FileTreeEntrySource::provided([
+                        FileTreeDirectoryListing::new(
+                            ".",
+                            [
+                                FileTreeEntry::directory("crates"),
+                                FileTreeEntry::file("Cargo.toml"),
+                            ],
+                        ),
+                        FileTreeDirectoryListing::new("crates", [FileTreeEntry::file("main.rs")]),
+                    ]))
+                    .height(Length::Px(6));
+
+                VStack::new()
+                    .child(plain)
+                    .child(composed)
+                    .child(files)
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TreeApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 50,
+                h: 20,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let tree_items: Vec<(&str, Option<bool>, Option<usize>)> = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::TreeItem)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.expanded, n.level))
+            .collect();
+
+        // Plain Tree: src (expanded, L1), lib.rs (leaf, L2), tests (collapsed, L1).
+        assert!(
+            tree_items.contains(&("src", Some(true), Some(1))),
+            "plain expanded branch missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("lib.rs", None, Some(2))),
+            "plain leaf child missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("tests", Some(false), Some(1))),
+            "plain collapsed branch missing: {tree_items:?}"
+        );
+
+        // Composed Tree: Session A (expanded, L1), Pane 1 (leaf, L2).
+        assert!(
+            tree_items.contains(&("Session A", Some(true), Some(1))),
+            "composed branch missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("Pane 1", None, Some(2))),
+            "composed leaf missing: {tree_items:?}"
+        );
+
+        // FileTree: repo root / crates directory / Cargo.toml expose TreeItem + expanded + level.
+        assert!(
+            tree_items
+                .iter()
+                .any(|(name, exp, lvl)| name.contains("crates")
+                    && *exp == Some(false)
+                    && lvl.is_some()),
+            "FileTree directory missing TreeItem/expanded/level: {tree_items:?}"
+        );
+        assert!(
+            tree_items
+                .iter()
+                .any(|(name, exp, lvl)| name.contains("Cargo.toml")
+                    && exp.is_none()
+                    && lvl.is_some()),
+            "FileTree file missing TreeItem/level: {tree_items:?}"
         );
     }
 }

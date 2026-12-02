@@ -1,6 +1,8 @@
 mod host_scene;
 mod paint_state;
-pub(crate) use host_scene::{CellRun, RecordedImage, RecordedScene, SourceIdentity, repaint_runs};
+pub(crate) use host_scene::{
+    CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
+};
 pub(crate) use paint_state::ImagePaintState;
 #[cfg(feature = "terminal-images")]
 mod composed_scene;

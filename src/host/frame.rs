@@ -32,6 +32,24 @@ pub struct PresentationFrame<'a> {
     pub cell_size: PixelSize,
 }
 
+/// A per-cell background color transform a [`Surface`] applies to surfaces below it.
+///
+/// Matches `Style::transform_bg` for the compositable variants (`ColorTransform::Dim` and
+/// `ColorTransform::Tint`), scaled by the overlay's visibility progress while animating.
+/// Text foregrounds on lower surfaces are unaffected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BackdropTransform {
+    /// Scale each background sRGB channel by `(1.0 - amount)` (`amount` in `0.0..=1.0`).
+    Dim(f32),
+    /// Blend each background sRGB channel toward `color` by `amount` (`amount` in `0.0..=1.0`).
+    Tint {
+        /// Target tint color, resolved against the host palette when symbolic.
+        color: Color,
+        /// Blend weight in `0.0..=1.0`.
+        amount: f32,
+    },
+}
+
 /// One layer of a frame.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -44,6 +62,8 @@ pub struct Surface<'a> {
     pub clip: PixelRect,
     /// From `0.0`, invisible, to `1.0`.
     pub opacity: f32,
+    /// Per-cell background transform applied to surfaces below this one, if any.
+    pub backdrop: Option<BackdropTransform>,
     /// The surface's cells. Those an image covers hold what is under it.
     pub cells: CellGrid<'a>,
     /// The surface's images, over its cells.
@@ -75,6 +95,7 @@ impl<'a> Surface<'a> {
                 height: u32::from(cells.height()) * cell.height,
             },
             opacity: 1.0,
+            backdrop: None,
             cells,
             images,
             damage,
@@ -90,6 +111,10 @@ pub struct SurfaceId(u64);
 impl SurfaceId {
     /// The surface holding the whole frame, for a host that takes one.
     pub(crate) const FRAME: Self = Self(0);
+
+    pub(crate) const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
 }
 
 /// A position in physical pixels.
@@ -192,6 +217,7 @@ pub enum PresentOutcome {
 pub struct CellGrid<'a> {
     cells: &'a Buffer,
     extras: &'a CellExtras,
+    transparent: Option<&'a [bool]>,
 }
 
 impl std::fmt::Debug for CellGrid<'_> {
@@ -205,7 +231,23 @@ impl std::fmt::Debug for CellGrid<'_> {
 
 impl<'a> CellGrid<'a> {
     pub(crate) fn new(cells: &'a Buffer, extras: &'a CellExtras) -> Self {
-        Self { cells, extras }
+        Self {
+            cells,
+            extras,
+            transparent: None,
+        }
+    }
+
+    pub(crate) fn with_transparency(
+        cells: &'a Buffer,
+        extras: &'a CellExtras,
+        transparent: Option<&'a [bool]>,
+    ) -> Self {
+        Self {
+            cells,
+            extras,
+            transparent,
+        }
     }
 
     /// Columns.
@@ -232,6 +274,9 @@ impl<'a> CellGrid<'a> {
                 .content
                 .get(start..start + width)
                 .unwrap_or_default(),
+            transparent: self
+                .transparent
+                .and_then(|flags| flags.get(start..start + width)),
             extras: self.extras.row(area.y.saturating_add(row)),
             left: area.x,
             column: 0,
@@ -258,6 +303,7 @@ impl<'a> CellGrid<'a> {
 #[derive(Clone, Debug)]
 pub struct CellRow<'a> {
     cells: &'a [Cell],
+    transparent: Option<&'a [bool]>,
     /// The row's extras from `column` on.
     extras: &'a [(u16, CellExtra)],
     left: u16,
@@ -273,6 +319,16 @@ impl<'a> Iterator for CellRow<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let (cell, rest) = self.cells.split_first()?;
         self.cells = rest;
+        let transparent = match self.transparent {
+            Some(flags) => match flags.split_first() {
+                Some((&flag, rest)) => {
+                    self.transparent = Some(rest);
+                    flag
+                }
+                None => false,
+            },
+            None => false,
+        };
         let x = self.left.saturating_add(self.column);
         self.column += 1;
         let extra = match self.extras.split_first() {
@@ -285,6 +341,8 @@ impl<'a> Iterator for CellRow<'a> {
         let width = if self.covered > 0 {
             self.covered -= 1;
             0
+        } else if transparent {
+            1
         } else {
             match cell_width(cell) {
                 0 | 1 => 1,
@@ -295,7 +353,12 @@ impl<'a> Iterator for CellRow<'a> {
                 }
             }
         };
-        Some(CellRef { cell, extra, width })
+        Some(CellRef {
+            cell,
+            extra,
+            width,
+            transparent,
+        })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -326,6 +389,7 @@ pub struct CellRef<'a> {
     cell: &'a Cell,
     extra: Option<&'a CellExtra>,
     width: u16,
+    transparent: bool,
 }
 
 impl<'a> CellRef<'a> {
@@ -351,6 +415,17 @@ impl<'a> CellRef<'a> {
     #[inline]
     pub fn is_continuation(&self) -> bool {
         self.width == 0
+    }
+
+    /// Whether this cell is unpainted and shows what is beneath the surface.
+    ///
+    /// Distinct from [`Color::Reset`]: a painted cell with `bg() == Color::Reset` (such as an
+    /// opaque modal using the default frame background) reports `false`, so the host paints the
+    /// frame background rather than letting surfaces below show through. Always `false` on the
+    /// base surface.
+    #[inline]
+    pub fn is_transparent(&self) -> bool {
+        self.transparent
     }
 
     /// Foreground color, as the app or program named it.
@@ -404,7 +479,8 @@ impl<'a> CellRef<'a> {
 impl PartialEq for CellRef<'_> {
     /// Whether the two cells look the same and belong to the same link.
     fn eq(&self, other: &Self) -> bool {
-        self.symbol() == other.symbol()
+        self.transparent == other.transparent
+            && self.symbol() == other.symbol()
             && self.width == other.width
             && self.cell.fg == other.cell.fg
             && self.cell.bg == other.cell.bg
@@ -419,6 +495,7 @@ impl Eq for CellRef<'_> {}
 impl std::fmt::Debug for CellRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CellRef")
+            .field("transparent", &self.transparent)
             .field("symbol", &self.symbol())
             .field("width", &self.width)
             .field("fg", &self.fg())

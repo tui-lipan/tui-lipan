@@ -140,7 +140,7 @@ impl<C: Component> AppRunner<C> {
         show: impl FnOnce(&PresentationFrame<'_>) -> PresentOutcome,
     ) -> Result<bool> {
         let bounds = self.core.viewport();
-        let mut screen = HostScreen::new(bounds.w, bounds.h, cell_size);
+        let mut screen = HostScreen::new(bounds.w, bounds.h, cell_size, 1);
         screen.draw_tree(self, DrawMode::Full)?;
         let Some((generation, outcome)) = self
             .presentation_frame()

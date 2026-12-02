@@ -56,6 +56,13 @@ pub(crate) trait Screen: Sized {
         refresh: &LiveTerminalRefresh,
     ) -> Result<bool>;
 
+    /// Show the next frames of animated `Image` widgets nothing else changed with, without
+    /// painting. Returns whether that was possible.
+    #[cfg(feature = "image")]
+    fn draw_image_frames<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Ask for the pointer reports the tree needs.
     fn sync_mouse_motion<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<()>;
 

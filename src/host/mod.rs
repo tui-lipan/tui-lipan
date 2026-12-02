@@ -17,18 +17,18 @@ pub use event::{
 };
 pub(crate) use frame::cell_width;
 pub use frame::{
-    CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink, PixelPoint, PixelRect, PixelSize,
-    PresentOutcome, PresentationFrame, RowDamage, Surface, SurfaceId,
+    BackdropTransform, CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink, PixelPoint,
+    PixelRect, PixelSize, PresentOutcome, PresentationFrame, RowDamage, Surface, SurfaceId,
 };
 pub(crate) use gate::HostGate;
 pub use gate::{HostHandle, PanePolicy};
 pub(crate) use image::SceneData;
-#[cfg(feature = "image")]
-pub(crate) use image::SourcePixels;
 pub use image::{
-    ImagePixels, ImagePlacement, ImagePlane, ImageRevision, ImageScene, ImageSource,
-    ImageSourceKey, RegionId,
+    ImagePixels, ImagePlacement, ImagePlane, ImageRecolor, ImageRevision, ImageScene, ImageSource,
+    ImageSourceKey, RecolorArea, RecolorKey, RecolorTable, RecoloringId, RegionId,
 };
+#[cfg(feature = "image")]
+pub(crate) use image::{RecolorTables, SourcePixels};
 pub use profile::HostProfile;
 pub use reply::Reply;
 pub use services::{

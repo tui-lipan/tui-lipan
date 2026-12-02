@@ -63,6 +63,11 @@ impl<C: Component> AppRunner<C> {
         Ok(self.behind)
     }
 
+    /// The count of messages taken once those queued now have been.
+    pub(super) fn messages_queued_through(&self) -> u64 {
+        self.messages_taken + self.core.queue.borrow().len() as u64
+    }
+
     pub(super) fn process_pending_messages(&mut self, dirty: &mut DirtyTracker) -> Result<()> {
         self.process_messages_while(dirty, || true)
     }
@@ -75,6 +80,7 @@ impl<C: Component> AppRunner<C> {
         while go_on()
             && let Some((scope, msg)) = { self.core.queue.borrow_mut().pop_front() }
         {
+            self.messages_taken += 1;
             let update_level = self.core.update_from_boxed(scope, msg)?;
             if self.sync_theme_request(true) {
                 dirty.mark_full();

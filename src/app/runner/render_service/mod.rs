@@ -307,6 +307,14 @@ impl<C: Component> AppRunner<C> {
         (!caret_occluded(&self.core.tree, id, position)).then_some(position)
     }
 
+    /// Whether a blinking caret is in its lit phase. It is always lit while the window is not
+    /// focused, so the host can outline it, and while an input method composes at it.
+    pub(super) fn caret_blink_lit(&self) -> bool {
+        !self.focus.window_focused
+            || self.animation.blink_visible
+            || self.focused_preedit().is_some()
+    }
+
     /// The focused widget's caret shape and color, for the cursor trail.
     /// The cell text is entered at, whether the caret shows just now or not.
     pub(super) fn caret_area(&self) -> Option<Rect> {
@@ -822,6 +830,8 @@ impl<C: Component> AppRunner<C> {
                     DirtyLevel::TerminalPaintOnly | DirtyLevel::TerminalGraphicsOnly => {
                         return Ok(false);
                     }
+                    #[cfg(feature = "image")]
+                    DirtyLevel::ImageFramesOnly => return Ok(false),
                 }
 
                 if pass + 1 == RENDER_STABILITY_MAX_PASSES {
@@ -1176,7 +1186,26 @@ impl<C: Component> AppRunner<C> {
             crate::backend::ratatui_backend::capture_render::paint_offscreen(frame.area, ctx)
         });
         let full = crate::app::presentation::RetainedFrame::new(full.buffer, full.extras);
-        assert_eq!(*frame, full, "a partial paint differs from a full one");
+        if self.presentation.has_overlays() {
+            let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
+            let cell_size = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
+                width: u32::from(width),
+                height: u32::from(height),
+            });
+            if !self.presentation.overlays_at_rest(cell_size) {
+                return;
+            }
+            let _host_palette = crate::backend::ratatui_backend::common::push_render_host_palette(
+                self.core.ctx.host_terminal_colors(),
+            );
+            let flattened = self
+                .presentation
+                .flattened_for_test(cell_size, self.terminal_bg)
+                .expect("base frame present");
+            assert_eq!(flattened, full, "a partial paint differs from a full one");
+        } else {
+            assert_eq!(*frame, full, "a partial paint differs from a full one");
+        }
     }
 
     /// What the host has yet to show, or `None` when it shows everything.
@@ -1195,19 +1224,29 @@ impl<C: Component> AppRunner<C> {
 
     /// Put the caret a draw placed into the frame, in the frame's own coordinates.
     fn set_presented_cursor(&mut self, frame_area: ratatui::layout::Rect, caret: Option<Position>) {
+        self.set_presented_cursor_on(crate::host::SurfaceId::FRAME, frame_area, caret);
+    }
+
+    /// Put the caret a draw placed into `surface`, in `surface`'s own coordinates.
+    fn set_presented_cursor_on(
+        &mut self,
+        surface: crate::host::SurfaceId,
+        surface_area: ratatui::layout::Rect,
+        caret: Option<Position>,
+    ) {
         let cursor = caret.and_then(|caret| {
-            let column = caret.x.checked_sub(frame_area.x)?;
-            let row = caret.y.checked_sub(frame_area.y)?;
+            let column = caret.x.checked_sub(surface_area.x)?;
+            let row = caret.y.checked_sub(surface_area.y)?;
             let interaction = self.capture_interaction();
-            Some(
-                crate::backend::ratatui_backend::capture_render::frame_cursor(
-                    &self.core.tree,
-                    interaction.focused,
-                    interaction.static_caret_node,
-                    interaction.vim_mode,
-                    Position::new(column, row),
-                ),
-            )
+            let mut cursor = crate::backend::ratatui_backend::capture_render::frame_cursor(
+                &self.core.tree,
+                interaction.focused,
+                interaction.static_caret_node,
+                interaction.vim_mode,
+                Position::new(column, row),
+            );
+            cursor.surface = surface;
+            Some(cursor)
         });
         self.presentation.set_cursor(cursor);
     }
@@ -1409,7 +1448,7 @@ impl<C: Component> AppRunner<C> {
             hovered: self.mouse.hovered,
             mouse_pos: self.mouse.last_mouse.get(),
             suppress_pointer_item_hover_nodes: Some(&self.mouse.suppress_pointer_item_hover_nodes),
-            blink_visible: !self.focus.window_focused || self.animation.blink_visible,
+            blink_visible: self.caret_blink_lit(),
             effect_phase: self.animation.effect_phase_tick,
             images_enabled: !self.surface.is_inline(),
             contrast_policy: self.contrast_policy,
@@ -1495,7 +1534,7 @@ impl<C: Component> AppRunner<C> {
             // render its native unfocused glyph (outlined block). Hiding the
             // cursor during the blink-off half-cycle would leave nothing for
             // the emulator to outline.
-            let blink_on = !self.focus.window_focused || self.animation.blink_visible;
+            let blink_on = self.caret_blink_lit();
             if !crate::app::caret::caret_is_lit(&self.core.tree, id, blink_on) {
                 return false;
             }

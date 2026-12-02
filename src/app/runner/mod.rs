@@ -253,6 +253,8 @@ fn apply_dirty_level(dirty: &mut DirtyTracker, level: DirtyLevel) {
         DirtyLevel::TerminalGraphicsOnly => dirty.mark_terminal_graphics(),
         #[cfg(feature = "terminal")]
         DirtyLevel::TerminalPaintOnly => dirty.mark_terminal_paint(),
+        #[cfg(feature = "image")]
+        DirtyLevel::ImageFramesOnly => dirty.mark_image_frames(),
         DirtyLevel::LayoutOnly => dirty.mark_layout(),
         DirtyLevel::Full => dirty.mark_full(),
     }
@@ -296,6 +298,8 @@ pub struct AppRunner<C: Component> {
     scroll_left: scroll_input::ScrollLeft,
     /// Messages were left to process.
     behind: bool,
+    /// How many messages have been taken from the queue.
+    messages_taken: u64,
     pub(crate) drag: DragState,
     pub(crate) mouse: MouseTrackingState,
     pub(crate) animation: AnimationState,
@@ -690,6 +694,7 @@ impl<C: Component> AppRunner<C> {
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
             behind: false,
+            messages_taken: 0,
             drag,
             mouse: MouseTrackingState::with_pointer_cell(last_mouse),
             animation,

@@ -53,8 +53,10 @@ pub(super) struct FramePacer {
     /// A frame held for the frame clock, and when it is due.
     paced: Option<(HeldFrame, Instant)>,
     answer_until: Option<Instant>,
-    /// Input came since the last frame.
+    /// Input came, or the messages it sent were taken, since the last frame.
     unanswered: bool,
+    /// The input sent messages: how many will have been taken once the last of them has been.
+    answer_queued: Option<u64>,
     /// The pane that input went to as it was then, until a frame shows what it wrote since.
     echo_of: Option<PaneOutput>,
     /// It has written something since.
@@ -72,6 +74,7 @@ impl FramePacer {
             paced: None,
             answer_until: None,
             unanswered: false,
+            answer_queued: None,
             echo_of: None,
             echoed: false,
             shown: None,
@@ -82,8 +85,26 @@ impl FramePacer {
     pub(super) fn input_arrived(&mut self, pane: Option<PaneOutput>, now: Instant) {
         self.answer_until = Some(now + ANSWER_WINDOW);
         self.unanswered = true;
+        self.answer_queued = None;
         self.echo_of = pane;
         self.echoed = false;
+    }
+
+    /// The input that arrived last sent messages, which are answered once `taken` have been.
+    pub(super) fn answer_queued(&mut self, taken: u64) {
+        self.answer_queued = Some(taken);
+    }
+
+    /// `taken` messages have been taken from the queue. Once those the input sent are, the next
+    /// frame answers it: what was drawn while they waited behind others did not.
+    pub(super) fn messages_taken(&mut self, taken: u64) {
+        if self
+            .answer_queued
+            .take_if(|answer| taken >= *answer)
+            .is_some()
+        {
+            self.unanswered = true;
+        }
     }
 
     /// What `pane`, which has the focus, has come to. Its answer to input is worth a frame of its
@@ -129,18 +150,21 @@ impl FramePacer {
         self.batched = Some(frame);
     }
 
-    /// Whether `frame` waits for the frame clock, which then owes it. Ends the burst. While the app
-    /// is `behind`, the answer to input waits too: it is not the only thing to do.
+    /// Whether `frame` waits for the frame clock, which then owes it. Ends the burst.
+    ///
+    /// The answer to input never waits: the host presents it at its next display refresh, and a
+    /// second wait for this clock, whose phase is the last present's and not the display's, would
+    /// make it miss that refresh. While the app is `behind`, what follows the answer in the window
+    /// waits like any other continuous frame: drawing is not the only thing to do.
     pub(super) fn hold(&mut self, frame: HeldFrame, behind: bool, now: Instant) -> bool {
         self.batch_started = None;
         if !frame.level.is_dirty() {
             return false;
         }
         let answering = self.answer_until.is_some_and(|until| now < until);
-        let due = self
-            .clock
-            .due(frame.continuous && (behind || !answering), now);
         let answers = self.unanswered || (self.echoed && answering);
+        let paced = frame.continuous && if behind { !answers } else { !answering };
+        let due = self.clock.due(paced, now);
         let spared = self
             .shown
             .filter(|_| behind && frame.continuous && !answers)
@@ -294,16 +318,36 @@ mod tests {
         assert_eq!(pacer.deadline(), Some(start + BEHIND_INTERVAL));
         assert!(!pacer.hold(PAINT, false, start + INTERVAL));
 
-        pacer.input_arrived(None, start);
-        assert!(!pacer.hold(PAINT, false, start + ms(1)));
-        assert!(pacer.hold(PAINT, true, start + ms(1)));
-        assert_eq!(pacer.deadline(), Some(start + INTERVAL));
-        assert!(!pacer.hold(PAINT, true, start + INTERVAL));
-        pacer.presented(start + INTERVAL);
+        pacer.input_arrived(None, start + ms(20));
         assert!(
-            pacer.hold(PAINT, true, start + INTERVAL * 2),
-            "it was answered"
+            !pacer.hold(PAINT, true, start + ms(21)),
+            "the answer waits for neither"
         );
+        pacer.presented(start + ms(21));
+        assert!(pacer.hold(PAINT, true, start + ms(22)), "it was answered");
+        assert_eq!(pacer.deadline(), Some(start + ms(21) + BEHIND_INTERVAL));
+    }
+
+    #[test]
+    fn an_answer_queued_behind_other_messages_is_shown_once_they_are_taken() {
+        let (mut pacer, start) = pacer();
+        pacer.input_arrived(None, start + ms(1));
+        pacer.answer_queued(10);
+        pacer.messages_taken(4);
+        assert!(!pacer.hold(PAINT, true, start + ms(2)), "the input's own");
+        pacer.presented(start + ms(2));
+
+        pacer.messages_taken(9);
+        assert!(
+            pacer.hold(PAINT, true, start + ms(5)),
+            "it does not show the answer"
+        );
+        assert_eq!(pacer.deadline(), Some(start + ms(2) + BEHIND_INTERVAL));
+        pacer.messages_taken(10);
+        assert!(!pacer.hold(PAINT, true, start + ms(6)), "this one does");
+        pacer.presented(start + ms(6));
+        pacer.messages_taken(11);
+        assert!(pacer.hold(PAINT, true, start + ms(7)), "it was answered");
     }
 
     #[test]

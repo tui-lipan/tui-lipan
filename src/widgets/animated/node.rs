@@ -304,6 +304,10 @@ impl AnimatedNode {
         self.x_position_anim.is_some() || self.y_position_anim.is_some()
     }
 
+    pub(crate) fn visual_position_offset(&self) -> (f32, f32) {
+        (self.current_x_offset, self.current_y_offset)
+    }
+
     pub(crate) fn visual_position_offset_cells(&self) -> (i16, i16) {
         (
             offset_to_i16_cells(self.current_x_offset),

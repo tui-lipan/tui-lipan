@@ -17,24 +17,29 @@ use crate::Result;
 use crate::app::AppRunner;
 use crate::app::runner::pass::Redraw;
 use crate::backend::ratatui_backend::image_target::ImageTarget;
+use crate::backend::ratatui_backend::render::render_host_surfaces;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
-use crate::core::node::{LiveTerminalRefresh, NodeKind};
-use crate::host::{HostSize, PixelSize};
+use crate::core::node::LiveTerminalRefresh;
+#[cfg(any(feature = "terminal", feature = "image"))]
+use crate::core::node::NodeKind;
+use crate::host::{HostSize, PixelSize, SurfaceId};
 
 /// The frame of a host that presents it itself.
 pub(crate) struct HostScreen {
     terminal: RatatuiTerminal<Nowhere>,
     cell: PixelSize,
     images: ImageTarget,
+    max_surfaces: usize,
 }
 
 impl HostScreen {
-    pub(crate) fn new(columns: u16, rows: u16, cell: PixelSize) -> Self {
+    pub(crate) fn new(columns: u16, rows: u16, cell: PixelSize, max_surfaces: usize) -> Self {
         Self {
             terminal: frame_of(columns, rows),
             cell,
             images: ImageTarget::host(cell),
+            max_surfaces: max_surfaces.max(1),
         }
     }
 }
@@ -110,6 +115,11 @@ impl Screen for HostScreen {
         Ok(true)
     }
 
+    #[cfg(feature = "image")]
+    fn draw_image_frames<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<bool> {
+        Ok(runner.refresh_host_image_frames(self.cell))
+    }
+
     fn sync_mouse_motion<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<()> {
         // A host reports all of it.
         Ok(())
@@ -143,20 +153,45 @@ impl<C: Component> AppRunner<C> {
         let mut frame = screen.terminal.get_frame();
         let area = frame.area();
         frame.buffer_mut().reset();
+        let split_surfaces = screen.max_surfaces > 1 && trail.config.is_none();
+        let mut overlay_cursor = None;
         self.with_render_context(&cursor_position, |ctx| {
             // The whole tree paints: every slot with a reader on screen is read now.
             self.core.ctx.env().animations.begin_paint();
-            trail.draw(&mut frame, ctx, &cursor_position);
-            presentation.painted(frame.buffer_mut(), ctx.extras.take());
+            if split_surfaces {
+                let painted =
+                    render_host_surfaces(&mut frame, ctx, screen.max_surfaces, screen.cell);
+                presentation.painted(frame.buffer_mut(), ctx.extras.take());
+                presentation.set_overlays(painted.overlays);
+                overlay_cursor = painted.overlay_cursor;
+            } else {
+                trail.draw(&mut frame, ctx, &cursor_position);
+                presentation.painted(frame.buffer_mut(), ctx.extras.take());
+                presentation.clear_overlays();
+            }
         });
         presentation.take_images(&self.images);
         self.presentation = presentation;
 
-        self.recorded_caret = cursor_position.get();
-        let caret = cursor_position.get().filter(|_| !trail.hides_caret());
-        self.finish_trail_pass(trail, cursor_position.get());
-        self.set_viewport_metrics(area);
-        self.finish_host_paint(area, caret);
+        if let Some((key, local, screen_pos)) = overlay_cursor
+            && let Some(surface_id) = self.presentation.overlay_surface_id(key)
+        {
+            self.recorded_caret = Some(screen_pos);
+            self.finish_trail_pass(trail, Some(screen_pos));
+            self.set_viewport_metrics(area);
+            self.frame_rendered = true;
+            self.set_presented_cursor_on(
+                surface_id,
+                RatatuiRect::new(0, 0, u16::MAX, u16::MAX),
+                Some(local),
+            );
+        } else {
+            self.recorded_caret = cursor_position.get();
+            let caret = cursor_position.get().filter(|_| !trail.hides_caret());
+            self.finish_trail_pass(trail, cursor_position.get());
+            self.set_viewport_metrics(area);
+            self.finish_host_paint(area, caret);
+        }
         #[cfg(feature = "terminal")]
         self.presentation.hold_tokens(presentations.take());
 
@@ -214,7 +249,7 @@ impl<C: Component> AppRunner<C> {
 
     fn finish_host_paint(&mut self, area: RatatuiRect, caret: Option<Position>) {
         self.frame_rendered = true;
-        self.set_presented_cursor(area, caret);
+        self.set_presented_cursor_on(SurfaceId::FRAME, area, caret);
     }
 
     /// Hand the host new pictures of panes nothing else changed in, without painting, when each
@@ -246,6 +281,29 @@ impl<C: Component> AppRunner<C> {
             })
             .collect();
         self.presentation.hold_tokens(tokens);
+        self.frame_rendered = true;
+        crate::core::terminal_metrics::update(|metrics| metrics.graphics_direct += 1);
+        true
+    }
+
+    /// Hand the host the frames animated `Image` widgets moved to, without painting, when each is
+    /// the next frame of the picture painted there.
+    #[cfg(feature = "image")]
+    fn refresh_host_image_frames(&mut self, cell: PixelSize) -> bool {
+        let advanced = std::mem::take(&mut self.animation.advanced_images);
+        let tree = &self.core.tree;
+        let nodes: Option<Vec<_>> = (advanced.iter())
+            .map(|id| match &tree.node(*id).kind {
+                NodeKind::Image(node) if tree.is_valid(*id) => Some((*id, node)),
+                _ => None,
+            })
+            .collect();
+        let Some(nodes) = nodes else {
+            return false;
+        };
+        if !self.presentation.next_image_frames(&nodes, cell) {
+            return false;
+        }
         self.frame_rendered = true;
         crate::core::terminal_metrics::update(|metrics| metrics.graphics_direct += 1);
         true
