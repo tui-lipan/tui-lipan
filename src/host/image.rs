@@ -1,6 +1,5 @@
 //! The images of a frame, independent of how a host draws them.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::rc::Rc;
 
@@ -124,24 +123,18 @@ impl fmt::Debug for ImageScene<'_> {
 }
 
 /// Decoded pixels: 8-bit RGBA, not premultiplied, rows from the top.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImagePixels<'a> {
     width: u32,
     height: u32,
     stride: usize,
-    data: Cow<'a, [u8]>,
+    data: &'a [u8],
 }
 
 impl<'a> ImagePixels<'a> {
     /// `None` unless `data` holds `height` rows of `stride` bytes, each at least `width` pixels.
     #[cfg(feature = "image")]
-    pub(crate) fn new(
-        width: u32,
-        height: u32,
-        stride: usize,
-        data: impl Into<Cow<'a, [u8]>>,
-    ) -> Option<Self> {
-        let data = data.into();
+    pub(crate) fn new(width: u32, height: u32, stride: usize, data: &'a [u8]) -> Option<Self> {
         let row = usize::try_from(width).ok()?.checked_mul(4)?;
         let size = usize::try_from(height).ok()?.checked_mul(stride)?;
         (stride >= row && data.len() >= size).then_some(Self {
@@ -168,8 +161,8 @@ impl<'a> ImagePixels<'a> {
     }
 
     /// The rows: at least [`Self::height`] times [`Self::stride`] bytes.
-    pub fn data(&self) -> &[u8] {
-        &self.data
+    pub fn data(&self) -> &'a [u8] {
+        self.data
     }
 }
 
