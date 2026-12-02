@@ -2611,6 +2611,14 @@ impl Theme {
         self
     }
 
+    /// Set the opt-in host-drawn overlay chrome defaults (rounded corners and soft drop shadows).
+    ///
+    /// Off by default (`OverlayChromePalette::default()`) and ignored in a terminal.
+    pub fn overlay_chrome(mut self, palette: OverlayChromePalette) -> Self {
+        self.overlay_chrome = palette;
+        self
+    }
+
     /// Set the file icon color palette.
     pub fn file_icons(mut self, palette: FileIconPalette) -> Self {
         self.file_icons = palette;
