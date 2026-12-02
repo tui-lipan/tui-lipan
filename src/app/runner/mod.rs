@@ -922,11 +922,18 @@ impl<C: Component> AppRunner<C> {
     /// Type `text` into what has the focus. Returns what that dirtied.
     pub(crate) fn type_text(&mut self, text: &str) -> DirtyLevel {
         self.keymap_runtime.reset();
-        let mut level = if self.reset_command_chord() {
+        let canceled = self.reset_command_chord();
+        let mut level = if canceled {
             DirtyLevel::Full
         } else {
             DirtyLevel::None
         };
+        if canceled
+            && self.key_dispatch_config.chord_mismatch_policy
+                == crate::ChordMismatchPolicy::CancelOnly
+        {
+            return level;
+        }
         let focused = self.focus.focused.filter(|id| self.core.tree.is_valid(*id));
         let Some(id) = focused.filter(|_| !text.is_empty()) else {
             return level;

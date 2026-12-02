@@ -1414,6 +1414,7 @@ Source: `src/widgets/terminal/mod.rs` (`Terminal`).
 | `on_blur` | `None` |
 | `on_key` | `None` |
 | `on_input` | `None` |
+| `encode_keys` | `true` |
 | `on_paste` | `None` |
 
 ## DiffView

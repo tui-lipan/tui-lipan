@@ -78,7 +78,9 @@ pub(crate) use graphics::{
 };
 #[cfg(feature = "terminal-images")]
 pub use graphics_media::{GraphicsMediaPolicy, GraphicsRelayPolicy};
-pub use keys::{KittyKeyboardFlags, ModifyOtherKeys, TerminalKeyModes, key_event_to_bytes};
+pub use keys::{
+    KittyKeyboardFlags, ModifyOtherKeys, TerminalKeyEncoder, TerminalKeyModes, key_event_to_bytes,
+};
 pub use mod_private::Terminal;
 pub use osc::{
     TerminalCommandPhase, TerminalSemanticEvent, TerminalSemanticState, TerminalWorkingDirectory,
@@ -212,6 +214,7 @@ impl Default for Terminal {
             on_blur: None,
             on_key: None,
             on_input: None,
+            encode_keys: true,
             on_paste: None,
         }
     }
@@ -694,7 +697,14 @@ impl Terminal {
         self
     }
 
-    /// Set callback for terminal-encoded key input.
+    /// Whether to encode keys for `on_input`. Disable this when `on_key` sends the keys itself.
+    /// Clipboard and focus input still use `on_input`. Defaults to `true`.
+    pub fn encode_keys(mut self, enabled: bool) -> Self {
+        self.encode_keys = enabled;
+        self
+    }
+
+    /// Set callback for terminal-encoded input.
     pub fn on_input(mut self, cb: Callback<TerminalInputEvent>) -> Self {
         self.on_input = Some(cb);
         self
@@ -703,23 +713,18 @@ impl Terminal {
 
 impl From<Terminal> for Element {
     fn from(mut terminal: Terminal) -> Self {
-        let on_input = terminal.on_input.clone();
+        let on_input = terminal.on_input.clone().filter(|_| terminal.encode_keys);
         let fallback_on_key = terminal.on_key.clone();
         let key_modes = terminal.key_modes;
         let live_screen = terminal.screen.clone();
         terminal.on_key = if on_input.is_some() || fallback_on_key.is_some() {
             Some(KeyHandler::every_key_event(move |key| {
                 let mut handled = false;
-                let key_modes = live_screen
-                    .as_ref()
-                    .map_or(key_modes, TerminalScreenHandle::key_modes);
-
-                let admitted = live_screen
-                    .as_ref()
-                    .is_none_or(|screen| screen.admit_key(&key));
-                if admitted
-                    && let Some(on_input) = on_input.as_ref()
-                    && let Some(bytes) = key_event_to_bytes(key, key_modes)
+                if let Some(on_input) = on_input.as_ref()
+                    && let Some(bytes) = match &live_screen {
+                        Some(screen) => screen.encode_key(key),
+                        None => key_event_to_bytes(key, key_modes),
+                    }
                 {
                     on_input.emit(TerminalInputEvent {
                         kind: TerminalInputKind::Key,

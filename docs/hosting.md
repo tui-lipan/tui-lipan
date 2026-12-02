@@ -120,7 +120,8 @@ these, and the run loop sees nothing else of it.
   key's text longer than `KeyText::CAPACITY`. It is
   typed into the focused `Input` or `TextArea` (in Vim, where that inserts) and reaches a pane's
   program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
-  takes it. Report what was entered as this or as keys, not both.
+  takes it. When a command chord is pending with `ChordMismatchPolicy::CancelOnly`, entered
+  text cancels the chord and is consumed. Report what was entered as this or as keys, not both.
 - `Preedit` is what an input method composes. The focused `Input`, `TextArea` or terminal pane
   shows it underlined at its caret, which moves to the input method's cursor, and the caret area
   the host is told follows it. It is never typed and never reaches a pane's program: the input
