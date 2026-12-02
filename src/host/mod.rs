@@ -25,7 +25,8 @@ pub(crate) use image::SceneData;
 #[cfg(feature = "image")]
 pub(crate) use image::SourcePixels;
 pub use image::{
-    ImagePixels, ImagePlacement, ImagePlane, ImageRevision, ImageScene, ImageSourceKey, RegionId,
+    ImagePixels, ImagePlacement, ImagePlane, ImageRevision, ImageScene, ImageSource,
+    ImageSourceKey, RegionId,
 };
 pub use profile::HostProfile;
 pub use reply::Reply;

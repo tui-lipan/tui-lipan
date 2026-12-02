@@ -202,7 +202,10 @@ fn draw_images(
 ) {
     for image in images.placements() {
         if !has(image.source, image.revision) {
-            let Some(pixels) = images.pixels(image.source) else {
+            let Some(source) = images.source(image.source) else {
+                continue;
+            };
+            let Some(pixels) = source.pixels() else {
                 continue;
             };
             upload(image.source, pixels.data(), pixels.stride());
@@ -218,7 +221,10 @@ fn draw_images(
 ```
 
 - A `source` names one image for as long as it is shown, and its `revision` the pixels it has.
-  Drop a texture once no placement names its source.
+  A source that stops showing and comes back keeps its name, so a texture kept for it a while
+  (an animation's frames, an image scrolled out and back) is drawn again without an upload.
+- `ImageScene::source` gives an `ImageSource` the host may keep while it draws the image, to read
+  the pixels again after losing its textures. Pixels are decoded or recolored once per source.
 - Draw `source_rect` scaled into `dest`, clipped to the rectangles of `visible`. Overlays and
   whatever else was painted over the image are already taken out of them.
 - `plane` is below or above the surface's text, both above cell backgrounds.

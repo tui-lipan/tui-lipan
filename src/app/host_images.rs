@@ -12,12 +12,18 @@ use crate::host::{
     SceneData,
 };
 
+/// Names of sources that no longer show, kept so that one coming back, such as the next loop of an
+/// animation, is the image a host may still have.
+const RETIRED_KEYS: usize = 256;
+
 /// What paints recorded, and the names a host knows it by.
 #[derive(Default)]
 pub(super) struct HostImages {
     images: Vec<RecordedImage>,
-    keys: HashMap<SourceIdentity, ImageSourceKey>,
+    /// Each name, with the scene that last showed it.
+    keys: HashMap<SourceIdentity, (ImageSourceKey, u64)>,
     next_key: u64,
+    scenes: u64,
 }
 
 /// A partial paint could not tell where an image shows now. Only a complete one can.
@@ -71,8 +77,39 @@ impl HostImages {
         true
     }
 
+    /// Take a pane's new pixels without a paint: `placements` are what it shows now. `false`, and
+    /// nothing taken, unless each is the image recorded at the same place, which nothing recolors.
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn refresh(
+        &mut self,
+        owner: crate::core::node::NodeId,
+        placements: &[crate::widgets::TerminalImagePlacement],
+        cell: PixelSize,
+    ) -> bool {
+        let mine = || self.images.iter().filter(|image| image.owner.0 == owner);
+        if mine().count() != placements.len() {
+            return false;
+        }
+        let refreshed: Option<Vec<_>> = mine()
+            .zip(placements)
+            .map(|(image, placement)| image.refreshed(placement, cell))
+            .collect();
+        let Some(refreshed) = refreshed else {
+            return false;
+        };
+        let mine = self
+            .images
+            .iter_mut()
+            .filter(|image| image.owner.0 == owner);
+        for (image, refreshed) in mine.zip(refreshed) {
+            image.refresh(refreshed);
+        }
+        true
+    }
+
     /// The scene a host draws, which differs from `previous` only where a host would.
     pub(super) fn scene(&mut self, cell: PixelSize, previous: &SceneData) -> SceneData {
+        self.scenes += 1;
         let mut scene = SceneData::default();
         let mut keys = HashMap::new();
         let mut revisions = HashMap::new();
@@ -91,10 +128,13 @@ impl HostImages {
                 SourceIdentity::Frozen(Box::new(image.identity.clone()), image.revision)
             };
             let key = *keys.entry(identity).or_insert_with_key(|identity| {
-                self.keys.get(identity).copied().unwrap_or_else(|| {
-                    self.next_key += 1;
-                    ImageSourceKey::new(self.next_key)
-                })
+                self.keys.get(identity).map_or_else(
+                    || {
+                        self.next_key += 1;
+                        ImageSourceKey::new(self.next_key)
+                    },
+                    |(key, _)| *key,
+                )
             });
             let revision = ImageRevision::new(image.revision);
             scene.placements.push(ImagePlacement {
@@ -122,8 +162,26 @@ impl HostImages {
         }
         scene.sources.sort_by_key(|(key, _)| *key);
         scene.sources.dedup_by_key(|(key, _)| *key);
-        self.keys = keys;
+        self.remember(keys);
         scene
+    }
+
+    /// Take `shown` as the names of this scene, and keep the most recent of the others.
+    fn remember(&mut self, shown: HashMap<SourceIdentity, ImageSourceKey>) {
+        let scene = self.scenes;
+        let count = shown.len();
+        for (identity, key) in shown {
+            self.keys.insert(identity, (key, scene));
+        }
+        if self.keys.len() > count + RETIRED_KEYS {
+            let mut retired: Vec<u64> = (self.keys.values())
+                .map(|(_, seen)| *seen)
+                .filter(|seen| *seen != scene)
+                .collect();
+            retired.sort_unstable();
+            let cut = retired[retired.len() - RETIRED_KEYS];
+            self.keys.retain(|_, (_, seen)| *seen >= cut);
+        }
     }
 }
 
@@ -329,7 +387,8 @@ mod tests {
             );
             let below = &images.placements()[0];
             assert_eq!(images.region(below.visible), [rect(23, 25, 17, 23)]);
-            let pixels = images.pixels(below.source).unwrap();
+            let source = images.source(below.source).unwrap();
+            let pixels = source.pixels().unwrap();
             assert_eq!((pixels.width(), pixels.height()), (17, 23));
             assert_eq!(&pixels.data()[..4], [9, 8, 7, 255]);
             assert_eq!(text(frame, 1), "long tex");
@@ -376,7 +435,8 @@ mod tests {
             let next = surface.images.placements()[0];
             assert_eq!((next.source, next.dest), (first.source, first.dest));
             assert_ne!(next.revision, first.revision);
-            let pixels = surface.images.pixels(next.source).unwrap();
+            let source = surface.images.source(next.source).unwrap();
+            let pixels = source.pixels().unwrap();
             assert_eq!(&pixels.data()[..4], [4, 5, 6, 255]);
             assert_eq!(surface.damage, crate::host::Damage::Rows(&[]));
         };
@@ -418,7 +478,8 @@ mod tests {
         present(&mut backend, |frame| {
             let images = frame.surfaces[0].images;
             let placement = images.placements()[0];
-            let pixels = images.pixels(placement.source).unwrap();
+            let source = images.source(placement.source).unwrap();
+            let pixels = source.pixels().unwrap();
             let pixel = |row: usize| {
                 let start = row * pixels.stride();
                 pixels.data()[start..start + 3].to_vec()
@@ -499,9 +560,46 @@ mod tests {
                 .map(|image| image.source)
                 .collect();
             assert_eq!(sources.len(), 1, "one picture is one image");
-            let pixels = images.pixels(images.placements()[0].source).unwrap();
+            let source = images.source(images.placements()[0].source).unwrap();
+            let pixels = source.pixels().unwrap();
             assert_eq!(&pixels.data()[..4], [1, 2, 3, 128]);
         });
+    }
+
+    #[test]
+    fn an_image_that_comes_back_keeps_its_name() {
+        let png = |shade: u8| -> std::sync::Arc<[u8]> {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(10, 20, image::Rgba([shade, 2, 3, 255]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("png");
+            png.into_inner().into()
+        };
+        let (first, second) = (png(1), png(2));
+        let showing = Rc::new(std::cell::Cell::new(0_u8));
+        let which = Rc::clone(&showing);
+        let mut backend = TestBackend::new_with_viewport(
+            crate::Mockup::new(move || {
+                let bytes = if which.get() == 0 { &first } else { &second };
+                Image::from_bytes(std::sync::Arc::clone(bytes)).into()
+            }),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 2,
+            },
+        );
+        let mut shown = |picture: u8| {
+            showing.set(picture);
+            backend.render();
+            present(&mut backend, |frame| {
+                frame.surfaces[0].images.placements()[0].source
+            })
+        };
+        let key = shown(0);
+        assert_ne!(shown(1), key);
+        assert_eq!(shown(0), key);
     }
 
     #[test]
