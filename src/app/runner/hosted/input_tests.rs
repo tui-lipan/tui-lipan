@@ -204,6 +204,52 @@ fn entered_text_reaches_a_pane_as_it_is() {
     assert_eq!(*log.borrow(), ["日本x"]);
 }
 
+#[cfg(feature = "terminal")]
+#[test]
+fn releases_and_modifiers_reach_only_a_pane_that_asked_for_them() {
+    use crate::widgets::{TerminalInputEvent, TerminalScreen};
+
+    let typed = |flags: &str| {
+        let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+        screen.borrow_mut().process_bytes(flags.as_bytes());
+        let (mut app, log) = host(move |_, log| {
+            Terminal::new()
+                .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+                .on_input(log_to(log, |input: TerminalInputEvent| {
+                    input.bytes.escape_ascii().to_string()
+                }))
+                .into()
+        });
+        let a = KeyEvent::new(KeyCode::Char('a'), KeyMods::NONE)
+            .with_text(crate::KeyText::from_char('a'));
+        let shift = KeyEvent::new(
+            KeyCode::Modifier(crate::ModifierKey::LeftShift),
+            KeyMods::SHIFT,
+        );
+        for key in [
+            shift,
+            a,
+            a.with_kind(crate::KeyEventKind::Release),
+            shift.with_kind(crate::KeyEventKind::Release),
+        ] {
+            app.dispatch(HostEvent::Key(key));
+            settle(&mut app);
+        }
+        log.take()
+    };
+    assert_eq!(typed(""), ["a"]);
+    assert_eq!(typed("\x1b[>3u"), ["a", "\\x1b[97;1:3u"]);
+    assert_eq!(
+        typed("\x1b[>11u"),
+        [
+            "\\x1b[57441;2u",
+            "\\x1b[97u",
+            "\\x1b[97;1:3u",
+            "\\x1b[57441;2:3u"
+        ]
+    );
+}
+
 fn scroll(delta: ScrollDelta, row: u16) -> HostEvent {
     HostEvent::Scroll(HostScroll::new(delta, 3, row))
 }

@@ -708,7 +708,7 @@ impl From<Terminal> for Element {
         let key_modes = terminal.key_modes;
         let live_screen = terminal.screen.clone();
         terminal.on_key = if on_input.is_some() || fallback_on_key.is_some() {
-            Some(KeyHandler::new(move |key| {
+            Some(KeyHandler::every_key_event(move |key| {
                 let mut handled = false;
                 let key_modes = live_screen
                     .as_ref()
@@ -725,7 +725,10 @@ impl From<Terminal> for Element {
                     handled = true;
                 }
 
-                if let Some(handler) = fallback_on_key.as_ref() {
+                if let Some(handler) = fallback_on_key
+                    .as_ref()
+                    .filter(|handler| key.is_dispatched() || handler.wants_every_key_event())
+                {
                     handled = handler.handle(key) || handled;
                 }
 

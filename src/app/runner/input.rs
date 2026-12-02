@@ -10,7 +10,7 @@ use crate::Result;
 use crate::app::input::convert::{key_modifier_state, modifier_key_state};
 use crate::app::input::mouse::Wheel;
 use crate::core::component::Component;
-use crate::core::event::{KeyCode, KeyEvent, MouseEvent, MouseKind};
+use crate::core::event::{KeyCode, KeyEvent, KeyEventKind, MouseEvent, MouseKind};
 #[cfg(feature = "terminal")]
 use crate::core::event::{ModifierKey, ModifierSide};
 use crate::host::HostPointer;
@@ -23,15 +23,58 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "terminal")]
         self.follow_held_keys(&key, dirty);
 
-        if !key.is_dispatched() {
-            return;
-        }
         crate::debug::internal_log!("[tui-lipan] event: key {:?}", key.code);
         self.press_key(key, dirty);
     }
 
+    /// Give a key focus and shortcuts do not see to who asked for it: text no key code names is
+    /// typed, and a release, a modifier or a lock key goes to a focused terminal pane, whose
+    /// program gets it when it asked. Returns whether something took it.
+    fn deliver_undispatched_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> bool {
+        let shortcut = key.mods.ctrl || key.mods.alt || key.mods.super_key;
+        if key.code == KeyCode::Unidentified
+            && key.kind != KeyEventKind::Release
+            && !key.text.is_empty()
+            && !shortcut
+        {
+            self.animation.reset_blink();
+            let level = self.type_text(key.text.as_str());
+            apply_dirty_level(dirty, level);
+            return level != DirtyLevel::None;
+        }
+        // A release of a key whose press ran a shortcut belongs to that shortcut.
+        if key.kind == KeyEventKind::Release
+            && self
+                .key_dispatch_state
+                .held_shortcut
+                .as_ref()
+                .is_some_and(|held| held.key().same_chord(&key))
+        {
+            self.key_dispatch_state.held_shortcut = None;
+            return true;
+        }
+        self.forward_every_key_event(key)
+    }
+
+    #[cfg(feature = "terminal")]
+    fn forward_every_key_event(&self, key: KeyEvent) -> bool {
+        let Some(id) = self.focus.focused.filter(|id| self.core.tree.is_valid(*id)) else {
+            return false;
+        };
+        crate::app::input::handlers::terminal::forward_every_key_event(&self.core.tree, id, key)
+    }
+
+    /// Without terminal panes, nothing asks for every key event.
+    #[cfg(not(feature = "terminal"))]
+    fn forward_every_key_event(&self, _key: KeyEvent) -> bool {
+        false
+    }
+
     /// Dispatch a key. Returns whether something consumed it.
     pub(crate) fn press_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> bool {
+        if !key.is_dispatched() {
+            return self.deliver_undispatched_key(key, dirty);
+        }
         if matches!(key.code, KeyCode::Esc)
             && matches!(self.drag.active, ActiveDrag::DragDrop(_))
             && self.cancel_drag_drop()

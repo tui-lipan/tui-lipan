@@ -413,6 +413,19 @@ pub(crate) fn forward_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) -> Ter
     }
 }
 
+/// Give a key focus and shortcuts do not see, such as a release or a modifier on its own, to a
+/// terminal whose key handler asked for every key event. Returns whether it took the key. A
+/// selection stays: the key types nothing.
+pub(crate) fn forward_every_key_event(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
+    let NodeKind::Terminal(node) = &tree.node(id).kind else {
+        return false;
+    };
+    node.on_key
+        .as_ref()
+        .filter(|handler| handler.wants_every_key_event())
+        .is_some_and(|handler| handler.handle(key))
+}
+
 /// Drop the selection, as input does. Returns whether there was one.
 fn drop_selection(tree: &mut NodeTree, id: NodeId) -> bool {
     let NodeKind::Terminal(node) = &mut tree.node_mut(id).kind else {

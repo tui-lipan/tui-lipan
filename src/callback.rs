@@ -32,24 +32,48 @@ impl<E> PartialEq for Callback<E> {
 impl<E> Eq for Callback<E> {}
 
 /// A cheap-to-clone key handler that reports handled status.
+///
+/// A handler made with [`KeyHandler::new`] sees presses and repeats of the keys focus and
+/// shortcuts see ([`KeyEvent::is_dispatched`]). One made with [`KeyHandler::every_key_event`]
+/// also sees releases, modifiers and lock keys on their own, where its widget takes them; a
+/// terminal pane does, to pass them to a program that asked for them.
 #[derive(Clone)]
-pub struct KeyHandler(Rc<dyn Fn(KeyEvent) -> bool>);
+pub struct KeyHandler {
+    handler: Rc<dyn Fn(KeyEvent) -> bool>,
+    every_key_event: bool,
+}
 
 impl KeyHandler {
-    /// Create a new key handler.
+    /// Create a new key handler for presses and repeats.
     pub fn new(f: impl Fn(KeyEvent) -> bool + 'static) -> Self {
-        Self(Rc::new(f))
+        Self {
+            handler: Rc::new(f),
+            every_key_event: false,
+        }
+    }
+
+    /// Create a key handler that also sees releases, modifiers and lock keys on their own.
+    pub fn every_key_event(f: impl Fn(KeyEvent) -> bool + 'static) -> Self {
+        Self {
+            handler: Rc::new(f),
+            every_key_event: true,
+        }
+    }
+
+    /// Whether the handler asked for every key event.
+    pub fn wants_every_key_event(&self) -> bool {
+        self.every_key_event
     }
 
     /// Invoke the handler and return whether it handled the key.
     pub fn handle(&self, event: KeyEvent) -> bool {
-        (self.0)(event)
+        (self.handler)(event)
     }
 }
 
 impl PartialEq for KeyHandler {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.handler, &other.handler) && self.every_key_event == other.every_key_event
     }
 }
 

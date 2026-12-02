@@ -673,7 +673,10 @@ not on what it types.
 
 Focus, key handlers and shortcuts see presses and repeats of text, editing, navigation and function
 keys (`KeyEvent::is_dispatched`). Releases, modifiers and lock keys on their own, and system and media
-keys are not dispatched. Sides and locks never change what a shortcut matches: `is_with` compares
+keys reach only a focused terminal pane, whose program gets them when it asked for them, and a
+`Terminal::on_key` handler made with `KeyHandler::every_key_event`. A release of a key whose press
+ran a shortcut stays with the shortcut. A key that typed text no key code names, such as a composed
+`e` with an accent, is typed like `HostEvent::Text`. Sides and locks never change what a shortcut matches: `is_with` compares
 `code` and `mods` only.
 
 What a host fills in depends on it. A desktop window reports everything. A terminal reports kinds,
