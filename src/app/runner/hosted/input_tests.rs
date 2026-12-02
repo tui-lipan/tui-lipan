@@ -7,8 +7,8 @@ use super::HostedApp;
 use crate::clipboard::PasteOrigin;
 use crate::core::event::MouseKind;
 use crate::host::{
-    HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, HostProfile,
-    HostScroll, KeyEventKind, PixelSize, PresentOutcome, ScrollDelta, Wait,
+    HostEvent, HostPointer, HostPointerKind, HostProfile, HostScroll, PixelSize, PresentOutcome,
+    ScrollDelta, Wait,
 };
 use crate::prelude::*;
 use crate::widgets::{TextAreaPasteEvent, TextAreaVimMode};
@@ -92,11 +92,7 @@ fn settle(app: &mut HostedApp<Shown>) -> String {
 }
 
 fn key(ch: char) -> HostEvent {
-    HostEvent::Key(HostKey::new(
-        HostKeyCode::Key(KeyCode::Char(ch)),
-        KeyEventKind::Press,
-        HostModifiers::NONE,
-    ))
+    HostEvent::Key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
 }
 
 fn text(text: &str) -> HostEvent {

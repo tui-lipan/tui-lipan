@@ -249,10 +249,7 @@ mod tests {
         assert!(handle_key(
             &mut tree,
             root,
-            &KeyEvent {
-                code: KeyCode::Left,
-                mods: KeyMods::default(),
-            },
+            &KeyEvent::new(KeyCode::Left, KeyMods::default()),
         ));
         assert_eq!(offsets(&tree), (0, 0));
     }

@@ -10,6 +10,8 @@ pub mod element;
 pub(crate) mod element_debug;
 /// Event handling types.
 pub mod event;
+/// Keys.
+pub mod key;
 /// Cell bitmask shared by visual clipping and pointer hit testing.
 pub mod mask;
 /// Element-level memoization wrapper.

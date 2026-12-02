@@ -112,9 +112,12 @@ A `HostEvent` is something that happened to the host: a key, entered text, a pas
 a color scheme or palette, drag and drop, a request to close. The terminal readers translate what they read to
 these, and the run loop sees nothing else of it.
 
-- A `HostKey` goes down, repeats or comes up. `HostKeyCode::Key` is one an app can be told about;
-  modifiers have their own, and every event carries the modifiers held.
-- `Text` is what was entered without being one key's, such as what an input method commits. It is
+- `Key` carries a [`KeyEvent`](events.md#keyevent): a key went down, repeats or came up. Fill in
+  what the platform tells: the physical key, the text the key typed, which side each modifier is on
+  and the lock states. Modifiers and lock keys have codes of their own, and every event carries the
+  modifiers held.
+- `Text` is what was entered without being one key's, such as what an input method commits or a
+  key's text longer than `KeyText::CAPACITY`. It is
   typed into the focused `Input` or `TextArea` (in Vim, where that inserts) and reaches a pane's
   program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
   takes it. Report what was entered as this or as keys, not both.

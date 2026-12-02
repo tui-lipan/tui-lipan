@@ -6,39 +6,32 @@ use super::{
     effective_active_drag_dirty_level, mouse_dispatch_dirty_level,
 };
 use crate::Result;
-use crate::app::input::convert::to_key_event;
 #[cfg(feature = "terminal")]
 use crate::app::input::convert::{key_modifier_state, modifier_key_state};
 use crate::app::input::mouse::Wheel;
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, MouseEvent, MouseKind};
-use crate::host::{HostKey, HostPointer, KeyEventKind};
 #[cfg(feature = "terminal")]
-use crate::host::{HostKeyCode, ModifierKey};
+use crate::core::event::{ModifierKey, ModifierSide};
+use crate::host::HostPointer;
 
 impl<C: Component> AppRunner<C> {
-    pub(super) fn handle_key(&mut self, host_key: HostKey, dirty: &mut DirtyTracker) {
-        let alt_side = self.alt_tracker.update(host_key);
-        self.shift_pause.observe_key(host_key);
+    pub(super) fn handle_key(&mut self, mut key: KeyEvent, dirty: &mut DirtyTracker) {
+        key.sides = self.side_tracker.update(&key);
+        self.shift_pause.observe_key(&key);
         self.pointer_modifiers.forget();
         #[cfg(feature = "terminal")]
-        self.follow_held_keys(host_key, alt_side, dirty);
+        self.follow_held_keys(&key, dirty);
 
-        let Some(mut key) = to_key_event(host_key) else {
+        if !key.is_dispatched() {
             return;
-        };
-        key.mods.alt_side = alt_side;
+        }
         crate::debug::internal_log!("[tui-lipan] event: key {:?}", key.code);
-        self.press_key(key, host_key.kind == KeyEventKind::Repeat, dirty);
+        self.press_key(key, dirty);
     }
 
     /// Dispatch a key. Returns whether something consumed it.
-    pub(crate) fn press_key(
-        &mut self,
-        key: KeyEvent,
-        repeat: bool,
-        dirty: &mut DirtyTracker,
-    ) -> bool {
+    pub(crate) fn press_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> bool {
         if matches!(key.code, KeyCode::Esc)
             && matches!(self.drag.active, ActiveDrag::DragDrop(_))
             && self.cancel_drag_drop()
@@ -62,7 +55,7 @@ impl<C: Component> AppRunner<C> {
             })
             .then(crate::debug::suppress_devtools_log);
 
-        let result = self.dispatch_layered_key_event(key, repeat);
+        let result = self.dispatch_layered_key_event(key);
         self.notify_focus_change();
 
         if self.drain_framework_effects() {
@@ -89,12 +82,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Follow the modifiers held for what shows or is told of them.
     #[cfg(feature = "terminal")]
-    fn follow_held_keys(
-        &mut self,
-        key: HostKey,
-        alt_side: crate::AltSide,
-        dirty: &mut DirtyTracker,
-    ) {
+    fn follow_held_keys(&mut self, key: &KeyEvent, dirty: &mut DirtyTracker) {
         if let Some(mods) = modifier_key_state(key)
             && self.refresh_terminal_link_hover_at_pointer(mods)
         {
@@ -102,14 +90,13 @@ impl<C: Component> AppRunner<C> {
         }
         if self.core.ctx.modifier_key_reporting_enabled() {
             let mut mods = key_modifier_state(key);
-            mods.alt_side = alt_side;
             if matches!(
                 key.code,
-                HostKeyCode::Modifier(
+                KeyCode::Modifier(
                     ModifierKey::LeftAlt | ModifierKey::RightAlt | ModifierKey::AltGraph
                 )
             ) {
-                mods.alt = alt_side != crate::AltSide::Unknown;
+                mods.alt = key.sides.alt != ModifierSide::Unknown;
             }
             self.set_held_modifiers(mods, dirty);
         }

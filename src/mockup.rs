@@ -129,22 +129,10 @@ mod tests {
     #[test]
     fn mockup_quits_on_esc_q_and_framework_quit_keys() {
         let quit_keys = [
-            KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::NONE,
-            },
-            KeyEvent {
-                code: KeyCode::Char('q'),
-                mods: KeyMods::NONE,
-            },
-            KeyEvent {
-                code: KeyCode::Char('q'),
-                mods: KeyMods::CTRL,
-            },
-            KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods::CTRL,
-            },
+            KeyEvent::new(KeyCode::Esc, KeyMods::NONE),
+            KeyEvent::new(KeyCode::Char('q'), KeyMods::NONE),
+            KeyEvent::new(KeyCode::Char('q'), KeyMods::CTRL),
+            KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL),
         ];
 
         for key in quit_keys {
@@ -161,26 +149,17 @@ mod tests {
     fn mockup_respects_disabled_framework_quit_while_keeping_esc_and_q() {
         let mut backend = mockup_backend(App::new().global_quit(None));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('q'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('q'), KeyMods::CTRL))
             .expect("send ctrl-q");
         assert!(!backend.runner.core.ctx.should_quit());
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL))
             .expect("send ctrl-c");
         assert!(!backend.runner.core.ctx.should_quit());
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('q'),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('q'), KeyMods::NONE))
             .expect("send q");
         assert!(backend.runner.core.ctx.should_quit());
     }

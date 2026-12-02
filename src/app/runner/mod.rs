@@ -31,7 +31,7 @@ use crate::core::event::KeyMods;
 use crate::core::event::{MouseEvent, MouseKind};
 use crate::core::nested::ComponentEvent;
 use crate::core::node::NodeId;
-use crate::host::{HostEvent, HostModifiers, HostPointer};
+use crate::host::{HostEvent, HostPointer};
 use crate::runtime::{RuntimeCore, RuntimeCoreConfig};
 use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
@@ -285,7 +285,7 @@ pub struct AppRunner<C: Component> {
     pub(crate) core: crate::session::SessionEngine<C>,
     pub(crate) focus: FocusState,
     held_modifiers: KeyMods,
-    alt_tracker: crate::app::input::convert::AltTracker,
+    side_tracker: crate::app::input::convert::SideTracker,
     shift_pause: crate::app::input::convert::ShiftPause,
     pointer_modifiers: crate::app::input::convert::PointerModifiers,
     scroll_left: scroll_input::ScrollLeft,
@@ -677,7 +677,7 @@ impl<C: Component> AppRunner<C> {
             core: core.into(),
             focus,
             held_modifiers: KeyMods::NONE,
-            alt_tracker: Default::default(),
+            side_tracker: Default::default(),
             shift_pause: Default::default(),
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
@@ -1248,7 +1248,7 @@ impl<C: Component> AppRunner<C> {
     /// mouse report. Off, it empties and that report is forgotten: a release while reporting is off
     /// sends nothing, so the report could name a key that is no longer held when reporting resumes.
     fn modifier_reporting_changed(&mut self, reporting: bool, dirty: &mut DirtyTracker) {
-        self.alt_tracker = Default::default();
+        self.side_tracker = Default::default();
         let held = if reporting {
             self.pointer_modifiers.initial()
         } else {
@@ -1259,7 +1259,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Record a mouse report's modifiers, including one consumed by coalescing.
-    fn observe_pointer_modifiers(&mut self, modifiers: HostModifiers) {
+    fn observe_pointer_modifiers(&mut self, modifiers: KeyMods) {
         self.shift_pause.observe_mouse(modifiers);
         self.pointer_modifiers.observe_mouse(modifiers);
     }

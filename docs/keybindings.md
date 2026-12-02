@@ -338,10 +338,7 @@ use std::str::FromStr;
 use tui_lipan::input::KeyBinding;
 use tui_lipan::prelude::{KeyCode, KeyEvent, KeyMods};
 
-let recorded = KeyBinding::from_key_event(KeyEvent {
-    code: KeyCode::Char('A'),
-    mods: KeyMods::CTRL,
-});
+let recorded = KeyBinding::from_key_event(KeyEvent::new(KeyCode::Char('A'), KeyMods::CTRL));
 assert_eq!(recorded.to_source(), "ctrl-a");
 assert!(recorded.conflicts_with(&KeyBinding::from_str("ctrl-a x")?));
 ```

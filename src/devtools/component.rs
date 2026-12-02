@@ -1304,10 +1304,7 @@ mod tests {
                 })
                 .expect("app metrics ScrollView")
         };
-        let page = |code| KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        };
+        let page = |code| KeyEvent::new(code, KeyMods::default());
 
         assert_eq!(offset(&backend), 0);
         // Nothing is focused, so this can only land via the ambient fallback.

@@ -18,17 +18,17 @@ use termina::event::{
     MouseEvent as TerminaMouseEvent, MouseEventKind as TerminaMouseEventKind,
 };
 
+use crate::app::input::convert;
 use crate::app::input::pixel_mouse::{self, PointerReport};
 use crate::backend::ratatui_backend::host_input::is_hang_up;
 use crate::backend::ratatui_backend::terminal_handoff::{
     InputHandoffControl, InputHandoffSlot, register_input_handoff_control,
     unregister_input_handoff_control,
 };
-use crate::core::event::{KeyCode, MouseButton};
-use crate::host::{
-    HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, HostSize,
-    KeyEventKind, ModifierKey,
+use crate::core::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, MediaKey, ModifierKey, MouseButton,
 };
+use crate::host::{HostEvent, HostPointer, HostPointerKind, HostSize};
 use crate::style::HostTerminalColors;
 use crate::style::terminal_colors::{HostColorResponseParser, build_live_color_query_batch};
 
@@ -1328,23 +1328,35 @@ fn map_pointer_event(mouse: TerminaMouseEvent) -> HostPointer {
     pointer
 }
 
-fn map_key_event(key: TerminaKeyEvent) -> HostKey {
-    HostKey::new(
-        map_reported_key_code(key.code, key.kind, key.modifiers),
-        match key.kind {
-            TerminaKeyEventKind::Press => KeyEventKind::Press,
-            TerminaKeyEventKind::Release => KeyEventKind::Release,
-            TerminaKeyEventKind::Repeat => KeyEventKind::Repeat,
-        },
-        map_modifiers(key.modifiers),
-    )
+/// A terminal's key report. See [`crossterm_events::key`](crate::app::input::convert) for what a
+/// terminal does not tell.
+fn map_key_event(key: TerminaKeyEvent) -> KeyEvent {
+    use termina::event::KeyEventState;
+    let kind = match key.kind {
+        TerminaKeyEventKind::Press => KeyEventKind::Press,
+        TerminaKeyEventKind::Release => KeyEventKind::Release,
+        TerminaKeyEventKind::Repeat => KeyEventKind::Repeat,
+    };
+    let mods = map_modifiers(key.modifiers);
+    let code = map_reported_key_code(key.code, key.kind, key.modifiers);
+    let keypad = key.state.contains(KeyEventState::KEYPAD);
+    KeyEvent::new(code, mods)
+        .with_kind(kind)
+        .with_physical(keypad.then(|| convert::keypad_key(code)).flatten())
+        .with_text(convert::reported_text(code, kind, mods))
+        .with_locks(KeyLocks {
+            caps_lock: key.state.contains(KeyEventState::CAPS_LOCK)
+                || key.modifiers.contains(TerminaModifiers::CAPS_LOCK),
+            num_lock: key.state.contains(KeyEventState::NUM_LOCK)
+                || key.modifiers.contains(TerminaModifiers::NUM_LOCK),
+        })
 }
 
 fn map_reported_key_code(
     code: TerminaKeyCode,
     kind: TerminaKeyEventKind,
     modifiers: TerminaModifiers,
-) -> HostKeyCode {
+) -> KeyCode {
     // Ghostty/Wayland can pair a LeftShift press (57441) with a CapsLock-coded release (57358)
     // while the release's modifier mask still contains Shift. Treat that exact release shape as
     // Shift; a real CapsLock release without Shift remains CapsLock.
@@ -1352,20 +1364,20 @@ fn map_reported_key_code(
         && matches!(code, TerminaKeyCode::CapsLock)
         && modifiers.contains(TerminaModifiers::SHIFT)
     {
-        return HostKeyCode::Modifier(ModifierKey::LeftShift);
+        return KeyCode::Modifier(ModifierKey::LeftShift);
     }
     // Some Kitty-protocol terminals append `:0` as the shifted alternate for a Shift release.
     // Termina 0.4 treats that zero as U+0000 and replaces the already-decoded Shift key with it,
     // so the release would never reach modifier-state tracking. REPORT_ALL_KEYS makes ordinary
     // modified text report its physical non-NUL key, which keeps this release-only repair narrow.
     if matches!(kind, TerminaKeyEventKind::Release) && matches!(code, TerminaKeyCode::Char('\0')) {
-        return HostKeyCode::Modifier(ModifierKey::LeftShift);
+        return KeyCode::Modifier(ModifierKey::LeftShift);
     }
     map_key_code(code)
 }
 
-fn map_key_code(code: TerminaKeyCode) -> HostKeyCode {
-    HostKeyCode::Key(match code {
+fn map_key_code(code: TerminaKeyCode) -> KeyCode {
+    match code {
         TerminaKeyCode::Char(ch) => KeyCode::Char(ch),
         TerminaKeyCode::Enter => KeyCode::Enter,
         TerminaKeyCode::Backspace => KeyCode::Backspace,
@@ -1383,28 +1395,45 @@ fn map_key_code(code: TerminaKeyCode) -> HostKeyCode {
         TerminaKeyCode::Insert => KeyCode::Insert,
         TerminaKeyCode::Delete => KeyCode::Delete,
         TerminaKeyCode::Function(number) => KeyCode::F(number),
-        TerminaKeyCode::Modifier(modifier) => {
-            return HostKeyCode::Modifier(map_modifier_key(modifier));
-        }
-        TerminaKeyCode::KeypadBegin
-        | TerminaKeyCode::CapsLock
-        | TerminaKeyCode::ScrollLock
-        | TerminaKeyCode::NumLock
-        | TerminaKeyCode::PrintScreen
-        | TerminaKeyCode::Pause
-        | TerminaKeyCode::Menu
-        | TerminaKeyCode::Null
-        | TerminaKeyCode::Media(_) => return HostKeyCode::Other,
-    })
+        TerminaKeyCode::CapsLock => KeyCode::CapsLock,
+        TerminaKeyCode::ScrollLock => KeyCode::ScrollLock,
+        TerminaKeyCode::NumLock => KeyCode::NumLock,
+        TerminaKeyCode::PrintScreen => KeyCode::PrintScreen,
+        TerminaKeyCode::Pause => KeyCode::Pause,
+        TerminaKeyCode::Menu => KeyCode::Menu,
+        TerminaKeyCode::Media(media) => KeyCode::Media(map_media_key(media)),
+        TerminaKeyCode::Modifier(modifier) => KeyCode::Modifier(map_modifier_key(modifier)),
+        TerminaKeyCode::KeypadBegin | TerminaKeyCode::Null => KeyCode::Unidentified,
+    }
 }
 
-fn map_modifiers(modifiers: TerminaModifiers) -> HostModifiers {
-    HostModifiers {
+fn map_media_key(media: termina::event::MediaKeyCode) -> MediaKey {
+    use termina::event::MediaKeyCode as M;
+    match media {
+        M::Play => MediaKey::Play,
+        M::Pause => MediaKey::Pause,
+        M::PlayPause => MediaKey::PlayPause,
+        M::Reverse => MediaKey::Reverse,
+        M::Stop => MediaKey::Stop,
+        M::FastForward => MediaKey::FastForward,
+        M::Rewind => MediaKey::Rewind,
+        M::TrackNext => MediaKey::TrackNext,
+        M::TrackPrevious => MediaKey::TrackPrevious,
+        M::Record => MediaKey::Record,
+        M::LowerVolume => MediaKey::LowerVolume,
+        M::RaiseVolume => MediaKey::RaiseVolume,
+        M::MuteVolume => MediaKey::MuteVolume,
+    }
+}
+
+fn map_modifiers(modifiers: TerminaModifiers) -> KeyMods {
+    KeyMods {
         ctrl: modifiers.contains(TerminaModifiers::CONTROL),
         alt: modifiers.contains(TerminaModifiers::ALT),
         shift: modifiers.contains(TerminaModifiers::SHIFT),
         super_key: modifiers.contains(TerminaModifiers::SUPER),
-        other: modifiers.intersects(TerminaModifiers::HYPER | TerminaModifiers::META),
+        hyper: modifiers.contains(TerminaModifiers::HYPER),
+        meta: modifiers.contains(TerminaModifiers::META),
     }
 }
 
@@ -1414,16 +1443,16 @@ fn map_modifier_key(modifier: TerminaModifierKeyCode) -> ModifierKey {
         TerminaModifierKeyCode::LeftControl => ModifierKey::LeftControl,
         TerminaModifierKeyCode::LeftAlt => ModifierKey::LeftAlt,
         TerminaModifierKeyCode::LeftSuper => ModifierKey::LeftSuper,
+        TerminaModifierKeyCode::LeftHyper => ModifierKey::LeftHyper,
+        TerminaModifierKeyCode::LeftMeta => ModifierKey::LeftMeta,
         TerminaModifierKeyCode::RightShift => ModifierKey::RightShift,
         TerminaModifierKeyCode::RightControl => ModifierKey::RightControl,
         TerminaModifierKeyCode::RightAlt => ModifierKey::RightAlt,
         TerminaModifierKeyCode::RightSuper => ModifierKey::RightSuper,
+        TerminaModifierKeyCode::RightHyper => ModifierKey::RightHyper,
+        TerminaModifierKeyCode::RightMeta => ModifierKey::RightMeta,
         TerminaModifierKeyCode::IsoLevel3Shift => ModifierKey::AltGraph,
-        TerminaModifierKeyCode::LeftHyper
-        | TerminaModifierKeyCode::RightHyper
-        | TerminaModifierKeyCode::LeftMeta
-        | TerminaModifierKeyCode::RightMeta
-        | TerminaModifierKeyCode::IsoLevel5Shift => ModifierKey::Other,
+        TerminaModifierKeyCode::IsoLevel5Shift => ModifierKey::IsoLevel5Shift,
     }
 }
 
@@ -1450,11 +1479,8 @@ mod tests {
     }
 
     /// The key as an app is told of it.
-    fn key_name(key: HostKey) -> String {
-        match key.code {
-            HostKeyCode::Key(code) => format!("{code:?}"),
-            other => format!("{other:?}"),
-        }
+    fn key_name(key: KeyEvent) -> String {
+        format!("{:?}", key.code)
     }
 
     #[test]
@@ -1501,10 +1527,9 @@ mod tests {
             let received: Vec<_> = receiver
                 .into_iter()
                 .map(|event| match event {
-                    RunnerEvent::Host(HostEvent::Key(HostKey {
-                        code: HostKeyCode::Key(code),
-                        ..
-                    })) => format!("{code:?}"),
+                    RunnerEvent::Host(HostEvent::Key(KeyEvent { code, .. })) => {
+                        format!("{code:?}")
+                    }
                     RunnerEvent::Host(HostEvent::DragAndDrop(tagged)) => match tagged.event {
                         crate::dnd::TerminalEvent::DragOver { .. } => "over".into(),
                         crate::dnd::TerminalEvent::DragLeave => "leave".into(),
@@ -1651,7 +1676,7 @@ mod tests {
         std::assert_matches!(
             receiver.recv().unwrap(),
             RunnerEvent::Host(HostEvent::Key(event))
-                if event.code == HostKeyCode::Key(KeyCode::Char('é')));
+                if event.code == (KeyCode::Char('é')));
     }
 
     #[test]
@@ -1674,7 +1699,7 @@ mod tests {
         std::assert_matches!(
             receiver.recv().unwrap(),
             RunnerEvent::Host(HostEvent::Key(event))
-                if event.code == HostKeyCode::Key(KeyCode::F(1)));
+                if event.code == (KeyCode::F(1)));
         start_color_query_if_ready(&mut output, &mut input, &mut query, true).unwrap();
         assert_eq!(output, build_live_color_query_batch());
         assert!(query.as_ref().unwrap().deadline.is_some());
@@ -1737,16 +1762,24 @@ mod tests {
         let Some(HostEvent::Key(mapped)) = map_termina_event(TerminaEvent::Key(key)) else {
             panic!("key should map to input");
         };
-        assert_eq!(mapped.code, HostKeyCode::Key(KeyCode::F(12)));
+        assert_eq!(mapped.code, (KeyCode::F(12)));
         assert_eq!(mapped.kind, KeyEventKind::Repeat);
         assert_eq!(
-            mapped.modifiers,
-            HostModifiers {
+            mapped.mods,
+            KeyMods {
                 ctrl: true,
                 alt: true,
                 shift: true,
                 super_key: true,
-                other: true,
+                hyper: true,
+                meta: true,
+            }
+        );
+        assert_eq!(
+            mapped.locks,
+            KeyLocks {
+                caps_lock: true,
+                num_lock: true,
             }
         );
 
@@ -1763,13 +1796,7 @@ mod tests {
                 column: 7,
                 row: 9,
                 sub_cell: None,
-                modifiers: HostModifiers {
-                    shift: true,
-                    ctrl: false,
-                    alt: false,
-                    super_key: false,
-                    other: false,
-                },
+                modifiers: KeyMods::SHIFT,
             }))
         );
         assert_eq!(
@@ -1804,7 +1831,7 @@ mod tests {
         };
         assert_eq!(
             capslock_coded.code,
-            HostKeyCode::Modifier(ModifierKey::LeftShift)
+            KeyCode::Modifier(ModifierKey::LeftShift)
         );
         assert_eq!(capslock_coded.kind, KeyEventKind::Release);
 
@@ -1813,7 +1840,7 @@ mod tests {
             panic!("Shift release should map to input");
         };
 
-        assert_eq!(mapped.code, HostKeyCode::Modifier(ModifierKey::LeftShift));
+        assert_eq!(mapped.code, KeyCode::Modifier(ModifierKey::LeftShift));
         assert_eq!(mapped.kind, KeyEventKind::Release);
     }
 
@@ -1976,7 +2003,7 @@ mod tests {
         std::assert_matches!(
             receiver.recv().unwrap(),
             RunnerEvent::Host(HostEvent::Key(event))
-                if event.code == HostKeyCode::Key(KeyCode::F(1)));
+                if event.code == (KeyCode::F(1)));
         assert!(input.settle(&events));
         start_color_query_if_ready(&mut output, &mut input, &mut query, true).unwrap();
         assert_eq!(output, build_live_color_query_batch());

@@ -512,7 +512,7 @@ mod tests {
     use crate::automation::ClockMode;
     use crate::clipboard::ClipboardContent;
     use crate::host::{ClipboardFormat, ClipboardSelection, Reply};
-    use crate::host::{Damage, HostKey, HostKeyCode, HostModifiers, HostSize, KeyEventKind};
+    use crate::host::{Damage, HostSize};
     use crate::host::{HostPointer, HostPointerKind, PixelSize};
     use crate::prelude::*;
 
@@ -564,11 +564,7 @@ mod tests {
     }
 
     pub(super) fn key(ch: char) -> HostEvent {
-        HostEvent::Key(HostKey::new(
-            HostKeyCode::Key(KeyCode::Char(ch)),
-            KeyEventKind::Press,
-            HostModifiers::NONE,
-        ))
+        HostEvent::Key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
     }
 
     fn host<C: Component<Properties = ()>>(component: C) -> HostedApp<C> {
@@ -974,15 +970,11 @@ mod tests {
     }
 
     pub(super) fn ctrl(ch: char) -> HostEvent {
-        let held = HostModifiers {
+        let held = KeyMods {
             ctrl: true,
-            ..HostModifiers::NONE
+            ..KeyMods::NONE
         };
-        HostEvent::Key(HostKey::new(
-            HostKeyCode::Key(KeyCode::Char(ch)),
-            KeyEventKind::Press,
-            held,
-        ))
+        HostEvent::Key(KeyEvent::new(KeyCode::Char(ch), held))
     }
 
     fn slow_host<C: Component<Properties = ()>>(component: C) -> (HostedApp<C>, Slow) {

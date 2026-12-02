@@ -479,10 +479,7 @@ mod tests {
 
     #[test]
     fn pan_view_keymap_matches_arrows_and_vim() {
-        let key = |code| KeyEvent {
-            code,
-            mods: crate::core::event::KeyMods::default(),
-        };
+        let key = |code| KeyEvent::new(code, crate::core::event::KeyMods::default());
 
         assert_eq!(
             pan_action_from_key(&key(KeyCode::Right), PanKeymap::ARROWS, (4, 2)),
@@ -567,10 +564,7 @@ mod tests {
         let handled = crate::app::input::handlers::pan_view::handle_key(
             &mut tree,
             root_id,
-            &KeyEvent {
-                code: KeyCode::Right,
-                mods: crate::core::event::KeyMods::default(),
-            },
+            &KeyEvent::new(KeyCode::Right, crate::core::event::KeyMods::default()),
         );
         assert!(handled);
         let NodeKind::PanView(pan) = &tree.node(tree.root).kind else {

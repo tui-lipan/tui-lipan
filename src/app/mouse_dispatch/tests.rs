@@ -2072,10 +2072,7 @@ fn textarea_vim_mouse_selection_clears_pending_search_feedback() {
         }
     }
 
-    let char_key = |ch| KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: Default::default(),
-    };
+    let char_key = |ch| KeyEvent::new(KeyCode::Char(ch), Default::default());
     let mut backend = TestBackend::new(EditorRoot);
     backend.set_viewport(Rect {
         x: 0,
@@ -3711,10 +3708,7 @@ fn select_and_copy_document(backend: &mut TestBackend<ScrolledDocuments>, id: No
         doc.selection_anchor = Some(0);
     }
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     // The first frame arms the flash and records what was copied.
     backend.advance_frame(Duration::from_millis(1));
@@ -3850,10 +3844,7 @@ fn a_different_table_rectangle_made_after_the_copy_is_not_cleared() {
 
     set_rectangle(&mut backend, rectangle(1));
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     assert_eq!(clipboard.borrow().clipboard, "a\tb");
     backend.advance_frame(Duration::from_millis(1));
@@ -3932,10 +3923,7 @@ fn scan_feedback_sweeps_a_copied_terminal_selection() {
         .expect("expected Terminal");
     backend.set_focused(terminal_id);
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     assert!(
         clipboard
@@ -4041,10 +4029,7 @@ fn scan_feedback_crosses_a_short_selection_at_the_terminal_speed() {
         .expect("expected Terminal");
     backend.set_focused(terminal_id);
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     assert_eq!(clipboard.borrow().clipboard, "abc");
 

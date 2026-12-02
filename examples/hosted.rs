@@ -7,8 +7,8 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use tui_lipan::host::{
-    Damage, HostEvent, HostKey, HostKeyCode, HostModifiers, HostProfile, HostServices, HostedApp,
-    KeyEventKind, PixelSize, PresentOutcome, PresentationFrame, ServiceResult, Wait,
+    Damage, HostEvent, HostProfile, HostServices, HostedApp, PixelSize, PresentOutcome,
+    PresentationFrame, ServiceResult, Wait,
 };
 use tui_lipan::prelude::*;
 
@@ -199,11 +199,7 @@ fn someone_types(host: &mpsc::Sender<Occurrence>) {
     ];
     for key in keys {
         std::thread::sleep(Duration::from_millis(100));
-        let key = HostKey::new(
-            HostKeyCode::Key(key),
-            KeyEventKind::Press,
-            HostModifiers::NONE,
-        );
+        let key = KeyEvent::new(key, KeyMods::NONE);
         let _ = host.send(Occurrence::Event(HostEvent::Key(key)));
     }
     std::thread::sleep(Duration::from_millis(300));

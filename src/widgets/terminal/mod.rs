@@ -767,7 +767,7 @@ mod tests {
 
     /// Encode a chord for a child that negotiated nothing (a shell, an editor).
     fn enc(code: KeyCode, mods: KeyMods) -> Option<Vec<u8>> {
-        key_event_to_bytes(KeyEvent { code, mods }, TerminalKeyModes::default())
+        key_event_to_bytes(KeyEvent::new(code, mods), TerminalKeyModes::default())
     }
 
     /// Encode a chord for a child that pushed the Kitty protocol's disambiguate flag, as
@@ -780,29 +780,26 @@ mod tests {
             },
             ..TerminalKeyModes::default()
         };
-        key_event_to_bytes(KeyEvent { code, mods }, modes)
+        key_event_to_bytes(KeyEvent::new(code, mods), modes)
     }
 
     const CTRL_SHIFT: KeyMods = KeyMods {
         ctrl: true,
         shift: true,
         alt: false,
-        super_key: false,
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
     const CTRL_ALT: KeyMods = KeyMods {
         ctrl: true,
         alt: true,
         shift: false,
-        super_key: false,
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
     const ALT_SHIFT: KeyMods = KeyMods {
         alt: true,
         shift: true,
         ctrl: false,
-        super_key: false,
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
 
     #[test]
@@ -1117,15 +1114,7 @@ mod tests {
             app_cursor: true,
             ..TerminalKeyModes::default()
         };
-        let app = |code| {
-            key_event_to_bytes(
-                KeyEvent {
-                    code,
-                    mods: KeyMods::NONE,
-                },
-                modes,
-            )
-        };
+        let app = |code| key_event_to_bytes(KeyEvent::new(code, KeyMods::NONE), modes);
         assert_eq!(app(KeyCode::Up), Some(b"\x1bOA".to_vec()));
         assert_eq!(app(KeyCode::Down), Some(b"\x1bOB".to_vec()));
         assert_eq!(app(KeyCode::Right), Some(b"\x1bOC".to_vec()));
@@ -1135,24 +1124,12 @@ mod tests {
 
         // Modified cursor keys stay on the CSI parameterized form regardless of DECCKM.
         assert_eq!(
-            key_event_to_bytes(
-                KeyEvent {
-                    code: KeyCode::Left,
-                    mods: KeyMods::CTRL
-                },
-                modes
-            ),
+            key_event_to_bytes(KeyEvent::new(KeyCode::Left, KeyMods::CTRL), modes),
             Some(b"\x1b[1;5D".to_vec())
         );
         // The tilde keys are unaffected too.
         assert_eq!(
-            key_event_to_bytes(
-                KeyEvent {
-                    code: KeyCode::PageUp,
-                    mods: KeyMods::NONE
-                },
-                modes
-            ),
+            key_event_to_bytes(KeyEvent::new(KeyCode::PageUp, KeyMods::NONE), modes),
             Some(b"\x1b[5~".to_vec())
         );
     }

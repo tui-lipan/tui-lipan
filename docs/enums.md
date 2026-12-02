@@ -1373,17 +1373,38 @@ TextArea is not in Insert mode.
 | `TextAreaVimCurrentLineHighlight::Content` | Highlight only text content rows for the cursor's logical line |
 | `TextAreaVimCurrentLineHighlight::Full` | Highlight the full inner row, including line numbers or custom gutter |
 
-### `AltSide`
+### `KeyEventKind`
 
-Physical Alt identity in `KeyMods::alt_side`, available through standalone modifier reports.
-See [keyboard events](events.md#keyevent).
+What a key did in a [`KeyEvent`](events.md#keyevent): `Press` **(default)**, `Repeat`, `Release`.
+
+### `ModifierSide` / `ModifierSides`
+
+Which physical key of a modifier pair is held, per modifier (`ModifierSides { shift, ctrl, alt,
+super_key }`). See [keyboard events](events.md#keyevent).
 
 | Variant | Meaning |
 | --- | --- |
-| `Unknown` | No physical side is known **(default)** |
-| `Left` | Only left Alt is known to be held |
-| `Right` | Only right Alt or AltGr is known to be held |
-| `Both` | Both Alt keys are known to be held |
+| `Unknown` | No side is known **(default)** |
+| `Left` | Only the left key is held |
+| `Right` | Only the right key is held; for Alt this includes AltGr |
+| `Both` | Both keys are held |
+
+### `KeyCode` keys apps are not dispatched
+
+Besides text, editing, navigation and `F(1..=35)` keys, `KeyCode` names keys that reach only a
+handler that asks for every key event: `CapsLock`, `ScrollLock`, `NumLock`, `PrintScreen`, `Pause`,
+`Menu`, `Media(MediaKey)`, `Modifier(ModifierKey)` and `Unidentified`.
+
+| Type | Variants |
+| --- | --- |
+| `ModifierKey` | `LeftShift`, `RightShift`, `LeftControl`, `RightControl`, `LeftAlt`, `RightAlt`, `LeftSuper`, `RightSuper`, `LeftHyper`, `RightHyper`, `LeftMeta`, `RightMeta`, `AltGraph`, `IsoLevel5Shift` |
+| `MediaKey` | `Play`, `Pause`, `PlayPause`, `Reverse`, `Stop`, `FastForward`, `Rewind`, `TrackNext`, `TrackPrevious`, `Record`, `LowerVolume`, `RaiseVolume`, `MuteVolume` |
+
+### `PhysicalKey`
+
+A key's position, named by the [W3C UI Events `code`](https://www.w3.org/TR/uievents-code/) of the
+US key there (`KeyA`, `Digit1`, `Numpad5`, `F(n)`, ...). `PhysicalKey::from_code("KeyA")` parses the
+W3C name, and `us_char()` is what the key types on a US layout.
 
 ### `KeyBinding` / `KeyBindings`
 

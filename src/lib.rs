@@ -232,8 +232,9 @@ pub use crate::core::component::{
 pub use crate::core::context_value::ContextValue;
 pub use crate::core::element::{Element, IntoElement, Key};
 pub use crate::core::event::{
-    AltSide, KeyCode, KeyEvent, KeyMods, MouseDragEvent, MouseEvent, MouseMoveEvent,
-    MouseRegionEvent,
+    KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, KeyText, MediaKey, ModifierKey,
+    ModifierSide, ModifierSides, MouseDragEvent, MouseEvent, MouseMoveEvent, MouseRegionEvent,
+    PhysicalKey,
 };
 pub use crate::core::mask::CellMask;
 pub use crate::core::memo::Memo;

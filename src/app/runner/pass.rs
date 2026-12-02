@@ -223,7 +223,7 @@ impl<C: Component> AppRunner<C> {
             }
             HostEvent::Focus(false) => {
                 self.set_window_focused(false, dirty);
-                self.alt_tracker = Default::default();
+                self.side_tracker = Default::default();
                 self.shift_pause.reset();
                 self.pointer_modifiers.forget();
                 self.set_held_modifiers(KeyMods::NONE, dirty);

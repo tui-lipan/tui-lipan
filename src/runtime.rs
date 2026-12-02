@@ -1958,10 +1958,7 @@ mod tests {
     }
 
     fn bubble_key_event() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char('k'),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char('k'), KeyMods::default())
     }
 
     #[test]

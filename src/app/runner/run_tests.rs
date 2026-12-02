@@ -1586,20 +1586,17 @@ where
 }
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(code, KeyMods::default())
 }
 
 fn ctrl_char(ch: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Char(ch),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 fn node_id_by_key(tree: &NodeTree, key: &str) -> NodeId {
@@ -4124,10 +4121,7 @@ fn manual_focus_policy_leaves_native_tab_unhandled() {
     runner.core.ctx.set_viewport(viewport);
     runner.core.render_element(viewport, None, None, None);
 
-    let result = runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Tab,
-        mods: KeyMods::NONE,
-    });
+    let result = runner.dispatch_layered_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE));
 
     assert!(!result.consumed);
     assert_eq!(runner.focus.focused, None);
@@ -4161,13 +4155,13 @@ fn default_runner_keymap_binds_ctrl_q_and_fallback_ctrl_c_quit() {
 
     let runner = App::new().mouse(false).mount(RunnerKeymapSmoke);
 
-    let ctrl_c = runner.keymap.matches(KeyEvent {
-        code: KeyCode::Char('c'),
-        mods: KeyMods {
+    let ctrl_c = runner.keymap.matches(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    });
+    ));
     assert!(
         ctrl_c
             .iter()
@@ -4180,13 +4174,13 @@ fn default_runner_keymap_binds_ctrl_q_and_fallback_ctrl_c_quit() {
             .any(|binding| binding.action == Action::Quit && binding.mode == BindingMode::Fallback)
     );
 
-    let ctrl_q = runner.keymap.matches(KeyEvent {
-        code: KeyCode::Char('q'),
-        mods: KeyMods {
+    let ctrl_q = runner.keymap.matches(KeyEvent::new(
+        KeyCode::Char('q'),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    });
+    ));
     assert!(
         ctrl_q
             .iter()
@@ -4716,10 +4710,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             ancestor_quit_on_ctrl_c: false,
             ancestor_saw_ctrl_c: Rc::new(Cell::new(false)),
         };
-        let q_key = KeyEvent {
-            code: KeyCode::Char('q'),
-            mods: KeyMods::default(),
-        };
+        let q_key = KeyEvent::new(KeyCode::Char('q'), KeyMods::default());
         if is_runner {
             let mut runner = AppRunner::new(chord_app, chord_comp, ());
             focus_target_runner(&mut runner);
@@ -4874,13 +4865,13 @@ fn runtime_clipboard_config_updates_runner_environment_and_derived_keymap() {
     assert!(
         runner
             .keymap
-            .matches(KeyEvent {
-                code: KeyCode::Insert,
-                mods: KeyMods {
+            .matches(KeyEvent::new(
+                KeyCode::Insert,
+                KeyMods {
                     shift: true,
                     ..KeyMods::default()
-                },
-            })
+                }
+            ))
             .iter()
             .any(|binding| binding.action == crate::app::input::keymap::Action::PasteFromSelection)
     );
@@ -5068,18 +5059,14 @@ fn runtime_framework_keymap_updates_runner_keymap_and_cancels_pending_framework_
     );
 
     // Completing the pending command-registry chord still works.
-    let complete_cmd = runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Char('a'),
-        mods: KeyMods::default(),
-    });
+    let complete_cmd =
+        runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char('a'), KeyMods::default()));
     assert!(complete_cmd.consumed);
     assert!(command_fired.get());
 
     // Sending 'q' now does not complete the old 'ctrl-x q' framework chord.
-    let q_result = runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Char('q'),
-        mods: KeyMods::default(),
-    });
+    let q_result =
+        runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char('q'), KeyMods::default()));
     assert!(!q_result.quit);
 
     // Built-in Ctrl+Q quits again.
@@ -5241,10 +5228,7 @@ fn a_chord_reveal_marks_a_full_frame_so_the_view_runs_again() {
             .build(),
     );
 
-    runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Char('x'),
-        mods: KeyMods::CTRL,
-    });
+    runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::CTRL));
     assert!(runner.core.ctx.command_chord_pending());
 
     // Before the delay: nothing to redraw, but the loop must wake in time to draw the reveal.
@@ -8391,20 +8375,14 @@ fn chord_mismatch_policy_affects_real_dispatch() {
     assert!(backend.send_key(ctrl_char('a')).expect("prefix succeeds"));
     assert!(
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::default()))
             .expect("mismatch succeeds")
     );
     assert_eq!(
         terminal_keys.borrow().as_slice(),
         &[
             ctrl_char('a'),
-            KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            }
+            KeyEvent::new(KeyCode::Char('x'), KeyMods::default())
         ]
     );
 }
@@ -8665,10 +8643,7 @@ fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
 
     backend.send_key(ctrl_char('a')).expect("prefix");
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods::default(),
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::default()))
         .expect("mismatch");
     // Documented ForwardPrefixAndCurrent: terminal should receive BOTH the
     // swallowed prefix (ctrl-a) and the mismatching key (x).
@@ -8676,10 +8651,7 @@ fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
         terminal_keys.borrow().as_slice(),
         &[
             ctrl_char('a'),
-            KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            }
+            KeyEvent::new(KeyCode::Char('x'), KeyMods::default())
         ],
         "prefix should be forwarded on mismatch"
     );
@@ -9720,10 +9692,7 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
         .expect("terminal widget");
     backend.set_focused(terminal_id);
 
-    let plain = |ch: char| KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods::default(),
-    };
+    let plain = |ch: char| KeyEvent::new(KeyCode::Char(ch), KeyMods::default());
 
     // Completed leader chord runs the command; nothing leaks to the PTY.
     backend.send_key(ctrl_char('a')).expect("prefix");
@@ -9757,14 +9726,14 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
 
 #[cfg(feature = "terminal")]
 fn ctrl_shift_char(ch: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Char(ch),
+        KeyMods {
             ctrl: true,
             shift: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 #[cfg(feature = "terminal")]
@@ -11667,10 +11636,7 @@ fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
     assert!(backend.send_key(ctrl_char('q')).expect("ctrl-q succeeds"));
     assert!(
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::F(12),
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::F(12), KeyMods::default()))
             .expect("f12 succeeds")
     );
     assert!(!backend.runner.core.ctx.should_quit());
@@ -11678,10 +11644,7 @@ fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
         keys.borrow().as_slice(),
         &[
             ctrl_char('q'),
-            KeyEvent {
-                code: KeyCode::F(12),
-                mods: KeyMods::default(),
-            }
+            KeyEvent::new(KeyCode::F(12), KeyMods::default())
         ]
     );
 }
@@ -11891,10 +11854,7 @@ fn key_script_config(
 }
 
 fn char_key(ch: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(KeyCode::Char(ch), KeyMods::default())
 }
 
 #[test]
@@ -12041,10 +12001,10 @@ fn chord_reveal_snapshot_config(
         suffix_viewports: false,
         frames: 1,
         focus_steps: 0,
-        actions: vec![crate::automation::AutomationStep::key(KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods::CTRL,
-        })],
+        actions: vec![crate::automation::AutomationStep::key(KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyMods::CTRL,
+        ))],
         diagnostic: false,
         advance,
         settle: Duration::ZERO,
@@ -14221,7 +14181,7 @@ fn queued_key_reaches_a_terminal_after_its_focus_in() {
     let HostEvent::Key(key) = c_key('x') else {
         unreachable!("c_key builds a key event");
     };
-    runner.dispatch_layered_key(crate::app::input::convert::to_key_event(key).unwrap());
+    runner.dispatch_layered_key(key);
     let mut dirty = DirtyTracker::default();
     runner.drain_messages_and_commands(&mut dirty).unwrap();
 
@@ -14278,7 +14238,7 @@ fn queued_key_reaches_a_terminal_after_it_enables_focus_reports() {
     let HostEvent::Key(key) = c_key('x') else {
         unreachable!("c_key builds a key event");
     };
-    runner.dispatch_layered_key(crate::app::input::convert::to_key_event(key).unwrap());
+    runner.dispatch_layered_key(key);
     let mut dirty = DirtyTracker::default();
     runner.drain_messages_and_commands(&mut dirty).unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
@@ -14355,7 +14315,7 @@ fn queued_keys_update_once_each_and_present_one_frame() {
             let super::RunnerEvent::Host(HostEvent::Key(k)) = event else {
                 panic!("only keys were queued");
             };
-            runner.dispatch_layered_key(crate::app::input::convert::to_key_event(k).unwrap());
+            runner.dispatch_layered_key(k);
             let mut dirty = DirtyTracker::default();
             runner.drain_messages_and_commands(&mut dirty).unwrap();
             let level = dirty.level();

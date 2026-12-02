@@ -344,14 +344,11 @@ mod tests {
     use crate::widgets::{List, ListEvent, ListItem, Table, TableEvent, TableRow};
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn chord(code: KeyCode, mods: KeyMods) -> KeyEvent {
-        KeyEvent { code, mods }
+        KeyEvent::new(code, mods)
     }
 
     fn reconcile_list(list: List) -> (NodeTree, crate::core::node::NodeId) {

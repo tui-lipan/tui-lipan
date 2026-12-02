@@ -1413,7 +1413,7 @@ mod tests {
         pty_test::{child_report, run_with_text},
     };
     use crate::core::event::KeyCode;
-    use crate::host::{HostEvent, HostKeyCode};
+    use crate::host::HostEvent;
 
     #[test]
     fn inline_modifier_request_preserves_shifted_and_composed_text() {
@@ -1450,7 +1450,7 @@ mod tests {
             while text.chars().count() < 2 && std::time::Instant::now() < deadline {
                 if let HostRead::Input(HostEvent::Key(key)) =
                     reader.read(Duration::from_millis(50)).expect("inline key")
-                    && let HostKeyCode::Key(KeyCode::Char(ch)) = key.code
+                    && let KeyCode::Char(ch) = key.code
                 {
                     text.push(ch);
                 }

@@ -597,20 +597,17 @@ mod tests {
     use crate::input::KeyBinding;
 
     fn ctrl_key_for_test(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn key_event_for_test(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char(ch), KeyMods::default())
     }
 
     #[test]

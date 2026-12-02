@@ -10,10 +10,7 @@ use crate::clipboard::{
     PasteSource, RightClickAction,
 };
 use crate::core::event::MouseButton;
-use crate::host::{
-    HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, HostProfile,
-    KeyEventKind, PixelSize,
-};
+use crate::host::{HostEvent, HostPointer, HostPointerKind, HostProfile, PixelSize};
 use crate::prelude::*;
 use crate::widgets::{TextAreaPasteEvent, TextAreaVimMode};
 
@@ -195,16 +192,12 @@ fn keys(keys: &str) -> Vec<HostEvent> {
 }
 
 fn special(code: KeyCode, ctrl: bool) -> HostEvent {
-    let held = HostModifiers {
+    let held = KeyMods {
         ctrl,
         shift: true,
-        ..HostModifiers::NONE
+        ..KeyMods::NONE
     };
-    HostEvent::Key(HostKey::new(
-        HostKeyCode::Key(code),
-        KeyEventKind::Press,
-        held,
-    ))
+    HostEvent::Key(KeyEvent::new(code, held))
 }
 
 fn click(button: MouseButton) -> Vec<HostEvent> {

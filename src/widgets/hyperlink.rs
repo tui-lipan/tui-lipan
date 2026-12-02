@@ -333,14 +333,8 @@ mod tests {
 
     #[test]
     fn enter_and_space_are_activation_keys() {
-        let enter = KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::default(),
-        };
-        let space = KeyEvent {
-            code: KeyCode::Char(' '),
-            mods: KeyMods::default(),
-        };
+        let enter = KeyEvent::new(KeyCode::Enter, KeyMods::default());
+        let space = KeyEvent::new(KeyCode::Char(' '), KeyMods::default());
 
         assert!(is_activation_key(enter));
         assert!(is_activation_key(space));
@@ -348,13 +342,13 @@ mod tests {
 
     #[test]
     fn ctrl_modified_key_is_not_activation() {
-        let key = KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods {
+        let key = KeyEvent::new(
+            KeyCode::Enter,
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        };
+        );
 
         assert!(!is_activation_key(key));
     }

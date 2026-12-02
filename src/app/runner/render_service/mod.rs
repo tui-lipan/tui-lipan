@@ -3199,10 +3199,8 @@ mod tests {
         // The event loop's per-key steps while more keys are queued: dispatch, drain the update,
         // reconcile without drawing.
         for ch in "fallback".chars() {
-            let result = runner.dispatch_layered_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            });
+            let result =
+                runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE));
             let mut dirty = DirtyTracker::default();
             runner
                 .drain_messages_and_commands(&mut dirty)

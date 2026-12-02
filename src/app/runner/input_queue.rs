@@ -107,7 +107,8 @@ pub(super) mod tests {
 
     use super::*;
     use crate::core::event::{KeyCode, MouseButton};
-    use crate::host::{HostKey, HostKeyCode, HostModifiers, HostPointerKind, KeyEventKind};
+    use crate::core::event::{KeyEvent, KeyMods};
+    use crate::host::HostPointerKind;
 
     pub(in crate::app::runner) fn queue(
         events: impl IntoIterator<Item = HostEvent>,
@@ -116,11 +117,7 @@ pub(super) mod tests {
     }
 
     fn key() -> HostEvent {
-        HostEvent::Key(HostKey::new(
-            HostKeyCode::Key(KeyCode::Char('k')),
-            KeyEventKind::Press,
-            HostModifiers::NONE,
-        ))
+        HostEvent::Key(KeyEvent::new(KeyCode::Char('k'), KeyMods::NONE))
     }
 
     const fn size(columns: u16) -> HostSize {

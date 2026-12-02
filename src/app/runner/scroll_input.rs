@@ -8,9 +8,7 @@ use crate::app::input::mouse::Wheel;
 use crate::core::component::Component;
 use crate::core::event::{MouseEvent, MouseKind};
 use crate::core::node::NodeId;
-use crate::host::{
-    HostModifiers, HostPointer, HostPointerKind, HostScroll, PixelSize, ScrollDelta,
-};
+use crate::host::{HostPointer, HostPointerKind, HostScroll, PixelSize, ScrollDelta};
 
 /// What scrolling has yet to come to a step.
 #[derive(Debug, Default)]
@@ -24,7 +22,7 @@ pub(crate) struct ScrollLeft {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Scrolled {
     node: Option<NodeId>,
-    modifiers: HostModifiers,
+    modifiers: crate::core::event::KeyMods,
     by_pixels: bool,
 }
 

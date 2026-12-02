@@ -1032,20 +1032,17 @@ mod tests {
     use crate::widgets::TextAreaEvent;
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn ctrl(code: KeyCode) -> KeyEvent {
-        KeyEvent {
+        KeyEvent::new(
             code,
-            mods: KeyMods {
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     #[test]
@@ -1246,10 +1243,7 @@ mod tests {
     #[test]
     fn toggle_devtools_action_is_non_editing() {
         let mut editor = TextEditor::new("hello");
-        let changed = editor.handle_key(KeyEvent {
-            code: KeyCode::F(12),
-            mods: KeyMods::default(),
-        });
+        let changed = editor.handle_key(KeyEvent::new(KeyCode::F(12), KeyMods::default()));
 
         assert!(!changed);
         assert_eq!(editor.text(), "hello");

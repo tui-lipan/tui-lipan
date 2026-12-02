@@ -285,7 +285,7 @@ impl<C: Component> AppRunner<C> {
         bounds: crate::style::Rect,
     ) -> Result<()> {
         let mut dirty = DirtyTracker::default();
-        self.press_key(key, false, &mut dirty);
+        self.press_key(key, &mut dirty);
         self.drain_messages_and_commands(&mut dirty)?;
         self.lay_out(bounds);
         Ok(())

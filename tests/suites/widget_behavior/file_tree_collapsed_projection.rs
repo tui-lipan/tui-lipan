@@ -44,10 +44,7 @@ impl Component for RemoteTree {
 }
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::NONE,
-    }
+    KeyEvent::new(code, KeyMods::NONE)
 }
 
 fn visible_text(backend: &TestBackend<RemoteTree>) -> String {

@@ -292,6 +292,7 @@ pub fn key_event_to_bytes(key: KeyEvent, modes: TerminalKeyModes) -> Option<Vec<
         KeyCode::Insert => b"\x1b[2~".to_vec(),
         KeyCode::Delete => b"\x1b[3~".to_vec(),
         KeyCode::F(n) => format!("\x1b[{}~", f_key_number(n)?).into_bytes(),
+        _ => return None,
     };
 
     if key.mods.alt {

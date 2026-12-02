@@ -771,10 +771,10 @@ pub(crate) fn dispatch_chord_action(
     action: crate::app::input::keymap::Action,
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
-    const INERT_KEY: KeyEvent = KeyEvent {
-        code: crate::core::event::KeyCode::F(u8::MAX),
-        mods: crate::core::event::KeyMods::NONE,
-    };
+    const INERT_KEY: KeyEvent = KeyEvent::new(
+        crate::core::event::KeyCode::F(u8::MAX),
+        crate::core::event::KeyMods::NONE,
+    );
 
     let Some(id) = focused.filter(|id| tree.is_valid(*id)) else {
         return false;
@@ -951,33 +951,33 @@ mod tests {
     }
 
     fn ctrl_c() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn ctrl_insert() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Insert,
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn ctrl_x() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn dispatch_selection_shortcut(
@@ -1259,10 +1259,7 @@ mod tests {
     }
 
     fn enter_key(mods: KeyMods) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Enter,
-            mods,
-        }
+        KeyEvent::new(KeyCode::Enter, mods)
     }
 
     #[test]
@@ -2081,10 +2078,7 @@ mod tests {
                     enable_osc52: false,
                     ..Default::default()
                 },
-                KeyEvent {
-                    code: KeyCode::Insert,
-                    mods: KeyMods::CTRL,
-                },
+                KeyEvent::new(KeyCode::Insert, KeyMods::CTRL),
             );
             assert!(handled, "rows {rows:?}");
             // A terminal cannot cut, so the cut key reaches the program even over a selection.
@@ -2097,10 +2091,7 @@ mod tests {
                     enable_osc52: false,
                     ..Default::default()
                 },
-                KeyEvent {
-                    code: KeyCode::Char('x'),
-                    mods: KeyMods::CTRL,
-                },
+                KeyEvent::new(KeyCode::Char('x'), KeyMods::CTRL),
             );
             assert!(!cut, "Ctrl+X was consumed over rows {rows:?}");
             assert_eq!(writes.borrow().as_slice(), copied, "rows {rows:?}");

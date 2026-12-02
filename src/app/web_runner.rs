@@ -45,7 +45,9 @@ use crate::capture::CapturedFrame;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::clipboard::WebClipboardProvider;
 use crate::core::component::Component;
-use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
+use crate::core::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, KeyText, MouseEvent, PhysicalKey,
+};
 use crate::style::Rect;
 use crate::test_backend::TestBackend;
 
@@ -214,7 +216,7 @@ fn keyboard_event_to_key_event(ev: &web_sys::KeyboardEvent) -> Option<KeyEvent> 
         alt: ev.alt_key(),
         shift: ev.shift_key(),
         super_key: ev.meta_key(),
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
     let key = ev.key();
     let code = match key.as_str() {
@@ -250,5 +252,23 @@ fn keyboard_event_to_key_event(ev: &web_sys::KeyboardEvent) -> Option<KeyEvent> 
         }
         _ => return None,
     };
-    Some(KeyEvent { code, mods })
+    let text = match code {
+        KeyCode::Char(ch) if !mods.ctrl && !mods.alt && !mods.super_key => KeyText::from_char(ch),
+        _ => KeyText::EMPTY,
+    };
+    let kind = if ev.repeat() {
+        KeyEventKind::Repeat
+    } else {
+        KeyEventKind::Press
+    };
+    Some(
+        KeyEvent::new(code, mods)
+            .with_kind(kind)
+            .with_physical(PhysicalKey::from_code(&ev.code()))
+            .with_text(text)
+            .with_locks(KeyLocks {
+                caps_lock: ev.get_modifier_state("CapsLock"),
+                num_lock: ev.get_modifier_state("NumLock"),
+            }),
+    )
 }

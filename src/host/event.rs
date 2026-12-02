@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::core::event::{KeyCode, KeyMods, MouseButton};
+use crate::core::event::{KeyEvent, KeyMods, MouseButton};
 use crate::dnd::TaggedEvent;
 use crate::host::PixelSize;
 use crate::style::{ColorScheme, HostTerminalColors};
@@ -13,8 +13,8 @@ use crate::style::{ColorScheme, HostTerminalColors};
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum HostEvent {
-    /// A key went down, repeats, or came up.
-    Key(HostKey),
+    /// A key went down, repeats, or came up. A host fills in what it knows of it.
+    Key(KeyEvent),
     /// Text was entered that is not a key's alone, such as what an input method commits. It is typed
     /// into what has the focus: no shortcut sees it, and a program in a pane gets it as it is. A host
     /// reports what was entered as this or as keys, not both.
@@ -69,127 +69,6 @@ impl HostSize {
     }
 }
 
-/// A key event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub struct HostKey {
-    /// The key.
-    pub code: HostKeyCode,
-    /// Whether it went down, repeats, or came up.
-    pub kind: KeyEventKind,
-    /// The modifiers held, as the host saw them.
-    pub modifiers: HostModifiers,
-}
-
-impl HostKey {
-    /// A key event.
-    pub const fn new(code: HostKeyCode, kind: KeyEventKind, modifiers: HostModifiers) -> Self {
-        Self {
-            code,
-            kind,
-            modifiers,
-        }
-    }
-}
-
-/// What a key does in a [`HostKey`] event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum KeyEventKind {
-    /// It went down.
-    Press,
-    /// It is held down.
-    Repeat,
-    /// It came up.
-    Release,
-}
-
-/// A key a host reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum HostKeyCode {
-    /// A key an app can be told about.
-    Key(KeyCode),
-    /// A modifier on its own.
-    Modifier(ModifierKey),
-    /// Any other key, such as a lock or a media key. Its event still tells the modifiers held.
-    Other,
-}
-
-/// A modifier key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum ModifierKey {
-    /// Left Shift.
-    LeftShift,
-    /// Right Shift.
-    RightShift,
-    /// Left Control.
-    LeftControl,
-    /// Right Control.
-    RightControl,
-    /// Left Alt.
-    LeftAlt,
-    /// Right Alt, where it is not AltGr.
-    RightAlt,
-    /// Left Super: the Windows or Command key.
-    LeftSuper,
-    /// Right Super.
-    RightSuper,
-    /// AltGr.
-    AltGraph,
-    /// A modifier an app is not told about, such as Hyper.
-    Other,
-}
-
-/// The modifiers held during an event.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub struct HostModifiers {
-    /// Control.
-    pub ctrl: bool,
-    /// Alt.
-    pub alt: bool,
-    /// Shift.
-    pub shift: bool,
-    /// Super: the Windows or Command key.
-    pub super_key: bool,
-    /// One an app is not told about, such as Hyper.
-    pub other: bool,
-}
-
-impl HostModifiers {
-    /// None held.
-    pub const NONE: Self = Self {
-        ctrl: false,
-        alt: false,
-        shift: false,
-        super_key: false,
-        other: false,
-    };
-
-    /// The modifiers an app is told about.
-    pub(crate) fn key_mods(self) -> KeyMods {
-        KeyMods {
-            ctrl: self.ctrl,
-            alt: self.alt,
-            shift: self.shift,
-            super_key: self.super_key,
-            alt_side: crate::AltSide::Unknown,
-        }
-    }
-}
-
-impl From<KeyMods> for HostModifiers {
-    fn from(mods: KeyMods) -> Self {
-        Self {
-            ctrl: mods.ctrl,
-            alt: mods.alt,
-            shift: mods.shift,
-            super_key: mods.super_key,
-            other: false,
-        }
-    }
-}
-
 /// A pointer event, at a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -203,7 +82,7 @@ pub struct HostPointer {
     /// Where in the cell it is, in pixels from the top-left, when the host knows.
     pub sub_cell: Option<(u16, u16)>,
     /// The modifiers held.
-    pub modifiers: HostModifiers,
+    pub modifiers: KeyMods,
 }
 
 impl HostPointer {
@@ -214,7 +93,7 @@ impl HostPointer {
             column,
             row,
             sub_cell: None,
-            modifiers: HostModifiers::NONE,
+            modifiers: KeyMods::NONE,
         }
     }
 }
@@ -236,7 +115,7 @@ pub struct HostScroll {
     /// Where in the cell the pointer is, in pixels from the top-left, when the host knows.
     pub sub_cell: Option<(u16, u16)>,
     /// The modifiers held.
-    pub modifiers: HostModifiers,
+    pub modifiers: KeyMods,
 }
 
 impl HostScroll {
@@ -247,7 +126,7 @@ impl HostScroll {
             column,
             row,
             sub_cell: None,
-            modifiers: HostModifiers::NONE,
+            modifiers: KeyMods::NONE,
         }
     }
 }

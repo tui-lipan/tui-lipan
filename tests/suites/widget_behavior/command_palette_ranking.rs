@@ -61,10 +61,7 @@ fn name_matches_rank_above_description_matches_across_categories() {
     backend.render();
     for ch in "theme".chars() {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
         backend.render();
     }

@@ -804,13 +804,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -820,13 +820,13 @@ mod tests {
 
         ctx.selection = Some("copy me".to_string());
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -860,13 +860,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -912,13 +912,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -962,13 +962,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('v'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('v'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1003,13 +1003,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('x'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1019,13 +1019,13 @@ mod tests {
 
         ctx.selection = Some("cut".to_string());
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('x'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1063,14 +1063,14 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('i'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('i'),
+                KeyMods {
                     ctrl: true,
                     shift: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1112,14 +1112,14 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('i'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('i'),
+                KeyMods {
                     ctrl: true,
                     shift: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1159,14 +1159,14 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('i'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('i'),
+                KeyMods {
                     ctrl: true,
                     shift: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1210,13 +1210,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('v'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('v'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1260,13 +1260,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('v'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('v'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1312,13 +1312,13 @@ mod tests {
         };
 
         let outcome = dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('v'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('v'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,
@@ -1368,13 +1368,13 @@ mod tests {
             };
 
             let outcome = dispatch_clipboard(
-                KeyEvent {
-                    code: KeyCode::Char('v'),
-                    mods: KeyMods {
+                KeyEvent::new(
+                    KeyCode::Char('v'),
+                    KeyMods {
                         ctrl: true,
                         ..KeyMods::default()
                     },
-                },
+                ),
                 &keymap,
                 &mut ctx,
                 &clipboard,
@@ -1423,13 +1423,13 @@ mod tests {
         };
 
         dispatch_clipboard(
-            KeyEvent {
-                code: KeyCode::Char('v'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('v'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
+            ),
             &keymap,
             &mut ctx,
             &clipboard,

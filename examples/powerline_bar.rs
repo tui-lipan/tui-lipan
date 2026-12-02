@@ -359,10 +359,7 @@ mod tests {
                 h: 20,
             });
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('n'),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char('n'), KeyMods::NONE))
                 .unwrap();
             backend.render();
             let grid = backend.capture_frame().to_fixed_grid();

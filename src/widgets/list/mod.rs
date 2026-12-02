@@ -2704,10 +2704,7 @@ mod tests {
     use crate::core::event::{KeyCode, KeyEvent, KeyMods};
     use crate::layout::hash::element_layout_hash;
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn fixture_items() -> Vec<ListItem> {

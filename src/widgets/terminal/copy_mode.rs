@@ -474,10 +474,7 @@ mod tests {
     };
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: Default::default(),
-        }
+        KeyEvent::new(code, Default::default())
     }
 
     #[test]
@@ -558,10 +555,7 @@ mod tests {
     #[test]
     fn ctrl_page_motions_and_g_commands_use_copy_mode_bounds() {
         let mut mode = TerminalCopyMode::new(2, 0, 0);
-        let ctrl_u = KeyEvent {
-            code: KeyCode::Char('u'),
-            mods: crate::core::event::KeyMods::CTRL,
-        };
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), crate::core::event::KeyMods::CTRL);
         assert_eq!(mode.handle_key(ctrl_u, GRID), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (0, 0));
 
@@ -672,42 +666,30 @@ mod tests {
                 ..KeyMods::NONE
             },
         ] {
-            let key = KeyEvent {
-                code: KeyCode::Char('h'),
-                mods,
-            };
+            let key = KeyEvent::new(KeyCode::Char('h'), mods);
             assert_eq!(mode.handle_key(key, grid), CopyModeAction::Ignored);
             assert_eq!(mode.cursor(), (1, 2));
         }
 
-        let ctrl_shift_u = KeyEvent {
-            code: KeyCode::Char('u'),
-            mods: KeyMods {
+        let ctrl_shift_u = KeyEvent::new(
+            KeyCode::Char('u'),
+            KeyMods {
                 ctrl: true,
                 shift: true,
                 ..KeyMods::NONE
             },
-        };
+        );
         assert_eq!(mode.handle_key(ctrl_shift_u, grid), CopyModeAction::Ignored);
 
-        let ctrl_u = KeyEvent {
-            code: KeyCode::Char('u'),
-            mods: KeyMods::CTRL,
-        };
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyMods::CTRL);
         assert_eq!(mode.handle_key(ctrl_u, grid), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (0, 2));
 
-        let ctrl_d = KeyEvent {
-            code: KeyCode::Char('d'),
-            mods: KeyMods::CTRL,
-        };
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyMods::CTRL);
         assert_eq!(mode.handle_key(ctrl_d, grid), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (2, 2));
 
-        let shifted_g = KeyEvent {
-            code: KeyCode::Char('G'),
-            mods: KeyMods::SHIFT,
-        };
+        let shifted_g = KeyEvent::new(KeyCode::Char('G'), KeyMods::SHIFT);
         assert_eq!(mode.handle_key(shifted_g, grid), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (3, 2));
     }

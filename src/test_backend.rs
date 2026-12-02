@@ -441,7 +441,7 @@ where
     /// handled; that work is not counted here so browser embeddings can use the return value for
     /// `preventDefault` without stealing shortcuts when unrelated updates flush.
     pub fn send_key(&mut self, key: KeyEvent) -> Result<bool> {
-        self.press_key(key, false)
+        self.press_key(key)
     }
 
     /// Inject a terminal's auto-repeat of a held key, as the Kitty keyboard protocol reports it.
@@ -450,12 +450,12 @@ where
     /// [`CommandBuilder::repeatable(false)`](crate::CommandBuilder::repeatable) is consumed
     /// without running the command.
     pub fn send_key_repeat(&mut self, key: KeyEvent) -> Result<bool> {
-        self.press_key(key, true)
+        self.press_key(key.with_kind(crate::KeyEventKind::Repeat))
     }
 
-    fn press_key(&mut self, key: KeyEvent, repeat: bool) -> Result<bool> {
+    fn press_key(&mut self, key: KeyEvent) -> Result<bool> {
         let mut dirty = DirtyTracker::default();
-        let handled = self.runner.press_key(key, repeat, &mut dirty);
+        let handled = self.runner.press_key(key, &mut dirty);
         self.show(dirty)?;
         Ok(handled)
     }
@@ -1383,13 +1383,13 @@ mod tests {
             crate::PasteShiftInsertBehavior::Clipboard
         );
 
-        let matches = backend.runner.keymap.matches(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods {
+        let matches = backend.runner.keymap.matches(KeyEvent::new(
+            KeyCode::Insert,
+            KeyMods {
                 shift: true,
                 ..KeyMods::NONE
             },
-        });
+        ));
         assert!(
             matches
                 .iter()
@@ -1413,13 +1413,13 @@ mod tests {
             })
             .unwrap();
 
-        let ctrl_c = backend.runner.keymap.matches(KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let ctrl_c = backend.runner.keymap.matches(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::NONE
             },
-        });
+        ));
         assert!(ctrl_c.iter().all(|binding| binding.action != Action::Copy));
         assert!(
             !backend
@@ -1434,13 +1434,13 @@ mod tests {
     #[test]
     fn clipboard_config_set_during_init_applies_before_the_first_input() {
         let backend = TestBackend::new(InitClipboardHarness);
-        let ctrl_c = backend.runner.keymap.matches(KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let ctrl_c = backend.runner.keymap.matches(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::NONE
             },
-        });
+        ));
 
         assert!(ctrl_c.iter().all(|binding| binding.action != Action::Copy));
     }
@@ -2757,10 +2757,7 @@ mod tests {
         let mut backend = TestBackend::new(TabStoplessModalHarness);
         assert!(backend.focus_key(&Key::from("only")));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::default()))
             .unwrap();
         assert_eq!(backend.state().text(), "x");
     }
@@ -2789,10 +2786,7 @@ mod tests {
         assert_eq!(backend.focused_key(), Some(&Key::from("capture")));
         for code in [KeyCode::Char('a'), KeyCode::Tab, KeyCode::F(5)] {
             backend
-                .send_key(KeyEvent {
-                    code,
-                    mods: KeyMods::default(),
-                })
+                .send_key(KeyEvent::new(code, KeyMods::default()))
                 .unwrap();
         }
         let codes = backend
@@ -2827,10 +2821,7 @@ mod tests {
                 .build(),
         );
 
-        let plain_b = KeyEvent {
-            code: KeyCode::Char('b'),
-            mods: KeyMods::NONE,
-        };
+        let plain_b = KeyEvent::new(KeyCode::Char('b'), KeyMods::NONE);
         let sent = [ctrl_key('x'), plain_b, ctrl_key('a')];
         for event in sent {
             assert!(backend.send_key(event).unwrap());
@@ -3168,17 +3159,11 @@ mod tests {
     }
 
     fn plain_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char(c), KeyMods::default())
     }
 
     fn plain_code(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn app_commands_first() -> crate::app::context::App {
@@ -3187,13 +3172,13 @@ mod tests {
     }
 
     fn ctrl_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(c),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     struct Counter;
@@ -3502,7 +3487,7 @@ mod tests {
         backend
             .runner
             .key_dispatch_state
-            .release_stale_hold(plain_key('g'), true);
+            .release_stale_hold(plain_key('g').with_kind(crate::KeyEventKind::Repeat));
         assert!(
             backend.runner.key_dispatch_state.held_shortcut.is_some(),
             "a repeat of the owned key keeps it"
@@ -3510,7 +3495,7 @@ mod tests {
         backend
             .runner
             .key_dispatch_state
-            .release_stale_hold(plain_key('g'), false);
+            .release_stale_hold(plain_key('g'));
         assert!(
             backend.runner.key_dispatch_state.held_shortcut.is_none(),
             "a fresh press of the same key ends it"
@@ -3606,10 +3591,7 @@ mod tests {
 
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::default()))
             .expect("esc cancels");
         std::thread::sleep(delay + std::time::Duration::from_millis(20));
         assert!(!backend.runner.core.ctx.command_chord_pending());
@@ -3966,10 +3948,7 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("enter should dispatch")
         );
         assert!(
@@ -3990,10 +3969,7 @@ mod tests {
         let mut backend = focused_button_backend(ButtonActivationRoot::with_handling_key());
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("enter should dispatch");
 
         assert!(handled);
@@ -4006,10 +3982,7 @@ mod tests {
         let mut backend = focused_button_backend(ButtonActivationRoot::with_nonhandling_key());
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("enter should dispatch");
 
         assert!(handled);
@@ -4022,10 +3995,7 @@ mod tests {
         let mut backend = focused_button_backend(ButtonActivationRoot::disabled());
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("enter should dispatch");
 
         assert!(!handled);
@@ -4038,18 +4008,12 @@ mod tests {
 
         assert!(
             !backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::CTRL,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
                 .expect("modified enter should dispatch")
         );
         assert!(
             !backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(' '),
-                    mods: KeyMods::SHIFT,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(' '), KeyMods::SHIFT))
                 .expect("modified space should dispatch")
         );
         assert!(backend.state().clicks.is_empty());
@@ -4473,10 +4437,7 @@ mod tests {
             child_seen: Rc::clone(&child_seen),
         });
         backend.render();
-        let key = KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods::NONE,
-        };
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE);
         assert!(backend.focus_key(&Key::from("first")));
         backend.render();
 
@@ -4925,10 +4886,7 @@ mod tests {
         backend.runner.focus.focused_key = Some(Key::from("bubble-child"));
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('x'), Default::default()))
             .expect("send_key should succeed");
 
         assert!(handled);
@@ -5775,10 +5733,7 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Esc,
-                    mods: Default::default(),
-                })
+                .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
                 .expect("escape key succeeds")
         );
         assert_eq!(
@@ -5820,10 +5775,7 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Esc,
-                    mods: Default::default(),
-                })
+                .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
                 .expect("visual escape succeeds")
         );
         assert!(
@@ -5988,10 +5940,7 @@ mod tests {
         );
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
 
         let committed = backend.capture_frame();
@@ -6265,10 +6214,7 @@ mod tests {
         }
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
         let committed = backend.capture_frame();
         assert_eq!(committed.cell(20, 0).symbol, "[");
@@ -6294,10 +6240,7 @@ mod tests {
         assert!(pending.to_fixed_grid_lines()[usize::from(search_y)].starts_with("  al"));
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
             .expect("escape cancels search");
 
         let cancelled = backend.capture_frame();
@@ -6325,10 +6268,7 @@ mod tests {
         backend.send_key(char_key('a')).expect("query key succeeds");
         backend.send_key(char_key('l')).expect("query key succeeds");
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
 
         let committed = backend.capture_frame();
@@ -6338,10 +6278,7 @@ mod tests {
         assert!(committed_rows[0].contains("alpha beta alpha [2/2]"));
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
             .expect("escape hides committed search");
         let hidden = backend.capture_frame();
         let hidden_rows = hidden.to_fixed_grid_lines();
@@ -6388,10 +6325,7 @@ mod tests {
         assert_ne!(pending.cell(14, 0).bg, Color::Blue);
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
         backend
             .send_key(char_key('n'))
@@ -6499,10 +6433,7 @@ mod tests {
     }
 
     fn page_down() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::PageDown,
-            mods: Default::default(),
-        }
+        KeyEvent::new(KeyCode::PageDown, Default::default())
     }
 
     struct AdvanceSmoothScrollHarness;
@@ -7479,10 +7410,7 @@ mod tests {
     }
 
     fn char_key(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: Default::default(),
-        }
+        KeyEvent::new(KeyCode::Char(ch), Default::default())
     }
 
     #[test]
@@ -7515,10 +7443,7 @@ mod tests {
         assert!(changes.borrow().is_empty());
 
         let dismissed = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
             .expect("dismiss should succeed");
         assert!(dismissed);
         assert!(backend.focused().is_some());

@@ -53,7 +53,7 @@ for widget focus.
 CSI `?1004` focus reporting receives its own host sequences.
 
 `on_modifiers_changed` reports the effective set of physically
-held Ctrl, Alt, Shift, and Super keys, including physical Alt side when available. Call
+held Ctrl, Alt, Shift, and Super keys; which side is held is on each `KeyEvent`. Call
 `ctx.set_modifier_key_reporting(true)` while an overlay needs physical modifier identity or captures
 shortcuts, and disable it when the overlay closes. Fullscreen Unix input decodes associated text,
 so shifted, composed, and AltGr text remains usable while reporting is enabled. Unix inline
