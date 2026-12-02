@@ -141,6 +141,8 @@ pub(crate) struct Node {
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override carried by a composite widget.
     pub(crate) semantic_expanded: Option<bool>,
+    /// Live-region politeness override.
+    pub(crate) semantic_live: Option<crate::automation::SemanticLive>,
     /// Whether semantic output must redact this node's value.
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
@@ -283,6 +285,7 @@ impl Node {
             semantic_name: None,
             semantic_selected: None,
             semantic_expanded: None,
+            semantic_live: None,
             semantic_value_sensitive: false,
             pointer_focus: true,
             pointer_shape: None,
@@ -306,6 +309,7 @@ impl Node {
         self.semantic_name = None;
         self.semantic_selected = None;
         self.semantic_expanded = None;
+        self.semantic_live = None;
         self.semantic_value_sensitive = false;
         self.pointer_focus = true;
         self.pointer_shape = None;

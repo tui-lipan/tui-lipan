@@ -17,8 +17,9 @@ pub use operation::{
 };
 pub use selector::{Selector, SelectorMatch};
 pub use semantic::{
-    SemanticAction, SemanticChecked, SemanticIter, SemanticNode, SemanticRole, SemanticTree,
-    SemanticValue, ValueSensitivity,
+    SemanticAction, SemanticChecked, SemanticIter, SemanticLive, SemanticNode, SemanticNodeId,
+    SemanticRange, SemanticRole, SemanticText, SemanticTextLine, SemanticTextPosition,
+    SemanticTree, SemanticValue, ValueSensitivity,
 };
 pub use session::{AutomationOptions, AutomationSession, AutomationSnapshot};
 

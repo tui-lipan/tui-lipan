@@ -503,6 +503,7 @@ struct ElementMetadata {
     semantic_name: Option<Arc<str>>,
     semantic_selected: Option<bool>,
     semantic_expanded: Option<bool>,
+    semantic_live: Option<crate::automation::SemanticLive>,
     semantic_value_sensitive: bool,
     pointer_shape: Option<crate::style::PointerShape>,
     host_drag: Option<crate::dnd::HostDragSource>,
@@ -523,6 +524,7 @@ impl ElementMetadata {
             semantic_name: self.semantic_name,
             semantic_selected: self.semantic_selected,
             semantic_expanded: self.semantic_expanded,
+            semantic_live: self.semantic_live,
             semantic_value_sensitive: self.semantic_value_sensitive,
             pointer_shape: self.pointer_shape,
             host_drag: self.host_drag,
@@ -552,6 +554,9 @@ impl ElementMetadata {
         }
         if self.semantic_expanded.is_some() {
             element.semantic_expanded = self.semantic_expanded;
+        }
+        if self.semantic_live.is_some() {
+            element.semantic_live = self.semantic_live;
         }
         element.semantic_value_sensitive |= self.semantic_value_sensitive;
         element.pointer_shape = element.pointer_shape.or(self.pointer_shape);
@@ -1395,6 +1400,7 @@ impl ComponentRegistry {
                 semantic_name,
                 semantic_selected,
                 semantic_expanded,
+                semantic_live,
                 semantic_value_sensitive,
                 pointer_shape,
                 host_drag,
@@ -1409,6 +1415,7 @@ impl ComponentRegistry {
                 semantic_name,
                 semantic_selected,
                 semantic_expanded,
+                semantic_live,
                 semantic_value_sensitive,
                 pointer_shape,
                 host_drag,
@@ -1546,6 +1553,7 @@ impl ComponentRegistry {
             semantic_name,
             semantic_selected,
             semantic_expanded,
+            semantic_live,
             semantic_value_sensitive,
             pointer_shape,
             host_drag,
@@ -1560,6 +1568,7 @@ impl ComponentRegistry {
             semantic_name,
             semantic_selected,
             semantic_expanded,
+            semantic_live,
             semantic_value_sensitive,
             pointer_shape,
             host_drag,

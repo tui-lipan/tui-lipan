@@ -430,6 +430,11 @@ impl TerminalScreenHandle {
             .map(|screen| (screen.cols, screen.rows))
     }
 
+    /// The screen's OSC title, or `None` when unset or while it is being written to.
+    pub(crate) fn title(&self) -> Option<String> {
+        self.0.try_borrow().ok().and_then(|screen| screen.title())
+    }
+
     /// Current input modes, read directly without constructing a render snapshot.
     pub fn key_modes(&self) -> TerminalKeyModes {
         self.0.borrow().key_modes()

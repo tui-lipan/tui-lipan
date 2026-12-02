@@ -96,6 +96,8 @@ pub struct Element {
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override used by composites.
     pub(crate) semantic_expanded: Option<bool>,
+    /// Optional live-region politeness override.
+    pub(crate) semantic_live: Option<crate::automation::SemanticLive>,
     /// Whether automation must redact this widget's value.
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
@@ -130,6 +132,7 @@ impl Element {
             semantic_name: None,
             semantic_selected: None,
             semantic_expanded: None,
+            semantic_live: None,
             semantic_value_sensitive: false,
             pointer_focus: true,
             pointer_shape: None,
@@ -192,7 +195,8 @@ impl Element {
         self
     }
 
-    pub(crate) fn semantic_name(mut self, name: impl Into<Arc<str>>) -> Self {
+    /// Set an explicit accessible name for this element.
+    pub fn semantic_name(mut self, name: impl Into<Arc<str>>) -> Self {
         self.semantic_name = Some(name.into());
         self
     }
@@ -204,6 +208,13 @@ impl Element {
 
     pub(crate) fn semantic_expanded(mut self, expanded: bool) -> Self {
         self.semantic_expanded = Some(expanded);
+        self
+    }
+
+    /// Mark this element as an accessibility live region so assistive technologies announce
+    /// changes without moving focus.
+    pub fn semantic_live(mut self, live: crate::automation::SemanticLive) -> Self {
+        self.semantic_live = Some(live);
         self
     }
 
