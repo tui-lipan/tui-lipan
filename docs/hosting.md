@@ -136,7 +136,10 @@ these, and the run loop sees nothing else of it.
   calls lines) scrolls as `ScrollUp` does, `scroll_wheel_multiplier` included, once it comes to one.
   `ScrollDelta::Pixels` scrolls one line for each cell height, or column for each cell width, whatever
   the multiplier, and tells a program in a pane that has the mouse of a notch for each line. Positive
-  is up and left. A program is not told of horizontal scrolling.
+  is up and left. A program is not told of horizontal scrolling. On multi-surface hosts
+  (`max_surfaces > 1`), sub-cell pixel remainders in `ScrollView`, `List`, `DocumentView` and
+  `TextArea` promote the inner viewport to a clipped surface whose `origin` moves by physical pixels
+  without damaging cells, then smoothly settle onto the nearest cell boundary when input pauses.
 - `FilesDropped` has no position, which most windows do not tell (`Component::on_files_dropped`). A
   host that knows sends `DragAndDrop` events.
 - `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an

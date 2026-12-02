@@ -313,7 +313,7 @@ fn whole_glyphs(row: &[Cell], mut columns: Range<u16>) -> Range<u16> {
     columns
 }
 
-/// Stable identity of a split overlay surface across frames.
+/// Stable identity of a split surface across frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum OverlaySurfaceKey {
     /// A managed overlay entry (e.g. toast) whose [`OverlayId`] is monotonic.
@@ -321,6 +321,9 @@ pub(crate) enum OverlaySurfaceKey {
     /// A declarative portal or popover content root whose generational [`NodeId`] stays stable
     /// while mounted.
     Node(NodeId),
+    /// A scroll view (`ScrollView`, `List`, `DocumentView`, or `TextArea`) promoted to its own
+    /// surface while pixel-scrolling at a non-zero sub-cell offset.
+    Scroll(NodeId),
 }
 
 /// One painted overlay surface handed from the renderer to [`Presentation`].

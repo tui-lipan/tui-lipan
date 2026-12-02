@@ -257,7 +257,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     fn finish_scroll(&mut self, burst: PointerBurst, dirty: &mut DirtyTracker) {
-        self.forget_scroll();
+        self.forget_scroll(dirty);
         // A scrolled view is re-reconciled from the cached element tree so newly visible children
         // are laid out, and a scrolled terminal is only repainted; neither reruns view().
         self.scroll_wheel(burst.mouse, Wheel::notches(burst.count), dirty);

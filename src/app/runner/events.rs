@@ -1070,7 +1070,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn apply_pointer_leave(&mut self, dirty: &mut super::DirtyTracker) {
-        self.forget_scroll();
+        self.forget_scroll(dirty);
         let overlays = std::rc::Rc::clone(&self.core.overlay_manager);
         let hover_dirty = mouse::release_pointer_hover(
             &mut self.mouse,

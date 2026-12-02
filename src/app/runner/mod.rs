@@ -87,7 +87,7 @@ mod overlay;
 mod pass;
 mod pointer_burst;
 mod render_service;
-mod scroll_input;
+pub(crate) mod scroll_input;
 mod scroll_optimize;
 mod semantic_actions;
 mod surface_driver;
@@ -294,6 +294,9 @@ pub struct AppRunner<C: Component> {
     shift_pause: crate::app::input::convert::ShiftPause,
     pointer_modifiers: crate::app::input::convert::PointerModifiers,
     scroll_left: scroll_input::ScrollLeft,
+    pixel_scroll: scroll_input::PixelScrollState,
+    /// Maximum presentation surfaces supported by the active host (`1` on terminal).
+    pub(crate) max_surfaces: usize,
     /// Messages were left to process.
     behind: bool,
     /// How many messages have been taken from the queue.
@@ -689,6 +692,8 @@ impl<C: Component> AppRunner<C> {
             shift_pause: Default::default(),
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
+            pixel_scroll: Default::default(),
+            max_surfaces: 1,
             behind: false,
             messages_taken: 0,
             drag,

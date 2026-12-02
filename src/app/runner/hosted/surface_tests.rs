@@ -8,8 +8,8 @@ use crate::capture::{CellModifiers, CursorShape};
 use crate::core::component::Component;
 use crate::core::event::MouseButton;
 use crate::host::{
-    BackdropTransform, Damage, HostEvent, HostPointer, HostPointerKind, HostProfile, Hyperlink,
-    PixelSize, PresentOutcome, PresentationFrame, SurfaceId, Wait,
+    BackdropTransform, Damage, HostEvent, HostPointer, HostPointerKind, HostProfile, HostScroll,
+    Hyperlink, PixelSize, PresentOutcome, PresentationFrame, ScrollDelta, SurfaceId, Wait,
 };
 use crate::prelude::*;
 use crate::{CellEffect, EffectCell, EffectContext};
@@ -1294,4 +1294,312 @@ fn compositable_dim_backdrop_animates_without_damaging_cells() {
     }
     assert!(exit_dim_steps.len() >= 4);
     assert!(exit_dim_steps.windows(2).all(|w| w[1] < w[0]));
+}
+
+fn pixel_scroll_event(col: u16, row: u16, x: f64, y: f64) -> HostEvent {
+    HostEvent::Scroll(HostScroll::new(ScrollDelta::Pixels { x, y }, col, row))
+}
+
+#[derive(Clone, Copy)]
+enum ScrollWidgetKind {
+    ScrollView,
+    List,
+    DocumentView,
+    TextArea,
+}
+
+struct ScrollViewsTestApp {
+    kind: ScrollWidgetKind,
+}
+
+impl Component for ScrollViewsTestApp {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, (): &()) {}
+
+    fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        let content: Element = match self.kind {
+            ScrollWidgetKind::ScrollView => ScrollView::new()
+                .border(true)
+                .children((0..40).map(|i| {
+                    Text::new(format!(
+                        "ScrollView line {i:02} — wide text for horizontal pixel scroll checking"
+                    ))
+                    .into()
+                }))
+                .into(),
+            ScrollWidgetKind::List => List::new()
+                .border(true)
+                .items((0..40).map(|i| ListItem::new(format!("List item {i:02}"))))
+                .into(),
+            ScrollWidgetKind::DocumentView => {
+                let text = (0..40)
+                    .map(|i| {
+                        format!(
+                            "Document line {i:02}: alpha beta gamma delta epsilon zeta eta theta iota"
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                DocumentView::new(text)
+                    .border(true)
+                    .line_numbers(true)
+                    .wrap(false)
+                    .h_scrollbar(true)
+                    .into()
+            }
+            ScrollWidgetKind::TextArea => {
+                let text = (0..40)
+                    .map(|i| {
+                        format!(
+                            "Editor line {i:02}: fn main() {{ println!(\"pixel scroll {i}\"); }} // wide"
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                TextArea::new(text)
+                    .border(true)
+                    .line_numbers(true)
+                    .wrap(false)
+                    .h_scrollbar(true)
+                    .into()
+            }
+        };
+        VStack::new()
+            .child(Text::new("Header chrome"))
+            .child(content)
+            .into()
+    }
+}
+
+#[test]
+fn pixel_scroll_moves_surface_origin_with_zero_cell_damage_and_settles_on_all_scroll_views() {
+    for kind in [
+        ScrollWidgetKind::ScrollView,
+        ScrollWidgetKind::List,
+        ScrollWidgetKind::DocumentView,
+        ScrollWidgetKind::TextArea,
+    ] {
+        let mut multi = make_host(ScrollViewsTestApp { kind }, 50, 14, 16);
+        let initial_flat = drive_to_rest(&mut multi);
+        assert_eq!(multi.advance().unwrap(), Wait::Idle);
+
+        // Step 1: -6 px (< half of 20 px cell height) promotes a clipped scroll surface.
+        multi.dispatch(pixel_scroll_event(10, 5, 0.0, -6.0));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        let (clip_y, scroll_id) = {
+            let frame = multi.frame().unwrap().expect("first pixel scroll frame");
+            assert_eq!(frame.surfaces.len(), 2, "scroll view must split on host");
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            let scroll = &frame.surfaces[1];
+            assert_eq!(scroll.origin.y, scroll.clip.y - 6);
+            assert!(scroll.clip.height > 0);
+            let bottom_row: String = scroll
+                .cells
+                .row(scroll.cells.height() - 1)
+                .map(|c| c.symbol())
+                .collect();
+            assert!(
+                !bottom_row.trim().is_empty(),
+                "overscanned bottom row must be painted so peeking content is visible"
+            );
+            let res = (scroll.clip.y, scroll.id);
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+            res
+        };
+
+        // Step 2: -8 px more (total -14 px, >= half a cell) moves origin with 0 cell damage.
+        multi.dispatch(pixel_scroll_event(10, 5, 0.0, -8.0));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        {
+            let frame = multi.frame().unwrap().expect("second pixel scroll frame");
+            assert_eq!(frame.surfaces.len(), 2);
+            assert_eq!(frame.surfaces[1].id, scroll_id);
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+            assert_eq!(frame.surfaces[1].origin.y, clip_y - 14);
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+        }
+
+        // Step 3: reversing +2 px smoothly moves to -12 px instead of jumping to +2 px.
+        multi.dispatch(pixel_scroll_event(10, 5, 0.0, 2.0));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        {
+            let frame = multi.frame().unwrap().expect("reversed pixel scroll frame");
+            assert_eq!(frame.surfaces.len(), 2);
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+            assert_eq!(frame.surfaces[1].origin.y, clip_y - 12);
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+        }
+
+        // Pause 90 ms to enter settle; ease-out frames move origin toward -20 px with 0 cell damage.
+        multi.advance_clock(Duration::from_millis(95));
+        let _ = multi.advance().unwrap();
+        let mut settle_ys = Vec::new();
+        let mut settled_flat = None;
+        for _ in 0..12 {
+            multi.advance_clock(Duration::from_millis(20));
+            if multi.advance().unwrap() == Wait::Now
+                && let Some(frame) = multi.frame().unwrap()
+            {
+                if frame.surfaces.len() == 2 {
+                    assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+                    assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+                    settle_ys.push(frame.surfaces[1].origin.y);
+                } else {
+                    settled_flat = Some(flatten_frame(&frame));
+                }
+                let gen_id = frame.generation;
+                drop(frame);
+                multi.presented(gen_id, PresentOutcome::Presented);
+            }
+        }
+        assert!(
+            !settle_ys.is_empty() && settle_ys.windows(2).all(|w| w[1] <= w[0]),
+            "settle must ease monotonically toward the next cell boundary: {settle_ys:?}"
+        );
+
+        // Once settled, scroll surface drops, app is idle, and frame matches a 1-row cell scroll.
+        let settled_flat = settled_flat.unwrap_or_else(|| {
+            multi.advance_clock(Duration::from_millis(200));
+            drive_to_rest(&mut multi)
+        });
+        assert_eq!(multi.advance().unwrap(), Wait::Idle);
+        assert_ne!(settled_flat, initial_flat, "must commit 1-row scroll");
+
+        let mut single = make_host(ScrollViewsTestApp { kind }, 50, 14, 1);
+        let _ = drive_to_rest(&mut single);
+        single.dispatch(pixel_scroll_event(10, 5, 0.0, -20.0));
+        let expected_flat = drive_to_rest(&mut single);
+        assert_eq!(
+            settled_flat, expected_flat,
+            "settled pixel scroll must match single-surface 1-row scroll cell for cell"
+        );
+    }
+}
+
+#[test]
+fn pixel_scroll_below_half_cell_settles_back_to_zero_without_scrolling() {
+    let mut multi = make_host(
+        ScrollViewsTestApp {
+            kind: ScrollWidgetKind::List,
+        },
+        50,
+        14,
+        16,
+    );
+    let initial_flat = drive_to_rest(&mut multi);
+
+    multi.dispatch(pixel_scroll_event(10, 5, 0.0, -6.0));
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let frame = multi.frame().unwrap().expect("pixel scroll frame");
+    assert_eq!(frame.surfaces.len(), 2);
+    let gen_id = frame.generation;
+    drop(frame);
+    multi.presented(gen_id, PresentOutcome::Presented);
+
+    multi.advance_clock(Duration::from_millis(300));
+    let settled_flat = drive_to_rest(&mut multi);
+    assert_eq!(multi.advance().unwrap(), Wait::Idle);
+    assert_eq!(settled_flat, initial_flat);
+}
+
+#[test]
+fn horizontal_pixel_scroll_pins_gutter_on_document_view_and_text_area() {
+    for kind in [ScrollWidgetKind::DocumentView, ScrollWidgetKind::TextArea] {
+        let mut multi = make_host(ScrollViewsTestApp { kind }, 50, 14, 16);
+        let _ = drive_to_rest(&mut multi);
+
+        // Vertical scroll includes the gutter (clip.x starts right inside the 1-cell border).
+        multi.dispatch(pixel_scroll_event(20, 5, 0.0, -4.0));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        let v_clip_x = {
+            let frame = multi.frame().unwrap().expect("v-scroll");
+            assert_eq!(frame.surfaces.len(), 2);
+            let x = frame.surfaces[1].clip.x;
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+            x
+        };
+        multi.advance_clock(Duration::from_millis(300));
+        let _ = drive_to_rest(&mut multi);
+
+        // Horizontal scroll pins the line-number gutter on surface 0 (clip.x is shifted right).
+        multi.dispatch(pixel_scroll_event(20, 5, -4.0, 0.0));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        let frame = multi.frame().unwrap().expect("h-scroll");
+        assert_eq!(frame.surfaces.len(), 2);
+        assert!(
+            frame.surfaces[1].clip.x > v_clip_x,
+            "horizontal scroll clip.x ({}) must sit right of gutter (v_clip_x={v_clip_x})",
+            frame.surfaces[1].clip.x
+        );
+        assert_eq!(frame.surfaces[1].origin.x, frame.surfaces[1].clip.x - 4);
+        let gen_id = frame.generation;
+        drop(frame);
+        multi.presented(gen_id, PresentOutcome::Presented);
+    }
+}
+
+struct ZStackOccludedScrollApp;
+
+impl Component for ZStackOccludedScrollApp {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, (): &()) {}
+
+    fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        ZStack::new()
+            .child(
+                ScrollView::new()
+                    .border(true)
+                    .children((0..30).map(|i| Text::new(format!("Row {i}")).into())),
+            )
+            .child(
+                VStack::new()
+                    .padding(2)
+                    .child(Text::new("Floating badge painted later")),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn zstack_later_overlapping_sibling_keeps_scroll_view_merged() {
+    let mut multi = make_host(ZStackOccludedScrollApp, 40, 12, 16);
+    let _ = drive_to_rest(&mut multi);
+
+    multi.dispatch(pixel_scroll_event(10, 5, 0.0, -6.0));
+    if multi.advance().unwrap() == Wait::Now
+        && let Some(frame) = multi.frame().unwrap()
+    {
+        assert_eq!(
+            frame.surfaces.len(),
+            1,
+            "scroll view overlapped by a later ZStack sibling must stay merged on surface 0"
+        );
+        let gen_id = frame.generation;
+        drop(frame);
+        multi.presented(gen_id, PresentOutcome::Presented);
+    }
 }

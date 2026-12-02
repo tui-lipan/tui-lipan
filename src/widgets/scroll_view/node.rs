@@ -136,6 +136,9 @@ pub struct ScrollViewNode {
     /// off-screen. Keyed by the child element's `Key`. Restored when the
     /// child scrolls back into view and gets a fresh node.
     pub offscreen_doc_selections: HashMap<Key, OffscreenDocSelection>,
+    /// Keep one overscan row above and below the viewport mounted while a multi-surface host is
+    /// pixel-scrolling this view.
+    pub(crate) pixel_scroll_overscan: bool,
 }
 
 /// Saved selection state for off-screen `DocumentView`(s) within a single

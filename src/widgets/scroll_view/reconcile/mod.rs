@@ -74,6 +74,7 @@ pub(crate) fn reconcile_scroll_view(
         mut wheel_scroll,
         old_viewport_snapshot,
         old_had_viewport_callback,
+        pixel_scroll_overscan,
     ) = if matches!(&tree.node(id).kind, NodeKind::ScrollView(_)) {
         let node_ref = tree.node_mut(id);
         let old_rect = node_ref.rect;
@@ -110,6 +111,7 @@ pub(crate) fn reconcile_scroll_view(
                 None
             },
             node.on_viewport_change.is_some(),
+            node.pixel_scroll_overscan,
         )
     } else {
         (
@@ -123,6 +125,7 @@ pub(crate) fn reconcile_scroll_view(
             SmoothScrollState::default(),
             KineticScrollState::default(),
             None,
+            false,
             false,
         )
     };
@@ -824,6 +827,7 @@ pub(crate) fn reconcile_scroll_view(
     };
     let h_scrollbar_active = horizontal_overflow && sv.h_scrollbar && h_max_offset > 0;
 
+    let overscan_rows = u16::from(pixel_scroll_overscan);
     let (mut visible_indices, mut visible_rects) = collect_visible_scroll_children(
         &sv.children,
         &content_layout,
@@ -835,6 +839,7 @@ pub(crate) fn reconcile_scroll_view(
             bottom_indicator,
             effective_offset,
             h_offset: effective_h_offset,
+            overscan_rows,
         },
     );
 
@@ -966,6 +971,7 @@ pub(crate) fn reconcile_scroll_view(
             layout_cache,
             virtual_cache,
             offscreen_doc_selections: HashMap::new(),
+            pixel_scroll_overscan,
         });
         std::mem::take(&mut node.children)
     };
@@ -1061,6 +1067,7 @@ pub(crate) fn reconcile_scroll_view(
                 bottom_indicator,
                 effective_offset,
                 h_offset: effective_h_offset,
+                overscan_rows,
             },
         );
         let synced_visible_geometry_changed =

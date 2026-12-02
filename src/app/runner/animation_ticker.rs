@@ -114,6 +114,7 @@ impl<C: Component> AppRunner<C> {
                 now,
             ),
             self.overlay_deadline(),
+            self.pixel_scroll_deadline(),
         ];
         deadlines.into_iter().flatten().min()
     }
@@ -262,6 +263,8 @@ impl<C: Component> AppRunner<C> {
             // Avoid large catch-up jumps when playback is paused.
             self.animation.last_image_tick = self.clock_now();
         }
+
+        self.tick_pixel_scroll(dirty);
 
         if self.caret_blinks() && self.clock_elapsed(self.animation.last_blink) >= BLINK_INTERVAL {
             self.animation.blink_visible = !self.animation.blink_visible;

@@ -154,13 +154,19 @@ impl<C: Component> AppRunner<C> {
         let area = frame.area();
         frame.buffer_mut().reset();
         let split_surfaces = screen.max_surfaces > 1 && trail.config.is_none();
+        let pixel_scroll = split_surfaces.then(|| self.active_pixel_scroll()).flatten();
         let mut overlay_cursor = None;
         self.with_render_context(&cursor_position, |ctx| {
             // The whole tree paints: every slot with a reader on screen is read now.
             self.core.ctx.env().animations.begin_paint();
             if split_surfaces {
-                let painted =
-                    render_host_surfaces(&mut frame, ctx, screen.max_surfaces, screen.cell);
+                let painted = render_host_surfaces(
+                    &mut frame,
+                    ctx,
+                    screen.max_surfaces,
+                    screen.cell,
+                    pixel_scroll,
+                );
                 presentation.painted(frame.buffer_mut(), ctx.extras.take());
                 presentation.set_overlays(painted.overlays);
                 overlay_cursor = painted.overlay_cursor;

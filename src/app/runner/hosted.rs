@@ -135,6 +135,7 @@ impl<C: Component> HostedApp<C> {
         // Images are the host's from the start: none is encoded for a terminal.
         runner.images =
             crate::backend::ratatui_backend::image_target::ImageTarget::host(profile.cell_size);
+        runner.max_surfaces = profile.max_surfaces.max(1);
         let (columns, rows) = (profile.columns.max(1), profile.rows.max(1));
         runner.mount(Rect {
             x: 0,

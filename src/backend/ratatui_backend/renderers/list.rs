@@ -1731,6 +1731,51 @@ pub(crate) fn render_list_node(
     rrect: ratatui::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
+    render_list_node_inner(
+        state,
+        node_id,
+        node,
+        list_node,
+        rect,
+        rrect,
+        clip_bounds,
+        None,
+    );
+}
+
+/// Render only the inner item rows of a `List` into an overscanned pixel-scroll surface.
+pub(crate) fn render_list_content_only(
+    state: &mut RenderState<'_, '_, '_>,
+    node_id: NodeId,
+    node: &crate::core::node::Node,
+    list_node: &crate::widgets::internal::ListNode,
+    rect: Rect,
+    rrect: ratatui::layout::Rect,
+    offset_override: usize,
+) {
+    render_list_node_inner(
+        state,
+        node_id,
+        node,
+        list_node,
+        rect,
+        rrect,
+        Some(rect),
+        Some(offset_override),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_list_node_inner(
+    state: &mut RenderState<'_, '_, '_>,
+    node_id: NodeId,
+    node: &crate::core::node::Node,
+    list_node: &crate::widgets::internal::ListNode,
+    rect: Rect,
+    rrect: ratatui::layout::Rect,
+    clip_bounds: Option<Rect>,
+    content_only_offset: Option<usize>,
+) {
     let is_focused = Some(node_id) == state.ctx.focused && !list_node.disabled;
     let is_hovered = Some(node_id) == state.ctx.hovered && !list_node.disabled;
     let pointer_item_hover_mouse = if state
@@ -1774,11 +1819,12 @@ pub(crate) fn render_list_node(
         None
     };
 
+    let content_only = content_only_offset.is_some();
     render_list(ListRenderParams {
         f: state.f,
         items: &list_node.items,
         selected: list_node.selected,
-        offset: list_node.offset,
+        offset: content_only_offset.unwrap_or(list_node.offset),
         style: with_theme_primary(theme, list_node.style),
         hover_style,
         item_hover_style,
@@ -1797,22 +1843,28 @@ pub(crate) fn render_list_node(
         selection_full_width: list_node.selection_full_width,
         item_horizontal_padding: list_node.item_horizontal_padding,
         header_horizontal_padding: list_node.header_horizontal_padding,
-        border: list_node.border,
+        border: !content_only && list_node.border,
         border_style: list_node.border_style,
-        title: list_node.title.as_deref(),
+        title: (!content_only)
+            .then_some(list_node.title.as_deref())
+            .flatten(),
         title_style: with_theme_primary(theme, list_node.title_style),
-        padding: list_node.padding,
-        scrollbar: list_node.scrollbar,
+        padding: if content_only {
+            Padding::default()
+        } else {
+            list_node.padding
+        },
+        scrollbar: !content_only && list_node.scrollbar,
         scrollbar_variant: list_node.scrollbar_variant,
         scrollbar_gap: list_node.scrollbar_gap,
         scrollbar_thumb: list_node.scrollbar_thumb,
         scrollbar_thumb_style,
         scrollbar_thumb_focus_style,
         scrollbar_track_style,
-        show_scroll_indicators: list_node.show_scroll_indicators,
+        show_scroll_indicators: !content_only && list_node.show_scroll_indicators,
         scroll_indicator_style: with_theme_muted(theme, list_node.scroll_indicator_style),
-        top_indicator: list_node.top_indicator,
-        bottom_indicator: list_node.bottom_indicator,
+        top_indicator: !content_only && list_node.top_indicator,
+        bottom_indicator: !content_only && list_node.bottom_indicator,
         bottom_count: list_node.bottom_count,
         empty_text: list_node.empty_text.as_deref(),
         empty_text_style: with_theme_muted(theme, list_node.empty_text_style),

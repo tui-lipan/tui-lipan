@@ -2047,6 +2047,7 @@ fn render_node(
                     copy_feedback_style,
                     #[cfg(feature = "diff-view")]
                     hover_mouse_pos: is_hovered.then_some(()).and(state.ctx.mouse_pos),
+                    content_override: None,
                 },
             );
             #[cfg(feature = "diff-view")]

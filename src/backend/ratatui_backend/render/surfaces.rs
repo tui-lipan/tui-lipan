@@ -14,18 +14,28 @@ use ratatui::style::Color as RColor;
 use ratatui::{Terminal as RatatuiTerminal, TerminalOptions, Viewport};
 
 use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
+use crate::app::runner::scroll_input::{ActivePixelScroll, scroll_bounds_for_node};
 use crate::backend::ratatui_backend::cell_extras::{CellExtras, PaintExtras};
 use crate::backend::ratatui_backend::common::{
     apply_effect_style_clipped, apply_visual_effects_over_backdrop, current_render_highlight,
+    current_render_screen_background, from_ratatui_color, paint_to_ratatui_bg,
     push_render_terminal_bg,
 };
 use crate::backend::ratatui_backend::glyph_paint_cache::ActiveMemoGuard;
 use crate::backend::ratatui_backend::image_target::ImageTarget;
+use crate::backend::ratatui_backend::renderers::document_view::{
+    DocumentViewContentOverride, DocumentViewRenderCtx, render_document_view,
+};
 #[cfg(feature = "image")]
 use crate::backend::ratatui_backend::renderers::image::ImagePaintState;
+use crate::backend::ratatui_backend::renderers::list::render_list_content_only;
+use crate::backend::ratatui_backend::renderers::text_area::{
+    TextAreaContentOverride, render_text_area_content_only,
+};
 use crate::core::node::{NodeId, NodeKind, NodeTree, OverlayRoot};
 use crate::host::{BackdropTransform, PixelPoint, PixelRect, PixelSize};
-use crate::style::{Color, ColorTransform, Rect};
+use crate::style::resolve::resolve_base_style;
+use crate::style::{Color, ColorTransform, Rect, ScrollbarVariant};
 
 use super::offset::RenderOffset;
 use super::overlay::{
@@ -47,16 +57,18 @@ pub(crate) struct HostSurfacePaint {
     pub(crate) overlay_cursor: Option<(OverlaySurfaceKey, Position, Position)>,
 }
 
-/// Paint surface 0 into `f` and any eligible top-suffix overlays into their own local buffers.
+/// Paint surface 0 into `f` and any eligible top-suffix overlays (plus an active pixel-scrolling
+/// viewport, when present) into their own local buffers.
 pub(crate) fn render_host_surfaces(
     f: &mut ratatui::Frame<'_>,
     ctx: &RenderContext<'_>,
     max_surfaces: usize,
     cell_size: PixelSize,
+    pixel_scroll: Option<ActivePixelScroll>,
 ) -> HostSurfacePaint {
     let tree = ctx.tree;
     let total_overlays = tree.overlay_roots().len();
-    if !can_split_frame(ctx, max_surfaces) {
+    if !can_split_frame(ctx, max_surfaces, pixel_scroll) {
         finish_base_surface(f, ctx, total_overlays);
         return HostSurfacePaint {
             overlays: Vec::new(),
@@ -91,7 +103,7 @@ pub(crate) fn render_host_surfaces(
         cand_start = index;
     }
 
-    if cand_start >= total_overlays {
+    if cand_start >= total_overlays && pixel_scroll.is_none() {
         finish_base_surface(f, ctx, total_overlays);
         return HostSurfacePaint {
             overlays: Vec::new(),
@@ -99,11 +111,11 @@ pub(crate) fn render_host_surfaces(
         };
     }
 
-    // Paint candidates top-down so the first post-paint rejection cleanly bounds the split suffix.
+    // Paint overlay candidates top-down so the first post-paint rejection cleanly bounds the split suffix.
     #[cfg(feature = "image")]
     let image_backdrops =
         super::overlay_image_backdrops(tree, overlays, content_rect, ctx.terminal_bg);
-    let mut painted_rev = Vec::with_capacity(total_overlays - cand_start);
+    let mut painted_rev = Vec::with_capacity(total_overlays.saturating_sub(cand_start));
     let mut split_start = cand_start;
     for index in (cand_start..total_overlays).rev() {
         if overlay_is_invisible_noop(tree, &overlays[index]) {
@@ -124,7 +136,7 @@ pub(crate) fn render_host_surfaces(
             #[cfg(feature = "image")]
             backdrops_above,
         ) {
-            Some(painted) => painted_rev.push(painted),
+            Some(painted) => painted_rev.push((index, painted)),
             None => {
                 split_start = index + 1;
                 break;
@@ -136,12 +148,47 @@ pub(crate) fn render_host_surfaces(
     finish_base_surface(f, ctx, split_start);
 
     let mut overlay_cursor = None;
-    let mut overlays_out = Vec::with_capacity(painted_rev.len());
-    for item in painted_rev {
+    let mut overlays_out =
+        Vec::with_capacity(painted_rev.len() + usize::from(pixel_scroll.is_some()));
+    let mut overlay_indices = Vec::with_capacity(painted_rev.len());
+    for (overlay_index, item) in painted_rev {
         if let Some((local, screen)) = item.cursor {
             overlay_cursor = Some((item.painted.key, local, screen));
         }
+        overlay_indices.push(overlay_index);
         overlays_out.push(item.painted);
+    }
+
+    if let Some(ps) = pixel_scroll
+        && overlays_out.len() < max_extra
+        && let Some((insert_at, owner_root)) =
+            scroll_surface_insert_pos(tree, overlays, split_start, &overlay_indices, ps.node)
+        && let Some(scroll_result) = paint_scroll_surface(
+            ps,
+            owner_root,
+            ctx,
+            &focus_chain,
+            content_rect,
+            cell_size,
+            #[cfg(feature = "image")]
+            {
+                let after_overlay = insert_at
+                    .checked_sub(1)
+                    .and_then(|pos| overlay_indices.get(pos).copied());
+                image_backdrops
+                    .iter()
+                    .filter(|&&(bi, _)| after_overlay.is_none_or(|oi| bi > oi))
+                    .map(|(_, backdrop)| backdrop.clone())
+                    .collect()
+            },
+        )
+    {
+        if overlay_cursor.is_none()
+            && let Some((local, screen)) = scroll_result.cursor
+        {
+            overlay_cursor = Some((scroll_result.painted.key, local, screen));
+        }
+        overlays_out.insert(insert_at, scroll_result.painted);
     }
 
     HostSurfacePaint {
@@ -167,8 +214,12 @@ fn finish_base_surface(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>, over
 }
 
 /// Whether the frame as a whole has no post-overlay chrome that must sit above all overlays.
-fn can_split_frame(ctx: &RenderContext<'_>, max_surfaces: usize) -> bool {
-    if max_surfaces <= 1 || ctx.tree.overlay_roots().is_empty() {
+fn can_split_frame(
+    ctx: &RenderContext<'_>,
+    max_surfaces: usize,
+    pixel_scroll: Option<ActivePixelScroll>,
+) -> bool {
+    if max_surfaces <= 1 || (ctx.tree.overlay_roots().is_empty() && pixel_scroll.is_none()) {
         return false;
     }
     if ctx.drag_preview_label.is_some()
@@ -582,6 +633,663 @@ fn paint_overlay_surface(
             clip,
             opacity,
             backdrop,
+            cells,
+            extras,
+            transparent: None,
+            images: local_images,
+        },
+        cursor,
+    })
+}
+
+/// Decide where an active pixel-scroll surface sits in `overlays_out` (and which root owns it),
+/// or `None` when it must stay merged into surface 0 (e.g. a merged overlay sits above it, or its
+/// owning split overlay is currently animating).
+fn scroll_surface_insert_pos(
+    tree: &NodeTree,
+    overlays: &[OverlayRoot],
+    split_start: usize,
+    split_indices: &[usize],
+    node_id: NodeId,
+) -> Option<(usize, NodeId)> {
+    if !tree.is_valid(node_id) {
+        return None;
+    }
+    if ancestor_effect_scope_blocks_split(tree, node_id, OverlayClearRestoreMode::Opaque) {
+        return None;
+    }
+    let mut owner_overlay = None;
+    let mut cur = Some(node_id);
+    while let Some(id) = cur {
+        if !tree.is_valid(id) {
+            break;
+        }
+        if let Some(oi) = overlays.iter().position(|o| o.id == id) {
+            owner_overlay = Some(oi);
+            break;
+        }
+        cur = tree.node(id).parent;
+    }
+    match owner_overlay {
+        None => (split_start == 0).then_some((0, tree.root)),
+        Some(oi) if oi >= split_start => {
+            let overlay = &overlays[oi];
+            if !overlay_is_at_rest(tree, overlay) {
+                return None;
+            }
+            split_indices
+                .iter()
+                .position(|&idx| idx == oi)
+                .map(|pos| (pos + 1, overlay.id))
+        }
+        Some(_) => None,
+    }
+}
+
+fn overlay_is_at_rest(tree: &NodeTree, overlay: &OverlayRoot) -> bool {
+    if overlay_animation_frame(tree, overlay).is_some_and(|(recipe, _)| recipe.paints_effect()) {
+        return false;
+    }
+    if (overlay_content_opacity(tree, overlay) - 1.0).abs() > f32::EPSILON {
+        return false;
+    }
+    let (fx, fy) = overlay_fractional_offset(tree, overlay);
+    if fx.abs() > f32::EPSILON || fy.abs() > f32::EPSILON {
+        return false;
+    }
+    overlay_paint_offset(tree, overlay) == RenderOffset::ZERO
+}
+
+fn rects_intersect(a: Rect, b: Rect) -> bool {
+    let ar = i32::from(a.x) + i32::from(a.w);
+    let ab = i32::from(a.y) + i32::from(a.h);
+    let br = i32::from(b.x) + i32::from(b.w);
+    let bb = i32::from(b.y) + i32::from(b.h);
+    a.w > 0
+        && a.h > 0
+        && b.w > 0
+        && b.h > 0
+        && i32::from(a.x) < br
+        && ar > i32::from(b.x)
+        && i32::from(a.y) < bb
+        && ab > i32::from(b.y)
+}
+
+/// Returns `true` if any node painted *after* `target` within `owner_root` (excluding separate
+/// overlay roots) has a layout rectangle overlapping `viewport`, which would invert Z-order if
+/// `target` were promoted to a surface above `owner_root`.
+fn has_later_overlapping_node(
+    tree: &NodeTree,
+    owner_root: NodeId,
+    target: NodeId,
+    viewport: Rect,
+) -> bool {
+    let overlay_nodes = collect_overlay_nodes(tree);
+    let mut after_target = false;
+    fn visit(
+        tree: &NodeTree,
+        id: NodeId,
+        owner_root: NodeId,
+        target: NodeId,
+        viewport: Rect,
+        overlay_nodes: &std::collections::HashSet<NodeId>,
+        after_target: &mut bool,
+    ) -> bool {
+        if !tree.is_valid(id) {
+            return false;
+        }
+        if id != owner_root && overlay_nodes.contains(&id) {
+            return false;
+        }
+        if id == target {
+            *after_target = true;
+            return false;
+        }
+        let node = tree.node(id);
+        if *after_target {
+            let rect = render_offset_for_node(tree, id).apply_to_rect(node.rect);
+            if rects_intersect(rect, viewport) {
+                return true;
+            }
+        }
+        for &child in &node.children {
+            if visit(
+                tree,
+                child,
+                owner_root,
+                target,
+                viewport,
+                overlay_nodes,
+                after_target,
+            ) {
+                return true;
+            }
+        }
+        false
+    }
+    visit(
+        tree,
+        owner_root,
+        owner_root,
+        target,
+        viewport,
+        &overlay_nodes,
+        &mut after_target,
+    )
+}
+
+/// Find the background color inherited from `node_id` or its ancestors for seeding a scroll surface.
+fn inherited_surface_bg(tree: &NodeTree, node_id: NodeId, terminal_bg: Option<RColor>) -> RColor {
+    let mut cur = Some(node_id);
+    while let Some(id) = cur {
+        if !tree.is_valid(id) {
+            break;
+        }
+        let node = tree.node(id);
+        let style = match &node.kind {
+            NodeKind::ScrollView(sv) => Some(sv.props.style),
+            NodeKind::List(l) => Some(l.style),
+            NodeKind::DocumentView(dv) => Some(dv.style),
+            NodeKind::TextArea(ta) => Some(ta.style),
+            NodeKind::Frame(fr) => Some(fr.style),
+            NodeKind::VStack(st) | NodeKind::HStack(st) => Some(st.props.style),
+            NodeKind::ZStack(zs) => Some(zs.style),
+            _ => None,
+        };
+        if let Some(style) = style {
+            let resolved = resolve_base_style(node.active_theme(), style);
+            if let Some(bg) = resolved.bg
+                && let Some(rbg) = paint_to_ratatui_bg(bg, terminal_bg.map(from_ratatui_color))
+                && rbg != RColor::Reset
+            {
+                return rbg;
+            }
+        }
+        cur = node.parent;
+    }
+    current_render_screen_background()
+        .and_then(|s| s.bg)
+        .unwrap_or(RColor::Reset)
+}
+
+/// Intersect `rect` with any ancestor clipping containers (`ScrollView`, `PanView`, `Frame`, etc.)
+/// and `content_rect`.
+fn clip_to_ancestors(tree: &NodeTree, node_id: NodeId, mut rect: Rect, content_rect: Rect) -> Rect {
+    let mut cur = tree.node(node_id).parent;
+    while let Some(id) = cur {
+        if !tree.is_valid(id) {
+            break;
+        }
+        let anc = tree.node(id);
+        match &anc.kind {
+            NodeKind::ScrollView(sv) => {
+                rect = rect.intersection(&anc.rect.inner(sv.props.border, sv.props.padding));
+            }
+            NodeKind::PanView(_) => {
+                rect = rect.intersection(&anc.rect);
+            }
+            NodeKind::Frame(fr) => {
+                rect = rect.intersection(&anc.rect.inner(fr.border, fr.padding));
+            }
+            _ => {}
+        }
+        cur = anc.parent;
+    }
+    rect.intersection(&content_rect)
+}
+
+struct ScrollViewportPlan {
+    viewport: Rect,
+    extra_top: u16,
+    extra_bottom: u16,
+    extra_left: u16,
+    extra_right: u16,
+    skip_gutter: bool,
+}
+
+fn plan_scroll_viewport(
+    tree: &NodeTree,
+    node_id: NodeId,
+    ctx: &RenderContext<'_>,
+    content_rect: Rect,
+    px_x: i32,
+    px_y: i32,
+) -> Option<ScrollViewportPlan> {
+    let node = tree.node(node_id);
+    let mut skip_gutter = false;
+    let mut extra_top = u16::from(px_y > 0);
+    let extra_bottom = u16::from(px_y < 0);
+    let mut extra_left = u16::from(px_x > 0);
+    let mut extra_right = u16::from(px_x < 0);
+
+    let mut inner = match &node.kind {
+        NodeKind::ScrollView(sv) => {
+            let mut inner = node.rect.inner(sv.props.border, sv.props.padding);
+            if sv.show_scroll_indicators {
+                if sv.top_indicator {
+                    inner.y = inner.y.saturating_add(1);
+                    inner.h = inner.h.saturating_sub(1);
+                }
+                if sv.bottom_indicator {
+                    inner.h = inner.h.saturating_sub(1);
+                }
+            }
+            let use_integrated = (sv.props.border || sv.parent_integrated_v)
+                && matches!(sv.scrollbar_variant, ScrollbarVariant::Integrated);
+            if sv.scrollbar && !use_integrated && inner.w > 0 {
+                inner.w = inner
+                    .w
+                    .saturating_sub(1u16.saturating_add(sv.scrollbar_gap));
+            }
+            let h_integrated = sv.props.border
+                && sv.h_scrollbar
+                && matches!(sv.h_scrollbar_variant, ScrollbarVariant::Integrated);
+            if sv.h_scrollbar && sv.h_max_offset > 0 && !h_integrated && inner.h > 0 {
+                inner.h = inner
+                    .h
+                    .saturating_sub(1u16.saturating_add(sv.h_scrollbar_gap));
+            }
+            inner
+        }
+        NodeKind::List(list) => {
+            extra_left = 0;
+            extra_right = 0;
+            let mut inner = node.rect.inner(list.border, list.padding);
+            let parent_integrated_v = !list.border
+                && list.scrollbar
+                && matches!(list.scrollbar_variant, ScrollbarVariant::Integrated)
+                && tree
+                    .ancestor_frame_integrated_vscrollbar_x(node.parent)
+                    .is_some();
+            inner = crate::utils::scrollbar::vertical_scrollbar_content_rect(
+                inner,
+                list.scrollbar,
+                list.border,
+                list.scrollbar_variant,
+                list.scrollbar_gap,
+                parent_integrated_v,
+            );
+            if list.show_scroll_indicators {
+                if list.top_indicator {
+                    inner.y = inner.y.saturating_add(1);
+                    inner.h = inner.h.saturating_sub(1);
+                }
+                if list.bottom_indicator {
+                    inner.h = inner.h.saturating_sub(1);
+                }
+            }
+            if px_y > 0 {
+                let prev_idx = list.offset.checked_sub(1)?;
+                let prev_h = list
+                    .items
+                    .get(prev_idx)
+                    .map_or(1, |item| item.line_count())
+                    .max(1);
+                extra_top = u16::try_from(prev_h).unwrap_or(1);
+            }
+            inner
+        }
+        NodeKind::DocumentView(dv) => {
+            let mut inner = node.rect.inner(dv.border, dv.padding);
+            let parent_integrated_v = !dv.border
+                && dv.scrollbar
+                && matches!(dv.scrollbar_variant, ScrollbarVariant::Integrated)
+                && tree
+                    .ancestor_frame_integrated_vscrollbar_x(node.parent)
+                    .is_some();
+            let is_v_integrated = matches!(dv.scrollbar_variant, ScrollbarVariant::Integrated)
+                && (dv.border || parent_integrated_v);
+            let scrollbar_cols = if dv.scrollbar && !is_v_integrated {
+                1u16.saturating_add(dv.scrollbar_gap)
+            } else {
+                0
+            };
+            let gutter = dv.gutter_width();
+            let content_w = inner
+                .w
+                .saturating_sub(gutter)
+                .saturating_sub(scrollbar_cols);
+            inner.w = inner.w.saturating_sub(scrollbar_cols);
+            let h_scrollbar_visible = dv.h_scrollbar
+                && !dv.wrap
+                && usize::from(dv.max_line_width) > usize::from(content_w);
+            let parent_integrated_h = !dv.border
+                && dv.h_scrollbar
+                && matches!(dv.h_scrollbar_variant, ScrollbarVariant::Integrated)
+                && tree
+                    .ancestor_frame_integrated_hscrollbar_y(node.parent)
+                    .is_some();
+            let is_h_integrated = matches!(dv.h_scrollbar_variant, ScrollbarVariant::Integrated)
+                && (dv.border || parent_integrated_h);
+            if h_scrollbar_visible && !is_h_integrated {
+                inner.h = inner.h.saturating_sub(1);
+            }
+            if px_x != 0 && gutter > 0 {
+                inner.x = inner.x.saturating_add(gutter as i16);
+                inner.w = inner.w.saturating_sub(gutter);
+                skip_gutter = true;
+            }
+            inner
+        }
+        NodeKind::TextArea(ta) => {
+            let mut inner = node.rect.inner(ta.border, ta.padding);
+            let parent_integrated_v = !ta.border
+                && ta.scrollbar
+                && matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated)
+                && tree
+                    .ancestor_frame_integrated_vscrollbar_x(node.parent)
+                    .is_some();
+            let is_v_integrated = matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated)
+                && (ta.border || parent_integrated_v);
+            if ta.scrollbar && !is_v_integrated {
+                inner.w = inner
+                    .w
+                    .saturating_sub(1u16.saturating_add(ta.scrollbar_gap));
+            }
+            let parent_integrated_h = !ta.border
+                && ta.h_scrollbar
+                && matches!(ta.h_scrollbar_variant, ScrollbarVariant::Integrated)
+                && tree
+                    .ancestor_frame_integrated_hscrollbar_y(node.parent)
+                    .is_some();
+            let h_scrollbar_over_border = ta.geometry.h_scrollbar_visible
+                && matches!(ta.h_scrollbar_variant, ScrollbarVariant::Integrated)
+                && (ta.border || parent_integrated_h);
+            let is_focused = Some(node_id) == ctx.focused && !ta.disabled;
+            let search_bar_active = is_focused
+                && inner.h > 0
+                && ta.vim_search_feedback.as_ref().is_some_and(|fb| fb.pending);
+            let content_h = if search_bar_active && !h_scrollbar_over_border {
+                inner.h.saturating_sub(1)
+            } else if search_bar_active {
+                ta.geometry
+                    .content_viewport_h(h_scrollbar_over_border)
+                    .saturating_sub(1)
+            } else {
+                ta.geometry.content_viewport_h(h_scrollbar_over_border)
+            };
+            inner.h = inner.h.min(content_h);
+            let gutter = u16::try_from(ta.geometry.gutter_width).unwrap_or(0);
+            if px_x != 0 && gutter > 0 {
+                inner.x = inner.x.saturating_add(gutter as i16);
+                inner.w = inner.w.saturating_sub(gutter);
+                skip_gutter = true;
+            }
+            inner
+        }
+        _ => return None,
+    };
+
+    inner = clip_to_ancestors(tree, node_id, inner, content_rect);
+    if inner.w == 0 || inner.h == 0 {
+        return None;
+    }
+    Some(ScrollViewportPlan {
+        viewport: inner,
+        extra_top,
+        extra_bottom,
+        extra_left,
+        extra_right,
+        skip_gutter,
+    })
+}
+
+fn paint_scroll_surface(
+    ps: ActivePixelScroll,
+    owner_root: NodeId,
+    ctx: &RenderContext<'_>,
+    focus_chain: &[NodeId],
+    content_rect: Rect,
+    cell_size: PixelSize,
+    #[cfg(feature = "image")] backdrops_above: Vec<
+        crate::backend::ratatui_backend::renderers::image::ImageBackdrop,
+    >,
+) -> Option<LocalOverlayResult> {
+    let tree = ctx.tree;
+    if !tree.is_valid(ps.node) {
+        return None;
+    }
+    let bounds = scroll_bounds_for_node(tree, ps.node)?;
+    let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
+    let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
+    let mut px_x = (ps.offset_x * cw as f32).round() as i32;
+    let mut px_y = (ps.offset_y * ch as f32).round() as i32;
+    if (px_x > 0 && !bounds.can_left) || (px_x < 0 && !bounds.can_right) {
+        px_x = 0;
+    }
+    if (px_y > 0 && !bounds.can_up) || (px_y < 0 && !bounds.can_down) {
+        px_y = 0;
+    }
+    // Keep line-number gutters vertically aligned on diagonal trackpad gestures.
+    if px_x != 0 && px_y != 0 {
+        let has_gutter = match &tree.node(ps.node).kind {
+            NodeKind::DocumentView(dv) => dv.gutter_width() > 0,
+            NodeKind::TextArea(ta) => ta.geometry.gutter_width > 0,
+            _ => false,
+        };
+        if has_gutter {
+            if px_y.abs() >= px_x.abs() {
+                px_x = 0;
+            } else {
+                px_y = 0;
+            }
+        }
+    }
+    if px_x == 0 && px_y == 0 {
+        return None;
+    }
+
+    let plan = plan_scroll_viewport(tree, ps.node, ctx, content_rect, px_x, px_y)?;
+    let vp = plan.viewport;
+    if has_later_overlapping_node(tree, owner_root, ps.node, vp) {
+        return None;
+    }
+    let buf_w =
+        vp.w.saturating_add(plan.extra_left)
+            .saturating_add(plan.extra_right);
+    let buf_h =
+        vp.h.saturating_add(plan.extra_top)
+            .saturating_add(plan.extra_bottom);
+    if buf_w == 0 || buf_h == 0 {
+        return None;
+    }
+
+    let local_bounds = Rect {
+        x: 0,
+        y: 0,
+        w: buf_w,
+        h: buf_h,
+    };
+    let local_area = RatatuiRect::new(0, 0, buf_w, buf_h);
+    let local_mouse_pos = ctx.mouse_pos.and_then(|(mx, my)| {
+        let lx = i32::from(mx) - i32::from(vp.x) + i32::from(plan.extra_left);
+        let ly = i32::from(my) - i32::from(vp.y) + i32::from(plan.extra_top);
+        (lx >= 0 && ly >= 0 && lx < i32::from(buf_w) && ly < i32::from(buf_h))
+            .then_some((lx as u16, ly as u16))
+    });
+    let local_cursor = StdCell::new(None);
+    let local_images = ImageTarget::host(cell_size);
+    let local_ctx = RenderContext {
+        tree: ctx.tree,
+        focused: ctx.focused,
+        static_caret_node: ctx.static_caret_node,
+        hovered: ctx.hovered,
+        mouse_pos: local_mouse_pos,
+        suppress_pointer_item_hover_nodes: ctx.suppress_pointer_item_hover_nodes,
+        blink_visible: ctx.blink_visible,
+        effect_phase: ctx.effect_phase,
+        copy_feedback: ctx.copy_feedback,
+        copy_feedback_style: ctx.copy_feedback_style,
+        images_enabled: ctx.images_enabled,
+        contrast_policy: ctx.contrast_policy,
+        read_only_selection: ctx.read_only_selection,
+        scrollbar_metrics_cache: ctx.scrollbar_metrics_cache,
+        overlay_bg_snapshot: ctx.overlay_bg_snapshot,
+        join_index: ctx.join_index,
+        cursor_position: &local_cursor,
+        terminal_bg: ctx.terminal_bg,
+        drag_preview_label: None,
+        drag_preview_at_mouse: false,
+        drag_preview_snapshot_rect: None,
+        drag_preview_node: None,
+        dnd_snapshot_cells: ctx.dnd_snapshot_cells,
+        drag_preview_max_width: None,
+        drag_preview_max_height: None,
+        drag_preview_grab_offset: None,
+        drop_slot_source_preview_rect: None,
+        paint_glyph_caches: ctx.paint_glyph_caches.clone(),
+        extras: PaintExtras::default(),
+        images: local_images.clone(),
+    };
+
+    let seed_bg = inherited_surface_bg(tree, ps.node, ctx.terminal_bg);
+    let node = tree.node(ps.node);
+    let mut terminal = scratch_terminal(local_area);
+    let (cells, extras) = {
+        let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
+        let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
+        let mut frame = terminal.get_frame();
+        frame.buffer_mut().reset();
+        if seed_bg != RColor::Reset {
+            for cell in &mut frame.buffer_mut().content {
+                cell.set_bg(seed_bg);
+            }
+        }
+        let mut state = RenderState {
+            f: &mut frame,
+            ctx: &local_ctx,
+            focus_chain,
+            content: local_area,
+            #[cfg(feature = "image")]
+            images: ImagePaintState::begin(&local_ctx.images, None),
+        };
+        #[cfg(feature = "image")]
+        state.images.set_backdrops(backdrops_above);
+
+        match &node.kind {
+            NodeKind::ScrollView(_) => {
+                let local_offset = RenderOffset::from_cells(
+                    -i32::from(vp.x) + i32::from(plan.extra_left),
+                    -i32::from(vp.y) + i32::from(plan.extra_top),
+                );
+                for &child_id in &node.children {
+                    if tree.is_valid(child_id) {
+                        render_subtree(&mut state, child_id, Some(local_bounds), local_offset);
+                    }
+                }
+            }
+            NodeKind::List(list) => {
+                let offset_override = list.offset.saturating_sub(usize::from(px_y > 0));
+                render_list_content_only(
+                    &mut state,
+                    ps.node,
+                    node,
+                    list,
+                    local_bounds,
+                    local_area,
+                    offset_override,
+                );
+            }
+            NodeKind::DocumentView(dv) => {
+                let is_focused = focus_chain.contains(&ps.node);
+                let is_hovered = Some(ps.node) == local_ctx.hovered;
+                let copy_feedback_style = super::copy_feedback_style_for(&local_ctx, ps.node);
+                render_document_view(
+                    state.f,
+                    dv,
+                    DocumentViewRenderCtx {
+                        rect: local_bounds,
+                        clip_bounds: Some(local_bounds),
+                        is_focused,
+                        is_hovered,
+                        scrollbar_focus_override: false,
+                        parent_integrated_v: None,
+                        parent_integrated_h: None,
+                        theme: node.active_theme(),
+                        copy_feedback_style,
+                        #[cfg(feature = "diff-view")]
+                        hover_mouse_pos: is_hovered.then_some(()).and(local_ctx.mouse_pos),
+                        content_override: Some(DocumentViewContentOverride {
+                            scroll_offset: dv
+                                .scroll_offset
+                                .saturating_sub(usize::from(plan.extra_top)),
+                            h_scroll_offset: dv
+                                .h_scroll_offset
+                                .saturating_sub(usize::from(plan.extra_left)),
+                            skip_gutter: plan.skip_gutter,
+                        }),
+                    },
+                );
+            }
+            NodeKind::TextArea(ta) => {
+                render_text_area_content_only(
+                    &mut state,
+                    node,
+                    ta,
+                    local_bounds,
+                    local_area,
+                    TextAreaContentOverride {
+                        scroll_offset: ta.scroll_offset.saturating_sub(usize::from(plan.extra_top)),
+                        h_scroll_offset: ta
+                            .h_scroll_offset
+                            .saturating_sub(usize::from(plan.extra_left)),
+                        skip_gutter: plan.skip_gutter,
+                    },
+                );
+            }
+            _ => return None,
+        }
+
+        #[cfg(feature = "image")]
+        state.images.finish(&local_ctx.images, state.f.buffer_mut());
+        local_ctx.extras.settle(state.f.buffer_mut(), [local_area]);
+        let buf: Buffer = state.f.buffer_mut().clone();
+        let extras: CellExtras = local_ctx.extras.take();
+        (buf, extras)
+    };
+
+    let clip_x = (i32::from(vp.x) - i32::from(content_rect.x)).saturating_mul(cw);
+    let clip_y = (i32::from(vp.y) - i32::from(content_rect.y)).saturating_mul(ch);
+    let clip_w = u32::from(vp.w).saturating_mul(cell_size.width.max(1));
+    let clip_h = u32::from(vp.h).saturating_mul(cell_size.height.max(1));
+    let ox_px = clip_x
+        .saturating_add(px_x)
+        .saturating_sub(i32::from(plan.extra_left).saturating_mul(cw));
+    let oy_px = clip_y
+        .saturating_add(px_y)
+        .saturating_sub(i32::from(plan.extra_top).saturating_mul(ch));
+    let origin = PixelPoint { x: ox_px, y: oy_px };
+    let clip = PixelRect {
+        x: clip_x,
+        y: clip_y,
+        width: clip_w,
+        height: clip_h,
+    };
+
+    let clip_l = i64::from(clip_x);
+    let clip_t = i64::from(clip_y);
+    let clip_r = clip_l + i64::from(clip_w);
+    let clip_b = clip_t + i64::from(clip_h);
+    let cursor = local_cursor.get().and_then(|pos| {
+        let px = i64::from(ox_px) + i64::from(pos.x) * i64::from(cw) + i64::from(cw / 2);
+        let py = i64::from(oy_px) + i64::from(pos.y) * i64::from(ch) + i64::from(ch / 2);
+        let inside = px >= clip_l && px < clip_r && py >= clip_t && py < clip_b;
+        let sx = (px.div_euclid(i64::from(cw)) + i64::from(content_rect.x))
+            .clamp(0, i64::from(u16::MAX)) as u16;
+        let sy = (py.div_euclid(i64::from(ch)) + i64::from(content_rect.y))
+            .clamp(0, i64::from(u16::MAX)) as u16;
+        inside
+            .then_some(Position::new(sx, sy))
+            .map(|screen| (pos, screen))
+    });
+
+    Some(LocalOverlayResult {
+        painted: PaintedOverlay {
+            key: OverlaySurfaceKey::Scroll(ps.node),
+            origin,
+            clip,
+            opacity: 1.0,
+            backdrop: None,
             cells,
             extras,
             transparent: None,
