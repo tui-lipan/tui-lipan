@@ -419,7 +419,7 @@ impl<C: Component> AppRunner<C> {
 
     fn set_semantic_text_selection(
         &mut self,
-        semantic: &SemanticNode,
+        #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] semantic: &SemanticNode,
         runtime_id: NodeId,
         anchor: usize,
         focus: usize,
