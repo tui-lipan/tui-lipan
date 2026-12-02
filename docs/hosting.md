@@ -64,6 +64,11 @@ text is entered at (for an input method), notifications, URLs, the bell, colors,
 method says `ServiceError::Unsupported` unless the host implements it; `()` is a host with none.
 The runtime tells it the title, pointer and caret area after the frame that changed them.
 
+`ctx.host().activate(token, callback)` asks the window host to activate an existing window. Pass
+the compositor's launch token when a launcher supplies one. The callback reports whether the
+window gained focus or the host requested attention. Terminal hosts report `Unsupported`. Programs
+in panes cannot request activation.
+
 What another program has a say in is answered through a `Reply`: clipboard reads and writes,
 notifications and URLs. A host answers at once or later, once, from any thread, and the answer wakes
 the app. A reply dropped without an answer says that the host failed. A host decides how long it waits
