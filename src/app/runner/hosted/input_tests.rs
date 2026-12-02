@@ -430,3 +430,30 @@ fn a_pane_s_scrollback_follows_lines() {
     }
     assert_eq!(log.borrow().len(), 2, "{:?}", log.borrow());
 }
+
+/// A blinking caret stays lit, and wakes nothing, while an input method composes at it: the
+/// preedit is drawn from it.
+#[test]
+fn a_blinking_caret_stays_lit_while_an_input_method_composes() {
+    let (mut app, _) = host(|ctx, _| {
+        Input::new(ctx.state.clone())
+            .caret_blinking(true)
+            .on_change(
+                ctx.link()
+                    .callback(|event: InputEvent| event.value.to_string()),
+            )
+            .into()
+    });
+    app.dispatch(HostEvent::Focus(true));
+    settle(&mut app);
+    app.runner.animation.blink_visible = false;
+    assert!(app.runner.caret_blinks() && !app.runner.caret_blink_lit());
+
+    app.dispatch(HostEvent::Preedit(crate::host::Preedit::new(
+        "か",
+        Some((3, 3)),
+    )));
+    assert!(settle(&mut app).contains('か'));
+    app.runner.animation.blink_visible = false;
+    assert!(!app.runner.caret_blinks() && app.runner.caret_blink_lit());
+}

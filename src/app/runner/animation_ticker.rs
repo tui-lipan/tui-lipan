@@ -48,9 +48,11 @@ impl<C: Component> AppRunner<C> {
         )))
     }
 
-    /// Only software-blinking carets need paint ticks. Static carets never schedule them.
-    fn caret_blinks(&self) -> bool {
+    /// Only software-blinking carets need paint ticks. Static carets never schedule them, nor does
+    /// one an input method composes at: it stays lit, with the preedit drawn from it.
+    pub(super) fn caret_blinks(&self) -> bool {
         self.focus.window_focused
+            && self.focused_preedit().is_none()
             && crate::app::caret::focused_caret(&self.core.tree, self.focus.focused, None)
                 .is_some_and(|caret| caret.framework_blinks && caret.blinking)
     }
