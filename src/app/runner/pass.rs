@@ -233,7 +233,15 @@ impl<C: Component> AppRunner<C> {
             HostEvent::Key(key) => self.handle_key(key, dirty),
             HostEvent::Text(text) => {
                 self.animation.reset_blink();
+                if self.preedit.take().is_some() {
+                    dirty.mark_paint();
+                }
                 super::apply_dirty_level(dirty, self.type_text(&text));
+            }
+            HostEvent::Preedit(preedit) => {
+                self.animation.reset_blink();
+                self.set_preedit(preedit);
+                dirty.mark_paint();
             }
             HostEvent::Paste(text) => {
                 self.animation.reset_blink();
@@ -462,7 +470,11 @@ impl<C: Component> AppRunner<C> {
 /// Whether whoever caused `event` waits to see what it did.
 fn awaits_answer(event: &HostEvent) -> bool {
     match event {
-        HostEvent::Key(_) | HostEvent::Text(_) | HostEvent::Paste(_) | HostEvent::Scroll(_) => true,
+        HostEvent::Key(_)
+        | HostEvent::Text(_)
+        | HostEvent::Preedit(_)
+        | HostEvent::Paste(_)
+        | HostEvent::Scroll(_) => true,
         HostEvent::Pointer(pointer) => !matches!(
             pointer.kind,
             HostPointerKind::Moved | HostPointerKind::Drag(_)

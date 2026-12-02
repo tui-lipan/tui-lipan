@@ -27,6 +27,23 @@ impl<C: Component> AppRunner<C> {
         self.press_key(key, dirty);
     }
 
+    /// What an input method composes, for the widget that has the focus. Empty text clears it.
+    pub(super) fn set_preedit(&mut self, preedit: crate::host::Preedit) {
+        self.preedit = self
+            .focus
+            .focused
+            .filter(|_| !preedit.text.is_empty())
+            .map(|id| (id, preedit));
+    }
+
+    /// The preedit of the widget that has the focus, if the input method still composes for it.
+    pub(super) fn focused_preedit(&self) -> Option<&crate::host::Preedit> {
+        self.preedit
+            .as_ref()
+            .filter(|(owner, _)| Some(*owner) == self.focus.focused)
+            .map(|(_, preedit)| preedit)
+    }
+
     /// Give a key focus and shortcuts do not see to who asked for it: text no key code names is
     /// typed, and a release, a modifier or a lock key goes to a focused terminal pane, whose
     /// program gets it when it asked. Returns whether something took it.

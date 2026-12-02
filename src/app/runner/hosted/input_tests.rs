@@ -250,6 +250,35 @@ fn releases_and_modifiers_reach_only_a_pane_that_asked_for_them() {
     );
 }
 
+#[cfg(feature = "terminal")]
+#[test]
+fn a_pane_shows_preedit_at_its_programs_cursor_and_never_sends_it() {
+    use crate::widgets::{TerminalInputEvent, TerminalScreen};
+
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+    screen.borrow_mut().process_bytes(b"$ ");
+    let (mut app, log) = host(move |_, log| {
+        Terminal::new()
+            .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+            .on_input(log_to(log, |input: TerminalInputEvent| {
+                String::from_utf8_lossy(&input.bytes).into_owned()
+            }))
+            .into()
+    });
+    app.dispatch(HostEvent::Preedit(crate::host::Preedit::new(
+        "ka",
+        Some((2, 2)),
+    )));
+    let shown = settle(&mut app);
+    assert!(shown.starts_with("$ ka"), "{shown}");
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    app.dispatch(HostEvent::Preedit(crate::host::Preedit::default()));
+    app.dispatch(text("か"));
+    let shown = settle(&mut app);
+    assert!(!shown.contains("ka"), "{shown}");
+    assert_eq!(*log.borrow(), ["か"]);
+}
+
 fn scroll(delta: ScrollDelta, row: u16) -> HostEvent {
     HostEvent::Scroll(HostScroll::new(delta, 3, row))
 }

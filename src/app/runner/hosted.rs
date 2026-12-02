@@ -904,6 +904,28 @@ mod tests {
         }));
         assert_eq!(host.take(), [moved]);
 
+        // An input method composes at the caret and opens beside its own cursor; nothing is typed
+        // until it commits.
+        app.dispatch(HostEvent::Preedit(crate::host::Preedit::new(
+            "にほ",
+            Some((6, 6)),
+        )));
+        app.advance().unwrap();
+        let text = shown(&mut app, PresentOutcome::Presented).expect("a frame");
+        assert!(text.contains("aにほ"), "{text}");
+        let composing = HostCall::CaretArea(Some(Rect {
+            x: first.x + 5,
+            ..first
+        }));
+        assert_eq!(host.take(), [composing]);
+        app.dispatch(HostEvent::Preedit(crate::host::Preedit::default()));
+        app.dispatch(HostEvent::Text("日本".into()));
+        app.advance().unwrap();
+        let text = shown(&mut app, PresentOutcome::Presented).expect("a frame");
+        assert!(text.contains("a日本"), "{text}");
+        // The committed text ends where the preedit's cursor was.
+        assert_eq!(host.take(), []);
+
         app.dispatch(HostEvent::Focus(false));
         app.advance().unwrap();
         shown(&mut app, PresentOutcome::Presented);

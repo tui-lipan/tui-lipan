@@ -11,7 +11,9 @@ mod wait;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::app::runner::HostedApp;
-pub use event::{HostEvent, HostPointer, HostPointerKind, HostScroll, HostSize, ScrollDelta};
+pub use event::{
+    HostEvent, HostPointer, HostPointerKind, HostScroll, HostSize, Preedit, ScrollDelta,
+};
 pub(crate) use frame::cell_width;
 pub use frame::{
     CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink, PixelPoint, PixelRect, PixelSize,

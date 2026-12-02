@@ -19,6 +19,10 @@ pub enum HostEvent {
     /// into what has the focus: no shortcut sees it, and a program in a pane gets it as it is. A host
     /// reports what was entered as this or as keys, not both.
     Text(String),
+    /// An input method is composing `text`, which the focused text widget or terminal pane shows
+    /// at its caret until it is committed as [`HostEvent::Text`] or cleared with empty text. It
+    /// never reaches a pane's program.
+    Preedit(Preedit),
     /// Text was pasted.
     Paste(String),
     /// The pointer moved, or a button or the wheel was used.
@@ -44,6 +48,33 @@ pub enum HostEvent {
     /// [decides](crate::Component::on_close_requested); one that quits says so with
     /// [`Wait::Exit`](super::Wait::Exit).
     CloseRequested,
+}
+
+/// What an input method is composing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Preedit {
+    /// The text, or empty when there is none.
+    pub text: String,
+    /// The byte range of `text` the input method's cursor covers, or `None` to hide the caret.
+    pub cursor: Option<(usize, usize)>,
+}
+
+impl Preedit {
+    /// `text` being composed, with the cursor over `cursor`.
+    pub fn new(text: impl Into<String>, cursor: Option<(usize, usize)>) -> Self {
+        Self {
+            text: text.into(),
+            cursor,
+        }
+    }
+
+    /// The width in cells of the text before the cursor.
+    pub(crate) fn cursor_columns(&self) -> Option<u16> {
+        let (start, _) = self.cursor?;
+        let before = self.text.get(..start)?;
+        u16::try_from(crate::utils::spans::display_width(before)).ok()
+    }
 }
 
 /// How large a host is.

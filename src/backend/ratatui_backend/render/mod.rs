@@ -211,6 +211,7 @@ pub(crate) fn render_then(
     let images = paint(f, ctx);
     #[cfg(not(feature = "image"))]
     paint(f, ctx);
+    preedit::paint(f.buffer_mut(), ctx.cursor_position);
     over(f);
     #[cfg(feature = "image")]
     images.finish(&ctx.images, f.buffer_mut());
@@ -652,7 +653,7 @@ pub(crate) fn render_regions(
                     .any(|span| span.start < rows.end && rows.start < span.end)
             })
         });
-    if !tree.is_valid(tree.root) || under_overlay {
+    if !tree.is_valid(tree.root) || under_overlay || preedit::showing() {
         render(f, ctx);
         return;
     }
@@ -3098,6 +3099,7 @@ mod drag_preview;
 mod frame_integration;
 mod offset;
 mod overlay;
+pub(crate) mod preedit;
 
 pub(crate) use drag_preview::*;
 pub(crate) use frame_integration::*;

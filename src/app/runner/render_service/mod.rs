@@ -310,11 +310,16 @@ impl<C: Component> AppRunner<C> {
     /// The focused widget's caret shape and color, for the cursor trail.
     /// The cell text is entered at, whether the caret shows just now or not.
     pub(super) fn caret_area(&self) -> Option<Rect> {
-        let position = self
+        let mut position = self
             .focus
             .window_focused
             .then(|| self.incremental_cursor_position())
             .flatten()?;
+        // While an input method composes, its candidates open at its own cursor.
+        if let Some(columns) = self.focused_preedit().and_then(|p| p.cursor_columns()) {
+            let right = self.core.ctx.viewport().w.saturating_sub(1);
+            position.x = position.x.saturating_add(columns).min(right);
+        }
         Some(Rect {
             x: i16::try_from(position.x).ok()?,
             y: i16::try_from(position.y).ok()?,
@@ -1269,6 +1274,9 @@ impl<C: Component> AppRunner<C> {
         cursor_position: &StdCell<Option<Position>>,
         f: impl FnOnce(&RenderContext<'_>) -> R,
     ) -> R {
+        let _preedit = crate::backend::ratatui_backend::render::preedit::PreeditScope::install(
+            self.focused_preedit().cloned(),
+        );
         let tab_drag_preview_label: Option<std::sync::Arc<str>> = match &self.drag.active {
             // Suppress text label when a snapshot preview is available.
             ActiveDrag::DraggableTabBar(d) if d.started && d.preview_snapshot_anchor.is_none() => {

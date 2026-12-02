@@ -95,7 +95,10 @@ impl<S: EventSource> InputQueue<S> {
         Ok(matches!(
             self.peek()?,
             Some(RunnerEvent::Host(
-                HostEvent::Key(_) | HostEvent::Text(_) | HostEvent::Paste(_)
+                HostEvent::Key(_)
+                    | HostEvent::Text(_)
+                    | HostEvent::Preedit(_)
+                    | HostEvent::Paste(_)
             ))
         ))
     }

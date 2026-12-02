@@ -121,6 +121,11 @@ these, and the run loop sees nothing else of it.
   typed into the focused `Input` or `TextArea` (in Vim, where that inserts) and reaches a pane's
   program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
   takes it. Report what was entered as this or as keys, not both.
+- `Preedit` is what an input method composes. The focused `Input`, `TextArea` or terminal pane
+  shows it underlined at its caret, which moves to the input method's cursor, and the caret area
+  the host is told follows it. It is never typed and never reaches a pane's program: the input
+  method commits with `Text`, and empty preedit text clears it. A preedit belongs to the widget
+  that had the focus.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
 - `Scroll` is for a trackpad or a wheel finer than its notches. Pass on what the platform says,
   unrounded: the app adds it up for each axis, and starts over when it turns back or the target or

@@ -286,6 +286,8 @@ pub struct AppRunner<C: Component> {
     pub(crate) focus: FocusState,
     held_modifiers: KeyMods,
     side_tracker: crate::app::input::convert::SideTracker,
+    /// What an input method composes for the widget that had the focus when it began.
+    preedit: Option<(NodeId, crate::host::Preedit)>,
     shift_pause: crate::app::input::convert::ShiftPause,
     pointer_modifiers: crate::app::input::convert::PointerModifiers,
     scroll_left: scroll_input::ScrollLeft,
@@ -678,6 +680,7 @@ impl<C: Component> AppRunner<C> {
             focus,
             held_modifiers: KeyMods::NONE,
             side_tracker: Default::default(),
+            preedit: None,
             shift_pause: Default::default(),
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
