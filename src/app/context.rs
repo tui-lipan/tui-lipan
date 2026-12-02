@@ -445,6 +445,8 @@ pub struct App {
     pub(crate) contrast_policy: ContrastPolicy,
     pub(crate) clipboard_provider: Option<Box<dyn ClipboardProvider>>,
     pub(crate) pane_policy: crate::host::PanePolicy,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) terminal_host_services: Option<Box<dyn crate::host::HostServices>>,
     pub(crate) clipboard_reporter: ClipboardReporter,
     pub(crate) clipboard_error_handler: Option<ClipboardErrorHandler>,
     pub(crate) terminal_bg: Option<Color>,
@@ -485,6 +487,8 @@ impl Default for App {
             contrast_policy: ContrastPolicy::default(),
             clipboard_provider: None,
             pane_policy: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            terminal_host_services: None,
             clipboard_reporter: crate::clipboard::default_clipboard_reporter(),
             clipboard_error_handler: None,
             terminal_bg: None,
@@ -767,6 +771,17 @@ impl App {
     /// Say what programs in terminal panes may ask of the host.
     pub fn pane_policy(mut self, policy: crate::host::PanePolicy) -> Self {
         self.pane_policy = policy;
+        self
+    }
+
+    /// Supply the URL, notification and bell services for a terminal run. Hosted runs
+    /// use their own services. The pane policy applies in both cases.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn terminal_host_services(
+        mut self,
+        services: impl crate::host::HostServices + 'static,
+    ) -> Self {
+        self.terminal_host_services = Some(Box::new(services));
         self
     }
 

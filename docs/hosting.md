@@ -92,7 +92,8 @@ fn finished<C: Component>(
 
 `Ok` means the request was let through. What came of it goes to `on_done`.
 `ctx.host().read_clipboard(..)` reads the clipboard on any host; `ctx.clipboard().read()` only where
-the answer comes at once, as in a terminal.
+the answer comes at once, as in a terminal. Use `read_clipboard_content` when you can use
+files or images as well as text. It checks files first, then an image, then text.
 
 `for_pane()` is for what a program in a pane wants: a link it printed, the title, bell or
 notification it asked for, text it copies. `App::pane_policy` says what of that the host ever hears
@@ -101,6 +102,8 @@ of (URLs and the title by default, not notifications nor the bell), and
 asks, and control characters never reach the host. A host does not check any of this again.
 
 In a terminal, URLs open with the system's opener, the bell is BEL and a notification OSC 777.
+`App::terminal_host_services` lets an app provide those services for its terminal frontend.
+Use `for_pane().relay_clipboard` to relay an OSC 52 store to the outer terminal or host clipboard.
 `RecordingHost` writes down what it is asked; `TestBackend` has one (`take_host_calls`).
 
 A host has no terminal to hand to another program: `terminal_handoff` fails with
@@ -120,7 +123,8 @@ these, and the run loop sees nothing else of it.
   key's text longer than `KeyText::CAPACITY`. It is
   typed into the focused `Input` or `TextArea` (in Vim, where that inserts) and reaches a pane's
   program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
-  takes it. Report what was entered as this or as keys, not both.
+  takes it. When a command chord is pending with `ChordMismatchPolicy::CancelOnly`, entered
+  text cancels the chord and is consumed. Report what was entered as this or as keys, not both.
 - `Preedit` is what an input method composes. The focused `Input`, `TextArea` or terminal pane
   shows it underlined at its caret, which moves to the start of the input method's cursor, and the
   caret area the host is told follows it. A cursor that spans text, the clause being converted,
@@ -270,3 +274,10 @@ A host answers each frame by its `generation`:
 
 A frame the host was given but never answered for counts as `NotPresented` once the next is asked
 for, and an answer for an older generation is ignored.
+
+
+## Accessibility
+
+A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
+and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
+with no accessible action, and `DraggableTab::semantic_description` for a tab's status.

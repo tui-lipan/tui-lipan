@@ -196,6 +196,25 @@ fn a_restacking_toast_closes_the_gap_a_dismissed_one_leaves() {
     assert_eq!(locate(&backend, "ALPHA").map(|(_, row)| row), Some(low));
 }
 
+/// A resize moves the toast's corner, and the toast goes with it at once: a glide from the old
+/// layout would trail behind every resize, and never catch up while they keep coming.
+#[test]
+fn a_restacking_toast_stays_on_its_corner_while_the_terminal_resizes() {
+    let mut backend = backend(restacking());
+    backend.dispatch(Msg::Push("ALPHA")).unwrap();
+    backend.advance(Duration::from_millis(300));
+    let (x, y) = locate(&backend, "ALPHA").unwrap();
+
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: WIDTH + 10,
+        h: 20,
+    });
+    backend.render();
+    assert_eq!(locate(&backend, "ALPHA"), Some((x + 10, y + 4)));
+}
+
 #[test]
 fn a_restacking_toast_paints_like_a_plain_one_at_rest() {
     let surface = |toast: Toast| {

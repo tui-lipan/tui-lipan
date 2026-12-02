@@ -66,8 +66,17 @@ pub(crate) fn reconcile_animated(
         next.on_height_transition_end = animated.on_height_transition_end.clone();
         next.on_position_transition_end = animated.on_position_transition_end.clone();
 
-        retarget_position(&mut next, animated, was_animated, old_rect, rect);
-        retarget_size(&mut next, animated, was_animated, old_rect, rect);
+        if overlay_state.resized && !next.exit_owned.position {
+            // A resize moves everything at once, so a glide from the old layout trails behind
+            // the new one, the more so the faster the resizes come.
+            let was_position_animating =
+                next.x_position_anim.is_some() || next.y_position_anim.is_some();
+            settle_position(&mut next, was_position_animating);
+            clear_size_transition(&mut next);
+        } else {
+            retarget_position(&mut next, animated, was_animated, old_rect, rect);
+            retarget_size(&mut next, animated, was_animated, old_rect, rect);
+        }
 
         let raw_visible = next.current_visible_height(rect.h);
         let visible_h = if rect.h == 0 {

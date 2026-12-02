@@ -646,6 +646,9 @@ fn project_node(
         return None;
     }
     let node = tree.node(id);
+    if node.semantic_hidden {
+        return None;
+    }
     let semantic_id = realized_semantic_id(id, used_ids);
     let clipped_bounds = node
         .rect
@@ -1171,7 +1174,7 @@ fn synthetic_semantic_children(
                             )
                         });
                     let id = synthetic_semantic_id(node.id, SYNTHETIC_TAB, index, 0, used_ids);
-                    synthetic_node(
+                    let mut node = synthetic_node(
                         id,
                         SemanticRole::Tab,
                         Some(tab.label.to_string()),
@@ -1191,7 +1194,9 @@ fn synthetic_semantic_children(
                         node.id,
                         overlay_order,
                         Vec::new(),
-                    )
+                    );
+                    node.description = tab.semantic_description.as_ref().map(ToString::to_string);
+                    node
                 })
                 .collect()
         }
@@ -1955,6 +1960,56 @@ mod tests {
                 .child(Element::from(Text::new("Announcement")).semantic_live(SemanticLive::Polite))
                 .into()
         }
+    }
+
+    #[test]
+    fn semantic_role_overrides_a_control_in_the_snapshot() {
+        let mut backend = crate::TestBackend::new(crate::Mockup::new(|| {
+            Element::from(
+                MouseRegion::new()
+                    .child(Text::new("Open"))
+                    .on_click(Callback::new(|_| {})),
+            )
+            .semantic_role(SemanticRole::Button)
+            .semantic_name("Open picker")
+        }));
+        backend.render();
+        let tree = backend.semantics();
+        let control = tree
+            .nodes()
+            .find(|node| node.name.as_deref() == Some("Open picker"))
+            .expect("custom control");
+        assert_eq!(control.role, SemanticRole::Button);
+        assert!(control.actions.contains(&SemanticAction::Click));
+    }
+
+    #[test]
+    fn semantic_hidden_omits_a_subtree_but_keeps_its_paint() {
+        let mut backend = crate::TestBackend::new(crate::Mockup::new(|| {
+            VStack::new()
+                .child(
+                    Element::from(VStack::new().child(Text::new("Decoration"))).semantic_hidden(),
+                )
+                .child(Text::new("Content"))
+                .into()
+        }));
+        backend.render();
+        let tree = backend.semantics();
+        assert!(
+            tree.nodes()
+                .any(|node| node.name.as_deref() == Some("Content"))
+        );
+        assert!(
+            !tree
+                .nodes()
+                .any(|node| node.name.as_deref() == Some("Decoration"))
+        );
+        assert!(
+            backend
+                .capture_frame()
+                .to_fixed_grid()
+                .contains("Decoration")
+        );
     }
 
     #[test]

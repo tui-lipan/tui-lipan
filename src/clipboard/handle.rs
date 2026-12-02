@@ -70,6 +70,21 @@ impl ClipboardHandle {
         Ok(true)
     }
 
+    pub(crate) fn osc52_enabled(&self) -> bool {
+        self.config.borrow().enable_osc52
+    }
+
+    pub(crate) fn paste_max_image_bytes(&self) -> usize {
+        self.config.borrow().paste_max_image_bytes
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(crate) fn read_content_at_once(
+        &self,
+    ) -> Option<Result<Option<crate::ClipboardContent>, super::error::ClipboardError>> {
+        (!self.service.reads_are_deferred()).then(|| self.read_content())
+    }
+
     pub(crate) fn read_at_once(
         &self,
         selection: crate::host::ClipboardSelection,

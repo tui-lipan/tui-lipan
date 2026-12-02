@@ -437,6 +437,7 @@ impl<C: Component> AppRunner<C> {
         self.core.clear_pending_transcript_entries();
 
         let (width, screen_height) = crossterm::terminal::size()?;
+        self.core.note_layout_host_size(width, screen_height);
         let initial_bounds = self.content_bounds(width, screen_height);
         self.core.set_inline_overlay_bounds(
             Some(Rect {

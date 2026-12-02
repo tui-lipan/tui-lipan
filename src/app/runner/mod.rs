@@ -286,6 +286,8 @@ pub struct AppRunner<C: Component> {
     pub(crate) title: Option<String>,
     pub(crate) surface: SurfaceDriver,
     pub(crate) core: crate::session::SessionEngine<C>,
+    #[cfg(not(target_arch = "wasm32"))]
+    terminal_host_services: Option<Box<dyn crate::host::HostServices>>,
     pub(crate) focus: FocusState,
     held_modifiers: KeyMods,
     side_tracker: crate::app::input::convert::SideTracker,
@@ -685,6 +687,8 @@ impl<C: Component> AppRunner<C> {
             title: app.title,
             surface,
             core: core.into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            terminal_host_services: app.terminal_host_services,
             focus,
             held_modifiers: KeyMods::NONE,
             side_tracker: Default::default(),
@@ -932,11 +936,18 @@ impl<C: Component> AppRunner<C> {
     /// Type `text` into what has the focus. Returns what that dirtied.
     pub(crate) fn type_text(&mut self, text: &str) -> DirtyLevel {
         self.keymap_runtime.reset();
-        let mut level = if self.reset_command_chord() {
+        let canceled = self.reset_command_chord();
+        let mut level = if canceled {
             DirtyLevel::Full
         } else {
             DirtyLevel::None
         };
+        if canceled
+            && self.key_dispatch_config.chord_mismatch_policy
+                == crate::ChordMismatchPolicy::CancelOnly
+        {
+            return level;
+        }
         let focused = self.focus.focused.filter(|id| self.core.tree.is_valid(*id));
         let Some(id) = focused.filter(|_| !text.is_empty()) else {
             return level;
@@ -1472,6 +1483,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn sync_runtime_overlay_bounds(&mut self, width: u16, height: u16) {
+        self.core.note_layout_host_size(width, height);
         self.core.set_inline_overlay_bounds(
             Some(self.surface.overlay_bounds(width, height)),
             self.surface.auto_popover_expand_bounds(width, height),

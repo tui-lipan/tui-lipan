@@ -979,6 +979,7 @@ struct AnimatedColorSmoke {
 
 #[derive(Clone)]
 struct AnimatedPositionSmoke {
+    shifted_height: u16,
     shifted: Rc<Cell<bool>>,
     ended: Rc<Cell<u32>>,
     duration: Duration,
@@ -1354,7 +1355,14 @@ impl Component for AnimatedPositionSmoke {
                 ended.set(ended.get() + 1);
             }))
             .key("moving");
-        let spacer = Spacer::new().width(Length::Px(10)).height(Length::Px(1));
+        let spacer =
+            Spacer::new()
+                .width(Length::Px(10))
+                .height(Length::Px(if self.shifted.get() {
+                    self.shifted_height
+                } else {
+                    1
+                }));
 
         if self.shifted.get() {
             HStack::new().child(spacer).child(animated).into()
@@ -2287,6 +2295,7 @@ fn animated_position_transition_ticks_as_paint_only_and_keeps_final_rect() {
     let shifted = Rc::new(Cell::new(false));
     let ended = Rc::new(Cell::new(0));
     let component = AnimatedPositionSmoke {
+        shifted_height: 1,
         shifted: shifted.clone(),
         ended: ended.clone(),
         duration: Duration::from_millis(100),
@@ -2350,6 +2359,7 @@ fn animated_position_transition_is_not_reseeded_by_unchanged_reconcile() {
     let shifted = Rc::new(Cell::new(false));
     let ended = Rc::new(Cell::new(0));
     let component = AnimatedPositionSmoke {
+        shifted_height: 1,
         shifted: shifted.clone(),
         ended: ended.clone(),
         duration: Duration::from_millis(100),
@@ -2440,6 +2450,7 @@ fn animated_position_zero_duration_snaps_and_emits_callback() {
     let shifted = Rc::new(Cell::new(false));
     let ended = Rc::new(Cell::new(0));
     let component = AnimatedPositionSmoke {
+        shifted_height: 1,
         shifted: shifted.clone(),
         ended: ended.clone(),
         duration: Duration::ZERO,
@@ -15087,7 +15098,89 @@ fn settle_inline_auto_runner<C: Component>(
             .render_element_until_scroll_stable(bounds)
             .expect("settled inline reconcile should succeed");
     }
+    runner.core.finish_layout_frame();
     (bounds, overlay_bounds, viewport_rows)
+}
+
+#[test]
+fn inline_auto_height_keeps_a_position_transition_until_the_host_resizes() {
+    let shifted = Rc::new(Cell::new(false));
+    let ended = Rc::new(Cell::new(0));
+    let mut runner = AppRunner::new(
+        App::new().inline_ephemeral(InlineHeight::auto()),
+        AnimatedPositionSmoke {
+            shifted: shifted.clone(),
+            ended: ended.clone(),
+            duration: Duration::from_millis(100),
+            shifted_height: 3,
+        },
+        (),
+    );
+    runner.core.init();
+
+    assert_eq!(settle_inline_auto_runner(&mut runner, 40, 24).2, 1);
+    shifted.set(true);
+    assert_eq!(settle_inline_auto_runner(&mut runner, 40, 24).2, 3);
+    runner.update_animated_widgets(Duration::from_millis(50));
+    assert_eq!(
+        animated_node_by_key(&runner, "moving")
+            .visual_position_offset_cells()
+            .0,
+        -5
+    );
+    assert_eq!(ended.get(), 0);
+
+    // All layout and overlay bounds still match. Only the host gains a row.
+    assert_eq!(settle_inline_auto_runner(&mut runner, 40, 25).2, 3);
+    assert_eq!(
+        animated_node_by_key(&runner, "moving").visual_position_offset_cells(),
+        (0, 0)
+    );
+    assert_eq!(ended.get(), 1);
+    settle_inline_auto_runner(&mut runner, 40, 25);
+    runner.update_animated_widgets(Duration::from_millis(100));
+    assert_eq!(ended.get(), 1);
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn devtools_refresh_keeps_inline_position_transitions_running() {
+    let shifted = Rc::new(Cell::new(false));
+    let ended = Rc::new(Cell::new(0));
+    let mut runner = AppRunner::new(
+        App::new().inline_ephemeral(InlineHeight::Fixed(8)),
+        AnimatedPositionSmoke {
+            shifted: shifted.clone(),
+            ended: ended.clone(),
+            duration: Duration::from_millis(100),
+            shifted_height: 1,
+        },
+        (),
+    );
+    assert!(runner.set_devtools_visible(true));
+    runner.core.init();
+    runner.skip_draw = true;
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 24).unwrap();
+    runner.render(&mut terminal).unwrap();
+    assert!(runner.core.extra_root_scope().is_some());
+
+    for (index, (is_shifted, offset)) in [(true, -10), (false, 10)].into_iter().enumerate() {
+        shifted.set(is_shifted);
+        runner.render(&mut terminal).unwrap();
+        assert_eq!(
+            animated_node_by_key(&runner, "moving").visual_position_offset_cells(),
+            (offset, 0)
+        );
+
+        runner.render_devtools_panel_refresh(&mut terminal).unwrap();
+        assert_eq!(
+            animated_node_by_key(&runner, "moving").visual_position_offset_cells(),
+            (offset, 0)
+        );
+        assert_eq!(ended.get() as usize, index);
+        runner.update_animated_widgets(Duration::from_millis(100));
+        assert_eq!(ended.get() as usize, index + 1);
+    }
 }
 
 #[test]

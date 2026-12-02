@@ -179,7 +179,8 @@ impl Animated {
     ///
     /// When enabled on an existing keyed `Animated` node, layout rect changes animate visually from
     /// the previous origin to the new final origin while hit-testing and layout use the final rect
-    /// immediately. Initial mount does not animate.
+    /// immediately. Initial mount does not animate, and neither does a move caused by the terminal
+    /// resizing: the node settles at its new origin at once.
     pub fn position_transition(mut self, enabled: bool) -> Self {
         self.position_transition = enabled;
         self

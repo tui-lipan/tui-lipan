@@ -25,7 +25,9 @@ pub use service::{
     ClipboardConfig, ClipboardReporter, ClipboardService, CopyOnSelect, PasteShiftInsertBehavior,
     PasteSource, RightClickAction,
 };
-pub(crate) use service::{default_clipboard_reporter, normalize_config_for_primary_support};
+pub(crate) use service::{
+    default_clipboard_reporter, normalize_config_for_primary_support, validate_image_size,
+};
 
 /// The clipboard of the platform this runs on.
 pub(crate) fn platform_provider() -> Box<dyn ClipboardProvider> {

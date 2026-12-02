@@ -793,14 +793,28 @@ mod kitty {
     }
 }
 
-/// The keys a pane's program was given the press of, so it is given their repeats and releases
-/// and not those of a press something else took, such as a shortcut or focus traversal.
+/// Encodes keys for one terminal program and tracks the presses it was given.
+///
+/// Call this after application shortcuts and modes have consumed their keys. Use one encoder
+/// per program, including when broadcasting to several panes. Pass the current input modes
+/// each time and replace the encoder with a fresh one when the program is replaced.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PressedKeys(Vec<(Option<PhysicalKey>, KeyCode)>);
+pub struct TerminalKeyEncoder(Vec<(Option<PhysicalKey>, KeyCode)>);
 
-impl PressedKeys {
-    /// Whether the program is given `key`, noting a press it is given.
-    pub(crate) fn admit(&mut self, key: &KeyEvent) -> bool {
+impl TerminalKeyEncoder {
+    /// Encode a key the program can receive in `modes`. A repeat or release is sent only
+    /// after a press of that key produced input.
+    pub fn encode(&mut self, key: KeyEvent, modes: TerminalKeyModes) -> Option<Vec<u8>> {
+        let bytes = key_event_to_bytes(key, modes);
+        if key.kind == KeyEventKind::Release {
+            let was_pressed = self.admit(&key);
+            return bytes.filter(|_| was_pressed);
+        }
+        let bytes = bytes?;
+        self.admit(&key).then_some(bytes)
+    }
+
+    fn admit(&mut self, key: &KeyEvent) -> bool {
         let identity = match key.physical {
             Some(physical) => (Some(physical), KeyCode::Unidentified),
             None => (None, Self::unshifted(key.code)),

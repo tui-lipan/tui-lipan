@@ -95,6 +95,39 @@ pub struct DraggableTabReorderEvent {
     pub to: usize,
 }
 
+impl DraggableTabReorderEvent {
+    /// A reorder of the tab at `from` to `to`, for moves that do not come from a drag, such as a
+    /// menu action.
+    pub const fn new(from: usize, to: usize) -> Self {
+        Self { from, to }
+    }
+
+    /// The order this reorder leaves `len` tabs in, as the index each tab had before it.
+    ///
+    /// `vacant` says which tabs are [vacant](DraggableTab::vacant). Pass the same answer the tabs
+    /// were built with, and the order is the one an [`DragReorderMode::OnDrop`] drag previewed. An
+    /// event that does not fit `len` leaves the order unchanged.
+    pub fn order(&self, len: usize, vacant: impl Fn(usize) -> bool) -> Vec<usize> {
+        let Self { from, to } = *self;
+        let mut order: Vec<usize> = (0..len).collect();
+        if from >= len || to >= len {
+            return order;
+        }
+        // The slot that absorbs the move: the vacant tab nearest `to`, looking back toward `from`,
+        // or `from` itself, which the move empties.
+        let gap = if from < to {
+            (from + 1..=to).rev().find(|&index| vacant(index))
+        } else {
+            (to..from).find(|&index| vacant(index))
+        }
+        .unwrap_or(from);
+        order.swap(from, gap);
+        let moved = order.remove(gap);
+        order.insert(to, moved);
+        order
+    }
+}
+
 /// Event emitted when a tab is transferred to another connected bar.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -197,6 +230,7 @@ impl TabLeadingContent {
 #[derive(Clone, Debug)]
 pub struct DraggableTab {
     pub(crate) label: Arc<str>,
+    pub(crate) semantic_description: Option<Arc<str>>,
     pub(crate) kind: DraggableTabKind,
     pub(crate) style: Style,
     pub(crate) hover_style: Style,
@@ -205,6 +239,7 @@ pub struct DraggableTab {
     pub(crate) active_accent_style: Style,
     pub(crate) closeable: bool,
     pub(crate) reorderable: bool,
+    pub(crate) vacant: bool,
     pub(crate) icon: Option<Span>,
     pub(crate) leading: Option<TabLeadingContent>,
     pub(crate) path: Option<Arc<str>>,
@@ -221,6 +256,7 @@ impl DraggableTab {
     pub fn new(label: impl Into<Arc<str>>) -> Self {
         Self {
             label: label.into(),
+            semantic_description: None,
             kind: DraggableTabKind::Tab,
             style: Style::default(),
             hover_style: Style::default(),
@@ -229,6 +265,7 @@ impl DraggableTab {
             active_accent_style: Style::default(),
             closeable: false,
             reorderable: true,
+            vacant: false,
             icon: None,
             leading: None,
             path: None,
@@ -237,6 +274,12 @@ impl DraggableTab {
             effects: Vec::new(),
             base_label: None,
         }
+    }
+
+    /// Describe a status the tab's label does not convey, for assistive technology.
+    pub fn semantic_description(mut self, description: impl Into<Arc<str>>) -> Self {
+        self.semantic_description = Some(description.into());
+        self
     }
 
     /// Create a pinned action tab, such as a `+` new-tab button.
@@ -307,6 +350,23 @@ impl DraggableTab {
     /// Defaults to `true`.
     pub fn reorderable(mut self, reorderable: bool) -> Self {
         self.reorderable = reorderable;
+        self
+    }
+
+    /// Whether this tab is an empty slot that gives way to a reorder.
+    ///
+    /// Use it where tabs stand for numbered slots and some hold nothing. A
+    /// [`DragReorderMode::OnDrop`] preview moves the other tabs only as far as the vacant tab
+    /// nearest the drop, looking back toward the dragged tab, and that vacant tab takes the slot
+    /// the drag left. Dropping onto a vacant tab moves nothing else. With no vacant tab in the
+    /// way, every tab between moves one slot.
+    ///
+    /// Apply the drop with [`DraggableTabReorderEvent::order`], which follows the same rule. `Live`
+    /// drags cross one tab at a time and ignore this.
+    ///
+    /// Defaults to `false`.
+    pub fn vacant(mut self, vacant: bool) -> Self {
+        self.vacant = vacant;
         self
     }
 

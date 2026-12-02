@@ -40,6 +40,8 @@ pub(crate) struct ImagePaintState {
     #[cfg(feature = "terminal-images")]
     painted_occlusions: Vec<ratatui::layout::Rect>,
     #[cfg(feature = "terminal-images")]
+    uncertain_layers: Vec<ratatui::layout::Rect>,
+    #[cfg(feature = "terminal-images")]
     placeholders_painted: bool,
     #[cfg(feature = "terminal-images")]
     capture_images: Option<Vec<CaptureImageDraw>>,
@@ -198,12 +200,23 @@ impl ImagePaintState {
     pub(crate) fn end_owner(&mut self) {
         self.native.owner = NodeId::INVALID;
         self.native.layers = true;
+        self.uncertain_layers.clear();
     }
 
     /// Whether images may be placed on the host's own layers rather than as cells.
     #[cfg(feature = "terminal-images")]
     pub(super) fn native_layers(&self) -> bool {
         self.native.supported && self.native.layers
+    }
+
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn set_uncertain_layers(&mut self, layers: Vec<ratatui::layout::Rect>) {
+        self.uncertain_layers = layers;
+    }
+
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn uncertain_layers(&self) -> &[ratatui::layout::Rect] {
+        &self.uncertain_layers
     }
 
     /// Whether this paints part of a frame in which the host shows the owner natively.

@@ -894,6 +894,7 @@ impl<C: Component> AppRunner<C> {
             self.draw_current_tree(screen, draw_mode)?
         };
         screen.sync_mouse_motion(self)?;
+        self.core.finish_layout_frame();
         Ok(draw_duration)
     }
 

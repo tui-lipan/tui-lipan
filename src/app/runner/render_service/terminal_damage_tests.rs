@@ -180,6 +180,7 @@ struct PaneCfg {
     inline: bool,
     image_overlay: u8,
     transparent_modal: bool,
+    opaque_modal: bool,
     terminal_portal: bool,
     spinner: bool,
     /// Put a header row above the pane whose middle word breathes on a registry pulse.
@@ -458,6 +459,19 @@ impl Component for Pane {
                 ))
                 .into();
         }
+        if self.cfg.opaque_modal {
+            return crate::widgets::ZStack::new()
+                .child(body)
+                .child(
+                    crate::widgets::Modal::new()
+                        .width(crate::style::Length::Px(12))
+                        .height(crate::style::Length::Px(4))
+                        .padding(0)
+                        .frame_style(Style::default().bg(Color::Red))
+                        .child(VStack::new().child(Text::new("COVER"))),
+                )
+                .into();
+        }
         if matches!(
             self.cfg.image_overlay,
             8 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 21
@@ -521,6 +535,10 @@ impl Component for Pane {
             } else if self.cfg.image_overlay == 7 {
                 crate::widgets::Animated::new(crate::widgets::Canvas::new())
                     .opacity(0.5)
+                    .into()
+            } else if self.cfg.image_overlay == 22 {
+                VStack::new()
+                    .child(crate::widgets::Animated::new(Text::new("COVER")))
                     .into()
             } else if self.cfg.image_overlay == 9 {
                 crate::widgets::Frame::new()
@@ -2413,13 +2431,17 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             "the declarative order must oppose the real portal paint order"
         );
         let area = ratatui::layout::Rect::new(0, 0, COLS, ROWS);
-        assert!(
-            crate::backend::ratatui_backend::render::terminal_native_layers_supported(
-                tree, owner.id, area
-            )
-        );
         let holes = crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
             tree, owner.id, area,
+        );
+        let mut paint =
+            crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
+        paint.set_occlusions(holes.clone());
+        assert!(
+            crate::backend::ratatui_backend::render::terminal_uncertain_layers(
+                tree, owner.id, area, &paint,
+            )
+            .is_empty()
         );
         let expected = if image_overlay == 19 {
             vec![
@@ -2454,9 +2476,19 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             native,
             matches!(
                 image_overlay,
-                0 | 4 | 5 | 7 | 8 | 10 | 11 | 12 | 14 | 15 | 17 | 18 | 21
+                0 | 1 | 4 | 5 | 6 | 7 | 8 | 10 | 11 | 12 | 14 | 15 | 17 | 18 | 21
             ),
             "native placements may not cover a later widget"
+        );
+    }
+    if matches!(image_overlay, 1 | 6) {
+        let painted: Vec<_> = (0..ROWS)
+            .filter(|&y| rendered[(5, y)].bg == ratatui::style::Color::Red)
+            .collect();
+        let rows = painted.len() as u16;
+        assert_native_regions_miss(
+            &output,
+            ratatui::layout::Rect::new(5, *painted.first().unwrap(), 5, rows),
         );
     }
     if matches!(image_overlay, 14 | 17 | 18) {
@@ -2487,6 +2519,122 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             .map(|x| rendered[(x, 2)].symbol().to_owned())
             .collect();
         assert_eq!(symbols, "COVER", "widget {image_overlay}: {output:?}");
+    }
+}
+
+/// Native placements of a picture at the origin on 10x20 cells must leave `cells` uncovered.
+#[cfg(feature = "terminal-images")]
+fn assert_native_regions_miss(output: &str, cells: ratatui::layout::Rect) {
+    let covered = ratatui::layout::Rect::new(
+        cells.x * 10,
+        cells.y * 20,
+        cells.width * 10,
+        cells.height * 20,
+    );
+    let mut regions = 0;
+    for command in output.split("\x1b_Ga=p,").skip(1) {
+        let command = command.split(';').next().unwrap();
+        assert!(!command.contains("c="), "composed placement: {command}");
+        let key = |name: &str| -> u16 {
+            command
+                .split(',')
+                .find_map(|pair| pair.strip_prefix(name))
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let region = ratatui::layout::Rect::new(key("x="), key("y="), key("w="), key("h="));
+        assert!(!region.intersects(covered), "{command} covers the overlay");
+        regions += 1;
+    }
+    assert!(regions > 0, "the picture must stay native: {output:?}");
+}
+
+/// A modal's rows, list and input all paint inside the cells its surface already hides, so a video
+/// under one keeps its native placements.
+#[cfg(feature = "terminal-images")]
+#[test]
+fn an_opaque_modal_leaves_the_picture_around_it_native() {
+    use base64::Engine as _;
+    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let mut harness = build(
+        PaneCfg {
+            opaque_modal: true,
+            ..PaneCfg::new()
+        },
+        b"\x1b[?25l\x1b[H",
+    );
+    harness
+        .screen
+        .borrow_mut()
+        .set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
+    let payload =
+        base64::engine::general_purpose::STANDARD.encode([0, 255, 0, 255].repeat(240 * 120));
+    harness
+        .screen
+        .borrow_mut()
+        .process_bytes(format!("\x1b_Ga=T,f=32,s=240,v=120,i=923;{payload}\x1b\\").as_bytes());
+    harness.runner.core.tree.refresh_live_terminals_detailed();
+    let overlay = harness.runner.core.tree.overlay_roots()[0].id;
+    let cells = crate::backend::ratatui_backend::common::to_ratatui_rect(
+        harness.runner.core.tree.node(overlay).rect,
+    );
+    assert!(!cells.is_empty());
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    harness.runner.images = terminal.backend().image_target();
+    let cursor = StdCell::new(None);
+    harness.runner.with_render_context(&cursor, |ctx| {
+        terminal.draw(|f| render(f, ctx)).unwrap();
+    });
+    let output = terminal.backend().test_output();
+    let output = String::from_utf8_lossy(&output);
+    assert!(output.contains("COVER"), "{output:?}");
+    assert_native_regions_miss(&output, cells);
+}
+
+/// A move carries its inherited clip along, so text can paint outside the stack holding it. A row
+/// batched across those cells would lose its picture or cover the text.
+#[cfg(feature = "terminal-images")]
+#[test]
+fn moved_overlay_text_is_uncertain_where_it_paints() {
+    let mut harness = build(
+        PaneCfg {
+            image_overlay: 22,
+            ..PaneCfg::new()
+        },
+        b"\x1b[?25l\x1b[H",
+    );
+    let node_id = |tree: &NodeTree, wanted: fn(&NodeKind) -> bool| {
+        tree.iter().find(|node| wanted(&node.kind)).unwrap().id
+    };
+    let animated = node_id(&harness.runner.core.tree, |kind| {
+        matches!(kind, NodeKind::Animated(_))
+    });
+    let NodeKind::Animated(animated) = &mut harness.runner.core.tree.node_mut(animated).kind else {
+        unreachable!();
+    };
+    animated.current_x_offset = 2.0;
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let cursor = StdCell::new(None);
+    let rendered = harness.runner.with_render_context(&cursor, |ctx| {
+        terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
+    });
+    let text: String = (7..12).map(|x| rendered[(x, 2)].symbol()).collect();
+    assert_eq!(text, "COVER", "the moved text paints past the stack's edge");
+
+    let tree = &harness.runner.core.tree;
+    let owner = node_id(tree, |kind| matches!(kind, NodeKind::Terminal(_)));
+    let uncertain = crate::backend::ratatui_backend::render::terminal_uncertain_layers(
+        tree,
+        owner,
+        frame_area(),
+        &crate::backend::ratatui_backend::renderers::image::ImagePaintState::default(),
+    );
+    for x in 7..12 {
+        assert!(
+            uncertain.iter().any(|rect| rect.contains((x, 2).into())),
+            "column {x} is outside {uncertain:?}"
+        );
     }
 }
 

@@ -1249,15 +1249,6 @@ pub(crate) fn render_terminal_node(
         .copy_feedback
         .and_then(|feedback| feedback.active_range(node_id));
     #[cfg(feature = "terminal-images")]
-    state.images.begin_owner(
-        node_id,
-        crate::backend::ratatui_backend::render::terminal_native_layers_supported(
-            state.ctx.tree,
-            node_id,
-            rrect.intersection(state.content),
-        ),
-    );
-    #[cfg(feature = "terminal-images")]
     let image_occlusions_mark = state.images.push_occlusions(
         crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
             state.ctx.tree,
@@ -1265,6 +1256,18 @@ pub(crate) fn render_terminal_node(
             state.content,
         ),
     );
+    // A layer inside an occlusion cannot paint over a visible image.
+    #[cfg(feature = "terminal-images")]
+    {
+        let uncertain = crate::backend::ratatui_backend::render::terminal_uncertain_layers(
+            state.ctx.tree,
+            node_id,
+            rrect.intersection(state.content),
+            &state.images,
+        );
+        state.images.begin_owner(node_id, uncertain.is_empty());
+        state.images.set_uncertain_layers(uncertain);
+    }
     let f = &mut *state.f;
     render_terminal(
         f,

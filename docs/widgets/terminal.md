@@ -138,6 +138,7 @@ same live screen does not repeat the report. Paint-only updates also synchronize
 | `on_context_menu` | `Callback<MouseEvent>` | Handles a right-button press inside the content area and owns the whole gesture |
 | `context_menu_policy` | `TerminalContextMenuPolicy` | Right-button routing on `Terminal` and `ManagedTerminal`. Defaults to `MenuFirst` |
 | `on_key` | `KeyHandler` | Low-level key handler |
+| `encode_keys` | `bool` | Encode keyboard input for `on_input` (default `true`). Disable it when `on_key` forwards keys itself. |
 
 Use `ApplicationFirst` to give a mouse-tracking child priority over terminal and ancestor menu
 handlers. The framework checks the current mode on button press. An explicit modifier override
@@ -341,6 +342,8 @@ See [`focus.md`](../focus.md) for non-terminal dispatch order and [`keybindings.
 ---
 
 ## Key encoding
+
+If you route keys to programs yourself, keep one `TerminalKeyEncoder` per program to track which keys it received before forwarding repeats or releases.
 
 Once a key is routed to the terminal, `key_event_to_bytes(key, modes)` turns it into the bytes
 written to the child's stdin, in the encoding the child asked for: the [Kitty keyboard protocol],
