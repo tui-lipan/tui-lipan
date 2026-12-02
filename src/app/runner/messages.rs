@@ -19,8 +19,18 @@ const AT_LEAST: usize = 2;
 
 /// How many messages are queued before those of other threads wait where they are. What input sends
 /// is queued behind them, so there are few while the app is behind.
-const QUEUED: usize = 64;
-const QUEUED_BEHIND: usize = 4;
+pub(super) const QUEUED: usize = 64;
+pub(super) const QUEUED_BEHIND: usize = 4;
+
+/// Which messages a pass takes up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Intake {
+    /// Those of every thread, as many as [`BUDGET`] allows.
+    InTime,
+    /// Those queued until this many have been taken, however long that takes, and no more:
+    /// input waits for them.
+    Through(u64),
+}
 
 impl<C: Component> AppRunner<C> {
     pub(super) fn drain_messages_and_commands(&mut self, dirty: &mut DirtyTracker) -> Result<()> {
@@ -37,19 +47,28 @@ impl<C: Component> AppRunner<C> {
             .queue_commands(if self.behind { QUEUED_BEHIND } else { QUEUED })
     }
 
-    /// Process what there is, as far as that takes no longer than [`BUDGET`]. Returns whether some
-    /// is left.
-    pub(super) fn process_messages_in_time(&mut self, dirty: &mut DirtyTracker) -> Result<bool> {
+    /// Process what `intake` allows. Returns whether some is left.
+    pub(super) fn process_messages_in_time(
+        &mut self,
+        dirty: &mut DirtyTracker,
+        intake: Intake,
+    ) -> Result<bool> {
         if self.core.ctx.env().clock.mode() == ClockMode::Controlled {
             self.drain_messages_and_commands(dirty)?;
             return Ok(false);
+        }
+        if let Intake::Through(through) = intake {
+            self.core.ctx.env().host.deliver();
+            self.process_messages_through(dirty, through)?;
+            self.behind = !self.core.queue.borrow().is_empty();
+            return Ok(self.behind);
         }
         let until = Instant::now() + BUDGET;
         let mut processed = 0;
         // Twice, as what is sent meanwhile is often the answer to what was processed.
         for round in 0.. {
             let more = self.queue_commands();
-            self.process_messages_while(dirty, || {
+            self.process_messages_while(dirty, u64::MAX, || {
                 processed += 1;
                 processed <= AT_LEAST || Instant::now() < until
             })?;
@@ -63,21 +82,37 @@ impl<C: Component> AppRunner<C> {
         Ok(self.behind)
     }
 
+    /// Process messages until `through` have been taken, and in time what processing them sent:
+    /// that is part of what they did.
+    fn process_messages_through(&mut self, dirty: &mut DirtyTracker, through: u64) -> Result<()> {
+        let until = Instant::now() + BUDGET;
+        let mut queued = self.messages_queued_through();
+        self.process_messages_while(dirty, through, || true)?;
+        while self.messages_queued_through() > queued && Instant::now() < until {
+            queued = self.messages_queued_through();
+            self.process_messages_while(dirty, queued, || Instant::now() < until)?;
+        }
+        Ok(())
+    }
+
     /// The count of messages taken once those queued now have been.
     pub(super) fn messages_queued_through(&self) -> u64 {
         self.messages_taken + self.core.queue.borrow().len() as u64
     }
 
     pub(super) fn process_pending_messages(&mut self, dirty: &mut DirtyTracker) -> Result<()> {
-        self.process_messages_while(dirty, || true)
+        self.process_messages_while(dirty, u64::MAX, || true)
     }
 
+    /// Process messages while `go_on` says so, until `through` have been taken.
     fn process_messages_while(
         &mut self,
         dirty: &mut DirtyTracker,
+        through: u64,
         mut go_on: impl FnMut() -> bool,
     ) -> Result<()> {
-        while go_on()
+        while self.messages_taken < through
+            && go_on()
             && let Some((scope, msg)) = { self.core.queue.borrow_mut().pop_front() }
         {
             self.messages_taken += 1;

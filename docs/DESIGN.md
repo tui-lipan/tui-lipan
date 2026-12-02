@@ -157,6 +157,10 @@ Keyboard flow:
   for the last of them, within a few milliseconds, so a burst presents one frame.
 - Messages are processed within a time budget per pass. When some are left, the pass goes on to
   input and drawing, its frame is paced, and messages of other threads stay in their channel.
+- Input does not wait for that budget. It is handled before more messages are taken, after those
+  the last input sent. The messages it sends, and those they send, are then taken whatever the
+  budget, and the frame that answers it is drawn before any more are. Drawing takes only the
+  messages rendering sent.
 
 Mouse flow:
 

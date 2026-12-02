@@ -33,6 +33,7 @@ use crate::app::input::{focus, scrollbar};
 
 use super::{
     ActiveDrag, AppRunner, DirtyLevel, DirtyTracker,
+    messages::Intake,
     scroll_optimize::{capture_scroll_frames, replace_buffer_snapshot},
 };
 
@@ -109,9 +110,17 @@ impl<C: Component> AppRunner<C> {
         clear_drag_source_snapshot_collapse_key();
     }
 
-    fn drain_render_time_messages(&mut self) -> Result<DirtyLevel> {
+    /// Process what rendering sent, which was queued after `queued` messages. What other threads
+    /// sent waits for the next pass: the frame does not.
+    fn drain_render_time_messages(&mut self, queued: u64) -> Result<DirtyLevel> {
+        let sent = self.messages_queued_through();
+        let through = if sent > queued {
+            sent
+        } else {
+            self.messages_taken
+        };
         let mut dirty = DirtyTracker::default();
-        self.process_messages_in_time(&mut dirty)?;
+        self.process_messages_in_time(&mut dirty, Intake::Through(through))?;
         Ok(dirty.level())
     }
 
@@ -120,6 +129,7 @@ impl<C: Component> AppRunner<C> {
         let text_area_drag_snapshot = self.active_text_area_drag_snapshot();
         for _pass in 0..RENDER_STABILITY_MAX_PASSES {
             let scroll_generations = self.core.scroll.view_generations();
+            let queued = self.messages_queued_through();
             #[cfg(feature = "image")]
             let image_measure_epoch = crate::widgets::internal::image_measure_invalidation_epoch();
             self.core.render_element(
@@ -129,7 +139,7 @@ impl<C: Component> AppRunner<C> {
                 self.mouse.hovered,
             );
 
-            let render_time_dirty = self.drain_render_time_messages()?;
+            let render_time_dirty = self.drain_render_time_messages(queued)?;
             let needs_state_rerender =
                 matches!(render_time_dirty, DirtyLevel::LayoutOnly | DirtyLevel::Full);
             // A scroll-generation change only affects view output when some
@@ -764,6 +774,7 @@ impl<C: Component> AppRunner<C> {
         let needs_full_render = (|| -> Result<bool> {
             for pass in 0..RENDER_STABILITY_MAX_PASSES {
                 let scroll_generations = self.core.scroll.view_generations();
+                let queued = self.messages_queued_through();
                 #[cfg(feature = "image")]
                 let image_measure_epoch =
                     crate::widgets::internal::image_measure_invalidation_epoch();
@@ -786,7 +797,7 @@ impl<C: Component> AppRunner<C> {
                     return Ok(true);
                 }
 
-                let render_time_dirty = self.drain_render_time_messages()?;
+                let render_time_dirty = self.drain_render_time_messages(queued)?;
                 // Fall back to a full render only when a view() reads scroll
                 // data that actually moved (full TextArea metrics vs. rare
                 // scrollbar-visibility flips): cached views are stale then.
