@@ -62,6 +62,7 @@ pub(crate) struct RecordedImage {
     /// The cells that show it, top to bottom.
     pub(crate) visible: Vec<CellRun>,
     /// For a terminal program's image, the pane's content it was laid out in.
+    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
     pub(crate) pane: Option<crate::style::Rect>,
 }
 
