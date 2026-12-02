@@ -85,17 +85,35 @@ impl<'a> ImageScene<'a> {
         self.0.regions.get(index).map_or(&[], Vec::as_slice)
     }
 
-    /// The pixels of an image placed in this scene. `None` when they cannot be decoded, which
-    /// leaves nothing to draw.
-    ///
-    /// Decoding may happen here. A host that has the image at its placement's revision needs no
-    /// pixels.
-    pub fn pixels(&self, source: ImageSourceKey) -> Option<ImagePixels<'a>> {
+    /// An image placed in this scene, at its placement's revision. A host that already has the
+    /// image at that revision needs nothing from it.
+    pub fn source(&self, source: ImageSourceKey) -> Option<ImageSource> {
         let sources = &self.0.sources;
         let index = sources
             .binary_search_by_key(&source, |(key, _)| *key)
             .ok()?;
-        sources[index].1.pixels()
+        Some(ImageSource(Rc::clone(&sources[index].1)))
+    }
+}
+
+/// The pixels of one image at one revision, which a host may keep beyond the frame, as long as it
+/// draws the image, to read them again when it lost what it made of them. Keeping it holds the
+/// image in memory.
+#[derive(Clone)]
+pub struct ImageSource(Rc<dyn SourcePixels>);
+
+impl ImageSource {
+    /// The pixels. `None` when they cannot be decoded, which leaves nothing to draw.
+    ///
+    /// Decoding or recoloring happens at most once per source, on the first call.
+    pub fn pixels(&self) -> Option<ImagePixels<'_>> {
+        self.0.pixels()
+    }
+}
+
+impl fmt::Debug for ImageSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImageSource").finish_non_exhaustive()
     }
 }
 
