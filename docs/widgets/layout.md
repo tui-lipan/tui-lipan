@@ -271,6 +271,7 @@ Frame::new().titles(
 | `border_style` | `BorderStyle` | Border appearance |
 | `border_edges` | `BorderEdges` | Border geometry (`All` or `HorizontalCaps`) |
 | `border_merge_mode` | `BorderMergeMode` | `Replace` \| `Exact` \| `Fuzzy` (default `Exact`) |
+| `border_gradient` | `Option<ColorGradient>` | Horizontal RGB gradient for border glyphs in `BorderMergeMode::Replace`. Labels and merged borders retain their solid style. |
 | `join_frame` | `bool` | Draw junction caps when adjacent to another bordered Frame |
 | `active_tab` | `usize` | Active border tab index |
 | `tab_titles` | `Vec<String>` | Border-embedded tab titles |

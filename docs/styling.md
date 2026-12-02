@@ -825,6 +825,30 @@ Bare palette fields such as `[status]`, `[git_status]`, `[scrollbar]`,
 using opaque hex, ANSI names, `indexed(n)`, or `rgb(r,g,b)` until those render
 paths are intentionally migrated to paint.
 
+Use `[colors]` to reuse named color literals across roles. A reference starts with `$`.
+Unknown keys and undefined color names are reported as theme errors.
+
+```toml
+[colors]
+ink = "#205EA6"
+
+[accent]
+fg = "$ink"
+
+[terminal.ansi]
+"4" = "$ink"
+"12" = "#174D8A"
+```
+
+`[terminal.ansi]` accepts keys `"0"` through `"15"`. Omitted slots inherit explicit
+preset colors or use the semantic fallback. For host-derived themes, reported slots
+keep their host colors. Explicit overrides replace unreported slots, and unset
+slots keep their host fallbacks. Rust callers can attach
+`style::TerminalAnsiPalette` with `Theme::with_extension`.
+
+The built-in catalog includes `flexoki-dark`, `flexoki-light`, and
+`everforest-light-hard`.
+
 Watcher wiring in the example is intentionally simple:
 
 - `ThemeWatcher` monitors the theme file for on-disk updates.
@@ -834,7 +858,7 @@ Watcher wiring in the example is intentionally simple:
 Note: watcher path matching includes a filename fallback for editor save-via-rename flows. If multiple watchers
 target sibling files with the same basename, events may cross-trigger.
 
-Limitation: `Theme::extensions` (typed extension data from `with_extension`) is not TOML-reloadable and remains programmatic.
+Applications that load their own theme keys can use `expand_theme_colors` and `resolve_theme_table` from `tui_lipan::style`, then pass the same loader to `ThemeWatcher::with_loader`.
 
 ### Typed Theme Extensions
 

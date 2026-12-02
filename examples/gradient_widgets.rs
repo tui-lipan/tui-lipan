@@ -133,8 +133,11 @@ impl Component for GradientWidgets {
             .gap(1)
             .padding(1)
             .child(
-                Text::new("Gradient Widgets Showcase")
-                    .style(Style::new().bold().fg(Color::Rgb(126, 190, 255))),
+                Frame::new()
+                    .title("Gradient Widgets Showcase")
+                    .border_merge_mode(tui_lipan::BorderMergeMode::Replace)
+                    .border_gradient(Some(throughput_gradient))
+                    .compact(true),
             )
             .child(
                 Text::new(
