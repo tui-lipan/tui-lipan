@@ -1237,12 +1237,13 @@ fn role_for_node(node: &Node) -> SemanticRole {
         NodeKind::Spinner(_) => SemanticRole::Status,
         NodeKind::Divider(_) => SemanticRole::Separator,
         NodeKind::StatusBarLayout(_) => SemanticRole::Status,
-        NodeKind::Canvas(_) | NodeKind::AsciiCanvas(_) => SemanticRole::Image,
+        NodeKind::AsciiCanvas(_) => SemanticRole::Image,
         #[cfg(feature = "image")]
         NodeKind::Image(_) => SemanticRole::Image,
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(_) => SemanticRole::Terminal,
-        NodeKind::Group(_)
+        NodeKind::Canvas(_)
+        | NodeKind::Group(_)
         | NodeKind::Portal(_)
         | NodeKind::VStack(_)
         | NodeKind::HStack(_)
@@ -2042,6 +2043,73 @@ mod tests {
                 line: 0,
                 character: 5
             })
+        );
+    }
+
+    #[test]
+    fn canvas_is_group_while_ascii_canvas_stays_image() {
+        use crate::prelude::*;
+
+        struct CanvasApp;
+        impl Component for CanvasApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                Canvas::new()
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 0,
+                            w: 20,
+                            h: 1,
+                        },
+                        Button::new("Inside Canvas"),
+                    )
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 2,
+                            w: 10,
+                            h: 3,
+                        },
+                        AsciiCanvas::new(["###", "# #", "###"]),
+                    )
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            CanvasApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 10,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let root_canvas = tree.root.children.first().expect("canvas root");
+        assert_eq!(root_canvas.role, SemanticRole::Group);
+        assert!(
+            tree.nodes()
+                .any(|n| n.role == SemanticRole::Button
+                    && n.name.as_deref() == Some("Inside Canvas"))
+        );
+        assert!(
+            tree.nodes().any(|n| n.role == SemanticRole::Image),
+            "AsciiCanvas should remain SemanticRole::Image"
         );
     }
 }
