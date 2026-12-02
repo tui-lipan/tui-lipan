@@ -7,7 +7,7 @@ use std::sync::mpsc;
 
 use super::{
     ActivationOutcome, ActivationToken, ClipboardFormat, ClipboardSelection, HostServices,
-    Notification, Reply, ServiceError, ServiceResult,
+    HostWindowId, Notification, Reply, ServiceError, ServiceResult, WindowRequest,
 };
 use crate::callback::{Callback, CommandWake};
 use crate::clipboard::{ClipboardContent, ClipboardHandle};
@@ -290,6 +290,42 @@ impl HostHandle {
         let reply = self.gate.reply(move |result| then.emit(result));
         self.gate.services.borrow_mut().activate(token, reply);
         Ok(())
+    }
+
+    /// Whether the host can open additional OS windows. Always `false` for pane callers and
+    /// terminal hosts.
+    pub fn supports_windows(&self) -> bool {
+        self.origin == Origin::App && self.gate.services.borrow().supports_windows()
+    }
+
+    /// Ask the host to open a new OS window described by `request`.
+    ///
+    /// The assigned [`HostWindowId`] (or [`ServiceError::Unsupported`] on terminal hosts) arrives
+    /// through `then` on the app thread. Panes may not open windows.
+    pub fn open_window(
+        &self,
+        mut request: WindowRequest,
+        then: Callback<ServiceResult<HostWindowId>>,
+    ) -> ServiceResult {
+        self.require(|_| false)?;
+        if let Some(title) = request.title.as_deref() {
+            request.title = Some(plain(title, MAX_TITLE));
+        }
+        let reply = self.gate.reply(move |result| then.emit(result));
+        self.gate.services.borrow_mut().open_window(request, reply);
+        Ok(())
+    }
+
+    /// Ask the host to focus an open OS window by [`HostWindowId`]. Panes may not manage windows.
+    pub fn focus_window(&self, id: HostWindowId) -> ServiceResult {
+        self.require(|_| false)?;
+        self.gate.services.borrow_mut().focus_window(id)
+    }
+
+    /// Ask the host to close an open OS window by [`HostWindowId`]. Panes may not manage windows.
+    pub fn close_window(&self, id: HostWindowId) -> ServiceResult {
+        self.require(|_| false)?;
+        self.gate.services.borrow_mut().close_window(id)
     }
 
     /// Copy `text` to the host's clipboard. A host that cannot is reported as a failed

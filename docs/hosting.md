@@ -114,6 +114,13 @@ Use `for_pane().relay_clipboard` to relay an OSC 52 store to the outer terminal 
 A host has no terminal to hand to another program: `terminal_handoff` fails with
 `ErrorKind::Unsupported`, and OSC 52 is not written.
 
+Multi-window hosts implement `HostServices::supports_windows`, `open_window`, `focus_window`, and
+`close_window` (terminals answer `ServiceError::Unsupported`). An app asks through
+`ctx.host().open_window(WindowRequest::component(app, component, props).title("..."), on_opened)`
+(or `WindowRequest::opaque(value)` for custom embedders), then brings a window forward or closes it
+with `ctx.host().focus_window(id)` / `ctx.host().close_window(id)`. Each OS window runs its own
+`HostedApp` (type-erased via `BoxedHostedApp`); panes are always refused (`for_pane()`).
+
 ## Events
 
 A `HostEvent` is something that happened to the host: a key, entered text, a paste, the pointer, a resize, focus,

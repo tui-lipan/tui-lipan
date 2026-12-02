@@ -120,6 +120,7 @@ pub(crate) struct RuntimeCore<C: Component> {
     pub(crate) command_tx: CommandTx,
     pub(crate) command_rx: CommandRx,
     pub(crate) command_wake: crate::callback::CommandWake,
+    pub(crate) wake_on_dispatch: Rc<Cell<bool>>,
     accepting_messages: Rc<Cell<bool>>,
     initialized: bool,
     unmounted: bool,
@@ -243,19 +244,24 @@ where
             clipboard_config,
             host_terminal_color_refresh_enabled,
         } = config;
+        let (command_tx, command_rx, command_wake) = CommandTx::channel();
         let queue: MsgQueue = Rc::new(RefCell::new(VecDeque::new()));
         let accepting_messages = Rc::new(Cell::new(true));
+        let wake_on_dispatch = Rc::new(Cell::new(false));
         let dispatcher = {
             let queue = queue.clone();
             let accepting_messages = accepting_messages.clone();
+            let wake_on_dispatch = wake_on_dispatch.clone();
+            let wake = command_wake.clone();
             Dispatcher::new(move |scope, msg| {
                 if accepting_messages.get() {
                     queue.borrow_mut().push_back((scope, msg));
+                    if wake_on_dispatch.get() {
+                        wake.notify();
+                    }
                 }
             })
         };
-
-        let (command_tx, command_rx, command_wake) = CommandTx::channel();
         let quit = Rc::new(Cell::new(false));
 
         let focus = Rc::new(FocusContext::default());
@@ -394,6 +400,7 @@ where
             command_tx,
             command_rx,
             command_wake,
+            wake_on_dispatch,
             accepting_messages,
             initialized: false,
             unmounted: false,

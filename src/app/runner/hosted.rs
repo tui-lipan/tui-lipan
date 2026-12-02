@@ -92,6 +92,7 @@ impl<C: Component> HostedApp<C> {
         }
 
         let wake = Wake::install(&runner.core.command_wake);
+        runner.core.wake_on_dispatch.set(true);
         #[cfg(feature = "terminal")]
         let terminals_changed = Rc::new(Cell::new(false));
         #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
@@ -182,6 +183,15 @@ impl<C: Component> HostedApp<C> {
     /// A command that runs on this thread ([`Command::on_ui_thread`](crate::Command::on_ui_thread))
     /// runs in here, and the host gets no answer until it is done.
     pub fn advance(&mut self) -> Result<Wait> {
+        struct SuppressDispatchWake(Rc<std::cell::Cell<bool>>);
+        impl Drop for SuppressDispatchWake {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        self.runner.core.wake_on_dispatch.set(false);
+        let _suppress_dispatch_wake =
+            SuppressDispatchWake(Rc::clone(&self.runner.core.wake_on_dispatch));
         self.wake.taken();
         loop {
             if self.runner.core.ctx.should_quit() {
@@ -530,6 +540,103 @@ impl Wake {
             .host
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+trait HostedInstance {
+    fn set_waker(&mut self, wake: Arc<dyn Fn() + Send + Sync>);
+    fn dispatch(&mut self, event: HostEvent);
+    fn advance(&mut self) -> Result<Wait>;
+    fn frame(&mut self) -> Result<Option<PresentationFrame<'_>>>;
+    fn presented(&mut self, generation: u64, outcome: PresentOutcome);
+    fn semantics(&self) -> crate::automation::SemanticTree;
+    fn advance_clock(&mut self, time: Duration);
+}
+
+impl<C: Component + 'static> HostedInstance for HostedApp<C> {
+    fn set_waker(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        HostedApp::set_waker(self, wake);
+    }
+
+    fn dispatch(&mut self, event: HostEvent) {
+        HostedApp::dispatch(self, event);
+    }
+
+    fn advance(&mut self) -> Result<Wait> {
+        HostedApp::advance(self)
+    }
+
+    fn frame(&mut self) -> Result<Option<PresentationFrame<'_>>> {
+        HostedApp::frame(self)
+    }
+
+    fn presented(&mut self, generation: u64, outcome: PresentOutcome) {
+        HostedApp::presented(self, generation, outcome);
+    }
+
+    fn semantics(&self) -> crate::automation::SemanticTree {
+        HostedApp::semantics(self)
+    }
+
+    fn advance_clock(&mut self, time: Duration) {
+        HostedApp::advance_clock(self, time);
+    }
+}
+
+/// A type-erased [`HostedApp`] driven by a multi-window host.
+///
+/// Lets a host manage windows that mount different root [`Component`] types side by side.
+pub struct BoxedHostedApp {
+    inner: Box<dyn HostedInstance>,
+}
+
+impl BoxedHostedApp {
+    /// Erase the root component type of `app`.
+    pub fn new<C: Component + 'static>(app: HostedApp<C>) -> Self {
+        Self {
+            inner: Box::new(app),
+        }
+    }
+
+    /// See [`HostedApp::set_waker`].
+    pub fn set_waker(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.inner.set_waker(wake);
+    }
+
+    /// See [`HostedApp::dispatch`].
+    pub fn dispatch(&mut self, event: HostEvent) {
+        self.inner.dispatch(event);
+    }
+
+    /// See [`HostedApp::advance`].
+    pub fn advance(&mut self) -> Result<Wait> {
+        self.inner.advance()
+    }
+
+    /// See [`HostedApp::frame`].
+    pub fn frame(&mut self) -> Result<Option<PresentationFrame<'_>>> {
+        self.inner.frame()
+    }
+
+    /// See [`HostedApp::presented`].
+    pub fn presented(&mut self, generation: u64, outcome: PresentOutcome) {
+        self.inner.presented(generation, outcome);
+    }
+
+    /// See [`HostedApp::semantics`].
+    pub fn semantics(&self) -> crate::automation::SemanticTree {
+        self.inner.semantics()
+    }
+
+    /// See [`HostedApp::advance_clock`].
+    pub fn advance_clock(&mut self, time: Duration) {
+        self.inner.advance_clock(time);
+    }
+}
+
+impl<C: Component + 'static> From<HostedApp<C>> for BoxedHostedApp {
+    fn from(app: HostedApp<C>) -> Self {
+        Self::new(app)
     }
 }
 
@@ -1867,5 +1974,173 @@ mod tests {
         pump(&mut app);
         let tree = app.semantics();
         assert_eq!(tree.node(beta_tab_id).and_then(|n| n.selected), Some(true));
+    }
+
+    #[test]
+    fn window_service_requests_gate_panes_and_mount_boxed_hosted_apps() {
+        use std::cell::RefCell;
+
+        use crate::host::{
+            BoxedHostedApp, HostCall, HostProfile, HostWindowId, PixelSize, RecordingHost,
+            ServiceError, ServiceResult, WindowRequest, WindowSizeHint,
+        };
+        let profile = |w, h| {
+            HostProfile::new(
+                w,
+                h,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            )
+        };
+
+        struct ChildWin;
+        impl Component for ChildWin {
+            type Message = ();
+            type Properties = &'static str;
+            type State = &'static str;
+            fn create_state(&self, props: &&'static str) -> &'static str {
+                props
+            }
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                Text::new(ctx.state).into()
+            }
+        }
+
+        enum Msg {
+            Open,
+            Opened(ServiceResult<HostWindowId>),
+        }
+
+        struct ParentWin {
+            opened: Rc<RefCell<Vec<ServiceResult<HostWindowId>>>>,
+            pane_refused: Rc<Cell<bool>>,
+            supported: Rc<Cell<bool>>,
+        }
+
+        impl Component for ParentWin {
+            type Message = Msg;
+            type Properties = ();
+            type State = ();
+            fn create_state(&self, _: &()) {}
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                self.supported.set(ctx.host().supports_windows());
+                let pane = ctx.host().for_pane();
+                let refused = !pane.supports_windows()
+                    && matches!(
+                        pane.open_window(WindowRequest::opaque(42u32), Callback::new(|_| {}),),
+                        Err(ServiceError::Refused(_))
+                    )
+                    && matches!(
+                        pane.focus_window(HostWindowId(1)),
+                        Err(ServiceError::Refused(_))
+                    )
+                    && matches!(
+                        pane.close_window(HostWindowId(1)),
+                        Err(ServiceError::Refused(_))
+                    );
+                self.pane_refused.set(refused);
+                ctx.link().send(Msg::Open);
+                Update::none()
+            }
+            fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+                match msg {
+                    Msg::Open => {
+                        let req = WindowRequest::component(App::new(), ChildWin, "detached")
+                            .title("Second\nWindow")
+                            .cells(40, 12);
+                        let _ = ctx
+                            .host()
+                            .open_window(req, ctx.link().callback(Msg::Opened));
+                    }
+                    Msg::Opened(res) => {
+                        if let Ok(id) = res {
+                            let _ = ctx.host().focus_window(id);
+                            let _ = ctx.host().close_window(id);
+                        }
+                        self.opened.borrow_mut().push(res);
+                    }
+                }
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                Text::new("parent").into()
+            }
+        }
+
+        // 1. Default `()` host (like a terminal) answers Unsupported.
+        let opened_none = Rc::new(RefCell::new(Vec::new()));
+        let pane_refused = Rc::new(Cell::new(false));
+        let supported_none = Rc::new(Cell::new(true));
+        let mut unsupported = HostedApp::new(
+            App::new(),
+            ParentWin {
+                opened: Rc::clone(&opened_none),
+                pane_refused: Rc::clone(&pane_refused),
+                supported: Rc::clone(&supported_none),
+            },
+            (),
+            profile(40, 10),
+            (),
+        )
+        .unwrap();
+        let _ = unsupported.advance().unwrap();
+        let _ = unsupported.advance().unwrap();
+        assert!(!supported_none.get());
+        assert!(pane_refused.get());
+        assert_eq!(
+            opened_none.borrow().as_slice(),
+            &[Err(ServiceError::Unsupported)]
+        );
+
+        // 2. RecordingHost supports windows, strips control chars from titles, and records calls.
+        let host = RecordingHost::default();
+        let opened_rec = Rc::new(RefCell::new(Vec::new()));
+        let supported_rec = Rc::new(Cell::new(false));
+        let mut recording = HostedApp::new(
+            App::new(),
+            ParentWin {
+                opened: Rc::clone(&opened_rec),
+                pane_refused: Rc::new(Cell::new(false)),
+                supported: Rc::clone(&supported_rec),
+            },
+            (),
+            profile(40, 10),
+            host.clone(),
+        )
+        .unwrap();
+        let _ = recording.advance().unwrap();
+        let _ = recording.advance().unwrap();
+        assert!(supported_rec.get());
+        assert_eq!(opened_rec.borrow().as_slice(), &[Ok(HostWindowId(1))]);
+        assert_eq!(
+            host.take(),
+            vec![
+                HostCall::OpenWindow {
+                    title: Some("Second Window".to_owned()),
+                    size: Some(WindowSizeHint::Cells {
+                        columns: 40,
+                        rows: 12,
+                    }),
+                },
+                HostCall::FocusWindow(HostWindowId(1)),
+                HostCall::CloseWindow(HostWindowId(1)),
+            ]
+        );
+
+        // 3. WindowRequest::component mounts into a working BoxedHostedApp.
+        let req = WindowRequest::component(App::new(), ChildWin, "mounted");
+        let mut boxed: BoxedHostedApp = req
+            .mount(profile(20, 4), Box::new(()))
+            .expect("component request")
+            .expect("mount");
+        assert_eq!(boxed.advance().unwrap(), Wait::Now);
+        let frame = boxed.frame().unwrap().expect("initial frame");
+        let text: String = frame.surfaces[0].cells.row(0).map(|c| c.symbol()).collect();
+        assert!(text.starts_with("mounted"), "got {text:?}");
     }
 }
