@@ -12,6 +12,7 @@ mod ghostty;
 mod graphics;
 #[cfg(feature = "terminal-images")]
 mod graphics_media;
+mod keys;
 #[cfg(feature = "terminal-images")]
 mod media_work;
 #[cfg(feature = "terminal-images")]
@@ -58,12 +59,11 @@ pub use damage::{DamagedRow, GraphicsDamage, TerminalDamage, TerminalMutation};
 pub use copy_mode::{CopyModeAction, CopyModeGrid, CopyModeViewport, TerminalCopyMode};
 pub(crate) use events::TerminalMouseCallback;
 pub use events::{
-    ForwardedMouseEvent, KittyKeyboardFlags, MouseEncoding, MouseMode, MouseModeState,
-    MouseReportError, MouseReportGeometry, TerminalContextMenuPolicy, TerminalInputEvent,
-    TerminalInputKind, TerminalKeyModes, TerminalLinkEvent, TerminalLinkKind, TerminalPasteEvent,
-    TerminalPasteShortcutBehavior, TerminalPathFilter, encode_mouse_event, encode_paste,
-    focus_sequences, key_event_to_bytes, mouse_event_to_bytes, paste_sequences,
-    terminal_selection_text,
+    ForwardedMouseEvent, MouseEncoding, MouseMode, MouseModeState, MouseReportError,
+    MouseReportGeometry, TerminalContextMenuPolicy, TerminalInputEvent, TerminalInputKind,
+    TerminalLinkEvent, TerminalLinkKind, TerminalPasteEvent, TerminalPasteShortcutBehavior,
+    TerminalPathFilter, encode_mouse_event, encode_paste, focus_sequences, mouse_event_to_bytes,
+    paste_sequences, terminal_selection_text,
 };
 #[cfg(feature = "terminal-images")]
 pub use graphics::{
@@ -78,6 +78,7 @@ pub(crate) use graphics::{
 };
 #[cfg(feature = "terminal-images")]
 pub use graphics_media::{GraphicsMediaPolicy, GraphicsRelayPolicy};
+pub use keys::{KittyKeyboardFlags, ModifyOtherKeys, TerminalKeyModes, key_event_to_bytes};
 pub use mod_private::Terminal;
 pub use osc::{
     TerminalCommandPhase, TerminalSemanticEvent, TerminalSemanticState, TerminalWorkingDirectory,
@@ -1044,16 +1045,10 @@ mod tests {
             Some(b"\x1b[15~".to_vec())
         );
 
-        // Super is still dropped: the protocol has a bit for it, but the chord belongs to the app.
+        // The protocol has a bit for Super.
         assert_eq!(
-            kitty(
-                KeyCode::Char('1'),
-                KeyMods {
-                    super_key: true,
-                    ..KeyMods::default()
-                }
-            ),
-            None
+            kitty(KeyCode::Char('1'), KeyMods::SUPER),
+            Some(b"\x1b[49;9u".to_vec())
         );
     }
 
@@ -1099,10 +1094,10 @@ mod tests {
     #[test]
     fn plain_arrows_are_unmodified() {
         assert_eq!(enc(KeyCode::Left, KeyMods::NONE), Some(b"\x1b[D".to_vec()));
-        // Alt alone keeps the historical ESC-prefix form.
+        // Alt takes xterm's modifier parameter, as other modifiers do.
         assert_eq!(
             enc(KeyCode::Left, KeyMods::ALT),
-            Some(b"\x1b\x1b[D".to_vec())
+            Some(b"\x1b[1;3D".to_vec())
         );
     }
 

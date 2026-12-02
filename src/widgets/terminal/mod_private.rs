@@ -7,11 +7,11 @@ use crate::widgets::ScrollEvent;
 use std::sync::Arc;
 
 use super::events::{
-    MouseModeState, TerminalInputEvent, TerminalKeyModes, TerminalLinkEvent,
-    TerminalPasteShortcutBehavior,
+    MouseModeState, TerminalInputEvent, TerminalLinkEvent, TerminalPasteShortcutBehavior,
 };
 #[cfg(feature = "terminal-images")]
 use super::graphics::TerminalImagePlacement;
+use super::keys::TerminalKeyModes;
 use super::screen::{
     TerminalDecoration, TerminalHyperlink, TerminalScreenHandle, TerminalUnderline,
     TerminalViewport,

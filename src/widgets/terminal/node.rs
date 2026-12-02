@@ -14,11 +14,11 @@ use crate::widgets::ScrollEvent;
 
 use super::damage::TerminalDamage;
 use super::events::{
-    MouseModeState, TerminalInputEvent, TerminalKeyModes, TerminalLinkEvent,
-    TerminalPasteShortcutBehavior,
+    MouseModeState, TerminalInputEvent, TerminalLinkEvent, TerminalPasteShortcutBehavior,
 };
 #[cfg(feature = "terminal-images")]
 use super::graphics::TerminalImagePlacement;
+use super::keys::TerminalKeyModes;
 use super::layout::terminal_content_layout;
 use super::screen::{
     TerminalDecoration, TerminalHyperlink, TerminalRenderSnapshot, TerminalScreenHandle,

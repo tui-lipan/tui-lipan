@@ -14,7 +14,7 @@
         "visible": true
       },
       "history_rows": 0,
-      "key_modes": "TerminalKeyModes { app_cursor: false, bracketed_paste: false, kitty_keyboard: KittyKeyboardFlags { disambiguate_escape_codes: false, report_event_types: false, report_alternate_keys: false, report_all_keys_as_escape_codes: false, report_associated_text: false } }",
+      "key_modes": "TerminalKeyModes { app_cursor: false, app_keypad: false, bracketed_paste: false, kitty_keyboard: KittyKeyboardFlags { disambiguate_escape_codes: false, report_event_types: false, report_alternate_keys: false, report_all_keys_as_escape_codes: false, report_associated_text: false }, modify_other_keys: Off }",
       "marks": "[SemanticMark { kind: Prompt, absolute_line: 0, exit_status: None }, SemanticMark { kind: OutputStart, absolute_line: 0, exit_status: None }, SemanticMark { kind: OutputEnd, absolute_line: 1, exit_status: Some(3) }]",
       "mouse_mode": "MouseModeState { mode: None, encoding: X10, focus_events_enabled: false }",
       "responses": [],

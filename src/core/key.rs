@@ -698,8 +698,9 @@ pub struct KeyEvent {
     pub kind: KeyEventKind,
     /// Where the key is, whatever the layout, when the host knows.
     pub physical: Option<PhysicalKey>,
-    /// What the key types in the active layout without Shift, when the host knows and it differs
-    /// from `code`. Terminals report it as the key's code.
+    /// What the key types in the active layout without any modifier, when the host knows: `a` for
+    /// `Shift+A`, `5` for a keypad 5. Terminal panes report it as the key's code, and tell from it
+    /// whether Shift was spent on typing.
     pub unshifted: Option<char>,
     /// The text the key typed, with Shift and dead keys applied. Empty for keys that type none,
     /// and when Ctrl, Alt or Super turned the key into a shortcut.

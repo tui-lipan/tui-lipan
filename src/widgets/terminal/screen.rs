@@ -23,15 +23,13 @@ use engine::{
     TerminalEngine, TrackedPoint, with_engine,
 };
 
-use super::events::{
-    KittyKeyboardFlags, MouseEncoding, MouseMode, MouseModeState, TerminalKeyModes,
-    terminal_selection_text_with,
-};
+use super::events::{MouseEncoding, MouseMode, MouseModeState, terminal_selection_text_with};
 #[cfg(feature = "terminal-images")]
 use super::graphics::{
     GraphicsCommand, GraphicsContext, GraphicsScanner, GraphicsSegment, PLACEHOLDER,
     PlaceholderCell, TerminalGraphics, TerminalImagePlacement,
 };
+use super::keys::{KittyKeyboardFlags, TerminalKeyModes};
 use super::osc::{
     PromptBoundary, SemanticObserver, TerminalCommandPhase, TerminalSemanticEvent,
     TerminalSemanticState,
@@ -360,6 +358,7 @@ pub struct TerminalScreen {
     /// Splits `APC _G` graphics commands out of the byte stream before the grid parser sees it.
     #[cfg(feature = "terminal-images")]
     graphics_scanner: GraphicsScanner,
+    modify_other_keys: super::keys::ModifyOtherKeysScanner,
     /// Decoded images and their placements, anchored to the same absolute lines as the marks.
     #[cfg(feature = "terminal-images")]
     graphics: TerminalGraphics,
@@ -1248,6 +1247,7 @@ impl TerminalScreen {
             prompt_redraw_on_resize: true,
             #[cfg(feature = "terminal-images")]
             graphics_scanner: GraphicsScanner::default(),
+            modify_other_keys: Default::default(),
             #[cfg(feature = "terminal-images")]
             input_revision: 0,
             #[cfg(feature = "terminal-images")]
@@ -1341,6 +1341,7 @@ impl TerminalScreen {
             self.input_revision = self.input_revision.wrapping_add(1);
         }
         self.grid_mutated = false;
+        self.modify_other_keys.scan(bytes);
         let before = self.mutation_baseline();
         let mut stops = self.chunk_stops(bytes);
         let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
@@ -2782,7 +2783,7 @@ impl TerminalScreen {
                 evicted_lines: self.evicted_lines,
                 history_epoch: self.history_epoch,
                 mouse_mode: self.mouse_mode,
-                key_modes: key_modes_from_modes(mode),
+                key_modes: key_modes_from_modes(mode, self.modify_other_keys.level()),
                 #[cfg(feature = "terminal-images")]
                 images: images.into(),
                 wrapped_rows: wrapped_rows.into(),
@@ -3329,6 +3330,7 @@ impl TerminalScreen {
         self.semantic.pointer = Default::default();
         self.program_status.reset();
         self.program_status_scanner = Default::default();
+        self.modify_other_keys.reset();
         self.drag_and_drop.reset();
         self.mouse_mode = MouseModeState::default();
         self.scrollback_offset = 0;
@@ -3369,7 +3371,7 @@ impl TerminalScreen {
     /// Pass this to [`key_event_to_bytes`](super::key_event_to_bytes) and
     /// [`encode_paste`](super::encode_paste) when wiring a `TerminalPty` by hand.
     pub fn key_modes(&self) -> TerminalKeyModes {
-        key_modes_from_modes(self.engine.modes())
+        key_modes_from_modes(self.engine.modes(), self.modify_other_keys.level())
     }
 
     /// The window title the program has set via OSC 0/2 (e.g. the shell's
@@ -4159,9 +4161,14 @@ fn push_plain_line_text_impl(
     }
 }
 
-fn key_modes_from_modes(mode: ModeFlags) -> TerminalKeyModes {
+fn key_modes_from_modes(
+    mode: ModeFlags,
+    modify_other_keys: super::ModifyOtherKeys,
+) -> TerminalKeyModes {
     TerminalKeyModes {
         app_cursor: mode.contains(ModeFlags::APP_CURSOR),
+        app_keypad: mode.contains(ModeFlags::APP_KEYPAD),
+        modify_other_keys,
         bracketed_paste: mode.contains(ModeFlags::BRACKETED_PASTE),
         kitty_keyboard: KittyKeyboardFlags {
             disambiguate_escape_codes: mode.contains(ModeFlags::DISAMBIGUATE_ESC_CODES),

@@ -18,7 +18,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 #[cfg(all(windows, test))]
 mod windows_tests;
 
-use super::events::{TerminalKeyModes, key_event_to_bytes};
+use super::keys::{TerminalKeyModes, key_event_to_bytes};
 #[cfg(any(unix, test))]
 use super::read_gate::PTY_READ_BUFFER_SIZE;
 use super::read_gate::{ReadBudget, TerminalReadGate};

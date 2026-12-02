@@ -342,61 +342,69 @@ See [`focus.md`](../focus.md) for non-terminal dispatch order and [`keybindings.
 
 ## Key encoding
 
-Once a key is routed to the terminal, `key_event_to_bytes(key, modes)` turns it into the bytes written to the child's stdin. `modes` is a `TerminalKeyModes`, which carries the modes the child has negotiated — see [Input modes](#input-modes) below.
+Once a key is routed to the terminal, `key_event_to_bytes(key, modes)` turns it into the bytes
+written to the child's stdin, in the encoding the child asked for: the [Kitty keyboard protocol],
+xterm's `modifyOtherKeys`, or the legacy encoding. `modes` is a `TerminalKeyModes`; see
+[Input modes](#input-modes). A key's text, when the host reports one, is what a child gets for a
+key that types, so composed, dead-key and AltGr characters arrive as typed. Releases, repeats as
+repeats and modifiers on their own reach a child only under the Kitty flags that ask for them.
 
-Cursor, navigation, and function keys carry `Ctrl`/`Shift` as an xterm modifier parameter of `1 + shift + 2·alt + 4·ctrl` — so `Shift` is `2`, `Ctrl` is `5`, `Ctrl+Shift` is `6`, `Ctrl+Alt` is `7`.
+The encoder matches Ghostty's for the same keys, layouts and modes (a test compares the two), except
+where noted below.
+
+### Legacy encoding
+
+Cursor, navigation and function keys carry modifiers as xterm's parameter
+`1 + shift + 2·alt + 4·ctrl`, so `Shift` is `2`, `Alt` is `3`, `Ctrl` is `5`.
 
 | Key | Unmodified | Modified |
 |-----|-----------|----------|
-| `Up` / `Down` / `Right` / `Left` | `CSI A` / `B` / `C` / `D` | `CSI 1;<mod>A` … `D` |
+| `Up` / `Down` / `Right` / `Left` | `CSI A` … `D` (`SS3` under DECCKM) | `CSI 1;<mod>A` … `D` |
 | `Home` / `End` | `CSI H` / `CSI F` | `CSI 1;<mod>H` / `CSI 1;<mod>F` |
-| `Insert` / `Delete` | `CSI 2~` / `CSI 3~` | `CSI 2;<mod>~` / `CSI 3;<mod>~` |
-| `PageUp` / `PageDown` | `CSI 5~` / `CSI 6~` | `CSI 5;<mod>~` / `CSI 6;<mod>~` |
-| `F1`–`F20` | `CSI 11~` … `CSI 34~` | `CSI 11;<mod>~` … `CSI 34;<mod>~` |
-| `Backspace` | `DEL` | `ESC DEL` (with `Ctrl`) |
-| `Enter` / `Tab` / `Esc` | `CR` / `HT` / `ESC` | unchanged (legacy) |
+| `Insert` / `Delete` / `PageUp` / `PageDown` | `CSI 2~` / `3~` / `5~` / `6~` | `CSI 2;<mod>~` … |
+| `F1`–`F4` | `SS3 P` … `SS3 S` | `CSI 1;<mod>P`, `Q`, `CSI 13;<mod>~`, `CSI 1;<mod>S` |
+| `F5`–`F20` | `CSI 15~` … `CSI 34~` | `CSI 15;<mod>~` … |
+| `Enter` / `Tab` / `Esc` | `CR` / `HT` / `ESC` | unchanged |
 
-Three deliberate exceptions:
+`Ctrl+<letter>` sends its C0 control code (`Ctrl+A` is `0x01`), on any layout: a key that types no
+Latin letter takes the code of the key a US layout has in its place, so `Ctrl+C` interrupts on a
+Russian layout too. `Ctrl` also maps `Space @ [ \ ] ^ _ / ?` and xterm's digit aliases `2`–`8`.
+`Alt` with a character sends `ESC` before it. Keypad keys type what they type whatever `Ctrl` and
+`Alt` are.
 
-- **`Alt` on its own** keeps the historical ESC-prefix encoding (`Alt+Left` is `ESC` followed by `CSI D`), matching xterm's `metaSendsEscape`. Combined with `Ctrl` or `Shift` it folds into the modifier parameter instead.
-- **`Shift+Insert`, `Shift+PageUp`, and `Shift+PageDown`** keep their unmodified bytes. A terminal emulator conventionally consumes these for paste and scrollback, but the `Terminal` widget forwards them (its scrollback runs on the wheel and `on_scroll_to`), and children do not recognize the parameterized form. Sending `CSI 5;2~` would make `Shift+PageUp` a no-op rather than paging the child. Adding `Ctrl` lifts the exception.
-- **`Super`-modified keys** produce no bytes at all. `Super` has no representation in any of these encodings, and forwarding the unmodified key would type a character the user never pressed. `key_event_to_bytes` returns `None` and the chord bubbles to the app.
+Deliberate exceptions, where Ghostty differs:
 
-`Ctrl+Backspace` sends `ESC DEL` — readline's `backward-kill-word`, the same bytes as `Alt+Backspace` — so it deletes the previous word out of the box.
+- A `Ctrl` chord with no control code (`Ctrl+1`, `Ctrl+;`) sends nothing and bubbles to the app.
+  `Ctrl+Shift+C` sends `0x03` like `Ctrl+C`; the `Terminal` widget's clipboard preflight consumes it
+  first, and direct callers must do the same.
+- `Ctrl+Backspace` sends `ESC DEL`, readline's `backward-kill-word`.
+- `Shift+Insert`, `Shift+PageUp` and `Shift+PageDown` keep their unmodified bytes, so the child still
+  pastes and pages.
+- `Ctrl`/`Shift` with `Enter`, `Tab` or `Esc` keep the legacy bytes every program reads.
+- `Super`, `Hyper` and `Meta` chords send nothing and bubble to the app.
 
-### Char keys
-
-`Ctrl+<letter>` maps to its C0 control code (`Ctrl+A` → `0x01`); everything else is sent as UTF-8. `Ctrl` also maps the punctuation that has a control code:
-
-| Chord | Byte | | Chord | Byte |
-|-------|------|-|-------|------|
-| `Ctrl+Space`, `Ctrl+@`, `Ctrl+2` | `0x00` | | `Ctrl+^`, `Ctrl+6` | `0x1e` |
-| `Ctrl+[`, `Ctrl+3` | `0x1b` | | `Ctrl+_`, `Ctrl+/`, `Ctrl+7` | `0x1f` |
-| `Ctrl+\`, `Ctrl+4` | `0x1c` | | `Ctrl+?`, `Ctrl+8` | `0x7f` |
-| `Ctrl+]`, `Ctrl+5` | `0x1d` | | | |
-
-A `Ctrl+<char>` chord with no control code (`Ctrl+1`, `Ctrl+;`) has no legacy encoding: it returns `None` and stays available to the app **unless** the child has negotiated the Kitty keyboard protocol (below), which can carry it.
-
-Note that in the legacy encoding `Ctrl+Shift+C` produces `0x03`, identical to `Ctrl+C` — a control code has no shift bit. The `Terminal` widget never reaches that path, because the clipboard preflight consumes the chord first. Code calling `key_event_to_bytes` directly must do the same. Under the Kitty protocol the two are distinct (`CSI 99;6u` versus `CSI 99;5u`).
+Under `modifyOtherKeys` (`CSI > 4 ; <level> m`), level 1 sends chords the legacy encoding loses
+(`Ctrl+1`, `Ctrl+Shift+A`, `Ctrl+Enter`) as `CSI 27;<mod>;<codepoint>~`; level 2 sends every key that
+types with `Ctrl` or `Alt` that way, as xterm does.
 
 ### Kitty keyboard protocol
 
-Chords like `Ctrl+1`, `Ctrl+Enter`, and `Shift+Enter` have **no** legacy terminal encoding. There is no byte sequence to send a shell for `Ctrl+1`, which is why pressing it in a plain shell does nothing anywhere. They become expressible only under the [Kitty keyboard protocol], which a child turns on by pushing flags with `CSI > <flags> u`.
+A child turns on the [Kitty keyboard protocol] by pushing flags with `CSI > <flags> u`; tui-lipan's
+own backend pushes `disambiguate | report event types`, so a tui-lipan app in a `Terminal` widget
+negotiates it automatically. Every flag is honoured:
 
-tui-lipan's own backend pushes `DISAMBIGUATE_ESCAPE_CODES | REPORT_EVENT_TYPES` on startup (when the host terminal supports it), so **a tui-lipan app running inside a `Terminal` widget negotiates the protocol automatically.** When `modes.kitty_keyboard.disambiguate_escape_codes` is set, keys with no unambiguous legacy encoding switch to `CSI <codepoint>;<mod> u`:
+| Flag | What the child gets |
+|------|--------------------|
+| `disambiguate_escape_codes` | Keys with no unambiguous legacy form as `CSI <code>;<mod>u` (`Ctrl+1` is `CSI 49;5u`, `Esc` is `CSI 27u`). Text with at most Shift stays text; `Enter`, `Tab` and `Backspace` keep their bytes. |
+| `report_event_types` | Repeats (`:2`) and releases (`:3`), as in `CSI 97;1:3u` |
+| `report_alternate_keys` | The shifted key and the US-layout key: `CSI 97:65;2u`, `CSI 1092::97u` |
+| `report_all_keys_as_escape_codes` | Every key, text, modifiers and lock keys included (`CSI 57441;2u` for left Shift) |
+| `report_associated_text` | The typed text as code points: `CSI 97;2;65u` |
 
-| Chord | Bytes |
-|-------|-------|
-| `Ctrl+1` … `Ctrl+9` | `CSI 49;5u` … `CSI 57;5u` |
-| `Ctrl+Enter` / `Shift+Enter` | `CSI 13;5u` / `CSI 13;2u` |
-| `Ctrl+Tab` | `CSI 9;5u` |
-| `Ctrl+Backspace` | `CSI 127;5u` |
-| `Ctrl+C` / `Ctrl+Shift+C` | `CSI 99;5u` / `CSI 99;6u` |
-| `Esc` | `CSI 27u` |
-
-The codepoint is the key **as engraved** (lowercase, no shift applied); Shift lands in the modifier parameter. Text keys still arrive as text — `Shift` alone never promotes a key to the escape form — and the arrows, tilde keys, and function keys keep their unambiguous legacy sequences. Only `Ctrl`/`Alt` (or a chord that has no other encoding, like `Esc`) triggers `CSI u`.
-
-Sending these to a child that has **not** negotiated the protocol would be wrong: a crossterm-based reader rejects the unknown sequence and discards it. So the encoder falls back to the legacy bytes above until the child asks, and a chord with no legacy form is simply dropped (`None`).
+The code is the key without Shift (`Shift+A` is `97` with Shift in the modifiers); lock states add
+`64` (Caps Lock) and `128` (Num Lock). Keypad keys report the protocol's `KP_*` codes. Differences
+from Ghostty: a press's event type is omitted after letter keys too (`CSI A`, as Kitty sends it), a
+release reports the same alternate keys as its press, and the context-menu key is `CSI 57363u`.
 
 [Kitty keyboard protocol]: https://sw.kovidgoyal.net/kitty/keyboard-protocol/
 
@@ -406,11 +414,11 @@ Sending these to a child that has **not** negotiated the protocol would be wrong
 
 | Field | Mode | Effect |
 |-------|------|--------|
-| `app_cursor` | DECCKM (`CSI ? 1 h`) | Unmodified cursor keys are introduced by `SS3` (`ESC O A`) instead of `CSI` (`ESC [ A`). Modified cursor keys and the tilde keys are unaffected. |
+| `app_cursor` | DECCKM (`CSI ? 1 h`) | Unmodified cursor keys are introduced by `SS3` (`ESC O A`) instead of `CSI`. |
+| `app_keypad` | DECKPAM (`ESC =`) | With Num Lock off, the keypad's `Enter` and operators send `SS3` sequences. |
 | `bracketed_paste` | `CSI ? 2004 h` | `encode_paste` wraps pasted text in `CSI 200~` / `CSI 201~`. |
-| `kitty_keyboard` | `CSI > <flags> u` | The negotiated [Kitty keyboard protocol](#kitty-keyboard-protocol) flags (a `KittyKeyboardFlags`). |
-
-These matter for correctness rather than polish. ncurses emits `smkx` (`ESC [ ? 1 h ESC =`) on startup and then matches arrows against terminfo's `kcuu1=\EOA`, so a child in application-cursor mode is waiting for `ESC O A`. A child that never enabled bracketed paste does not strip the wrapper, so pasting into it would insert the literal bytes `ESC [ 200 ~`. And a chord like `Ctrl+1` cannot reach the child at all until it negotiates the Kitty protocol.
+| `kitty_keyboard` | `CSI > <flags> u` | The negotiated [Kitty keyboard protocol](#kitty-keyboard-protocol) flags. |
+| `modify_other_keys` | `CSI > 4 ; <level> m` | xterm's `modifyOtherKeys` level (`ModifyOtherKeys`). |
 
 ```rust
 // Manual wiring: take the modes from the screen, hand them to the encoder.
