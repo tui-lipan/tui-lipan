@@ -196,6 +196,9 @@ fn draw(frame: &PresentationFrame<'_>) {
   pane's shapes and colors arrive as its program asked for them.
 - `hyperlink()` names the OSC 8 link of a pane's cell. Equal means the same link. Its destination
   was written by the program: show it, but let the app open it.
+- `is_transparent()` is true for a cell of a surface above the first that nothing painted: draw
+  nothing there, so what is below shows. A painted cell whose background is `Reset` is opaque and
+  takes the frame's background, on any surface. Cells of the first surface are never transparent.
 - Damage is relative to the last frame reported as presented. Drawing it over that frame gives the
   new one, and it never splits a wide glyph.
 - On multi-surface hosts (`max_surfaces > 1`), an `Animated` subtree wrapping a `Terminal` pane

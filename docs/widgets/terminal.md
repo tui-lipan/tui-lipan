@@ -423,6 +423,8 @@ release reports the same alternate keys as its press, and the context-menu key i
 | `kitty_keyboard` | `CSI > <flags> u` | The negotiated [Kitty keyboard protocol](#kitty-keyboard-protocol) flags. |
 | `modify_other_keys` | `CSI > 4 ; <level> m` | xterm's `modifyOtherKeys` level (`ModifyOtherKeys`). |
 
+The screen reads these modes from the program's output as it parses it, so `RIS` (`ESC c`) and resets clear them. An `ESC` inside an OSC string ends that string, as it does for the screen itself.
+
 ```rust
 // Manual wiring: take the modes from the screen, hand them to the encoder.
 Msg::Key(key) => {
