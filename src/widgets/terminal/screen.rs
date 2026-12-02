@@ -970,11 +970,29 @@ impl TerminalColorPalette {
 
     /// Create a terminal palette from an application theme.
     ///
-    /// A [`HostTerminalColors`] theme extension takes precedence so a probed ANSI palette is
-    /// preserved exactly. Otherwise the palette is derived from the theme's semantic status,
-    /// icon, accent, and muted colors. `background` is resolved to black when it is a sentinel,
-    /// matching terminal protocol defaults.
+    /// Reported host ANSI slots take precedence over explicit theme overrides. For other slots,
+    /// explicit overrides take precedence over host fallbacks or the derived semantic colors.
+    /// `background` is resolved to black when it is a sentinel.
     pub fn from_theme(theme: &Theme, background: UiColor) -> Self {
+        let background = background.resolve(UiColor::Black);
+        let host = theme.extension::<HostTerminalColors>();
+        let mut palette = match host {
+            Some(colors) => Self::from_host_colors(*colors, background),
+            None => Self::from_semantic_theme(theme, background),
+        };
+        if let Some(overrides) = theme.extension::<crate::style::TerminalAnsiPalette>() {
+            for (index, (slot, color)) in palette.ansi.iter_mut().zip(overrides.0).enumerate() {
+                if let Some(color) = color
+                    && host.is_none_or(|host| host.reported_ansi(index).is_none())
+                {
+                    *slot = color.resolve(*slot);
+                }
+            }
+        }
+        palette
+    }
+
+    fn from_semantic_theme(theme: &Theme, background: UiColor) -> Self {
         let resolve_style_fg = |style: Style, fallback: UiColor| {
             style
                 .resolved_fg()
@@ -983,11 +1001,6 @@ impl TerminalColorPalette {
                 .unwrap_or(fallback)
         };
         let foreground = resolve_style_fg(theme.primary, UiColor::White);
-        let background = background.resolve(UiColor::Black);
-        if let Some(host_colors) = theme.extension::<HostTerminalColors>() {
-            return Self::from_host_colors(*host_colors, background);
-        }
-
         let muted = resolve_style_fg(theme.muted, theme.surface.menu.resolve(background));
         let accent = resolve_style_fg(theme.accent, theme.border_active.resolve(foreground));
         let error = theme.status.error.resolve(UiColor::Red);
@@ -1004,7 +1017,7 @@ impl TerminalColorPalette {
                 color.lighten_by(amount)
             }
         };
-        let mut ansi = [
+        let ansi = [
             background,
             error,
             success,
@@ -1022,13 +1035,6 @@ impl TerminalColorPalette {
             bright(cyan, 0.18),
             bright(foreground, 0.12),
         ];
-        if let Some(overrides) = theme.extension::<crate::style::TerminalAnsiPalette>() {
-            for (slot, color) in ansi.iter_mut().zip(overrides.0) {
-                if let Some(color) = color {
-                    *slot = color.resolve(*slot);
-                }
-            }
-        }
         Self::new(foreground, background, ansi)
     }
 
@@ -5647,21 +5653,27 @@ mod tests {
     }
 
     #[test]
-    fn terminal_palette_from_theme_preserves_host_extension() {
+    fn terminal_palette_from_theme_preserves_reported_host_slots_and_overrides_fallbacks() {
         let ansi = std::array::from_fn(|i| UiColor::Rgb(i as u8, 10, 20));
         let colors = HostTerminalColors {
             ansi,
             fg: UiColor::Rgb(230, 231, 232),
             bg: UiColor::Rgb(10, 11, 12),
-            ansi_reported: HostTerminalColors::ALL_ANSI_REPORTED,
+            ansi_reported: 1 << 1,
             cursor: None,
         };
-        let theme = Theme::from_host_colors(colors);
+        let mut overrides = crate::style::TerminalAnsiPalette::default();
+        let replacement = UiColor::Rgb(45, 50, 60);
+        overrides.0[1] = Some(replacement);
+        overrides.0[2] = Some(replacement);
+        let theme = Theme::from_host_colors(colors).with_extension(overrides);
         let palette = TerminalColorPalette::from_theme(&theme, UiColor::Rgb(1, 2, 3));
 
         assert_eq!(palette.foreground, Some(colors.fg));
         assert_eq!(palette.background, Some(UiColor::Rgb(1, 2, 3)));
-        assert_eq!(palette.ansi, colors.ansi);
+        let mut expected = colors.ansi;
+        expected[2] = replacement;
+        assert_eq!(palette.ansi, expected);
     }
 
     #[test]

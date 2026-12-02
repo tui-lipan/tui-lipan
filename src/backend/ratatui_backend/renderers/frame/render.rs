@@ -990,6 +990,28 @@ pub(crate) fn resolve_block_style(
     (block_style, border_style)
 }
 
+fn prepare_border_gradient(props: &FrameProps, width: usize) -> Option<Vec<Color>> {
+    props
+        .border_gradient
+        .filter(|gradient| {
+            props.border_merge_mode == BorderMergeMode::Replace
+                && [Some(gradient.min), gradient.center, Some(gradient.max)]
+                    .into_iter()
+                    .flatten()
+                    .all(|color| matches!(color, Color::Rgb(..)))
+        })
+        .map(|gradient| gradient.precompute(width))
+}
+
+// A label with no explicit foreground must not inherit the gradient underneath.
+fn border_label_base_style(style: Style, has_gradient: bool) -> Style {
+    if has_gradient && style.fg.is_none() {
+        style.fg(Color::Reset)
+    } else {
+        style
+    }
+}
+
 fn render_border_frame(
     f: &mut ratatui::Frame<'_>,
     props: &FrameProps,
@@ -1055,16 +1077,7 @@ fn render_border_frame(
     let bottom_preserve = row_has_box_drawing(buf, bottom, left, right);
     let left_preserve = col_has_box_drawing(buf, left, top, bottom);
     let right_preserve = col_has_box_drawing(buf, right, top, bottom);
-    let gradient = props
-        .border_gradient
-        .filter(|gradient| {
-            border_merge_mode == BorderMergeMode::Replace
-                && [Some(gradient.min), gradient.center, Some(gradient.max)]
-                    .into_iter()
-                    .flatten()
-                    .all(|color| matches!(color, Color::Rgb(..)))
-        })
-        .map(|gradient| gradient.precompute((right - left + 1) as usize));
+    let gradient = prepare_border_gradient(props, (right - left + 1) as usize);
     let border_draw = |preserve_titles| BorderCellDraw {
         gradient: gradient.as_deref().map(|colors| (left, colors)),
         style: border_rstyle,
@@ -1128,12 +1141,13 @@ fn render_border_frame(
     }
 
     let line_width = right.saturating_sub(left).saturating_sub(1);
+    let label_style = border_label_base_style(block_style, gradient.is_some());
     let header_render = BorderLabelsRender {
         x: left + 1,
         y: top,
         width: line_width,
         labels: &props.header,
-        block_style,
+        block_style: label_style,
         active: ctx.active,
         fill_char: h_char,
         clip_rect: ctx.clip_rect,
@@ -1144,7 +1158,7 @@ fn render_border_frame(
         y: bottom,
         width: line_width,
         labels: &props.footer,
-        block_style,
+        block_style: label_style,
         active: ctx.active,
         fill_char: b_char,
         clip_rect: ctx.clip_rect,
@@ -1232,10 +1246,16 @@ fn render_compact_frame(
     let block_rstyle = to_ratatui_style(block_style);
     let cap_left = usize::from(rect.w > 0);
     let cap_right = usize::from(rect.w > 1);
-    let line = Line::from(vec![Span::styled(
-        dash.repeat(rect.w as usize),
-        block_rstyle,
-    )]);
+    let gradient = prepare_border_gradient(props, rect.w as usize);
+    let line = match &gradient {
+        Some(colors) => Line::from(
+            colors
+                .iter()
+                .map(|&color| Span::styled(dash, block_rstyle.fg(to_ratatui_color(color))))
+                .collect::<Vec<_>>(),
+        ),
+        None => Line::from(Span::styled(dash.repeat(rect.w as usize), block_rstyle)),
+    };
 
     if style_uses_backdrop_bg(block_style) {
         clear_fg_preserve_bg_clipped(f, compact_rect, ctx.clip_rect);
@@ -1252,6 +1272,7 @@ fn render_compact_frame(
         &line,
         ctx.clip_rect,
     );
+    let block_style = border_label_base_style(block_style, gradient.is_some());
     let label_x = rect.x as i32 + cap_left as i32;
     let label_width = rect.w as i32 - cap_left as i32 - cap_right as i32;
     let header_render = BorderLabelsRender {
@@ -1313,6 +1334,84 @@ fn render_compact_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_borders_keep_the_gradient_and_solid_titles() {
+        use ratatui::style::Color as CellColor;
+
+        for (height, compact, collapsible) in
+            [(4, true, false), (1, false, false), (2, false, true)]
+        {
+            let backend = ratatui::backend::TestBackend::new(12, height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            let props = FrameProps {
+                border: true,
+                compact,
+                collapsible,
+                border_merge_mode: BorderMergeMode::Replace,
+                border_gradient: Some(crate::ColorGradient::new(
+                    Color::Rgb(20, 40, 60),
+                    Color::Rgb(220, 100, 80),
+                )),
+                header: Box::new(BorderLabels {
+                    left: Some(FrameLabel::new("Label")),
+                    ..BorderLabels::default()
+                }),
+                tab_titles: vec!["Tab".into()],
+                active_tab_style: Style::new().fg(Color::Green),
+                ..FrameProps::default()
+            };
+            let geometry = crate::widgets::internal::compute_frame_geometry(
+                &props,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 12,
+                    h: height,
+                },
+                Default::default(),
+                false,
+            );
+            terminal
+                .draw(|frame| {
+                    render_border_frame(
+                        frame,
+                        &props,
+                        &geometry,
+                        &FrameRenderCtx {
+                            active: false,
+                            is_hovered: false,
+                            clip_rect: None,
+                            terminal_bg: None,
+                        },
+                    );
+                    let buf = frame.buffer_mut();
+                    let label = buf
+                        .content
+                        .iter()
+                        .find(|cell| cell.symbol() == "L")
+                        .unwrap();
+                    let tab = buf
+                        .content
+                        .iter()
+                        .find(|cell| cell.symbol() == "T")
+                        .unwrap();
+                    assert_eq!(
+                        buf[(0, 0)].fg,
+                        CellColor::Rgb(20, 40, 60),
+                        "height {height}"
+                    );
+                    assert_eq!(
+                        buf[(11, 0)].fg,
+                        CellColor::Rgb(220, 100, 80),
+                        "height {height}"
+                    );
+                    assert_eq!(label.fg, CellColor::Reset, "height {height}");
+                    assert_eq!(tab.fg, CellColor::Green, "height {height}");
+                })
+                .unwrap();
+        }
+    }
 
     #[test]
     fn clipped_gradient_stays_anchored_to_the_full_frame() {

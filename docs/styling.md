@@ -841,8 +841,9 @@ fg = "$ink"
 ```
 
 `[terminal.ansi]` accepts keys `"0"` through `"15"`. Omitted slots inherit explicit
-preset colors or use the semantic fallback. Embedded terminals preserve a probed
-host ANSI palette when the theme follows the host. Rust callers can attach
+preset colors or use the semantic fallback. For host-derived themes, reported slots
+keep their host colors. Explicit overrides replace unreported slots, and unset
+slots keep their host fallbacks. Rust callers can attach
 `style::TerminalAnsiPalette` with `Theme::with_extension`.
 
 The built-in catalog includes `flexoki-dark`, `flexoki-light`, and
