@@ -19,6 +19,8 @@ pub(crate) fn tick_animated_widgets(tree: &mut NodeTree, dt: Duration) -> (bool,
     let mut changed = false;
     let mut needs_paint = false;
     let mut needs_layout = false;
+    #[cfg(feature = "terminal")]
+    let mut completed_motion_nodes = Vec::new();
 
     for id in animated_ids {
         match &mut tree.node_mut(id).kind {
@@ -27,6 +29,10 @@ pub(crate) fn tick_animated_widgets(tree: &mut NodeTree, dt: Duration) -> (bool,
                 changed |= result.changed;
                 needs_paint |= result.paint_dirty;
                 needs_layout |= result.layout_dirty;
+                #[cfg(feature = "terminal")]
+                if result.motion_completed {
+                    completed_motion_nodes.push(id);
+                }
             }
             NodeKind::Popover(popover) => {
                 if let Some(animation) = &mut popover.animation {
@@ -46,6 +52,15 @@ pub(crate) fn tick_animated_widgets(tree: &mut NodeTree, dt: Duration) -> (bool,
             }
             _ => {}
         }
+    }
+
+    #[cfg(feature = "terminal")]
+    if !needs_layout
+        && completed_motion_nodes
+            .into_iter()
+            .any(|id| tree.subtree_has_deferred_terminal_resize(id))
+    {
+        needs_layout = true;
     }
 
     tree.refresh_animated_widget_activity();

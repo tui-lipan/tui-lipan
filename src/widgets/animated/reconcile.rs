@@ -57,6 +57,7 @@ pub(crate) fn reconcile_animated(
         next.opacity_fg_only = animated.opacity_fg_only;
         next.opacity_target = animated.opacity_target;
         next.position_transition = animated.position_transition;
+        next.size_transition = animated.size_transition;
         next.auto_exit = animated.auto_exit;
 
         retarget_height(&mut next, animated, rect, overlay_state);
@@ -66,6 +67,7 @@ pub(crate) fn reconcile_animated(
         next.on_position_transition_end = animated.on_position_transition_end.clone();
 
         retarget_position(&mut next, animated, was_animated, old_rect, rect);
+        retarget_size(&mut next, animated, was_animated, old_rect, rect);
 
         let raw_visible = next.current_visible_height(rect.h);
         let visible_h = if rect.h == 0 {
@@ -73,7 +75,10 @@ pub(crate) fn reconcile_animated(
         } else {
             raw_visible.min(rect.h)
         };
-        child_rect.h = visible_h;
+        child_rect.w = next
+            .size_layout_w
+            .map_or(child_rect.w, |w| child_rect.w.max(w));
+        child_rect.h = next.size_layout_h.map_or(visible_h, |h| visible_h.max(h));
         let height_animating = next.height_anim.is_some();
 
         node.kind = NodeKind::Animated(next);
@@ -289,6 +294,67 @@ fn retarget_position(
     } else if !animated.position_transition {
         settle_position(next, false);
     }
+}
+
+fn retarget_size(
+    next: &mut AnimatedNode,
+    animated: &Animated,
+    was_animated: bool,
+    old_rect: Rect,
+    rect: Rect,
+) {
+    let size_changed = old_rect.w != rect.w || old_rect.h != rect.h;
+    if was_animated && animated.size_transition && size_changed {
+        let start_w = next.current_size_w.unwrap_or(f32::from(old_rect.w));
+        let start_h = next.current_size_h.unwrap_or(f32::from(old_rect.h));
+        let dw = (start_w - f32::from(rect.w)).abs();
+        let dh = (start_h - f32::from(rect.h)).abs();
+        if animated.transition.duration.is_zero() || (dw <= 0.001 && dh <= 0.001) {
+            clear_size_transition(next);
+        } else {
+            if dw > 0.001 {
+                next.current_size_w = Some(start_w);
+                next.size_w_anim = Some(Transition::new(
+                    start_w,
+                    f32::from(rect.w),
+                    animated.transition.duration,
+                    animated.transition.easing,
+                ));
+                let start_w_cells = start_w.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+                next.size_layout_w = Some(rect.w.max(start_w_cells));
+            } else {
+                next.current_size_w = None;
+                next.size_w_anim = None;
+                next.size_layout_w = None;
+            }
+            if dh > 0.001 {
+                next.current_size_h = Some(start_h);
+                next.size_h_anim = Some(Transition::new(
+                    start_h,
+                    f32::from(rect.h),
+                    animated.transition.duration,
+                    animated.transition.easing,
+                ));
+                let start_h_cells = start_h.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+                next.size_layout_h = Some(rect.h.max(start_h_cells));
+            } else {
+                next.current_size_h = None;
+                next.size_h_anim = None;
+                next.size_layout_h = None;
+            }
+        }
+    } else if !animated.size_transition {
+        clear_size_transition(next);
+    }
+}
+
+fn clear_size_transition(next: &mut AnimatedNode) {
+    next.current_size_w = None;
+    next.current_size_h = None;
+    next.size_w_anim = None;
+    next.size_h_anim = None;
+    next.size_layout_w = None;
+    next.size_layout_h = None;
 }
 
 fn reconcile_visibility_content(

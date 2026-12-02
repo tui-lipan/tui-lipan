@@ -92,6 +92,11 @@ pub(crate) struct TerminalNode {
     pub total_scrollback_rows: usize,
     pub viewport_rows: usize,
     pub viewport_cols: usize,
+    /// Last viewport size emitted via `Terminal::on_resize` (kept at pre-motion size while an
+    /// ancestor `Animated` motion transition is active).
+    pub reported_viewport: Option<super::screen::TerminalViewport>,
+    /// Set while a resize was held back during an ancestor `Animated` motion transition.
+    pub deferred_resize: bool,
     pub scroll_wheel: bool,
     pub scroll_wheel_multiplier: Option<u16>,
     pub scroll_override: Option<usize>,

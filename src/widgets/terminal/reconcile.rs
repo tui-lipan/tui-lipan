@@ -100,8 +100,7 @@ pub(crate) fn reconcile_terminal(
         old_snapshot_scrollback_offset,
         old_selection,
         old_lineage,
-        old_viewport_rows,
-        old_viewport_cols,
+        old_reported_viewport,
         old_link_hover,
     ) = if let NodeKind::Terminal(old) = &tree.node(id).kind {
         (
@@ -109,8 +108,7 @@ pub(crate) fn reconcile_terminal(
             old.snapshot_scrollback_offset,
             old.selection,
             old.lineage,
-            old.viewport_rows,
-            old.viewport_cols,
+            old.reported_viewport,
             if terminal.on_link_activate.is_some()
                 && old.link_activation_mods == terminal.link_activation_mods
                 && old.text == text
@@ -135,8 +133,7 @@ pub(crate) fn reconcile_terminal(
             snapshot_scrollback_offset,
             None,
             ScrollbackLineage::default(),
-            0,
-            0,
+            None,
             None,
         )
     };
@@ -166,13 +163,26 @@ pub(crate) fn reconcile_terminal(
         rebase_selection(candidate, old_lineage, snapshot_lineage)
     };
 
-    if let Some(cb) = terminal.on_resize.as_ref()
-        && (viewport_cols != old_viewport_cols || viewport_rows != old_viewport_rows)
-    {
-        let cols = viewport_cols.max(1).min(u16::MAX as usize) as u16;
-        let rows = viewport_rows.max(1).min(u16::MAX as usize) as u16;
-        cb.emit(TerminalViewport { cols, rows });
-    }
+    let next_viewport = TerminalViewport {
+        cols: viewport_cols.max(1).min(u16::MAX as usize) as u16,
+        rows: viewport_rows.max(1).min(u16::MAX as usize) as u16,
+    };
+    let (reported_viewport, deferred_resize) =
+        if viewport_cols == 0 && viewport_rows == 0 && old_reported_viewport.is_none() {
+            (None, false)
+        } else if Some(next_viewport) != old_reported_viewport {
+            if old_reported_viewport.is_some() && tree.has_animating_motion_ancestor(id) {
+                // Keep the PTY at its pre-motion size until the ancestor `Animated` motion settles.
+                (old_reported_viewport, true)
+            } else {
+                if let Some(cb) = terminal.on_resize.as_ref() {
+                    cb.emit(next_viewport);
+                }
+                (Some(next_viewport), false)
+            }
+        } else {
+            (old_reported_viewport, false)
+        };
 
     let node = tree.node_mut(id);
     node.rect = rect;
@@ -250,6 +260,8 @@ pub(crate) fn reconcile_terminal(
         total_scrollback_rows,
         viewport_rows,
         viewport_cols,
+        reported_viewport,
+        deferred_resize,
         scroll_wheel: terminal.scroll_wheel,
         scroll_wheel_multiplier: terminal.scroll_wheel_multiplier,
         scroll_override,

@@ -1603,3 +1603,365 @@ fn zstack_later_overlapping_sibling_keeps_scroll_view_merged() {
         multi.presented(gen_id, PresentOutcome::Presented);
     }
 }
+
+#[cfg(feature = "terminal")]
+mod pane_motion_tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::widgets::{Terminal, TerminalScreen, TerminalScreenHandle, TerminalViewport};
+
+    struct AnimatedPanesApp {
+        left_screen: Rc<RefCell<TerminalScreen>>,
+        right_screen: Rc<RefCell<TerminalScreen>>,
+        left_resizes: Rc<RefCell<Vec<TerminalViewport>>>,
+        right_resizes: Rc<RefCell<Vec<TerminalViewport>>>,
+    }
+
+    #[derive(Default)]
+    struct AnimatedPanesState {
+        swapped: bool,
+        wide_right: bool,
+    }
+
+    enum PaneMsg {
+        Swap,
+        ToggleRatio,
+    }
+
+    impl Component for AnimatedPanesApp {
+        type Message = PaneMsg;
+        type Properties = ();
+        type State = AnimatedPanesState;
+
+        fn create_state(&self, (): &()) -> AnimatedPanesState {
+            AnimatedPanesState::default()
+        }
+
+        fn update(&mut self, msg: PaneMsg, ctx: &mut Context<Self>) -> Update {
+            match msg {
+                PaneMsg::Swap => ctx.state.swapped = !ctx.state.swapped,
+                PaneMsg::ToggleRatio => ctx.state.wide_right = !ctx.state.wide_right,
+            }
+            Update::render()
+        }
+
+        fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            match key.code {
+                KeyCode::Char('s') => {
+                    ctx.link().send(PaneMsg::Swap);
+                    KeyUpdate::handled(Update::render())
+                }
+                KeyCode::Char('r') => {
+                    ctx.link().send(PaneMsg::ToggleRatio);
+                    KeyUpdate::handled(Update::render())
+                }
+                _ => KeyUpdate::unhandled(Update::none()),
+            }
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let transition = TransitionConfig {
+                duration: Duration::from_millis(240),
+                easing: Easing::EaseOutQuad,
+            };
+            let make_pane = |key: &'static str,
+                             title: &'static str,
+                             screen: &Rc<RefCell<TerminalScreen>>,
+                             log: &Rc<RefCell<Vec<TerminalViewport>>>,
+                             width: u16|
+             -> Element {
+                let log = Rc::clone(log);
+                let screen_for_cb = Rc::clone(screen);
+                let link = ctx.link().clone();
+                Animated::new(
+                    Frame::new()
+                        .title(title)
+                        .border(true)
+                        .width(Length::Px(width))
+                        .style(Style::new().bg(Color::Rgb(16, 22, 32)))
+                        .child(
+                            Terminal::new()
+                                .screen(TerminalScreenHandle::new(Rc::clone(screen)))
+                                .cursor_blinking(false)
+                                .on_key(KeyHandler::new(move |ev: KeyEvent| match ev.code {
+                                    KeyCode::Char('s') => {
+                                        link.send(PaneMsg::Swap);
+                                        true
+                                    }
+                                    KeyCode::Char('r') => {
+                                        link.send(PaneMsg::ToggleRatio);
+                                        true
+                                    }
+                                    _ => false,
+                                }))
+                                .on_resize(Callback::new(move |vp: TerminalViewport| {
+                                    screen_for_cb.borrow_mut().resize(vp.rows, vp.cols);
+                                    log.borrow_mut().push(vp);
+                                })),
+                        ),
+                )
+                .position_transition(true)
+                .size_transition(true)
+                .transition(transition)
+                .key(key)
+            };
+
+            let (w_first, w_second) = if ctx.state.wide_right {
+                (26, 54)
+            } else {
+                (40, 40)
+            };
+            let (first, second) = if ctx.state.swapped {
+                (
+                    make_pane(
+                        "pane-b",
+                        "Pane B",
+                        &self.right_screen,
+                        &self.right_resizes,
+                        w_first,
+                    ),
+                    make_pane(
+                        "pane-a",
+                        "Pane A",
+                        &self.left_screen,
+                        &self.left_resizes,
+                        w_second,
+                    ),
+                )
+            } else {
+                (
+                    make_pane(
+                        "pane-a",
+                        "Pane A",
+                        &self.left_screen,
+                        &self.left_resizes,
+                        w_first,
+                    ),
+                    make_pane(
+                        "pane-b",
+                        "Pane B",
+                        &self.right_screen,
+                        &self.right_resizes,
+                        w_second,
+                    ),
+                )
+            };
+
+            VStack::new()
+                .style(Style::new().bg(Color::Rgb(10, 14, 20)))
+                .child(Text::new("Animated panes header"))
+                .child(HStack::new().child(first).child(second))
+                .into()
+        }
+    }
+
+    type ResizeLog = Rc<RefCell<Vec<TerminalViewport>>>;
+
+    fn make_panes_app() -> (
+        AnimatedPanesApp,
+        Rc<RefCell<TerminalScreen>>,
+        ResizeLog,
+        ResizeLog,
+    ) {
+        let left_screen = Rc::new(RefCell::new(TerminalScreen::new(20, 38, 100)));
+        left_screen
+            .borrow_mut()
+            .process_bytes(b"Pane A $ echo hello\r\nhello from A\r\n");
+        let right_screen = Rc::new(RefCell::new(TerminalScreen::new(20, 38, 100)));
+        right_screen
+            .borrow_mut()
+            .process_bytes(b"Pane B $ echo world\r\nworld from B\r\n");
+        let left_resizes = Rc::new(RefCell::new(Vec::new()));
+        let right_resizes = Rc::new(RefCell::new(Vec::new()));
+        let app = AnimatedPanesApp {
+            left_screen: Rc::clone(&left_screen),
+            right_screen,
+            left_resizes: Rc::clone(&left_resizes),
+            right_resizes: Rc::clone(&right_resizes),
+        };
+        (app, left_screen, left_resizes, right_resizes)
+    }
+
+    #[test]
+    fn moving_panes_use_subcell_surfaces_with_zero_damage_and_no_pty_resize() {
+        let (app_s, _, _, _) = make_panes_app();
+        let (app_m, left_screen, left_resizes, right_resizes) = make_panes_app();
+        let mut single = make_host(app_s, 80, 22, 1);
+        let mut multi = make_host(app_m, 80, 22, 16);
+        single.set_waker(Arc::new(|| {}));
+        multi.set_waker(Arc::new(|| {}));
+
+        assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
+        assert_eq!(left_resizes.borrow().len(), 1);
+        assert_eq!(right_resizes.borrow().len(), 1);
+        left_resizes.borrow_mut().clear();
+        right_resizes.borrow_mut().clear();
+
+        // Trigger swap (pure move: 40x21 <-> 40x21).
+        single.dispatch(key_event(KeyCode::Char('s')));
+        multi.dispatch(key_event(KeyCode::Char('s')));
+        let _ = single.advance().unwrap();
+        let _ = present_next(&mut single);
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        {
+            let frame = multi.frame().unwrap().expect("initial swap frame");
+            assert_eq!(
+                frame.surfaces.len(),
+                3,
+                "both moving panes must promote above surface 0"
+            );
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+        }
+
+        let mut saw_mid_motion_output = false;
+        let mut subcell_origins = Vec::new();
+        for step in 0..8 {
+            if step == 4 {
+                // Live PTY output arriving mid-motion must update only the moving pane's surface.
+                left_screen.borrow_mut().process_bytes(b"mid-motion\r\n");
+            }
+            single.advance_clock(Duration::from_millis(24));
+            multi.advance_clock(Duration::from_millis(24));
+            let _ = single.advance().unwrap();
+            let _ = present_next(&mut single);
+            if multi.advance().unwrap() == Wait::Now
+                && let Some(frame) = multi.frame().unwrap()
+            {
+                if frame.surfaces.len() == 3 {
+                    assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+                    if step == 4 {
+                        let has_text = frame.surfaces[1..].iter().any(|s| {
+                            s.cells.rows().any(|row| {
+                                row.map(|c| c.symbol())
+                                    .collect::<String>()
+                                    .contains("mid-motion")
+                            })
+                        });
+                        assert!(
+                            has_text,
+                            "live terminal output must reach the promoted pane surface"
+                        );
+                        saw_mid_motion_output = true;
+                    } else {
+                        assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+                        assert_eq!(frame.surfaces[2].damage, Damage::Rows(&[]));
+                    }
+                    let cursor = frame.cursor.expect("focused pane cursor");
+                    assert_ne!(
+                        cursor.surface,
+                        SurfaceId::FRAME,
+                        "focused moving pane cursor must ride on its pane surface"
+                    );
+                    subcell_origins.push(frame.surfaces[1].origin.x);
+                }
+                let gen_id = frame.generation;
+                drop(frame);
+                multi.presented(gen_id, PresentOutcome::Presented);
+            }
+        }
+        assert!(saw_mid_motion_output);
+        assert!(
+            subcell_origins.iter().any(|&x| x % 10 != 0),
+            "moving pane must glide at sub-cell physical pixel origins: {subcell_origins:?}"
+        );
+        assert!(
+            left_resizes.borrow().is_empty() && right_resizes.borrow().is_empty(),
+            "pure pane move must never resize PTY"
+        );
+
+        // Settle completely (animation_step caps each tick to 50 ms).
+        for _ in 0..4 {
+            multi.advance_clock(Duration::from_millis(40));
+            if multi.advance().unwrap() == Wait::Now {
+                let _ = present_next(&mut multi);
+            }
+        }
+        assert_eq!(multi.advance().unwrap(), Wait::Idle);
+        assert!(
+            left_resizes.borrow().is_empty() && right_resizes.borrow().is_empty(),
+            "settled pure move still emits no PTY resize"
+        );
+    }
+
+    #[test]
+    fn resizing_panes_keep_pty_size_until_motion_ends_and_convert_zero_cells() {
+        let (app_m, _, left_resizes, right_resizes) = make_panes_app();
+        let mut multi = make_host(app_m, 80, 22, 16);
+        multi.set_waker(Arc::new(|| {}));
+        let _ = drive_to_rest(&mut multi);
+        assert_eq!(
+            left_resizes.borrow().as_slice(),
+            &[TerminalViewport { cols: 38, rows: 19 }]
+        );
+        assert_eq!(
+            right_resizes.borrow().as_slice(),
+            &[TerminalViewport { cols: 38, rows: 19 }]
+        );
+        left_resizes.borrow_mut().clear();
+        right_resizes.borrow_mut().clear();
+
+        // Toggle ratio: 40/40 -> 26/54 (left shrinks in place, right moves + grows).
+        multi.dispatch(key_event(KeyCode::Char('r')));
+        assert_eq!(multi.advance().unwrap(), Wait::Now);
+        {
+            let frame = multi.frame().unwrap().expect("resize start frame");
+            assert_eq!(frame.surfaces.len(), 3, "both resizing panes promote");
+            let gen_id = frame.generation;
+            drop(frame);
+            multi.presented(gen_id, PresentOutcome::Presented);
+        }
+
+        // Throughout the animation, PTY sizes stay untouched and cell damage is 0/frame.
+        let mut motion_frames = 0usize;
+        for _ in 0..8 {
+            multi.advance_clock(Duration::from_millis(24));
+            if multi.advance().unwrap() == Wait::Now
+                && let Some(frame) = multi.frame().unwrap()
+                && frame.surfaces.len() == 3
+            {
+                motion_frames += 1;
+                assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+                assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+                assert_eq!(frame.surfaces[2].damage, Damage::Rows(&[]));
+                let left_right_edge =
+                    frame.surfaces[1].clip.x + i32::try_from(frame.surfaces[1].clip.width).unwrap();
+                assert_eq!(
+                    left_right_edge, frame.surfaces[2].clip.x,
+                    "adjacent resizing panes must stay flush to the exact pixel"
+                );
+                assert!(
+                    left_resizes.borrow().is_empty() && right_resizes.borrow().is_empty(),
+                    "PTY size must be kept until resize motion ends"
+                );
+                let gen_id = frame.generation;
+                drop(frame);
+                multi.presented(gen_id, PresentOutcome::Presented);
+            }
+        }
+        assert!(motion_frames >= 5, "expected smooth resize frames");
+
+        // Advance past duration (animation_step caps each tick to 50 ms): motion ends,
+        // PTY resizes ONCE to final sizes, surfaces drop to 1.
+        for _ in 0..5 {
+            multi.advance_clock(Duration::from_millis(40));
+            if multi.advance().unwrap() == Wait::Now {
+                let _ = present_next(&mut multi);
+            }
+        }
+        assert_eq!(multi.advance().unwrap(), Wait::Idle);
+        assert_eq!(
+            left_resizes.borrow().as_slice(),
+            &[TerminalViewport { cols: 24, rows: 19 }],
+            "left PTY must resize exactly once when motion ends"
+        );
+        assert_eq!(
+            right_resizes.borrow().as_slice(),
+            &[TerminalViewport { cols: 52, rows: 19 }],
+            "right PTY must resize exactly once when motion ends"
+        );
+    }
+}

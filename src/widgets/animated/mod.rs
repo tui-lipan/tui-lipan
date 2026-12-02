@@ -34,6 +34,7 @@ pub struct Animated {
     pub(crate) height: Option<Length>,
     pub(crate) layout_height: Option<Length>,
     pub(crate) position_transition: bool,
+    pub(crate) size_transition: bool,
     pub(crate) auto_exit: Option<ExitAnimation>,
     pub(crate) on_opacity_transition_end: Option<Callback<()>>,
     pub(crate) on_height_transition_end: Option<Callback<()>>,
@@ -57,6 +58,7 @@ impl Default for Animated {
             height: None,
             layout_height: None,
             position_transition: false,
+            size_transition: false,
             on_opacity_transition_end: None,
             on_height_transition_end: None,
             on_position_transition_end: None,
@@ -180,6 +182,17 @@ impl Animated {
     /// immediately. Initial mount does not animate.
     pub fn position_transition(mut self, enabled: bool) -> Self {
         self.position_transition = enabled;
+        self
+    }
+
+    /// Enable or disable visual size transitions for this wrapper.
+    ///
+    /// When enabled on an existing keyed `Animated` node, layout width and height changes animate
+    /// visually from the previous dimensions to the new final dimensions. Any descendant
+    /// `Terminal` keeps its pre-motion PTY size until the motion ends, then emits `on_resize` once
+    /// with the settled viewport size. Initial mount does not animate.
+    pub fn size_transition(mut self, enabled: bool) -> Self {
+        self.size_transition = enabled;
         self
     }
 
@@ -352,6 +365,7 @@ impl LayoutHash for Animated {
         self.height.hash(hasher);
         self.layout_height.hash(hasher);
         self.position_transition.hash(hasher);
+        self.size_transition.hash(hasher);
         recurse(self.child.as_ref())?.hash(hasher);
         Some(())
     }

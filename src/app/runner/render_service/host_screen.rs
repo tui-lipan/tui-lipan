@@ -212,6 +212,9 @@ impl<C: Component> AppRunner<C> {
     }
 
     fn draw_rows_to_host(&mut self, screen: &mut HostScreen, plan: &RowDamagePlan) -> Result<()> {
+        if self.presentation.has_dynamic_surfaces() {
+            return self.draw_tree_to_host(screen).map(|_| ());
+        }
         let Some(mut retained) = self.presentation.frame.take() else {
             return self.draw_tree_to_host(screen).map(|_| ());
         };
@@ -262,6 +265,9 @@ impl<C: Component> AppRunner<C> {
     /// shows where it was painted.
     #[cfg(feature = "terminal-images")]
     fn refresh_host_graphics(&mut self, refresh: &LiveTerminalRefresh, cell: PixelSize) -> bool {
+        if self.presentation.has_dynamic_surfaces() {
+            return false;
+        }
         if !refresh.text_damage.is_empty() || refresh.graphics_only.len() != refresh.damage.len() {
             return false;
         }

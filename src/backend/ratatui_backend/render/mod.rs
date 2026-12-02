@@ -228,13 +228,14 @@ type Painted = ImagePaintState;
 type Painted = ();
 
 fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
-    paint_with_overlay_limit(f, ctx, ctx.tree.overlay_roots().len())
+    paint_with_overlay_limit_and_skips(f, ctx, ctx.tree.overlay_roots().len(), &[])
 }
 
-fn paint_with_overlay_limit(
+fn paint_with_overlay_limit_and_skips(
     f: &mut ratatui::Frame<'_>,
     ctx: &RenderContext<'_>,
     overlay_limit: usize,
+    skip_subtrees: &[NodeId],
 ) -> Painted {
     let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
     if let Some(caches_cell) = ctx.paint_glyph_caches.as_ref() {
@@ -307,11 +308,12 @@ fn paint_with_overlay_limit(
             state.content,
             ctx.terminal_bg,
         ));
-        render_subtree(
+        render_subtree_skipping(
             &mut state,
             initial_root,
             Some(content_rect),
             RenderOffset::ZERO,
+            skip_subtrees,
         );
     }
 
@@ -904,6 +906,16 @@ fn render_subtree(
     clip_rect: Option<crate::style::Rect>,
     offset: RenderOffset,
 ) {
+    render_subtree_skipping(state, root, clip_rect, offset, &[]);
+}
+
+fn render_subtree_skipping(
+    state: &mut RenderState<'_, '_, '_>,
+    root: NodeId,
+    clip_rect: Option<crate::style::Rect>,
+    offset: RenderOffset,
+    skip_nodes: &[NodeId],
+) {
     let tree = state.ctx.tree;
     let mut divider_junctions =
         crate::backend::ratatui_backend::renderers::divider::DividerJunctionState::default();
@@ -962,7 +974,7 @@ fn render_subtree(
         };
         match item {
             RenderStackItem::Node(id, current_clip, inherited_offset) => {
-                if !tree.is_valid(id) {
+                if !tree.is_valid(id) || skip_nodes.contains(&id) {
                     continue;
                 }
                 let node = tree.node(id);
@@ -1615,7 +1627,17 @@ fn render_node(
             defer_effect_scope_render = !scope.effects.is_empty();
         }
         NodeKind::Animated(animated) => {
-            child_clip = Some(intersect_clip(rect));
+            let clip_rect = if animated.size_is_animating() {
+                let (vw, vh) = animated.visual_size_cells((rect.w, rect.h));
+                crate::style::Rect {
+                    w: vw,
+                    h: vh,
+                    ..rect
+                }
+            } else {
+                rect
+            };
+            child_clip = Some(intersect_clip(clip_rect));
             defer_animated_render = animated_paints_cells(animated);
         }
         NodeKind::CenterPin(node) => {

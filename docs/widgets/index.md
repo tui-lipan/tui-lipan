@@ -37,7 +37,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Center` | Centers a single child |
 | `CenterPin` | Absolutely positions a child relative to a center point |
 | `EffectScope` | Applies style and `VisualEffect` post-processing to a rendered subtree |
-| `Animated` | Opacity / fg/bg color lerp / height / keyed position transition wrapper (`layout_height`, `position_transition`, transition-end callbacks; see [layout.md](layout.md#animated)) |
+| `Animated` | Opacity / fg/bg color lerp / height / keyed position and size transition wrapper (`layout_height`, `position_transition`, `size_transition`, transition-end callbacks; see [layout.md](layout.md#animated)) |
 | `Spacer` | Flexible empty space |
 | `Divider` | Visual separator line |
 | `MouseRegion` | Pointer click, middle-click, context-menu, move and drag wrapper with optional hover style |

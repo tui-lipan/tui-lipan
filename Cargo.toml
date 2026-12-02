@@ -254,6 +254,10 @@ name = "terminal_hints"
 required-features = ["terminal"]
 
 [[example]]
+name = "animated_panes"
+required-features = ["terminal"]
+
+[[example]]
 name = "terminal_copy_mode"
 required-features = ["terminal"]
 

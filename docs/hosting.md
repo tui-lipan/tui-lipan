@@ -194,6 +194,11 @@ fn draw(frame: &PresentationFrame<'_>) {
   was written by the program: show it, but let the app open it.
 - Damage is relative to the last frame reported as presented. Drawing it over that frame gives the
   new one, and it never splits a wide glyph.
+- On multi-surface hosts (`max_surfaces > 1`), an `Animated` subtree wrapping a `Terminal` pane
+  while moving or resizing (`position_transition` / `size_transition`) promotes to its own surface
+  above surface `0` and below split overlays. Its `origin` and `clip` animate at physical-pixel
+  granularity without damaging cells, and descendant `Terminal::on_resize` callbacks are deferred
+  until the motion settles so the PTY keeps its pre-motion size throughout the transition.
 
 ## Images
 

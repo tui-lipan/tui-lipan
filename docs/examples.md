@@ -306,12 +306,14 @@ demonstrate the extended grammar set.
 | `terminal_search_highlight` | Display-column search highlighting through snapshot decorations |
 | `terminal_copy_mode` | Vim-style copy-mode navigation, selection copying, and copy feedback |
 | `terminal_hints` | URL/OSC 8 link/path/Git/custom hint mode with end labels, immediate lowercase-copy/uppercase-open activation, and copy flash |
+| `animated_panes` | Moving and resizing terminal panes via `Animated` (`position_transition` + `size_transition`) with surface motion and deferred PTY resize |
 
 ```bash
 cargo run --example terminal_filetree_devtools --features terminal
 cargo run --example terminal_search_highlight --features terminal
 cargo run --example terminal_copy_mode --features terminal
 cargo run --example terminal_hints --features terminal
+cargo run --example animated_panes --features terminal
 ```
 
 ### `terminal-images`

@@ -324,6 +324,10 @@ pub(crate) enum OverlaySurfaceKey {
     /// A scroll view (`ScrollView`, `List`, `DocumentView`, or `TextArea`) promoted to its own
     /// surface while pixel-scrolling at a non-zero sub-cell offset.
     Scroll(NodeId),
+    /// An animating `Animated` pane subtree (containing a `Terminal`) promoted to its own surface
+    /// while moving or resizing.
+    #[cfg(feature = "terminal")]
+    Pane(NodeId),
 }
 
 /// One painted overlay surface handed from the renderer to [`Presentation`].
@@ -496,6 +500,17 @@ impl Presentation {
         self.pending.overlay_damage.clear();
         self.pending.overlay_images.clear();
         self.pending.structure = true;
+    }
+
+    /// Whether any dynamic motion surfaces (pixel-scrolling viewports or animating panes) are
+    /// active above surface 0.
+    pub(crate) fn has_dynamic_surfaces(&self) -> bool {
+        self.overlays.iter().any(|overlay| match overlay.key {
+            OverlaySurfaceKey::Scroll(_) => true,
+            #[cfg(feature = "terminal")]
+            OverlaySurfaceKey::Pane(_) => true,
+            _ => false,
+        })
     }
 
     /// Whether any split overlay surfaces are currently active above surface 0.
