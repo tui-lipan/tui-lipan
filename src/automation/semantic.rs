@@ -1308,6 +1308,7 @@ fn is_read_only_node(node: &Node) -> bool {
     match &node.kind {
         NodeKind::Input(input) => input.read_only,
         NodeKind::TextArea(text_area) => text_area.read_only,
+        NodeKind::DocumentView(_) => true,
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(_) => true,
         _ => false,
@@ -1459,9 +1460,120 @@ fn text_for_node(node: &Node) -> Option<SemanticText> {
                 masked: false,
             })
         }
+        NodeKind::DocumentView(dv) => Some(document_view_semantic_text(node.rect, dv)),
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(terminal) => Some(terminal_semantic_text(node.rect, terminal)),
         _ => None,
+    }
+}
+
+fn document_view_offset_to_position(
+    dv: &crate::widgets::document_view::node::DocumentViewNode,
+    byte_offset: usize,
+) -> SemanticTextPosition {
+    let cache = &dv.visual_cache;
+    if cache.line_texts.is_empty() {
+        return byte_offset_to_line_char(&dv.value, byte_offset);
+    }
+    let clamped = byte_offset.min(cache.flat_text.len());
+    let line_idx = match cache.line_starts.binary_search(&clamped) {
+        Ok(idx) => {
+            // If multiple zero-length rows share the same start offset, pick the last one whose
+            // start equals `clamped` so selection lands on the content row rather than chrome.
+            let mut idx = idx;
+            while idx + 1 < cache.line_starts.len() && cache.line_starts[idx + 1] == clamped {
+                idx += 1;
+            }
+            idx
+        }
+        Err(next) => next.saturating_sub(1),
+    };
+    let line_idx = line_idx.min(cache.line_texts.len().saturating_sub(1));
+    let start = cache.line_starts.get(line_idx).copied().unwrap_or(0);
+    let line_text = &cache.line_texts[line_idx];
+    let local_bytes = clamped.saturating_sub(start);
+    let character = byte_offset_to_char_index(line_text, local_bytes);
+    SemanticTextPosition {
+        line: line_idx,
+        character,
+    }
+}
+
+fn document_view_semantic_text(
+    rect: Rect,
+    dv: &crate::widgets::document_view::node::DocumentViewNode,
+) -> SemanticText {
+    let inner = rect.inner(dv.border, dv.padding);
+    let layout = dv.content_layout(inner);
+    let scroll = dv.scroll_override.unwrap_or(dv.scroll_offset);
+    let cache = &dv.visual_cache;
+
+    let lines = if !cache.line_texts.is_empty() {
+        let count = cache.line_texts.len();
+        cache
+            .line_texts
+            .iter()
+            .enumerate()
+            .map(|(idx, line)| {
+                let bounds = idx
+                    .checked_sub(scroll)
+                    .filter(|&row| row < usize::from(layout.content_height))
+                    .map(|row| Rect {
+                        x: layout.content_x,
+                        y: layout
+                            .content_y
+                            .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
+                        w: layout.content_width,
+                        h: 1,
+                    });
+                let soft_wrapped = idx + 1 < count && cache.newline_after(idx).is_none();
+                SemanticTextLine {
+                    text: line.to_string(),
+                    soft_wrapped,
+                    bounds,
+                }
+            })
+            .collect()
+    } else {
+        dv.value
+            .split('\n')
+            .enumerate()
+            .map(|(idx, line)| {
+                let bounds = idx
+                    .checked_sub(scroll)
+                    .filter(|&row| row < usize::from(layout.content_height))
+                    .map(|row| Rect {
+                        x: layout.content_x,
+                        y: layout
+                            .content_y
+                            .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
+                        w: layout.content_width,
+                        h: 1,
+                    });
+                SemanticTextLine {
+                    text: line.to_owned(),
+                    soft_wrapped: false,
+                    bounds,
+                }
+            })
+            .collect()
+    };
+
+    let (caret, selection_anchor) = match dv.selection_anchor {
+        Some(anchor) => (
+            Some(document_view_offset_to_position(dv, dv.selection_cursor)),
+            Some(document_view_offset_to_position(dv, anchor)),
+        ),
+        None => (None, None),
+    };
+
+    SemanticText {
+        lines,
+        caret,
+        selection_anchor,
+        read_only: true,
+        multiline: true,
+        masked: false,
     }
 }
 
@@ -2189,6 +2301,116 @@ mod tests {
         assert_eq!(
             preview_tabs,
             vec![("1:ops", Some(true)), ("2:dev", Some(false))]
+        );
+    }
+
+    #[test]
+    fn document_view_exposes_lines_wrap_and_selection() {
+        use crate::prelude::*;
+
+        struct DocApp;
+        impl Component for DocApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                DocumentView::new("alpha beta gamma\nsecond line")
+                    .wrap(true)
+                    .line_numbers(false)
+                    .border(false)
+                    .width(Length::Px(12))
+                    .height(Length::Px(5))
+                    .into()
+            }
+        }
+
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 5,
+        };
+        let mut backend =
+            crate::TestBackend::new_with_app_and_viewport(App::new(), DocApp, (), viewport);
+        backend.render();
+        let tree = backend.semantics();
+
+        let doc = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::ScrollView)
+            .expect("document view node");
+        assert!(doc.read_only);
+        let text = doc.text.as_ref().expect("document view semantic text");
+        assert!(text.read_only);
+        assert!(text.multiline);
+        assert_eq!(text.caret, None);
+        assert_eq!(text.selection_anchor, None);
+        assert!(
+            text.lines.len() >= 3,
+            "wrapped first line + second line: {:?}",
+            text.lines
+        );
+        assert!(
+            text.lines.iter().any(|line| line.text.contains("alpha")),
+            "lines: {:?}",
+            text.lines
+        );
+        assert!(
+            text.lines.iter().any(|line| line.text == "second line"),
+            "lines: {:?}",
+            text.lines
+        );
+
+        // Verify selection byte offsets in visual_cache.flat_text project to caret & anchor.
+        let doc_id = doc.runtime_node.expect("runtime node");
+        let mut selected_tree = backend.runner.core.tree.clone();
+        let (anchor, cursor) =
+            if let NodeKind::DocumentView(dv) = &mut selected_tree.node_mut(doc_id).kind {
+                let start = dv
+                    .visual_cache
+                    .flat_text
+                    .find("second")
+                    .expect("second in flat_text");
+                let end = start + "second".len();
+                dv.selection_anchor = Some(start);
+                dv.selection_cursor = end;
+                (start, end)
+            } else {
+                panic!("expected DocumentView node");
+            };
+        assert!(cursor > anchor);
+
+        let selected_sem = project_semantic_tree(&selected_tree, viewport, None, 2);
+        let selected_doc = selected_sem
+            .nodes()
+            .find(|n| n.role == SemanticRole::ScrollView)
+            .expect("selected doc");
+        let selected_text = selected_doc.text.as_ref().expect("selected doc text");
+        let second_line_idx = selected_text
+            .lines
+            .iter()
+            .position(|l| l.text == "second line")
+            .expect("second line index");
+        assert_eq!(
+            selected_text.selection_anchor,
+            Some(SemanticTextPosition {
+                line: second_line_idx,
+                character: 0
+            })
+        );
+        assert_eq!(
+            selected_text.caret,
+            Some(SemanticTextPosition {
+                line: second_line_idx,
+                character: 6
+            })
         );
     }
 }
