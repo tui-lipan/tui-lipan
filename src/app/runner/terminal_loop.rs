@@ -520,6 +520,7 @@ impl<C: Component> AppRunner<C> {
             }
 
             let size = terminal.size()?;
+            self.core.note_layout_host_size(size.width, size.height);
             self.mount(self.content_bounds(size.width, size.height));
 
             // Initial render.

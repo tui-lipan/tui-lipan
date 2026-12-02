@@ -1462,6 +1462,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn sync_runtime_overlay_bounds(&mut self, width: u16, height: u16) {
+        self.core.note_layout_host_size(width, height);
         self.core.set_inline_overlay_bounds(
             Some(self.surface.overlay_bounds(width, height)),
             self.surface.auto_popover_expand_bounds(width, height),

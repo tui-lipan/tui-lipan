@@ -235,6 +235,7 @@ impl<C: Component> AppRunner<C> {
         // What the app's frame has gathered so far stays its own, and the panel adds nothing.
         let diagnostics = crate::core::nested::set_aside_frame_diagnostics();
         let result = self.refresh_devtools_panel(screen);
+        self.core.finish_layout_frame();
         crate::core::nested::restore_frame_diagnostics(diagnostics);
         self.devtools_metrics_suppressed = false;
         self.frame_rendered = app_frame_rendered;
@@ -249,6 +250,7 @@ impl<C: Component> AppRunner<C> {
         };
         let size = screen.size()?;
         let bounds = self.content_bounds(size.width, size.height);
+        self.sync_runtime_overlay_bounds(size.width, size.height);
         let before = self.devtools_panel_rect();
         if !self
             .core

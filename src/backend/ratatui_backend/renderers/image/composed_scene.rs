@@ -324,6 +324,10 @@ fn suppress_unchanged(
     active: &Placements,
     known: &HostKittyUploads,
 ) {
+    let mut cell_at = HashMap::with_capacity(draw.cells.len());
+    for (index, (x, y, _)) in draw.cells.iter().enumerate() {
+        cell_at.entry((*x, *y)).or_insert(index);
+    }
     for placement in &draw.placements {
         if (known.contains(&placement.upload)
             || placement
@@ -334,11 +338,9 @@ fn suppress_unchanged(
             && active.get(&placement.delete).is_some_and(|old| {
                 old.anchor == placement.anchor && old.command == placement.command
             })
-            && let Some((_, _, cell)) = draw
-                .cells
-                .iter_mut()
-                .find(|(x, y, _)| (*x, *y) == placement.anchor)
+            && let Some(&index) = cell_at.get(&placement.anchor)
         {
+            let (_, _, cell) = &mut draw.cells[index];
             let symbol = cell.symbol().replace(&placement.command, "");
             cell.to_mut().set_symbol(&symbol);
         }
