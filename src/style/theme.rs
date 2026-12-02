@@ -1970,6 +1970,10 @@ pub struct HexAreaPalette {
     pub cursor: Style,
 }
 
+/// Optional overrides for the 16 ANSI slots of an embedded terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TerminalAnsiPalette(pub [Option<Color>; 16]);
+
 /// Semantic interaction palette for terminal surfaces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TerminalPalette {

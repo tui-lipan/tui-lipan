@@ -49,7 +49,9 @@ pub use geometry::*;
 pub use layout::*;
 pub(crate) use layout::{EffectiveLayoutConstraints, MaxBound, MinBound};
 #[cfg(feature = "theme-reload")]
-pub use reload::{ThemeWatcher, load_theme_from_toml};
+pub use reload::{
+    ThemeWatcher, expand_theme_colors, load_theme_from_toml, parse_theme_color, resolve_theme_table,
+};
 pub use resolve::{resolve_selection_slot, resolve_slot};
 pub use terminal_colors::*;
 pub use text::*;

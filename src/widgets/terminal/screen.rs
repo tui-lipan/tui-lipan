@@ -997,28 +997,39 @@ impl TerminalColorPalette {
         let purple = theme.file_icons.purple.resolve(UiColor::Magenta);
         let cyan = theme.file_icons.cyan.resolve(UiColor::Cyan);
 
-        Self::new(
-            foreground,
+        let bright = |color: UiColor, amount| {
+            if matches!(background, UiColor::Rgb(..)) && !background.is_dark() {
+                color.dim_by(amount)
+            } else {
+                color.lighten_by(amount)
+            }
+        };
+        let mut ansi = [
             background,
-            [
-                background,
-                error,
-                success,
-                warning,
-                info,
-                purple,
-                cyan,
-                foreground,
-                muted,
-                error.lighten_by(0.18),
-                success.lighten_by(0.18),
-                warning.lighten_by(0.18),
-                accent.lighten_by(0.12),
-                purple.lighten_by(0.18),
-                cyan.lighten_by(0.18),
-                foreground.lighten_by(0.12),
-            ],
-        )
+            error,
+            success,
+            warning,
+            info,
+            purple,
+            cyan,
+            foreground,
+            muted,
+            bright(error, 0.18),
+            bright(success, 0.18),
+            bright(warning, 0.18),
+            bright(accent, 0.12),
+            bright(purple, 0.18),
+            bright(cyan, 0.18),
+            bright(foreground, 0.12),
+        ];
+        if let Some(overrides) = theme.extension::<crate::style::TerminalAnsiPalette>() {
+            for (slot, color) in ansi.iter_mut().zip(overrides.0) {
+                if let Some(color) = color {
+                    *slot = color.resolve(*slot);
+                }
+            }
+        }
+        Self::new(foreground, background, ansi)
     }
 
     /// Set the terminal default foreground color.
@@ -5667,6 +5678,19 @@ mod tests {
         assert_eq!(palette.ansi[1], theme.status.error);
         assert_eq!(palette.ansi[4], theme.status.info);
         assert_eq!(palette.ansi[12], accent.lighten_by(0.12));
+    }
+
+    #[test]
+    fn terminal_palette_on_paper_darkens_only_unset_bright_slots() {
+        let paper = UiColor::Rgb(255, 252, 240);
+        let ink = UiColor::Rgb(32, 94, 166);
+        let mut overrides = crate::style::TerminalAnsiPalette::default();
+        overrides.0[9] = Some(UiColor::Rgb(140, 48, 57));
+        let theme = Theme::custom(UiColor::Black, paper, ink).with_extension(overrides);
+        let palette = TerminalColorPalette::from_theme(&theme, paper);
+
+        assert_eq!(palette.ansi[9], UiColor::Rgb(140, 48, 57));
+        assert_eq!(palette.ansi[12], UiColor::Rgb(28, 83, 146));
     }
 
     #[test]

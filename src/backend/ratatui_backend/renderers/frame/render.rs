@@ -5,7 +5,8 @@ use ratatui::text::{Line, Span};
 use crate::backend::ratatui_backend::common::{
     ClipBounds, border_horizontal_char, clear_fg_preserve_bg_clipped, fill_rect_clipped_style,
     render_line_clipped, richtext_to_spans, style_paints_bg, style_uses_backdrop_bg,
-    to_ratatui_border_set, to_ratatui_style, to_ratatui_style_with_terminal_bg, truncate_spans,
+    to_ratatui_border_set, to_ratatui_color, to_ratatui_style, to_ratatui_style_with_terminal_bg,
+    truncate_spans,
 };
 use crate::backend::ratatui_backend::renderers::frame::utils::build_tabs_line;
 use crate::style::{Color, Edge, Paint, Rect, Style};
@@ -22,6 +23,7 @@ pub(crate) struct FrameRenderCtx {
 }
 
 struct BorderCellDraw<'a> {
+    gradient: Option<(i32, &'a [Color])>,
     style: ratatui::style::Style,
     clip: &'a ClipBounds,
     buf_bounds: &'a ClipBounds,
@@ -542,7 +544,13 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &Borde
         return;
     };
     cell.set_symbol(symbol);
-    set_border_style(cell, draw.style);
+    let style = match draw.gradient {
+        Some((origin, colors)) => draw
+            .style
+            .fg(to_ratatui_color(colors[(x - origin) as usize])),
+        None => draw.style,
+    };
+    set_border_style(cell, style);
 }
 
 /// Style a border cell with exactly the border's modifiers.
@@ -633,6 +641,7 @@ fn draw_symbol_rect(
     let start_y = y.max(clip.min_y);
     let end_y = (y + h - 1).min(clip.max_y);
     let border_draw = BorderCellDraw {
+        gradient: None,
         style,
         clip,
         buf_bounds,
@@ -1046,7 +1055,18 @@ fn render_border_frame(
     let bottom_preserve = row_has_box_drawing(buf, bottom, left, right);
     let left_preserve = col_has_box_drawing(buf, left, top, bottom);
     let right_preserve = col_has_box_drawing(buf, right, top, bottom);
+    let gradient = props
+        .border_gradient
+        .filter(|gradient| {
+            border_merge_mode == BorderMergeMode::Replace
+                && [Some(gradient.min), gradient.center, Some(gradient.max)]
+                    .into_iter()
+                    .flatten()
+                    .all(|color| matches!(color, Color::Rgb(..)))
+        })
+        .map(|gradient| gradient.precompute((right - left + 1) as usize));
     let border_draw = |preserve_titles| BorderCellDraw {
+        gradient: gradient.as_deref().map(|colors| (left, colors)),
         style: border_rstyle,
         clip: &clip,
         buf_bounds: &buf_bounds,
@@ -1287,5 +1307,60 @@ fn render_compact_frame(
                 terminal_bg: ctx.terminal_bg,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipped_gradient_stays_anchored_to_the_full_frame() {
+        let backend = ratatui::backend::TestBackend::new(5, 3);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let props = FrameProps {
+            border: true,
+            border_merge_mode: BorderMergeMode::Replace,
+            border_gradient: Some(crate::ColorGradient::new(
+                Color::Rgb(0, 0, 0),
+                Color::Rgb(200, 80, 40),
+            )),
+            ..FrameProps::default()
+        };
+        let geometry = crate::widgets::internal::compute_frame_geometry(
+            &props,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 5,
+                h: 3,
+            },
+            Default::default(),
+            false,
+        );
+        terminal
+            .draw(|frame| {
+                render_border_frame(
+                    frame,
+                    &props,
+                    &geometry,
+                    &FrameRenderCtx {
+                        active: false,
+                        is_hovered: false,
+                        clip_rect: Some(Rect {
+                            x: 2,
+                            y: 0,
+                            w: 3,
+                            h: 3,
+                        }),
+                        terminal_bg: None,
+                    },
+                );
+                assert_eq!(
+                    frame.buffer_mut()[(2, 0)].fg,
+                    ratatui::style::Color::Rgb(100, 40, 20)
+                );
+            })
+            .unwrap();
     }
 }
