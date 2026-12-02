@@ -600,6 +600,17 @@ pub enum ListTruncation {
     Start,
 }
 
+/// Optional semantic overrides carried by composite widgets (e.g. `ContextMenu`, `Tree`) that
+/// project rows through [`List`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListItemSemantic {
+    pub role: Option<crate::automation::SemanticRole>,
+    pub name: Option<Arc<str>>,
+    pub description: Option<Arc<str>>,
+    pub expanded: Option<bool>,
+    pub checked: Option<crate::automation::SemanticChecked>,
+}
+
 /// A list item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListItem {
@@ -645,6 +656,7 @@ pub struct ListItem {
     pub(crate) content_height: u16,
     pub(crate) key: Option<Arc<str>>,
     pub(crate) effects: Vec<crate::style::VisualEffect>,
+    pub(crate) semantic: Option<Box<ListItemSemantic>>,
 }
 
 /// An element shared by every clone of the props that hold it, compared by identity.
@@ -1013,7 +1025,13 @@ impl ListItem {
             content_height: 1,
             key: None,
             effects: Vec::new(),
+            semantic: None,
         }
+    }
+
+    pub(crate) fn with_semantic(mut self, semantic: ListItemSemantic) -> Self {
+        self.semantic = Some(Box::new(semantic));
+        self
     }
 
     /// Append a render-time visual post-processing effect to this list row.

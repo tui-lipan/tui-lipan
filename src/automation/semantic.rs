@@ -888,27 +888,52 @@ fn synthetic_semantic_children(
                         h: height,
                     };
                     line = line.saturating_add(height);
-                    let name = item
-                        .spans
-                        .iter()
-                        .map(|span| span.content.as_ref())
-                        .collect::<String>();
+                    let sem = item.semantic.as_deref();
+                    let role = sem.and_then(|s| s.role).unwrap_or(SemanticRole::ListItem);
+                    let name = if let Some(override_name) = sem.and_then(|s| s.name.as_ref()) {
+                        Some(override_name.to_string())
+                    } else if role == SemanticRole::Separator {
+                        None
+                    } else {
+                        Some(
+                            item.spans
+                                .iter()
+                                .map(|span| span.content.as_ref())
+                                .collect::<String>(),
+                        )
+                    };
+                    let item_enabled = enabled && !item.disabled;
+                    let selectable = item.is_selectable();
+                    let selected = selectable
+                        .then(|| list.selected.map(|selected| selected == index))
+                        .flatten();
+                    let actions = if selectable && item_enabled {
+                        semantic_actions(node)
+                    } else {
+                        Vec::new()
+                    };
                     let id =
                         synthetic_semantic_id(node.id, SYNTHETIC_LIST_ITEM, index, 0, used_ids);
-                    synthetic_node(
+                    let mut synth = synthetic_node(
                         id,
-                        SemanticRole::ListItem,
-                        Some(name),
-                        list.selected.map(|selected| selected == index),
+                        role,
+                        name,
+                        selected,
                         bounds,
                         clipped_bounds,
                         viewport,
-                        enabled,
-                        semantic_actions(node),
+                        item_enabled,
+                        actions,
                         node.id,
                         overlay_order,
                         Vec::new(),
-                    )
+                    );
+                    if let Some(sem) = sem {
+                        synth.description = sem.description.as_ref().map(ToString::to_string);
+                        synth.expanded = sem.expanded;
+                        synth.checked = sem.checked;
+                    }
+                    synth
                 })
                 .collect()
         }
@@ -2412,5 +2437,103 @@ mod tests {
                 character: 6
             })
         );
+    }
+
+    #[test]
+    fn context_menu_exposes_menu_and_menu_items() {
+        use crate::prelude::*;
+
+        struct MenuApp;
+        impl Component for MenuApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                ContextMenu::new(Text::new("Trigger"))
+                    .open(true)
+                    .anchor(Some((0, 0)))
+                    .entries([
+                        ContextMenuEntry::header("Pane"),
+                        ContextMenuEntry::action("copy", "Copy").detail("Ctrl+C"),
+                        ContextMenuEntry::action("wrap", "Word wrap").checked(true),
+                        ContextMenuEntry::action("paste", "Paste").disabled(true),
+                        ContextMenuEntry::separator(),
+                        ContextMenuEntry::submenu(
+                            "move",
+                            "Move to",
+                            [ContextMenuEntry::action("w1", "Workspace 1")],
+                        ),
+                    ])
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            MenuApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 50,
+                h: 20,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let menu = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Menu)
+            .expect("menu node");
+        assert!(
+            menu.children
+                .iter()
+                .any(|n| n.role == SemanticRole::Heading && n.name.as_deref() == Some("Pane")),
+            "header child: {:?}",
+            menu.children
+        );
+        let copy = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Copy"))
+            .expect("Copy menu item");
+        assert_eq!(copy.description.as_deref(), Some("Ctrl+C"));
+        assert_eq!(copy.selected, Some(true));
+        assert!(copy.enabled);
+
+        let wrap = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Word wrap"))
+            .expect("Word wrap menu item");
+        assert_eq!(wrap.checked, Some(SemanticChecked::True));
+
+        let paste = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Paste"))
+            .expect("Paste menu item");
+        assert!(!paste.enabled);
+
+        assert!(
+            menu.children
+                .iter()
+                .any(|n| n.role == SemanticRole::Separator)
+        );
+
+        let submenu = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Move to"))
+            .expect("Move to submenu item");
+        assert_eq!(submenu.expanded, Some(false));
     }
 }

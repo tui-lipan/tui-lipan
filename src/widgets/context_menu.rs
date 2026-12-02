@@ -1426,7 +1426,14 @@ fn render_menu_level(
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            entry_to_list_item(entry, cfg, theme, gutter_left_pad, selected == Some(index))
+            entry_to_list_item(
+                entry,
+                cfg,
+                theme,
+                gutter_left_pad,
+                selected == Some(index),
+                open_child == Some(index),
+            )
         })
         .collect();
 
@@ -1537,7 +1544,10 @@ fn render_menu_level(
 
     let list_el: Element = crate::widgets::MouseRegion::new()
         .on_context_menu(ctx.link().callback(|_| MenuStackMsg::CloseAll))
-        .child(list.key(level_key(depth)))
+        .child(
+            list.key(level_key(depth))
+                .semantic_role(crate::automation::SemanticRole::Menu),
+        )
         .into();
 
     let open_sub = open_child.and_then(|child_idx| match entries.get(child_idx) {
@@ -1592,7 +1602,11 @@ fn entry_to_list_item(
     theme: &crate::style::Theme,
     gutter_left_pad: u16,
     active: bool,
+    submenu_open: bool,
 ) -> ListItem {
+    use crate::automation::{SemanticChecked, SemanticRole};
+    use crate::widgets::list::ListItemSemantic;
+
     let muted_style = cfg.disabled_style.unwrap_or(Style {
         bg: None,
         ..theme.muted
@@ -1620,11 +1634,22 @@ fn entry_to_list_item(
     match entry {
         ContextMenuEntry::Separator => {
             let rule_style = cfg.separator_style.unwrap_or(theme.border);
-            ListItem::divider("").rule(rule_style)
+            ListItem::divider("")
+                .rule(rule_style)
+                .with_semantic(ListItemSemantic {
+                    role: Some(SemanticRole::Separator),
+                    ..ListItemSemantic::default()
+                })
         }
         ContextMenuEntry::Header(label) => {
             let header_style = cfg.header_style.unwrap_or(muted_style);
-            ListItem::header(label.clone()).style(header_style)
+            ListItem::header(label.clone())
+                .style(header_style)
+                .with_semantic(ListItemSemantic {
+                    role: Some(SemanticRole::Heading),
+                    name: Some(label.clone()),
+                    ..ListItemSemantic::default()
+                })
         }
         ContextMenuEntry::Action(item) => {
             let base_label_style = if item.disabled {
@@ -1699,7 +1724,19 @@ fn entry_to_list_item(
                         .row_style_policy(RowStylePolicy::PreserveForeground)])
                     .primary_description_gap(cfg.detail_gap);
             }
-            list_item
+            list_item.with_semantic(ListItemSemantic {
+                role: Some(SemanticRole::MenuItem),
+                name: Some(item.label.clone()),
+                description: item.detail.clone(),
+                checked: item.checked.map(|checked| {
+                    if checked {
+                        SemanticChecked::True
+                    } else {
+                        SemanticChecked::False
+                    }
+                }),
+                expanded: None,
+            })
         }
         ContextMenuEntry::Submenu(sub) => {
             let disabled = sub.disabled || sub.children.is_empty();
@@ -1739,7 +1776,13 @@ fn entry_to_list_item(
                         .row_style_policy(RowStylePolicy::PreserveForeground),
                 ));
             }
-            list_item
+            list_item.with_semantic(ListItemSemantic {
+                role: Some(SemanticRole::MenuItem),
+                name: Some(sub.label.clone()),
+                description: None,
+                expanded: Some(submenu_open && !disabled),
+                checked: None,
+            })
         }
     }
 }
