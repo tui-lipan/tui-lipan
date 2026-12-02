@@ -134,6 +134,7 @@ impl Theme {
                 hover: Color::Blue,
                 active: Color::LightBlue,
             },
+            overlay_chrome: super::OverlayChromePalette::default(),
             extensions: Default::default(),
         }
     }

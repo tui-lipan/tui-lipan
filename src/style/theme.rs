@@ -2050,9 +2050,177 @@ pub struct Theme {
     pub scrollbar: ScrollbarPalette,
     /// Colors for splitter interaction states.
     pub splitter: SplitterPalette,
+    /// Opt-in host-drawn rounded corners and soft drop shadows for overlay surfaces.
+    ///
+    /// Defaults to all `None` (square corners, no shadow) so themes opt in explicitly.
+    /// Ignored by terminal frontends.
+    pub overlay_chrome: OverlayChromePalette,
     /// Typed app-specific theme data stored alongside the framework palettes.
     #[doc(hidden)]
     pub extensions: ThemeExtensions,
+}
+
+/// Soft drop shadow specification for host-drawn overlay surfaces.
+///
+/// Linear dimensions are expressed in cell-width units (`cell_size.width`), so shadows scale
+/// consistently with font size and display DPI. Ignored by terminal frontends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayShadow {
+    /// Horizontal offset in cell-width units (positive right).
+    pub offset_x: f32,
+    /// Vertical offset in cell-width units (positive down).
+    pub offset_y: f32,
+    /// Gaussian blur radius in cell-width units (`>= 0.0`).
+    pub blur: f32,
+    /// Expansion (or contraction when negative) of the casting box in cell-width units.
+    pub spread: f32,
+    /// Shadow tint color.
+    pub color: Color,
+    /// Peak opacity in `0.0..=1.0`, further scaled by the surface's opacity.
+    pub opacity: f32,
+}
+
+impl OverlayShadow {
+    /// A balanced drop shadow suited to elevated modal dialogs and palettes.
+    pub const fn soft() -> Self {
+        Self {
+            offset_x: 0.0,
+            offset_y: 0.65,
+            blur: 2.2,
+            spread: 0.0,
+            color: Color::Rgb(0, 0, 0),
+            opacity: 0.45,
+        }
+    }
+
+    /// A tighter, lighter drop shadow suited to toasts and popovers.
+    pub const fn subtle() -> Self {
+        Self {
+            offset_x: 0.0,
+            offset_y: 0.35,
+            blur: 1.3,
+            spread: 0.0,
+            color: Color::Rgb(0, 0, 0),
+            opacity: 0.32,
+        }
+    }
+
+    /// Set horizontal and vertical shadow offset in cell-width units.
+    pub const fn offset(mut self, x: f32, y: f32) -> Self {
+        self.offset_x = x;
+        self.offset_y = y;
+        self
+    }
+
+    /// Set Gaussian blur radius in cell-width units.
+    pub const fn blur(mut self, blur: f32) -> Self {
+        self.blur = blur;
+        self
+    }
+
+    /// Set casting-box expansion in cell-width units.
+    pub const fn spread(mut self, spread: f32) -> Self {
+        self.spread = spread;
+        self
+    }
+
+    /// Set shadow color.
+    pub const fn color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set peak opacity in `0.0..=1.0`.
+    pub const fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
+}
+
+/// Host-drawn visual chrome for an overlay surface (rounded clip and/or soft shadow).
+///
+/// Opt-in only: [`OverlayChrome::NONE`] (the default) uses square corners and no shadow.
+/// Terminal frontends ignore this completely.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OverlayChrome {
+    /// Corner clip radius in cell-width units (`0.0` for square corners).
+    pub corner_radius: f32,
+    /// Optional soft drop shadow drawn behind the surface.
+    pub shadow: Option<OverlayShadow>,
+}
+
+impl OverlayChrome {
+    /// Square corners and no shadow.
+    pub const NONE: Self = Self {
+        corner_radius: 0.0,
+        shadow: None,
+    };
+
+    /// Rounded corners with the given radius (in cell-width units) and no shadow.
+    pub const fn rounded(corner_radius: f32) -> Self {
+        Self {
+            corner_radius,
+            shadow: None,
+        }
+    }
+
+    /// Rounded corners paired with a soft drop shadow suited to dialogs.
+    pub const fn soft() -> Self {
+        Self {
+            corner_radius: 0.85,
+            shadow: Some(OverlayShadow::soft()),
+        }
+    }
+
+    /// Rounded corners paired with a subtle drop shadow suited to toasts and popovers.
+    pub const fn subtle() -> Self {
+        Self {
+            corner_radius: 0.7,
+            shadow: Some(OverlayShadow::subtle()),
+        }
+    }
+
+    /// Set the corner clip radius in cell-width units.
+    pub const fn corner_radius(mut self, radius: f32) -> Self {
+        self.corner_radius = radius;
+        self
+    }
+
+    /// Set or clear the drop shadow.
+    pub fn shadow(mut self, shadow: impl Into<Option<OverlayShadow>>) -> Self {
+        self.shadow = shadow.into();
+        self
+    }
+
+    /// Whether neither rounded clipping nor a drop shadow is requested.
+    pub fn is_none(&self) -> bool {
+        self.corner_radius <= 0.0 && self.shadow.is_none()
+    }
+}
+
+/// Opt-in host-drawn overlay chrome defaults stored on a [`Theme`].
+///
+/// Every slot defaults to `None` so overlays stay square and unshadowed unless the theme or
+/// widget opts in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OverlayChromePalette {
+    /// Default chrome for modal dialogs and command palettes.
+    pub modal: Option<OverlayChrome>,
+    /// Default chrome for popovers.
+    pub popover: Option<OverlayChrome>,
+    /// Default chrome for toasts.
+    pub toast: Option<OverlayChrome>,
+}
+
+impl OverlayChromePalette {
+    /// Apply the same opt-in chrome to modals, popovers, and toasts.
+    pub const fn all(chrome: OverlayChrome) -> Self {
+        Self {
+            modal: Some(chrome),
+            popover: Some(chrome),
+            toast: Some(chrome),
+        }
+    }
 }
 
 impl Theme {
@@ -2267,6 +2435,7 @@ impl Theme {
                 hover: accent.lighten_by(0.08),
                 active: accent.lighten_by(0.18),
             },
+            overlay_chrome: OverlayChromePalette::default(),
             extensions: ThemeExtensions::default(),
         }
     }
@@ -2823,6 +2992,7 @@ impl From<ThemePalette> for Theme {
                 hover: p.accent.lighten_by(0.08),
                 active: p.accent.lighten_by(0.18),
             },
+            overlay_chrome: OverlayChromePalette::default(),
             extensions: ThemeExtensions::default(),
         }
     }

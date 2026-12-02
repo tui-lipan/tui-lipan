@@ -67,6 +67,7 @@ pub(crate) struct ScrollBounds {
     pub(crate) can_left: bool,
     pub(crate) can_right: bool,
     pub(crate) remaps_v_to_h: bool,
+    pub(crate) no_shift_remap: bool,
 }
 
 /// What scrolling has yet to come to a step.
@@ -130,6 +131,7 @@ pub(crate) fn scroll_bounds_for_node(tree: &NodeTree, id: NodeId) -> Option<Scro
             remaps_v_to_h: crate::app::input::handlers::scroll_view::wheel_remaps_to_horizontal(
                 &node.kind,
             ),
+            no_shift_remap: false,
         }),
         NodeKind::List(list) if list.scroll_wheel && !list.disabled => {
             let inner = node.rect.inner(list.border, list.padding);
@@ -156,6 +158,7 @@ pub(crate) fn scroll_bounds_for_node(tree: &NodeTree, id: NodeId) -> Option<Scro
                 can_left: false,
                 can_right: false,
                 remaps_v_to_h: false,
+                no_shift_remap: false,
             })
         }
         NodeKind::DocumentView(dv) if dv.scroll_wheel => {
@@ -174,6 +177,7 @@ pub(crate) fn scroll_bounds_for_node(tree: &NodeTree, id: NodeId) -> Option<Scro
                 can_left: !dv.wrap && dv.h_scroll_offset > 0,
                 can_right: !dv.wrap && dv.h_scroll_offset < max_h,
                 remaps_v_to_h: false,
+                no_shift_remap: false,
             })
         }
         NodeKind::TextArea(ta) if ta.scroll_wheel && !ta.disabled => {
@@ -198,14 +202,31 @@ pub(crate) fn scroll_bounds_for_node(tree: &NodeTree, id: NodeId) -> Option<Scro
                 can_left: !ta.wrap && ta.h_scroll_offset > 0,
                 can_right: !ta.wrap && ta.h_scroll_offset < max_h,
                 remaps_v_to_h: false,
+                no_shift_remap: false,
+            })
+        }
+        #[cfg(feature = "terminal")]
+        NodeKind::Terminal(term)
+            if term.scroll_wheel
+                && term.screen.is_some()
+                && term.total_scrollback_rows > 0
+                && term.viewport_rows > 0 =>
+        {
+            Some(ScrollBounds {
+                can_up: term.scrollback_offset < term.total_scrollback_rows,
+                can_down: term.scrollback_offset > 0,
+                can_left: false,
+                can_right: false,
+                remaps_v_to_h: false,
+                no_shift_remap: true,
             })
         }
         _ => None,
     }
 }
 
-/// Find the innermost scroll-view widget (`ScrollView`, `List`, `DocumentView`, or `TextArea`)
-/// at or above `hit` that can accept pixel scrolling.
+/// Find the innermost scroll-view widget (`ScrollView`, `List`, `DocumentView`, `TextArea`, or
+/// live `Terminal`) at or above `hit` that can accept pixel scrolling.
 fn resolve_pixel_scroll_target(
     tree: &NodeTree,
     hit: NodeId,
@@ -218,8 +239,17 @@ fn resolve_pixel_scroll_target(
         if !tree.is_valid(id) {
             break;
         }
+        #[cfg(feature = "terminal")]
+        if let NodeKind::Terminal(term) = &tree.node(id).kind
+            && !shift
+            && term.on_mouse_forward.is_some()
+            && (term.input_mouse_mode().mode.allows(MouseKind::ScrollUp)
+                || term.input_mouse_mode().mode.allows(MouseKind::ScrollDown))
+        {
+            return None;
+        }
         if let Some(bounds) = scroll_bounds_for_node(tree, id) {
-            let (raw_x, raw_y) = if shift || bounds.remaps_v_to_h {
+            let (raw_x, raw_y) = if (shift && !bounds.no_shift_remap) || bounds.remaps_v_to_h {
                 (if fx != 0.0 { fx } else { fy }, 0.0)
             } else {
                 (fx, fy)
@@ -502,9 +532,11 @@ impl<C: Component> AppRunner<C> {
                     && self.pixel_scroll.settle.is_some()
                     && let Some(active) = self.pixel_scroll.active
                 {
-                    let remapped = scroll.modifiers.shift
-                        || scroll_bounds_for_node(&self.core.tree, active.node)
-                            .is_some_and(|bounds| bounds.remaps_v_to_h);
+                    let remapped = scroll_bounds_for_node(&self.core.tree, active.node)
+                        .is_some_and(|bounds| {
+                            (scroll.modifiers.shift && !bounds.no_shift_remap)
+                                || bounds.remaps_v_to_h
+                        });
                     if remapped && self.scroll_left.x == 0.0 {
                         self.scroll_left.y = f64::from(active.offset_x);
                     } else {

@@ -1074,6 +1074,7 @@ mod tests {
             dismiss_policy: DismissPolicy::None,
             on_close: None,
             backdrop: None,
+            chrome: None,
             captures_focus: false,
             auto_focus: false,
             captures_pointer: PointerCapture::None,

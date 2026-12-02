@@ -31,12 +31,14 @@ use crate::backend::ratatui_backend::renderers::document_view::{
 #[cfg(feature = "image")]
 use crate::backend::ratatui_backend::renderers::image::ImagePaintState;
 use crate::backend::ratatui_backend::renderers::list::render_list_content_only;
+#[cfg(feature = "terminal")]
+use crate::backend::ratatui_backend::renderers::terminal::render_terminal_content_only;
 use crate::backend::ratatui_backend::renderers::text_area::{
     TextAreaContentOverride, render_text_area_content_only,
 };
 use crate::core::node::{NodeId, NodeKind, NodeTree, OverlayAnimationSource, OverlayRoot};
-use crate::host::{BackdropTransform, Cursor, PixelPoint, PixelRect, PixelSize};
-use crate::overlay::OverlayId;
+use crate::host::{BackdropTransform, Cursor, PixelPoint, PixelRect, PixelSize, SurfaceShadow};
+use crate::overlay::{OverlayId, OverlayLayer};
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Color, ColorTransform, Rect, ScrollbarVariant, Style};
 
@@ -647,6 +649,8 @@ fn paint_overlay_surface(
             clip: geom.clip,
             opacity: geom.opacity,
             backdrop: geom.backdrop,
+            corner_radius: geom.corner_radius,
+            shadow: geom.shadow,
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
@@ -721,12 +725,48 @@ fn compute_overlay_geometry(
         height: (clip_b - clip_t).max(0) as u32,
     };
 
+    let (corner_radius, shadow) = resolve_overlay_chrome(tree, overlay, cell_size);
+
     Some(SurfaceGeometry {
         origin,
         clip,
         opacity: overlay_content_opacity(tree, overlay),
         backdrop,
+        corner_radius,
+        shadow,
     })
+}
+
+fn resolve_overlay_chrome(
+    tree: &NodeTree,
+    overlay: &OverlayRoot,
+    cell_size: PixelSize,
+) -> (f32, Option<SurfaceShadow>) {
+    let chrome = overlay.chrome.or_else(|| {
+        let theme = tree.node(overlay.id).active_theme();
+        match overlay.layer {
+            OverlayLayer::Modal => theme.overlay_chrome.modal,
+            OverlayLayer::Popover => theme.overlay_chrome.popover,
+            OverlayLayer::Toast => theme.overlay_chrome.toast,
+        }
+    });
+    let Some(chrome) = chrome else {
+        return (0.0, None);
+    };
+    let scale = cell_size.width.max(1) as f32;
+    let corner_radius = (chrome.corner_radius.max(0.0) * scale).max(0.0);
+    let shadow = chrome
+        .shadow
+        .filter(|s| s.opacity > 0.0)
+        .map(|s| SurfaceShadow {
+            offset_x: s.offset_x * scale,
+            offset_y: s.offset_y * scale,
+            blur: s.blur.max(0.0) * scale,
+            spread: s.spread * scale,
+            color: s.color,
+            opacity: s.opacity.clamp(0.0, 1.0),
+        });
+    (corner_radius, shadow)
 }
 
 /// Decide where an active pixel-scroll surface sits in `overlays_out` (and which root owns it),
@@ -1152,6 +1192,8 @@ fn paint_pane_surface(
             clip: geom.clip,
             opacity: geom.opacity,
             backdrop: geom.backdrop,
+            corner_radius: geom.corner_radius,
+            shadow: geom.shadow,
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
@@ -1226,6 +1268,8 @@ fn compute_pane_geometry(
         clip,
         opacity: animated.effective_opacity().clamp(0.0, 1.0),
         backdrop: None,
+        corner_radius: 0.0,
+        shadow: None,
     })
 }
 
@@ -1242,6 +1286,8 @@ fn inherited_surface_bg(tree: &NodeTree, node_id: NodeId, terminal_bg: Option<RC
             NodeKind::List(l) => Some(l.style),
             NodeKind::DocumentView(dv) => Some(dv.style),
             NodeKind::TextArea(ta) => Some(ta.style),
+            #[cfg(feature = "terminal")]
+            NodeKind::Terminal(term) => Some(term.style),
             NodeKind::Frame(fr) => Some(fr.style),
             NodeKind::VStack(st) | NodeKind::HStack(st) => Some(st.props.style),
             NodeKind::ZStack(zs) => Some(zs.style),
@@ -1459,6 +1505,31 @@ fn plan_scroll_viewport(
             }
             inner
         }
+        #[cfg(feature = "terminal")]
+        NodeKind::Terminal(term) => {
+            extra_left = 0;
+            extra_right = 0;
+            let inner = node.rect.inner(term.border, term.padding);
+            if inner.w == 0 || inner.h == 0 {
+                return None;
+            }
+            let parent_integrated_v = !term.border
+                && term.scrollbar
+                && matches!(term.scrollbar_variant, ScrollbarVariant::Integrated)
+                && tree
+                    .ancestor_frame_integrated_vscrollbar_x(node.parent)
+                    .is_some();
+            crate::widgets::internal::terminal_content_layout(
+                inner,
+                term.border,
+                term.scrollbar,
+                term.scrollbar_variant,
+                term.scrollbar_gap,
+                term.total_scrollback_rows,
+                parent_integrated_v,
+            )
+            .content_rect
+        }
         _ => return None,
     };
 
@@ -1546,6 +1617,8 @@ fn compute_scroll_geometry_from_plan(
         },
         opacity: 1.0,
         backdrop: None,
+        corner_radius: 0.0,
+        shadow: None,
     }
 }
 
@@ -1718,6 +1791,19 @@ fn paint_scroll_surface(
                     },
                 );
             }
+            #[cfg(feature = "terminal")]
+            NodeKind::Terminal(term) => {
+                render_terminal_content_only(
+                    &mut state,
+                    ps.node,
+                    node,
+                    term,
+                    local_bounds,
+                    local_area,
+                    plan.extra_top,
+                    plan.extra_bottom,
+                );
+            }
             _ => return None,
         }
 
@@ -1743,6 +1829,8 @@ fn paint_scroll_surface(
             clip: geom.clip,
             opacity: geom.opacity,
             backdrop: geom.backdrop,
+            corner_radius: geom.corner_radius,
+            shadow: geom.shadow,
             scroll_meta: Some(plan),
             local_cursor: raw_local_cursor,
             cells,

@@ -493,6 +493,26 @@ impl TerminalScreenHandle {
         self.0.borrow().render_cell_row(row, decorations)
     }
 
+    pub(crate) fn snapshot_overscan_row(
+        &self,
+        display_offset: usize,
+        row: usize,
+    ) -> Option<TerminalOverscanRow> {
+        self.0.borrow().snapshot_overscan_row(display_offset, row)
+    }
+
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn visible_images_overscan(
+        &self,
+        display_offset: usize,
+        extra_top: u16,
+        extra_bottom: u16,
+    ) -> Vec<TerminalImagePlacement> {
+        self.0
+            .borrow()
+            .visible_images_overscan(display_offset, extra_top, extra_bottom)
+    }
+
     pub(crate) fn set_host_cursor_style(&self, style: crate::style::TerminalCursorStyle) {
         let mut screen = self.0.borrow_mut();
         if !screen.cursor_style_configured {
@@ -556,6 +576,15 @@ impl From<Rc<RefCell<TerminalScreen>>> for TerminalScreenHandle {
     fn from(screen: Rc<RefCell<TerminalScreen>>) -> Self {
         Self::new(screen)
     }
+}
+
+/// One overscan row fetched outside the current terminal viewport for pixel scrolling.
+#[derive(Clone, Debug)]
+pub(crate) struct TerminalOverscanRow {
+    pub(crate) spans: Vec<Span>,
+    pub(crate) hyperlinks: Vec<TerminalHyperlink>,
+    pub(crate) underlines: Vec<TerminalUnderline>,
+    pub(crate) cell_layout: Option<Vec<(u16, u16, Span)>>,
 }
 
 /// Renderable terminal snapshot from `TerminalScreen`.
@@ -2817,6 +2846,99 @@ impl TerminalScreen {
         with_engine!(&self.engine, engine => {
             cells::render_row(engine, row, &self.palette, decorations)
         })
+    }
+
+    /// Snapshot one single overscan row at `display_offset` and viewport index `row`, without
+    /// mutating the engine's display offset.
+    pub(crate) fn snapshot_overscan_row(
+        &self,
+        display_offset: usize,
+        row: usize,
+    ) -> Option<TerminalOverscanRow> {
+        if display_offset > self.engine.history_size() || row >= usize::from(self.rows) {
+            return None;
+        }
+        let (rows, cols, palette) = (self.rows, self.cols, self.palette);
+        let content = with_engine!(&self.engine, engine => {
+            renderable_content_lines(
+                engine,
+                std::iter::once(row),
+                display_offset,
+                rows,
+                cols,
+                palette,
+                vec![Vec::new(); usize::from(rows)],
+            )
+        });
+        let spans = content.lines.into_iter().nth(row)?;
+        let cell_layout = if content.cell_layout_rows.get(row).copied().unwrap_or(false) {
+            with_engine!(&self.engine, engine => {
+                cells::render_row_at(engine, display_offset, row, &self.palette, &[])
+            })
+        } else {
+            None
+        };
+        let mut hyperlinks = content.hyperlinks;
+        for link in &mut hyperlinks {
+            link.row = 0;
+        }
+        let mut underlines = content.underlines;
+        for underline in &mut underlines {
+            underline.row = 0;
+        }
+        Some(TerminalOverscanRow {
+            spans,
+            hyperlinks,
+            underlines,
+            cell_layout,
+        })
+    }
+
+    /// Visible images covering `rows + extra_top + extra_bottom` starting `extra_top` rows above
+    /// `display_offset`, with row coordinates relative to the top of the overscanned buffer.
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn visible_images_overscan(
+        &self,
+        display_offset: usize,
+        extra_top: u16,
+        extra_bottom: u16,
+    ) -> Vec<TerminalImagePlacement> {
+        let alt_screen = self.engine.alt_screen();
+        let history_size = self.engine.history_size();
+        let top_offset = display_offset
+            .saturating_add(usize::from(extra_top))
+            .min(history_size);
+        let total_rows = self
+            .rows
+            .saturating_add(extra_top)
+            .saturating_add(extra_bottom);
+        let mut images = self
+            .graphics
+            .visible(history_size, top_offset, total_rows, alt_screen);
+        let mut placeholders = self.graphics.placeholder_placements(
+            &self.placeholder_cells(display_offset),
+            self.cell_size,
+            super::graphics::PlaceholderViewport {
+                top: history_size as i64 - display_offset as i64
+                    + if alt_screen {
+                        0
+                    } else {
+                        self.evicted_lines.min(i64::MAX as u64) as i64
+                    },
+                oldest: if alt_screen {
+                    0
+                } else {
+                    self.evicted_lines.min(i64::MAX as u64) as i64
+                },
+                rows: self.rows,
+                alternate: alt_screen,
+            },
+        );
+        for placement in &mut placeholders {
+            placement.row = placement.row.saturating_add(i32::from(extra_top));
+        }
+        images.extend(placeholders);
+        images
     }
 
     /// Capture the visible viewport as a cell grid.

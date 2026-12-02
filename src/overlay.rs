@@ -8,7 +8,7 @@ use crate::animation::{Transition, VisibilityAnimation, VisibilityAnimationState
 use crate::callback::Callback;
 use crate::core::element::Element;
 use crate::core::node::{NodeId, WidgetNode};
-use crate::style::{Length, Padding, Style};
+use crate::style::{Length, OverlayChrome, Padding, Style};
 use crate::widgets::{Toast, ToastCopyAffordance};
 
 /// Controls whether overlay-like widget content renders at the root or inline.
@@ -125,6 +125,7 @@ pub(crate) struct Portal {
     pub(crate) dismiss_policy: DismissPolicy,
     pub(crate) on_close: Option<Callback<()>>,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) captures_focus: bool,
     pub(crate) auto_focus: bool,
     pub(crate) captures_pointer: PointerCapture,
@@ -144,6 +145,7 @@ pub(crate) struct PortalPresentation {
     pub dismiss_policy: DismissPolicy,
     pub on_close: Option<Callback<()>>,
     pub backdrop: Option<Style>,
+    pub chrome: Option<OverlayChrome>,
     pub captures_focus: bool,
     pub auto_focus: bool,
     pub captures_pointer: PointerCapture,
@@ -156,6 +158,7 @@ impl From<&Portal> for PortalPresentation {
             dismiss_policy: portal.dismiss_policy,
             on_close: portal.on_close.clone(),
             backdrop: portal.backdrop,
+            chrome: portal.chrome,
             captures_focus: portal.captures_focus,
             auto_focus: portal.auto_focus,
             captures_pointer: portal.captures_pointer,
@@ -196,6 +199,7 @@ pub(crate) struct OverlayEntry {
     pub(crate) captures_focus: bool,
     pub(crate) auto_focus: bool,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) captures_pointer: PointerCapture,
     pub(crate) animation: VisibilityAnimation,
     pub(crate) opacity_transition: Option<Transition<f32>>,
@@ -642,6 +646,7 @@ impl OverlayManager {
             DismissPolicy::None
         };
         let on_click = toast.on_click.clone();
+        let chrome = toast.chrome;
         let restack = toast.restack;
         let content = toast.into_element();
         let content = match restack {
@@ -666,6 +671,7 @@ impl OverlayManager {
             captures_focus: false,
             auto_focus: false,
             backdrop: None,
+            chrome,
             captures_pointer: PointerCapture::None,
             animation,
             opacity_transition: None,

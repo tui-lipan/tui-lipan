@@ -1,6 +1,7 @@
 use crate::callback::Callback;
 use crate::core::node::{NodeId, WidgetNode};
 use crate::overlay::OverlayScope;
+use crate::style::OverlayChrome;
 
 /// Realized popover node.
 #[derive(Clone)]
@@ -12,6 +13,7 @@ pub struct PopoverNode {
     /// Whether popover is open.
     pub open: bool,
     pub(crate) animation: Option<crate::animation::VisibilityAnimationState>,
+    pub(crate) chrome: Option<OverlayChrome>,
     /// Whether content is rendered inline or via root overlay pipeline.
     pub scope: OverlayScope,
     /// Whether the root overlay captures and traps focus.

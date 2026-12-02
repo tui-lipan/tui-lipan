@@ -16,7 +16,8 @@ use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::core::node::NodeId;
 use crate::host::{
     BackdropTransform, CellGrid, Cursor, Damage, ImageScene, PixelPoint, PixelRect, PixelSize,
-    PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface, SurfaceId, cell_width,
+    PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface, SurfaceId, SurfaceShadow,
+    cell_width,
 };
 use crate::overlay::OverlayId;
 use crate::style::{Color, Rect};
@@ -338,6 +339,8 @@ pub(crate) struct SurfaceGeometry {
     pub(crate) clip: PixelRect,
     pub(crate) opacity: f32,
     pub(crate) backdrop: Option<BackdropTransform>,
+    pub(crate) corner_radius: f32,
+    pub(crate) shadow: Option<SurfaceShadow>,
 }
 
 /// Viewport and overscan layout baked into a painted pixel-scroll surface's cell buffer.
@@ -371,6 +374,8 @@ pub(crate) struct PaintedOverlay {
     pub(crate) clip: PixelRect,
     pub(crate) opacity: f32,
     pub(crate) backdrop: Option<BackdropTransform>,
+    pub(crate) corner_radius: f32,
+    pub(crate) shadow: Option<SurfaceShadow>,
     pub(crate) scroll_meta: Option<ScrollSurfaceMeta>,
     pub(crate) local_cursor: Option<Position>,
     pub(crate) cells: Buffer,
@@ -387,6 +392,8 @@ struct RetainedOverlay {
     clip: PixelRect,
     opacity: f32,
     backdrop: Option<BackdropTransform>,
+    corner_radius: f32,
+    shadow: Option<SurfaceShadow>,
     scroll_meta: Option<ScrollSurfaceMeta>,
     local_cursor: Option<Position>,
     frame: RetainedFrame,
@@ -394,6 +401,21 @@ struct RetainedOverlay {
     #[cfg(feature = "image")]
     images: HostImages,
     images_changed: bool,
+}
+
+fn same_shadow(a: Option<SurfaceShadow>, b: Option<SurfaceShadow>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.offset_x.to_bits() == y.offset_x.to_bits()
+                && x.offset_y.to_bits() == y.offset_y.to_bits()
+                && x.blur.to_bits() == y.blur.to_bits()
+                && x.spread.to_bits() == y.spread.to_bits()
+                && x.color == y.color
+                && x.opacity.to_bits() == y.opacity.to_bits()
+        }
+        _ => false,
+    }
 }
 
 fn same_backdrop(a: Option<BackdropTransform>, b: Option<BackdropTransform>) -> bool {
@@ -593,11 +615,15 @@ impl Presentation {
                 || overlay.clip != geom.clip
                 || overlay.opacity.to_bits() != geom.opacity.to_bits()
                 || !same_backdrop(overlay.backdrop, geom.backdrop)
+                || overlay.corner_radius.to_bits() != geom.corner_radius.to_bits()
+                || !same_shadow(overlay.shadow, geom.shadow)
             {
                 overlay.origin = geom.origin;
                 overlay.clip = geom.clip;
                 overlay.opacity = geom.opacity;
                 overlay.backdrop = geom.backdrop;
+                overlay.corner_radius = geom.corner_radius;
+                overlay.shadow = geom.shadow;
                 structure_changed = true;
             }
         }
@@ -650,11 +676,15 @@ impl Presentation {
                     || existing.clip != item.clip
                     || existing.opacity.to_bits() != item.opacity.to_bits()
                     || !same_backdrop(existing.backdrop, item.backdrop)
+                    || existing.corner_radius.to_bits() != item.corner_radius.to_bits()
+                    || !same_shadow(existing.shadow, item.shadow)
                 {
                     existing.origin = item.origin;
                     existing.clip = item.clip;
                     existing.opacity = item.opacity;
                     existing.backdrop = item.backdrop;
+                    existing.corner_radius = item.corner_radius;
+                    existing.shadow = item.shadow;
                     structure_changed = true;
                 }
                 existing.scroll_meta = item.scroll_meta;
@@ -686,6 +716,8 @@ impl Presentation {
                     clip: item.clip,
                     opacity: item.opacity,
                     backdrop: item.backdrop,
+                    corner_radius: item.corner_radius,
+                    shadow: item.shadow,
                     scroll_meta: item.scroll_meta,
                     local_cursor: item.local_cursor,
                     frame: RetainedFrame::new_with_transparency(
@@ -904,6 +936,8 @@ impl Presentation {
                 clip: overlay.clip,
                 opacity: overlay.opacity,
                 backdrop: overlay.backdrop,
+                corner_radius: overlay.corner_radius,
+                shadow: overlay.shadow,
                 cells: overlay.frame.cell_grid(),
                 images: ImageScene::new(&overlay.scene),
                 damage,

@@ -50,6 +50,25 @@ pub enum BackdropTransform {
     },
 }
 
+/// A soft drop shadow a host draws beneath a [`Surface`].
+///
+/// All linear dimensions are in physical pixels, scaled from the frame's `cell_size`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceShadow {
+    /// Horizontal offset in physical pixels (positive right).
+    pub offset_x: f32,
+    /// Vertical offset in physical pixels (positive down).
+    pub offset_y: f32,
+    /// Gaussian blur radius in physical pixels (`>= 0.0`).
+    pub blur: f32,
+    /// Expansion (or contraction when negative) of the casting box in physical pixels.
+    pub spread: f32,
+    /// Shadow tint color, resolved against the host palette when symbolic.
+    pub color: Color,
+    /// Peak opacity in `0.0..=1.0`, further multiplied by the surface's `opacity`.
+    pub opacity: f32,
+}
+
 /// One layer of a frame.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -64,6 +83,10 @@ pub struct Surface<'a> {
     pub opacity: f32,
     /// Per-cell background transform applied to surfaces below this one, if any.
     pub backdrop: Option<BackdropTransform>,
+    /// Rounded-rectangle corner clip radius in physical pixels (`0.0` for square corners).
+    pub corner_radius: f32,
+    /// Soft drop shadow drawn beneath the surface, if opted in.
+    pub shadow: Option<SurfaceShadow>,
     /// The surface's cells. Those an image covers hold what is under it.
     pub cells: CellGrid<'a>,
     /// The surface's images, over its cells.
@@ -96,6 +119,8 @@ impl<'a> Surface<'a> {
             },
             opacity: 1.0,
             backdrop: None,
+            corner_radius: 0.0,
+            shadow: None,
             cells,
             images,
             damage,
