@@ -13,8 +13,8 @@ use crate::style::presets::{PRESET_NAMES, preset_by_name};
 use crate::style::{
     CaretPalette, CaretShape, Color, DiffPalette, DocumentPalette, DocumentViewPalette,
     FileIconPalette, GitStatusPalette, HexAreaPalette, InputPalette, Paint, ScrollbarPalette,
-    SplitterPalette, StatusPalette, Style, SurfacePalette, SyntaxPalette, TerminalPalette,
-    TextAreaPalette, Theme,
+    SplitterPalette, StatusPalette, Style, SurfacePalette, SyntaxPalette, TerminalAnsiPalette,
+    TerminalPalette, TextAreaPalette, Theme,
 };
 
 fn supported_preset_names_list() -> String {
@@ -266,6 +266,7 @@ fn parse_rgba_alpha(value: &str, alpha: &str) -> Result<u8, crate::Error> {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlTint {
     color: ColorSpec,
     alpha: f32,
@@ -275,6 +276,7 @@ struct TomlTint {
 ///
 /// Keep fields in sync with `Style` so new style channels are reloadable.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlStyle {
     fg: Option<PaintSpec>,
     bg: Option<PaintSpec>,
@@ -329,6 +331,7 @@ impl TomlStyle {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlSurfacePalette {
     panel: Option<ColorSpec>,
     element: Option<ColorSpec>,
@@ -355,6 +358,7 @@ impl TomlSurfacePalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlStatusPalette {
     success: Option<ColorSpec>,
     warning: Option<ColorSpec>,
@@ -381,6 +385,7 @@ impl TomlStatusPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlFileIconPalette {
     azure: Option<ColorSpec>,
     blue: Option<ColorSpec>,
@@ -427,6 +432,7 @@ impl TomlFileIconPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlGitStatusPalette {
     modified: Option<ColorSpec>,
     added: Option<ColorSpec>,
@@ -461,6 +467,7 @@ impl TomlGitStatusPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlDiffPalette {
     context: Option<TomlStyle>,
     added: Option<TomlStyle>,
@@ -523,6 +530,7 @@ impl TomlDiffPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlDocumentPalette {
     heading_styles: Option<[TomlStyle; 6]>,
     code_inline: Option<TomlStyle>,
@@ -611,6 +619,7 @@ impl TomlDocumentPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlSyntaxPalette {
     comment: Option<TomlStyle>,
     keyword: Option<TomlStyle>,
@@ -694,6 +703,7 @@ impl From<TomlCaretShape> for CaretShape {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlCaretPalette {
     shape: Option<TomlCaretShape>,
     color: Option<ColorSpec>,
@@ -716,6 +726,7 @@ impl TomlCaretPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlInputPalette {
     focus: Option<TomlStyle>,
 }
@@ -730,6 +741,7 @@ impl TomlInputPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlTextAreaPalette {
     focus: Option<TomlStyle>,
 }
@@ -744,6 +756,7 @@ impl TomlTextAreaPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlDocumentViewPalette {
     focus: Option<TomlStyle>,
 }
@@ -758,6 +771,7 @@ impl TomlDocumentViewPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlHexAreaPalette {
     focus: Option<TomlStyle>,
     cursor: Option<TomlStyle>,
@@ -775,9 +789,35 @@ impl TomlHexAreaPalette {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct TomlAnsiSlots(TerminalAnsiPalette);
+
+impl<'de> Deserialize<'de> for TomlAnsiSlots {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let slots = std::collections::BTreeMap::<String, ColorSpec>::deserialize(deserializer)?;
+        let mut palette = TerminalAnsiPalette::default();
+        for (index, color) in slots {
+            let slot = index
+                .parse::<usize>()
+                .ok()
+                .filter(|&slot| slot.to_string() == index)
+                .and_then(|slot| palette.0.get_mut(slot))
+                .ok_or_else(|| {
+                    serde::de::Error::custom(format!(
+                        "invalid ANSI slot {index}; expected 0 through 15"
+                    ))
+                })?;
+            *slot = Some(color.into());
+        }
+        Ok(Self(palette))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlTerminalPalette {
     focus: Option<TomlStyle>,
+    ansi: Option<TomlAnsiSlots>,
 }
 
 impl TomlTerminalPalette {
@@ -790,6 +830,7 @@ impl TomlTerminalPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlScrollbarPalette {
     track: Option<ColorSpec>,
     thumb: Option<ColorSpec>,
@@ -812,6 +853,7 @@ impl TomlScrollbarPalette {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlSplitterPalette {
     hover: Option<ColorSpec>,
     active: Option<ColorSpec>,
@@ -831,6 +873,7 @@ impl TomlSplitterPalette {
 
 /// TOML overlay definition for theme reload.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TomlTheme {
     extends: Option<String>,
 
@@ -867,14 +910,25 @@ impl TomlTheme {
     /// Convert a TOML theme overlay into a concrete [`Theme`].
     ///
     /// Precedence: explicit fields in TOML > `extends` preset > `fallback`.
+    #[cfg(test)]
     fn into_theme(self, fallback: Theme) -> crate::Result<Theme> {
+        self.resolve(fallback, |_| None)
+    }
+
+    fn resolve(
+        self,
+        fallback: Theme,
+        app_preset: impl FnOnce(&str) -> Option<Theme>,
+    ) -> crate::Result<Theme> {
         let mut theme = if let Some(extends) = self.extends.as_deref() {
-            preset_by_name(extends).ok_or_else(|| {
-                theme_reload_error(format!(
-                    "unknown theme preset `{extends}`; supported presets: {}",
-                    supported_preset_names_list()
-                ))
-            })?
+            app_preset(extends)
+                .or_else(|| preset_by_name(extends))
+                .ok_or_else(|| {
+                    theme_reload_error(format!(
+                        "unknown theme preset `{extends}`; supported presets: {}",
+                        supported_preset_names_list()
+                    ))
+                })?
         } else {
             fallback
         };
@@ -949,6 +1003,16 @@ impl TomlTheme {
         }
         if let Some(terminal) = self.terminal {
             theme.terminal = terminal.apply(theme.terminal);
+            if let Some(slots) = terminal.ansi {
+                let mut palette = theme
+                    .extension::<TerminalAnsiPalette>()
+                    .copied()
+                    .unwrap_or_default();
+                for (inherited, color) in palette.0.iter_mut().zip(slots.0.0) {
+                    *inherited = color.or(*inherited);
+                }
+                theme = theme.with_extension(palette);
+            }
         }
         if let Some(scrollbar) = self.scrollbar {
             theme.scrollbar = scrollbar.apply(theme.scrollbar);
@@ -964,13 +1028,85 @@ impl TomlTheme {
 /// Load a theme from TOML and overlay it on the provided fallback.
 pub fn load_theme_from_toml(path: &Path, fallback: Theme) -> crate::Result<Theme> {
     let text = std::fs::read_to_string(path)?;
-    let overlay = toml::from_str::<TomlTheme>(&text).map_err(|err| {
-        theme_reload_error(format!(
-            "failed to parse theme TOML `{}`: {err}",
-            path.display()
-        ))
-    })?;
-    overlay.into_theme(fallback)
+    let table =
+        toml::from_str::<toml::Table>(&text).map_err(|err| theme_reload_error(err.to_string()));
+    table
+        .and_then(|table| resolve_theme_table(table, fallback, |_| None))
+        .map_err(|err| theme_reload_error(format!("theme TOML `{}`: {err}", path.display())))
+}
+
+/// Resolve a theme table after the application removes its own configuration keys.
+/// The preset resolver can add application-specific presets.
+pub fn resolve_theme_table(
+    mut table: toml::Table,
+    fallback: Theme,
+    app_preset: impl FnOnce(&str) -> Option<Theme>,
+) -> crate::Result<Theme> {
+    expand_theme_colors(&mut table)?;
+    toml::Value::Table(table)
+        .try_into::<TomlTheme>()
+        .map_err(|err| theme_reload_error(err.to_string()))?
+        .resolve(fallback, app_preset)
+}
+
+/// Expand `$name` references against the optional theme `[colors]` table.
+/// Call before removing app-specific keys if they also use named colors.
+pub fn expand_theme_colors(table: &mut toml::Table) -> crate::Result<()> {
+    let colors = table
+        .remove("colors")
+        .map(|colors| {
+            colors
+                .try_into::<std::collections::BTreeMap<String, String>>()
+                .map_err(|err| theme_reload_error(format!("[colors]: {err}")))
+        })
+        .transpose()?
+        .unwrap_or_default();
+    for (name, literal) in &colors {
+        literal.parse::<PaintSpec>().map_err(|error| {
+            theme_reload_error(format!("invalid color `colors.{name}`: {error}"))
+        })?;
+    }
+    for (key, value) in table.iter_mut() {
+        if key != "extends" {
+            resolve_color_references(value, &colors)?;
+        }
+    }
+    Ok(())
+}
+
+fn resolve_color_references(
+    value: &mut toml::Value,
+    colors: &std::collections::BTreeMap<String, String>,
+) -> crate::Result<()> {
+    match value {
+        toml::Value::String(value) => {
+            if let Some(name) = value.strip_prefix('$') {
+                *value = colors
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| theme_reload_error(format!("unknown theme color `{name}`")))?;
+            }
+        }
+        toml::Value::Array(values) => {
+            for value in values {
+                resolve_color_references(value, colors)?;
+            }
+        }
+        toml::Value::Table(table) => {
+            for (key, value) in table.iter_mut() {
+                if key != "extends" {
+                    resolve_color_references(value, colors)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Parse a solid theme color using the same syntax as TOML palette fields.
+pub fn parse_theme_color(value: &str) -> crate::Result<Color> {
+    value.parse::<ColorSpec>().map(Color::from)
 }
 
 fn is_relevant_kind(kind: &EventKind) -> bool {
@@ -1001,12 +1137,14 @@ fn event_matches_target(event: &notify::Event, target: &Path) -> bool {
     })
 }
 
+type ThemeFileLoader = dyn Fn(&Path) -> crate::Result<Theme>;
+
 /// File watcher that emits updated [`Theme`] values on relevant file changes.
 pub struct ThemeWatcher {
     _watcher: notify::RecommendedWatcher,
     event_rx: Receiver<notify::Result<notify::Event>>,
     path: PathBuf,
-    base: Theme,
+    load: Box<ThemeFileLoader>,
     last_emit: Cell<Option<Instant>>,
     pending_themes: RefCell<VecDeque<Theme>>,
     pending_errors: RefCell<VecDeque<String>>,
@@ -1015,6 +1153,14 @@ pub struct ThemeWatcher {
 impl ThemeWatcher {
     /// Start watching a TOML theme file.
     pub fn new(path: impl Into<PathBuf>, base: Theme) -> crate::Result<Self> {
+        Self::with_loader(path, move |path| load_theme_from_toml(path, base.clone()))
+    }
+
+    /// Watch a theme file using the same loader the application uses at startup.
+    pub fn with_loader(
+        path: impl Into<PathBuf>,
+        load: impl Fn(&Path) -> crate::Result<Theme> + 'static,
+    ) -> crate::Result<Self> {
         let path = path.into();
         let watch_target = path
             .parent()
@@ -1040,7 +1186,7 @@ impl ThemeWatcher {
             _watcher: watcher,
             event_rx,
             path,
-            base,
+            load: Box::new(load),
             last_emit: Cell::new(None),
             pending_themes: RefCell::new(VecDeque::new()),
             pending_errors: RefCell::new(VecDeque::new()),
@@ -1072,7 +1218,7 @@ impl ThemeWatcher {
             }
             self.last_emit.set(Some(now));
 
-            match load_theme_from_toml(&self.path, self.base.clone()) {
+            match (self.load)(&self.path) {
                 Ok(theme) => {
                     self.pending_themes.borrow_mut().push_back(theme);
                 }
@@ -1118,6 +1264,44 @@ mod tests {
             .expect("system time should be after unix epoch")
             .as_nanos();
         std::env::temp_dir().join(format!("tui-lipan-{name}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn named_colors_and_ansi_slots_overlay_a_custom_base() {
+        let table = toml::from_str(
+            r##"
+            extends = "app"
+            [colors]
+            ink = "#345678"
+            [accent]
+            fg = "$ink"
+            [terminal.ansi]
+            "4" = "$ink"
+        "##,
+        )
+        .unwrap();
+        let inherited = Color::Rgb(1, 2, 3);
+        let mut ansi = TerminalAnsiPalette::default();
+        ansi.0[1] = Some(inherited);
+        let theme = resolve_theme_table(table, Theme::lipan(), |name| {
+            (name == "app").then(|| Theme::nord().with_extension(ansi))
+        })
+        .unwrap();
+        let ansi = theme.extension::<TerminalAnsiPalette>().unwrap();
+        assert_eq!(ansi.0[1], Some(inherited));
+        assert_eq!(ansi.0[4], Some(Color::Rgb(52, 86, 120)));
+        assert_eq!(theme.accent.resolved_fg(), Some(Color::Rgb(52, 86, 120)));
+    }
+
+    #[test]
+    fn theme_files_identify_unknown_nested_keys() {
+        let table = toml::from_str("[status]\nsucess = 'green'").unwrap();
+        let error = resolve_theme_table(table, Theme::lipan(), |_| None).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("status") && error.contains("sucess"),
+            "{error}"
+        );
     }
 
     #[test]

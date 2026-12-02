@@ -597,6 +597,15 @@ impl Frame {
         self
     }
 
+    /// Paint unmerged border glyphs with a horizontal RGB ramp.
+    ///
+    /// The ramp spans the full frame width, including when clipped. The frame
+    /// keeps its solid style for merged borders and labels.
+    pub fn border_gradient(mut self, gradient: Option<crate::ColorGradient>) -> Self {
+        self.props.border_gradient = gradient;
+        self
+    }
+
     /// Join borders with neighboring frames when edges touch.
     pub fn join_frame(mut self, join: bool) -> Self {
         self.props.join_frame = join;
@@ -828,6 +837,7 @@ impl crate::layout::hash::LayoutHash for Frame {
         self.props.focus_min_height.hash(hasher);
         self.props.border.hash(hasher);
         self.props.border_style.hash(hasher);
+        self.props.border_gradient.hash(hasher);
         self.props.border_edges.hash(hasher);
         self.props.border_merge_mode.hash(hasher);
         self.props.join_frame.hash(hasher);

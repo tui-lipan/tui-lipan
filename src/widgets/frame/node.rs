@@ -64,6 +64,8 @@ pub struct FrameNode {
     pub border_edges: BorderEdges,
     /// Merge strategy for overlapping border symbols.
     pub border_merge_mode: BorderMergeMode,
+    /// Optional horizontal RGB ramp for the frame's border glyphs.
+    pub border_gradient: Option<crate::ColorGradient>,
     /// Join borders with neighboring frames when edges touch.
     pub join_frame: bool,
     /// Base style (border + background).
@@ -292,6 +294,7 @@ impl Default for FrameNode {
             border_style: BorderStyle::Plain,
             border_edges: BorderEdges::All,
             border_merge_mode: BorderMergeMode::Exact,
+            border_gradient: None,
             join_frame: false,
             style: Style::default(),
             width: Length::Flex(1),

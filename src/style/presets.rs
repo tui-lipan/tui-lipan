@@ -695,6 +695,171 @@ impl Theme {
         .into_theme()
     }
 
+    /// Flexoki Light theme.
+    pub fn flexoki_light() -> Self {
+        let mut theme = PresetColors {
+            text: Color::hex_u24(0x100F0F),
+            bg: Color::hex_u24(0xFFFCF0),
+            accent: Color::hex_u24(0x205EA6),
+            success: Color::hex_u24(0x536A00),
+            warning: Color::hex_u24(0x825A00),
+            error: Color::hex_u24(0xAF3029),
+            info: Color::hex_u24(0x205EA6),
+            azure: Color::hex_u24(0x205EA6),
+            blue: Color::hex_u24(0x205EA6),
+            cyan: Color::hex_u24(0x17675E),
+            grey: Color::hex_u24(0x575653),
+            orange: Color::hex_u24(0xBC5215),
+            purple: Color::hex_u24(0xA02F6F),
+        }
+        .into_theme();
+        theme.surface = super::SurfacePalette {
+            backdrop: Color::hex_u24(0xFFFCF0),
+            panel: Color::hex_u24(0xF2F0E5),
+            element: Color::hex_u24(0xF8F5EA),
+            menu: Color::hex_u24(0xE6E4D9),
+        };
+        theme.muted = super::Style::new().fg(Color::hex_u24(0x575653));
+        theme.border = super::Style::new().fg(Color::hex_u24(0x878580));
+        theme.focus = super::Style::new().fg(Color::hex_u24(0x5E409D));
+        theme.selection = super::Style::new()
+            .fg(Color::hex_u24(0x100F0F))
+            .bg(Color::hex_u24(0xDAD8CE));
+        theme.text_selection = super::Style::new()
+            .fg(Color::hex_u24(0x100F0F))
+            .bg(Color::hex_u24(0xCECDC3));
+        theme.border_active = Color::hex_u24(0x5E409D);
+        theme.caret.color = Some(theme.border_active);
+        theme.with_extension(super::TerminalAnsiPalette([
+            Some(Color::hex_u24(0xFFFCF0)),
+            Some(Color::hex_u24(0xAF3029)),
+            Some(Color::hex_u24(0x536A00)),
+            Some(Color::hex_u24(0x825A00)),
+            Some(Color::hex_u24(0x205EA6)),
+            Some(Color::hex_u24(0xA02F6F)),
+            Some(Color::hex_u24(0x17675E)),
+            Some(Color::hex_u24(0x100F0F)),
+            Some(Color::hex_u24(0x575653)),
+            Some(Color::hex_u24(0x952B25)),
+            Some(Color::hex_u24(0x405600)),
+            Some(Color::hex_u24(0x704D00)),
+            Some(Color::hex_u24(0x174D8A)),
+            Some(Color::hex_u24(0x80255B)),
+            Some(Color::hex_u24(0x12564F)),
+            Some(Color::hex_u24(0x100F0F)),
+        ]))
+    }
+
+    /// Flexoki Dark theme.
+    pub fn flexoki_dark() -> Self {
+        let mut theme = PresetColors {
+            text: Color::hex_u24(0xCECDC3),
+            bg: Color::hex_u24(0x100F0F),
+            accent: Color::hex_u24(0x4385BE),
+            success: Color::hex_u24(0x879A39),
+            warning: Color::hex_u24(0xD0A215),
+            error: Color::hex_u24(0xE66A60),
+            info: Color::hex_u24(0x5A9BD0),
+            azure: Color::hex_u24(0x4385BE),
+            blue: Color::hex_u24(0x4385BE),
+            cyan: Color::hex_u24(0x3AA99F),
+            grey: Color::hex_u24(0x878580),
+            orange: Color::hex_u24(0xDA702C),
+            purple: Color::hex_u24(0xCE5D97),
+        }
+        .into_theme();
+        theme.surface = super::SurfacePalette {
+            backdrop: Color::hex_u24(0x100F0F),
+            panel: Color::hex_u24(0x1C1B1A),
+            element: Color::hex_u24(0x171615),
+            menu: Color::hex_u24(0x282726),
+        };
+        theme.muted = super::Style::new().fg(Color::hex_u24(0x878580));
+        theme.border = super::Style::new().fg(Color::hex_u24(0x575653));
+        theme.focus = super::Style::new().fg(Color::hex_u24(0x8B7EC8));
+        theme.selection = super::Style::new()
+            .fg(Color::hex_u24(0xCECDC3))
+            .bg(Color::hex_u24(0x343331));
+        theme.text_selection = super::Style::new()
+            .fg(Color::hex_u24(0xCECDC3))
+            .bg(Color::hex_u24(0x403E3C));
+        theme.border_active = Color::hex_u24(0x8B7EC8);
+        theme.caret.color = Some(theme.border_active);
+        theme.with_extension(super::TerminalAnsiPalette([
+            Some(Color::hex_u24(0x100F0F)),
+            Some(Color::hex_u24(0xE66A60)),
+            Some(Color::hex_u24(0x879A39)),
+            Some(Color::hex_u24(0xD0A215)),
+            Some(Color::hex_u24(0x5A9BD0)),
+            Some(Color::hex_u24(0xCE5D97)),
+            Some(Color::hex_u24(0x3AA99F)),
+            Some(Color::hex_u24(0xCECDC3)),
+            Some(Color::hex_u24(0x878580)),
+            Some(Color::hex_u24(0xEC8072)),
+            Some(Color::hex_u24(0xA0B45D)),
+            Some(Color::hex_u24(0xE3B942)),
+            Some(Color::hex_u24(0x74A9D8)),
+            Some(Color::hex_u24(0xDF83AE)),
+            Some(Color::hex_u24(0x63BEB3)),
+            Some(Color::hex_u24(0xF2F0E5)),
+        ]))
+    }
+
+    /// Everforest Light Hard theme.
+    pub fn everforest_light_hard() -> Self {
+        let mut theme = PresetColors {
+            text: Color::hex_u24(0x5C6A72),
+            bg: Color::hex_u24(0xFFFBEF),
+            accent: Color::hex_u24(0x466B59),
+            success: Color::hex_u24(0x516B32),
+            warning: Color::hex_u24(0x806015),
+            error: Color::hex_u24(0xA33C46),
+            info: Color::hex_u24(0x355E76),
+            azure: Color::hex_u24(0x355E76),
+            blue: Color::hex_u24(0x355E76),
+            cyan: Color::hex_u24(0x466B59),
+            grey: Color::hex_u24(0x656F61),
+            orange: Color::hex_u24(0xA4542C),
+            purple: Color::hex_u24(0x8D4E6F),
+        }
+        .into_theme();
+        theme.surface = super::SurfacePalette {
+            backdrop: Color::hex_u24(0xFFFBEF),
+            panel: Color::hex_u24(0xF8F5E4),
+            element: Color::hex_u24(0xFCF8E9),
+            menu: Color::hex_u24(0xF2EFDF),
+        };
+        theme.muted = super::Style::new().fg(Color::hex_u24(0x656F61));
+        theme.border = super::Style::new().fg(Color::hex_u24(0x939F91));
+        theme.focus = super::Style::new().fg(Color::hex_u24(0x466B59));
+        theme.selection = super::Style::new()
+            .fg(Color::hex_u24(0x5C6A72))
+            .bg(Color::hex_u24(0xE5EAD6));
+        theme.text_selection = super::Style::new()
+            .fg(Color::hex_u24(0x5C6A72))
+            .bg(Color::hex_u24(0xDBE3D3));
+        theme.border_active = Color::hex_u24(0x466B59);
+        theme.caret.color = Some(theme.border_active);
+        theme.with_extension(super::TerminalAnsiPalette([
+            Some(Color::hex_u24(0xFFFBEF)),
+            Some(Color::hex_u24(0xA33C46)),
+            Some(Color::hex_u24(0x516B32)),
+            Some(Color::hex_u24(0x806015)),
+            Some(Color::hex_u24(0x355E76)),
+            Some(Color::hex_u24(0x8D4E6F)),
+            Some(Color::hex_u24(0x466B59)),
+            Some(Color::hex_u24(0x5C6A72)),
+            Some(Color::hex_u24(0x656F61)),
+            Some(Color::hex_u24(0x8C3039)),
+            Some(Color::hex_u24(0x425927)),
+            Some(Color::hex_u24(0x6D500E)),
+            Some(Color::hex_u24(0x2B4D62)),
+            Some(Color::hex_u24(0x743F5C)),
+            Some(Color::hex_u24(0x3A594A)),
+            Some(Color::hex_u24(0x49555D)),
+        ]))
+    }
+
     /// Ayu Dark theme.
     pub fn ayu_dark() -> Self {
         PresetColors {
@@ -980,6 +1145,7 @@ pub const PRESET_NAMES: &[&str] = &[
     "rose-pine-moon",
     "kanagawa",
     "everforest",
+    "flexoki-dark",
     "ayu-dark",
     "ayu-mirage",
     "nightfox",
@@ -996,6 +1162,8 @@ pub const PRESET_NAMES: &[&str] = &[
     "catppuccin-latte",
     "rose-pine-dawn",
     "ayu-light",
+    "flexoki-light",
+    "everforest-light-hard",
 ];
 
 /// Return a built-in theme preset by normalized name.
@@ -1024,6 +1192,9 @@ pub fn preset_by_name(name: &str) -> Option<Theme> {
         "rosepinedawn" => Some(Theme::rose_pine_dawn()),
         "kanagawa" => Some(Theme::kanagawa()),
         "everforest" => Some(Theme::everforest()),
+        "flexokilight" => Some(Theme::flexoki_light()),
+        "flexokidark" => Some(Theme::flexoki_dark()),
+        "everforestlighthard" => Some(Theme::everforest_light_hard()),
         "ayudark" => Some(Theme::ayu_dark()),
         "ayumirage" => Some(Theme::ayu_mirage()),
         "ayulight" => Some(Theme::ayu_light()),

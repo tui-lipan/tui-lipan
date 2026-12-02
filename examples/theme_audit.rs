@@ -3,7 +3,7 @@
 //! visually (contrast, surface layering, selection, focus, status colors).
 //!
 //! Run with:
-//!   cargo run --example theme_audit --features ui-snapshot-png
+//!   cargo run --example theme_audit --features ui-snapshot-png,terminal,diff-view -- flexoki-light
 
 use std::fs;
 use std::path::PathBuf;
@@ -181,20 +181,27 @@ impl Component for Screen {
                     .child(Text::new("Disabled").style(theme.muted)),
             );
 
+        let roles = VStack::new()
+            .padding(1)
+            .child(Text::new("accent").style(theme.accent))
+            .child(Text::new("muted secondary").style(theme.muted))
+            .child(Slider::new(0.4).label("opacity"))
+            .child(menu);
+        #[cfg(feature = "terminal")]
+        let roles = roles.child(ansi_swatches(&theme));
+        #[cfg(feature = "diff-view")]
+        let roles = roles.child(
+            DiffView::new()
+                .patch("--- a/workspace\n+++ b/workspace\n@@ -1 +1 @@\n-theme = lipan\n+theme = flexoki\n")
+                .height(Length::Px(4)),
+        );
         let details = Frame::new()
             .title("Roles")
             .border(true)
             .border_style(BorderStyle::Rounded)
             .width(Length::Flex(1))
             .style(Style::new().bg(theme.surface.panel))
-            .child(
-                VStack::new()
-                    .padding(1)
-                    .child(Text::new("accent").style(theme.accent))
-                    .child(Text::new("muted secondary").style(theme.muted))
-                    .child(Slider::new(0.4).label("opacity"))
-                    .child(menu),
-            );
+            .child(roles);
 
         let body = HStack::new()
             .gap(1)
@@ -216,6 +223,18 @@ impl Component for Screen {
 
         VStack::new().child(header).child(body).child(footer).into()
     }
+}
+
+#[cfg(feature = "terminal")]
+fn ansi_swatches(theme: &Theme) -> Element {
+    let palette = tui_lipan::TerminalColorPalette::from_theme(theme, theme.surface.backdrop);
+    let mut row = HStack::new()
+        .height(Length::Px(1))
+        .child(Text::new("ANSI "));
+    for color in palette.ansi {
+        row = row.child(Text::new(" ").style(Style::new().bg(color)));
+    }
+    row.into()
 }
 
 fn out_dir() -> PathBuf {
@@ -272,44 +291,21 @@ fn paper_light() -> Theme {
     .into_theme()
 }
 
-/// Name plus a zero-arg constructor for a theme to render.
-type ThemeEntry = (&'static str, fn() -> Theme);
-
 fn main() {
-    let themes: &[ThemeEntry] = &[
-        ("lipan", Theme::lipan),
-        ("default", Theme::default),
-        ("one_dark", Theme::one_dark),
-        ("dracula", Theme::dracula),
-        ("nord", Theme::nord),
-        ("gruvbox_dark", Theme::gruvbox_dark),
-        ("catppuccin_mocha", Theme::catppuccin_mocha),
-        ("tokyo_night", Theme::tokyo_night),
-        ("solarized_dark", Theme::solarized_dark),
-        ("monokai", Theme::monokai),
-        ("solarized_light", Theme::solarized_light),
-        ("gruvbox_light", Theme::gruvbox_light),
-        ("tokyo_night_day", Theme::tokyo_night_day),
-        ("catppuccin_latte", Theme::catppuccin_latte),
-        ("catppuccin_frappe", Theme::catppuccin_frappe),
-        ("catppuccin_macchiato", Theme::catppuccin_macchiato),
-        ("rose_pine", Theme::rose_pine),
-        ("rose_pine_moon", Theme::rose_pine_moon),
-        ("rose_pine_dawn", Theme::rose_pine_dawn),
-        ("kanagawa", Theme::kanagawa),
-        ("everforest", Theme::everforest),
-        ("ayu_dark", Theme::ayu_dark),
-        ("ayu_mirage", Theme::ayu_mirage),
-        ("ayu_light", Theme::ayu_light),
-        ("nightfox", Theme::nightfox),
-        ("nordfox", Theme::nordfox),
-        ("night_owl", Theme::night_owl),
-        ("material_palenight", Theme::material_palenight),
-        ("oxocarbon", Theme::oxocarbon),
-        ("zenburn", Theme::zenburn),
-        ("paper_light", paper_light),
-    ];
-    for (name, factory) in themes {
-        render_theme(name, factory());
+    let names = std::env::args().skip(1).collect::<Vec<_>>();
+    let presets = tui_lipan::style::presets::PRESET_NAMES.iter().copied();
+    let names: Vec<_> = if names.is_empty() {
+        presets.chain(["default", "paper-light"]).collect()
+    } else {
+        names.iter().map(String::as_str).collect()
+    };
+    for name in names {
+        let theme = match name {
+            "default" => Theme::default(),
+            "paper-light" => paper_light(),
+            name => tui_lipan::style::presets::preset_by_name(name)
+                .unwrap_or_else(|| panic!("unknown theme: {name}")),
+        };
+        render_theme(name, theme);
     }
 }
