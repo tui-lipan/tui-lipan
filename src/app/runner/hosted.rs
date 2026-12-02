@@ -314,6 +314,12 @@ impl<C: Component> HostedApp<C> {
         let _ = released;
     }
 
+    /// Count of frames that updated split-surface geometry without repainting cell buffers.
+    #[cfg(test)]
+    pub(crate) fn surface_motion_draws_for_test(&self) -> u64 {
+        self.screen.surface_motion_draws
+    }
+
     /// Let `time` pass, for an app whose clock the host drives
     /// ([`ClockMode::Controlled`](crate::automation::ClockMode::Controlled)).
     pub fn advance_clock(&mut self, time: Duration) {

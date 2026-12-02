@@ -168,7 +168,14 @@ impl<C: Component> AppRunner<C> {
 
     #[cfg(test)]
     pub(crate) fn update_animated_widgets(&mut self, dt: Duration) -> (bool, bool, bool) {
-        crate::app::animation::tick_animated_widgets(&mut self.core.tree, dt)
+        let mut scratch = Vec::new();
+        let outcome =
+            crate::app::animation::tick_animated_widgets(&mut self.core.tree, dt, &mut scratch);
+        (
+            outcome.changed,
+            outcome.needs_paint || outcome.surface_motion_only,
+            outcome.needs_layout,
+        )
     }
 
     #[cfg(test)]

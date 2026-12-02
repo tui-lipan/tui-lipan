@@ -448,10 +448,17 @@ impl<C: Component> AppRunner<C> {
                     self.render_paint_only(screen)?;
                 }
             }
+            DirtyLevel::SurfaceMotionOnly => {
+                if !screen.draw_surface_motion(self)? {
+                    self.render_paint_only(screen)?;
+                }
+            }
             DirtyLevel::None => {}
         }
         #[cfg(feature = "image")]
         self.animation.advanced_images.clear();
+        self.animation.motion_only_nodes.clear();
+        self.animation.motion_only_overlays.clear();
 
         #[cfg(feature = "devtools")]
         {

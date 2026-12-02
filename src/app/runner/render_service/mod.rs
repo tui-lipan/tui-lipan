@@ -843,6 +843,7 @@ impl<C: Component> AppRunner<C> {
                     }
                     #[cfg(feature = "image")]
                     DirtyLevel::ImageFramesOnly => return Ok(false),
+                    DirtyLevel::SurfaceMotionOnly => return Ok(false),
                 }
 
                 if pass + 1 == RENDER_STABILITY_MAX_PASSES {

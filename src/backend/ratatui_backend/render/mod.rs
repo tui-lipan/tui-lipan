@@ -290,7 +290,7 @@ fn paint_with_overlay_limit_and_skips(
         .set_occlusions(image_occlusions_above(&image_occlusions, None));
     #[cfg(feature = "image")]
     let image_backdrops =
-        overlay_image_backdrops(tree, tree.overlay_roots(), content_rect, ctx.terminal_bg);
+        overlay_image_backdrops(tree, overlay_roots, content_rect, ctx.terminal_bg);
     #[cfg(feature = "image")]
     state.images.set_backdrops(
         image_backdrops
@@ -3236,7 +3236,9 @@ mod offset;
 mod overlay;
 mod surfaces;
 
-pub(crate) use surfaces::render_host_surfaces;
+pub(crate) use surfaces::{
+    SurfaceMotionInput, compute_surface_motion_updates, render_host_surfaces,
+};
 pub(crate) mod preedit;
 
 /// How an input method's converting clause shows: as the focused widget's theme selects text.

@@ -334,13 +334,16 @@ impl<C: Component> AppRunner<C> {
             let dt = Self::animation_step(dt, interval);
             // Pulses keep wall-clock time rather than the capped step: a stall must not slow them.
             let now = self.core.ctx.env().clock.elapsed();
-            let (changed, needs_paint, needs_layout) =
-                crate::app::animation::tick_tree_animations(&mut self.core.tree, dt);
+            let outcome = crate::app::animation::tick_tree_animations(
+                &mut self.core.tree,
+                dt,
+                &mut self.animation.motion_only_nodes,
+            );
             // Property-scoped transitions: advance and mark full re-render when
             // any interpolated value changed (the new value must flow through
             // the next view() into the rendered styles).
             let transitions = self.core.ctx.env().animations.tick(dt, now);
-            if changed || transitions.view_changed || transitions.render_changed {
+            if outcome.changed || transitions.view_changed || transitions.render_changed {
                 crate::debug::internal_log!("[tui-lipan] dirty: animated widget tick");
             }
             // A value a view read concretely has to flow through the next `view()` to reach the
@@ -351,19 +354,28 @@ impl<C: Component> AppRunner<C> {
             // repainted. A tree animation in the same frame needs the whole tree painted anyway.
             if transitions.view_changed {
                 dirty.merge_continuous_level(super::DirtyLevel::Full);
-            } else if needs_layout {
+            } else if outcome.needs_layout {
                 dirty.merge_continuous_level(super::DirtyLevel::LayoutOnly);
-            } else if needs_paint {
+            } else if outcome.needs_paint {
                 dirty.mark_paint();
-            } else if transitions.render_changed {
-                match transitions.render_damage {
-                    // Nothing on screen reads what changed.
-                    crate::animation::registry::RenderDamage::None => {}
-                    crate::animation::registry::RenderDamage::Areas(areas) => {
-                        self.animation.paint_damage.add_areas(areas);
-                        dirty.mark_damage_paint();
+            } else {
+                if transitions.render_changed {
+                    match transitions.render_damage {
+                        // Nothing on screen reads what changed.
+                        crate::animation::registry::RenderDamage::None => {}
+                        crate::animation::registry::RenderDamage::Areas(areas) => {
+                            self.animation.paint_damage.add_areas(areas);
+                            dirty.mark_damage_paint();
+                        }
+                        crate::animation::registry::RenderDamage::Unbounded => dirty.mark_paint(),
                     }
-                    crate::animation::registry::RenderDamage::Unbounded => dirty.mark_paint(),
+                }
+                if outcome.surface_motion_only {
+                    if self.max_surfaces > 1 {
+                        dirty.mark_surface_motion();
+                    } else {
+                        dirty.mark_paint();
+                    }
                 }
             }
         }
@@ -424,7 +436,21 @@ impl<C: Component> AppRunner<C> {
                 .tick_at(self.clock_now());
             if tick_result.dirty {
                 crate::debug::internal_log!("[tui-lipan] dirty: overlay tick");
-                dirty.merge_continuous_level(super::DirtyLevel::Full);
+                let motion_synced = tick_result.transition_only
+                    && self.max_surfaces > 1
+                    && !self.surface.is_inline()
+                    && {
+                        let core = &mut *self.core;
+                        core.overlay_manager.borrow().sync_overlay_root_transitions(
+                            core.tree.overlay_roots_mut(),
+                            &mut self.animation.motion_only_overlays,
+                        )
+                    };
+                if motion_synced {
+                    dirty.mark_surface_motion();
+                } else {
+                    dirty.merge_continuous_level(super::DirtyLevel::Full);
+                }
             }
             self.animation.last_overlay_tick = self.clock_now();
         }

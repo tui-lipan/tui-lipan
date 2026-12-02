@@ -71,13 +71,14 @@ impl<C: Component> AppRunner<C> {
     pub(crate) fn advance_motion(&mut self, dt: Duration) -> bool {
         let was_revealed = self.core.ctx.command_chord_revealed();
         self.core.ctx.env().advance_clock(dt);
-        let (_, _, needs_layout) =
-            crate::app::animation::tick_tree_animations(&mut self.core.tree, dt);
+        let mut scratch = Vec::new();
+        let outcome =
+            crate::app::animation::tick_tree_animations(&mut self.core.tree, dt, &mut scratch);
         let env = self.core.ctx.env();
         let transitions = env.animations.tick(dt, env.clock.elapsed());
         let revealed = self.core.ctx.command_chord_revealed();
         self.animation.command_chord_revealed = revealed;
-        needs_layout || transitions.view_changed || revealed != was_revealed
+        outcome.needs_layout || transitions.view_changed || revealed != was_revealed
     }
 
     /// Put the focus on `node`.
