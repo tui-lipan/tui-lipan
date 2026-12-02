@@ -1194,9 +1194,12 @@ impl<C: Component> AppRunner<C> {
             if !self.presentation.overlays_at_rest(cell_size) {
                 return;
             }
+            let _host_palette = crate::backend::ratatui_backend::common::push_render_host_palette(
+                self.core.ctx.host_terminal_colors(),
+            );
             let flattened = self
                 .presentation
-                .flattened_for_test(cell_size)
+                .flattened_for_test(cell_size, self.terminal_bg)
                 .expect("base frame present");
             assert_eq!(flattened, full, "a partial paint differs from a full one");
         } else {

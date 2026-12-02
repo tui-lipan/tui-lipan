@@ -32,6 +32,24 @@ pub struct PresentationFrame<'a> {
     pub cell_size: PixelSize,
 }
 
+/// A per-cell background color transform a [`Surface`] applies to surfaces below it.
+///
+/// Matches `Style::transform_bg` for the compositable variants (`ColorTransform::Dim` and
+/// `ColorTransform::Tint`), scaled by the overlay's visibility progress while animating.
+/// Text foregrounds on lower surfaces are unaffected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BackdropTransform {
+    /// Scale each background sRGB channel by `(1.0 - amount)` (`amount` in `0.0..=1.0`).
+    Dim(f32),
+    /// Blend each background sRGB channel toward `color` by `amount` (`amount` in `0.0..=1.0`).
+    Tint {
+        /// Target tint color, resolved against the host palette when symbolic.
+        color: Color,
+        /// Blend weight in `0.0..=1.0`.
+        amount: f32,
+    },
+}
+
 /// One layer of a frame.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -44,6 +62,8 @@ pub struct Surface<'a> {
     pub clip: PixelRect,
     /// From `0.0`, invisible, to `1.0`.
     pub opacity: f32,
+    /// Per-cell background transform applied to surfaces below this one, if any.
+    pub backdrop: Option<BackdropTransform>,
     /// The surface's cells. Those an image covers hold what is under it.
     pub cells: CellGrid<'a>,
     /// The surface's images, over its cells.
@@ -75,6 +95,7 @@ impl<'a> Surface<'a> {
                 height: u32::from(cells.height()) * cell.height,
             },
             opacity: 1.0,
+            backdrop: None,
             cells,
             images,
             damage,

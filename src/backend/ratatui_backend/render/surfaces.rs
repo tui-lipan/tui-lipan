@@ -24,13 +24,13 @@ use crate::backend::ratatui_backend::image_target::ImageTarget;
 #[cfg(feature = "image")]
 use crate::backend::ratatui_backend::renderers::image::ImagePaintState;
 use crate::core::node::{NodeId, NodeKind, NodeTree, OverlayRoot};
-use crate::host::{PixelPoint, PixelRect, PixelSize};
-use crate::style::Rect;
+use crate::host::{BackdropTransform, PixelPoint, PixelRect, PixelSize};
+use crate::style::{Color, ColorTransform, Rect};
 
 use super::offset::RenderOffset;
 use super::overlay::{
     OverlayClearRestoreMode, overlay_clear_restore_mode, overlay_surface_alpha,
-    overlay_surface_node,
+    overlay_surface_node, scale_transform_for_opacity,
 };
 use super::{
     RenderContext, RenderState, apply_overlay_ancestor_effect_scopes, build_focus_chain,
@@ -100,13 +100,30 @@ pub(crate) fn render_host_surfaces(
     }
 
     // Paint candidates top-down so the first post-paint rejection cleanly bounds the split suffix.
+    #[cfg(feature = "image")]
+    let image_backdrops =
+        super::overlay_image_backdrops(tree, overlays, content_rect, ctx.terminal_bg);
     let mut painted_rev = Vec::with_capacity(total_overlays - cand_start);
     let mut split_start = cand_start;
     for index in (cand_start..total_overlays).rev() {
         if overlay_is_invisible_noop(tree, &overlays[index]) {
             continue;
         }
-        match paint_overlay_surface(&overlays[index], ctx, &focus_chain, content_rect, cell_size) {
+        #[cfg(feature = "image")]
+        let backdrops_above: Vec<_> = image_backdrops
+            .iter()
+            .filter(|&&(bi, _)| bi > index)
+            .map(|(_, backdrop)| backdrop.clone())
+            .collect();
+        match paint_overlay_surface(
+            &overlays[index],
+            ctx,
+            &focus_chain,
+            content_rect,
+            cell_size,
+            #[cfg(feature = "image")]
+            backdrops_above,
+        ) {
             Some(painted) => painted_rev.push(painted),
             None => {
                 split_start = index + 1;
@@ -215,6 +232,50 @@ fn overlay_content_opacity(tree: &NodeTree, overlay: &OverlayRoot) -> f32 {
     }
 }
 
+/// Returns `Some(transform)` if the overlay's backdrop can be composited by the host (`Some(None)`
+/// for an empty backdrop), or `None` if the backdrop requires merging into surface 0.
+fn compositable_backdrop(
+    tree: &NodeTree,
+    overlay: &OverlayRoot,
+) -> Option<Option<BackdropTransform>> {
+    let Some(style) = overlay.backdrop.filter(|style| !style.is_empty()) else {
+        return Some(None);
+    };
+    if style.fg.is_some()
+        || style.bg.is_some()
+        || style.fg_transform.is_some()
+        || style.contrast_policy.is_some()
+        || style.bold.is_some()
+        || style.dim.is_some()
+        || style.italic.is_some()
+        || style.underline.is_some()
+        || style.reverse.is_some()
+        || style.strikethrough.is_some()
+        || style.underline_color.is_some()
+        || style.dim_amount.is_some()
+        || style.tint.is_some()
+    {
+        return None;
+    }
+    let transform = style.bg_transform?.resolved();
+    let overlay_opacity = overlay_visibility(tree, overlay).clamp(0.0, 1.0);
+    let scaled = scale_transform_for_opacity(transform, overlay_opacity);
+    match scaled {
+        ColorTransform::Dim(amount) => {
+            let amount = amount.resolved().clamp(0.0, 1.0);
+            Some((amount > 0.0).then_some(BackdropTransform::Dim(amount)))
+        }
+        ColorTransform::Tint(color, amount) => {
+            if matches!(color, Color::Reset | Color::Backdrop | Color::Transparent) {
+                return Some(None);
+            }
+            let amount = amount.resolved().clamp(0.0, 1.0);
+            Some((amount > 0.0).then_some(BackdropTransform::Tint { color, amount }))
+        }
+        _ => None,
+    }
+}
+
 fn overlay_pre_eligible(tree: &NodeTree, overlay: &OverlayRoot, content_rect: Rect) -> bool {
     if overlay_is_invisible_noop(tree, overlay) {
         return true;
@@ -222,7 +283,7 @@ fn overlay_pre_eligible(tree: &NodeTree, overlay: &OverlayRoot, content_rect: Re
     if !tree.is_valid(overlay.id) {
         return false;
     }
-    if overlay.backdrop.is_some_and(|style| !style.is_empty()) {
+    if compositable_backdrop(tree, overlay).is_none() {
         return false;
     }
     let animation = overlay_animation_frame(tree, overlay);
@@ -330,6 +391,9 @@ fn paint_overlay_surface(
     focus_chain: &[NodeId],
     content_rect: Rect,
     cell_size: PixelSize,
+    #[cfg(feature = "image")] backdrops_above: Vec<
+        crate::backend::ratatui_backend::renderers::image::ImageBackdrop,
+    >,
 ) -> Option<LocalOverlayResult> {
     let tree = ctx.tree;
     let animation = overlay_animation_frame(tree, overlay);
@@ -418,6 +482,8 @@ fn paint_overlay_surface(
             images: ImagePaintState::begin(&local_ctx.images, None),
         };
         #[cfg(feature = "image")]
+        state.images.set_backdrops(backdrops_above);
+        #[cfg(feature = "image")]
         state
             .images
             .set_pending_effects(super::pending_image_effects_with_offset(
@@ -495,6 +561,7 @@ fn paint_overlay_surface(
     };
 
     let opacity = overlay_content_opacity(tree, overlay);
+    let backdrop = compositable_backdrop(tree, overlay).flatten();
     let cursor = local_cursor.get().and_then(|pos| {
         let px = i64::from(ox_px) + i64::from(pos.x) * i64::from(cw) + i64::from(cw / 2);
         let py = i64::from(oy_px) + i64::from(pos.y) * i64::from(ch) + i64::from(ch / 2);
@@ -514,6 +581,7 @@ fn paint_overlay_surface(
             origin,
             clip,
             opacity,
+            backdrop,
             cells,
             extras,
             transparent: None,

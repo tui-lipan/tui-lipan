@@ -14,8 +14,8 @@ use crate::backend::ratatui_backend::cell_extras::{CellExtras, embed};
 use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::core::node::NodeId;
 use crate::host::{
-    CellGrid, Cursor, Damage, ImageScene, PixelPoint, PixelRect, PixelSize, PresentOutcome,
-    PresentationFrame, RowDamage, SceneData, Surface, SurfaceId, cell_width,
+    BackdropTransform, CellGrid, Cursor, Damage, ImageScene, PixelPoint, PixelRect, PixelSize,
+    PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface, SurfaceId, cell_width,
 };
 use crate::overlay::OverlayId;
 use crate::style::Color;
@@ -329,6 +329,7 @@ pub(crate) struct PaintedOverlay {
     pub(crate) origin: PixelPoint,
     pub(crate) clip: PixelRect,
     pub(crate) opacity: f32,
+    pub(crate) backdrop: Option<BackdropTransform>,
     pub(crate) cells: Buffer,
     pub(crate) extras: CellExtras,
     pub(crate) transparent: Option<Vec<bool>>,
@@ -342,11 +343,32 @@ struct RetainedOverlay {
     origin: PixelPoint,
     clip: PixelRect,
     opacity: f32,
+    backdrop: Option<BackdropTransform>,
     frame: RetainedFrame,
     scene: SceneData,
     #[cfg(feature = "image")]
     images: HostImages,
     images_changed: bool,
+}
+
+fn same_backdrop(a: Option<BackdropTransform>, b: Option<BackdropTransform>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(BackdropTransform::Dim(x)), Some(BackdropTransform::Dim(y))) => {
+            x.to_bits() == y.to_bits()
+        }
+        (
+            Some(BackdropTransform::Tint {
+                color: c1,
+                amount: a1,
+            }),
+            Some(BackdropTransform::Tint {
+                color: c2,
+                amount: a2,
+            }),
+        ) => c1 == c2 && a1.to_bits() == a2.to_bits(),
+        _ => false,
+    }
 }
 
 /// What a frame has that the host was not yet known to show.
@@ -518,10 +540,12 @@ impl Presentation {
                 if existing.origin != item.origin
                     || existing.clip != item.clip
                     || existing.opacity.to_bits() != item.opacity.to_bits()
+                    || !same_backdrop(existing.backdrop, item.backdrop)
                 {
                     existing.origin = item.origin;
                     existing.clip = item.clip;
                     existing.opacity = item.opacity;
+                    existing.backdrop = item.backdrop;
                     structure_changed = true;
                 }
                 existing.frame.replace_with_transparency(
@@ -550,6 +574,7 @@ impl Presentation {
                     origin: item.origin,
                     clip: item.clip,
                     opacity: item.opacity,
+                    backdrop: item.backdrop,
                     frame: RetainedFrame::new_with_transparency(
                         item.cells,
                         item.extras,
@@ -765,6 +790,7 @@ impl Presentation {
                 origin: overlay.origin,
                 clip: overlay.clip,
                 opacity: overlay.opacity,
+                backdrop: overlay.backdrop,
                 cells: overlay.frame.cell_grid(),
                 images: ImageScene::new(&overlay.scene),
                 damage,
@@ -817,13 +843,34 @@ impl Presentation {
     /// Flatten surface 0 and all active split overlays into one [`RetainedFrame`] for test
     /// equivalence assertions.
     #[cfg(test)]
-    pub(crate) fn flattened_for_test(&self, cell_size: PixelSize) -> Option<RetainedFrame> {
+    pub(crate) fn flattened_for_test(
+        &self,
+        cell_size: PixelSize,
+        terminal_bg: Option<Color>,
+    ) -> Option<RetainedFrame> {
+        use crate::backend::ratatui_backend::common::{
+            apply_color_transforms_to_cell, to_ratatui_color,
+        };
+        use crate::style::ColorTransform;
+
         let base = self.frame.as_ref()?;
         let mut flat = base.clone();
         let area = flat.cells.area;
         let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
         let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
+        let terminal_bg = terminal_bg.map(to_ratatui_color);
         for overlay in &self.overlays {
+            if let Some(backdrop) = overlay.backdrop {
+                let transform = match backdrop {
+                    BackdropTransform::Dim(amount) => ColorTransform::dim(amount),
+                    BackdropTransform::Tint { color, amount } => {
+                        ColorTransform::tint(color, amount)
+                    }
+                };
+                for cell in &mut flat.cells.content {
+                    apply_color_transforms_to_cell(cell, None, Some(transform), terminal_bg);
+                }
+            }
             let ox = overlay.origin.x / cw;
             let oy = overlay.origin.y / ch;
             let clip_left = overlay.clip.x / cw;

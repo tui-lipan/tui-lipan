@@ -8,8 +8,8 @@ use crate::capture::{CellModifiers, CursorShape};
 use crate::core::component::Component;
 use crate::core::event::MouseButton;
 use crate::host::{
-    Damage, HostEvent, HostPointer, HostPointerKind, HostProfile, Hyperlink, PixelSize,
-    PresentOutcome, PresentationFrame, SurfaceId, Wait,
+    BackdropTransform, Damage, HostEvent, HostPointer, HostPointerKind, HostProfile, Hyperlink,
+    PixelSize, PresentOutcome, PresentationFrame, SurfaceId, Wait,
 };
 use crate::prelude::*;
 use crate::{CellEffect, EffectCell, EffectContext};
@@ -74,6 +74,22 @@ fn flatten_frame(frame: &PresentationFrame<'_>) -> FlatFrame {
     let cw = i32::try_from(frame.cell_size.width.max(1)).unwrap_or(1);
     let ch = i32::try_from(frame.cell_size.height.max(1)).unwrap_or(1);
     for surface in &frame.surfaces[1..] {
+        if let Some(backdrop) = surface.backdrop {
+            let transform = match backdrop {
+                BackdropTransform::Dim(amount) => ColorTransform::dim(amount),
+                BackdropTransform::Tint { color, amount } => ColorTransform::tint(color, amount),
+            };
+            for cell in &mut cells {
+                let bg = if cell.bg == Color::Reset {
+                    frame.background.unwrap_or(Color::Reset)
+                } else {
+                    cell.bg
+                };
+                if bg != Color::Reset {
+                    cell.bg = transform.apply(bg);
+                }
+            }
+        }
         let ox = surface.origin.x / cw;
         let oy = surface.origin.y / ch;
         let clip_l = surface.clip.x / cw;
@@ -584,10 +600,13 @@ impl CellEffect for BackdropReaderEffect {
 #[derive(Clone, Copy)]
 enum StackScenario {
     DimBackdropModal,
+    TintBackdropModal,
+    FullDimBackdropModal,
     CustomBackdropEffectModal,
     TranslucentAlphaModal,
-    DimModalUnderTwoSolidToasts,
-    OpaqueModalUnderDimModal,
+    MergedModalUnderTwoSolidToasts,
+    OpaqueModalUnderMergedModal,
+    OpaqueModalUnderDimBgModal,
     SolidPopover,
 }
 
@@ -615,7 +634,7 @@ impl Component for ScenarioApp {
     fn create_state(&self, _: &()) {}
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        if matches!(self.scenario, StackScenario::DimModalUnderTwoSolidToasts)
+        if matches!(self.scenario, StackScenario::MergedModalUnderTwoSolidToasts)
             && !self.toasts_pushed
         {
             self.toasts_pushed = true;
@@ -665,6 +684,27 @@ impl Component for ScenarioApp {
                         .child(Text::new("Modal over dim backdrop")),
                 );
             }
+            StackScenario::TintBackdropModal => {
+                root = root.child(
+                    Modal::new()
+                        .title("Tinted")
+                        .width(Length::Px(30))
+                        .backdrop_style(
+                            Style::new()
+                                .transform_bg(ColorTransform::tint(Color::Rgb(16, 28, 64), 0.4)),
+                        )
+                        .child(Text::new("Modal over tint backdrop")),
+                );
+            }
+            StackScenario::FullDimBackdropModal => {
+                root = root.child(
+                    Modal::new()
+                        .title("DimAll")
+                        .width(Length::Px(30))
+                        .backdrop_style(Style::new().dim_by(0.35))
+                        .child(Text::new("Modal dimming fg+bg must merge")),
+                );
+            }
             StackScenario::CustomBackdropEffectModal => {
                 let anim = VisibilityAnimation::new()
                     .enter(TransitionConfig {
@@ -677,6 +717,7 @@ impl Component for ScenarioApp {
                         .title("Custom")
                         .width(Length::Px(30))
                         .animation(anim)
+                        .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
                         .child(Text::new("Custom backdrop reader")),
                 );
             }
@@ -692,16 +733,16 @@ impl Component for ScenarioApp {
                         .child(Text::new("Translucent surface")),
                 );
             }
-            StackScenario::DimModalUnderTwoSolidToasts => {
+            StackScenario::MergedModalUnderTwoSolidToasts => {
                 root = root.child(
                     Modal::new()
-                        .title("Dimmed")
+                        .title("DimAll")
                         .width(Length::Px(30))
-                        .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
+                        .backdrop_style(Style::new().dim_by(0.35))
                         .child(Text::new("Modal below toasts")),
                 );
             }
-            StackScenario::OpaqueModalUnderDimModal => {
+            StackScenario::OpaqueModalUnderMergedModal => {
                 root = root
                     .child(
                         Modal::new()
@@ -713,8 +754,25 @@ impl Component for ScenarioApp {
                         Modal::new()
                             .title("Upper dim")
                             .width(Length::Px(26))
-                            .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.4)))
+                            .backdrop_style(Style::new().dim_by(0.4))
                             .child(Text::new("Upper modal reads below")),
+                    );
+            }
+            StackScenario::OpaqueModalUnderDimBgModal => {
+                root = root
+                    .child(
+                        Modal::new()
+                            .title("Lower opaque")
+                            .width(Length::Px(36))
+                            .frame_style(Style::new().bg(Color::Rgb(24, 34, 48)).fg(Color::White))
+                            .child(Text::new("Lower modal")),
+                    )
+                    .child(
+                        Modal::new()
+                            .title("Upper dim bg")
+                            .width(Length::Px(26))
+                            .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.4)))
+                            .child(Text::new("Upper modal dims lower")),
                     );
             }
             StackScenario::SolidPopover => {
@@ -747,12 +805,15 @@ impl Component for ScenarioApp {
 #[test]
 fn merge_first_and_surface_limits_flatten_to_single_surface() {
     let cases = [
-        (StackScenario::DimBackdropModal, 16, 1),
+        (StackScenario::DimBackdropModal, 16, 2),
+        (StackScenario::TintBackdropModal, 16, 2),
+        (StackScenario::FullDimBackdropModal, 16, 1),
         (StackScenario::CustomBackdropEffectModal, 16, 1),
         (StackScenario::TranslucentAlphaModal, 16, 1),
-        (StackScenario::DimModalUnderTwoSolidToasts, 16, 3),
-        (StackScenario::DimModalUnderTwoSolidToasts, 2, 2),
-        (StackScenario::OpaqueModalUnderDimModal, 16, 1),
+        (StackScenario::MergedModalUnderTwoSolidToasts, 16, 3),
+        (StackScenario::MergedModalUnderTwoSolidToasts, 2, 2),
+        (StackScenario::OpaqueModalUnderMergedModal, 16, 1),
+        (StackScenario::OpaqueModalUnderDimBgModal, 16, 3),
         (StackScenario::SolidPopover, 16, 2),
     ];
 
@@ -1072,4 +1133,165 @@ fn fading_and_sliding_modal_uses_host_opacity_and_subcell_origin_with_zero_cell_
     if let (Some(a), Some(b)) = (single_closed, multi_closed) {
         assert_eq!(b, a);
     }
+}
+
+struct BackdropAnimApp;
+
+#[derive(Default)]
+struct BackdropAnimState {
+    open: bool,
+}
+
+enum BackdropAnimMsg {
+    Toggle,
+}
+
+impl Component for BackdropAnimApp {
+    type Message = BackdropAnimMsg;
+    type Properties = ();
+    type State = BackdropAnimState;
+
+    fn create_state(&self, _: &()) -> BackdropAnimState {
+        BackdropAnimState::default()
+    }
+
+    fn update(&mut self, _: BackdropAnimMsg, ctx: &mut Context<Self>) -> Update {
+        ctx.state.open = !ctx.state.open;
+        Update::render()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        if key.code == KeyCode::Char('m') && key.mods == KeyMods::NONE {
+            ctx.link().send(BackdropAnimMsg::Toggle);
+            return KeyUpdate::handled(Update::render());
+        }
+        KeyUpdate::unhandled(Update::none())
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let mut root = ZStack::new().child(
+            VStack::new()
+                .style(
+                    Style::new()
+                        .bg(Color::Rgb(18, 24, 34))
+                        .fg(Color::Rgb(220, 224, 230)),
+                )
+                .padding(1)
+                .child(Text::new(
+                    "Live application content beneath picker\n".repeat(8),
+                )),
+        );
+        if ctx.state.open {
+            let anim = VisibilityAnimation::new()
+                .enter(TransitionConfig {
+                    duration: Duration::from_millis(400),
+                    easing: Easing::EaseOutQuad,
+                })
+                .exit(TransitionConfig {
+                    duration: Duration::from_millis(300),
+                    easing: Easing::EaseInQuad,
+                });
+            let modal: Element = Modal::new()
+                .title("Picker")
+                .width(Length::Px(44))
+                .animation(anim)
+                .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
+                .on_close(ctx.link().callback(|_| BackdropAnimMsg::Toggle))
+                .child(Text::new("Dimmed backdrop modal"))
+                .into();
+            root = root.child(modal.key("picker"));
+        }
+        root.into()
+    }
+}
+
+#[test]
+fn compositable_dim_backdrop_animates_without_damaging_cells() {
+    let mut single = make_host(BackdropAnimApp, 80, 24, 1);
+    let mut multi = make_host(BackdropAnimApp, 80, 24, 16);
+    assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
+
+    single.dispatch(key_event(KeyCode::Char('m')));
+    multi.dispatch(key_event(KeyCode::Char('m')));
+    let _ = single.advance().unwrap();
+    let _ = present_next(&mut single);
+    let _ = multi.advance().unwrap();
+    let _ = present_next(&mut multi);
+
+    let mut enter_dim_steps = Vec::new();
+    for _ in 0..8 {
+        single.advance_clock(Duration::from_millis(48));
+        multi.advance_clock(Duration::from_millis(48));
+        let _ = single.advance().unwrap();
+        let _ = present_next(&mut single);
+        if multi.advance().unwrap() == Wait::Now
+            && let Some(frame) = multi.frame().unwrap()
+        {
+            assert_eq!(frame.surfaces.len(), 2);
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            if !enter_dim_steps.is_empty() {
+                assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+            }
+            if let Some(BackdropTransform::Dim(amount)) = frame.surfaces[1].backdrop {
+                enter_dim_steps.push(amount);
+            }
+            let generation = frame.generation;
+            drop(frame);
+            multi.presented(generation, PresentOutcome::Presented);
+        }
+    }
+    assert!(enter_dim_steps.len() >= 4);
+    assert!(enter_dim_steps.windows(2).all(|w| w[1] > w[0]));
+
+    single.advance_clock(Duration::from_millis(400));
+    multi.advance_clock(Duration::from_millis(400));
+    let single_open = drive_to_rest(&mut single);
+    assert_eq!(multi.advance().unwrap(), Wait::Now);
+    let multi_open = {
+        let frame = multi.frame().unwrap().expect("settled open");
+        assert_eq!(frame.surfaces.len(), 2);
+        assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+        assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+        assert_eq!(
+            frame.surfaces[1].backdrop,
+            Some(BackdropTransform::Dim(0.35))
+        );
+        let flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+        flat
+    };
+    assert_eq!(multi_open, single_open);
+
+    single.dispatch(key_event(KeyCode::Esc));
+    multi.dispatch(key_event(KeyCode::Esc));
+    let _ = single.advance().unwrap();
+    let _ = present_next(&mut single);
+    let _ = multi.advance().unwrap();
+    let _ = present_next(&mut multi);
+
+    let mut exit_dim_steps = Vec::new();
+    for _ in 0..8 {
+        single.advance_clock(Duration::from_millis(36));
+        multi.advance_clock(Duration::from_millis(36));
+        let _ = single.advance().unwrap();
+        let _ = present_next(&mut single);
+        if multi.advance().unwrap() == Wait::Now
+            && let Some(frame) = multi.frame().unwrap()
+        {
+            assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
+            if frame.surfaces.len() == 2 {
+                assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+                if let Some(BackdropTransform::Dim(amount)) = frame.surfaces[1].backdrop {
+                    exit_dim_steps.push(amount);
+                }
+            }
+            let generation = frame.generation;
+            drop(frame);
+            multi.presented(generation, PresentOutcome::Presented);
+        }
+    }
+    assert!(exit_dim_steps.len() >= 4);
+    assert!(exit_dim_steps.windows(2).all(|w| w[1] < w[0]));
 }

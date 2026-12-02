@@ -289,7 +289,7 @@ fn paint_with_overlay_limit(
         .set_occlusions(image_occlusions_above(&image_occlusions, None));
     #[cfg(feature = "image")]
     let image_backdrops =
-        overlay_image_backdrops(tree, overlay_roots, content_rect, ctx.terminal_bg);
+        overlay_image_backdrops(tree, tree.overlay_roots(), content_rect, ctx.terminal_bg);
     #[cfg(feature = "image")]
     state.images.set_backdrops(
         image_backdrops
