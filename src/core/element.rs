@@ -96,6 +96,8 @@ pub struct Element {
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override used by composites.
     pub(crate) semantic_expanded: Option<bool>,
+    /// 1-based hierarchical level override used by composites (e.g. tree items).
+    pub(crate) semantic_level: Option<usize>,
     /// Optional live-region politeness override.
     pub(crate) semantic_live: Option<crate::automation::SemanticLive>,
     /// Whether automation must redact this widget's value.
@@ -132,6 +134,7 @@ impl Element {
             semantic_name: None,
             semantic_selected: None,
             semantic_expanded: None,
+            semantic_level: None,
             semantic_live: None,
             semantic_value_sensitive: false,
             pointer_focus: true,
@@ -208,6 +211,11 @@ impl Element {
 
     pub(crate) fn semantic_expanded(mut self, expanded: bool) -> Self {
         self.semantic_expanded = Some(expanded);
+        self
+    }
+
+    pub(crate) fn semantic_level(mut self, level: usize) -> Self {
+        self.semantic_level = Some(level);
         self
     }
 

@@ -503,6 +503,7 @@ struct ElementMetadata {
     semantic_name: Option<Arc<str>>,
     semantic_selected: Option<bool>,
     semantic_expanded: Option<bool>,
+    semantic_level: Option<usize>,
     semantic_live: Option<crate::automation::SemanticLive>,
     semantic_value_sensitive: bool,
     pointer_shape: Option<crate::style::PointerShape>,
@@ -524,6 +525,7 @@ impl ElementMetadata {
             semantic_name: self.semantic_name,
             semantic_selected: self.semantic_selected,
             semantic_expanded: self.semantic_expanded,
+            semantic_level: self.semantic_level,
             semantic_live: self.semantic_live,
             semantic_value_sensitive: self.semantic_value_sensitive,
             pointer_shape: self.pointer_shape,
@@ -554,6 +556,9 @@ impl ElementMetadata {
         }
         if self.semantic_expanded.is_some() {
             element.semantic_expanded = self.semantic_expanded;
+        }
+        if self.semantic_level.is_some() {
+            element.semantic_level = self.semantic_level;
         }
         if self.semantic_live.is_some() {
             element.semantic_live = self.semantic_live;
@@ -1400,6 +1405,7 @@ impl ComponentRegistry {
                 semantic_name,
                 semantic_selected,
                 semantic_expanded,
+                semantic_level,
                 semantic_live,
                 semantic_value_sensitive,
                 pointer_shape,
@@ -1415,6 +1421,7 @@ impl ComponentRegistry {
                 semantic_name,
                 semantic_selected,
                 semantic_expanded,
+                semantic_level,
                 semantic_live,
                 semantic_value_sensitive,
                 pointer_shape,
@@ -1553,6 +1560,7 @@ impl ComponentRegistry {
             semantic_name,
             semantic_selected,
             semantic_expanded,
+            semantic_level,
             semantic_live,
             semantic_value_sensitive,
             pointer_shape,
@@ -1568,6 +1576,7 @@ impl ComponentRegistry {
             semantic_name,
             semantic_selected,
             semantic_expanded,
+            semantic_level,
             semantic_live,
             semantic_value_sensitive,
             pointer_shape,

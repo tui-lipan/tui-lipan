@@ -174,7 +174,9 @@ pub(super) fn view(
                 .callback_opt(move |position| rows.row_at(position).map(TreeMsg::PointerMove)),
         );
     }
-    props.into_element()
+    props
+        .into_element()
+        .semantic_role(crate::automation::SemanticRole::Tree)
 }
 
 /// What stands in front of a composed row's content, resolved when the tree renders. Hover and
@@ -183,6 +185,10 @@ struct RowParts {
     index: usize,
     prefix: Prefix,
     collapsible: bool,
+    selected: bool,
+    expanded: Option<bool>,
+    level: usize,
+    label: Option<Arc<str>>,
     selectable: bool,
     icon: Option<ElementSlot>,
     leading: Option<ElementSlot>,
@@ -199,11 +205,24 @@ impl RowParts {
     ) -> Self {
         let prefix = prefix(entry, &ctx.props, max_depth);
         let continuation = continuation_spans(entry, &ctx.props, max_depth, prefix.width());
+        let label_text: String = entry
+            .node
+            .item
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        let selectable = entry.node.item.is_selectable();
+        let selected = selectable && selected_index(ctx) == Some(index);
         Self {
             index,
             prefix,
             collapsible: entry.node.is_collapsible(),
-            selectable: entry.node.item.is_selectable(),
+            selected,
+            expanded: entry.node.is_collapsible().then_some(entry.expanded),
+            level: entry.branch.depth.saturating_add(1),
+            label: (!label_text.is_empty()).then(|| Arc::from(label_text)),
+            selectable,
             icon: entry.node.icon.clone(),
             leading: entry.node.leading.clone(),
             continuation,
@@ -277,11 +296,24 @@ impl RowParts {
         for _ in 1..height {
             column = column.child(chrome(self.continuation.clone(), style, hovered));
         }
-        let mut row = HStack::new().gap(0).height(Length::Px(height));
+        let mut row_el = HStack::new().gap(0).height(Length::Px(height));
         if let Some(leading) = &self.leading {
-            row = row.child(leading.element());
+            row_el = row_el.child(leading.element());
         }
-        row.child(column).child(content).into()
+        let mut el: Element = row_el.child(column).child(content).into();
+        el = el
+            .semantic_role(crate::automation::SemanticRole::TreeItem)
+            .semantic_level(self.level);
+        if self.selectable {
+            el = el.semantic_selected(self.selected);
+        }
+        if let Some(expanded) = self.expanded {
+            el = el.semantic_expanded(expanded);
+        }
+        if let Some(label) = &self.label {
+            el = el.semantic_name(label.clone());
+        }
+        el
     }
 
     /// The arrow of a collapsible row toggles it; with Ctrl activation, a Ctrl+click activates it.
