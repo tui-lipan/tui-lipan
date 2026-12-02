@@ -714,7 +714,11 @@ impl From<Terminal> for Element {
                     .as_ref()
                     .map_or(key_modes, TerminalScreenHandle::key_modes);
 
-                if let Some(on_input) = on_input.as_ref()
+                let admitted = live_screen
+                    .as_ref()
+                    .is_none_or(|screen| screen.admit_key(&key));
+                if admitted
+                    && let Some(on_input) = on_input.as_ref()
                     && let Some(bytes) = key_event_to_bytes(key, key_modes)
                 {
                     on_input.emit(TerminalInputEvent {

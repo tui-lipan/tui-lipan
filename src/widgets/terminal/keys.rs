@@ -793,6 +793,43 @@ mod kitty {
     }
 }
 
+/// The keys a pane's program was given the press of, so it is given their repeats and releases
+/// and not those of a press something else took, such as a shortcut or focus traversal.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PressedKeys(Vec<(Option<PhysicalKey>, KeyCode)>);
+
+impl PressedKeys {
+    /// Whether the program is given `key`, noting a press it is given.
+    pub(crate) fn admit(&mut self, key: &KeyEvent) -> bool {
+        let identity = match key.physical {
+            Some(physical) => (Some(physical), KeyCode::Unidentified),
+            None => (None, Self::unshifted(key.code)),
+        };
+        let held = self.0.iter().position(|pressed| *pressed == identity);
+        match (key.kind, held) {
+            (KeyEventKind::Press, None) => {
+                self.0.push(identity);
+                true
+            }
+            (KeyEventKind::Press | KeyEventKind::Repeat, Some(_)) => true,
+            (KeyEventKind::Release, Some(index)) => {
+                self.0.swap_remove(index);
+                true
+            }
+            (KeyEventKind::Repeat | KeyEventKind::Release, None) => false,
+        }
+    }
+
+    /// A key without what Shift did to it, so Shift let go before the key still matches.
+    fn unshifted(code: KeyCode) -> KeyCode {
+        match code {
+            KeyCode::Char(ch) => KeyCode::Char(ch.to_lowercase().next().unwrap_or(ch)),
+            KeyCode::BackTab => KeyCode::Tab,
+            code => code,
+        }
+    }
+}
+
 /// Follows the `modifyOtherKeys` level a child sets with xterm's `CSI > 4 ; <level> m`, which the
 /// terminal engines do not keep. Sequences may be split across reads; strings are skipped.
 #[derive(Clone, Debug, Default)]

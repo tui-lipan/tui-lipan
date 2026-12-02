@@ -359,6 +359,7 @@ pub struct TerminalScreen {
     #[cfg(feature = "terminal-images")]
     graphics_scanner: GraphicsScanner,
     modify_other_keys: super::keys::ModifyOtherKeysScanner,
+    pressed_keys: super::keys::PressedKeys,
     /// Decoded images and their placements, anchored to the same absolute lines as the marks.
     #[cfg(feature = "terminal-images")]
     graphics: TerminalGraphics,
@@ -432,6 +433,13 @@ impl TerminalScreenHandle {
     /// Current input modes, read directly without constructing a render snapshot.
     pub fn key_modes(&self) -> TerminalKeyModes {
         self.0.borrow().key_modes()
+    }
+
+    /// Whether the program is given `key`: a repeat or release only of a press it was given.
+    pub(crate) fn admit_key(&self, key: &crate::core::event::KeyEvent) -> bool {
+        self.0
+            .try_borrow_mut()
+            .map_or(true, |mut screen| screen.pressed_keys.admit(key))
     }
 
     /// Current mouse pointer, independent of presentation cadence.
@@ -1248,6 +1256,7 @@ impl TerminalScreen {
             #[cfg(feature = "terminal-images")]
             graphics_scanner: GraphicsScanner::default(),
             modify_other_keys: Default::default(),
+            pressed_keys: Default::default(),
             #[cfg(feature = "terminal-images")]
             input_revision: 0,
             #[cfg(feature = "terminal-images")]

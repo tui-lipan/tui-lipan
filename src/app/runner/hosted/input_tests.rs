@@ -226,10 +226,13 @@ fn releases_and_modifiers_reach_only_a_pane_that_asked_for_them() {
             KeyCode::Modifier(crate::ModifierKey::LeftShift),
             KeyMods::SHIFT,
         );
+        // The release of a press the pane never got, as one focus traversal took, is not told.
+        let b = KeyEvent::new(KeyCode::Char('b'), KeyMods::NONE);
         for key in [
             shift,
             a,
             a.with_kind(crate::KeyEventKind::Release),
+            b.with_kind(crate::KeyEventKind::Release),
             shift.with_kind(crate::KeyEventKind::Release),
         ] {
             app.dispatch(HostEvent::Key(key));
