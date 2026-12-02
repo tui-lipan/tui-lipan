@@ -1175,7 +1175,20 @@ impl<C: Component> AppRunner<C> {
             crate::backend::ratatui_backend::capture_render::paint_offscreen(frame.area, ctx)
         });
         let full = crate::app::presentation::RetainedFrame::new(full.buffer, full.extras);
-        assert_eq!(*frame, full, "a partial paint differs from a full one");
+        if self.presentation.has_overlays() {
+            let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
+            let cell_size = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
+                width: u32::from(width),
+                height: u32::from(height),
+            });
+            let flattened = self
+                .presentation
+                .flattened_for_test(cell_size)
+                .expect("base frame present");
+            assert_eq!(flattened, full, "a partial paint differs from a full one");
+        } else {
+            assert_eq!(*frame, full, "a partial paint differs from a full one");
+        }
     }
 
     /// What the host has yet to show, or `None` when it shows everything.
@@ -1194,19 +1207,29 @@ impl<C: Component> AppRunner<C> {
 
     /// Put the caret a draw placed into the frame, in the frame's own coordinates.
     fn set_presented_cursor(&mut self, frame_area: ratatui::layout::Rect, caret: Option<Position>) {
+        self.set_presented_cursor_on(crate::host::SurfaceId::FRAME, frame_area, caret);
+    }
+
+    /// Put the caret a draw placed into `surface`, in `surface`'s own coordinates.
+    fn set_presented_cursor_on(
+        &mut self,
+        surface: crate::host::SurfaceId,
+        surface_area: ratatui::layout::Rect,
+        caret: Option<Position>,
+    ) {
         let cursor = caret.and_then(|caret| {
-            let column = caret.x.checked_sub(frame_area.x)?;
-            let row = caret.y.checked_sub(frame_area.y)?;
+            let column = caret.x.checked_sub(surface_area.x)?;
+            let row = caret.y.checked_sub(surface_area.y)?;
             let interaction = self.capture_interaction();
-            Some(
-                crate::backend::ratatui_backend::capture_render::frame_cursor(
-                    &self.core.tree,
-                    interaction.focused,
-                    interaction.static_caret_node,
-                    interaction.vim_mode,
-                    Position::new(column, row),
-                ),
-            )
+            let mut cursor = crate::backend::ratatui_backend::capture_render::frame_cursor(
+                &self.core.tree,
+                interaction.focused,
+                interaction.static_caret_node,
+                interaction.vim_mode,
+                Position::new(column, row),
+            );
+            cursor.surface = surface;
+            Some(cursor)
         });
         self.presentation.set_cursor(cursor);
     }

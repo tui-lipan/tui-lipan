@@ -143,7 +143,7 @@ impl<C: Component> HostedApp<C> {
             h: rows,
         });
         Ok(Self {
-            screen: HostScreen::new(columns, rows, profile.cell_size),
+            screen: HostScreen::new(columns, rows, profile.cell_size, profile.max_surfaces),
             input: InputQueue::new(Inbox::new()),
             turn,
             reads,

@@ -5,22 +5,25 @@
 //! it. Until the answer is yes, the changes are part of the next frame too, and the presentation
 //! tokens of the terminals in it are not released.
 
+use std::collections::HashMap;
 use std::ops::{Deref, Range};
 
 use ratatui::buffer::{Buffer, Cell};
 
 use crate::backend::ratatui_backend::cell_extras::{CellExtras, embed};
 use crate::backend::ratatui_backend::image_target::ImageTarget;
+use crate::core::node::NodeId;
 use crate::host::{
-    CellGrid, Cursor, Damage, ImageScene, PixelSize, PresentOutcome, PresentationFrame, RowDamage,
-    SceneData, Surface, cell_width,
+    CellGrid, Cursor, Damage, ImageScene, PixelPoint, PixelRect, PixelSize, PresentOutcome,
+    PresentationFrame, RowDamage, SceneData, Surface, SurfaceId, cell_width,
 };
+use crate::overlay::OverlayId;
 use crate::style::Color;
 #[cfg(feature = "terminal")]
 use crate::widgets::PresentedTerminal;
 
 #[cfg(feature = "image")]
-use super::host_images::HostImages;
+use super::host_images::{HostImages, ImageKeyRegistry};
 
 /// What changed, as a hull of columns for each row that did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,12 +79,15 @@ impl DamageLog {
 pub(crate) struct RetainedFrame {
     cells: Buffer,
     extras: CellExtras,
+    transparent: Option<Vec<bool>>,
     damage: DamageLog,
 }
 
 impl PartialEq for RetainedFrame {
     fn eq(&self, other: &Self) -> bool {
-        self.cells == other.cells && self.extras == other.extras
+        self.cells == other.cells
+            && self.extras == other.extras
+            && self.transparent == other.transparent
     }
 }
 
@@ -111,15 +117,28 @@ impl Deref for RetainedFrame {
 
 impl RetainedFrame {
     pub(crate) fn new(cells: Buffer, extras: CellExtras) -> Self {
+        Self::new_with_transparency(cells, extras, None)
+    }
+
+    pub(crate) fn new_with_transparency(
+        cells: Buffer,
+        extras: CellExtras,
+        transparent: Option<Vec<bool>>,
+    ) -> Self {
         Self {
             cells,
             extras,
+            transparent,
             damage: DamageLog::Full,
         }
     }
 
     pub(crate) fn extras(&self) -> &CellExtras {
         &self.extras
+    }
+
+    pub(crate) fn cell_grid(&self) -> CellGrid<'_> {
+        CellGrid::with_transparency(&self.cells, &self.extras, self.transparent.as_deref())
     }
 
     /// A cell to paint elsewhere: with its extras, but without its link, which belongs here.
@@ -133,27 +152,44 @@ impl RetainedFrame {
 
     /// Take over a whole paint.
     pub(crate) fn replace(&mut self, painted: &Buffer, extras: CellExtras) {
+        self.replace_with_transparency(painted, extras, None);
+    }
+
+    /// Take over a whole paint with optional per-cell transparency flags.
+    pub(crate) fn replace_with_transparency(
+        &mut self,
+        painted: &Buffer,
+        extras: CellExtras,
+        transparent: Option<Vec<bool>>,
+    ) {
         if self.cells.area != painted.area {
-            *self = Self::new(painted.clone(), extras);
+            *self = Self::new_with_transparency(painted.clone(), extras, transparent);
             return;
         }
         for y in painted.area.top()..painted.area.bottom() {
-            self.replace_row(y, painted, &extras);
+            self.replace_row(y, painted, &extras, transparent.as_deref());
         }
         self.extras = extras;
+        self.transparent = transparent;
     }
 
     /// Take over the paint of one area, which `painted` covers and no more.
     pub(crate) fn patch(&mut self, painted: &Buffer, extras: &CellExtras) {
         let area = painted.area.intersection(self.cells.area);
         for y in area.top()..area.bottom() {
-            self.replace_row(y, painted, extras);
+            self.replace_row(y, painted, extras, None);
         }
         self.extras.replace_area(area, extras);
     }
 
     /// Copy row `y` of `painted`, as far as it reaches, and record what that changes.
-    fn replace_row(&mut self, y: u16, painted: &Buffer, extras: &CellExtras) {
+    fn replace_row(
+        &mut self,
+        y: u16,
+        painted: &Buffer,
+        extras: &CellExtras,
+        transparent: Option<&[bool]>,
+    ) {
         let area = painted.area.intersection(self.cells.area);
         let columns = area.left()..area.right();
         let old = row_cells(&self.cells, y, &columns);
@@ -166,11 +202,30 @@ impl RetainedFrame {
             .map(|(first, last)| first as u16..last as u16 + 1)
             .map(|changed| columns.start + changed.start..columns.start + changed.end);
         let extras = self.extras.changed(extras, y, &columns);
-        let changed = match (&cells, extras) {
-            (None, None) => return,
-            (Some(cells), None) => cells.clone(),
-            (None, Some(extras)) => extras,
-            (Some(cells), Some(extras)) => cells.start.min(extras.start)..cells.end.max(extras.end),
+        let transparent_changed = transparent_row_diff(
+            &self.cells,
+            self.transparent.as_deref(),
+            painted,
+            transparent,
+            y,
+            &columns,
+        );
+        let mut changed = match (&cells, extras) {
+            (None, None) => None,
+            (Some(cells), None) => Some(cells.clone()),
+            (None, Some(extras)) => Some(extras),
+            (Some(cells), Some(extras)) => {
+                Some(cells.start.min(extras.start)..cells.end.max(extras.end))
+            }
+        };
+        if let Some(trans) = transparent_changed {
+            changed = Some(match changed {
+                Some(prev) => prev.start.min(trans.start)..prev.end.max(trans.end),
+                None => trans,
+            });
+        }
+        let Some(changed) = changed else {
+            return;
         };
         let left = self.cells.area.x;
         let offset = usize::from(columns.start - left);
@@ -200,6 +255,32 @@ impl RetainedFrame {
             columns: damage,
         });
     }
+}
+
+fn transparent_row_diff(
+    old_buf: &Buffer,
+    old_flags: Option<&[bool]>,
+    new_buf: &Buffer,
+    new_flags: Option<&[bool]>,
+    y: u16,
+    columns: &Range<u16>,
+) -> Option<Range<u16>> {
+    if old_flags.is_none() && new_flags.is_none() {
+        return None;
+    }
+    let len = usize::from(columns.end - columns.start);
+    let old_start = old_buf.index_of(columns.start, y);
+    let new_start = new_buf.index_of(columns.start, y);
+    let flag_at = |flags: Option<&[bool]>, index: usize| {
+        flags
+            .and_then(|slice| slice.get(index))
+            .copied()
+            .unwrap_or(false)
+    };
+    let differs = |i: usize| flag_at(old_flags, old_start + i) != flag_at(new_flags, new_start + i);
+    let first = (0..len).find(|&i| differs(i))?;
+    let last = (0..len).rfind(|&i| differs(i))?;
+    Some(columns.start + first as u16..columns.start + last as u16 + 1)
 }
 
 fn row_cells<'a>(buffer: &'a Buffer, y: u16, columns: &Range<u16>) -> &'a [Cell] {
@@ -232,10 +313,51 @@ fn whole_glyphs(row: &[Cell], mut columns: Range<u16>) -> Range<u16> {
     columns
 }
 
+/// Stable identity of a split overlay surface across frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OverlaySurfaceKey {
+    /// A managed overlay entry (e.g. toast) whose [`OverlayId`] is monotonic.
+    Managed(OverlayId),
+    /// A declarative portal or popover content root whose generational [`NodeId`] stays stable
+    /// while mounted.
+    Node(NodeId),
+}
+
+/// One painted overlay surface handed from the renderer to [`Presentation`].
+pub(crate) struct PaintedOverlay {
+    pub(crate) key: OverlaySurfaceKey,
+    pub(crate) origin: PixelPoint,
+    pub(crate) clip: PixelRect,
+    pub(crate) opacity: f32,
+    pub(crate) cells: Buffer,
+    pub(crate) extras: CellExtras,
+    pub(crate) transparent: Option<Vec<bool>>,
+    #[cfg_attr(not(feature = "image"), allow(dead_code))]
+    pub(crate) images: ImageTarget,
+}
+
+struct RetainedOverlay {
+    key: OverlaySurfaceKey,
+    id: SurfaceId,
+    origin: PixelPoint,
+    clip: PixelRect,
+    opacity: f32,
+    frame: RetainedFrame,
+    scene: SceneData,
+    #[cfg(feature = "image")]
+    images: HostImages,
+    images_changed: bool,
+}
+
 /// What a frame has that the host was not yet known to show.
 #[derive(Clone, Debug, Default)]
 struct Changes {
     damage: DamageLog,
+    overlay_damage: HashMap<SurfaceId, DamageLog>,
+    overlay_images: HashMap<SurfaceId, bool>,
+    /// The set, stacking order, or geometry (`origin`, `clip`, `opacity`) of overlay surfaces
+    /// changed since the last presented frame.
+    structure: bool,
     cursor: bool,
     images: bool,
     #[cfg(feature = "terminal")]
@@ -248,7 +370,13 @@ impl Changes {
         let tokens = !self.tokens.is_empty();
         #[cfg(not(feature = "terminal"))]
         let tokens = false;
-        self.damage.is_empty() && !self.cursor && !self.images && !tokens
+        self.damage.is_empty()
+            && !self.structure
+            && !self.cursor
+            && !self.images
+            && !tokens
+            && self.overlay_damage.values().all(DamageLog::is_empty)
+            && !self.overlay_images.values().any(|&changed| changed)
     }
 
     /// Keep the newest token of each terminal.
@@ -270,6 +398,15 @@ impl Changes {
     /// Make `later` changes part of these.
     fn merge(&mut self, later: Self) {
         self.damage.merge(later.damage);
+        for (id, damage) in later.overlay_damage {
+            self.overlay_damage.entry(id).or_default().merge(damage);
+        }
+        for (id, changed) in later.overlay_images {
+            if changed {
+                self.overlay_images.insert(id, true);
+            }
+        }
+        self.structure |= later.structure;
         self.cursor |= later.cursor;
         self.images |= later.images;
         #[cfg(feature = "terminal")]
@@ -280,13 +417,22 @@ impl Changes {
 /// The retained frame on its way to a host.
 #[derive(Default)]
 pub(crate) struct Presentation {
-    /// The latest paint. `None` when nothing painted so far still holds.
+    /// The latest paint of surface 0. `None` when nothing painted so far still holds.
     pub(crate) frame: Option<RetainedFrame>,
+    /// Split overlay surfaces above surface 0, ordered back to front.
+    overlays: Vec<RetainedOverlay>,
+    /// Active overlay surface ids, keyed by stable overlay identity. Entries are dropped as soon
+    /// as an overlay leaves the active split set, so ids are never reused within a host lifetime.
+    surface_ids: HashMap<OverlaySurfaceKey, SurfaceId>,
+    /// Monotonic counter for allocating overlay [`SurfaceId`]s starting at `1`.
+    next_surface_id: u64,
     cursor: Option<Cursor>,
-    /// What a host that draws images itself draws.
+    /// What a host that draws images itself draws on surface 0.
     scene: SceneData,
     #[cfg(feature = "image")]
     images: HostImages,
+    #[cfg(feature = "image")]
+    image_keys: ImageKeyRegistry,
     generation: u64,
     /// Not yet handed out, besides the retained frame's own damage.
     pending: Changes,
@@ -294,22 +440,141 @@ pub(crate) struct Presentation {
     in_flight: Option<Changes>,
     #[cfg(test)]
     shown: Option<RetainedFrame>,
+    #[cfg(test)]
+    shown_overlays: HashMap<SurfaceId, Option<RetainedFrame>>,
 }
 
 impl Presentation {
     /// Forget the retained frame: what is painted next shares nothing with it.
     pub(crate) fn invalidate(&mut self) {
         self.frame = None;
+        self.clear_overlays();
         self.pending.damage = DamageLog::Full;
         self.pending.images = true;
     }
 
-    /// Take over a whole paint.
+    /// Take over a whole paint of surface 0.
     pub(crate) fn painted(&mut self, cells: &Buffer, extras: CellExtras) {
         match &mut self.frame {
             Some(frame) => frame.replace(cells, extras),
             None => self.frame = Some(RetainedFrame::new(cells.clone(), extras)),
         }
+    }
+
+    /// Drop any active split overlay surfaces (used when a frame falls back to a single surface).
+    pub(crate) fn clear_overlays(&mut self) {
+        if self.overlays.is_empty() {
+            return;
+        }
+        self.overlays.clear();
+        self.surface_ids.clear();
+        self.pending.overlay_damage.clear();
+        self.pending.overlay_images.clear();
+        self.pending.structure = true;
+    }
+
+    /// Whether any split overlay surfaces are currently active above surface 0.
+    #[cfg(test)]
+    pub(crate) fn has_overlays(&self) -> bool {
+        !self.overlays.is_empty()
+    }
+
+    /// The [`SurfaceId`] currently assigned to `key`, if it is active as a split surface.
+    pub(crate) fn overlay_surface_id(&self, key: OverlaySurfaceKey) -> Option<SurfaceId> {
+        self.surface_ids.get(&key).copied()
+    }
+
+    /// Replace the active split overlay surfaces with `painted` (back to front), retaining each
+    /// surviving overlay's cells and computing per-surface damage.
+    pub(crate) fn set_overlays(&mut self, painted: Vec<PaintedOverlay>) {
+        if painted.is_empty() {
+            self.clear_overlays();
+            return;
+        }
+        let prev_order: Vec<SurfaceId> = self.overlays.iter().map(|s| s.id).collect();
+        let mut previous: HashMap<OverlaySurfaceKey, RetainedOverlay> = self
+            .overlays
+            .drain(..)
+            .map(|overlay| (overlay.key, overlay))
+            .collect();
+        let mut next_overlays = Vec::with_capacity(painted.len());
+        let mut next_ids = HashMap::with_capacity(painted.len());
+        let mut structure_changed = false;
+
+        for item in painted {
+            if let Some(mut existing) = previous.remove(&item.key) {
+                if existing.origin != item.origin
+                    || existing.clip != item.clip
+                    || existing.opacity.to_bits() != item.opacity.to_bits()
+                {
+                    existing.origin = item.origin;
+                    existing.clip = item.clip;
+                    existing.opacity = item.opacity;
+                    structure_changed = true;
+                }
+                existing.frame.replace_with_transparency(
+                    &item.cells,
+                    item.extras,
+                    item.transparent,
+                );
+                #[cfg(feature = "image")]
+                update_overlay_images(
+                    &mut existing.images,
+                    &mut existing.scene,
+                    &mut existing.images_changed,
+                    &item.images,
+                    &mut self.image_keys,
+                );
+                next_ids.insert(existing.key, existing.id);
+                next_overlays.push(existing);
+            } else {
+                self.next_surface_id = self.next_surface_id.saturating_add(1);
+                let id = SurfaceId::new(self.next_surface_id);
+                structure_changed = true;
+                #[cfg_attr(not(feature = "image"), allow(unused_mut))]
+                let mut overlay = RetainedOverlay {
+                    key: item.key,
+                    id,
+                    origin: item.origin,
+                    clip: item.clip,
+                    opacity: item.opacity,
+                    frame: RetainedFrame::new_with_transparency(
+                        item.cells,
+                        item.extras,
+                        item.transparent,
+                    ),
+                    scene: SceneData::default(),
+                    #[cfg(feature = "image")]
+                    images: HostImages::default(),
+                    images_changed: false,
+                };
+                #[cfg(feature = "image")]
+                update_overlay_images(
+                    &mut overlay.images,
+                    &mut overlay.scene,
+                    &mut overlay.images_changed,
+                    &item.images,
+                    &mut self.image_keys,
+                );
+                next_ids.insert(overlay.key, overlay.id);
+                next_overlays.push(overlay);
+            }
+        }
+
+        if !previous.is_empty() {
+            structure_changed = true;
+            for (_, removed) in previous {
+                self.pending.overlay_damage.remove(&removed.id);
+                self.pending.overlay_images.remove(&removed.id);
+            }
+        }
+        let next_order: Vec<SurfaceId> = next_overlays.iter().map(|s| s.id).collect();
+        if prev_order != next_order {
+            structure_changed = true;
+        }
+        self.overlays = next_overlays;
+        self.surface_ids = next_ids;
+        self.pending.structure |= structure_changed;
     }
 
     /// Take over the images paints left with `target`, if it is a host that draws them.
@@ -326,7 +591,7 @@ impl Presentation {
                     target.defer();
                 }
             }
-            let scene = self.images.scene(cell, &self.scene);
+            let scene = self.images.scene(cell, &self.scene, &mut self.image_keys);
             self.pending.images |= !scene.draws_like(&self.scene);
             self.scene = scene;
         }
@@ -351,7 +616,7 @@ impl Presentation {
                 return false;
             }
         }
-        let scene = self.images.scene(cell, &self.scene);
+        let scene = self.images.scene(cell, &self.scene, &mut self.image_keys);
         self.pending.images |= !scene.draws_like(&self.scene);
         self.scene = scene;
         true
@@ -371,6 +636,10 @@ impl Presentation {
     /// Whether a host draws any image of the frame.
     pub(crate) fn has_images(&self) -> bool {
         !self.scene.placements.is_empty()
+            || self
+                .overlays
+                .iter()
+                .any(|overlay| !overlay.scene.placements.is_empty())
     }
 
     /// Where the latest paint left the cursor.
@@ -400,23 +669,79 @@ impl Presentation {
         }
         let frame = self.frame.as_mut()?;
         self.pending.damage.merge(std::mem::take(&mut frame.damage));
+        let active_ids: Vec<SurfaceId> = self.overlays.iter().map(|overlay| overlay.id).collect();
+        self.pending
+            .overlay_damage
+            .retain(|id, _| active_ids.contains(id));
+        self.pending
+            .overlay_images
+            .retain(|id, _| active_ids.contains(id));
+        for overlay in &mut self.overlays {
+            let damage = std::mem::take(&mut overlay.frame.damage);
+            if !damage.is_empty() {
+                self.pending
+                    .overlay_damage
+                    .entry(overlay.id)
+                    .or_default()
+                    .merge(damage);
+            }
+            if std::mem::take(&mut overlay.images_changed) {
+                self.pending.overlay_images.insert(overlay.id, true);
+            }
+        }
         if self.pending.is_empty() {
             return None;
         }
         self.generation += 1;
         let frame: &RetainedFrame = frame;
         #[cfg(test)]
-        show(&mut self.shown, frame, &self.pending.damage);
+        {
+            show(&mut self.shown, frame, &self.pending.damage);
+            self.shown_overlays.retain(|id, _| active_ids.contains(id));
+            for overlay in &self.overlays {
+                let damage = self
+                    .pending
+                    .overlay_damage
+                    .get(&overlay.id)
+                    .cloned()
+                    .unwrap_or_default();
+                let slot = self.shown_overlays.entry(overlay.id).or_default();
+                show(slot, &overlay.frame, &damage);
+            }
+        }
         let changes = self.in_flight.insert(std::mem::take(&mut self.pending));
+        let mut surfaces = Vec::with_capacity(1 + self.overlays.len());
+        surfaces.push(Surface::whole(
+            frame.cell_grid(),
+            changes.damage.as_damage(),
+            ImageScene::new(&self.scene),
+            changes.images,
+            cell_size,
+        ));
+        for overlay in &self.overlays {
+            let damage = changes
+                .overlay_damage
+                .get(&overlay.id)
+                .map_or(Damage::Rows(&[]), DamageLog::as_damage);
+            let images_changed = changes
+                .overlay_images
+                .get(&overlay.id)
+                .copied()
+                .unwrap_or(false);
+            surfaces.push(Surface {
+                id: overlay.id,
+                origin: overlay.origin,
+                clip: overlay.clip,
+                opacity: overlay.opacity,
+                cells: overlay.frame.cell_grid(),
+                images: ImageScene::new(&overlay.scene),
+                damage,
+                images_changed,
+            });
+        }
         Some(PresentationFrame {
             generation: self.generation,
-            surfaces: vec![Surface::whole(
-                CellGrid::new(&frame.cells, &frame.extras),
-                changes.damage.as_damage(),
-                ImageScene::new(&self.scene),
-                changes.images,
-                cell_size,
-            )],
+            surfaces,
             cursor: self.cursor,
             background,
             cell_size,
@@ -442,6 +767,11 @@ impl Presentation {
             PresentOutcome::NotPresented => Released::default(),
             PresentOutcome::Lost => {
                 changes.damage = DamageLog::Full;
+                for overlay in &self.overlays {
+                    changes.overlay_damage.insert(overlay.id, DamageLog::Full);
+                    changes.overlay_images.insert(overlay.id, true);
+                }
+                changes.structure = true;
                 changes.cursor = true;
                 changes.images = true;
                 Released::default()
@@ -452,11 +782,97 @@ impl Presentation {
         released
     }
 
+    /// Flatten surface 0 and all active split overlays into one [`RetainedFrame`] for test
+    /// equivalence assertions.
+    #[cfg(test)]
+    pub(crate) fn flattened_for_test(&self, cell_size: PixelSize) -> Option<RetainedFrame> {
+        let base = self.frame.as_ref()?;
+        let mut flat = base.clone();
+        let area = flat.cells.area;
+        let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
+        let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
+        for overlay in &self.overlays {
+            let ox = overlay.origin.x / cw;
+            let oy = overlay.origin.y / ch;
+            let clip_left = overlay.clip.x / cw;
+            let clip_top = overlay.clip.y / ch;
+            let clip_right = (overlay.clip.x + i32::try_from(overlay.clip.width).unwrap_or(0)) / cw;
+            let clip_bottom =
+                (overlay.clip.y + i32::try_from(overlay.clip.height).unwrap_or(0)) / ch;
+            let o_area = overlay.frame.cells.area;
+            for ly in 0..o_area.height {
+                let sy = oy + i32::from(ly);
+                if sy < clip_top
+                    || sy >= clip_bottom
+                    || sy < i32::from(area.y)
+                    || sy >= i32::from(area.bottom())
+                {
+                    continue;
+                }
+                for lx in 0..o_area.width {
+                    let sx = ox + i32::from(lx);
+                    if sx < clip_left
+                        || sx >= clip_right
+                        || sx < i32::from(area.x)
+                        || sx >= i32::from(area.right())
+                    {
+                        continue;
+                    }
+                    let idx = usize::from(ly) * usize::from(o_area.width) + usize::from(lx);
+                    if overlay
+                        .frame
+                        .transparent
+                        .as_ref()
+                        .and_then(|flags| flags.get(idx))
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    let dst = (sx as u16, sy as u16);
+                    flat.cells[dst] = overlay.frame.cells[(o_area.x + lx, o_area.y + ly)].clone();
+                    let src_area = ratatui::layout::Rect::new(o_area.x + lx, o_area.y + ly, 1, 1);
+                    let dst_area = ratatui::layout::Rect::new(dst.0, dst.1, 1, 1);
+                    let mut shifted = CellExtras::default();
+                    if let Some(extra) = overlay.frame.extras.get(src_area.x, src_area.y) {
+                        shifted.insert_for_test(dst.0, dst.1, extra.clone());
+                    }
+                    flat.extras.replace_area(dst_area, &shifted);
+                }
+            }
+        }
+        Some(flat)
+    }
+
     /// Drop the tokens of frames that were not shown, for a host that only ever gets out of that
     /// by having everything painted again, which stages them anew.
     #[cfg(feature = "terminal")]
     pub(crate) fn drop_tokens(&mut self) {
         self.pending.tokens.clear();
+    }
+}
+
+#[cfg(feature = "image")]
+fn update_overlay_images(
+    images: &mut HostImages,
+    scene: &mut SceneData,
+    images_changed: &mut bool,
+    target: &ImageTarget,
+    registry: &mut ImageKeyRegistry,
+) {
+    if let Some(cell) = target.host_cell() {
+        let recorded = target.take_recorded();
+        if recorded.is_empty() {
+            return;
+        }
+        for rec in recorded {
+            if images.record(rec).is_err() {
+                target.defer();
+            }
+        }
+        let next = images.scene(cell, scene, registry);
+        *images_changed |= !next.draws_like(scene);
+        *scene = next;
     }
 }
 
@@ -479,11 +895,21 @@ fn show(shown: &mut Option<RetainedFrame>, frame: &RetainedFrame, damage: &Damag
         for column in row.columns.clone() {
             let position = (area.x + column, area.y + row.row);
             shown.cells[position] = frame.cells[position].clone();
+            if let (Some(dst), Some(src)) = (shown.transparent.as_mut(), frame.transparent.as_ref())
+            {
+                let idx = shown.cells.index_of(position.0, position.1);
+                if idx < dst.len() && idx < src.len() {
+                    dst[idx] = src[idx];
+                }
+            }
         }
         let columns = row.columns.end - row.columns.start;
         let changed =
             ratatui::layout::Rect::new(area.x + row.columns.start, area.y + row.row, columns, 1);
         shown.extras.replace_area(changed, &frame.extras);
+    }
+    if shown.transparent.is_some() != frame.transparent.is_some() && !rows.is_empty() {
+        shown.transparent = frame.transparent.clone();
     }
     assert_eq!(*shown, *frame, "the damage left out a change: {damage:?}");
 }
@@ -512,5 +938,32 @@ mod tests {
                 "{old} to {new}"
             );
         }
+    }
+
+    #[test]
+    fn transparency_flag_diff_marks_cell_damaged_and_reports_via_cell_ref() {
+        let buf = Buffer::with_lines(["abcd"]);
+        let mut retained = RetainedFrame::new_with_transparency(
+            buf.clone(),
+            CellExtras::default(),
+            Some(vec![true, false, true, false]),
+        );
+        retained.damage = DamageLog::default();
+        assert!(retained.cell_grid().cell(0, 0).unwrap().is_transparent());
+        assert!(!retained.cell_grid().cell(1, 0).unwrap().is_transparent());
+
+        retained.replace_with_transparency(
+            &buf,
+            CellExtras::default(),
+            Some(vec![true, false, false, false]),
+        );
+        assert_eq!(
+            retained.damage,
+            DamageLog::Rows(vec![RowDamage {
+                row: 0,
+                columns: 2..3,
+            }])
+        );
+        assert!(!retained.cell_grid().cell(2, 0).unwrap().is_transparent());
     }
 }

@@ -20,6 +20,9 @@ pub struct HostProfile {
     pub color_scheme: Option<ColorScheme>,
     /// The colors the host draws symbolic ones with, when it can tell.
     pub palette: Option<HostTerminalColors>,
+    /// Maximum number of surfaces a frame may contain, including the base surface. Values below
+    /// `1` are treated as `1`.
+    pub max_surfaces: usize,
 }
 
 impl HostProfile {
@@ -32,6 +35,7 @@ impl HostProfile {
             clock: ClockMode::Realtime,
             color_scheme: None,
             palette: None,
+            max_surfaces: 1,
         }
     }
 }

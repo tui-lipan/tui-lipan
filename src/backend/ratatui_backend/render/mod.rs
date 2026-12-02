@@ -226,6 +226,14 @@ type Painted = ImagePaintState;
 type Painted = ();
 
 fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
+    paint_with_overlay_limit(f, ctx, ctx.tree.overlay_roots().len())
+}
+
+fn paint_with_overlay_limit(
+    f: &mut ratatui::Frame<'_>,
+    ctx: &RenderContext<'_>,
+    overlay_limit: usize,
+) -> Painted {
     let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
     if let Some(caches_cell) = ctx.paint_glyph_caches.as_ref() {
         caches_cell.borrow_mut().clear();
@@ -250,6 +258,8 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
     let focus_chain = build_focus_chain(tree, focused);
 
     let overlay_nodes = collect_overlay_nodes(tree);
+    let overlay_roots = &tree.overlay_roots()[..overlay_limit.min(tree.overlay_roots().len())];
+    let paint_post_overlays = overlay_roots.len() == tree.overlay_roots().len();
     let content_rect = crate::style::Rect {
         x: content.x as i16,
         y: content.y as i16,
@@ -270,13 +280,14 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
     let initial_root = extra_root.map_or(tree.root, |(base, _extra)| base);
 
     #[cfg(feature = "terminal-images")]
-    let image_occlusions = image_occlusion_rects(tree, content_rect, extra_root);
+    let image_occlusions = image_occlusion_rects(tree, overlay_roots, content_rect, extra_root);
     #[cfg(feature = "terminal-images")]
     state
         .images
         .set_occlusions(image_occlusions_above(&image_occlusions, None));
     #[cfg(feature = "image")]
-    let image_backdrops = overlay_image_backdrops(tree, content_rect, ctx.terminal_bg);
+    let image_backdrops =
+        overlay_image_backdrops(tree, overlay_roots, content_rect, ctx.terminal_bg);
     #[cfg(feature = "image")]
     state.images.set_backdrops(
         image_backdrops
@@ -302,7 +313,7 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
         );
     }
 
-    for (overlay_index, overlay) in tree.overlay_roots().iter().enumerate() {
+    for (overlay_index, overlay) in overlay_roots.iter().enumerate() {
         if !tree.is_valid(overlay.id) {
             continue;
         }
@@ -486,82 +497,84 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
         }
     }
 
-    if let (Some(label), Some((mx, my))) = (ctx.drag_preview_label, ctx.mouse_pos) {
-        render_drag_preview(&mut state, ctx, label, mx, my);
-    }
-
-    if let Some(src_rect) = ctx.drag_preview_snapshot_rect {
-        if let Some(target_rect) = ctx.drop_slot_source_preview_rect {
-            render_drag_snapshot_at_target(&mut state, ctx, src_rect, target_rect);
-        } else if let Some((mx, my)) = ctx.mouse_pos {
-            render_drag_snapshot_preview(&mut state, ctx, src_rect, mx, my);
+    if paint_post_overlays {
+        if let (Some(label), Some((mx, my))) = (ctx.drag_preview_label, ctx.mouse_pos) {
+            render_drag_preview(&mut state, ctx, label, mx, my);
         }
-    }
 
-    if let (Some(preview_node), Some((mx, my))) = (ctx.drag_preview_node, ctx.mouse_pos)
-        && tree.is_valid(preview_node)
-    {
-        let (anchor, source_rect) = tree
-            .node(preview_node)
-            .parent
-            .filter(|&pid| tree.is_valid(pid))
-            .and_then(|pid| {
-                let parent = tree.node(pid);
-                match &parent.kind {
-                    NodeKind::DragSource(source) => Some((source.preview_anchor, parent.rect)),
-                    _ => None,
-                }
-            })
-            .unwrap_or((
-                crate::widgets::DragPreviewAnchor::Free,
-                crate::style::Rect::default(),
-            ));
-        let (gx, gy) = ctx.drag_preview_grab_offset.unwrap_or((0, 0));
-        let (ox, oy) = match anchor {
-            crate::widgets::DragPreviewAnchor::Free => {
-                drag_snapshot_preview_origin(mx, my, (gx, gy), ctx.drag_preview_at_mouse)
+        if let Some(src_rect) = ctx.drag_preview_snapshot_rect {
+            if let Some(target_rect) = ctx.drop_slot_source_preview_rect {
+                render_drag_snapshot_at_target(&mut state, ctx, src_rect, target_rect);
+            } else if let Some((mx, my)) = ctx.mouse_pos {
+                render_drag_snapshot_preview(&mut state, ctx, src_rect, mx, my);
             }
-            crate::widgets::DragPreviewAnchor::VerticalRail => (
-                i32::from(source_rect.x),
-                i32::from(my).saturating_sub(i32::from(gy)),
-            ),
-            crate::widgets::DragPreviewAnchor::HorizontalRail => (
-                i32::from(mx).saturating_sub(i32::from(gx)),
-                i32::from(source_rect.y),
-            ),
-            crate::widgets::DragPreviewAnchor::CursorOffset(dx, dy) => (
-                i32::from(mx).saturating_add(i32::from(dx)),
-                i32::from(my).saturating_add(i32::from(dy)),
-            ),
-        };
-        let offset = RenderOffset::from_cells(
-            ox.saturating_sub(i32::from(state.content.x)),
-            oy.saturating_sub(i32::from(state.content.y)),
-        );
-        // Clear the preview's screen rectangle before painting its subtree so underlying
-        // glyphs, modifiers, and box-drawing seams (e.g. markdown tables) cannot bleed through
-        // or trigger border-merge title preservation on the floating preview.
-        let mut preview_screen_rect = offset.apply_to_rect(tree.node(preview_node).rect);
-        preview_screen_rect.x = preview_screen_rect.x.saturating_add(state.content.x as i16);
-        preview_screen_rect.y = preview_screen_rect.y.saturating_add(state.content.y as i16);
-        let clear_rect = clip_overlay_clear_rect(content_rect, preview_screen_rect);
-        if clear_rect.width > 0 && clear_rect.height > 0 {
-            state.f.render_widget(Clear, clear_rect);
         }
-        render_subtree(&mut state, preview_node, Some(content_rect), offset);
-    }
 
-    // The synthetic extra root hosts framework chrome such as DevTools. Render it
-    // after app overlays/backdrops/effect scopes so app-level visual treatments
-    // cannot dim or cover the DevTools panel. Input hit-testing still uses the
-    // reconciled tree order and the wrapper remains passthrough.
-    if let Some((_base, extra)) = extra_root
-        && tree.is_valid(extra)
-        && !overlay_nodes.contains(&extra)
-    {
-        #[cfg(feature = "image")]
-        state.images.clear_pending_effects();
-        render_subtree(&mut state, extra, Some(content_rect), RenderOffset::ZERO);
+        if let (Some(preview_node), Some((mx, my))) = (ctx.drag_preview_node, ctx.mouse_pos)
+            && tree.is_valid(preview_node)
+        {
+            let (anchor, source_rect) = tree
+                .node(preview_node)
+                .parent
+                .filter(|&pid| tree.is_valid(pid))
+                .and_then(|pid| {
+                    let parent = tree.node(pid);
+                    match &parent.kind {
+                        NodeKind::DragSource(source) => Some((source.preview_anchor, parent.rect)),
+                        _ => None,
+                    }
+                })
+                .unwrap_or((
+                    crate::widgets::DragPreviewAnchor::Free,
+                    crate::style::Rect::default(),
+                ));
+            let (gx, gy) = ctx.drag_preview_grab_offset.unwrap_or((0, 0));
+            let (ox, oy) = match anchor {
+                crate::widgets::DragPreviewAnchor::Free => {
+                    drag_snapshot_preview_origin(mx, my, (gx, gy), ctx.drag_preview_at_mouse)
+                }
+                crate::widgets::DragPreviewAnchor::VerticalRail => (
+                    i32::from(source_rect.x),
+                    i32::from(my).saturating_sub(i32::from(gy)),
+                ),
+                crate::widgets::DragPreviewAnchor::HorizontalRail => (
+                    i32::from(mx).saturating_sub(i32::from(gx)),
+                    i32::from(source_rect.y),
+                ),
+                crate::widgets::DragPreviewAnchor::CursorOffset(dx, dy) => (
+                    i32::from(mx).saturating_add(i32::from(dx)),
+                    i32::from(my).saturating_add(i32::from(dy)),
+                ),
+            };
+            let offset = RenderOffset::from_cells(
+                ox.saturating_sub(i32::from(state.content.x)),
+                oy.saturating_sub(i32::from(state.content.y)),
+            );
+            // Clear the preview's screen rectangle before painting its subtree so underlying
+            // glyphs, modifiers, and box-drawing seams (e.g. markdown tables) cannot bleed through
+            // or trigger border-merge title preservation on the floating preview.
+            let mut preview_screen_rect = offset.apply_to_rect(tree.node(preview_node).rect);
+            preview_screen_rect.x = preview_screen_rect.x.saturating_add(state.content.x as i16);
+            preview_screen_rect.y = preview_screen_rect.y.saturating_add(state.content.y as i16);
+            let clear_rect = clip_overlay_clear_rect(content_rect, preview_screen_rect);
+            if clear_rect.width > 0 && clear_rect.height > 0 {
+                state.f.render_widget(Clear, clear_rect);
+            }
+            render_subtree(&mut state, preview_node, Some(content_rect), offset);
+        }
+
+        // The synthetic extra root hosts framework chrome such as DevTools. Render it
+        // after app overlays/backdrops/effect scopes so app-level visual treatments
+        // cannot dim or cover the DevTools panel. Input hit-testing still uses the
+        // reconciled tree order and the wrapper remains passthrough.
+        if let Some((_base, extra)) = extra_root
+            && tree.is_valid(extra)
+            && !overlay_nodes.contains(&extra)
+        {
+            #[cfg(feature = "image")]
+            state.images.clear_pending_effects();
+            render_subtree(&mut state, extra, Some(content_rect), RenderOffset::ZERO);
+        }
     }
 
     #[cfg(feature = "terminal-images")]
@@ -569,7 +582,9 @@ fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
 
     // Last, so the inspector outline sits above overlays and chrome alike. It is
     // a debugging marker, not part of any widget's appearance.
-    if let Some(rect) = crate::backend::ratatui_backend::common::current_render_highlight() {
+    if paint_post_overlays
+        && let Some(rect) = crate::backend::ratatui_backend::common::current_render_highlight()
+    {
         draw_inspector_highlight(state.f, rect);
     }
     tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Finish);
@@ -676,7 +691,12 @@ pub(crate) fn render_regions(
             h: content.height,
         };
         state.images.set_occlusions(image_occlusions_above(
-            &image_occlusion_rects(tree, content_rect, extra_root_wrapper_children(tree)),
+            &image_occlusion_rects(
+                tree,
+                tree.overlay_roots(),
+                content_rect,
+                extra_root_wrapper_children(tree),
+            ),
             None,
         ));
     }
@@ -2697,6 +2717,18 @@ fn pending_image_effects(
     content: ratatui::layout::Rect,
     terminal_bg: Option<RColor>,
 ) -> crate::backend::ratatui_backend::renderers::image_effects::PendingImageLayer {
+    pending_image_effects_with_offset(tree, root, clip, content, terminal_bg, RenderOffset::ZERO)
+}
+
+#[cfg(feature = "image")]
+fn pending_image_effects_with_offset(
+    tree: &NodeTree,
+    root: NodeId,
+    clip: Rect,
+    content: ratatui::layout::Rect,
+    terminal_bg: Option<RColor>,
+    initial_offset: RenderOffset,
+) -> crate::backend::ratatui_backend::renderers::image_effects::PendingImageLayer {
     use crate::backend::ratatui_backend::renderers::image::{ImageBackdrop, PixelEffect};
     use crate::backend::ratatui_backend::renderers::image_effects::{
         CellPass, PendingImageEffect, PendingImageLayer, ReplayedEffect, pixel_visual_effect,
@@ -2712,7 +2744,7 @@ fn pending_image_effects(
     let mut draws_image = false;
     let mut stack = Vec::new();
     if tree.is_valid(root) {
-        stack.push(Visit::Node(root, clip, RenderOffset::ZERO));
+        stack.push(Visit::Node(root, clip, initial_offset));
     }
     while let Some(visit) = stack.pop() {
         match visit {
@@ -2943,6 +2975,7 @@ fn animated_image_style(animated: &crate::widgets::internal::AnimatedNode) -> Op
 #[cfg(feature = "image")]
 fn overlay_image_backdrops(
     tree: &NodeTree,
+    overlays: &[crate::core::node::OverlayRoot],
     content_rect: Rect,
     terminal_bg: Option<RColor>,
 ) -> Vec<(
@@ -2953,7 +2986,7 @@ fn overlay_image_backdrops(
     if rect.width == 0 || rect.height == 0 {
         return Vec::new();
     }
-    tree.overlay_roots()
+    overlays
         .iter()
         .enumerate()
         .filter(|(_, overlay)| tree.is_valid(overlay.id) && overlay_visibility(tree, overlay) > 0.0)
@@ -2980,11 +3013,12 @@ fn overlay_image_backdrops(
 #[cfg(feature = "terminal-images")]
 fn image_occlusion_rects(
     tree: &NodeTree,
+    overlays: &[crate::core::node::OverlayRoot],
     content_rect: Rect,
     extra_root: Option<(NodeId, NodeId)>,
 ) -> Vec<(Option<usize>, ratatui::layout::Rect)> {
     let mut rects = Vec::new();
-    for (index, overlay) in tree.overlay_roots().iter().enumerate() {
+    for (index, overlay) in overlays.iter().enumerate() {
         if !tree.is_valid(overlay.id) {
             continue;
         }
@@ -3099,6 +3133,9 @@ mod drag_preview;
 mod frame_integration;
 mod offset;
 mod overlay;
+mod surfaces;
+
+pub(crate) use surfaces::render_host_surfaces;
 pub(crate) mod preedit;
 
 pub(crate) use drag_preview::*;

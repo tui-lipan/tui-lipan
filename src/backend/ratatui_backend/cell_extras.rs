@@ -303,6 +303,11 @@ impl CellExtras {
         row.get(index).map(|(_, extra)| extra)
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&mut self, x: u16, y: u16, extra: CellExtra) {
+        self.insert(y, vec![(x, extra)]);
+    }
+
     /// The columns of `row`, among `columns`, between the first and last where `other` differs.
     pub(crate) fn changed(
         &self,

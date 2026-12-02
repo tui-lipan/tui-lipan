@@ -16,14 +16,54 @@ use crate::host::{
 /// animation, is the image a host may still have.
 const RETIRED_KEYS: usize = 256;
 
-/// What paints recorded, and the names a host knows it by.
+/// Shared source-key namespace across every surface of a host so no two surfaces emit the same
+/// [`ImageSourceKey`] for different images.
 #[derive(Default)]
-pub(super) struct HostImages {
-    images: Vec<RecordedImage>,
+pub(super) struct ImageKeyRegistry {
     /// Each name, with the scene that last showed it.
     keys: HashMap<SourceIdentity, (ImageSourceKey, u64)>,
     next_key: u64,
     scenes: u64,
+}
+
+impl ImageKeyRegistry {
+    fn begin_scene(&mut self) -> u64 {
+        self.scenes += 1;
+        self.scenes
+    }
+
+    fn key_for(&mut self, identity: &SourceIdentity) -> ImageSourceKey {
+        if let Some(&(key, _)) = self.keys.get(identity) {
+            return key;
+        }
+        self.next_key += 1;
+        ImageSourceKey::new(self.next_key)
+    }
+
+    /// Take `shown` as the names of this scene, and keep the most recent of the others.
+    fn remember(&mut self, scene: u64, shown: HashMap<SourceIdentity, ImageSourceKey>) {
+        let count = shown.len();
+        for (identity, key) in shown {
+            self.keys.insert(identity, (key, scene));
+        }
+        if self.keys.len() > count + RETIRED_KEYS {
+            let mut retired: Vec<u64> = (self.keys.values())
+                .map(|(_, seen)| *seen)
+                .filter(|seen| *seen != scene)
+                .collect();
+            if retired.len() > RETIRED_KEYS {
+                retired.sort_unstable();
+                let cut = retired[retired.len() - RETIRED_KEYS];
+                self.keys.retain(|_, (_, seen)| *seen >= cut);
+            }
+        }
+    }
+}
+
+/// What paints recorded for one surface.
+#[derive(Default)]
+pub(super) struct HostImages {
+    images: Vec<RecordedImage>,
 }
 
 /// A partial paint could not tell where an image shows now. Only a complete one can.
@@ -108,8 +148,13 @@ impl HostImages {
     }
 
     /// The scene a host draws, which differs from `previous` only where a host would.
-    pub(super) fn scene(&mut self, cell: PixelSize, previous: &SceneData) -> SceneData {
-        self.scenes += 1;
+    pub(super) fn scene(
+        &mut self,
+        cell: PixelSize,
+        previous: &SceneData,
+        registry: &mut ImageKeyRegistry,
+    ) -> SceneData {
+        let scene_id = registry.begin_scene();
         let mut scene = SceneData::default();
         let mut keys = HashMap::new();
         let mut revisions = HashMap::new();
@@ -127,15 +172,9 @@ impl HostImages {
             } else {
                 SourceIdentity::Frozen(Box::new(image.identity.clone()), image.revision)
             };
-            let key = *keys.entry(identity).or_insert_with_key(|identity| {
-                self.keys.get(identity).map_or_else(
-                    || {
-                        self.next_key += 1;
-                        ImageSourceKey::new(self.next_key)
-                    },
-                    |(key, _)| *key,
-                )
-            });
+            let key = *keys
+                .entry(identity)
+                .or_insert_with_key(|identity| registry.key_for(identity));
             let revision = ImageRevision::new(image.revision);
             scene.placements.push(ImagePlacement {
                 source: key,
@@ -162,26 +201,8 @@ impl HostImages {
         }
         scene.sources.sort_by_key(|(key, _)| *key);
         scene.sources.dedup_by_key(|(key, _)| *key);
-        self.remember(keys);
+        registry.remember(scene_id, keys);
         scene
-    }
-
-    /// Take `shown` as the names of this scene, and keep the most recent of the others.
-    fn remember(&mut self, shown: HashMap<SourceIdentity, ImageSourceKey>) {
-        let scene = self.scenes;
-        let count = shown.len();
-        for (identity, key) in shown {
-            self.keys.insert(identity, (key, scene));
-        }
-        if self.keys.len() > count + RETIRED_KEYS {
-            let mut retired: Vec<u64> = (self.keys.values())
-                .map(|(_, seen)| *seen)
-                .filter(|seen| *seen != scene)
-                .collect();
-            retired.sort_unstable();
-            let cut = retired[retired.len() - RETIRED_KEYS];
-            self.keys.retain(|_, (_, seen)| *seen >= cut);
-        }
     }
 }
 
