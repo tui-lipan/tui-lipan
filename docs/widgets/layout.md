@@ -1018,8 +1018,8 @@ Wrapper for opacity, fg/bg color, height, and opt-in x/y position transitions. `
 | `bg` | `Option<Color>` | Target background color; lerps to the target using `transition` timing |
 | `height` | `Length` | Target height (`Auto`, `Px`, …) |
 | `layout_height` | `Option<Length>` | When `Some`, used for **stack measurement** instead of `height` (keep `Some(Length::Auto)` while collapsing so `gap` stays stable, then `None` after `on_height_transition_end`) |
-| `position_transition` | `bool` | Animates changes to the layout origin of a keyed `Animated` node, including moves during content-driven inline viewport changes. A terminal resize settles the move immediately. |
-| `size_transition` | `bool` | Animates visual width/height changes when the same keyed `Animated` node resizes; descendant `Terminal` panes defer `on_resize` until motion settles. A terminal resize settles it immediately. |
+| `position_transition` | `bool` | Animates changes to the layout origin of a keyed `Animated` node, including moves during content-driven inline viewport changes. A terminal resize or a zero-duration transition settles the move immediately. |
+| `size_transition` | `bool` | Animates visual width/height changes when the same keyed `Animated` node resizes. Descendant `Terminal` panes defer `on_resize` until motion settles. A terminal resize or a zero-duration transition settles it immediately. |
 | `on_opacity_transition_end` | `Callback<()>` | Fires once when an opacity transition reaches its target (including zero-duration jumps) |
 | `on_height_transition_end` | `Callback<()>` | Fires once when a height transition reaches its target (including zero-duration jumps) |
 | `on_position_transition_end` | `Callback<()>` | Fires once when a position transition reaches its final layout position (including zero-duration jumps) |

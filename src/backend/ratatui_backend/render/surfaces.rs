@@ -54,6 +54,12 @@ use super::{
     paint_with_overlay_limit_and_skips, preedit, render_offset_for_node, render_subtree,
 };
 
+#[cfg(feature = "terminal")]
+mod pane_chrome;
+
+#[cfg(feature = "terminal")]
+use pane_chrome::{Chrome, pane_backing_size};
+
 /// Result of painting one frame for a multi-surface host.
 pub(crate) struct HostSurfacePaint {
     /// Split overlays painted into their own local buffers, ordered back to front.
@@ -153,8 +159,21 @@ pub(crate) fn render_host_surfaces(
             .saturating_sub(painted_rev.len())
             .saturating_sub(usize::from(pixel_scroll.is_some()));
         if budget > 0 {
-            let start = pane_candidates.len().saturating_sub(budget);
-            let mut eligible: Vec<NodeId> = pane_candidates[start..].to_vec();
+            let mut remaining = budget;
+            let mut eligible: Vec<NodeId> = pane_candidates
+                .iter()
+                .rev()
+                .copied()
+                .take_while(|&id| {
+                    let cost = 1 + Chrome::for_pane(tree, id).edges().count();
+                    if cost > remaining {
+                        return false;
+                    }
+                    remaining -= cost;
+                    true
+                })
+                .collect();
+            eligible.reverse();
             // Drop any candidate overlapped by a later non-promoted base-tree node.
             loop {
                 let before = eligible.len();
@@ -170,11 +189,11 @@ pub(crate) fn render_host_surfaces(
                 }
             }
             for pane_id in eligible {
-                if let Some(result) =
+                if let Some(mut results) =
                     paint_pane_surface(pane_id, ctx, &focus_chain, content_rect, cell_size)
                 {
                     promoted_pane_ids.push(pane_id);
-                    painted_panes.push(result);
+                    painted_panes.append(&mut results);
                 }
             }
         }
@@ -247,9 +266,9 @@ fn finish_base_surface(
     skip_subtrees: &[NodeId],
 ) {
     #[cfg(feature = "image")]
-    let images = paint_with_overlay_limit_and_skips(f, ctx, overlay_limit, skip_subtrees);
+    let images = paint_with_overlay_limit_and_skips(f, ctx, overlay_limit, skip_subtrees, true);
     #[cfg(not(feature = "image"))]
-    paint_with_overlay_limit_and_skips(f, ctx, overlay_limit, skip_subtrees);
+    paint_with_overlay_limit_and_skips(f, ctx, overlay_limit, skip_subtrees, true);
     preedit::paint(
         f.buffer_mut(),
         ctx.cursor_position,
@@ -583,6 +602,7 @@ fn paint_overlay_surface(
             ctx: &local_ctx,
             focus_chain,
             content: local_area,
+            native_panes: false,
             #[cfg(feature = "image")]
             images: ImagePaintState::begin(&local_ctx.images, None),
         };
@@ -978,6 +998,42 @@ fn subtree_contains_terminal(tree: &NodeTree, root: NodeId) -> bool {
     false
 }
 
+pub(super) fn is_moving_pane(
+    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] tree: &NodeTree,
+    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] id: NodeId,
+) -> bool {
+    #[cfg(feature = "terminal")]
+    {
+        matches!(&tree.node(id).kind, NodeKind::Animated(animated) if animated.motion_is_animating())
+            && subtree_contains_terminal(tree, id)
+    }
+    #[cfg(not(feature = "terminal"))]
+    false
+}
+
+pub(super) fn native_pane_paint_rect(
+    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] tree: &NodeTree,
+    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] node: &crate::core::node::Node,
+    rect: Rect,
+) -> Rect {
+    #[cfg(feature = "terminal")]
+    {
+        if let NodeKind::Animated(animated) = &node.kind
+            && animated.size_is_animating()
+            && is_moving_pane(tree, node.id)
+        {
+            let (w, h) = animated.visual_size_cells((rect.w, rect.h));
+            return Rect { w, h, ..rect };
+        }
+        if let NodeKind::Frame(frame) = &node.kind
+            && frame.border
+        {
+            return pane_chrome::merged_frame_rect(tree, node, rect);
+        }
+    }
+    rect
+}
+
 #[cfg(feature = "terminal")]
 fn pane_animated_eligible(tree: &NodeTree, id: NodeId, pixel_scroll_node: Option<NodeId>) -> bool {
     let node = tree.node(id);
@@ -1008,12 +1064,7 @@ fn pane_animated_eligible(tree: &NodeTree, id: NodeId, pixel_scroll_node: Option
     if pixel_scroll_node.is_some_and(|ps| subtree_contains_node(tree, id, ps)) {
         return false;
     }
-    let paint_w = animated
-        .size_layout_w
-        .map_or(node.rect.w, |w| node.rect.w.max(w));
-    let paint_h = animated
-        .size_layout_h
-        .map_or(node.rect.h, |h| node.rect.h.max(h));
+    let (paint_w, paint_h) = pane_backing_size(animated, node.rect);
     if paint_w == 0 || paint_h == 0 {
         return false;
     }
@@ -1074,7 +1125,7 @@ fn paint_pane_surface(
     focus_chain: &[NodeId],
     content_rect: Rect,
     cell_size: PixelSize,
-) -> Option<LocalOverlayResult> {
+) -> Option<Vec<LocalOverlayResult>> {
     let tree = ctx.tree;
     if !tree.is_valid(pane_id) {
         return None;
@@ -1084,12 +1135,7 @@ fn paint_pane_surface(
         return None;
     };
     let base_rect = node.rect;
-    let paint_w = animated
-        .size_layout_w
-        .map_or(base_rect.w, |w| base_rect.w.max(w));
-    let paint_h = animated
-        .size_layout_h
-        .map_or(base_rect.h, |h| base_rect.h.max(h));
+    let (paint_w, paint_h) = pane_backing_size(animated, base_rect);
     if paint_w == 0 || paint_h == 0 {
         return None;
     }
@@ -1162,6 +1208,7 @@ fn paint_pane_surface(
             ctx: &local_ctx,
             focus_chain,
             content: local_area,
+            native_panes: false,
             #[cfg(feature = "image")]
             images: ImagePaintState::begin(&local_ctx.images, None),
         };
@@ -1178,14 +1225,17 @@ fn paint_pane_surface(
         (buf, extras)
     };
 
-    let geom = compute_pane_geometry(tree, pane_id, content_rect, cell_size)?;
+    let whole = compute_pane_geometry(tree, pane_id, content_rect, cell_size)?;
+    let chrome = Chrome::for_pane(tree, pane_id);
+    let visual_size = animated.visual_size((base_rect.w, base_rect.h));
+    let geom = chrome.geometry(whole, visual_size, cell_size, None);
     let raw_local_cursor = local_cursor.get();
     let cursor = raw_local_cursor.and_then(|pos| {
         clip_surface_cursor(pos, geom.origin, geom.clip, content_rect, cell_size)
             .map(|screen| (pos, screen))
     });
 
-    Some(LocalOverlayResult {
+    let body = LocalOverlayResult {
         painted: PaintedOverlay {
             key: OverlaySurfaceKey::Pane(pane_id),
             origin: geom.origin,
@@ -1202,7 +1252,18 @@ fn paint_pane_surface(
             images: local_images,
         },
         cursor,
-    })
+    };
+    let mut surfaces = Vec::with_capacity(1 + chrome.edges().count());
+    surfaces.push(body);
+    for edge in chrome.edges() {
+        let geometry = chrome.geometry(whole, visual_size, cell_size, Some(edge));
+        let painted = Chrome::paint_edge(&surfaces[0].painted, pane_id, edge, geometry, cell_size);
+        surfaces.push(LocalOverlayResult {
+            painted,
+            cursor: None,
+        });
+    }
+    Some(surfaces)
 }
 
 #[cfg(feature = "terminal")]
@@ -1241,7 +1302,7 @@ fn compute_pane_geometry(
     let vis_w_px = (vis_w * cw as f32).round().max(0.0) as i64;
     let vis_h_px = (vis_h * ch as f32).round().max(0.0) as i64;
 
-    let anc_clip = clip_to_ancestors(tree, pane_id, content_rect, content_rect);
+    let anc_clip = clip_pane_to_ancestors(tree, pane_id, content_rect);
     let anc_l = (i64::from(anc_clip.x) - i64::from(content_rect.x)) * i64::from(cw);
     let anc_t = (i64::from(anc_clip.y) - i64::from(content_rect.y)) * i64::from(ch);
     let anc_r = anc_l + i64::from(anc_clip.w) * i64::from(cw);
@@ -1271,6 +1332,28 @@ fn compute_pane_geometry(
         corner_radius: 0.0,
         shadow: None,
     })
+}
+
+#[cfg(feature = "terminal")]
+fn clip_pane_to_ancestors(tree: &NodeTree, pane_id: NodeId, mut clip: Rect) -> Rect {
+    let mut parent = tree.node(pane_id).parent;
+    while let Some(id) = parent {
+        let node = tree.node(id);
+        let bounds = match &node.kind {
+            NodeKind::Canvas(_) | NodeKind::PanView(_) => Some(node.rect),
+            NodeKind::Frame(frame) => Some(node.rect.inner(frame.border, frame.padding)),
+            NodeKind::ScrollView(scroll) => {
+                Some(node.rect.inner(scroll.props.border, scroll.props.padding))
+            }
+            _ => None,
+        };
+        if let Some(bounds) = bounds {
+            let bounds = render_offset_for_node(tree, id).apply_to_rect(bounds);
+            clip = clip.intersection(&bounds);
+        }
+        parent = node.parent;
+    }
+    clip
 }
 
 /// Find the background color inherited from `node_id` or its ancestors for seeding a scroll surface.
@@ -1717,6 +1800,7 @@ fn paint_scroll_surface(
             ctx: &local_ctx,
             focus_chain,
             content: local_area,
+            native_panes: false,
             #[cfg(feature = "image")]
             images: ImagePaintState::begin(&local_ctx.images, None),
         };
@@ -1947,6 +2031,8 @@ pub(crate) fn compute_surface_motion_updates(
 
     let mut updates = Vec::with_capacity(input.existing.len());
     let mut recorded_caret = None;
+    #[cfg(feature = "terminal")]
+    let mut pane_motion = None;
 
     for info in input.existing {
         let geom = match info.key {
@@ -1981,20 +2067,35 @@ pub(crate) fn compute_surface_motion_updates(
                 let NodeKind::Animated(animated) = &node.kind else {
                     return None;
                 };
-                let paint_w = animated
-                    .size_layout_w
-                    .map_or(node.rect.w, |w| node.rect.w.max(w));
-                let paint_h = animated
-                    .size_layout_h
-                    .map_or(node.rect.h, |h| node.rect.h.max(h));
-                if paint_w != info.width || paint_h != info.height {
+                let chrome = Chrome::for_pane(tree, pid);
+                let (width, height) = pane_backing_size(animated, node.rect);
+                if width != info.width
+                    || height != info.height
+                    || chrome
+                        .edges()
+                        .any(|edge| !has_key(OverlaySurfaceKey::PaneEdge(pid, edge)))
+                    || has_later_overlapping_node_skipping(
+                        tree,
+                        tree.root,
+                        pid,
+                        pane_visual_cell_rect(tree, pid),
+                        &pane_ids,
+                    )
+                {
                     return None;
                 }
-                let vis_rect = pane_visual_cell_rect(tree, pid);
-                if has_later_overlapping_node_skipping(tree, tree.root, pid, vis_rect, &pane_ids) {
-                    return None;
-                }
-                compute_pane_geometry(tree, pid, input.content_rect, input.cell_size)?
+                let whole = compute_pane_geometry(tree, pid, input.content_rect, input.cell_size)?;
+                let size = animated.visual_size((node.rect.w, node.rect.h));
+                pane_motion = Some((pid, chrome, whole, size));
+                chrome.geometry(whole, size, input.cell_size, None)
+            }
+            #[cfg(feature = "terminal")]
+            OverlaySurfaceKey::PaneEdge(pid, edge) => {
+                // A pane body is immediately followed by its moving edges.
+                let (_, chrome, whole, size) = pane_motion.filter(|(id, chrome, _, _)| {
+                    *id == pid && chrome.edges().any(|available| available == edge)
+                })?;
+                chrome.geometry(whole, size, input.cell_size, Some(edge))
             }
             OverlaySurfaceKey::Scroll(sid) => {
                 let ps = input.pixel_scroll.filter(|p| p.node == sid)?;

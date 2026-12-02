@@ -270,38 +270,39 @@ fn retarget_position(
     rect: Rect,
 ) {
     let position_changed = old_rect.x != rect.x || old_rect.y != rect.y;
-    if was_animated && animated.position_transition && position_changed {
+    if !animated.position_transition {
+        settle_position(next, false);
+    } else if animated.transition.duration.is_zero() {
+        settle_position(
+            next,
+            was_animated && (position_changed || next.position_is_animating()),
+        );
+    } else if was_animated && position_changed {
         let current_visual_x = old_rect.x as f32 + next.current_x_offset;
         let current_visual_y = old_rect.y as f32 + next.current_y_offset;
         let start_x_offset = current_visual_x - rect.x as f32;
         let start_y_offset = current_visual_y - rect.y as f32;
 
         if start_x_offset.abs() > 0.001 || start_y_offset.abs() > 0.001 {
-            if animated.transition.duration.is_zero() {
-                settle_position(next, true);
-            } else {
-                next.current_x_offset = start_x_offset;
-                next.current_y_offset = start_y_offset;
-                next.x_position_anim = Some(Transition::new(
-                    start_x_offset,
-                    0.0,
-                    animated.transition.duration,
-                    animated.transition.easing,
-                ));
-                next.y_position_anim = Some(Transition::new(
-                    start_y_offset,
-                    0.0,
-                    animated.transition.duration,
-                    animated.transition.easing,
-                ));
-            }
+            next.current_x_offset = start_x_offset;
+            next.current_y_offset = start_y_offset;
+            next.x_position_anim = Some(Transition::new(
+                start_x_offset,
+                0.0,
+                animated.transition.duration,
+                animated.transition.easing,
+            ));
+            next.y_position_anim = Some(Transition::new(
+                start_y_offset,
+                0.0,
+                animated.transition.duration,
+                animated.transition.easing,
+            ));
         } else {
             let was_position_animating =
                 next.x_position_anim.is_some() || next.y_position_anim.is_some();
             settle_position(next, was_position_animating);
         }
-    } else if !animated.position_transition {
-        settle_position(next, false);
     }
 }
 
@@ -313,12 +314,14 @@ fn retarget_size(
     rect: Rect,
 ) {
     let size_changed = old_rect.w != rect.w || old_rect.h != rect.h;
-    if was_animated && animated.size_transition && size_changed {
+    if !animated.size_transition || animated.transition.duration.is_zero() {
+        clear_size_transition(next);
+    } else if was_animated && size_changed {
         let start_w = next.current_size_w.unwrap_or(f32::from(old_rect.w));
         let start_h = next.current_size_h.unwrap_or(f32::from(old_rect.h));
         let dw = (start_w - f32::from(rect.w)).abs();
         let dh = (start_h - f32::from(rect.h)).abs();
-        if animated.transition.duration.is_zero() || (dw <= 0.001 && dh <= 0.001) {
+        if dw <= 0.001 && dh <= 0.001 {
             clear_size_transition(next);
         } else {
             if dw > 0.001 {
@@ -352,8 +355,6 @@ fn retarget_size(
                 next.size_layout_h = None;
             }
         }
-    } else if !animated.size_transition {
-        clear_size_transition(next);
     }
 }
 

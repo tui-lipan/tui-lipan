@@ -1639,11 +1639,13 @@ mod pane_motion_tests {
     struct AnimatedPanesState {
         swapped: bool,
         wide_right: bool,
+        instant: bool,
     }
 
     enum PaneMsg {
         Swap,
         ToggleRatio,
+        Stop,
     }
 
     impl Component for AnimatedPanesApp {
@@ -1659,6 +1661,7 @@ mod pane_motion_tests {
             match msg {
                 PaneMsg::Swap => ctx.state.swapped = !ctx.state.swapped,
                 PaneMsg::ToggleRatio => ctx.state.wide_right = !ctx.state.wide_right,
+                PaneMsg::Stop => ctx.state.instant = true,
             }
             Update::render()
         }
@@ -1673,13 +1676,21 @@ mod pane_motion_tests {
                     ctx.link().send(PaneMsg::ToggleRatio);
                     KeyUpdate::handled(Update::render())
                 }
+                KeyCode::Char('d') => {
+                    ctx.link().send(PaneMsg::Stop);
+                    KeyUpdate::handled(Update::render())
+                }
                 _ => KeyUpdate::unhandled(Update::none()),
             }
         }
 
         fn view(&self, ctx: &Context<Self>) -> Element {
             let transition = TransitionConfig {
-                duration: Duration::from_millis(240),
+                duration: if ctx.state.instant {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(240)
+                },
                 easing: Easing::EaseOutQuad,
             };
             let make_pane = |key: &'static str,
@@ -1708,6 +1719,10 @@ mod pane_motion_tests {
                                     }
                                     KeyCode::Char('r') => {
                                         link.send(PaneMsg::ToggleRatio);
+                                        true
+                                    }
+                                    KeyCode::Char('d') => {
+                                        link.send(PaneMsg::Stop);
                                         true
                                     }
                                     _ => false,
@@ -1778,6 +1793,191 @@ mod pane_motion_tests {
     }
 
     type ResizeLog = Rc<RefCell<Vec<TerminalViewport>>>;
+
+    #[test]
+    fn zero_duration_stops_existing_pane_motion_at_the_current_target() {
+        let (app, _, _, _) = make_panes_app();
+        let mut host = make_host(app, 80, 22, 16);
+        drive_to_rest(&mut host);
+        host.dispatch(key_event(KeyCode::Char('r')));
+        assert_eq!(host.advance().unwrap(), Wait::Now);
+        let _ = present_next(&mut host);
+        host.advance_clock(Duration::from_millis(32));
+        assert_eq!(host.advance().unwrap(), Wait::Now);
+        let moving = host.frame().unwrap().expect("moving pane frame");
+        assert!(moving.surfaces.len() > 1);
+        let generation = moving.generation;
+        drop(moving);
+        host.presented(generation, PresentOutcome::Presented);
+        // A live resize disables easing at button down before changing the target.
+        host.dispatch(key_event(KeyCode::Char('d')));
+        assert_eq!(host.advance().unwrap(), Wait::Now);
+        let frame = host.frame().unwrap().expect("instant geometry frame");
+        assert_eq!(
+            frame.surfaces.len(),
+            1,
+            "an instant retarget must settle at once"
+        );
+    }
+
+    struct CornerPane {
+        screen: TerminalScreenHandle,
+        target: Rect,
+    }
+
+    impl Component for CornerPane {
+        type Message = ();
+        type Properties = ();
+        type State = bool;
+
+        fn create_state(&self, (): &()) -> bool {
+            false
+        }
+
+        fn update(&mut self, (): (), ctx: &mut Context<Self>) -> Update {
+            ctx.state = true;
+            Update::render()
+        }
+
+        fn on_key(&mut self, _: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            ctx.link().send(());
+            KeyUpdate::handled(Update::render())
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let link = ctx.link().clone();
+            let rect = if ctx.state {
+                self.target
+            } else {
+                Rect {
+                    x: 8,
+                    y: 5,
+                    w: 22,
+                    h: 12,
+                }
+            };
+            Canvas::new()
+                .child_at(
+                    Rect {
+                        x: 5,
+                        y: 3,
+                        w: 36,
+                        h: 18,
+                    },
+                    Canvas::new().child_at(
+                        rect,
+                        Animated::new(
+                            Frame::new().border(true).child(
+                                Terminal::new()
+                                    .screen(self.screen.clone())
+                                    .cursor_blinking(false)
+                                    .on_key(KeyHandler::new(move |_| {
+                                        link.send(());
+                                        true
+                                    })),
+                            ),
+                        )
+                        .position_transition(true)
+                        .size_transition(true)
+                        .transition(TransitionConfig {
+                            duration: Duration::from_millis(240),
+                            easing: Easing::Linear,
+                        })
+                        .key("corner"),
+                    ),
+                )
+                .into()
+        }
+    }
+
+    fn corner_host(target: Rect) -> HostedApp<CornerPane> {
+        let screen = Rc::new(RefCell::new(TerminalScreen::new(12, 22, 64)));
+        let mut host = make_host(
+            CornerPane {
+                screen: TerminalScreenHandle::new(screen),
+                target,
+            },
+            48,
+            23,
+            16,
+        );
+        drive_to_rest(&mut host);
+        host.dispatch(key_event(KeyCode::Char('r')));
+        assert_eq!(host.advance().unwrap(), Wait::Now);
+        let _ = present_next(&mut host);
+        host
+    }
+
+    #[test]
+    fn moving_pane_outside_a_canvas_retains_its_visible_intersection() {
+        let mut host = corner_host(Rect {
+            x: -9,
+            y: -7,
+            w: 22,
+            h: 12,
+        });
+        for _ in 0..4 {
+            host.advance_clock(Duration::from_millis(48));
+            let _ = host.advance().unwrap();
+            if let Some(frame) = host.frame().unwrap() {
+                let pane = &frame.surfaces[1];
+                if pane.origin.x < 50 && pane.origin.y < 60 {
+                    assert_eq!((pane.clip.x, pane.clip.y), (50, 60));
+                    assert!(pane.clip.width > 0 && pane.clip.height > 0);
+                    return;
+                }
+                let generation = frame.generation;
+                drop(frame);
+                host.presented(generation, PresentOutcome::Presented);
+            }
+        }
+        panic!("pane must move partly outside its canvas");
+    }
+
+    #[test]
+    fn resizing_pane_presents_its_right_and_bottom_borders_at_the_visual_edges() {
+        let mut host = corner_host(Rect {
+            x: 8,
+            y: 5,
+            w: 12,
+            h: 6,
+        });
+        host.advance_clock(Duration::from_millis(48));
+        assert_eq!(host.advance().unwrap(), Wait::Now);
+        let frame = host.frame().unwrap().expect("resize motion frame");
+        // One fifth through the transition the old 22×12 frame is now about 20×11.
+        let hit = |x: i32, y: i32, glyph: &str| {
+            frame
+                .surfaces
+                .iter()
+                .rev()
+                .filter(|surface| {
+                    x >= surface.clip.x
+                        && x < surface.clip.x + surface.clip.width as i32
+                        && y >= surface.clip.y
+                        && y < surface.clip.y + surface.clip.height as i32
+                        && x >= surface.origin.x
+                        && y >= surface.origin.y
+                })
+                .find_map(|surface| {
+                    let col = ((x - surface.origin.x) / 10) as u16;
+                    let row = ((y - surface.origin.y) / 20) as u16;
+                    surface
+                        .cells
+                        .cell(col, row)
+                        .map(|cell| cell.symbol() == glyph)
+                })
+                .unwrap_or(false)
+        };
+        assert!(
+            hit(325, 210, "│"),
+            "the right border should follow the visual edge"
+        );
+        assert!(
+            hit(185, 370, "─"),
+            "the bottom border should follow the visual edge"
+        );
+    }
 
     fn make_panes_app() -> (
         AnimatedPanesApp,
@@ -1929,7 +2129,11 @@ mod pane_motion_tests {
         assert_eq!(multi.advance().unwrap(), Wait::Now);
         {
             let frame = multi.frame().unwrap().expect("resize start frame");
-            assert_eq!(frame.surfaces.len(), 3, "both resizing panes promote");
+            assert_eq!(
+                frame.surfaces.len(),
+                5,
+                "both panes and their right edges promote"
+            );
             let gen_id = frame.generation;
             drop(frame);
             multi.presented(gen_id, PresentOutcome::Presented);
@@ -1941,16 +2145,20 @@ mod pane_motion_tests {
             multi.advance_clock(Duration::from_millis(24));
             if multi.advance().unwrap() == Wait::Now
                 && let Some(frame) = multi.frame().unwrap()
-                && frame.surfaces.len() == 3
+                && frame.surfaces.len() == 5
             {
                 motion_frames += 1;
-                assert_eq!(frame.surfaces[0].damage, Damage::Rows(&[]));
-                assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
-                assert_eq!(frame.surfaces[2].damage, Damage::Rows(&[]));
-                let left_right_edge =
-                    frame.surfaces[1].clip.x + i32::try_from(frame.surfaces[1].clip.width).unwrap();
+                assert!(
+                    frame
+                        .surfaces
+                        .iter()
+                        .all(|surface| surface.damage == Damage::Rows(&[]))
+                );
+                let left_edge = frame.surfaces[2].clip;
+                let right_body = frame.surfaces[3].clip;
                 assert_eq!(
-                    left_right_edge, frame.surfaces[2].clip.x,
+                    left_edge.x + i32::try_from(left_edge.width).unwrap(),
+                    right_body.x,
                     "adjacent resizing panes must stay flush to the exact pixel"
                 );
                 assert!(

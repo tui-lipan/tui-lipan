@@ -164,6 +164,7 @@ pub(crate) struct RenderState<'a, 'b, 'c> {
     pub(crate) ctx: &'c RenderContext<'c>,
     pub(crate) focus_chain: &'c [NodeId],
     pub(crate) content: ratatui::layout::Rect,
+    pub(crate) native_panes: bool,
     #[cfg(feature = "image")]
     pub(crate) images: ImagePaintState,
 }
@@ -228,7 +229,7 @@ type Painted = ImagePaintState;
 type Painted = ();
 
 fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
-    paint_with_overlay_limit_and_skips(f, ctx, ctx.tree.overlay_roots().len(), &[])
+    paint_with_overlay_limit_and_skips(f, ctx, ctx.tree.overlay_roots().len(), &[], false)
 }
 
 fn paint_with_overlay_limit_and_skips(
@@ -236,6 +237,7 @@ fn paint_with_overlay_limit_and_skips(
     ctx: &RenderContext<'_>,
     overlay_limit: usize,
     skip_subtrees: &[NodeId],
+    native_panes: bool,
 ) -> Painted {
     let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
     if let Some(caches_cell) = ctx.paint_glyph_caches.as_ref() {
@@ -275,6 +277,7 @@ fn paint_with_overlay_limit_and_skips(
         ctx,
         focus_chain: &focus_chain,
         content,
+        native_panes,
         #[cfg(feature = "image")]
         images: ImagePaintState::begin(&ctx.images, None),
     };
@@ -682,6 +685,7 @@ pub(crate) fn render_regions(
         ctx,
         focus_chain: &focus_chain,
         content,
+        native_panes: false,
         #[cfg(feature = "image")]
         images: ImagePaintState::begin(&ctx.images, Some(regions)),
     };
@@ -909,6 +913,19 @@ fn render_subtree(
     render_subtree_skipping(state, root, clip_rect, offset, &[]);
 }
 
+fn clip_during_animated_move(
+    state: &RenderState<'_, '_, '_>,
+    id: NodeId,
+    clip: Option<Rect>,
+    delta: (i16, i16),
+) -> Option<Rect> {
+    if state.native_panes && surfaces::is_moving_pane(state.ctx.tree, id) {
+        clip
+    } else {
+        translate_clip(clip, delta)
+    }
+}
+
 fn render_subtree_skipping(
     state: &mut RenderState<'_, '_, '_>,
     root: NodeId,
@@ -962,7 +979,10 @@ fn render_subtree_skipping(
                 // A node item is painted at its own `Animated` move, which it applies below.
                 (RenderStackItem::Node(..), Some(NodeKind::Animated(animated))) => {
                     let delta = animated.visual_position_offset_cells();
-                    (offset.add_cells(delta), translate_clip(clip, delta))
+                    (
+                        offset.add_cells(delta),
+                        clip_during_animated_move(state, id, clip, delta),
+                    )
                 }
                 _ => (offset, clip),
             };
@@ -982,7 +1002,7 @@ fn render_subtree_skipping(
                     let delta = animated.visual_position_offset_cells();
                     (
                         inherited_offset.add_cells(delta),
-                        translate_clip(current_clip, delta),
+                        clip_during_animated_move(state, id, current_clip, delta),
                     )
                 } else {
                     (inherited_offset, current_clip)
@@ -1495,6 +1515,12 @@ fn render_node(
     let mut rect = offset.apply_to_rect(node.rect);
     rect.x = rect.x.saturating_add(state.content.x as i16);
     rect.y = rect.y.saturating_add(state.content.y as i16);
+
+    // A native pane keeps its backing allocation while the frame border follows the
+    // visual size. Use those same bounds for the early visibility check when merged.
+    if state.native_panes {
+        rect = surfaces::native_pane_paint_rect(state.ctx.tree, node, rect);
+    }
 
     let (_clipped_rect, rrect) = if let Some(clip) = clip_rect {
         let clipped = rect.intersection(&clip);

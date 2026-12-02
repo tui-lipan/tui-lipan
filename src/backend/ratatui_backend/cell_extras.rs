@@ -271,6 +271,21 @@ pub(crate) struct CellExtras {
 }
 
 impl CellExtras {
+    #[cfg(feature = "terminal")]
+    pub(crate) fn crop(&self, rect: RRect) -> Self {
+        let mut cropped = Self::default();
+        for y in rect.y..rect.bottom() {
+            cropped.insert(
+                y - rect.y,
+                self.within(y, rect.x..rect.right())
+                    .iter()
+                    .map(|(x, extra)| (x - rect.x, extra.clone()))
+                    .collect(),
+            );
+        }
+        cropped
+    }
+
     /// Add to `row` entries for columns it has none for.
     fn insert(&mut self, row: u16, entries: Vec<(u16, CellExtra)>) {
         if entries.is_empty() {

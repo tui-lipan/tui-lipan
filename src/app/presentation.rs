@@ -330,6 +330,16 @@ pub(crate) enum OverlaySurfaceKey {
     /// while moving or resizing.
     #[cfg(feature = "terminal")]
     Pane(NodeId),
+    #[cfg(feature = "terminal")]
+    PaneEdge(NodeId, PaneEdge),
+}
+
+#[cfg(feature = "terminal")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PaneEdge {
+    Right,
+    Bottom,
+    Corner,
 }
 
 /// Geometry and compositing metadata of one split surface.

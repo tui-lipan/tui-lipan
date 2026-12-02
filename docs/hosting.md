@@ -207,10 +207,12 @@ fn draw(frame: &PresentationFrame<'_>) {
 - Damage is relative to the last frame reported as presented. Drawing it over that frame gives the
   new one, and it never splits a wide glyph.
 - On multi-surface hosts (`max_surfaces > 1`), an `Animated` subtree wrapping a `Terminal` pane
-  while moving or resizing (`position_transition` / `size_transition`) promotes to its own surface
-  above surface `0` and below split overlays. Its `origin` and `clip` animate at physical-pixel
-  granularity without damaging cells, and descendant `Terminal::on_resize` callbacks are deferred
-  until the motion settles so the PTY keeps its pre-motion size throughout the transition.
+  while moving or resizing (`position_transition` / `size_transition`) can promote above surface
+  `0` and below split overlays. A framed resize may use additional narrow surfaces for its moving
+  right and bottom borders. Their origins and clips animate at physical-pixel granularity inside
+  the workspace clip without repainting the terminal cells. The surface budget and painter order
+  still determine whether the pane can promote. Descendant `Terminal::on_resize` callbacks are
+  deferred until the motion settles so the PTY keeps its pre-motion size.
   Components can check `ctx.host_surface_limit()` to opt in when the host supports multiple
   surfaces and keep their usual layout transitions in a terminal.
 - Trackpad pixel scrolling (`ScrollDelta::Pixels`) in `Terminal` scrollback promotes the terminal's
