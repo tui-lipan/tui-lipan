@@ -1710,6 +1710,7 @@ impl<C: Component> AppRunner<C> {
                 selection: Some(next),
                 text: Some(text),
                 pointer: Some(next.cursor),
+                host_focus: None,
             });
         }
         true

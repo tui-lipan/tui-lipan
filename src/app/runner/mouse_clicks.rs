@@ -783,6 +783,7 @@ impl<C: Component> AppRunner<C> {
                         selection,
                         text,
                         pointer,
+                        host_focus: None,
                     });
                 }
                 // Only start drag tracking if we have a selection (double/triple click)

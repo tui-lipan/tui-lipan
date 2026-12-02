@@ -778,13 +778,13 @@ match mode.handle_key(key, grid) {
 }
 ```
 
-To let the mouse select in copy mode, pass the widget's `on_selection` events to
-`handle_pointer` with the widget's viewport. A press moves the copy cursor and
-drops the anchor; a drag becomes an anchored selection over the same cells the
-widget's own mouse selection covers. Events without a pointer are ignored, so a
-key clearing the widget's selection leaves copy mode alone. Leave
-`on_mouse_forward` unset while copy mode is active, or a program that tracks the
-mouse receives the press instead.
+Pass the widget's `on_selection` events and its viewport to `handle_selection`
+to support the mouse and host accessibility actions in copy mode. A press
+moves the copy cursor and drops the anchor. A drag or a host selection range
+sets the anchor and cursor to cover the selected cells. A host caret move
+clears the anchor and places the cursor at the requested cell. A key clearing
+the widget's selection leaves copy mode alone. Leave `on_mouse_forward`
+unset during copy mode so the widget can handle a mouse press.
 
 ```rust
 use tui_lipan::{CopyModeAction, CopyModeViewport};
@@ -796,7 +796,7 @@ let viewport = CopyModeViewport {
     total_scrollback_rows: screen.total_scrollback_rows(),
     scrollback_offset: screen.scrollback_offset(),
 };
-if mode.handle_pointer(&event, viewport) != CopyModeAction::Ignored {
+if mode.handle_selection(&event, viewport) != CopyModeAction::Ignored {
     screen.set_scrollback(mode.scrollback_offset());
 }
 ```

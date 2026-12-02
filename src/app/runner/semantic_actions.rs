@@ -550,28 +550,25 @@ impl<C: Component> AppRunner<C> {
                         .map_or("", |line| line.text.as_str()),
                     focus_pos.character,
                 );
-                let (proposed, selected_text, on_selection) = {
+                let (proposed, selected_text, host_focus, on_selection) = {
                     let NodeKind::Terminal(terminal) =
                         &mut self.core.tree.node_mut(runtime_id).kind
                     else {
                         return;
                     };
-                    let proposed = if anchor_pos == focus_pos {
-                        None
-                    } else {
-                        Some(crate::widgets::from_viewport(
-                            crate::utils::GridPos {
-                                row: anchor_pos.line,
-                                col: anchor_col,
-                            },
-                            crate::utils::GridPos {
-                                row: focus_pos.line,
-                                col: focus_col,
-                            },
-                            terminal.scrollback_offset,
-                            terminal.total_scrollback_rows,
-                        ))
-                    };
+                    let selection = crate::widgets::from_viewport(
+                        crate::utils::GridPos {
+                            row: anchor_pos.line,
+                            col: anchor_col,
+                        },
+                        crate::utils::GridPos {
+                            row: focus_pos.line,
+                            col: focus_col,
+                        },
+                        terminal.scrollback_offset,
+                        terminal.total_scrollback_rows,
+                    );
+                    let proposed = (anchor_pos != focus_pos).then_some(selection);
                     let selected_text = proposed.as_ref().map(|sel| {
                         crate::widgets::internal::terminal_node_selection_text(
                             terminal,
@@ -585,13 +582,19 @@ impl<C: Component> AppRunner<C> {
                         terminal.selection_controlled,
                         proposed,
                     );
-                    (proposed, selected_text, terminal.on_selection.clone())
+                    (
+                        proposed,
+                        selected_text,
+                        selection.cursor,
+                        terminal.on_selection.clone(),
+                    )
                 };
                 if let Some(cb) = on_selection {
                     cb.emit(crate::widgets::TerminalSelectionEvent {
                         selection: proposed,
                         text: selected_text,
                         pointer: None,
+                        host_focus: Some(host_focus),
                     });
                 }
                 dirty.mark_paint();

@@ -293,24 +293,37 @@ impl TerminalCopyMode {
         let Some(pointer) = event.pointer else {
             return CopyModeAction::Ignored;
         };
+        let pointer = selection_boundary(pointer, viewport.cols.max(1));
+        self.apply_selection(event.selection, pointer, viewport)
+    }
+
+    /// Adopt a host text selection or caret move reported by the terminal widget.
+    ///
+    /// Also handles mouse selections as in [Self::handle_pointer]. A key clearing the widget's
+    /// selection leaves copy mode alone.
+    pub fn handle_selection(
+        &mut self,
+        event: &TerminalSelectionEvent,
+        viewport: CopyModeViewport,
+    ) -> CopyModeAction {
+        if let Some(focus) = event.host_focus {
+            self.apply_selection(event.selection, focus, viewport)
+        } else {
+            self.handle_pointer(event, viewport)
+        }
+    }
+
+    fn apply_selection(
+        &mut self,
+        selection: Option<TerminalSelection>,
+        focus: TerminalPos,
+        viewport: CopyModeViewport,
+    ) -> CopyModeAction {
         let cols = viewport.cols.max(1);
-        // Selection endpoints are boundaries between cells. Below the last row the widget reports
-        // one column past the right edge, which is the boundary at the start of the next row.
-        let boundary = |pos: TerminalPos| {
-            if pos.col >= cols {
-                TerminalPos {
-                    line: pos.line.saturating_add(1),
-                    col: 0,
-                }
-            } else {
-                pos
-            }
-        };
-        let selection = event
-            .selection
+        let selection = selection
             .map(|sel| TerminalSelection {
-                anchor: boundary(sel.anchor),
-                cursor: boundary(sel.cursor),
+                anchor: selection_boundary(sel.anchor, cols),
+                cursor: selection_boundary(sel.cursor, cols),
             })
             .filter(|sel| !sel.is_empty());
         let (anchor, cursor) = match selection {
@@ -337,7 +350,7 @@ impl TerminalCopyMode {
                     (Some(start), last)
                 }
             }
-            None => (None, boundary(pointer)),
+            None => (None, focus),
         };
 
         let before = self.clone();
@@ -458,6 +471,18 @@ fn move_down(mode: &mut TerminalCopyMode, steps: usize, rows: usize) {
         } else {
             break;
         }
+    }
+}
+
+// A boundary past the right edge is the start of the next row.
+fn selection_boundary(pos: TerminalPos, cols: usize) -> TerminalPos {
+    if pos.col >= cols {
+        TerminalPos {
+            line: pos.line.saturating_add(1),
+            col: 0,
+        }
+    } else {
+        pos
     }
 }
 
@@ -759,6 +784,7 @@ mod tests {
             selection,
             text: None,
             pointer: Some(pointer),
+            host_focus: None,
         }
     }
 
@@ -887,6 +913,7 @@ mod tests {
             selection: None,
             text: None,
             pointer: None,
+            host_focus: None,
         };
         assert_eq!(
             mode.handle_pointer(&cleared, viewport(0)),

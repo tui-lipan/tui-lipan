@@ -440,6 +440,7 @@ fn drop_selection(tree: &mut NodeTree, id: NodeId) -> bool {
             selection: None,
             text: None,
             pointer: None,
+            host_focus: None,
         });
     }
     true
