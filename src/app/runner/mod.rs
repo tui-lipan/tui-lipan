@@ -294,6 +294,8 @@ pub struct AppRunner<C: Component> {
     scroll_left: scroll_input::ScrollLeft,
     /// Messages were left to process.
     behind: bool,
+    /// How many messages have been taken from the queue.
+    messages_taken: u64,
     pub(crate) drag: DragState,
     pub(crate) mouse: MouseTrackingState,
     pub(crate) animation: AnimationState,
@@ -686,6 +688,7 @@ impl<C: Component> AppRunner<C> {
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
             behind: false,
+            messages_taken: 0,
             drag,
             mouse: MouseTrackingState::with_pointer_cell(last_mouse),
             animation,

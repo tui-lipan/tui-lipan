@@ -195,14 +195,20 @@ impl<C: Component> AppRunner<C> {
             HostEvent::Pointer(pointer) => self.mouse.sub_cell.set(pointer.sub_cell),
             _ => {}
         }
-        if awaits_answer(&event) {
+        let awaited = awaits_answer(&event);
+        if awaited {
             let pane = self.focused_pane_output();
             turn.pacer.input_arrived(pane, self.clock_now());
         }
+        let queued = self.messages_queued_through();
         // Whatever this event dirties is DevTools' own when it goes to the panel.
         let devtools_event = self.begin_devtools_event(&event, &pass.dirty);
         self.handle_input(event, screen, input, pass)?;
         self.end_devtools_event(devtools_event, &mut pass.dirty);
+        let answer = self.messages_queued_through();
+        if awaited && answer > queued {
+            turn.pacer.answer_queued(answer);
+        }
         Ok(())
     }
 
@@ -339,6 +345,7 @@ impl<C: Component> AppRunner<C> {
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
             pass.dirty.mark_full();
         }
+        turn.pacer.messages_taken(self.messages_taken);
         turn.pacer.join_paced(&mut pass.dirty, self.clock_now());
         turn.pacer.pane_came_to(self.focused_pane_output());
     }
