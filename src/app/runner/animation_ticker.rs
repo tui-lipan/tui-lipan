@@ -394,9 +394,15 @@ impl<C: Component> AppRunner<C> {
             let delta_ms = delta_ms.min(super::image_tick_catchup_cap_ms()).max(1);
             self.animation.last_image_tick = self.clock_now();
 
-            if self.update_image_frames(delta_ms.max(1)) {
+            let advanced = self.update_image_frames(delta_ms.max(1));
+            if !advanced.is_empty() {
                 crate::debug::internal_log!("[tui-lipan] dirty: image animation tick");
-                dirty.mark_paint();
+                if self.images.is_host() {
+                    self.animation.advanced_images.extend(advanced);
+                    dirty.mark_image_frames();
+                } else {
+                    dirty.mark_paint();
+                }
             }
         }
 

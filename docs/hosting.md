@@ -241,6 +241,8 @@ fn draw_images(
   closing, or a pane's next picture under it, without uploading the image again.
 - `images_changed` says whether any of this changed since the frame last presented. It is apart
   from the cells' damage.
+- A pane's next picture, and an animated `Image` widget's next frame, come as a frame whose only
+  change is its images: nothing is painted for them while they stay where they are.
 
 `TestBackend::present` paints frames like this without a runner, for tests and for trying a host
 out.

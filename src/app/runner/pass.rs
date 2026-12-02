@@ -430,8 +430,16 @@ impl<C: Component> AppRunner<C> {
             DirtyLevel::TerminalGraphicsOnly => self.render_terminal_graphics_only(screen)?,
             #[cfg(feature = "terminal")]
             DirtyLevel::TerminalPaintOnly => self.render_terminal_paint_only(screen)?,
+            #[cfg(feature = "image")]
+            DirtyLevel::ImageFramesOnly => {
+                if !screen.draw_image_frames(self)? {
+                    self.render_paint_only(screen)?;
+                }
+            }
             DirtyLevel::None => {}
         }
+        #[cfg(feature = "image")]
+        self.animation.advanced_images.clear();
 
         #[cfg(feature = "devtools")]
         {

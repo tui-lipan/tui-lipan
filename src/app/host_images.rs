@@ -8,10 +8,12 @@ use ratatui::layout::Rect as RRect;
 use crate::backend::ratatui_backend::renderers::image::{
     CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
 };
+use crate::core::node::NodeId;
 use crate::host::{
     ImagePlacement, ImagePlane, ImageRevision, ImageSourceKey, PixelRect, PixelSize, RecolorArea,
     RecolorKey, RecolorTables, RecoloringId, RegionId, SceneData,
 };
+use crate::widgets::internal::ImageNode;
 
 /// Names of sources that no longer show, kept so that one coming back, such as the next loop of an
 /// animation, is the image a host may still have.
@@ -105,6 +107,29 @@ impl HostImages {
             .filter(|image| image.owner.0 == owner);
         for (image, refreshed) in mine.zip(refreshed) {
             image.refresh(refreshed);
+        }
+        true
+    }
+
+    /// Take the frames `Image` widgets show now without a paint. `false`, and nothing taken,
+    /// unless each one's recorded picture is the previous frame of the same source, at the size of
+    /// this one.
+    pub(super) fn next_frames(&mut self, nodes: &[(NodeId, &ImageNode)]) -> bool {
+        let mut frames = Vec::with_capacity(nodes.len());
+        for (owner, node) in nodes {
+            let mine = self.images.iter().enumerate();
+            let mine = mine.filter(|(_, image)| image.owner.0 == *owner);
+            let mine: Vec<_> = mine.collect();
+            let [(index, image)] = mine[..] else {
+                return false;
+            };
+            let Some(frame) = image.next_frame(node) else {
+                return false;
+            };
+            frames.push((index, frame));
+        }
+        for (index, frame) in frames {
+            self.images[index].refresh(frame);
         }
         true
     }

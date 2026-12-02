@@ -66,6 +66,8 @@ pub(crate) struct RecordedImage {
     /// For a terminal program's image, the pane's content it was laid out in.
     #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
     pub(crate) pane: Option<crate::style::Rect>,
+    /// The size of the picture, in its own pixels.
+    size: Option<(u32, u32)>,
 }
 
 impl RecordedImage {
@@ -92,14 +94,27 @@ impl RecordedImage {
             && image.dest == self.dest
             && image.z == self.z
             && image.above_text == self.above_text;
-        same.then(|| Refreshed {
-            identity: image.identity,
-            revision: image.revision,
-            pixels: Rc::new(ScenePixels {
-                picture: image.picture,
-                converted: OnceCell::new(),
-            }),
-        })
+        same.then(|| Refreshed::of(image.identity, image.revision, image.picture))
+    }
+
+    /// The picture an `Image` widget shows now, where it is the next frame of the one recorded:
+    /// the same source at the same size, so it lands where that did.
+    pub(crate) fn next_frame(
+        &self,
+        node: &crate::widgets::internal::ImageNode,
+    ) -> Option<Refreshed> {
+        let SourceIdentity::Pixels { hash, .. } = self.identity else {
+            return None;
+        };
+        let picture = node.current_image()?;
+        let same = hash == node.source_hash
+            && self.pane.is_none()
+            && self.size == Some((picture.width(), picture.height()));
+        let identity = SourceIdentity::Pixels {
+            hash,
+            frame: node.current_frame_index(),
+        };
+        same.then(|| Refreshed::of(identity, 0, Picture::Decoded(picture)))
     }
 
     /// The parts of [`Self::dest`] that are recolored, each with the layers that recolor it, in
@@ -183,8 +198,7 @@ impl RecordedImage {
             .collect()
     }
 
-    /// Take what [`Self::refreshed`] found.
-    #[cfg(feature = "terminal-images")]
+    /// Take what [`Self::refreshed`] or [`Self::next_frame`] found.
     pub(crate) fn refresh(&mut self, refreshed: Refreshed) {
         self.identity = refreshed.identity;
         self.revision = refreshed.revision;
@@ -193,11 +207,23 @@ impl RecordedImage {
 }
 
 /// New pixels for a recorded image.
-#[cfg(feature = "terminal-images")]
 pub(crate) struct Refreshed {
     identity: SourceIdentity,
     revision: u64,
     pixels: Rc<dyn SourcePixels>,
+}
+
+impl Refreshed {
+    fn of(identity: SourceIdentity, revision: u64, picture: Picture) -> Self {
+        Self {
+            identity,
+            revision,
+            pixels: Rc::new(ScenePixels {
+                picture,
+                converted: OnceCell::new(),
+            }),
+        }
+    }
 }
 
 /// The images of one paint.
@@ -464,6 +490,7 @@ impl SceneRecorder {
             above_text,
             pane,
         } = image;
+        let size = (picture.decoded()).map(|picture| (picture.width(), picture.height()));
         self.images.push(RecordedImage {
             owner,
             identity,
@@ -479,6 +506,7 @@ impl SceneRecorder {
             recolor: recolor.map(Rc::new),
             visible: Vec::new(),
             pane,
+            size,
         });
         for y in cells.top()..cells.bottom() {
             for (left, right) in uncovered_x_spans(cells.left(), cells.right(), y, holes) {
