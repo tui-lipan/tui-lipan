@@ -130,6 +130,10 @@ these, and the run loop sees nothing else of it.
   host that knows sends `DragAndDrop` events.
 - `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an
   editor asks to save first and quits later, or not at all.
+- `SemanticAction` routes an assistive technology's request (activate, focus, edit or select text,
+  adjust a range, expand/collapse, scroll) targeting a `SemanticNodeId` from
+  `HostedApp::semantics()` back into the app as real input. Only call `HostedApp::semantics()`
+  when accessibility is active.
 
 ## Frames
 

@@ -13,7 +13,8 @@ mod wait;
 pub use crate::app::runner::HostedApp;
 pub use event::{
     HostEvent, HostKey, HostKeyCode, HostModifiers, HostPointer, HostPointerKind, HostScroll,
-    HostSize, KeyEventKind, ModifierKey, ScrollDelta,
+    HostSemanticAction, HostSemanticActionKind, HostSize, KeyEventKind, ModifierKey, ScrollDelta,
+    SemanticScrollDirection,
 };
 pub(crate) use frame::cell_width;
 pub use frame::{

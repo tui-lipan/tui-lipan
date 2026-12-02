@@ -89,6 +89,7 @@ mod pointer_burst;
 mod render_service;
 mod scroll_input;
 mod scroll_optimize;
+mod semantic_actions;
 mod surface_driver;
 #[cfg(not(target_arch = "wasm32"))]
 mod terminal;
