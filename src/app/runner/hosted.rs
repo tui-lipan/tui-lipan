@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use super::input_queue::{EventSource, InputQueue};
 use super::late_paste::LatePaste;
+use super::messages::Intake;
 use super::pass::{Pass, Redraw, Turn};
 use super::render_service::HostScreen;
 use super::{AppRunner, RunnerEvent, SurfaceDriver};
@@ -197,8 +198,21 @@ impl<C: Component> HostedApp<C> {
             if self.runner.adopt_mouse_capture_preference() {
                 pass.dirty.mark_full();
             }
-            self.runner.run_updates(&mut pass)?;
+            // Input that waits is handled first, after what the last input sent.
+            let taken = self.runner.messages_taken;
+            let intake = if self.input.peek()?.is_some() && !self.keys_held()? {
+                Intake::Through(self.turn.pacer.answer().unwrap_or(taken))
+            } else {
+                self.turn.pacer.intake(taken, false)
+            };
+            self.runner.run_updates(&mut pass, intake)?;
+            let queued = self.runner.messages_queued_through();
             let pasted = self.finish_late_pastes(&mut pass);
+            let answer = self.runner.messages_queued_through();
+            if answer > queued {
+                // What the paste sent answers the input that asked for it.
+                self.turn.pacer.answer_queued(answer);
+            }
             // Keys wait behind a paste, so that they come after it and act on what it produced.
             let held = pasted || self.keys_held()?;
             let event = if held {
@@ -210,7 +224,13 @@ impl<C: Component> HostedApp<C> {
             if let Some(RunnerEvent::Host(event)) = event {
                 self.handle_event(event, &mut pass)?;
             }
-            self.runner.run_updates(&mut pass)?;
+            if had_event {
+                let intake = self
+                    .turn
+                    .pacer
+                    .intake(self.runner.messages_taken, pass.dirty.is_dirty());
+                self.runner.run_updates(&mut pass, intake)?;
+            }
             self.ask_host(&mut pass);
             self.runner.settle_pass(&mut pass, &mut self.turn);
             self.redraw = self.redraw.max(pass.redraw_cause());
@@ -507,6 +527,8 @@ impl Wake {
     }
 }
 
+#[cfg(test)]
+mod answer_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

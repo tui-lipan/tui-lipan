@@ -700,6 +700,7 @@ impl<C: Component> AppRunner<C> {
                     }
                     event = input.wait(Duration::ZERO)?;
                 }
+                let handled_input = matches!(event, Some(RunnerEvent::Host(_)));
                 match event {
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
                         host_color_refresh_quiet_until =
@@ -730,7 +731,10 @@ impl<C: Component> AppRunner<C> {
                     Some(RunnerEvent::TerminalMutation) => {}
                 }
 
-                self.run_updates(&mut pass)?;
+                let intake = turn
+                    .pacer
+                    .intake(self.messages_taken, handled_input && pass.dirty.is_dirty());
+                self.run_updates(&mut pass, intake)?;
 
                 // A FocusIn refresh is commonly followed by resize events. Keep
                 // the request pending until queued events drain and focus/resize

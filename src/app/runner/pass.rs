@@ -9,10 +9,12 @@ use web_time::Instant;
 
 use super::frame_pacer::{FramePacer, HeldFrame, PaneOutput};
 use super::input_queue::{EventSource, InputQueue};
+use super::messages::Intake;
 use super::{ActiveDrag, AppRunner, DirtyLevel, DirtyTracker, Screen, SurfaceMode};
 use crate::Result;
 use crate::core::component::Component;
 use crate::core::event::KeyMods;
+use crate::core::key::KeyEventKind;
 use crate::host::{HostEvent, HostPointerKind, Wait};
 
 /// What one pass leaves for the next.
@@ -316,9 +318,9 @@ impl<C: Component> AppRunner<C> {
         dirty.mark_full();
     }
 
-    /// Run the updates an event caused.
-    pub(super) fn run_updates(&mut self, pass: &mut Pass) -> Result<()> {
-        pass.behind = self.process_messages_in_time(&mut pass.dirty)?;
+    /// Run the updates an event caused, as far as `intake` allows.
+    pub(super) fn run_updates(&mut self, pass: &mut Pass, intake: Intake) -> Result<()> {
+        pass.behind = self.process_messages_in_time(&mut pass.dirty, intake)?;
         if self.apply_framework_commands() {
             pass.dirty.mark_full();
         }
@@ -419,6 +421,9 @@ impl<C: Component> AppRunner<C> {
     ) -> Result<()> {
         self.frame_rendered = false;
         self.host_frame_presented = false;
+        if pass.dirty.is_dirty() {
+            turn.pacer.drawn();
+        }
         #[cfg(feature = "devtools")]
         self.note_devtools_frame_provenance(&pass.dirty);
         match pass.dirty.level() {
@@ -488,8 +493,8 @@ impl<C: Component> AppRunner<C> {
 /// Whether whoever caused `event` waits to see what it did.
 fn awaits_answer(event: &HostEvent) -> bool {
     match event {
-        HostEvent::Key(_)
-        | HostEvent::Text(_)
+        HostEvent::Key(key) => key.kind != KeyEventKind::Release,
+        HostEvent::Text(_)
         | HostEvent::Preedit(_)
         | HostEvent::Paste(_)
         | HostEvent::Scroll(_)

@@ -12519,7 +12519,25 @@ impl Component for DeferredRevealSmoke {
 
 /// Content arrives from a background task that has to actually wait - the shape of a subprocess
 /// answering, a socket delivering, or any thread the framework cannot fake with a clock.
-struct AsyncArrivalSmoke;
+///
+/// It arrives after a while, or, held back, once the test lets it: then it has not arrived during
+/// a capture however slow a loaded machine makes the capture.
+struct AsyncArrivalSmoke(Option<std::sync::mpsc::Receiver<()>>);
+
+impl AsyncArrivalSmoke {
+    /// How long the task takes when it is not held back.
+    const TAKES: Duration = Duration::from_millis(80);
+
+    fn after_a_while() -> Self {
+        Self(None)
+    }
+
+    /// The task, and what lets it arrive when it is dropped.
+    fn held_back() -> (Self, std::sync::mpsc::Sender<()>) {
+        let (release, held) = std::sync::mpsc::channel();
+        (Self(Some(held)), release)
+    }
+}
 
 impl Component for AsyncArrivalSmoke {
     type Message = ();
@@ -12531,8 +12549,14 @@ impl Component for AsyncArrivalSmoke {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        Update::command_only(ctx.link().command(|link| {
-            std::thread::sleep(Duration::from_millis(80));
+        let held = self.0.take();
+        Update::command_only(ctx.link().command(move |link| {
+            match held {
+                Some(held) => {
+                    let _ = held.recv();
+                }
+                None => std::thread::sleep(Self::TAKES),
+            }
             link.send(());
         }))
     }
@@ -12628,29 +12652,33 @@ fn a_virtual_advance_fires_a_deferred_command_so_its_state_is_captured() {
 fn a_real_settle_lets_asynchronous_work_land_before_capture() {
     let dir = snapshot_dir("async-arrival");
 
-    // A virtual clock cannot make a background task finish, however far it is advanced.
+    // A virtual clock cannot make a background task finish, however far it is advanced: it takes
+    // no real time.
+    let advance = Duration::from_secs(5);
+    let (smoke, release) = AsyncArrivalSmoke::held_back();
+    let started = std::time::Instant::now();
     let waiting = capture_to_string(
-        AsyncArrivalSmoke,
-        settle_snapshot_config(
-            dir.join("waiting.md"),
-            Duration::from_secs(5),
-            Duration::ZERO,
-        ),
+        smoke,
+        settle_snapshot_config(dir.join("waiting.md"), advance, Duration::ZERO),
     );
+    assert!(
+        started.elapsed() < advance,
+        "advancing a virtual clock must not wait in real time"
+    );
+    drop(release);
     assert!(
         waiting.contains("waiting") && !waiting.contains("arrived"),
         "advancing a virtual clock must not fake a background thread:\n{waiting}"
     );
 
     // Real time, pumped, does.
+    let settle = Duration::from_millis(400);
+    let started = std::time::Instant::now();
     let arrived = capture_to_string(
-        AsyncArrivalSmoke,
-        settle_snapshot_config(
-            dir.join("arrived.md"),
-            Duration::ZERO,
-            Duration::from_millis(400),
-        ),
+        AsyncArrivalSmoke::after_a_while(),
+        settle_snapshot_config(dir.join("arrived.md"), Duration::ZERO, settle),
     );
+    assert!(started.elapsed() >= settle, "the settle waits in real time");
     assert!(
         arrived.contains("arrived"),
         "expected the settle to let the background task land:\n{arrived}"
@@ -12665,22 +12693,33 @@ fn a_script_sleep_waits_in_real_time_where_the_author_put_it() {
     // `sleep:` exists so a wait can sit *between* scripted actions. The settle runs before the script
     // only, so it cannot serve this: an author who needs to wait after a key has nowhere else to say
     // so, and settling again afterwards would finish every animation the key started.
+    let sleep = Duration::from_millis(400);
     let mut config = settle_snapshot_config(dir.join("slept.md"), Duration::ZERO, Duration::ZERO);
-    config.actions = vec![crate::automation::AutomationStep::sleep(
-        Duration::from_millis(400),
-    )];
-    let slept = capture_to_string(AsyncArrivalSmoke, config);
+    config.actions = vec![crate::automation::AutomationStep::sleep(sleep)];
+    let started = std::time::Instant::now();
+    let slept = capture_to_string(AsyncArrivalSmoke::after_a_while(), config);
+    assert!(
+        started.elapsed() >= sleep,
+        "a scripted sleep waits in real time"
+    );
     assert!(
         slept.contains("arrived"),
         "a scripted sleep should let the background task land:\n{slept}"
     );
 
-    // Same script with a virtual wait instead: the clock moves, the thread does not.
+    // Same script with a virtual wait instead: the clock moves, the thread does not, and no real
+    // time passes for it.
+    let advance = Duration::from_secs(5);
     let mut config = settle_snapshot_config(dir.join("waited.md"), Duration::ZERO, Duration::ZERO);
-    config.actions = vec![crate::automation::AutomationStep::advance(
-        Duration::from_secs(5),
-    )];
-    let waited = capture_to_string(AsyncArrivalSmoke, config);
+    config.actions = vec![crate::automation::AutomationStep::advance(advance)];
+    let (smoke, release) = AsyncArrivalSmoke::held_back();
+    let started = std::time::Instant::now();
+    let waited = capture_to_string(smoke, config);
+    assert!(
+        started.elapsed() < advance,
+        "a virtual wait must not wait in real time"
+    );
+    drop(release);
     assert!(
         waited.contains("waiting"),
         "a virtual wait must not stand in for real time:\n{waited}"

@@ -4,6 +4,7 @@ use web_time::Instant;
 
 use super::DirtyLevel;
 use super::frame_clock::FrameClock;
+use super::messages::Intake;
 use crate::app::interaction_state::DirtyTracker;
 use crate::core::node::NodeId;
 
@@ -55,6 +56,8 @@ pub(super) struct FramePacer {
     answer_until: Option<Instant>,
     /// Input came, or the messages it sent were taken, since the last frame.
     unanswered: bool,
+    /// Input came, or the messages it sent were taken, since a frame was last drawn.
+    undrawn: bool,
     /// The input sent messages: how many will have been taken once the last of them has been.
     answer_queued: Option<u64>,
     /// The pane that input went to as it was then, until a frame shows what it wrote since.
@@ -74,6 +77,7 @@ impl FramePacer {
             paced: None,
             answer_until: None,
             unanswered: false,
+            undrawn: false,
             answer_queued: None,
             echo_of: None,
             echoed: false,
@@ -85,6 +89,7 @@ impl FramePacer {
     pub(super) fn input_arrived(&mut self, pane: Option<PaneOutput>, now: Instant) {
         self.answer_until = Some(now + ANSWER_WINDOW);
         self.unanswered = true;
+        self.undrawn = true;
         self.answer_queued = None;
         self.echo_of = pane;
         self.echoed = false;
@@ -104,7 +109,30 @@ impl FramePacer {
             .is_some()
         {
             self.unanswered = true;
+            self.undrawn = true;
         }
+    }
+
+    /// Which messages a pass takes up after `taken` have been. Input waits for no more than its
+    /// answer: for the messages its own are queued behind, and once those are taken, for none in
+    /// the pass that handled input and draws.
+    pub(super) fn intake(&self, taken: u64, handled_input_and_draws: bool) -> Intake {
+        match self.answer_queued {
+            Some(answer) => Intake::Through(answer),
+            None if self.undrawn && handled_input_and_draws => Intake::Through(taken),
+            None => Intake::InTime,
+        }
+    }
+
+    /// The messages input that came last sent and that are yet to be taken: what comes next acts on
+    /// what they did.
+    pub(super) fn answer(&self) -> Option<u64> {
+        self.answer_queued
+    }
+
+    /// A frame was drawn. It shows what input did as far as its messages were taken.
+    pub(super) fn drawn(&mut self) {
+        self.undrawn = false;
     }
 
     /// What `pane`, which has the focus, has come to. Its answer to input is worth a frame of its
