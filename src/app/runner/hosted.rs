@@ -1537,6 +1537,70 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn an_animated_image_s_next_frame_wakes_the_host_and_paints_nothing() {
+        let frame = |shade: u8| {
+            let pixels = image::RgbaImage::from_pixel(20, 40, image::Rgba([shade, 0, 0, 255]));
+            image::Frame::from_parts(pixels, 0, 0, image::Delay::from_numer_denom_ms(100, 1))
+        };
+        let mut gif = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut gif)
+            .encode_frames([frame(1), frame(2)])
+            .expect("a gif");
+        let gif: std::sync::Arc<[u8]> = gif.into();
+        let views = Rc::new(Cell::new(0));
+        let count = views.clone();
+        let picture = crate::Mockup::new(move || {
+            count.set(count.get() + 1);
+            VStack::new()
+                .child(Text::new("text"))
+                .child(Image::from_bytes(std::sync::Arc::clone(&gif)))
+                .into()
+        });
+        let profile = HostProfile {
+            clock: ClockMode::Controlled,
+            ..HostProfile::new(20, 4, CELL)
+        };
+        let mut app = unlogged(HostedApp::new(App::new(), picture, (), profile, ()).expect("app"));
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        // Past the pause that lets a new layout settle before anything animates.
+        for _ in 0..20 {
+            app.advance_clock(Duration::from_millis(100));
+            while app.advance().unwrap() == Wait::Now {
+                shown(&mut app, PresentOutcome::Presented);
+            }
+        }
+
+        let views_before = views.get();
+        let painted = crate::terminal_graphics_metrics();
+        let mut first = None;
+        let mut next = None;
+        for _ in 0..4 {
+            app.advance_clock(Duration::from_millis(100));
+            if app.advance().unwrap() != Wait::Now {
+                continue;
+            }
+            let frame = app.frame().unwrap().expect("a frame for the next picture");
+            let surface = &frame.surfaces[0];
+            assert_eq!(surface.damage, Damage::Rows(&[]));
+            assert!(surface.images_changed);
+            let source = surface.images.placements()[0].source;
+            let generation = frame.generation;
+            app.presented(generation, PresentOutcome::Presented);
+            match first {
+                None => first = Some(source),
+                Some(first) if source != first => next = Some(source),
+                Some(_) => {}
+            }
+        }
+        assert!(first.is_some() && next.is_some(), "both frames showed");
+        assert_eq!(views.get(), views_before);
+        let metrics = crate::terminal_graphics_metrics();
+        assert!(metrics.graphics_direct >= painted.graphics_direct + 2);
+    }
+
     #[test]
     fn semantic_actions_route_as_real_input_through_hosted_app() {
         use crate::automation::SemanticRole;

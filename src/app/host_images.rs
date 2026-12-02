@@ -1,16 +1,19 @@
 //! The images of the retained frame, for a host that draws them itself.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use ratatui::layout::Rect as RRect;
 
 use crate::backend::ratatui_backend::renderers::image::{
-    CellRun, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
+    CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
 };
+use crate::core::node::NodeId;
 use crate::host::{
-    ImagePlacement, ImagePlane, ImageRevision, ImageSourceKey, PixelRect, PixelSize, RegionId,
-    SceneData,
+    ImagePlacement, ImagePlane, ImageRevision, ImageSourceKey, PixelRect, PixelSize, RecolorArea,
+    RecolorKey, RecolorTables, RecoloringId, RegionId, SceneData,
 };
+use crate::widgets::internal::ImageNode;
 
 /// Names of sources that no longer show, kept so that one coming back, such as the next loop of an
 /// animation, is the image a host may still have.
@@ -23,6 +26,8 @@ pub(super) struct HostImages {
     /// Each name, with the scene that last showed it.
     keys: HashMap<SourceIdentity, (ImageSourceKey, u64)>,
     next_key: u64,
+    /// Each recolor, with the scene that last used it, so that its table is worked out once.
+    recolors: HashMap<RecolorKey, (Rc<dyn RecolorTables>, u64)>,
     scenes: u64,
 }
 
@@ -48,7 +53,7 @@ impl HostImages {
     }
 
     /// Take over an owner's images from a paint of `areas`, where that says all there is to know:
-    /// the images are where they were and no backdrop, which a partial paint sees only part of,
+    /// the images are where they were and nothing, which a partial paint sees only part of,
     /// recolors them.
     fn repaint<'a>(
         &mut self,
@@ -56,8 +61,7 @@ impl HostImages {
         areas: &[RRect],
         painted: impl Iterator<Item = &'a RecordedImage> + Clone,
     ) -> bool {
-        let recolored =
-            |image: &RecordedImage| matches!(image.identity, SourceIdentity::Recolored(..));
+        let recolored = |image: &RecordedImage| image.recolor.is_some();
         let mine = |image: &&mut RecordedImage| image.owner.0 == owner;
         let known = self.images.iter().filter(|image| image.owner.0 == owner);
         let count = known.clone().count();
@@ -78,7 +82,7 @@ impl HostImages {
     }
 
     /// Take a pane's new pixels without a paint: `placements` are what it shows now. `false`, and
-    /// nothing taken, unless each is the image recorded at the same place, which nothing recolors.
+    /// nothing taken, unless each is the image recorded at the same place.
     #[cfg(feature = "terminal-images")]
     pub(super) fn refresh(
         &mut self,
@@ -103,6 +107,29 @@ impl HostImages {
             .filter(|image| image.owner.0 == owner);
         for (image, refreshed) in mine.zip(refreshed) {
             image.refresh(refreshed);
+        }
+        true
+    }
+
+    /// Take the frames `Image` widgets show now without a paint. `false`, and nothing taken,
+    /// unless each one's recorded picture is the previous frame of the same source, at the size of
+    /// this one.
+    pub(super) fn next_frames(&mut self, nodes: &[(NodeId, &ImageNode)]) -> bool {
+        let mut frames = Vec::with_capacity(nodes.len());
+        for (owner, node) in nodes {
+            let mine = self.images.iter().enumerate();
+            let mine = mine.filter(|(_, image)| image.owner.0 == *owner);
+            let mine: Vec<_> = mine.collect();
+            let [(index, image)] = mine[..] else {
+                return false;
+            };
+            let Some(frame) = image.next_frame(node) else {
+                return false;
+            };
+            frames.push((index, frame));
+        }
+        for (index, frame) in frames {
+            self.images[index].refresh(frame);
         }
         true
     }
@@ -137,6 +164,7 @@ impl HostImages {
                 )
             });
             let revision = ImageRevision::new(image.revision);
+            let recolored = recoloring(&mut self.recolors, self.scenes, image, cell, &mut scene);
             scene.placements.push(ImagePlacement {
                 source: key,
                 revision,
@@ -149,6 +177,7 @@ impl HostImages {
                     ImagePlane::BelowText
                 },
                 z: image.z,
+                recolored,
             });
             scene.regions.push(region);
             let pixels = previous
@@ -162,8 +191,28 @@ impl HostImages {
         }
         scene.sources.sort_by_key(|(key, _)| *key);
         scene.sources.dedup_by_key(|(key, _)| *key);
+        scene.recolors.sort_by_key(|(key, _)| *key);
+        scene.recolors.dedup_by_key(|(key, _)| *key);
         self.remember(keys);
+        self.retire_recolors();
         scene
+    }
+
+    /// Keep the recolors of this scene, and the most recent of the others.
+    fn retire_recolors(&mut self) {
+        let scene = self.scenes;
+        let shown = (self.recolors.values())
+            .filter(|(_, seen)| *seen == scene)
+            .count();
+        if self.recolors.len() > shown + RETIRED_KEYS {
+            let mut retired: Vec<u64> = (self.recolors.values())
+                .map(|(_, seen)| *seen)
+                .filter(|seen| *seen != scene)
+                .collect();
+            retired.sort_unstable();
+            let cut = retired[retired.len() - RETIRED_KEYS];
+            self.recolors.retain(|_, (_, seen)| *seen >= cut);
+        }
     }
 
     /// Take `shown` as the names of this scene, and keep the most recent of the others.
@@ -183,6 +232,36 @@ impl HostImages {
             self.keys.retain(|_, (_, seen)| *seen >= cut);
         }
     }
+}
+
+/// Where `image` is recolored, added to `scene` with the recolors it needs, which are kept in
+/// `recolors` as used by scene number `current`.
+fn recoloring(
+    recolors: &mut HashMap<RecolorKey, (Rc<dyn RecolorTables>, u64)>,
+    current: u64,
+    image: &RecordedImage,
+    cell: PixelSize,
+    scene: &mut SceneData,
+) -> Option<RecoloringId> {
+    let areas = image.recolor_areas(cell);
+    if areas.is_empty() {
+        return None;
+    }
+    let areas = areas
+        .into_iter()
+        .map(|(rect, layers)| {
+            let key = layers.key();
+            let (tables, seen) = recolors
+                .entry(key)
+                .or_insert_with(|| (RecolorLayers::tables(layers), current));
+            *seen = current;
+            scene.recolors.push((key, Rc::clone(tables)));
+            RecolorArea { rect, recolor: key }
+        })
+        .collect();
+    let id = RecoloringId(u32::try_from(scene.recolorings.len()).unwrap_or(u32::MAX));
+    scene.recolorings.push(areas);
+    Some(id)
 }
 
 /// The part of an image that shows, in pixels. `None` when none of it does.
@@ -257,7 +336,10 @@ mod tests {
 
     use base64::Engine as _;
 
-    use crate::host::{ImagePlane, PixelRect, PixelSize, PresentOutcome, PresentationFrame};
+    use crate::host::{
+        ImagePlacement, ImagePlane, PixelRect, PixelSize, PresentOutcome, PresentationFrame,
+        RecolorTable,
+    };
     use crate::prelude::*;
     use crate::{TerminalCellSize, TerminalScreen, TerminalScreenHandle, TestBackend};
 
@@ -461,37 +543,109 @@ mod tests {
         });
     }
 
+    thread_local! {
+        static DIMMED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    /// Two rows of cells that dim what is under them, while [`DIMMED`] holds.
+    fn dimmed_rows() -> Vec<Element> {
+        if !DIMMED.get() {
+            return Vec::new();
+        }
+        vec![
+            VStack::new()
+                .child(
+                    Canvas::new()
+                        .style(Style::new().dim_by(0.5))
+                        .height(Length::Px(2)),
+                )
+                .child(Spacer::new())
+                .into(),
+        ]
+    }
+
     #[test]
-    fn a_backdrop_recolors_the_image_under_it() {
-        let (_, mut backend) = pane(&image("i=1,z=1", (80, 80), [200, 100, 50]), || {
-            vec![
-                VStack::new()
-                    .child(
-                        Canvas::new()
-                            .style(Style::new().dim_by(0.5))
-                            .height(Length::Px(2)),
-                    )
-                    .child(Spacer::new())
-                    .into(),
-            ]
+    fn a_backdrop_recolors_the_image_under_it_and_leaves_its_pixels() {
+        DIMMED.set(false);
+        let (_, mut backend) = pane(&image("i=1,z=1", (80, 80), [200, 100, 50]), dimmed_rows);
+        let plain = present(&mut backend, |frame| {
+            let placement = frame.surfaces[0].images.placements()[0];
+            assert_eq!(placement.recolored, None);
+            placement
+        });
+
+        DIMMED.set(true);
+        backend.render();
+        present(&mut backend, |frame| {
+            let images = frame.surfaces[0].images;
+            let placement = images.placements()[0];
+            // The host keeps what it made of the pixels.
+            assert_eq!(
+                (placement.source, placement.revision),
+                (plain.source, plain.revision)
+            );
+            let areas = images.recoloring(placement.recolored.expect("recolored"));
+            assert_eq!(areas.len(), 1);
+            assert_eq!(areas[0].rect, rect(0, 0, 80, 40), "two rows of cells");
+            let recolor = images.recolor(areas[0].recolor).expect("its table");
+            let RecolorTable::Channels(channels) = recolor.table() else {
+                panic!("dimming works channel by channel");
+            };
+            let [r, g, b] = channels;
+            assert_eq!((r[200], g[100], b[50]), (100, 50, 25));
+            let source = images.source(placement.source).unwrap();
+            assert_eq!(&source.pixels().unwrap().data()[..4], [200, 100, 50, 255]);
+        });
+        DIMMED.set(true);
+    }
+
+    #[test]
+    fn a_pane_s_new_picture_under_a_backdrop_is_recolored_without_a_paint() {
+        DIMMED.set(true);
+        let (pane, mut backend) = pane(&image("i=1,p=1", (80, 80), [1, 2, 3]), dimmed_rows);
+        let first = present(&mut backend, |frame| {
+            frame.surfaces[0].images.placements()[0]
+        });
+        assert!(first.recolored.is_some());
+
+        let next = image("i=1,p=1", (80, 80), [4, 5, 6]);
+        pane.screen
+            .borrow_mut()
+            .process_bytes(format!("\x1b[H{next}").as_bytes());
+        backend.refresh_live_terminals();
+        present(&mut backend, |frame| {
+            let surface = &frame.surfaces[0];
+            assert_eq!(surface.damage, crate::host::Damage::Rows(&[]));
+            let next = surface.images.placements()[0];
+            assert_ne!(next.revision, first.revision);
+            let recolored = |placement: ImagePlacement| {
+                surface.images.recoloring(placement.recolored.unwrap())[0].rect
+            };
+            assert_eq!(recolored(next), rect(0, 0, 80, 40));
+        });
+    }
+
+    /// Layers that mix channels recolor through a cube.
+    #[test]
+    fn an_elevating_backdrop_recolors_through_a_cube() {
+        let (_, mut backend) = pane(&image("i=1,z=1", (80, 80), [1, 2, 3]), || {
+            vec![Canvas::new().style(Style::new().elevate_by(0.5)).into()]
         });
         present(&mut backend, |frame| {
             let images = frame.surfaces[0].images;
             let placement = images.placements()[0];
-            let source = images.source(placement.source).unwrap();
-            let pixels = source.pixels().unwrap();
-            let pixel = |row: usize| {
-                let start = row * pixels.stride();
-                pixels.data()[start..start + 3].to_vec()
+            let areas = images.recoloring(placement.recolored.expect("recolored"));
+            assert_eq!(areas.len(), 1);
+            assert_eq!(areas[0].rect, rect(0, 0, 80, 80));
+            let recolor = images.recolor(areas[0].recolor).expect("its table");
+            let RecolorTable::Cube(cube) = recolor.table() else {
+                panic!("elevating mixes channels");
             };
-            let rows: Vec<_> = (0..80).map(pixel).collect();
-            let dimmed = rows.iter().filter(|rgb| rgb[..] == [100, 50, 25]).count();
-            let plain = rows.iter().filter(|rgb| rgb[..] == [200, 100, 50]).count();
-            assert_eq!(
-                (dimmed, plain),
-                (40, 40),
-                "two rows of cells each: {rows:?}"
-            );
+            let levels = RecolorTable::CUBE_LEVELS;
+            assert_eq!(cube.len(), levels.pow(3));
+            // Levels 10, 20 and 30, at their middles.
+            let (r, g, b) = Color::Rgb(42, 82, 122).elevate_by(0.5).to_rgb().unwrap();
+            assert_eq!(cube[(10 * levels + 20) * levels + 30], [r, g, b]);
         });
     }
 

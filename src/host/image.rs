@@ -43,6 +43,26 @@ pub enum ImagePlane {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RegionId(pub(crate) u32);
 
+/// Names the parts of a placement that what is drawn over it recolors, in one [`ImageScene`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RecoloringId(pub(crate) u32);
+
+/// Names one recolor across frames, and never another one: the same key is the same
+/// [`RecolorTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RecolorKey(pub(crate) u64);
+
+/// Part of a placement that a recolor applies to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct RecolorArea {
+    /// Where, in the surface's pixels, inside the placement's destination. Areas of one placement
+    /// do not overlap.
+    pub rect: PixelRect,
+    /// What its pixels become.
+    pub recolor: RecolorKey,
+}
+
 /// One image drawn in a surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -61,6 +81,9 @@ pub struct ImagePlacement {
     pub plane: ImagePlane,
     /// Stacking order within the plane, lowest first.
     pub z: i32,
+    /// The parts of [`Self::dest`] that what is drawn over the image recolors, such as a modal's
+    /// dimming backdrop. `None` when nothing does.
+    pub recolored: Option<RecoloringId>,
 }
 
 /// The images of a surface.
@@ -82,6 +105,21 @@ impl<'a> ImageScene<'a> {
     pub fn region(&self, region: RegionId) -> &'a [PixelRect] {
         let index = usize::try_from(region.0).unwrap_or(usize::MAX);
         self.0.regions.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where a placement of this scene is recolored. See [`ImagePlacement::recolored`].
+    pub fn recoloring(&self, recoloring: RecoloringId) -> &'a [RecolorArea] {
+        let index = usize::try_from(recoloring.0).unwrap_or(usize::MAX);
+        self.0.recolorings.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    /// A recolor an area of this scene names. A host that already has it needs nothing from it.
+    pub fn recolor(&self, recolor: RecolorKey) -> Option<ImageRecolor> {
+        let recolors = &self.0.recolors;
+        let index = recolors
+            .binary_search_by_key(&recolor, |(key, _)| *key)
+            .ok()?;
+        Some(ImageRecolor(Rc::clone(&recolors[index].1)))
     }
 
     /// An image placed in this scene, at its placement's revision. A host that already has the
@@ -120,6 +158,43 @@ impl fmt::Debug for ImageScene<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.placements()).finish()
     }
+}
+
+/// One recolor, which a host may keep as long as it draws with it.
+#[derive(Clone)]
+pub struct ImageRecolor(Rc<dyn RecolorTables>);
+
+impl ImageRecolor {
+    /// What each color becomes. Worked out at most once per recolor, on the first call.
+    pub fn table(&self) -> RecolorTable<'_> {
+        self.0.table()
+    }
+}
+
+impl fmt::Debug for ImageRecolor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImageRecolor").finish_non_exhaustive()
+    }
+}
+
+/// What a recolor makes of a pixel's color: 8-bit sRGB, not premultiplied, as [`ImagePixels`]
+/// holds it. Alpha stays as it is. The table recolors a pixel exactly as the cells over it recolor
+/// a background of its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecolorTable<'a> {
+    /// Each channel on its own: value `v` of red, green or blue becomes `channels[0][v]`,
+    /// `channels[1][v]` or `channels[2][v]`.
+    Channels(&'a [[u8; 256]; 3]),
+    /// The channels together, at [`RecolorTable::CUBE_LEVELS`] levels each: a color whose channels
+    /// fall in levels `r`, `g` and `b` (`value * CUBE_LEVELS / 256`) becomes entry
+    /// `(r * CUBE_LEVELS + g) * CUBE_LEVELS + b`, which is what the middle of those levels
+    /// becomes. A color is at most two values from that middle.
+    Cube(&'a [[u8; 3]]),
+}
+
+impl RecolorTable<'_> {
+    /// Levels per channel of a [`RecolorTable::Cube`].
+    pub const CUBE_LEVELS: usize = 64;
 }
 
 /// Decoded pixels: 8-bit RGBA, not premultiplied, rows from the top.
@@ -171,20 +246,30 @@ pub(crate) trait SourcePixels {
     fn pixels(&self) -> Option<ImagePixels<'_>>;
 }
 
+/// A recolor a scene can be asked for.
+pub(crate) trait RecolorTables {
+    fn table(&self) -> RecolorTable<'_>;
+}
+
 /// What an [`ImageScene`] reads.
 #[derive(Clone, Default)]
 pub(crate) struct SceneData {
     pub(crate) placements: Vec<ImagePlacement>,
     pub(crate) regions: Vec<Vec<PixelRect>>,
+    pub(crate) recolorings: Vec<Vec<RecolorArea>>,
     /// By key.
     pub(crate) sources: Vec<(ImageSourceKey, Rc<dyn SourcePixels>)>,
+    /// By key.
+    pub(crate) recolors: Vec<(RecolorKey, Rc<dyn RecolorTables>)>,
 }
 
 impl SceneData {
     /// Whether a host that drew `other` has drawn this.
     #[cfg(feature = "image")]
     pub(crate) fn draws_like(&self, other: &Self) -> bool {
-        self.placements == other.placements && self.regions == other.regions
+        self.placements == other.placements
+            && self.regions == other.regions
+            && self.recolorings == other.recolorings
     }
 }
 

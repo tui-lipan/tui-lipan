@@ -822,6 +822,8 @@ impl<C: Component> AppRunner<C> {
                     DirtyLevel::TerminalPaintOnly | DirtyLevel::TerminalGraphicsOnly => {
                         return Ok(false);
                     }
+                    #[cfg(feature = "image")]
+                    DirtyLevel::ImageFramesOnly => return Ok(false),
                 }
 
                 if pass + 1 == RENDER_STABILITY_MAX_PASSES {

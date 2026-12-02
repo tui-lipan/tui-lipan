@@ -23,12 +23,12 @@ pub use frame::{
 pub(crate) use gate::HostGate;
 pub use gate::{HostHandle, PanePolicy};
 pub(crate) use image::SceneData;
-#[cfg(feature = "image")]
-pub(crate) use image::SourcePixels;
 pub use image::{
-    ImagePixels, ImagePlacement, ImagePlane, ImageRevision, ImageScene, ImageSource,
-    ImageSourceKey, RegionId,
+    ImagePixels, ImagePlacement, ImagePlane, ImageRecolor, ImageRevision, ImageScene, ImageSource,
+    ImageSourceKey, RecolorArea, RecolorKey, RecolorTable, RecoloringId, RegionId,
 };
+#[cfg(feature = "image")]
+pub(crate) use image::{RecolorTables, SourcePixels};
 pub use profile::HostProfile;
 pub use reply::Reply;
 pub use services::{
