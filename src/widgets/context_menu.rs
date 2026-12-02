@@ -1736,6 +1736,7 @@ fn entry_to_list_item(
                     }
                 }),
                 expanded: None,
+                level: None,
             })
         }
         ContextMenuEntry::Submenu(sub) => {
@@ -1782,6 +1783,7 @@ fn entry_to_list_item(
                 description: None,
                 expanded: Some(submenu_open && !disabled),
                 checked: None,
+                level: None,
             })
         }
     }

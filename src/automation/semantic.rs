@@ -346,6 +346,8 @@ pub struct SemanticNode {
     pub selected: Option<bool>,
     /// Expansion state where applicable.
     pub expanded: Option<bool>,
+    /// 1-based hierarchical level (for tree items and headings).
+    pub level: Option<usize>,
     /// Checked state where applicable.
     pub checked: Option<SemanticChecked>,
     /// Layout bounds before clipping.
@@ -561,6 +563,7 @@ pub(crate) fn project_semantic_tree(
             modal: false,
             selected: None,
             expanded: None,
+            level: None,
             checked: None,
             bounds: viewport,
             clipped_bounds: viewport,
@@ -619,6 +622,11 @@ fn inherit_portal_semantics(node: &mut SemanticNode, root: &Node, placeholder: &
         && let Some(live) = placeholder.semantic_live
     {
         node.live = live;
+    }
+    if root.semantic_level.is_none()
+        && let Some(level) = placeholder.semantic_level
+    {
+        node.level = Some(level);
     }
 }
 
@@ -711,6 +719,7 @@ fn project_node(
         modal,
         selected,
         expanded,
+        level: node.semantic_level,
         checked,
         bounds: node.rect,
         clipped_bounds,
@@ -932,6 +941,14 @@ fn synthetic_semantic_children(
                         synth.description = sem.description.as_ref().map(ToString::to_string);
                         synth.expanded = sem.expanded;
                         synth.checked = sem.checked;
+                        synth.level = sem.level;
+                        if role == SemanticRole::TreeItem && item_enabled {
+                            if sem.expanded == Some(false) {
+                                synth.actions.push(SemanticAction::Expand);
+                            } else if sem.expanded == Some(true) {
+                                synth.actions.push(SemanticAction::Collapse);
+                            }
+                        }
                     }
                     synth
                 })
@@ -1217,6 +1234,7 @@ fn synthetic_node(
         modal: false,
         selected,
         expanded: None,
+        level: None,
         checked: None,
         bounds,
         clipped_bounds,
@@ -2535,5 +2553,126 @@ mod tests {
             .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Move to"))
             .expect("Move to submenu item");
         assert_eq!(submenu.expanded, Some(false));
+    }
+
+    #[test]
+    fn tree_and_file_tree_expose_tree_items_with_expanded_and_level() {
+        use crate::prelude::*;
+        use crate::{FileTree, FileTreeDirectoryListing, FileTreeEntry, FileTreeEntrySource};
+
+        struct TreeApp;
+        impl Component for TreeApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                let plain = Tree::forest([
+                    TreeNode::new("src")
+                        .expanded(true)
+                        .child(TreeNode::new("lib.rs")),
+                    TreeNode::new("tests")
+                        .expanded(false)
+                        .child(TreeNode::new("it.rs")),
+                ])
+                .height(Length::Px(5));
+
+                let composed = Tree::forest([TreeNode::new(
+                    ListItem::new("Session A").content(Text::new("Session A")),
+                )
+                .expanded(true)
+                .child(TreeNode::new(
+                    ListItem::new("Pane 1").content(Text::new("Pane 1")),
+                ))])
+                .height(Length::Px(4));
+
+                let files = FileTree::new("/repo")
+                    .entry_source(FileTreeEntrySource::provided([
+                        FileTreeDirectoryListing::new(
+                            ".",
+                            [
+                                FileTreeEntry::directory("crates"),
+                                FileTreeEntry::file("Cargo.toml"),
+                            ],
+                        ),
+                        FileTreeDirectoryListing::new("crates", [FileTreeEntry::file("main.rs")]),
+                    ]))
+                    .height(Length::Px(6));
+
+                VStack::new()
+                    .child(plain)
+                    .child(composed)
+                    .child(files)
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TreeApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 50,
+                h: 20,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let tree_items: Vec<(&str, Option<bool>, Option<usize>)> = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::TreeItem)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.expanded, n.level))
+            .collect();
+
+        // Plain Tree: src (expanded, L1), lib.rs (leaf, L2), tests (collapsed, L1).
+        assert!(
+            tree_items.contains(&("src", Some(true), Some(1))),
+            "plain expanded branch missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("lib.rs", None, Some(2))),
+            "plain leaf child missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("tests", Some(false), Some(1))),
+            "plain collapsed branch missing: {tree_items:?}"
+        );
+
+        // Composed Tree: Session A (expanded, L1), Pane 1 (leaf, L2).
+        assert!(
+            tree_items.contains(&("Session A", Some(true), Some(1))),
+            "composed branch missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("Pane 1", None, Some(2))),
+            "composed leaf missing: {tree_items:?}"
+        );
+
+        // FileTree: repo root / crates directory / Cargo.toml expose TreeItem + expanded + level.
+        assert!(
+            tree_items
+                .iter()
+                .any(|(name, exp, lvl)| name.contains("crates")
+                    && *exp == Some(false)
+                    && lvl.is_some()),
+            "FileTree directory missing TreeItem/expanded/level: {tree_items:?}"
+        );
+        assert!(
+            tree_items
+                .iter()
+                .any(|(name, exp, lvl)| name.contains("Cargo.toml")
+                    && exp.is_none()
+                    && lvl.is_some()),
+            "FileTree file missing TreeItem/level: {tree_items:?}"
+        );
     }
 }

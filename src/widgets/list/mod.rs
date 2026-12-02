@@ -609,6 +609,7 @@ pub(crate) struct ListItemSemantic {
     pub description: Option<Arc<str>>,
     pub expanded: Option<bool>,
     pub checked: Option<crate::automation::SemanticChecked>,
+    pub level: Option<usize>,
 }
 
 /// A list item.
