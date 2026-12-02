@@ -88,6 +88,49 @@ pub struct DraggableTabBarNode {
 }
 
 impl DraggableTabBarNode {
+    /// Returns the displayed tab order, labels (with `position_label` applied, including across any
+    /// active `pending_swap` drag preview), and effective selected index.
+    pub(crate) fn displayed_tabs(&self) -> (Vec<DraggableTab>, Option<usize>) {
+        let mut tabs = self.tabs.to_vec();
+        let mut selected = self.selected;
+        let swapped = if let Some((from, to)) = self.pending_swap
+            && from < tabs.len()
+            && to < tabs.len()
+            && from != to
+        {
+            let moved = tabs.remove(from);
+            tabs.insert(to, moved);
+            selected = selected.map(|active| {
+                if active == from {
+                    to
+                } else if from < to && active > from && active <= to {
+                    active.saturating_sub(1)
+                } else if to < from && active >= to && active < from {
+                    active.saturating_add(1)
+                } else {
+                    active
+                }
+            });
+            Some((from.min(to), from.max(to)))
+        } else {
+            None
+        };
+        if let Some(format) = &self.position_label {
+            for (position, tab) in tabs.iter_mut().enumerate() {
+                if let Some(base) = &tab.base_label {
+                    if swapped.is_some_and(|(first, last)| position >= first && position <= last) {
+                        tab.label = format(position, base);
+                    }
+                } else {
+                    let base = tab.label.clone();
+                    tab.label = format(position, &base);
+                    tab.base_label = Some(base);
+                }
+            }
+        }
+        (tabs, selected)
+    }
+
     /// Smallest requested animation interval among animated per-tab effects, if any.
     pub(crate) fn animated_effect_interval(&self) -> Option<std::time::Duration> {
         crate::style::effects_animation_interval(

@@ -853,36 +853,7 @@ pub(crate) fn render_draggable_tab_bar_node(
     let hover_style = resolve_slot(theme, ThemeRole::Hover, &node.hover_style);
     let tab_hover_style = resolve_slot(theme, ThemeRole::ItemHover, &node.tab_hover_style);
     let active_style = resolve_slot(theme, ThemeRole::Selection, &node.active_style);
-    let mut tabs = node.tabs.to_vec();
-    let mut selected = node.selected;
-    if let Some((from, to)) = node.pending_swap
-        && from < tabs.len()
-        && to < tabs.len()
-        && from != to
-    {
-        let moved = tabs.remove(from);
-        tabs.insert(to, moved);
-        selected = selected.map(|active| {
-            if active == from {
-                to
-            } else if from < to && active > from && active <= to {
-                active.saturating_sub(1)
-            } else if to < from && active >= to && active < from {
-                active.saturating_add(1)
-            } else {
-                active
-            }
-        });
-        // A slot label names where a tab is, so the tabs the preview moved name their new slots.
-        if let Some(format) = &node.position_label {
-            let (first, last) = (from.min(to), from.max(to));
-            for (position, tab) in tabs.iter_mut().enumerate().take(last + 1).skip(first) {
-                if let Some(base) = &tab.base_label {
-                    tab.label = format(position, base);
-                }
-            }
-        }
-    }
+    let (mut tabs, selected) = node.displayed_tabs();
     for tab in &mut tabs {
         if let Some(spinner) = tab
             .leading

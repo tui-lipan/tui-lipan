@@ -1107,12 +1107,13 @@ fn synthetic_semantic_children(
         }
         NodeKind::DraggableTabBar(tabs) => {
             let content = node.rect.inner(tabs.border, tabs.padding);
+            let (displayed, selected) = tabs.displayed_tabs();
             let layout = crate::widgets::DraggableTabBar::viewport_layout(
-                &tabs.tabs,
+                &displayed,
                 &tabs.display_options(),
                 &tabs.viewport_options(usize::from(content.w)),
             );
-            tabs.tabs
+            displayed
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
@@ -1132,7 +1133,7 @@ fn synthetic_semantic_children(
                         id,
                         SemanticRole::Tab,
                         Some(tab.label.to_string()),
-                        Some(tabs.selected == Some(index)),
+                        Some(selected == Some(index)),
                         Rect {
                             x: content
                                 .x
@@ -2110,6 +2111,84 @@ mod tests {
         assert!(
             tree.nodes().any(|n| n.role == SemanticRole::Image),
             "AsciiCanvas should remain SemanticRole::Image"
+        );
+    }
+
+    #[test]
+    fn draggable_tab_bar_semantic_names_include_position_label() {
+        use crate::prelude::*;
+
+        struct TabBarApp;
+        impl Component for TabBarApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                DraggableTabBar::new()
+                    .tabs([DraggableTab::new("dev"), DraggableTab::new("ops")])
+                    .selected(1)
+                    .position_label(|slot, base| format!("{}:{base}", slot + 1).into())
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TabBarApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 3,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let tabs: Vec<(&str, Option<bool>)> = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Tab)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.selected))
+            .collect();
+        assert_eq!(tabs, vec![("1:dev", Some(false)), ("2:ops", Some(true))]);
+
+        // Also verify pending_swap drag preview renumbers slot labels and selected index.
+        let bar_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::TabList)
+            .and_then(|n| n.runtime_node)
+            .expect("tab bar node");
+        let mut swapped_tree = backend.runner.core.tree.clone();
+        if let NodeKind::DraggableTabBar(bar) = &mut swapped_tree.node_mut(bar_id).kind {
+            bar.pending_swap = Some((1, 0));
+        }
+        let preview = project_semantic_tree(
+            &swapped_tree,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 3,
+            },
+            None,
+            2,
+        );
+        let preview_tabs: Vec<(&str, Option<bool>)> = preview
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Tab)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.selected))
+            .collect();
+        assert_eq!(
+            preview_tabs,
+            vec![("1:ops", Some(true)), ("2:dev", Some(false))]
         );
     }
 }
