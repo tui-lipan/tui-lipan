@@ -241,7 +241,7 @@ fn settle_cell(cell: &mut BufferCell, link: Option<&(u64, Hyperlink)>) -> Option
             Some(shape_from(carried)).filter(|shape| *shape != UnderlineStyle::Single);
     }
     if carried & FRAME_COLOR != 0 {
-        extra.underline_color = Some(cell.underline_color).filter(|_| underlined);
+        extra.underline_color = underlined.then_some(cell.underline_color);
         cell.underline_color = RColor::Reset;
     }
     if carried & LINKED != 0

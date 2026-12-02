@@ -512,7 +512,7 @@ impl<C: Component> AppRunner<C> {
         let mouse_enabled = app.mouse_enabled.unwrap_or(!inline_mode);
         let mouse_capture_requested = Rc::new(Cell::new(mouse_enabled));
         let host_terminal_color_refresh_enabled = app.live_host_terminal_colors || app.system_theme;
-        let clipboard_config = app.clipboard_config;
+        let clipboard_config = app.clipboard_config.unwrap_or_default();
         let system_provider: Box<dyn ClipboardProvider> = app
             .clipboard_provider
             .unwrap_or_else(crate::clipboard::platform_provider);

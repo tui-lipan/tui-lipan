@@ -430,7 +430,7 @@ pub struct App {
     pub(crate) toast_placement: ToastPlacement,
     pub(crate) toast_gap: u16,
     pub(crate) toast_margin: Padding,
-    pub(crate) clipboard_config: ClipboardConfig,
+    pub(crate) clipboard_config: Option<ClipboardConfig>,
     pub(crate) keymap_path: Option<PathBuf>,
     pub(crate) framework_keymap: FrameworkKeymap,
     pub(crate) user_keymap_policy: UserKeymapPolicy,
@@ -472,7 +472,7 @@ impl Default for App {
             toast_placement: ToastPlacement::default(),
             toast_gap: 1,
             toast_margin: Padding::BORDER,
-            clipboard_config: ClipboardConfig::default(),
+            clipboard_config: None,
             keymap_path: None,
             framework_keymap: FrameworkKeymap::default(),
             user_keymap_policy: UserKeymapPolicy::default(),
@@ -655,7 +655,7 @@ impl App {
 
     /// Configure clipboard behavior.
     pub fn clipboard_config(mut self, config: ClipboardConfig) -> Self {
-        self.clipboard_config = config;
+        self.clipboard_config = Some(config);
         self
     }
 

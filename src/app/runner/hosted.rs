@@ -80,8 +80,14 @@ impl<C: Component> HostedApp<C> {
         app.live_host_terminal_colors = true;
         let asks_host = app.clipboard_provider.is_none();
         if asks_host {
+            let has_primary = services.has_primary_selection();
             // Until there is an app whose gate it can ask through.
-            app.clipboard_provider = Some(Box::new(Primary(services.has_primary_selection())));
+            app.clipboard_provider = Some(Box::new(Primary(has_primary)));
+            if app.clipboard_config.is_none() {
+                app.clipboard_config = Some(
+                    crate::clipboard::ClipboardConfig::for_primary_selection(has_primary),
+                );
+            }
         }
         let mut runner = AppRunner::with_clock(app, component, props, profile.clock);
         runner.surface = SurfaceDriver::new(SurfaceMode::Fullscreen);
@@ -1308,6 +1314,30 @@ mod tests {
         slow.answer("picked");
         settle(&mut app);
         assert_eq!(app.runner.core.ctx.state, ["", "picked!"]);
+
+        // An explicit clipboard config keeps primary selection off even when the host offers it.
+        let slow = Slow::default();
+        let mut app = HostedApp::new(
+            App::new()
+                .focus_policy(crate::FocusPolicy::Auto)
+                .clipboard_config(crate::clipboard::ClipboardConfig::for_primary_selection(
+                    false,
+                )),
+            Two,
+            (),
+            HostProfile::new(30, 4, CELL),
+            slow.clone(),
+        )
+        .expect("app");
+        settle(&mut app);
+        for kind in [
+            HostPointerKind::Down(crate::core::event::MouseButton::Middle),
+            HostPointerKind::Up(crate::core::event::MouseButton::Middle),
+        ] {
+            app.dispatch(HostEvent::Pointer(HostPointer::new(kind, 2, 1)));
+        }
+        settle(&mut app);
+        assert!(slow.reads.borrow().is_empty());
     }
 
     #[test]

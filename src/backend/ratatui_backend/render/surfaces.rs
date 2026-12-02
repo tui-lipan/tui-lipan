@@ -151,7 +151,9 @@ pub(crate) fn render_host_surfaces(
     painted_rev.reverse();
 
     // Promote animating base-tree panes when no merged overlay sits above surface 0.
+    #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
     let mut promoted_pane_ids: Vec<NodeId> = Vec::new();
+    #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
     let mut painted_panes: Vec<LocalOverlayResult> = Vec::new();
     #[cfg(feature = "terminal")]
     if split_start == 0 && !pane_candidates.is_empty() {

@@ -87,10 +87,8 @@ pub struct ClipboardConfig {
     pub copy_feedback: CopyFeedback,
 }
 
-impl Default for ClipboardConfig {
-    fn default() -> Self {
-        let enable_primary_selection = cfg!(target_os = "linux")
-            && (std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok());
+impl ClipboardConfig {
+    pub(crate) fn for_primary_selection(enable_primary_selection: bool) -> Self {
         let paste_shift_insert_behavior = if enable_primary_selection {
             PasteShiftInsertBehavior::PrimarySelection
         } else {
@@ -119,6 +117,14 @@ impl Default for ClipboardConfig {
             paste_max_image_bytes: 10_000_000,
             copy_feedback: CopyFeedback::default(),
         }
+    }
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        let enable_primary_selection = cfg!(target_os = "linux")
+            && (std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok());
+        Self::for_primary_selection(enable_primary_selection)
     }
 }
 
