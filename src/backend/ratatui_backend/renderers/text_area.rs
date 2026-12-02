@@ -1910,7 +1910,14 @@ pub(crate) fn render_text_area(
                     && cy >= rrect.y as i16
                     && cy < (rrect.y as i32 + rrect.height as i32) as i16
                 {
-                    caret.place(f, ratatui::layout::Position::new(cx as u16, cy as u16));
+                    let position = ratatui::layout::Position::new(cx as u16, cy as u16);
+                    caret.place(f, position);
+                    let content_end = i32::from(content_x) + i32::from(content_rect_width);
+                    let end = content_end.min(i32::from(rrect.x) + i32::from(rrect.width));
+                    crate::backend::ratatui_backend::render::preedit::text_line(
+                        position,
+                        u16::try_from(end.max(0)).unwrap_or(u16::MAX),
+                    );
                 }
             }
         }

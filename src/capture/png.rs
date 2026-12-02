@@ -196,21 +196,27 @@ fn draw_capture_cursor(
         && cursor.x < frame.width
         && cursor.y < frame.height
     {
-        let idx = usize::from(cursor.y)
-            .saturating_mul(columns)
-            .saturating_add(usize::from(cursor.x));
-        // The cursor covers the whole glyph it sits on, both columns of a wide one.
-        let cell_rect = layout
+        let row = usize::from(cursor.y).saturating_mul(columns);
+        // The cursor covers the whole glyph it sits on, both columns of a wide one, also when a
+        // program put it on the second.
+        let (idx, cell_rect) = layout
             .iter()
-            .find(|&&(cell_idx, ..)| cell_idx == idx)
+            .find(|&&(cell_idx, x, rect)| {
+                cell_idx / columns.max(1) == usize::from(cursor.y)
+                    && x <= cursor.x
+                    && u32::from(cursor.x - x).saturating_mul(final_cell_width) < rect.width
+            })
             .map_or(
-                CellPixels {
-                    x0: u32::from(cursor.x).saturating_mul(final_cell_width),
-                    y0: u32::from(cursor.y).saturating_mul(final_cell_height),
-                    width: final_cell_width,
-                    height: final_cell_height,
-                },
-                |&(_, _, rect)| rect,
+                (
+                    row.saturating_add(usize::from(cursor.x)),
+                    CellPixels {
+                        x0: u32::from(cursor.x).saturating_mul(final_cell_width),
+                        y0: u32::from(cursor.y).saturating_mul(final_cell_height),
+                        width: final_cell_width,
+                        height: final_cell_height,
+                    },
+                ),
+                |&(cell_idx, _, rect)| (cell_idx, rect),
             );
         let cell = cells.get(idx);
         let cell_style = cell.map(|cell| effective_colors(cell, options));
@@ -1005,6 +1011,34 @@ mod tests {
         let bar = cursor_pixels(" ", at().shape(CursorShape::Bar));
         assert!(lit(&bar, 0, 8, white) && lit(&bar, 1, 8, white));
         assert!(!lit(&bar, 4, 8, white) && !lit(&bar, 7, 15, white));
+    }
+
+    #[test]
+    fn a_cursor_on_either_column_of_a_wide_glyph_covers_both() {
+        use super::super::CursorState;
+        let white = (255, 255, 255);
+        for column in [0, 1] {
+            for shape in [
+                CursorShape::Block,
+                CursorShape::HollowBlock,
+                CursorShape::Underline,
+            ] {
+                let mut frame = row_of(&["界", ""], Color::Black);
+                frame.cells[0].fg = Color::White;
+                frame.cursor = Some(CursorState::new(column, 0).shape(shape));
+                let options = PngOptions {
+                    scale: 1,
+                    text_renderer: PngTextRenderer::Bitmap,
+                    ..PngOptions::default()
+                };
+                let png = encode_frame(&frame, &options).expect("encode");
+                let image = image::load_from_memory(&png).expect("decode").to_rgb8();
+                assert!(
+                    lit(&image, 1, 15, white) && lit(&image, 14, 15, white),
+                    "{shape:?} on column {column}"
+                );
+            }
+        }
     }
 
     #[test]

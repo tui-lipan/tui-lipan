@@ -122,8 +122,11 @@ these, and the run loop sees nothing else of it.
   program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
   takes it. Report what was entered as this or as keys, not both.
 - `Preedit` is what an input method composes. The focused `Input`, `TextArea` or terminal pane
-  shows it underlined at its caret, which moves to the input method's cursor, and the caret area
-  the host is told follows it. It is never typed and never reaches a pane's program: the input
+  shows it underlined at its caret, which moves to the start of the input method's cursor, and the
+  caret area the host is told follows it. A cursor that spans text, the clause being converted,
+  shows in the theme's text selection style. In an `Input` or `TextArea` the rest of the line moves
+  right to make room; in a pane it covers the cells after the program's cursor, as terminals draw
+  it. A blinking caret stays lit while it shows. It is never typed and never reaches a pane's program: the input
   method commits with `Text`, and empty preedit text clears it. A preedit belongs to the widget
   that had the focus.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
