@@ -99,6 +99,10 @@ impl Screen for HostScreen {
         runner: &mut AppRunner<C>,
         refresh: &LiveTerminalRefresh,
     ) -> Result<bool> {
+        #[cfg(feature = "terminal-images")]
+        if runner.refresh_host_graphics(refresh, self.cell) {
+            return Ok(true);
+        }
         let Some(plan) = runner.plan_host_graphics(refresh, self.area()) else {
             return Ok(false);
         };
@@ -211,6 +215,40 @@ impl<C: Component> AppRunner<C> {
     fn finish_host_paint(&mut self, area: RatatuiRect, caret: Option<Position>) {
         self.frame_rendered = true;
         self.set_presented_cursor(area, caret);
+    }
+
+    /// Hand the host new pictures of panes nothing else changed in, without painting, when each
+    /// shows where it was painted.
+    #[cfg(feature = "terminal-images")]
+    fn refresh_host_graphics(&mut self, refresh: &LiveTerminalRefresh, cell: PixelSize) -> bool {
+        if !refresh.text_damage.is_empty() || refresh.graphics_only.len() != refresh.damage.len() {
+            return false;
+        }
+        let panes: Option<Vec<_>> = (refresh.graphics_only.iter())
+            .map(|id| match &self.core.tree.node(*id).kind {
+                NodeKind::Terminal(node) => Some((
+                    *id,
+                    crate::widgets::unoccluded_terminal_images(&node.images),
+                )),
+                _ => None,
+            })
+            .collect();
+        let Some(panes) = panes else {
+            return false;
+        };
+        if !self.presentation.refresh_images(&panes, cell) {
+            return false;
+        }
+        let tokens = (refresh.graphics_only.iter())
+            .filter_map(|id| match &self.core.tree.node(*id).kind {
+                NodeKind::Terminal(node) => node.presentation,
+                _ => None,
+            })
+            .collect();
+        self.presentation.hold_tokens(tokens);
+        self.frame_rendered = true;
+        crate::core::terminal_metrics::update(|metrics| metrics.graphics_direct += 1);
+        true
     }
 
     /// The least to paint for new pictures of panes nothing else changed in. A paint of any row of a

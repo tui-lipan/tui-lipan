@@ -77,6 +77,36 @@ impl HostImages {
         true
     }
 
+    /// Take a pane's new pixels without a paint: `placements` are what it shows now. `false`, and
+    /// nothing taken, unless each is the image recorded at the same place, which nothing recolors.
+    #[cfg(feature = "terminal-images")]
+    pub(super) fn refresh(
+        &mut self,
+        owner: crate::core::node::NodeId,
+        placements: &[crate::widgets::TerminalImagePlacement],
+        cell: PixelSize,
+    ) -> bool {
+        let mine = || self.images.iter().filter(|image| image.owner.0 == owner);
+        if mine().count() != placements.len() {
+            return false;
+        }
+        let refreshed: Option<Vec<_>> = mine()
+            .zip(placements)
+            .map(|(image, placement)| image.refreshed(placement, cell))
+            .collect();
+        let Some(refreshed) = refreshed else {
+            return false;
+        };
+        let mine = self
+            .images
+            .iter_mut()
+            .filter(|image| image.owner.0 == owner);
+        for (image, refreshed) in mine.zip(refreshed) {
+            image.refresh(refreshed);
+        }
+        true
+    }
+
     /// The scene a host draws, which differs from `previous` only where a host would.
     pub(super) fn scene(&mut self, cell: PixelSize, previous: &SceneData) -> SceneData {
         self.scenes += 1;

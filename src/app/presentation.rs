@@ -332,6 +332,31 @@ impl Presentation {
         }
     }
 
+    /// Take panes' new pixels without a paint, for a host whose frame has not moved otherwise.
+    /// `false` unless each pane shows its images where they were painted.
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn refresh_images(
+        &mut self,
+        panes: &[(
+            crate::core::node::NodeId,
+            Vec<crate::widgets::TerminalImagePlacement>,
+        )],
+        cell: PixelSize,
+    ) -> bool {
+        if self.frame.is_none() {
+            return false;
+        }
+        for (owner, placements) in panes {
+            if !self.images.refresh(*owner, placements, cell) {
+                return false;
+            }
+        }
+        let scene = self.images.scene(cell, &self.scene);
+        self.pending.images |= !scene.draws_like(&self.scene);
+        self.scene = scene;
+        true
+    }
+
     /// The images a host would draw, and where each shows.
     #[cfg(all(test, feature = "terminal-images"))]
     pub(crate) fn scene_for_test(

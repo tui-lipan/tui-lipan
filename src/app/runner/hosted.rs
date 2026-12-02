@@ -1451,7 +1451,7 @@ mod tests {
 
     #[cfg(feature = "terminal-images")]
     #[test]
-    fn a_pane_s_new_picture_wakes_the_host_and_paints_nothing_else() {
+    fn a_pane_s_new_picture_wakes_the_host_and_paints_nothing() {
         use crate::{TerminalCellSize, TerminalScreen, TerminalScreenHandle};
         use base64::Engine as _;
 
@@ -1494,6 +1494,7 @@ mod tests {
             wakes.fetch_add(1, Ordering::SeqCst);
         }));
         let (before, views_before) = (woken.load(Ordering::SeqCst), views.get());
+        let painted = crate::terminal_graphics_metrics();
         app.advance_clock(Duration::from_secs(1));
         screen.borrow_mut().process_bytes(picture(2).as_bytes());
         assert_eq!(woken.load(Ordering::SeqCst) - before, 1);
@@ -1506,5 +1507,11 @@ mod tests {
         assert_eq!(next.source, first.source);
         assert_ne!(next.revision, first.revision);
         assert_eq!(views.get(), views_before);
+        let metrics = crate::terminal_graphics_metrics();
+        assert_eq!(metrics.graphics_direct, painted.graphics_direct + 1);
+        assert_eq!(
+            metrics.graphics_widened_terminal + metrics.graphics_widened_normal,
+            painted.graphics_widened_terminal + painted.graphics_widened_normal,
+        );
     }
 }

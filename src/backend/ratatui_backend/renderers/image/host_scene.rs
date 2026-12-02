@@ -61,6 +61,8 @@ pub(crate) struct RecordedImage {
     pub(crate) pixels: Rc<dyn SourcePixels>,
     /// The cells that show it, top to bottom.
     pub(crate) visible: Vec<CellRun>,
+    /// For a terminal program's image, the pane's content it was laid out in.
+    pub(crate) pane: Option<crate::style::Rect>,
 }
 
 impl RecordedImage {
@@ -72,6 +74,50 @@ impl RecordedImage {
             && self.z == other.z
             && self.above_text == other.above_text
     }
+
+    /// The pixels `placement` now has, where it is the same terminal image at the same place,
+    /// shown as it was painted: nothing recolors it.
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn refreshed(
+        &self,
+        placement: &TerminalImagePlacement,
+        cell: PixelSize,
+    ) -> Option<Refreshed> {
+        let pane = self.pane?;
+        if matches!(self.identity, SourceIdentity::Recolored(..)) {
+            return None;
+        }
+        let image = terminal_image(placement, pane, cell);
+        let same = image.source_rect == self.source_rect
+            && image.dest == self.dest
+            && image.z == self.z
+            && image.above_text == self.above_text;
+        same.then(|| Refreshed {
+            identity: image.identity,
+            revision: image.revision,
+            pixels: Rc::new(ScenePixels {
+                picture: image.picture,
+                recolor: None,
+                prepared: OnceCell::new(),
+            }),
+        })
+    }
+
+    /// Take what [`Self::refreshed`] found.
+    #[cfg(feature = "terminal-images")]
+    pub(crate) fn refresh(&mut self, refreshed: Refreshed) {
+        self.identity = refreshed.identity;
+        self.revision = refreshed.revision;
+        self.pixels = refreshed.pixels;
+    }
+}
+
+/// New pixels for a recorded image.
+#[cfg(feature = "terminal-images")]
+pub(crate) struct Refreshed {
+    identity: SourceIdentity,
+    revision: u64,
+    pixels: Rc<dyn SourcePixels>,
 }
 
 /// The images of one paint.
@@ -92,6 +138,7 @@ pub(super) struct HostImage {
     pub(super) dest: PixelRect,
     pub(super) z: i32,
     pub(super) above_text: bool,
+    pub(super) pane: Option<crate::style::Rect>,
 }
 
 pub(super) enum Picture {
@@ -293,6 +340,7 @@ impl SceneRecorder {
             dest,
             z,
             above_text,
+            pane,
         } = image;
         let (identity, revision) = match &recolor {
             Some(recolor) => (
@@ -315,6 +363,7 @@ impl SceneRecorder {
                 prepared: OnceCell::new(),
             }),
             visible: Vec::new(),
+            pane,
         });
         for y in cells.top()..cells.bottom() {
             for (left, right) in uncovered_x_spans(cells.left(), cells.right(), y, holes) {
@@ -528,6 +577,7 @@ pub(super) fn terminal_image(
         },
         z: placement.z,
         above_text: placement.z >= 0,
+        pane: Some(content),
     }
 }
 
@@ -590,6 +640,7 @@ pub(super) fn widget_image(
         },
         z: 0,
         above_text: true,
+        pane: None,
     }
 }
 
