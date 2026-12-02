@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::ops::{Deref, Range};
 
 use ratatui::buffer::{Buffer, Cell};
+use ratatui::layout::Position;
 
 use crate::backend::ratatui_backend::cell_extras::{CellExtras, embed};
 use crate::backend::ratatui_backend::image_target::ImageTarget;
@@ -18,7 +19,7 @@ use crate::host::{
     PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface, SurfaceId, cell_width,
 };
 use crate::overlay::OverlayId;
-use crate::style::Color;
+use crate::style::{Color, Rect};
 #[cfg(feature = "terminal")]
 use crate::widgets::PresentedTerminal;
 
@@ -330,6 +331,39 @@ pub(crate) enum OverlaySurfaceKey {
     Pane(NodeId),
 }
 
+/// Geometry and compositing metadata of one split surface.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SurfaceGeometry {
+    pub(crate) origin: PixelPoint,
+    pub(crate) clip: PixelRect,
+    pub(crate) opacity: f32,
+    pub(crate) backdrop: Option<BackdropTransform>,
+}
+
+/// Viewport and overscan layout baked into a painted pixel-scroll surface's cell buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScrollSurfaceMeta {
+    pub(crate) viewport: Rect,
+    pub(crate) extra_top: u16,
+    pub(crate) extra_bottom: u16,
+    pub(crate) extra_left: u16,
+    pub(crate) extra_right: u16,
+    pub(crate) skip_gutter: bool,
+}
+
+/// Read-only view of an active retained split surface used to validate pure surface-motion updates.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RetainedOverlayInfo {
+    pub(crate) key: OverlaySurfaceKey,
+    pub(crate) id: SurfaceId,
+    pub(crate) origin: PixelPoint,
+    pub(crate) clip: PixelRect,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
+    pub(crate) scroll_meta: Option<ScrollSurfaceMeta>,
+    pub(crate) local_cursor: Option<Position>,
+}
+
 /// One painted overlay surface handed from the renderer to [`Presentation`].
 pub(crate) struct PaintedOverlay {
     pub(crate) key: OverlaySurfaceKey,
@@ -337,6 +371,8 @@ pub(crate) struct PaintedOverlay {
     pub(crate) clip: PixelRect,
     pub(crate) opacity: f32,
     pub(crate) backdrop: Option<BackdropTransform>,
+    pub(crate) scroll_meta: Option<ScrollSurfaceMeta>,
+    pub(crate) local_cursor: Option<Position>,
     pub(crate) cells: Buffer,
     pub(crate) extras: CellExtras,
     pub(crate) transparent: Option<Vec<bool>>,
@@ -351,6 +387,8 @@ struct RetainedOverlay {
     clip: PixelRect,
     opacity: f32,
     backdrop: Option<BackdropTransform>,
+    scroll_meta: Option<ScrollSurfaceMeta>,
+    local_cursor: Option<Position>,
     frame: RetainedFrame,
     scene: SceneData,
     #[cfg(feature = "image")]
@@ -514,9 +552,62 @@ impl Presentation {
     }
 
     /// Whether any split overlay surfaces are currently active above surface 0.
-    #[cfg(test)]
     pub(crate) fn has_overlays(&self) -> bool {
         !self.overlays.is_empty()
+    }
+
+    /// Snapshot of currently active split surfaces (back to front) for motion-only geometry updates.
+    pub(crate) fn overlay_infos(&self) -> Vec<RetainedOverlayInfo> {
+        self.overlays
+            .iter()
+            .map(|overlay| RetainedOverlayInfo {
+                key: overlay.key,
+                id: overlay.id,
+                origin: overlay.origin,
+                clip: overlay.clip,
+                width: overlay.frame.area.width,
+                height: overlay.frame.area.height,
+                scroll_meta: overlay.scroll_meta,
+                local_cursor: overlay.local_cursor,
+            })
+            .collect()
+    }
+
+    /// Update only the geometry/compositing fields (`origin`, `clip`, `opacity`, `backdrop`) of
+    /// existing split surfaces without touching cell buffers or computing cell diffs.
+    ///
+    /// Returns `false` if the update list does not match the active overlay set 1:1.
+    pub(crate) fn update_overlay_geometries(
+        &mut self,
+        updates: &[(OverlaySurfaceKey, SurfaceGeometry)],
+    ) -> bool {
+        if updates.len() != self.overlays.len() {
+            return false;
+        }
+        let mut structure_changed = false;
+        for (overlay, &(key, geom)) in self.overlays.iter_mut().zip(updates.iter()) {
+            if overlay.key != key {
+                return false;
+            }
+            if overlay.origin != geom.origin
+                || overlay.clip != geom.clip
+                || overlay.opacity.to_bits() != geom.opacity.to_bits()
+                || !same_backdrop(overlay.backdrop, geom.backdrop)
+            {
+                overlay.origin = geom.origin;
+                overlay.clip = geom.clip;
+                overlay.opacity = geom.opacity;
+                overlay.backdrop = geom.backdrop;
+                structure_changed = true;
+            }
+        }
+        self.pending.structure |= structure_changed;
+        true
+    }
+
+    /// Current presented cursor, if any.
+    pub(crate) fn cursor(&self) -> Option<Cursor> {
+        self.cursor
     }
 
     /// Whether every active overlay surface is at rest (full opacity and cell-aligned origin).
@@ -566,6 +657,8 @@ impl Presentation {
                     existing.backdrop = item.backdrop;
                     structure_changed = true;
                 }
+                existing.scroll_meta = item.scroll_meta;
+                existing.local_cursor = item.local_cursor;
                 existing.frame.replace_with_transparency(
                     &item.cells,
                     item.extras,
@@ -593,6 +686,8 @@ impl Presentation {
                     clip: item.clip,
                     opacity: item.opacity,
                     backdrop: item.backdrop,
+                    scroll_meta: item.scroll_meta,
+                    local_cursor: item.local_cursor,
                     frame: RetainedFrame::new_with_transparency(
                         item.cells,
                         item.extras,

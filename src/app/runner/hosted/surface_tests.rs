@@ -542,6 +542,10 @@ fn restacking_solid_toasts_move_origin_without_damaging_cells() {
         saw_subcell_origin,
         "expected gliding toast to step through sub-cell pixel origins"
     );
+    assert!(
+        multi.surface_motion_draws_for_test() > 0,
+        "expected pure toast restack/fade ticks to use surface-motion fast path without cell repaint"
+    );
 
     // At rest after the glide finishes, flattened surfaces match single surface cell for cell.
     single.advance_clock(Duration::from_millis(500));
@@ -1089,6 +1093,10 @@ fn fading_and_sliding_modal_uses_host_opacity_and_subcell_origin_with_zero_cell_
         flat
     };
     assert_eq!(multi_open, single_open);
+    assert!(
+        multi.surface_motion_draws_for_test() > 0,
+        "expected modal fade/slide frames to skip cell repaint via surface-motion fast path"
+    );
 
     // Close modal: fades and slides out with zero cell damage on both surfaces.
     single.dispatch(key_event(KeyCode::Esc));
@@ -1263,6 +1271,10 @@ fn compositable_dim_backdrop_animates_without_damaging_cells() {
         flat
     };
     assert_eq!(multi_open, single_open);
+    assert!(
+        multi.surface_motion_draws_for_test() > 0,
+        "expected modal fade/slide frames to skip cell repaint via surface-motion fast path"
+    );
 
     single.dispatch(key_event(KeyCode::Esc));
     multi.dispatch(key_event(KeyCode::Esc));
@@ -1470,6 +1482,10 @@ fn pixel_scroll_moves_surface_origin_with_zero_cell_damage_and_settles_on_all_sc
         assert!(
             !settle_ys.is_empty() && settle_ys.windows(2).all(|w| w[1] <= w[0]),
             "settle must ease monotonically toward the next cell boundary: {settle_ys:?}"
+        );
+        assert!(
+            multi.surface_motion_draws_for_test() > 0,
+            "expected pixel scroll + settle frames to skip cell repaint via surface-motion fast path"
         );
 
         // Once settled, scroll surface drops, app is idle, and frame matches a 1-row cell scroll.
@@ -1943,6 +1959,10 @@ mod pane_motion_tests {
             }
         }
         assert!(motion_frames >= 5, "expected smooth resize frames");
+        assert!(
+            multi.surface_motion_draws_for_test() >= 5,
+            "expected pane resize motion frames to skip cell repaint via surface-motion fast path"
+        );
 
         // Advance past duration (animation_step caps each tick to 50 ms): motion ends,
         // PTY resizes ONCE to final sizes, surfaces drop to 1.
@@ -1964,4 +1984,61 @@ mod pane_motion_tests {
             "right PTY must resize exactly once when motion ends"
         );
     }
+}
+
+#[test]
+fn surface_motion_falls_back_on_scroll_direction_reversal() {
+    let mut multi = make_host(
+        ScrollViewsTestApp {
+            kind: ScrollWidgetKind::ScrollView,
+        },
+        50,
+        14,
+        16,
+    );
+    let _ = drive_to_rest(&mut multi);
+    // Scroll down >1 whole row so scrolling both up and down is in bounds.
+    multi.dispatch(pixel_scroll_event(10, 5, 0.0, -25.0));
+    let _ = multi.advance().unwrap();
+    let clip_y = {
+        let frame = multi.frame().unwrap().expect("initial scroll frame");
+        assert_eq!(frame.surfaces.len(), 2);
+        let clip_y = frame.surfaces[1].clip.y;
+        let gen_id = frame.generation;
+        drop(frame);
+        multi.presented(gen_id, PresentOutcome::Presented);
+        clip_y
+    };
+
+    // Step further down (same negative overscan direction -> fast path).
+    let before = multi.surface_motion_draws_for_test();
+    multi.dispatch(pixel_scroll_event(10, 5, 0.0, -4.0));
+    let _ = multi.advance().unwrap();
+    let _ = present_next(&mut multi);
+    assert!(
+        multi.surface_motion_draws_for_test() > before,
+        "same-direction sub-cell scroll should hit surface-motion fast path"
+    );
+
+    // Reverse direction upward (+12 px from -9 px -> +3 px): overscan flips from bottom to top,
+    // so the fast path must fall back to repaint the top overscan row.
+    let before_rev = multi.surface_motion_draws_for_test();
+    multi.dispatch(pixel_scroll_event(10, 5, 0.0, 12.0));
+    let _ = multi.advance().unwrap();
+    if let Some(frame) = multi.frame().unwrap() {
+        assert_eq!(frame.surfaces.len(), 2);
+        assert!(
+            frame.surfaces[1].origin.y < clip_y,
+            "upward scroll must overscan above the clip edge: origin={:?}, clip_y={clip_y}",
+            frame.surfaces[1].origin
+        );
+        let gen_id = frame.generation;
+        drop(frame);
+        multi.presented(gen_id, PresentOutcome::Presented);
+    }
+    assert_eq!(
+        multi.surface_motion_draws_for_test(),
+        before_rev,
+        "reversing overscan direction must fall back to repaint the new overscan edge"
+    );
 }

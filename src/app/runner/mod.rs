@@ -255,6 +255,7 @@ fn apply_dirty_level(dirty: &mut DirtyTracker, level: DirtyLevel) {
         DirtyLevel::TerminalPaintOnly => dirty.mark_terminal_paint(),
         #[cfg(feature = "image")]
         DirtyLevel::ImageFramesOnly => dirty.mark_image_frames(),
+        DirtyLevel::SurfaceMotionOnly => dirty.mark_surface_motion(),
         DirtyLevel::LayoutOnly => dirty.mark_layout(),
         DirtyLevel::Full => dirty.mark_full(),
     }

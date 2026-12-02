@@ -108,6 +108,10 @@ pub struct AnimatedTickResult {
     pub layout_dirty: bool,
     pub still_animating: bool,
     pub motion_completed: bool,
+    /// `true` when this tick changed only in-flight position/size motion (not colors, opacity,
+    /// layout dimensions, or completion), so a multi-surface host can update surface geometry
+    /// without repainting cells.
+    pub motion_only: bool,
 }
 
 impl AnimatedNode {
@@ -491,6 +495,9 @@ impl AnimatedNode {
             }
         }
 
+        // Record whether anything other than in-flight position/size motion dirtied paint.
+        let non_motion_paint_dirty = result.paint_dirty || result.changed;
+
         // An exit translation moves *away* from the layout rectangle and settles there. The FLIP
         // machinery below does the opposite: it caps late-phase wobble toward zero and snaps the
         // offset to zero on completion, because a move ends at the rect it animated into. Applying
@@ -587,6 +594,11 @@ impl AnimatedNode {
         if was_motion_animating && !self.motion_is_animating() {
             result.motion_completed = true;
         }
+        result.motion_only = result.changed
+            && !non_motion_paint_dirty
+            && !result.layout_dirty
+            && !result.motion_completed
+            && self.motion_is_animating();
 
         result.still_animating = self.is_animating();
         result

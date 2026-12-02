@@ -35,6 +35,10 @@ pub(crate) enum DirtyLevel {
     /// itself. Any other change in the same frame makes this [`PaintOnly`](Self::PaintOnly).
     #[cfg(feature = "image")]
     ImageFramesOnly,
+    /// Only existing split surfaces' geometry (`origin`, `clip`, `opacity`, `backdrop`) moved on a
+    /// multi-surface host. Any other change in the same frame promotes this to
+    /// [`PaintOnly`](Self::PaintOnly) or higher.
+    SurfaceMotionOnly,
     /// Draw-only update whose sole change is live terminal content, so terminal damage may be
     /// used to repaint just the rows that moved. Any other source in the same frame promotes this
     /// to [`PaintOnly`](Self::PaintOnly).
@@ -71,6 +75,20 @@ impl DirtyLevel {
             self.merge(rest);
             return;
         }
+        if (*self == Self::SurfaceMotionOnly || other == Self::SurfaceMotionOnly)
+            && !matches!(*self, Self::None)
+            && !matches!(other, Self::None)
+            && *self != other
+        {
+            let rest = if *self == Self::SurfaceMotionOnly {
+                other
+            } else {
+                *self
+            };
+            *self = Self::PaintOnly;
+            self.merge(rest);
+            return;
+        }
         if other.rank() > self.rank() {
             *self = other;
         }
@@ -81,6 +99,7 @@ impl DirtyLevel {
             Self::None => 0,
             #[cfg(feature = "image")]
             Self::ImageFramesOnly => 1,
+            Self::SurfaceMotionOnly => 1,
             #[cfg(feature = "terminal")]
             Self::TerminalGraphicsOnly => 1,
             #[cfg(feature = "terminal")]
@@ -177,6 +196,12 @@ impl DirtyTracker {
     pub fn mark_image_frames(&mut self) {
         self.note_app_work();
         self.level.merge(DirtyLevel::ImageFramesOnly);
+    }
+
+    /// Only existing split surfaces' geometry changed. See [`DirtyLevel::SurfaceMotionOnly`].
+    pub fn mark_surface_motion(&mut self) {
+        self.note_app_work();
+        self.level.merge(DirtyLevel::SurfaceMotionOnly);
     }
 
     #[cfg(feature = "terminal")]
@@ -475,6 +500,10 @@ pub(crate) struct AnimationState {
     /// `Image` widgets that moved to another frame since the last draw.
     #[cfg(feature = "image")]
     pub advanced_images: Vec<crate::core::node::NodeId>,
+    /// Animated/popover/portal widgets whose motion ticked since the last draw.
+    pub motion_only_nodes: Vec<crate::core::node::NodeId>,
+    /// Managed overlays whose opacity/slide transition ticked since the last draw.
+    pub motion_only_overlays: Vec<crate::overlay::OverlayId>,
     pub last_overlay_tick: Instant,
     pub effect_phase_tick: u64,
     /// Whether the pending command chord counted as revealed on the previous cycle, so the frame
@@ -510,6 +539,8 @@ impl AnimationState {
             last_image_layout_hash: None,
             #[cfg(feature = "image")]
             advanced_images: Vec::new(),
+            motion_only_nodes: Vec::new(),
+            motion_only_overlays: Vec::new(),
             last_overlay_tick: now,
             effect_phase_tick: 0,
             #[cfg(feature = "image")]
@@ -817,6 +848,7 @@ mod tests {
         DirtyLevel::TerminalPaintOnly,
         #[cfg(feature = "image")]
         DirtyLevel::ImageFramesOnly,
+        DirtyLevel::SurfaceMotionOnly,
         DirtyLevel::DamagePaintOnly,
         DirtyLevel::PaintOnly,
         DirtyLevel::LayoutOnly,
@@ -849,6 +881,20 @@ mod tests {
             }
             let painted = merged(other, DirtyLevel::PaintOnly);
             assert_eq!(merged(frames, other), painted, "{other:?}");
+        }
+    }
+
+    /// Pure surface-motion updates alone skip painting; with anything else, they are painted with it.
+    #[test]
+    fn surface_motion_loses_its_proof_to_any_other_change() {
+        let motion = DirtyLevel::SurfaceMotionOnly;
+        assert_eq!(merged(motion, motion), motion);
+        for &other in ALL_LEVELS {
+            if matches!(other, DirtyLevel::None | DirtyLevel::SurfaceMotionOnly) {
+                continue;
+            }
+            let painted = merged(other, DirtyLevel::PaintOnly);
+            assert_eq!(merged(motion, other), painted, "{other:?}");
         }
     }
 
@@ -906,6 +952,7 @@ mod tests {
                 // Promises the least: only image frames moved.
                 #[cfg(feature = "image")]
                 DirtyLevel::ImageFramesOnly => 1,
+                DirtyLevel::SurfaceMotionOnly => 1,
                 DirtyLevel::DamagePaintOnly => 3,
                 DirtyLevel::PaintOnly => 4,
                 DirtyLevel::LayoutOnly => 5,

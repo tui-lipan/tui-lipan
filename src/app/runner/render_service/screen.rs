@@ -63,6 +63,13 @@ pub(crate) trait Screen: Sized {
         Ok(false)
     }
 
+    /// Update only the geometry/compositing metadata (`origin`, `clip`, `opacity`, `backdrop`) of
+    /// existing split surfaces without repainting any cell buffers. Returns whether that was
+    /// possible.
+    fn draw_surface_motion<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Ask for the pointer reports the tree needs.
     fn sync_mouse_motion<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<()>;
 

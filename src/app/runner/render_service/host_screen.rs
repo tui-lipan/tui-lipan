@@ -15,15 +15,19 @@ use super::row_damage::{self, RowDamagePlan};
 use super::{DrawMode, Screen};
 use crate::Result;
 use crate::app::AppRunner;
+use crate::app::interaction_state::ActiveDrag;
 use crate::app::runner::pass::Redraw;
 use crate::backend::ratatui_backend::image_target::ImageTarget;
-use crate::backend::ratatui_backend::render::render_host_surfaces;
+use crate::backend::ratatui_backend::render::{
+    SurfaceMotionInput, compute_surface_motion_updates, render_host_surfaces,
+};
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 #[cfg(any(feature = "terminal", feature = "image"))]
 use crate::core::node::NodeKind;
 use crate::host::{HostSize, PixelSize, SurfaceId};
+use crate::style::Rect;
 
 /// The frame of a host that presents it itself.
 pub(crate) struct HostScreen {
@@ -31,6 +35,8 @@ pub(crate) struct HostScreen {
     cell: PixelSize,
     images: ImageTarget,
     max_surfaces: usize,
+    #[cfg(test)]
+    pub(crate) surface_motion_draws: u64,
 }
 
 impl HostScreen {
@@ -40,6 +46,8 @@ impl HostScreen {
             cell,
             images: ImageTarget::host(cell),
             max_surfaces: max_surfaces.max(1),
+            #[cfg(test)]
+            surface_motion_draws: 0,
         }
     }
 }
@@ -118,6 +126,15 @@ impl Screen for HostScreen {
     #[cfg(feature = "image")]
     fn draw_image_frames<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<bool> {
         Ok(runner.refresh_host_image_frames(self.cell))
+    }
+
+    fn draw_surface_motion<C: Component>(&mut self, runner: &mut AppRunner<C>) -> Result<bool> {
+        let updated = runner.draw_surface_motion_to_host(self);
+        #[cfg(test)]
+        if updated {
+            self.surface_motion_draws += 1;
+        }
+        Ok(updated)
     }
 
     fn sync_mouse_motion<C: Component>(&mut self, _runner: &mut AppRunner<C>) -> Result<()> {
@@ -259,6 +276,69 @@ impl<C: Component> AppRunner<C> {
     fn finish_host_paint(&mut self, area: RatatuiRect, caret: Option<Position>) {
         self.frame_rendered = true;
         self.set_presented_cursor_on(SurfaceId::FRAME, area, caret);
+    }
+
+    /// Update split-surface geometries (`origin`, `clip`, `opacity`, `backdrop`) without
+    /// repainting cell buffers when every animating/scrolling element already lives on a split
+    /// surface and no cells changed.
+    fn draw_surface_motion_to_host(&mut self, screen: &mut HostScreen) -> bool {
+        if screen.max_surfaces <= 1
+            || self.presentation.frame.is_none()
+            || !self.presentation.has_overlays()
+            || self.core.ctx.env().cursor_trail.get().is_some()
+            || !matches!(self.drag.active, ActiveDrag::None)
+            || self.focused_preedit().is_some()
+            || self.highlight().is_some()
+        {
+            return false;
+        }
+        #[cfg(feature = "terminal")]
+        {
+            let refresh = self.core.tree.refresh_live_terminals_detailed();
+            self.emit_terminal_focus_change();
+            if refresh.changed {
+                return false;
+            }
+        }
+        #[cfg(not(feature = "terminal"))]
+        {
+            if !self.core.tree.refresh_live_texts().is_empty() {
+                return false;
+            }
+        }
+        let area = screen.area();
+        let content_rect = Rect {
+            x: area.x as i16,
+            y: area.y as i16,
+            w: area.width,
+            h: area.height,
+        };
+        let existing = self.presentation.overlay_infos();
+        let pixel_scroll = self.active_pixel_scroll();
+        let Some(computed) = compute_surface_motion_updates(&SurfaceMotionInput {
+            tree: &self.core.tree,
+            focused: self.focus.focused,
+            content_rect,
+            cell_size: screen.cell,
+            existing: &existing,
+            pixel_scroll,
+            motion_only_nodes: &self.animation.motion_only_nodes,
+            motion_only_overlays: &self.animation.motion_only_overlays,
+            presented_cursor: self.presentation.cursor(),
+        }) else {
+            return false;
+        };
+        if !self
+            .presentation
+            .update_overlay_geometries(&computed.updates)
+        {
+            return false;
+        }
+        if let Some(caret) = computed.recorded_caret {
+            self.recorded_caret = caret;
+        }
+        self.frame_rendered = true;
+        true
     }
 
     /// Hand the host new pictures of panes nothing else changed in, without painting, when each

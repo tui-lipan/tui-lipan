@@ -366,7 +366,11 @@ impl<C: Component> AppRunner<C> {
                 settle: None,
             };
             if prev != Some(active) {
-                dirty.mark_paint();
+                if prev.is_some_and(|p| p.node == active.node) {
+                    dirty.mark_surface_motion();
+                } else {
+                    dirty.mark_paint();
+                }
             }
         } else if prev.is_some() {
             self.clear_pixel_scroll_overscan(dirty);
@@ -471,7 +475,7 @@ impl<C: Component> AppRunner<C> {
                 offset_y: next_y,
             });
             self.pixel_scroll.last_tick = Some(now);
-            dirty.mark_paint();
+            dirty.mark_surface_motion();
         }
     }
 

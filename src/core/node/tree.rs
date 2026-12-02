@@ -1255,6 +1255,10 @@ impl NodeTree {
         &self.overlay_roots
     }
 
+    pub(crate) fn overlay_roots_mut(&mut self) -> &mut [OverlayRoot] {
+        &mut self.overlay_roots
+    }
+
     pub(crate) fn required_inline_overlay_height(&self) -> u16 {
         self.overlay_roots
             .iter()

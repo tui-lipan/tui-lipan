@@ -203,6 +203,16 @@ impl VisibilityAnimation {
         self.effect.is_some()
     }
 
+    /// Whether this recipe's custom effect reads the backdrop beneath the overlay while
+    /// animating. Keeping such an overlay merged even once settled avoids flipping `1 <-> 2`
+    /// surfaces (and paying full-surface conversions) on settle and close.
+    pub(crate) fn uses_backdrop_effect(&self) -> bool {
+        let probe = VisibilityAnimationContext::new(0.5, VisibilityAnimationPhase::Entering);
+        self.effect
+            .as_ref()
+            .is_some_and(|effect| effect(probe).uses_backdrop())
+    }
+
     pub(crate) fn effect_at(&self, context: VisibilityAnimationContext) -> Option<VisualEffect> {
         if context.progress >= 1.0 {
             return None;
