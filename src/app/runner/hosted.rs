@@ -298,6 +298,14 @@ impl<C: Component> HostedApp<C> {
         self.runner.core.ctx.env().advance_clock(time);
     }
 
+    /// Snapshot the current semantic tree for accessibility bridges and assistive technologies.
+    ///
+    /// Computing the tree walks the realized layout tree, so hosts should only call this when
+    /// accessibility is active and the UI has changed.
+    pub fn semantics(&self) -> crate::automation::SemanticTree {
+        self.runner.core.semantic_tree(self.runner.focus.focused)
+    }
+
     fn handle_event(&mut self, event: HostEvent, pass: &mut Pass) -> Result<()> {
         self.reads.set_open(true);
         let handled = self.runner.handle_event(
@@ -1527,5 +1535,241 @@ mod tests {
             metrics.graphics_widened_terminal + metrics.graphics_widened_normal,
             painted.graphics_widened_terminal + painted.graphics_widened_normal,
         );
+    }
+
+    #[test]
+    fn semantic_actions_route_as_real_input_through_hosted_app() {
+        use crate::automation::SemanticRole;
+        use crate::host::{HostSemanticAction, HostSemanticActionKind, SemanticScrollDirection};
+
+        #[derive(Default)]
+        struct FormState {
+            name: String,
+            checked: bool,
+            clicks: usize,
+            volume: f64,
+            tab: usize,
+            scroll_y: usize,
+        }
+
+        enum Msg {
+            Name(String),
+            Toggle(bool),
+            Click,
+            Volume(f64),
+            Tab(usize),
+            Scroll(usize),
+        }
+
+        struct FormApp;
+        impl Component for FormApp {
+            type Message = Msg;
+            type Properties = ();
+            type State = FormState;
+
+            fn create_state(&self, _: &()) -> FormState {
+                FormState {
+                    name: String::from("abc"),
+                    volume: 20.0,
+                    ..Default::default()
+                }
+            }
+
+            fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+                match msg {
+                    Msg::Name(name) => ctx.state.name = name,
+                    Msg::Toggle(checked) => ctx.state.checked = checked,
+                    Msg::Click => ctx.state.clicks += 1,
+                    Msg::Volume(v) => ctx.state.volume = v,
+                    Msg::Tab(t) => ctx.state.tab = t,
+                    Msg::Scroll(y) => ctx.state.scroll_y = y,
+                }
+                Update::full()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let mut scroll = ScrollView::new().height(Length::Px(3)).on_scroll(
+                    ctx.link()
+                        .callback(|ev: ScrollEvent| Msg::Scroll(ev.offset)),
+                );
+                for i in 0..10 {
+                    scroll = scroll.child(Text::new(format!("row {i}")));
+                }
+                VStack::new()
+                    .child(
+                        Input::new(ctx.state.name.clone())
+                            .placeholder("Name")
+                            .on_change(
+                                ctx.link()
+                                    .callback(|e: InputEvent| Msg::Name(e.value.to_string())),
+                            ),
+                    )
+                    .child(
+                        Checkbox::new(ctx.state.checked).label("Agree").on_toggle(
+                            ctx.link()
+                                .callback(|e: CheckboxEvent| Msg::Toggle(e.state.is_checked())),
+                        ),
+                    )
+                    .child(Button::new("Save").on_click(ctx.link().callback(|_| Msg::Click)))
+                    .child(
+                        Slider::new(ctx.state.volume)
+                            .min(0.0)
+                            .max(100.0)
+                            .step(10.0)
+                            .label("Volume")
+                            .on_change(ctx.link().callback(Msg::Volume)),
+                    )
+                    .child(
+                        Tabs::new()
+                            .tabs([Tab::new("Alpha"), Tab::new("Beta")])
+                            .selected(ctx.state.tab)
+                            .on_select(ctx.link().callback(|e: TabsEvent| Msg::Tab(e.index))),
+                    )
+                    .child(scroll)
+                    .into()
+            }
+        }
+
+        let mut app = unlogged(
+            HostedApp::new(
+                App::new().focus_policy(crate::FocusPolicy::Auto),
+                FormApp,
+                (),
+                HostProfile::new(60, 20, CELL),
+                (),
+            )
+            .expect("app"),
+        );
+        let pump = |app: &mut HostedApp<FormApp>| {
+            while app.advance().unwrap() == Wait::Now {
+                shown(app, PresentOutcome::Presented);
+            }
+        };
+        pump(&mut app);
+
+        let tree = app.semantics();
+        let input_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::TextBox)
+            .expect("input")
+            .id;
+        let check_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Checkbox)
+            .expect("checkbox")
+            .id;
+        let btn_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Button)
+            .expect("button")
+            .id;
+        let slider_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Slider)
+            .expect("slider")
+            .id;
+        let beta_tab_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Tab && n.name.as_deref() == Some("Beta"))
+            .expect("beta tab")
+            .id;
+        let scroll_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::ScrollView)
+            .expect("scroll view")
+            .id;
+
+        // SetValue + SetTextSelection + ReplaceSelectedText
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            input_id,
+            HostSemanticActionKind::SetTextValue(String::from("hello world")),
+        )));
+        pump(&mut app);
+        let tree = app.semantics();
+        let input = tree.node(input_id).expect("input");
+        assert_eq!(
+            input.text.as_ref().map(|t| t.lines[0].text.as_str()),
+            Some("hello world")
+        );
+
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            input_id,
+            HostSemanticActionKind::SetTextSelection {
+                anchor: 6,
+                focus: 11,
+            },
+        )));
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            input_id,
+            HostSemanticActionKind::ReplaceSelectedText(String::from("rust")),
+        )));
+        pump(&mut app);
+        let tree = app.semantics();
+        assert_eq!(
+            tree.node(input_id)
+                .and_then(|n| n.text.as_ref())
+                .map(|t| t.lines[0].text.as_str()),
+            Some("hello rust")
+        );
+
+        // Toggle checkbox + Focus button + Activate button
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            check_id,
+            HostSemanticActionKind::Activate,
+        )));
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            btn_id,
+            HostSemanticActionKind::Focus,
+        )));
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            btn_id,
+            HostSemanticActionKind::Activate,
+        )));
+        pump(&mut app);
+        let tree = app.semantics();
+        assert_eq!(
+            tree.node(check_id).and_then(|n| n.checked),
+            Some(crate::SemanticChecked::True)
+        );
+        assert!(tree.node(btn_id).is_some_and(|n| n.focused));
+
+        // Slider increment + set numeric value
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            slider_id,
+            HostSemanticActionKind::Increment,
+        )));
+        pump(&mut app);
+        assert_eq!(
+            app.semantics()
+                .node(slider_id)
+                .and_then(|n| n.range)
+                .map(|r| r.value),
+            Some(30.0)
+        );
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            slider_id,
+            HostSemanticActionKind::SetNumericValue(75.0),
+        )));
+        pump(&mut app);
+        assert_eq!(
+            app.semantics()
+                .node(slider_id)
+                .and_then(|n| n.range)
+                .map(|r| r.value),
+            Some(75.0)
+        );
+
+        // Activate Beta tab + scroll ScrollView
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            beta_tab_id,
+            HostSemanticActionKind::Activate,
+        )));
+        app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+            scroll_id,
+            HostSemanticActionKind::Scroll(SemanticScrollDirection::Down),
+        )));
+        pump(&mut app);
+        let tree = app.semantics();
+        assert_eq!(tree.node(beta_tab_id).and_then(|n| n.selected), Some(true));
     }
 }

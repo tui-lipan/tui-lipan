@@ -301,7 +301,7 @@ impl From<Hyperlink> for Element {
             (None, None) => {}
         }
 
-        button.into()
+        Element::from(button).semantic_role(crate::automation::SemanticRole::Link)
     }
 }
 

@@ -238,6 +238,7 @@ fn parse_role(role: &str, step: &str) -> std::result::Result<SemanticRole, Autom
         "list-item" => SemanticRole::ListItem,
         "table" => SemanticRole::Table,
         "row" => SemanticRole::Row,
+        "column-header" => SemanticRole::ColumnHeader,
         "cell" => SemanticRole::Cell,
         "tab-list" => SemanticRole::TabList,
         "tab" => SemanticRole::Tab,

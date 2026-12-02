@@ -209,8 +209,9 @@ pub use crate::automation::{
     AutomationSession, AutomationSnapshot, AutomationStep, AutomationStepResult, Checkpoint,
     CheckpointArtifact, CheckpointBaseline, CheckpointFormat, CheckpointSink, ClockMode,
     FocusDirection as AutomationFocusDirection, IdleReport, Selector, SelectorMatch,
-    SemanticAction, SemanticChecked, SemanticNode, SemanticRole, SemanticTree, SemanticValue,
-    ValueSensitivity, WaitCondition,
+    SemanticAction, SemanticChecked, SemanticLive, SemanticNode, SemanticNodeId, SemanticRange,
+    SemanticRole, SemanticText, SemanticTextLine, SemanticTextPosition, SemanticTree,
+    SemanticValue, ValueSensitivity, WaitCondition,
 };
 pub use crate::callback::{BusyGuard, Callback, CancellationToken, CommandLink, KeyHandler, Link};
 pub use crate::capture::{

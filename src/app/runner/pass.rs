@@ -273,6 +273,9 @@ impl<C: Component> AppRunner<C> {
                 let level = self.core.on_close_requested();
                 self.apply_root_update(dirty, level);
             }
+            HostEvent::SemanticAction(action) => {
+                self.handle_semantic_action(action, input, dirty)?;
+            }
             HostEvent::Pointer(_)
             | HostEvent::Scroll(_)
             | HostEvent::ColorScheme(_)
@@ -474,7 +477,8 @@ fn awaits_answer(event: &HostEvent) -> bool {
         | HostEvent::Text(_)
         | HostEvent::Preedit(_)
         | HostEvent::Paste(_)
-        | HostEvent::Scroll(_) => true,
+        | HostEvent::Scroll(_)
+        | HostEvent::SemanticAction(_) => true,
         HostEvent::Pointer(pointer) => !matches!(
             pointer.kind,
             HostPointerKind::Moved | HostPointerKind::Drag(_)

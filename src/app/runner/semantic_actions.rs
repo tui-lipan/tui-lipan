@@ -1,0 +1,617 @@
+//! Routes host accessibility / semantic actions back into the app as real input.
+
+use std::sync::Arc;
+
+use super::input_queue::{EventSource, InputQueue};
+use super::{AppRunner, DirtyTracker};
+use crate::Result;
+use crate::automation::{SemanticNode, SemanticRole, click_point};
+use crate::core::component::Component;
+use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
+use crate::core::node::{NodeId, NodeKind};
+use crate::host::{
+    HostPointer, HostPointerKind, HostSemanticAction, HostSemanticActionKind,
+    SemanticScrollDirection,
+};
+use crate::text::editor::TextEditor;
+use crate::text::input::TextInput;
+use crate::widgets::{
+    InputEvent, ProgressEvent, TextAreaEvent, TextAreaStateChangeEvent, TextAreaStateChangeReason,
+};
+
+impl<C: Component> AppRunner<C> {
+    pub(super) fn handle_semantic_action<S: EventSource>(
+        &mut self,
+        action: HostSemanticAction,
+        input: &mut InputQueue<S>,
+        dirty: &mut DirtyTracker,
+    ) -> Result<()> {
+        let tree = self.core.semantic_tree(self.focus.focused);
+        let Some(node) = tree.node(action.target) else {
+            return Ok(());
+        };
+        if !node.enabled {
+            return Ok(());
+        }
+
+        match action.kind {
+            HostSemanticActionKind::Focus => {
+                if let Some(runtime_id) = node.runtime_node
+                    && self.core.tree.is_valid(runtime_id)
+                    && self.core.tree.node(runtime_id).is_focusable()
+                {
+                    self.focus_semantic_node(runtime_id, dirty);
+                }
+            }
+            HostSemanticActionKind::Activate => {
+                self.activate_semantic_node(node, input, dirty)?;
+            }
+            HostSemanticActionKind::Expand => {
+                if node.expanded != Some(true) {
+                    self.activate_semantic_node(node, input, dirty)?;
+                }
+            }
+            HostSemanticActionKind::Collapse => {
+                if node.expanded != Some(false) {
+                    self.activate_semantic_node(node, input, dirty)?;
+                }
+            }
+            HostSemanticActionKind::SetTextValue(value) => {
+                if !node.read_only
+                    && let Some(runtime_id) = node.runtime_node
+                {
+                    self.set_semantic_text_value(runtime_id, value, dirty);
+                }
+            }
+            HostSemanticActionKind::ReplaceSelectedText(replacement) => {
+                if !node.read_only
+                    && let Some(runtime_id) = node.runtime_node
+                {
+                    self.replace_semantic_selected_text(runtime_id, &replacement, dirty);
+                }
+            }
+            HostSemanticActionKind::SetNumericValue(value) => {
+                if value.is_finite()
+                    && let Some(runtime_id) = node.runtime_node
+                {
+                    self.set_semantic_numeric_value(runtime_id, value, dirty);
+                }
+            }
+            HostSemanticActionKind::Increment => {
+                if let Some(runtime_id) = node.runtime_node {
+                    self.step_semantic_slider(runtime_id, KeyCode::Right, dirty);
+                }
+            }
+            HostSemanticActionKind::Decrement => {
+                if let Some(runtime_id) = node.runtime_node {
+                    self.step_semantic_slider(runtime_id, KeyCode::Left, dirty);
+                }
+            }
+            HostSemanticActionKind::Scroll(direction) => {
+                self.scroll_semantic_node(node, direction, input, dirty)?;
+            }
+            HostSemanticActionKind::SetTextSelection { anchor, focus } => {
+                if let Some(runtime_id) = node.runtime_node {
+                    self.set_semantic_text_selection(node, runtime_id, anchor, focus, dirty);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn focus_semantic_node(&mut self, runtime_id: NodeId, dirty: &mut DirtyTracker) {
+        if !self.core.tree.is_valid(runtime_id) || !self.core.tree.node(runtime_id).is_focusable() {
+            return;
+        }
+        self.move_focus(runtime_id);
+        self.notify_focus_change();
+        self.animation.reset_blink();
+        if self.drain_framework_effects() {
+            dirty.mark_full();
+        } else {
+            dirty.mark_paint();
+        }
+    }
+
+    fn activate_semantic_node<S: EventSource>(
+        &mut self,
+        node: &SemanticNode,
+        input: &mut InputQueue<S>,
+        dirty: &mut DirtyTracker,
+    ) -> Result<()> {
+        if node.in_view
+            && let (Ok(col), Ok(row)) = {
+                let (x, y) = click_point(node.clipped_bounds);
+                (u16::try_from(x), u16::try_from(y))
+            }
+        {
+            self.handle_pointer(
+                HostPointer::new(HostPointerKind::Down(MouseButton::Left), col, row),
+                input,
+                dirty,
+            )?;
+            self.handle_pointer(
+                HostPointer::new(HostPointerKind::Up(MouseButton::Left), col, row),
+                input,
+                dirty,
+            )?;
+            return Ok(());
+        }
+        if let Some(runtime_id) = node.runtime_node
+            && self.core.tree.is_valid(runtime_id)
+            && self.core.tree.node(runtime_id).is_focusable()
+        {
+            self.focus_semantic_node(runtime_id, dirty);
+            let code = if node.role == SemanticRole::Checkbox {
+                KeyCode::Char(' ')
+            } else {
+                KeyCode::Enter
+            };
+            self.press_key(KeyEvent::new(code, KeyMods::NONE), dirty);
+        }
+        Ok(())
+    }
+
+    fn scroll_semantic_node<S: EventSource>(
+        &mut self,
+        node: &SemanticNode,
+        direction: SemanticScrollDirection,
+        input: &mut InputQueue<S>,
+        dirty: &mut DirtyTracker,
+    ) -> Result<()> {
+        if !node.in_view {
+            return Ok(());
+        }
+        let (x, y) = click_point(node.clipped_bounds);
+        let (Ok(col), Ok(row)) = (u16::try_from(x), u16::try_from(y)) else {
+            return Ok(());
+        };
+        let kind = match direction {
+            SemanticScrollDirection::Up => HostPointerKind::ScrollUp,
+            SemanticScrollDirection::Down => HostPointerKind::ScrollDown,
+            SemanticScrollDirection::Left => HostPointerKind::ScrollLeft,
+            SemanticScrollDirection::Right => HostPointerKind::ScrollRight,
+        };
+        self.handle_pointer(HostPointer::new(kind, col, row), input, dirty)?;
+        Ok(())
+    }
+
+    fn step_semantic_slider(
+        &mut self,
+        runtime_id: NodeId,
+        key_code: KeyCode,
+        dirty: &mut DirtyTracker,
+    ) {
+        if !self.core.tree.is_valid(runtime_id) {
+            return;
+        }
+        if self.core.tree.node(runtime_id).is_focusable() {
+            self.focus_semantic_node(runtime_id, dirty);
+            self.press_key(KeyEvent::new(key_code, KeyMods::NONE), dirty);
+            return;
+        }
+        let NodeKind::Slider(slider) = &self.core.tree.node(runtime_id).kind else {
+            return;
+        };
+        if slider.disabled {
+            return;
+        }
+        let delta = if key_code == KeyCode::Right {
+            slider.step
+        } else {
+            -slider.step
+        };
+        let next = (slider.value + delta).clamp(slider.min, slider.max);
+        if (next - slider.value).abs() >= f64::EPSILON
+            && let Some(cb) = slider.on_change.clone()
+        {
+            cb.emit(next);
+            dirty.mark_layout();
+        }
+    }
+
+    fn set_semantic_numeric_value(
+        &mut self,
+        runtime_id: NodeId,
+        value: f64,
+        dirty: &mut DirtyTracker,
+    ) {
+        if !self.core.tree.is_valid(runtime_id) {
+            return;
+        }
+        match &self.core.tree.node(runtime_id).kind {
+            NodeKind::Slider(slider) if !slider.disabled => {
+                let next = value.clamp(slider.min, slider.max);
+                if (next - slider.value).abs() >= f64::EPSILON
+                    && let Some(cb) = slider.on_change.clone()
+                {
+                    cb.emit(next);
+                    dirty.mark_layout();
+                }
+            }
+            NodeKind::ProgressBar(progress) => {
+                let next = value.clamp(0.0, 1.0);
+                if (next - progress.progress).abs() >= f64::EPSILON
+                    && let Some(cb) = progress.on_change.clone()
+                {
+                    cb.emit(ProgressEvent { progress: next });
+                    dirty.mark_layout();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn set_semantic_text_value(
+        &mut self,
+        runtime_id: NodeId,
+        new_value: String,
+        dirty: &mut DirtyTracker,
+    ) {
+        if !self.core.tree.is_valid(runtime_id) {
+            return;
+        }
+        if self.core.tree.node(runtime_id).is_focusable() {
+            self.focus_semantic_node(runtime_id, dirty);
+        }
+        let Some(kind_tag) = (match &self.core.tree.node(runtime_id).kind {
+            NodeKind::Input(input) if !input.disabled && !input.read_only => Some(true),
+            NodeKind::TextArea(ta) if !ta.disabled && !ta.read_only => Some(false),
+            _ => None,
+        }) else {
+            return;
+        };
+
+        if kind_tag {
+            let (value, cursor, anchor, history_scope, on_change, on_edit) = {
+                let NodeKind::Input(node) = &self.core.tree.node(runtime_id).kind else {
+                    return;
+                };
+                (
+                    node.value.clone(),
+                    node.cursor,
+                    node.anchor,
+                    node.history_scope.clone(),
+                    node.on_change.clone(),
+                    node.on_edit.clone(),
+                )
+            };
+            let Some(on_change) = on_change else {
+                return;
+            };
+            let input = self
+                .widgets
+                .input_history
+                .entry(runtime_id)
+                .or_insert_with(|| {
+                    let mut ti = TextInput::new(value.as_ref().to_string());
+                    ti.set_cursor(cursor);
+                    ti.set_anchor(anchor);
+                    ti
+                });
+            input.sync_history_scope(history_scope.as_ref());
+            input.sync_from(value.as_ref(), cursor, anchor);
+            input.set_text(new_value);
+            let reported_value: Arc<str> = Arc::from(input.text().to_owned());
+            let reported_cursor = input.cursor();
+            let reported_anchor = input.anchor();
+            let edit = input.take_last_edit();
+            if let NodeKind::Input(node) = &mut self.core.tree.node_mut(runtime_id).kind {
+                node.uncontrolled.record_reported(
+                    reported_value.clone(),
+                    reported_cursor,
+                    reported_anchor,
+                );
+            }
+            on_change.emit(InputEvent {
+                value: reported_value,
+                cursor: reported_cursor,
+                anchor: reported_anchor,
+            });
+            if let (Some(cb), Some(edit)) = (on_edit, edit) {
+                cb.emit(edit);
+            }
+            self.animation.reset_blink();
+            dirty.mark_layout();
+        } else {
+            let (value, cursor, anchor, on_change, on_edit, on_state) = {
+                let NodeKind::TextArea(node) = &self.core.tree.node(runtime_id).kind else {
+                    return;
+                };
+                (
+                    node.value.clone(),
+                    node.cursor,
+                    node.anchor,
+                    node.on_change.clone(),
+                    node.on_edit.clone(),
+                    node.on_editor_state_change.clone(),
+                )
+            };
+            let Some(on_change) = on_change else {
+                return;
+            };
+            let editor = self
+                .widgets
+                .textarea_history
+                .entry(runtime_id)
+                .or_insert_with(|| {
+                    let mut ed = TextEditor::new(value.as_ref().to_string());
+                    ed.set_cursor(cursor);
+                    ed.set_anchor(anchor);
+                    ed
+                });
+            editor.sync_from(value.as_ref(), cursor, anchor);
+            editor.set_text(new_value);
+            let reported_value: Arc<str> = Arc::from(editor.text().to_owned());
+            let reported_cursor = editor.cursor();
+            let reported_anchor = editor.anchor();
+            let edit = editor.take_last_edit();
+            if let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(runtime_id).kind {
+                node.uncontrolled.record_reported(
+                    reported_value.clone(),
+                    reported_cursor,
+                    reported_anchor,
+                );
+            }
+            on_change.emit(TextAreaEvent {
+                value: reported_value.clone(),
+                cursor: reported_cursor,
+                anchor: reported_anchor,
+            });
+            if let Some(cb) = on_state {
+                cb.emit(TextAreaStateChangeEvent {
+                    reason: TextAreaStateChangeReason::Edit,
+                    value: reported_value,
+                    cursor: reported_cursor,
+                    anchor: reported_anchor,
+                    edit: edit.clone(),
+                    vim_mode: None,
+                });
+            }
+            if let (Some(cb), Some(edit)) = (on_edit, edit) {
+                cb.emit(edit);
+            }
+            self.animation.reset_blink();
+            dirty.mark_layout();
+        }
+    }
+
+    fn replace_semantic_selected_text(
+        &mut self,
+        runtime_id: NodeId,
+        replacement: &str,
+        dirty: &mut DirtyTracker,
+    ) {
+        if !self.core.tree.is_valid(runtime_id) {
+            return;
+        }
+        if self.core.tree.node(runtime_id).is_focusable() {
+            self.focus_semantic_node(runtime_id, dirty);
+        }
+        if replacement.is_empty() {
+            self.press_key(KeyEvent::new(KeyCode::Delete, KeyMods::NONE), dirty);
+        } else {
+            self.animation.reset_blink();
+            super::apply_dirty_level(dirty, self.type_text(replacement));
+        }
+    }
+
+    fn set_semantic_text_selection(
+        &mut self,
+        #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] semantic: &SemanticNode,
+        runtime_id: NodeId,
+        anchor: usize,
+        focus: usize,
+        dirty: &mut DirtyTracker,
+    ) {
+        if !self.core.tree.is_valid(runtime_id) {
+            return;
+        }
+        if self.core.tree.node(runtime_id).is_focusable() {
+            self.focus_semantic_node(runtime_id, dirty);
+        }
+
+        enum TargetKind {
+            Input,
+            TextArea,
+            #[cfg(feature = "terminal")]
+            Terminal,
+        }
+        let kind = match &self.core.tree.node(runtime_id).kind {
+            NodeKind::Input(input) if !input.disabled => TargetKind::Input,
+            NodeKind::TextArea(ta) if !ta.disabled => TargetKind::TextArea,
+            #[cfg(feature = "terminal")]
+            NodeKind::Terminal(_) => TargetKind::Terminal,
+            _ => return,
+        };
+
+        match kind {
+            TargetKind::Input => {
+                let (value, history_scope, on_change, read_only) = {
+                    let NodeKind::Input(node) = &self.core.tree.node(runtime_id).kind else {
+                        return;
+                    };
+                    (
+                        node.value.clone(),
+                        node.history_scope.clone(),
+                        node.on_change.clone(),
+                        node.read_only,
+                    )
+                };
+                let focus_byte = char_index_to_byte_offset(&value, focus);
+                let anchor_byte = char_index_to_byte_offset(&value, anchor);
+                let anchor_opt = (anchor_byte != focus_byte).then_some(anchor_byte);
+                if let Some(on_change) = on_change.filter(|_| !read_only) {
+                    let input = self
+                        .widgets
+                        .input_history
+                        .entry(runtime_id)
+                        .or_insert_with(|| TextInput::new(value.as_ref().to_string()));
+                    input.sync_history_scope(history_scope.as_ref());
+                    input.sync_from(value.as_ref(), focus_byte, anchor_opt);
+                    input.set_cursor(focus_byte);
+                    input.set_anchor(anchor_opt);
+                    if let NodeKind::Input(node) = &mut self.core.tree.node_mut(runtime_id).kind {
+                        node.uncontrolled
+                            .record_reported(value.clone(), focus_byte, anchor_opt);
+                    }
+                    on_change.emit(InputEvent {
+                        value,
+                        cursor: focus_byte,
+                        anchor: anchor_opt,
+                    });
+                } else {
+                    self.widgets
+                        .read_only_selection
+                        .insert(runtime_id, (focus_byte, anchor_opt));
+                    if let NodeKind::Input(node) = &mut self.core.tree.node_mut(runtime_id).kind {
+                        node.cursor = focus_byte;
+                        node.anchor = anchor_opt;
+                    }
+                }
+                dirty.mark_paint();
+            }
+            TargetKind::TextArea => {
+                let (value, on_change, on_state, read_only) = {
+                    let NodeKind::TextArea(node) = &self.core.tree.node(runtime_id).kind else {
+                        return;
+                    };
+                    (
+                        node.value.clone(),
+                        node.on_change.clone(),
+                        node.on_editor_state_change.clone(),
+                        node.read_only,
+                    )
+                };
+                let focus_byte = char_index_to_byte_offset(&value, focus);
+                let anchor_byte = char_index_to_byte_offset(&value, anchor);
+                let anchor_opt = (anchor_byte != focus_byte).then_some(anchor_byte);
+                if let Some(on_change) = on_change.filter(|_| !read_only) {
+                    let editor = self
+                        .widgets
+                        .textarea_history
+                        .entry(runtime_id)
+                        .or_insert_with(|| TextEditor::new(value.as_ref().to_string()));
+                    editor.sync_from(value.as_ref(), focus_byte, anchor_opt);
+                    editor.set_cursor(focus_byte);
+                    editor.set_anchor(anchor_opt);
+                    if let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(runtime_id).kind
+                    {
+                        node.uncontrolled
+                            .record_reported(value.clone(), focus_byte, anchor_opt);
+                    }
+                    on_change.emit(TextAreaEvent {
+                        value: value.clone(),
+                        cursor: focus_byte,
+                        anchor: anchor_opt,
+                    });
+                    if let Some(cb) = on_state {
+                        cb.emit(TextAreaStateChangeEvent {
+                            reason: if anchor_opt.is_some() {
+                                TextAreaStateChangeReason::SelectionChange
+                            } else {
+                                TextAreaStateChangeReason::CursorMove
+                            },
+                            value,
+                            cursor: focus_byte,
+                            anchor: anchor_opt,
+                            edit: None,
+                            vim_mode: None,
+                        });
+                    }
+                } else {
+                    self.widgets
+                        .read_only_selection
+                        .insert(runtime_id, (focus_byte, anchor_opt));
+                    if let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(runtime_id).kind
+                    {
+                        node.cursor = focus_byte;
+                        node.anchor = anchor_opt;
+                    }
+                }
+                dirty.mark_paint();
+            }
+            #[cfg(feature = "terminal")]
+            TargetKind::Terminal => {
+                let Some(text) = &semantic.text else {
+                    return;
+                };
+                let anchor_pos = text.position_for_flat_char_offset(anchor);
+                let focus_pos = text.position_for_flat_char_offset(focus);
+                let anchor_col = char_index_to_display_col(
+                    text.lines
+                        .get(anchor_pos.line)
+                        .map_or("", |line| line.text.as_str()),
+                    anchor_pos.character,
+                );
+                let focus_col = char_index_to_display_col(
+                    text.lines
+                        .get(focus_pos.line)
+                        .map_or("", |line| line.text.as_str()),
+                    focus_pos.character,
+                );
+                let (proposed, selected_text, on_selection) = {
+                    let NodeKind::Terminal(terminal) =
+                        &mut self.core.tree.node_mut(runtime_id).kind
+                    else {
+                        return;
+                    };
+                    let proposed = if anchor_pos == focus_pos {
+                        None
+                    } else {
+                        Some(crate::widgets::from_viewport(
+                            crate::utils::GridPos {
+                                row: anchor_pos.line,
+                                col: anchor_col,
+                            },
+                            crate::utils::GridPos {
+                                row: focus_pos.line,
+                                col: focus_col,
+                            },
+                            terminal.scrollback_offset,
+                            terminal.total_scrollback_rows,
+                        ))
+                    };
+                    let selected_text = proposed.as_ref().map(|sel| {
+                        crate::widgets::internal::terminal_node_selection_text(
+                            terminal,
+                            sel,
+                            crate::utils::SelectionEnd::Exclusive,
+                            true,
+                        )
+                    });
+                    crate::widgets::internal::apply_terminal_selection_input(
+                        &mut terminal.selection,
+                        terminal.selection_controlled,
+                        proposed,
+                    );
+                    (proposed, selected_text, terminal.on_selection.clone())
+                };
+                if let Some(cb) = on_selection {
+                    cb.emit(crate::widgets::TerminalSelectionEvent {
+                        selection: proposed,
+                        text: selected_text,
+                        pointer: None,
+                    });
+                }
+                dirty.mark_paint();
+            }
+        }
+    }
+}
+
+fn char_index_to_byte_offset(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map_or(text.len(), |(byte_idx, _)| byte_idx)
+}
+
+#[cfg(feature = "terminal")]
+fn char_index_to_display_col(line: &str, char_index: usize) -> usize {
+    use unicode_width::UnicodeWidthChar;
+
+    line.chars()
+        .take(char_index)
+        .map(|ch| ch.width().unwrap_or(0))
+        .sum()
+}

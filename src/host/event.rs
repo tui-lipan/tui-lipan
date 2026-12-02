@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::automation::SemanticNodeId;
 use crate::core::event::{KeyEvent, KeyMods, MouseButton};
 use crate::dnd::TaggedEvent;
 use crate::host::PixelSize;
@@ -48,6 +49,73 @@ pub enum HostEvent {
     /// [decides](crate::Component::on_close_requested); one that quits says so with
     /// [`Wait::Exit`](super::Wait::Exit).
     CloseRequested,
+    /// An accessibility or semantic action targeting a node from the latest
+    /// [`SemanticTree`](crate::automation::SemanticTree), routed into the app as real input.
+    SemanticAction(HostSemanticAction),
+}
+
+/// An accessibility or semantic action delivered by the host.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct HostSemanticAction {
+    /// Target node from the app's [`SemanticTree`](crate::automation::SemanticTree).
+    pub target: SemanticNodeId,
+    /// Operation requested on `target`.
+    pub kind: HostSemanticActionKind,
+}
+
+impl HostSemanticAction {
+    /// Build a semantic action targeting `target`.
+    pub const fn new(target: SemanticNodeId, kind: HostSemanticActionKind) -> Self {
+        Self { target, kind }
+    }
+}
+
+/// Operation requested by a [`HostSemanticAction`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum HostSemanticActionKind {
+    /// Activate, click, or toggle the target control.
+    Activate,
+    /// Move keyboard focus to the target control.
+    Focus,
+    /// Replace the text value of an editable input or text area.
+    SetTextValue(String),
+    /// Replace the currently selected text in an editable input or text area.
+    ReplaceSelectedText(String),
+    /// Set the numeric value of a slider or interactive progress indicator.
+    SetNumericValue(f64),
+    /// Increment a numeric control by one step.
+    Increment,
+    /// Decrement a numeric control by one step.
+    Decrement,
+    /// Expand a collapsible control.
+    Expand,
+    /// Collapse an expandable control.
+    Collapse,
+    /// Scroll the target control by one step in the given direction.
+    Scroll(SemanticScrollDirection),
+    /// Move the caret or select text between Unicode scalar indices (`anchor` and `focus`) in the
+    /// target's [`SemanticText`](crate::automation::SemanticText).
+    SetTextSelection {
+        /// Starting character index (stationary end).
+        anchor: usize,
+        /// Active character index (caret end).
+        focus: usize,
+    },
+}
+
+/// Scroll direction for [`HostSemanticActionKind::Scroll`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SemanticScrollDirection {
+    /// Scroll up.
+    Up,
+    /// Scroll down.
+    Down,
+    /// Scroll left.
+    Left,
+    /// Scroll right.
+    Right,
 }
 
 /// What an input method is composing.
