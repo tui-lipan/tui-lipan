@@ -194,6 +194,20 @@ fn invalidate_previous_frame<B: ratatui::backend::Backend>(terminal: &mut Ratatu
     terminal.swap_buffers();
 }
 
+fn invalidate_previous_frame_mask<B: ratatui::backend::Backend>(
+    terminal: &mut RatatuiTerminal<B>,
+    previous: &crate::backend::ratatui_backend::SolidBackgroundMask,
+    next: &crate::backend::ratatui_backend::SolidBackgroundMask,
+) {
+    terminal.swap_buffers();
+    crate::backend::ratatui_backend::SolidBackgroundMask::invalidate_changed_cells(
+        previous,
+        next,
+        terminal.current_buffer_mut(),
+    );
+    terminal.swap_buffers();
+}
+
 pub(super) fn spinner_frame_for_speed(frame: usize, speed: SpinnerSpeed) -> usize {
     const TICK_MS: usize = 50;
 

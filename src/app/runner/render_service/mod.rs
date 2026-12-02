@@ -1367,6 +1367,21 @@ impl<C: Component> AppRunner<C> {
             let frame = terminal.get_frame();
             frame.area()
         };
+        let solid_mask = match self.core.ctx.host_default_background() {
+            Some(host_bg) => crate::backend::ratatui_backend::render::solid_background_mask(
+                &self.core.tree,
+                frame_area,
+                host_bg,
+                self.core.ctx.host_terminal_colors(),
+                &self.core.ctx.env().animations,
+            ),
+            None => crate::backend::ratatui_backend::SolidBackgroundMask::default(),
+        };
+        if let Some(previous_mask) = terminal.backend_mut().set_solid_background_mask(solid_mask) {
+            let next_mask = terminal.backend().solid_background_mask().clone();
+            super::invalidate_previous_frame_mask(terminal, &previous_mask, &next_mask);
+            self.scroll_diff_snapshot = None;
+        }
         #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
@@ -3686,6 +3701,181 @@ mod tests {
             "the unchanged cell must be sent again: {second:?}"
         );
         assert!(!second.contains("48;2;10;11;12"), "{second:?}");
+    }
+
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn pulsing_tint_scope_keeps_trough_concrete_and_restores_default_background_when_cleared() {
+        use crate::prelude::*;
+        use crate::style::EffectPulse;
+
+        const HOST_BG: Color = Color::Rgb(10, 11, 12);
+        const ALERT: Color = Color::Rgb(220, 60, 60);
+
+        struct SplitPanes;
+
+        impl Component for SplitPanes {
+            type Message = bool;
+            type Properties = ();
+            type State = bool;
+
+            fn create_state(&self, _props: &Self::Properties) -> Self::State {
+                true
+            }
+
+            fn update(&mut self, pulsing: bool, ctx: &mut Context<Self>) -> Update {
+                ctx.state = pulsing;
+                Update::render()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let left_text = Text::new("L").style(Style::new().bg(HOST_BG));
+                let left = if ctx.state {
+                    let pulse = ctx.pulsing_amount(
+                        "alert-tint",
+                        EffectPulse::new(0.0, 0.20)
+                            .period(std::time::Duration::from_millis(1000))
+                            .frame_rate(10),
+                    );
+                    EffectScope::new()
+                        .cells_only()
+                        .tint_by(ALERT, pulse)
+                        .child(left_text)
+                } else {
+                    EffectScope::new().child(left_text)
+                };
+                let right = Text::new("R").style(Style::new().bg(HOST_BG));
+                HStack::new()
+                    .child(VStack::new().width(Length::Px(4)).child(left))
+                    .child(VStack::new().width(Length::Px(4)).child(right))
+                    .into()
+            }
+        }
+
+        let mut runner = AppRunner::new(App::new().mouse(false), SplitPanes, ());
+        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(8, 1).unwrap();
+        runner.core.init();
+        runner.core.ctx.set_host_default_background(Some(HOST_BG));
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 1,
+        };
+        runner.core.render_element(bounds, None, None, None);
+        runner.render_paint_only(&mut terminal).unwrap();
+
+        let first = String::from_utf8_lossy(&terminal.backend().test_output()).into_owned();
+        let l_pos = first.find('L').expect("left pane drawn");
+        let r_pos = first.find('R').expect("right pane drawn");
+        assert!(
+            first[..l_pos].contains("48;2;10;11;12"),
+            "pulsing pane at trough (alpha=0) must emit concrete host_bg: {:?}",
+            &first[..l_pos]
+        );
+        assert!(
+            first[l_pos..r_pos].contains("49m") && !first[l_pos..r_pos].contains("48;2;10;11;12"),
+            "non-pulsing peer pane must still emit default background: {:?}",
+            &first[l_pos..r_pos]
+        );
+
+        let before_clear = terminal.backend().test_output().len();
+        runner.core.ctx.state = false;
+        runner.core.render_element(bounds, None, None, None);
+        runner.render_paint_only(&mut terminal).unwrap();
+
+        let output = terminal.backend().test_output();
+        let cleared = String::from_utf8_lossy(&output[before_clear..]).into_owned();
+        assert!(
+            cleared.contains('L'),
+            "clearing the pulse at trough must resend unchanged host_bg cells: {cleared:?}"
+        );
+        assert!(
+            !cleared.contains("48;2;10;11;12"),
+            "cleared pane must return to default background: {cleared:?}"
+        );
+    }
+
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn fg_only_pulse_non_moving_pulse_and_covering_sibling_keep_default_background() {
+        use crate::prelude::*;
+        use crate::style::{ColorTransform, EffectPulse};
+
+        const HOST_BG: Color = Color::Rgb(10, 11, 12);
+        const ALERT: Color = Color::Rgb(220, 60, 60);
+
+        struct Cases;
+
+        impl Component for Cases {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+            fn update(&mut self, _msg: (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let pulse = ctx.pulsing_amount(
+                    "shared-pulse",
+                    EffectPulse::new(0.0, 0.25)
+                        .period(std::time::Duration::from_millis(1000))
+                        .frame_rate(10),
+                );
+                // 1) Foreground-only pulse: background never moves off HOST_BG.
+                let fg_only = EffectScope::new()
+                    .transform_fg(ColorTransform::tint(ALERT, pulse))
+                    .child(Text::new("F").style(Style::new().bg(HOST_BG)));
+                // 2) Background pulse toward HOST_BG itself: HOST_BG never moves.
+                let toward_host = EffectScope::new()
+                    .transform_bg(ColorTransform::opacity_toward(pulse, HOST_BG))
+                    .child(Text::new("O").style(Style::new().bg(HOST_BG)));
+                // 3) Later ZStack sibling painting HOST_BG over a pulsing scope beneath it.
+                let covered = ZStack::new()
+                    .child(
+                        EffectScope::new()
+                            .tint_by(ALERT, pulse)
+                            .child(Text::new("B").style(Style::new().bg(HOST_BG))),
+                    )
+                    .child(
+                        VStack::new()
+                            .style(Style::new().bg(HOST_BG))
+                            .child(Text::new("C").style(Style::new().bg(HOST_BG))),
+                    );
+
+                HStack::new()
+                    .child(VStack::new().width(Length::Px(3)).child(fg_only))
+                    .child(VStack::new().width(Length::Px(3)).child(toward_host))
+                    .child(VStack::new().width(Length::Px(3)).child(covered))
+                    .into()
+            }
+        }
+
+        let mut runner = AppRunner::new(App::new().mouse(false), Cases, ());
+        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(9, 1).unwrap();
+        runner.core.init();
+        runner.core.ctx.set_host_default_background(Some(HOST_BG));
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 9,
+            h: 1,
+        };
+        runner.core.render_element(bounds, None, None, None);
+        runner.render_paint_only(&mut terminal).unwrap();
+
+        let output = String::from_utf8_lossy(&terminal.backend().test_output()).into_owned();
+        assert!(
+            output.contains('F') && output.contains('O') && output.contains('C'),
+            "{output:?}"
+        );
+        assert!(
+            !output.contains("48;2;10;11;12"),
+            "fg-only pulse, non-moving pulse, and covering sibling must all keep default background: {output:?}"
+        );
     }
 
     #[test]
