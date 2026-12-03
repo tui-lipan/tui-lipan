@@ -115,7 +115,7 @@ fn run() -> BuildResult<()> {
     if let Some(dir) = env::var_os("GHOSTTY_VT_LIB_DIR") {
         let dir = PathBuf::from(dir);
         require_patched(Some(&dir), &format!("the library in {}", dir.display()))?;
-        emit_link(&dir, link, &target);
+        emit_link(&dir, link, &target)?;
         return Ok(());
     }
 
@@ -131,7 +131,7 @@ fn run() -> BuildResult<()> {
         );
     }
     println!("cargo:include={}", prefix.join("include").display());
-    emit_link(&prefix.join("lib"), Link::Static, &target);
+    emit_link(&prefix.join("lib"), Link::Static, &target)?;
     Ok(())
 }
 
@@ -202,20 +202,32 @@ fn link_pkg_config(link: Link) -> BuildResult<()> {
     Ok(())
 }
 
-fn emit_link(dir: &Path, link: Link, target: &str) {
-    println!("cargo:rustc-link-search=native={}", dir.display());
+fn emit_link(dir: &Path, link: Link, target: &str) -> BuildResult<()> {
     let windows = target.contains("-windows-");
     let apple = target.contains("-apple-");
+    let search_dir = if apple
+        && link == Link::Static
+        && dir.join("libghostty-vt.a").exists()
+        && dir.join("libghostty-vt.dylib").exists()
+    {
+        // Apple's ld64 prefers a `.dylib` over a `.a` in the same `-L` directory even for
+        // `static=ghostty-vt` (and does not accept GNU `-l:libghostty-vt.a`). Stage the archive
+        // alone in `OUT_DIR` so ld64 links it statically.
+        let staged =
+            PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?).join("static-lib");
+        fs::create_dir_all(&staged).map_err(io_err("create", &staged))?;
+        let dest = staged.join("libghostty-vt.a");
+        fs::copy(dir.join("libghostty-vt.a"), &dest).map_err(io_err("copy", &dest))?;
+        staged
+    } else {
+        dir.to_path_buf()
+    };
+    println!("cargo:rustc-link-search=native={}", search_dir.display());
     match link {
         // The Windows install tree names its static library `ghostty-vt-static.lib`, a name
         // the GNU toolchain only finds when given verbatim.
-        Link::Static if windows && dir.join("ghostty-vt-static.lib").exists() => {
+        Link::Static if windows && search_dir.join("ghostty-vt-static.lib").exists() => {
             println!("cargo:rustc-link-lib=static:+verbatim=ghostty-vt-static.lib");
-        }
-        // Apple's ld64 prefers a `.dylib` over a `.a` in the same search directory even for
-        // `static=ghostty-vt`; naming the archive verbatim keeps the link static.
-        Link::Static if apple && dir.join("libghostty-vt.a").exists() => {
-            println!("cargo:rustc-link-lib=static:+verbatim=libghostty-vt.a");
         }
         Link::Static => println!("cargo:rustc-link-lib=static=ghostty-vt"),
         Link::Dylib => println!("cargo:rustc-link-lib=dylib=ghostty-vt"),
@@ -223,6 +235,7 @@ fn emit_link(dir: &Path, link: Link, target: &str) {
     if windows && link == Link::Static {
         println!("cargo:rustc-link-lib=ntdll");
     }
+    Ok(())
 }
 
 /// The Zig settings that affect the installed library.
