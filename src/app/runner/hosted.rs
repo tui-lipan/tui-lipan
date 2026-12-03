@@ -49,6 +49,8 @@ pub struct HostedApp<C: Component> {
     wake: Wake,
     #[cfg(feature = "devtools")]
     logs: Option<Arc<crate::debug::HostedLogs>>,
+    #[cfg(feature = "devtools")]
+    diagnostics: Rc<std::cell::RefCell<crate::core::nested::FrameDiagnostics>>,
     // Runner fields can run unmount and destructor code after HostedApp::drop returns.
     #[cfg(feature = "devtools")]
     log_scope_on_drop: Option<crate::debug::LogContextGuard>,
@@ -86,6 +88,10 @@ impl<C: Component> HostedApp<C> {
         let logs = app.devtools_config.logs.then(crate::debug::HostedLogs::new);
         #[cfg(feature = "devtools")]
         let _logs = crate::debug::LogContext::hosted(logs.as_ref()).enter();
+        #[cfg(feature = "devtools")]
+        let diagnostics = Rc::default();
+        #[cfg(feature = "devtools")]
+        let _diagnostics = FrameDiagnosticsScope::enter(&diagnostics);
 
         let services: Box<dyn HostServices> = Box::new(services);
         app.surface_mode = SurfaceMode::Fullscreen;
@@ -188,6 +194,8 @@ impl<C: Component> HostedApp<C> {
             #[cfg(feature = "devtools")]
             logs,
             #[cfg(feature = "devtools")]
+            diagnostics,
+            #[cfg(feature = "devtools")]
             log_scope_on_drop: None,
             runner,
         })
@@ -214,6 +222,8 @@ impl<C: Component> HostedApp<C> {
     /// A command that runs on this thread ([`Command::on_ui_thread`](crate::Command::on_ui_thread))
     /// runs in here, and the host gets no answer until it is done.
     pub fn advance(&mut self) -> Result<Wait> {
+        #[cfg(feature = "devtools")]
+        let _diagnostics = FrameDiagnosticsScope::enter(&self.diagnostics);
         #[cfg(feature = "devtools")]
         let _logs = crate::debug::LogContext::hosted(self.logs.as_ref()).enter();
         struct SuppressDispatchWake(Rc<std::cell::Cell<bool>>);
@@ -319,6 +329,8 @@ impl<C: Component> HostedApp<C> {
     /// it changed is part of the next one.
     pub fn frame(&mut self) -> Result<Option<PresentationFrame<'_>>> {
         #[cfg(feature = "devtools")]
+        let _diagnostics = FrameDiagnosticsScope::enter(&self.diagnostics);
+        #[cfg(feature = "devtools")]
         let _logs = crate::debug::LogContext::hosted(self.logs.as_ref()).enter();
         self.ready = false;
         let mut pass = Pass::new();
@@ -339,6 +351,8 @@ impl<C: Component> HostedApp<C> {
     ///
     /// After [`PresentOutcome::Lost`], the next [`Self::advance`] asks for the frame again.
     pub fn presented(&mut self, generation: u64, outcome: PresentOutcome) {
+        #[cfg(feature = "devtools")]
+        let _diagnostics = FrameDiagnosticsScope::enter(&self.diagnostics);
         #[cfg(feature = "devtools")]
         let _logs = crate::debug::LogContext::hosted(self.logs.as_ref()).enter();
         let Some(released) = self.runner.presentation.presented(generation, outcome) else {
@@ -502,6 +516,31 @@ impl<C: Component> Drop for HostedApp<C> {
         self.runner.core.command_wake.set_hook(None);
         let host_waker = self.wake.host().take();
         drop(host_waker);
+    }
+}
+
+/// Keep diagnostics gathered during a batched reconcile with the window that will draw it.
+#[cfg(feature = "devtools")]
+struct FrameDiagnosticsScope {
+    runtime: Rc<std::cell::RefCell<crate::core::nested::FrameDiagnostics>>,
+    previous: crate::core::nested::FrameDiagnostics,
+}
+
+#[cfg(feature = "devtools")]
+impl FrameDiagnosticsScope {
+    fn enter(runtime: &Rc<std::cell::RefCell<crate::core::nested::FrameDiagnostics>>) -> Self {
+        Self {
+            runtime: runtime.clone(),
+            previous: runtime.take().replace_current(),
+        }
+    }
+}
+
+#[cfg(feature = "devtools")]
+impl Drop for FrameDiagnosticsScope {
+    fn drop(&mut self) {
+        self.runtime
+            .replace(std::mem::take(&mut self.previous).replace_current());
     }
 }
 

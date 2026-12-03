@@ -226,3 +226,32 @@ fn devtools_logs_follow_the_hosted_runtime() {
     // Key dispatch occurs after ingestion in this pass.
     assert_eq!(app_logs(&first), ["first key", "first command"]);
 }
+
+#[cfg(feature = "devtools")]
+#[test]
+fn one_windows_frame_diagnostics_do_not_collect_another_windows_work() {
+    use crate::core::nested::frame_diagnostics_enabled;
+
+    let mut first = host(App::new(), Counter);
+    let mut second = host(App::new(), Counter);
+    first.runner.devtools_state.borrow_mut().visible = true;
+
+    let first_frame = next(&mut first, "0", true);
+    assert!(!frame_diagnostics_enabled());
+    let second_frame = next(&mut second, "0", true);
+    assert!(!frame_diagnostics_enabled());
+    first.presented(first_frame, PresentOutcome::Presented);
+    second.presented(second_frame, PresentOutcome::Presented);
+}
+
+#[test]
+fn mounting_a_second_window_restores_the_first_windows_drag_hint() {
+    use crate::layout::drag_source_layout_hint::{
+        DragSourceLayoutScope, drag_source_snapshot_collapse_key,
+    };
+
+    let _first = host(App::new(), Counter);
+    let _drag = DragSourceLayoutScope::enter(Some("first".into()));
+    let _second = host(App::new(), Counter);
+    assert_eq!(drag_source_snapshot_collapse_key(), Some("first".into()));
+}

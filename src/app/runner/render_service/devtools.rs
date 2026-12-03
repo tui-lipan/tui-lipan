@@ -233,10 +233,10 @@ impl<C: Component> AppRunner<C> {
         let _log_guard = crate::debug::suppress_devtools_log();
         self.devtools_metrics_suppressed = true;
         // What the app's frame has gathered so far stays its own, and the panel adds nothing.
-        let diagnostics = crate::core::nested::set_aside_frame_diagnostics();
+        let diagnostics = crate::core::nested::FrameDiagnostics::default().replace_current();
         let result = self.refresh_devtools_panel(screen);
         self.core.finish_layout_frame();
-        crate::core::nested::restore_frame_diagnostics(diagnostics);
+        diagnostics.replace_current();
         self.devtools_metrics_suppressed = false;
         self.frame_rendered = app_frame_rendered;
         self.host_frame_presented = app_frame_presented;

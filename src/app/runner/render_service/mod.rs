@@ -21,9 +21,7 @@ use crate::backend::ratatui_backend::renderers::{
 use crate::core::component::Component;
 use crate::core::node::{NodeId, NodeKind};
 use crate::host::{PixelSize, PresentOutcome, PresentationFrame};
-use crate::layout::drag_source_layout_hint::{
-    clear_drag_source_snapshot_collapse_key, set_drag_source_snapshot_collapse_key,
-};
+use crate::layout::drag_source_layout_hint::DragSourceLayoutScope;
 use crate::layout::measure::min_size_constrained;
 use crate::style::{Rect, ThemeRole};
 use crate::widgets::DragPreview;
@@ -94,7 +92,7 @@ impl<C: Component> AppRunner<C> {
         true
     }
 
-    pub(super) fn push_drag_layout_collapse_hint(&self) {
+    pub(super) fn drag_layout_collapse_scope(&self) -> DragSourceLayoutScope {
         let key = match &self.drag.active {
             ActiveDrag::DragDrop(d)
                 if d.preview.uses_source_slot() && self.core.tree.is_valid(d.source_id) =>
@@ -103,11 +101,7 @@ impl<C: Component> AppRunner<C> {
             }
             _ => None,
         };
-        set_drag_source_snapshot_collapse_key(key);
-    }
-
-    pub(super) fn pop_drag_layout_collapse_hint(&self) {
-        clear_drag_source_snapshot_collapse_key();
+        DragSourceLayoutScope::enter(key)
     }
 
     /// Process what rendering sent, which was queued after `queued` messages. What other threads
@@ -684,9 +678,9 @@ impl<C: Component> AppRunner<C> {
         let reconcile_start = Instant::now();
         #[cfg(feature = "profiling-tracing")]
         let _reconcile_span = trace_span!("app.reconcile_full").entered();
-        self.push_drag_layout_collapse_hint();
+        let drag_scope = self.drag_layout_collapse_scope();
         let reconcile_result = self.render_element_until_scroll_stable(bounds);
-        self.pop_drag_layout_collapse_hint();
+        drop(drag_scope);
         reconcile_result?;
 
         // Auto-height inline viewports follow the content (and temporarily
@@ -701,9 +695,9 @@ impl<C: Component> AppRunner<C> {
             };
             bounds = new_bounds;
             overlay_bounds = new_overlay_bounds;
-            self.push_drag_layout_collapse_hint();
+            let drag_scope = self.drag_layout_collapse_scope();
             let reconcile_result = self.render_element_until_scroll_stable(bounds);
-            self.pop_drag_layout_collapse_hint();
+            drop(drag_scope);
             reconcile_result?;
         }
 
@@ -767,7 +761,7 @@ impl<C: Component> AppRunner<C> {
             return self.render(screen);
         }
 
-        self.push_drag_layout_collapse_hint();
+        let drag_scope = self.drag_layout_collapse_scope();
         let text_area_drag_snapshot = self.active_text_area_drag_snapshot();
         #[cfg(feature = "devtools")]
         let reconcile_start = Instant::now();
@@ -858,7 +852,7 @@ impl<C: Component> AppRunner<C> {
 
             Ok(true)
         })();
-        self.pop_drag_layout_collapse_hint();
+        drop(drag_scope);
         let needs_full_render = needs_full_render?;
         self.restore_active_text_area_drag_snapshot(text_area_drag_snapshot);
         if needs_full_render {

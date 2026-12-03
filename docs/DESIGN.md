@@ -303,6 +303,27 @@ A paint is told where its images go (`image_target.rs`), and leaves them there w
 In tests, every partial paint is compared with a full one, and every frame's damage is applied to
 what the previous frame showed.
 
+### Hosted runtime state
+
+Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,
+keymap state, clocks, animation registries, clipboard replies, host services, window and drag
+requests, image scenes, presentation generations, and wakeups per app. Host callbacks can drive
+another app on that thread.
+
+| Shared state | Behavior with multiple hosted apps |
+| --- | --- |
+| `HOSTED` in terminal handoff | Counts live hosted apps on the thread. Construction acquires a guard before component code runs. Teardown releases it after unmount and destructors. |
+| DevTools log context and suppression | Scoped to the active runtime and restored on return. Commands carry a weak subscription on workers. A disabled or dropped window has no active sink. The single terminal runner owns the fallback subscription. Debug file and stderr output are process-wide. |
+| DevTools memo and view diagnostics | Scoped to the active app. A batch that reconciles ahead of a paint keeps its diagnostics until that app draws. |
+| Terminal input, handoff and console modes | The input coordinator and its handoff slot, startup response buffer, terminal palette and capability probes, keyboard and pixel-mouse modes, panic restoration, job control, and terminal drag registrations belong to the attached TTY. Hosted input and services bypass them. |
+| Terminal graphics picker, protocol encoder and presentation staging | The picker and pause state, protocol-ready wake and epoch, native IDs and retirements, and Kitty upload, placement and composition scratch serve terminal output. Hosted draws use the runner's own image target and cell size. |
+| Draw and layout scratch | Render palettes, backgrounds, highlights, caret placement, preedit and its text line, animation registry and paint areas, terminal presentation token collector, glyph memo, layout context, image cell size, and drag collapse hint are scoped to a paint or reconcile. An inner scope restores its caller's state. |
+| Layout, source, syntax, font and widget caches | Shared by input key or used as scratch for one operation. This includes document and diff data, image dimensions and decode invalidation, glyphs, sparkline geometry, syntax sets, effect replay buffers, and the default theme and keymap. Cache eviction can change reuse. |
+| Native and Web task executors and timers | Shared workers carry each command's runtime and scope. Keyed cancellation and controlled-clock timers use runtime identity. |
+| Shared-memory and file snapshot staging | Pools, budgets, deferred deletion and unique filenames manage shared process resources. Each image retains its own lease. |
+| Identity counters and deferred callbacks | Runtime, terminal stream, file and text sentinel counters assign unique IDs. Deferred text metadata callbacks are looked up by their operation's token. |
+| Diagnostic counters | Mouse, terminal graphics, allocation and cache counters are deliberate aggregates at process or thread level. The runner does not use them to schedule a window. |
+
 ## Overlays
 
 Overlay primitives are implemented as portal-style roots plus centralized overlay

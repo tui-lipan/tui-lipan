@@ -22,20 +22,24 @@ thread_local! {
 }
 
 /// Shows `preedit` in the paints made while this lives.
-pub(crate) struct PreeditScope(Option<Preedit>);
+pub(crate) struct PreeditScope {
+    previous: Option<Preedit>,
+    previous_line: Option<(Position, u16)>,
+}
 
 impl PreeditScope {
     pub(crate) fn install(preedit: Option<Preedit>) -> Self {
-        TEXT_LINE.set(None);
-        Self(PREEDIT.with(|slot| slot.replace(preedit)))
+        Self {
+            previous: PREEDIT.replace(preedit),
+            previous_line: TEXT_LINE.replace(None),
+        }
     }
 }
 
 impl Drop for PreeditScope {
     fn drop(&mut self) {
-        let previous = self.0.take();
-        PREEDIT.with(|slot| *slot.borrow_mut() = previous);
-        TEXT_LINE.set(None);
+        PREEDIT.replace(self.previous.take());
+        TEXT_LINE.set(self.previous_line);
     }
 }
 

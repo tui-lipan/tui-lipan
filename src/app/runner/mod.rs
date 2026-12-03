@@ -1439,14 +1439,14 @@ impl<C: Component> AppRunner<C> {
         }
 
         // Perform an initial render pass to build the tree and resolve focus.
-        self.push_drag_layout_collapse_hint();
+        let drag_scope = self.drag_layout_collapse_scope();
         self.core.render_element(
             bounds,
             None,
             self.focus.focused_key.as_ref(),
             self.mouse.hovered,
         );
-        self.pop_drag_layout_collapse_hint();
+        drop(drag_scope);
         // Honor a focus request issued during the initial expand
         // (root `init()` or any child component's `init()`) before
         // falling back to the first focusable node.

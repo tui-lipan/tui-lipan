@@ -30,14 +30,14 @@ impl<C: Component> AppRunner<C> {
         self.core.tree.refresh_live_terminals();
         #[cfg(feature = "devtools")]
         self.install_devtools_overlay();
-        self.push_drag_layout_collapse_hint();
+        let drag_scope = self.drag_layout_collapse_scope();
         self.core.render_element(
             bounds,
             self.focus.focused,
             self.focus.focused_key.as_ref(),
             self.mouse.hovered,
         );
-        self.pop_drag_layout_collapse_hint();
+        drop(drag_scope);
         self.core.tree.refresh_live_texts();
         self.apply_pending_title_request();
         self.settle_after_reconcile();

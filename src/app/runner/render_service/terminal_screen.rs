@@ -449,9 +449,9 @@ impl<C: Component> AppRunner<C> {
             None,
         );
 
-        self.push_drag_layout_collapse_hint();
+        let drag_scope = self.drag_layout_collapse_scope();
         let initial_result = self.render_element_until_scroll_stable(initial_bounds);
-        self.pop_drag_layout_collapse_hint();
+        drop(drag_scope);
         initial_result?;
 
         let natural_height = self
@@ -478,9 +478,9 @@ impl<C: Component> AppRunner<C> {
                 }),
                 None,
             );
-            self.push_drag_layout_collapse_hint();
+            let drag_scope = self.drag_layout_collapse_scope();
             let full_result = self.render_element_until_scroll_stable(full_bounds);
-            self.pop_drag_layout_collapse_hint();
+            drop(drag_scope);
             full_result?;
         }
 
