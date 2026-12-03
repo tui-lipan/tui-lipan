@@ -99,6 +99,10 @@ impl Component for Counter {
 
 fn next(app: &mut HostedApp<Counter>, value: &str, full: bool) -> u64 {
     assert_eq!(app.advance().unwrap(), Wait::Now);
+    take_frame(app, value, full)
+}
+
+fn take_frame(app: &mut HostedApp<Counter>, value: &str, full: bool) -> u64 {
     let frame = app.frame().unwrap().unwrap();
     let surface = &frame.surfaces[0];
     assert_eq!(surface.cells.cell(0, 0).unwrap().symbol(), value);
@@ -120,10 +124,13 @@ fn presentation_acknowledgements_and_recovery_follow_the_active_generation() {
     let second = next(&mut app, "1", false);
     app.presented(second, PresentOutcome::NotPresented);
     assert_eq!(app.advance().unwrap(), Wait::Idle);
+    let retry = take_frame(&mut app, "1", false);
+    assert!(retry > second);
+    app.presented(retry, PresentOutcome::NotPresented);
 
     app.dispatch(super::tests::key('b'));
     let third = next(&mut app, "2", false);
-    assert!(first < second && second < third);
+    assert!(first < second && retry < third);
     app.presented(second, PresentOutcome::Lost);
     assert_eq!(app.advance().unwrap(), Wait::Idle);
 
@@ -191,6 +198,10 @@ fn devtools_logs_follow_the_hosted_runtime() {
             Update::none()
         }
 
+        fn unmount(&mut self, _: &mut Context<Self>) {
+            crate::debug_log!("{} unmount", self.0);
+        }
+
         fn view(&self, _: &Context<Self>) -> Element {
             Text::new(self.0).into()
         }
@@ -217,8 +228,17 @@ fn devtools_logs_follow_the_hosted_runtime() {
         logs: false,
         ..crate::DevToolsConfig::default()
     });
-    let _disabled = host(disabled, Logs("disabled", None));
+    let disabled = host(disabled, Logs("disabled", None));
+    assert!(app_logs(&disabled).is_empty());
+    let second_queue = second.runner.devtools_log_queue.clone();
     drop(second);
+    assert!(
+        second_queue
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.message == "second unmount")
+    );
     first.dispatch(super::tests::key('k'));
     first.advance().unwrap();
 

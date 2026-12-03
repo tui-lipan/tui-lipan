@@ -278,13 +278,19 @@ fn draw_images(
   the source's own: `recolored` names areas of `dest`, from `ImageScene::recoloring`, each with a
   recolor to apply before filtering. `ImageScene::recolor` gives its `RecolorTable`, which maps
   a pixel's color exactly as the cells over it map a background of that color: three 256-entry
-  tables, or a cube of 64 levels a channel where the layers mix channels. A recolor's key names
-  one table, so a host keeps each table it was given and draws a backdrop opening, fading or
-  closing, or a pane's next picture under it, without uploading the image again.
+  tables, or a cube of 64 levels a channel where the layers mix channels. Reuse an uploaded
+  recolor table by its `RecolorKey` while a backdrop animates or the source pixels change.
 - `images_changed` says whether any of this changed since the frame last presented. It is apart
   from the cells' damage.
 - A pane's next picture, and an animated `Image` widget's next frame, come as a frame whose only
   change is its images: nothing is painted for them while they stay where they are.
+
+The host owns GPU caching and eviction. Key textures by app, `ImageSourceKey`, and
+`ImageRevision`. Upload again when a revision changes or its texture was evicted. Key uploaded
+recolor tables by `RecolorKey` within the app and fetch a missing table from the current scene.
+Keep GPU resources referenced by a retained surface or an in-flight submission until those uses
+end. The host can evict unused entries to enforce its own budget and repopulate them from later
+scenes. Retaining an `ImageSource` also retains its CPU-side data.
 
 `TestBackend::present` paints frames like this without a runner, for tests and for trying a host
 out.
@@ -299,8 +305,14 @@ A host answers each frame by its `generation`:
 | `NotPresented` | What was shown before still is. The changes stay part of the next frame |
 | `Lost` | Nothing the host had can be relied on. The next frame is damaged in full |
 
-A frame the host was given but never answered for counts as `NotPresented` once the next is asked
-for, and an answer for an older generation is ignored.
+A frame the host has yet to answer counts as `NotPresented` once it asks for the next one.
+Only the in-flight generation accepts an acknowledgement, once.
+
+After `NotPresented`, arrange to retry when the surface is drawable again, such as on the
+next vblank, visibility change, or surface acquisition opportunity. Call `frame()` on that
+occasion even if `advance()` returns `Wait::Idle` or `Wait::Until`. The app retains the
+changes across that wait, and any newer changes can join the retry. If the surface's retained
+contents were discarded, report `Lost` for the failed frame so the app requests a full frame.
 
 
 ## DevTools logs
