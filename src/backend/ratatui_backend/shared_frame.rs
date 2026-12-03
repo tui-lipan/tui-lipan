@@ -769,16 +769,14 @@ mod imp {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     mod tests {
         use super::*;
 
-        #[cfg(target_os = "linux")]
         fn shm_name() -> String {
             super::super::next_name(Medium::SharedMemory, false).unwrap()
         }
 
-        #[cfg(target_os = "linux")]
         fn private_pooled_frame(pixels: &[u8]) -> SharedFrame {
             // A private slot avoids depending on other tests filling the process-wide pool.
             let mut slot = create_slot(pixels.len(), Medium::SharedMemory).unwrap();
@@ -806,7 +804,6 @@ mod imp {
         }
 
         #[test]
-        #[cfg(target_os = "linux")]
         fn abandoned_attempt_retires_backing_without_a_retry() {
             let pixels = [1, 2, 3, 255];
             let mut frame = private_pooled_frame(&pixels);
@@ -829,7 +826,6 @@ mod imp {
         }
 
         #[test]
-        #[cfg(target_os = "linux")]
         fn retry_of_an_unread_pooled_upload_retires_its_backing() {
             let pixels = [1, 2, 3, 255];
             let mut frame = private_pooled_frame(&pixels);
@@ -861,7 +857,6 @@ mod imp {
         }
 
         #[test]
-        #[cfg(target_os = "linux")]
         fn allocated_upload_can_renew_after_the_host_unlinks_its_name() {
             let pixels = [1, 2, 3, 255];
             let mut frame = SharedFrame::allocated(Medium::SharedMemory, &pixels).unwrap();
@@ -876,7 +871,6 @@ mod imp {
         }
 
         #[test]
-        #[cfg(target_os = "linux")]
         fn idle_pool_slots_expire_after_the_host_finishes_reading() {
             let mut idle = create_slot(4096, Medium::SharedMemory).unwrap();
             let mut pending = create_slot(4096, Medium::SharedMemory).unwrap();
@@ -914,14 +908,12 @@ mod imp {
         }
 
         /// These three tests share the process-wide pool, so they take turns.
-        #[cfg(target_os = "linux")]
         static TEST_POOL: Mutex<()> = Mutex::new(());
 
         /// The whole scheme rests on this predicate: reuse is allowed exactly when the host has
         /// removed the link it was handed, and never merely because time has passed or because the
         /// name looks old. Tested on a slot of its own so no other test's frames can influence it.
         #[test]
-        #[cfg(target_os = "linux")]
         fn a_slot_is_reusable_only_once_the_host_removed_the_link_it_was_given() {
             let _lock = TEST_POOL.lock().unwrap_or_else(|e| e.into_inner());
             let mut slot = create_slot(4096, Medium::SharedMemory).expect("create slot");
@@ -959,7 +951,6 @@ mod imp {
         /// and whose link is still there is one the host may not have read yet, so no later frame
         /// may be written into the same object - it either finds another slot or allocates.
         #[test]
-        #[cfg(target_os = "linux")]
         fn a_frame_the_host_still_holds_is_never_overwritten_by_a_later_one() {
             let _lock = TEST_POOL.lock().unwrap_or_else(|e| e.into_inner());
             let pixels = vec![7u8; 48 * 1024];
@@ -992,7 +983,6 @@ mod imp {
         /// write can be spent before the host has heard the name at all - which is the one moment
         /// it exists to cover.
         #[test]
-        #[cfg(target_os = "linux")]
         fn the_grace_runs_from_the_handover_not_from_the_write() {
             let _lock = TEST_POOL.lock().unwrap_or_else(|e| e.into_inner());
             let pixels = vec![5u8; 20 * 1024];
@@ -1017,7 +1007,6 @@ mod imp {
         /// The matching claim: once the host has unlinked and the grace has passed, the next frame
         /// of the same size writes into that object rather than allocating another.
         #[test]
-        #[cfg(target_os = "linux")]
         fn a_slot_is_written_again_once_the_host_has_finished() {
             let _lock = TEST_POOL.lock().unwrap_or_else(|e| e.into_inner());
             let pixels = vec![3u8; 33 * 1024];

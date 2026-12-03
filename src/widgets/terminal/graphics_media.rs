@@ -573,11 +573,25 @@ mod tests {
         frame.handed_over();
 
         assert_eq!(
-            load(GraphicsMedium::SharedMemory, name.as_bytes(), 0, 0, 1024).unwrap(),
+            load(
+                GraphicsMedium::SharedMemory,
+                name.as_bytes(),
+                0,
+                b"pixels".len(),
+                1024
+            )
+            .unwrap(),
             b"pixels"
         );
         assert!(
-            load(GraphicsMedium::SharedMemory, name.as_bytes(), 0, 0, 1024).is_err(),
+            load(
+                GraphicsMedium::SharedMemory,
+                name.as_bytes(),
+                0,
+                b"pixels".len(),
+                1024
+            )
+            .is_err(),
             "reading a t=s object unlinks it, so the second read finds nothing"
         );
     }
@@ -594,7 +608,14 @@ mod tests {
         let name = frame.name().to_owned();
         frame.handed_over();
         assert_eq!(
-            load(GraphicsMedium::SharedMemory, name.as_bytes(), 0, 0, 1024).unwrap(),
+            load(
+                GraphicsMedium::SharedMemory,
+                name.as_bytes(),
+                0,
+                b"pixels".len(),
+                1024
+            )
+            .unwrap(),
             b"pixels"
         );
     }
