@@ -996,7 +996,7 @@ mod tests {
         let channel = channel();
         let finished = Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = Rc::clone(&finished);
-        let drag = HostDrag::files(["/tmp/x"])
+        let drag = HostDrag::files([std::env::temp_dir().join("x")])
             .operations(DropOperations::EITHER)
             .on_finished(Callback::new(move |done: HostDragFinished| {
                 seen.borrow_mut().push(done.operation)
@@ -1132,7 +1132,11 @@ mod tests {
     fn a_request_no_worker_can_serve_fails_the_drag() {
         let channel = channel();
         let mut out = DragOut::default();
-        out.host_event(&gesture(), |_| Some(HostDrag::files(["/tmp/x"])), &channel);
+        out.host_event(
+            &gesture(),
+            |_| Some(HostDrag::files([std::env::temp_dir().join("x")])),
+            &channel,
+        );
         channel.take_output();
         // A worker that is gone, as one that could not be started leaves it.
         let (requests, receive) = mpsc::channel();

@@ -1002,9 +1002,9 @@ mod watch_directory_tests {
         assert!(!dirs.worktree.contains(&key(root.join("target"))));
         assert!(!dirs.worktree.contains(&key(root.join("local"))));
         assert!(!dirs.metadata.is_empty(), "the Git directory is watched");
-        if root.join(".git/info").is_dir() {
+        if root.join(".git").join("info").is_dir() {
             assert!(
-                dirs.metadata.contains(&key(root.join(".git/info"))),
+                dirs.metadata.contains(&key(root.join(".git").join("info"))),
                 "info/exclude holds ignore rules"
             );
         }
@@ -1210,21 +1210,18 @@ mod porcelain_contract_tests {
 
     #[test]
     fn filetree_parser_uses_the_decoder_and_consumes_copy_and_rename_sources() {
+        let root = Path::new("/repo");
+        let key = |name: &str| Arc::<str>::from(root.join(name).to_string_lossy().as_ref());
         let snapshot = snapshot_from_status(
             "AA conflict\0C  copy\0source\0R  rename\0old\0 M next\0",
-            Path::new("/repo"),
+            root,
         );
         assert_eq!(snapshot.changed_paths.len(), 4);
-        let conflict = &snapshot.entries["/repo/conflict"];
+        let conflict = &snapshot.entries[&key("conflict")];
         assert_eq!(conflict.status.primary_state(), Some(Conflicted));
         for name in ["copy", "rename"] {
-            assert_eq!(
-                snapshot.entries[&Arc::<str>::from(format!("/repo/{name}"))]
-                    .status
-                    .staged,
-                Some(R)
-            );
+            assert_eq!(snapshot.entries[&key(name)].status.staged, Some(R));
         }
-        assert!(!snapshot.entries.contains_key("/repo/source"));
+        assert!(!snapshot.entries.contains_key(&key("source")));
     }
 }

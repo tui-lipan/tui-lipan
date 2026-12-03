@@ -1850,7 +1850,8 @@ mod tests {
         let absolute = std::env::current_dir()
             .unwrap()
             .join(root)
-            .join("src/main.rs");
+            .join("src")
+            .join("main.rs");
         let changes = vec![FileTreeChange::new(
             absolute.to_string_lossy().into_owned(),
             FileTreeChangeStatus::Modified,
