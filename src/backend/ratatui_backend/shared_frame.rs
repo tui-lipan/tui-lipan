@@ -706,6 +706,7 @@ mod imp {
     mod tests {
         use super::*;
 
+        #[cfg(target_os = "linux")]
         fn shm_name() -> String {
             super::super::next_name(Medium::SharedMemory, false).unwrap()
         }

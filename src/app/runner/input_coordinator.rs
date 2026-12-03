@@ -1470,6 +1470,7 @@ mod tests {
     use termina::escape::csi::ThemeMode;
     use termina::escape::osc::Osc;
     use termina::event::KeyEventState;
+    #[cfg(target_os = "linux")]
     use web_time::Instant;
 
     fn parsed_event(bytes: &[u8]) -> TerminaEvent {
@@ -1479,6 +1480,7 @@ mod tests {
     }
 
     /// The key as an app is told of it.
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn key_name(key: KeyEvent) -> String {
         format!("{:?}", key.code)
     }
