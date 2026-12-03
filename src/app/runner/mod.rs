@@ -495,7 +495,14 @@ impl<C: Component> AppRunner<C> {
         } else {
             crate::automation::ClockMode::Realtime
         };
-        Self::with_clock(app, component, props, clock_mode)
+        Self::with_clock(
+            app,
+            component,
+            props,
+            clock_mode,
+            #[cfg(feature = "devtools")]
+            None,
+        )
     }
 
     pub(crate) fn with_clock(
@@ -503,10 +510,8 @@ impl<C: Component> AppRunner<C> {
         component: C,
         props: C::Properties,
         clock_mode: crate::automation::ClockMode,
+        #[cfg(feature = "devtools")] hosted_logs: Option<&crate::debug::HostedLogs>,
     ) -> Self {
-        #[cfg(feature = "devtools")]
-        crate::debug::set_devtools_logs_enabled(app.devtools_config.logs);
-
         let surface = SurfaceDriver::new(app.surface_mode);
         let inline_mode = surface.is_inline();
         let mouse_enabled = app.mouse_enabled.unwrap_or(!inline_mode);
@@ -660,7 +665,7 @@ impl<C: Component> AppRunner<C> {
         let animation = AnimationState::new(core.ctx.env().clock.clone());
 
         #[cfg(feature = "devtools")]
-        let devtools_log_queue = Arc::new(Mutex::new(VecDeque::new()));
+        let devtools_log_queue = hosted_logs.map_or_else(Arc::default, |logs| logs.queue.clone());
         #[cfg(feature = "devtools")]
         let devtools_state = Rc::new(RefCell::new({
             let mut state =
@@ -1071,11 +1076,11 @@ impl<C: Component> AppRunner<C> {
     }
 
     #[cfg(feature = "devtools")]
-    fn setup_devtools_log_sink(&mut self) {
-        crate::debug::set_devtools_log_sink(devtools_log_sink(
+    fn subscribe_terminal_logs(&self) -> crate::debug::TerminalLogSubscription {
+        crate::debug::subscribe_terminal_logs(devtools_log_sink(
             Arc::clone(&self.devtools_log_queue),
             self.core.command_wake.clone(),
-        ));
+        ))
     }
 
     #[cfg(feature = "devtools")]
@@ -1085,9 +1090,6 @@ impl<C: Component> AppRunner<C> {
         };
 
         if !self.devtools_config.logs {
-            // Belt-and-suspenders: the sink is unregistered when logs is false,
-            // so the queue should already be empty. Clear defends against the
-            // atomic being flipped mid-run or tests pushing directly.
             pending.clear();
             return;
         }
@@ -1577,7 +1579,7 @@ impl<C: Component> AppRunner<C> {
 fn devtools_log_sink(
     queue: Arc<Mutex<VecDeque<crate::debug::DevLogEntry>>>,
     wake: crate::callback::CommandWake,
-) -> impl Fn(crate::debug::DevLogEntry) + Send + 'static {
+) -> impl Fn(crate::debug::DevLogEntry) + Send + Sync + 'static {
     let ui_thread = std::thread::current().id();
     move |entry| {
         if let Ok(mut pending) = queue.lock() {

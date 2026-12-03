@@ -47,6 +47,11 @@ pub struct HostedApp<C: Component> {
     late_pastes: VecDeque<LatePaste>,
     told: Told,
     wake: Wake,
+    #[cfg(feature = "devtools")]
+    logs: Option<Arc<crate::debug::HostedLogs>>,
+    // Runner fields can run unmount and destructor code after HostedApp::drop returns.
+    #[cfg(feature = "devtools")]
+    log_scope_on_drop: Option<crate::debug::LogContextGuard>,
     // Dropped after the runner and host services, whose teardown can run app code.
     _no_terminal: NoTerminal,
 }
@@ -76,6 +81,12 @@ impl<C: Component> HostedApp<C> {
         services: impl HostServices + 'static,
     ) -> Result<Self> {
         let no_terminal = NoTerminal::enter();
+        crate::debug::init_logging();
+        #[cfg(feature = "devtools")]
+        let logs = app.devtools_config.logs.then(crate::debug::HostedLogs::new);
+        #[cfg(feature = "devtools")]
+        let _logs = crate::debug::LogContext::hosted(logs.as_ref()).enter();
+
         let services: Box<dyn HostServices> = Box::new(services);
         app.surface_mode = SurfaceMode::Fullscreen;
         // The host is asked for its colors, which costs nothing here.
@@ -91,12 +102,18 @@ impl<C: Component> HostedApp<C> {
                 );
             }
         }
-        let mut runner = AppRunner::with_clock(app, component, props, profile.clock);
+        let mut runner = AppRunner::with_clock(
+            app,
+            component,
+            props,
+            profile.clock,
+            #[cfg(feature = "devtools")]
+            logs.as_deref(),
+        );
         runner.surface = SurfaceDriver::new(SurfaceMode::Fullscreen);
-        crate::debug::init_logging();
         #[cfg(feature = "devtools")]
-        if runner.devtools_config.logs {
-            runner.setup_devtools_log_sink();
+        if let Some(logs) = &logs {
+            let _ = logs.wake.set(runner.core.command_wake.clone());
         }
 
         let wake = Wake::install(&runner.core.command_wake);
@@ -168,6 +185,10 @@ impl<C: Component> HostedApp<C> {
             terminals_changed,
             modifier_reporting: false,
             wake,
+            #[cfg(feature = "devtools")]
+            logs,
+            #[cfg(feature = "devtools")]
+            log_scope_on_drop: None,
             runner,
         })
     }
@@ -176,6 +197,8 @@ impl<C: Component> HostedApp<C> {
     /// host of, such as the result of background work. The host answers by advancing the app, and
     /// is not woken again before it does.
     pub fn set_waker(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        #[cfg(feature = "devtools")]
+        let _logs = crate::debug::LogContext::hosted(self.logs.as_ref()).enter();
         self.wake.set(wake);
     }
 
@@ -191,6 +214,8 @@ impl<C: Component> HostedApp<C> {
     /// A command that runs on this thread ([`Command::on_ui_thread`](crate::Command::on_ui_thread))
     /// runs in here, and the host gets no answer until it is done.
     pub fn advance(&mut self) -> Result<Wait> {
+        #[cfg(feature = "devtools")]
+        let _logs = crate::debug::LogContext::hosted(self.logs.as_ref()).enter();
         struct SuppressDispatchWake(Rc<std::cell::Cell<bool>>);
         impl Drop for SuppressDispatchWake {
             fn drop(&mut self) {
@@ -293,6 +318,8 @@ impl<C: Component> HostedApp<C> {
     /// A frame whose outcome is not [reported](Self::presented) counts as not presented, and what
     /// it changed is part of the next one.
     pub fn frame(&mut self) -> Result<Option<PresentationFrame<'_>>> {
+        #[cfg(feature = "devtools")]
+        let _logs = crate::debug::LogContext::hosted(self.logs.as_ref()).enter();
         self.ready = false;
         let mut pass = Pass::new();
         self.turn.pacer.join_batched(&mut pass.dirty);
@@ -312,6 +339,8 @@ impl<C: Component> HostedApp<C> {
     ///
     /// After [`PresentOutcome::Lost`], the next [`Self::advance`] asks for the frame again.
     pub fn presented(&mut self, generation: u64, outcome: PresentOutcome) {
+        #[cfg(feature = "devtools")]
+        let _logs = crate::debug::LogContext::hosted(self.logs.as_ref()).enter();
         let Some(released) = self.runner.presentation.presented(generation, outcome) else {
             return;
         };
@@ -463,10 +492,16 @@ impl<C: Component> HostedApp<C> {
     }
 }
 
-#[cfg(feature = "devtools")]
 impl<C: Component> Drop for HostedApp<C> {
     fn drop(&mut self) {
-        crate::debug::clear_devtools_log_sink();
+        #[cfg(feature = "devtools")]
+        {
+            self.log_scope_on_drop =
+                Some(crate::debug::LogContext::hosted(self.logs.as_ref()).enter());
+        }
+        self.runner.core.command_wake.set_hook(None);
+        let host_waker = self.wake.host().take();
+        drop(host_waker);
     }
 }
 
@@ -727,21 +762,14 @@ mod tests {
     }
 
     fn host<C: Component<Properties = ()>>(component: C) -> HostedApp<C> {
-        let app = HostedApp::new(
+        HostedApp::new(
             App::new().focus_policy(crate::FocusPolicy::Auto),
             component,
             (),
             HostProfile::new(20, 4, CELL),
             (),
-        );
-        unlogged(app.expect("app"))
-    }
-
-    /// An app that what other tests log does not wake for its DevTools panel.
-    fn unlogged<C: Component>(app: HostedApp<C>) -> HostedApp<C> {
-        #[cfg(feature = "devtools")]
-        crate::debug::clear_devtools_log_sink();
-        app
+        )
+        .expect("app")
     }
 
     /// The text a frame shows, `None` when there is no frame.
@@ -1168,7 +1196,6 @@ mod tests {
             slow.clone(),
         )
         .expect("app");
-        app = unlogged(app);
         settle(&mut app);
         (app, slow)
     }
@@ -1675,7 +1702,7 @@ mod tests {
             clock: ClockMode::Controlled,
             ..HostProfile::new(20, 4, CELL)
         };
-        let mut app = unlogged(HostedApp::new(App::new(), pane, (), profile, ()).expect("app"));
+        let mut app = HostedApp::new(App::new(), pane, (), profile, ()).expect("app");
         app.advance().unwrap();
         let frame = app.frame().unwrap().expect("the first frame");
         let first = frame.surfaces[0].images.placements()[0];
@@ -1737,7 +1764,7 @@ mod tests {
             clock: ClockMode::Controlled,
             ..HostProfile::new(20, 4, CELL)
         };
-        let mut app = unlogged(HostedApp::new(App::new(), picture, (), profile, ()).expect("app"));
+        let mut app = HostedApp::new(App::new(), picture, (), profile, ()).expect("app");
         app.advance().unwrap();
         shown(&mut app, PresentOutcome::Presented);
         // Past the pause that lets a new layout settle before anything animates.
@@ -1869,16 +1896,14 @@ mod tests {
             }
         }
 
-        let mut app = unlogged(
-            HostedApp::new(
-                App::new().focus_policy(crate::FocusPolicy::Auto),
-                FormApp,
-                (),
-                HostProfile::new(60, 20, CELL),
-                (),
-            )
-            .expect("app"),
-        );
+        let mut app = HostedApp::new(
+            App::new().focus_policy(crate::FocusPolicy::Auto),
+            FormApp,
+            (),
+            HostProfile::new(60, 20, CELL),
+            (),
+        )
+        .expect("app");
         let pump = |app: &mut HostedApp<FormApp>| {
             while app.advance().unwrap() == Wait::Now {
                 shown(app, PresentOutcome::Presented);

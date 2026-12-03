@@ -140,7 +140,14 @@ where
             };
         }
         let host = crate::host::RecordingHost::default();
-        let mut runner = AppRunner::with_clock(app, component, props, clock_mode);
+        let mut runner = AppRunner::with_clock(
+            app,
+            component,
+            props,
+            clock_mode,
+            #[cfg(feature = "devtools")]
+            None,
+        );
         let env = runner.core.ctx.env();
         env.host.set_services(Box::new(host.clone()));
         runner.start_off_screen(viewport);

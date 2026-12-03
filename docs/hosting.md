@@ -303,6 +303,12 @@ A frame the host was given but never answered for counts as `NotPresented` once 
 for, and an answer for an older generation is ignored.
 
 
+## DevTools logs
+
+Each hosted app collects its own DevTools logs from component callbacks and framework commands.
+Use `App::devtools_config` to configure the app's panel. Logs from threads a host starts directly
+can use the process-wide debug output via `TUI_LIPAN_DEBUG`.
+
 ## Accessibility
 
 A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`

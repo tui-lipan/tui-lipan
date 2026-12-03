@@ -157,3 +157,72 @@ fn a_stale_presented_ack_does_not_pace_unanswered_input() {
         app.runner.clock_now(),
     ));
 }
+
+#[cfg(feature = "devtools")]
+#[test]
+fn devtools_logs_follow_the_hosted_runtime() {
+    struct Logs(&'static str, Option<std::sync::mpsc::Sender<()>>);
+
+    impl Component for Logs {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {
+            crate::debug_log!("{} create_state", self.0);
+        }
+
+        fn init(&mut self, _: &mut Context<Self>) -> Update {
+            crate::debug_log!("{} init", self.0);
+            Update::none()
+        }
+
+        fn on_key(&mut self, _: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            crate::debug_log!("{} key", self.0);
+            let name = self.0;
+            let done = self.1.take().unwrap();
+            KeyUpdate::handled(Update::command_only(ctx.link().command(move |_| {
+                crate::debug_log!("{name} command");
+                done.send(()).unwrap();
+            })))
+        }
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            Text::new(self.0).into()
+        }
+    }
+
+    fn app_logs(app: &HostedApp<Logs>) -> Vec<String> {
+        app.runner
+            .devtools_log_queue
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.source == crate::debug::LogSource::App)
+            .map(|entry| entry.message.clone())
+            .collect()
+    }
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let mut first = host(App::new(), Logs("first", Some(done)));
+    let second = host(App::new(), Logs("second", None));
+    assert_eq!(app_logs(&first), ["first create_state", "first init"]);
+    assert_eq!(app_logs(&second), ["second create_state", "second init"]);
+
+    let disabled = App::new().devtools_config(crate::DevToolsConfig {
+        logs: false,
+        ..crate::DevToolsConfig::default()
+    });
+    let _disabled = host(disabled, Logs("disabled", None));
+    drop(second);
+    first.dispatch(super::tests::key('k'));
+    first.advance().unwrap();
+
+    finished.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Key dispatch occurs after ingestion in this pass.
+    assert_eq!(app_logs(&first), ["first key", "first command"]);
+}

@@ -158,17 +158,14 @@ fn make_host<C: Component<Properties = ()>>(
     let mut profile = HostProfile::new(cols, rows, CELL);
     profile.clock = ClockMode::Controlled;
     profile.max_surfaces = max_surfaces;
-    let app = HostedApp::new(
+    HostedApp::new(
         App::new().focus_policy(crate::FocusPolicy::Auto),
         component,
         (),
         profile,
         (),
     )
-    .expect("host app");
-    #[cfg(feature = "devtools")]
-    crate::debug::clear_devtools_log_sink();
-    app
+    .expect("host app")
 }
 
 fn present_next<C: Component>(app: &mut HostedApp<C>) -> Option<FlatFrame> {

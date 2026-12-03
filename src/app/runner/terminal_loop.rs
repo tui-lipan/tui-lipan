@@ -433,14 +433,10 @@ impl<C: Component> AppRunner<C> {
         }
         crate::debug::init_logging();
         #[cfg(feature = "devtools")]
-        {
-            // The atomic was already set from config in AppRunner::new.
-            // We only register the sink here because it needs the queue
-            // which is owned by the runner and not available earlier.
-            if self.devtools_config.logs {
-                self.setup_devtools_log_sink();
-            }
-        }
+        let _logs = self
+            .devtools_config
+            .logs
+            .then(|| self.subscribe_terminal_logs());
         let debug_enabled = crate::debug::enabled();
         let panic_surface_mode = self.surface.mode();
         let mut exit_element: Option<Element> = None;
@@ -844,9 +840,6 @@ impl<C: Component> AppRunner<C> {
         if let Err(err) = &result {
             crate::debug::internal_log!("[tui-lipan] error: {}", err);
         }
-
-        #[cfg(feature = "devtools")]
-        crate::debug::clear_devtools_log_sink();
 
         result
     }
