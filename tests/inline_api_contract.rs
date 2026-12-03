@@ -168,7 +168,7 @@ fn assert_probe_crate_fails_to_compile(
     write_if_changed(
         &probe.manifest_path(),
         &format!(
-            "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ntui-lipan = {{ path = \"{manifest_dir}\" }}\n\n[workspace]\n"
+            "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ntui-lipan = {{ path = {manifest_dir:?} }}\n\n[workspace]\n"
         ),
         "probe Cargo.toml",
     );
