@@ -230,11 +230,11 @@ mod tests {
     #[test]
     fn documented_constructor_keys_match_expansion() {
         let docs = include_str!("../../../docs/macros.md");
-        let (_, constructor_section) = docs.split_once("### Constructor Keys\n").unwrap();
-        let table = constructor_section.split("\n### ").next().unwrap();
-
-        let documented: BTreeSet<_> = table
+        let documented: BTreeSet<_> = docs
             .lines()
+            .skip_while(|line| *line != "### Constructor Keys")
+            .skip(1)
+            .take_while(|line| !line.starts_with("### "))
             .filter_map(|line| {
                 let mut cells = line.strip_prefix("| `")?.split("` | `");
                 Some((cells.next()?, cells.next()?))
