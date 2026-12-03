@@ -487,6 +487,10 @@ fn git_command(repo_root: &Path) -> ProcessCommand {
     command
 }
 
+fn normalize_watch_path(path: PathBuf) -> PathBuf {
+    dunce::canonicalize(&path).unwrap_or_else(|_| path.components().collect())
+}
+
 /// The metadata directories whose changes can alter `repo_root`'s status, asked of Git itself.
 ///
 /// A linked worktree's `.git` is a file pointing elsewhere, and its branch refs and `packed-refs`
@@ -510,7 +514,10 @@ pub(crate) fn git_watch_directories(repo_root: &Path) -> Vec<PathBuf> {
         return Vec::new();
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut dirs: Vec<PathBuf> = stdout.lines().map(PathBuf::from).collect();
+    let mut dirs: Vec<PathBuf> = stdout
+        .lines()
+        .map(|line| normalize_watch_path(PathBuf::from(line)))
+        .collect();
 
     // Only when present: a directory that cannot be watched would mark the whole watch incomplete.
     if let Some(info) = dirs.get(1).map(|common_dir| common_dir.join("info"))
@@ -528,7 +535,7 @@ pub(crate) fn git_watch_directories(repo_root: &Path) -> Vec<PathBuf> {
             .join(String::from_utf8_lossy(&branch_ref.stdout).trim())
             .parent()
     {
-        dirs.push(ref_dir.to_path_buf());
+        dirs.push(normalize_watch_path(ref_dir.to_path_buf()));
     }
 
     dirs.sort();
@@ -590,7 +597,11 @@ pub(crate) fn repository_watch_directories(repo_root: &Path) -> super::watch::Re
     let complete = relative.len() <= super::watch::MAX_REPOSITORY_WATCH_DIRS;
     let mut worktree = HashSet::from([key(repo_root)]);
     if complete {
-        worktree.extend(relative.iter().map(|dir| key(&repo_root.join(dir))));
+        worktree.extend(
+            relative
+                .iter()
+                .map(|dir| key(&repo_root.join(dir).components().collect::<PathBuf>())),
+        );
     }
     super::watch::RepositoryWatchDirs {
         metadata,
@@ -996,7 +1007,8 @@ mod watch_directory_tests {
             "adding the first file to an empty untracked directory changes status"
         );
         assert!(
-            dirs.worktree.contains(&key(root.join("notes/drafts"))),
+            dirs.worktree
+                .contains(&key(root.join("notes").join("drafts"))),
             "removing the last untracked file changes status"
         );
         assert!(!dirs.worktree.contains(&key(root.join("target"))));
