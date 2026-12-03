@@ -2968,8 +2968,8 @@ impl<C: Component> AppRunner<C> {
                             if let Some(mut key) = to_key_event(k) {
                                 key.mods.alt_side = alt_side;
                                 if matches!(key.code, KeyCode::Esc)
-                                    && matches!(self.drag.active, ActiveDrag::DragDrop(_))
-                                    && self.cancel_drag_drop()
+                                    && (self.cancel_drag_drop()
+                                        || self.cancel_draggable_tab_bar_drag())
                                 {
                                     self.animation.reset_blink();
                                     dirty.mark_full();

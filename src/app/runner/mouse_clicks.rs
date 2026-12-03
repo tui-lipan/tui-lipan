@@ -241,7 +241,9 @@ impl<C: Component> AppRunner<C> {
                 && self.core.tree.is_valid(action.node_id)
                 && let NodeKind::DraggableTabBar(node_tabs) =
                     &self.core.tree.node(action.node_id).kind
-                && (node_tabs.on_reorder.is_some() || node_tabs.on_transfer.is_some())
+                && (node_tabs.on_reorder.is_some()
+                    || node_tabs.on_transfer.is_some()
+                    || node_tabs.on_drag_start.is_some())
             {
                 let preview_label = if node_tabs.drag_preview {
                     node_tabs
@@ -265,6 +267,9 @@ impl<C: Component> AppRunner<C> {
                         pending_on_change: None,
                         drag_group: action.drag_group,
                         on_transfer: action.on_transfer,
+                        on_drag_start: action.on_drag_start,
+                        on_drag_end: action.on_drag_end,
+                        hovered_drop_target: None,
                         reorder_mode: action.reorder_mode,
                         threshold: action.drag_threshold,
                         start_x: x,
@@ -1407,18 +1412,13 @@ impl<C: Component> AppRunner<C> {
             }
             ActiveDrag::DraggableTabBar(drag) => {
                 let drag = drag.clone();
-                let was_started = drag.started;
-                let swap_cleared = crate::app::input::drag::clear_draggable_tab_bar_pending_swap(
-                    &mut self.core.tree,
-                    drag.source_id,
-                );
                 self.clear_dnd_snapshot_cache();
                 self.drag.clear();
-                let handled = self.finish_draggable_tab_bar_drag(drag);
+                let handled = self.release_draggable_tab_bar_drag(drag, x, y);
                 let hover_dirty = self.update_hover(x, y);
                 // Always repaint when a visible drag was in progress so the
                 // floating preview is cleared even if no reorder occurred.
-                Some(handled || hover_dirty || was_started || swap_cleared)
+                Some(handled || hover_dirty)
             }
             ActiveDrag::Progress(_) => {
                 self.drag.clear();

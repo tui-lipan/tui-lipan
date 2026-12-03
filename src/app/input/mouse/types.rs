@@ -5,9 +5,9 @@ use crate::style::{Padding, Rect, ScrollbarVariant};
 use crate::utils::text::SentinelInfo;
 use crate::widgets::{
     CheckboxEvent, CheckboxState, DocumentClickEvent, DragReorderMode, DraggableTabActionEvent,
-    DraggableTabCloseEvent, DraggableTabTransferEvent, FlowchartEdgeEvent, FlowchartNodeEvent,
-    FlowchartSubgraphEvent, InputEvent, ListEvent, ProgressEvent, TableRow, TabsEvent,
-    TextAreaSentinelClickEvent,
+    DraggableTabCloseEvent, DraggableTabDragEndEvent, DraggableTabDragStartEvent,
+    DraggableTabTransferEvent, FlowchartEdgeEvent, FlowchartNodeEvent, FlowchartSubgraphEvent,
+    InputEvent, ListEvent, ProgressEvent, TableRow, TabsEvent, TextAreaSentinelClickEvent,
 };
 #[cfg(feature = "diff-view")]
 use crate::widgets::{DiffContextSeparatorEvent, DiffLineClickEvent, DiffLineRangeEvent};
@@ -143,6 +143,8 @@ pub(crate) struct DraggableTabBarAction {
     pub on_action: Option<Callback<DraggableTabActionEvent>>,
     pub on_close: Option<Callback<DraggableTabCloseEvent>>,
     pub on_transfer: Option<Callback<DraggableTabTransferEvent>>,
+    pub on_drag_start: Option<Callback<DraggableTabDragStartEvent>>,
+    pub on_drag_end: Option<Callback<DraggableTabDragEndEvent>>,
 }
 
 pub(crate) struct CheckboxToggle {

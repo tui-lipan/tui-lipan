@@ -933,6 +933,41 @@ pub struct DraggableTabTransferEvent {
 }
 ```
 
+### `DraggableTabDragStartEvent`
+
+Emitted by: `DraggableTabBar::on_drag_start`
+
+```rust
+pub struct DraggableTabDragStartEvent {
+    pub bar_id: Option<Arc<str>>,
+    pub index: usize,
+}
+```
+
+### `DraggableTabDragEndEvent`
+
+Emitted by: `DraggableTabBar::on_drag_end`
+
+```rust
+pub struct DraggableTabDragEndEvent {
+    pub bar_id: Option<Arc<str>>,
+    pub index: usize,
+    pub cancelled: bool,
+}
+```
+
+### `DraggableTabDragPayload`
+
+Delivered as the `DragPayload` inside `DragOverEvent`, `DragLeaveEvent`, and `DropEvent` on any
+compatible `DropTarget` (matching `accept_group`) while dragging a tab from a `DraggableTabBar`.
+
+```rust
+pub struct DraggableTabDragPayload {
+    pub bar_id: Option<Arc<str>>,
+    pub index: usize,
+}
+```
+
 ---
 
 ## Widget Callback Summary
@@ -1082,6 +1117,8 @@ Quick lookup - which callbacks does each widget support?
 | `on_close` | `DraggableTabCloseEvent` | Tab close button clicked or closeable tab middle-clicked |
 | `on_reorder` | `DraggableTabReorderEvent` | Tab dragged to new position |
 | `on_transfer` | `DraggableTabTransferEvent` | Tab transferred to another bar; destination `on_select` follows |
+| `on_drag_start` | `DraggableTabDragStartEvent` | Tab drag crossed its threshold and began |
+| `on_drag_end` | `DraggableTabDragEndEvent` | Active tab drag ended (after any drop or cancel) |
 | `on_context_menu` | `(Option<usize>, MouseEvent)` | Right-button press and hit tab index without switching tabs; empty space, border/padding and overflow controls report `None` |
 | `on_click` | `MouseEvent` | Raw mouse click on tab bar |
 

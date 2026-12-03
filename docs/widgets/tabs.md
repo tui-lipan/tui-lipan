@@ -167,6 +167,8 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `on_context_menu` | `Callback<(Option<usize>, MouseEvent)>` | Right-button press with hit tab index and content coordinates; empty space, border/padding and overflow report `None`. Does not change the active tab |
 | `on_reorder` | `Callback<DraggableTabReorderEvent>` | Tab dragged to new position |
 | `on_transfer` | `Callback<DraggableTabTransferEvent>` | Tab transferred to another bar |
+| `on_drag_start` | `Callback<DraggableTabDragStartEvent>` | Tab drag crossed its threshold and began |
+| `on_drag_end` | `Callback<DraggableTabDragEndEvent>` | Active tab drag ended (after any drop or cancel) |
 | `on_click` | `Callback<MouseEvent>` | Raw tab bar click |
 | `on_key` | `KeyHandler` | Key handler |
 

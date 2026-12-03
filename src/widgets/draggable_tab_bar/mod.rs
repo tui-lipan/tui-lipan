@@ -142,6 +142,42 @@ pub struct DraggableTabTransferEvent {
     pub to: usize,
 }
 
+/// Event emitted when a tab drag crosses its threshold and begins.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DraggableTabDragStartEvent {
+    /// Source bar identifier, if set via [`DraggableTabBar::bar_id`].
+    pub bar_id: Option<Arc<str>>,
+    /// Index of the dragged tab in the source bar.
+    pub index: usize,
+}
+
+/// Event emitted when an active tab drag ends (on drop or cancel).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DraggableTabDragEndEvent {
+    /// Bar identifier holding the dragged tab when the drag ended.
+    pub bar_id: Option<Arc<str>>,
+    /// Index of the dragged tab when the drag ended.
+    pub index: usize,
+    /// Whether the drag was cancelled (for example via Escape) instead of released normally.
+    pub cancelled: bool,
+}
+
+/// Typed drag payload delivered to compatible [`DropTarget`](crate::widgets::DropTarget) widgets
+/// while dragging a tab from a [`DraggableTabBar`].
+///
+/// The `bar_id` and `index` reflect the tab's current location, including across live reorders
+/// and cross-bar transfers.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DraggableTabDragPayload {
+    /// Current bar identifier holding the dragged tab, if set via [`DraggableTabBar::bar_id`].
+    pub bar_id: Option<Arc<str>>,
+    /// Current index of the dragged tab in `bar_id`.
+    pub index: usize,
+}
+
 /// Which part of a tab was hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DraggableTabHitPart {
@@ -618,6 +654,8 @@ pub struct DraggableTabBar {
     pub(crate) on_close: Option<Callback<DraggableTabCloseEvent>>,
     pub(crate) on_reorder: Option<Callback<DraggableTabReorderEvent>>,
     pub(crate) on_transfer: Option<Callback<DraggableTabTransferEvent>>,
+    pub(crate) on_drag_start: Option<Callback<DraggableTabDragStartEvent>>,
+    pub(crate) on_drag_end: Option<Callback<DraggableTabDragEndEvent>>,
     pub(crate) on_click: Option<Callback<MouseEvent>>,
     pub(crate) on_context_menu: Option<Callback<(Option<usize>, MouseEvent)>>,
     pub(crate) on_key: Option<KeyHandler>,
@@ -684,6 +722,8 @@ impl Default for DraggableTabBar {
             on_close: None,
             on_reorder: None,
             on_transfer: None,
+            on_drag_start: None,
+            on_drag_end: None,
             on_click: None,
             on_context_menu: None,
             on_key: None,
@@ -1169,6 +1209,18 @@ impl DraggableTabBar {
     /// Callback fired when a tab is moved between connected bars.
     pub fn on_transfer(mut self, cb: Callback<DraggableTabTransferEvent>) -> Self {
         self.on_transfer = Some(cb);
+        self
+    }
+
+    /// Callback fired when a tab drag crosses its threshold and starts.
+    pub fn on_drag_start(mut self, cb: Callback<DraggableTabDragStartEvent>) -> Self {
+        self.on_drag_start = Some(cb);
+        self
+    }
+
+    /// Callback fired when an active tab drag ends (after any drop or cancel).
+    pub fn on_drag_end(mut self, cb: Callback<DraggableTabDragEndEvent>) -> Self {
+        self.on_drag_end = Some(cb);
         self
     }
 

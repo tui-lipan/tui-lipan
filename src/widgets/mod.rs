@@ -196,8 +196,9 @@ pub use drag_drop::{
 };
 pub use draggable_tab_bar::{
     DragReorderMode, DraggableTab, DraggableTabActionEvent, DraggableTabBar,
-    DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent, DraggableTabHitPart,
-    DraggableTabKind, DraggableTabReorderEvent, DraggableTabTransferEvent,
+    DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent,
+    DraggableTabDragEndEvent, DraggableTabDragPayload, DraggableTabDragStartEvent,
+    DraggableTabHitPart, DraggableTabKind, DraggableTabReorderEvent, DraggableTabTransferEvent,
 };
 pub use effect_scope::EffectScope;
 pub use er_diagram::{ErAttribute, ErCardinality, ErDiagram, ErDiagramTheme, ErEntity, ErRelation};

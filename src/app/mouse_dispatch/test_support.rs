@@ -456,7 +456,9 @@ pub(crate) fn handle_draggable_tab_bar_click_test_backend<C: Component>(
             && backend.core.tree.is_valid(action.node_id)
             && let NodeKind::DraggableTabBar(node_tabs) =
                 &backend.core.tree.node(action.node_id).kind
-            && (node_tabs.on_reorder.is_some() || node_tabs.on_transfer.is_some())
+            && (node_tabs.on_reorder.is_some()
+                || node_tabs.on_transfer.is_some()
+                || node_tabs.on_drag_start.is_some())
         {
             let preview_label = if node_tabs.drag_preview {
                 node_tabs
@@ -480,6 +482,9 @@ pub(crate) fn handle_draggable_tab_bar_click_test_backend<C: Component>(
                     pending_on_change: None,
                     drag_group: action.drag_group,
                     on_transfer: action.on_transfer,
+                    on_drag_start: action.on_drag_start,
+                    on_drag_end: action.on_drag_end,
+                    hovered_drop_target: None,
                     reorder_mode: action.reorder_mode,
                     threshold: action.drag_threshold,
                     start_x: x,
@@ -1127,15 +1132,22 @@ pub(crate) fn dispatch_active_drag_test_backend<C: Component>(
     match backend.drag.active.clone() {
         ActiveDrag::DragDrop(_) => Some(handle_drag_drop_move_test_backend(backend, x, y)),
         ActiveDrag::DraggableTabBar(drag_state) => {
-            let Some((next_drag, event)) =
-                drag::handle_draggable_tab_bar_drag(&backend.core.tree, x, y, drag_state)
+            if !backend.core.tree.is_valid(drag_state.id) {
+                let cancelled =
+                    drag::cancel_draggable_tab_bar_drag(&mut backend.core.tree, drag_state);
+                backend.drag.clear();
+                return Some(cancelled);
+            }
+            let Some(step) =
+                drag::handle_draggable_tab_bar_drag(&mut backend.core.tree, x, y, drag_state)
             else {
                 return Some(false);
             };
+            let next_drag = step.drag;
             let swap_preview_changed =
                 drag::sync_draggable_tab_bar_pending_swap(&mut backend.core.tree, &next_drag);
             backend.drag.active = ActiveDrag::DraggableTabBar(next_drag.clone());
-            match event {
+            match step.event {
                 Some(drag::DraggableTabDragEvent::Reorder(event)) => {
                     if backend.core.tree.is_valid(next_drag.id)
                         && let NodeKind::DraggableTabBar(node) =
@@ -1145,7 +1157,7 @@ pub(crate) fn dispatch_active_drag_test_backend<C: Component>(
                         callback.emit(event);
                         Some(true)
                     } else {
-                        Some(swap_preview_changed)
+                        Some(swap_preview_changed || step.dirty)
                     }
                 }
                 Some(drag::DraggableTabDragEvent::Transfer {
@@ -1160,7 +1172,7 @@ pub(crate) fn dispatch_active_drag_test_backend<C: Component>(
                     }
                     Some(true)
                 }
-                None => Some(swap_preview_changed),
+                None => Some(swap_preview_changed || step.dirty),
             }
         }
         ActiveDrag::Splitter(drag_state) => {

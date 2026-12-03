@@ -964,6 +964,8 @@ Source: `src/widgets/draggable_tab_bar/mod.rs` (`DraggableTabBar`).
 | `on_close` | `None` |
 | `on_reorder` | `None` |
 | `on_transfer` | `None` |
+| `on_drag_start` | `None` |
+| `on_drag_end` | `None` |
 | `on_click` | `None` |
 | `on_context_menu` | `None` |
 | `on_key` | `None` |

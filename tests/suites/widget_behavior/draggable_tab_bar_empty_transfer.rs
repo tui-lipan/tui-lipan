@@ -1,7 +1,9 @@
-use tui_lipan::DragReorderMode;
-use tui_lipan::TestBackend;
 use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
 use tui_lipan::prelude::*;
+use tui_lipan::{
+    DragOverEvent, DragReorderMode, DraggableTabDragEndEvent, DraggableTabDragPayload,
+    DraggableTabDragStartEvent, TestBackend,
+};
 
 #[derive(Default)]
 struct EmptyTransfer {
@@ -679,4 +681,232 @@ fn on_drop_preview_formats_position_labels_at_the_previewed_slots() {
         preview,
         "the committed order reads exactly as previewed"
     );
+}
+
+struct TabDropZoneApp {
+    accept_group: &'static str,
+}
+
+#[derive(Default)]
+struct TabDropZoneState {
+    top: Vec<String>,
+    bottom: Vec<String>,
+    dragging: bool,
+    hovered_zone: bool,
+    events: Vec<String>,
+}
+
+#[derive(Clone)]
+enum TabDropZoneMsg {
+    DragStart(DraggableTabDragStartEvent),
+    DragEnd(DraggableTabDragEndEvent),
+    Transfer(DraggableTabTransferEvent),
+    ZoneOver(Option<String>, usize),
+    ZoneLeave,
+    ZoneDrop(Option<String>, usize),
+}
+
+impl Component for TabDropZoneApp {
+    type State = TabDropZoneState;
+    type Message = TabDropZoneMsg;
+    type Properties = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {
+        TabDropZoneState {
+            top: vec!["Files".to_string(), "Git".to_string()],
+            bottom: vec!["Panes".to_string()],
+            ..TabDropZoneState::default()
+        }
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            TabDropZoneMsg::DragStart(event) => {
+                ctx.state.dragging = true;
+                ctx.state.events.push(format!(
+                    "start:{}:{}",
+                    event.bar_id.as_deref().unwrap_or(""),
+                    event.index
+                ));
+            }
+            TabDropZoneMsg::DragEnd(event) => {
+                ctx.state.dragging = false;
+                ctx.state.hovered_zone = false;
+                ctx.state.events.push(format!(
+                    "end:{}:{}:{}",
+                    event.bar_id.as_deref().unwrap_or(""),
+                    event.index,
+                    event.cancelled
+                ));
+            }
+            TabDropZoneMsg::Transfer(event) => {
+                let (from, to) = if event.from_bar.as_ref() == "top" {
+                    (&mut ctx.state.top, &mut ctx.state.bottom)
+                } else {
+                    (&mut ctx.state.bottom, &mut ctx.state.top)
+                };
+                let tab = from.remove(event.from);
+                to.insert(event.to, tab);
+                ctx.state.events.push(format!(
+                    "transfer:{}:{}->{}:{}",
+                    event.from_bar, event.from, event.to_bar, event.to
+                ));
+            }
+            TabDropZoneMsg::ZoneOver(bar_id, index) => {
+                if !ctx.state.hovered_zone {
+                    ctx.state.hovered_zone = true;
+                    ctx.state.events.push(format!(
+                        "over:{}:{}",
+                        bar_id.as_deref().unwrap_or(""),
+                        index
+                    ));
+                }
+            }
+            TabDropZoneMsg::ZoneLeave => {
+                ctx.state.hovered_zone = false;
+                ctx.state.events.push("leave".to_string());
+            }
+            TabDropZoneMsg::ZoneDrop(bar_id, index) => {
+                ctx.state.events.push(format!(
+                    "drop:{}:{}",
+                    bar_id.as_deref().unwrap_or(""),
+                    index
+                ));
+            }
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let bar = |id: &'static str, tabs: &[String]| -> Element {
+            DraggableTabBar::new()
+                .tabs(tabs.iter().map(|t| DraggableTab::new(t.as_str())))
+                .bar_id(id)
+                .drag_group("sidebar")
+                .reorder_mode(DragReorderMode::Live)
+                .height(Length::Px(1))
+                .on_transfer(ctx.link().callback(TabDropZoneMsg::Transfer))
+                .on_drag_start(ctx.link().callback(TabDropZoneMsg::DragStart))
+                .on_drag_end(ctx.link().callback(TabDropZoneMsg::DragEnd))
+                .key(id)
+        };
+        let mut stack = VStack::new()
+            .child(bar("top", &ctx.state.top))
+            .child(bar("bottom", &ctx.state.bottom))
+            .child(Spacer::new().height(Length::Flex(1)));
+        if ctx.state.dragging {
+            let over_cb = ctx.link().callback(|event: DragOverEvent| {
+                let payload = event
+                    .payload
+                    .downcast_ref::<DraggableTabDragPayload>()
+                    .expect("tab drag payload");
+                TabDropZoneMsg::ZoneOver(
+                    payload.bar_id.as_deref().map(str::to_owned),
+                    payload.index,
+                )
+            });
+            let drop_cb = ctx.link().callback(|event: DropEvent| {
+                let payload = event
+                    .payload
+                    .downcast_ref::<DraggableTabDragPayload>()
+                    .expect("tab drag payload");
+                TabDropZoneMsg::ZoneDrop(
+                    payload.bar_id.as_deref().map(str::to_owned),
+                    payload.index,
+                )
+            });
+            stack = stack.child(
+                DropTarget::new()
+                    .accept_group(self.accept_group)
+                    .on_drag_over(over_cb)
+                    .on_drag_leave(ctx.link().callback(|_| TabDropZoneMsg::ZoneLeave))
+                    .on_drop(drop_cb)
+                    .child(Text::new("New panel").height(Length::Px(3)))
+                    .key("new-panel-zone"),
+            );
+        }
+        stack.into()
+    }
+}
+
+#[test]
+fn tab_drag_lifecycle_and_drop_target_interop_follow_live_transfers() {
+    let mut b = TestBackend::new(TabDropZoneApp {
+        accept_group: "sidebar",
+    });
+    b.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 8,
+    });
+    b.render();
+
+    // Plain click does not start a drag.
+    b.send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    b.send_mouse(mouse(1, 0, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    assert!(b.state().events.is_empty());
+
+    // Drag tab 0 from "top" -> live transfer into "bottom" -> drop onto the dynamic DropTarget.
+    b.send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    b.send_mouse(mouse(1, 1, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    b.render();
+    assert!(b.state().dragging, "on_drag_start mounts the drop zone");
+
+    // Hover the drop zone at y=6, leave to y=3, re-enter y=6, then release.
+    b.send_mouse(mouse(5, 6, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    assert!(b.state().hovered_zone);
+    b.send_mouse(mouse(5, 3, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    assert!(!b.state().hovered_zone);
+    b.send_mouse(mouse(5, 6, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    b.send_mouse(mouse(5, 6, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+
+    assert!(!b.state().dragging);
+    assert_eq!(
+        b.state().events,
+        vec![
+            "start:top:0",
+            "transfer:top:0->bottom:0",
+            "over:bottom:0",
+            "leave",
+            "over:bottom:0",
+            "drop:bottom:0",
+            "leave",
+            "end:bottom:0:false",
+        ]
+    );
+}
+
+#[test]
+fn tab_drag_ignores_drop_target_with_mismatched_group() {
+    let mut b = TestBackend::new(TabDropZoneApp {
+        accept_group: "other",
+    });
+    b.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 8,
+    });
+    b.render();
+
+    b.send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    b.send_mouse(mouse(2, 0, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    b.render();
+    b.send_mouse(mouse(5, 6, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    b.send_mouse(mouse(5, 6, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+
+    assert_eq!(b.state().events, vec!["start:top:0", "end:top:0:false"]);
 }

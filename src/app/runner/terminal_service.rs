@@ -150,7 +150,7 @@ impl<C: Component> AppRunner<C> {
     /// The host took over the pointer for a drag a widget offered, and will not report the
     /// release: end the press and any drag the gesture began here.
     pub(super) fn end_pointer_gesture_for_host_drag(&mut self) {
-        if !self.cancel_drag_drop() {
+        if !self.cancel_drag_drop() && !self.cancel_draggable_tab_bar_drag() {
             self.drag.clear();
         }
         self.mouse.left_down_node = None;

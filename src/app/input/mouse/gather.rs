@@ -718,7 +718,9 @@ pub(crate) fn gather_hit_actions(
                     || node_tabs.on_action.is_some()
                     || node_tabs.on_close.is_some()
                     || (node_tabs.draggable
-                        && (node_tabs.on_reorder.is_some() || node_tabs.on_transfer.is_some()))
+                        && (node_tabs.on_reorder.is_some()
+                            || node_tabs.on_transfer.is_some()
+                            || node_tabs.on_drag_start.is_some()))
                     || node_tabs.show_overflow_controls;
                 if !has_handlers {
                     None
@@ -754,6 +756,8 @@ pub(crate) fn gather_hit_actions(
                                 on_action: node_tabs.on_action.clone(),
                                 on_close: node_tabs.on_close.clone(),
                                 on_transfer: node_tabs.on_transfer.clone(),
+                                on_drag_start: node_tabs.on_drag_start.clone(),
+                                on_drag_end: node_tabs.on_drag_end.clone(),
                             },
                             crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(
                                 crate::widgets::draggable_tab_bar::OverflowControlSide::Right,
@@ -773,6 +777,8 @@ pub(crate) fn gather_hit_actions(
                                 on_action: node_tabs.on_action.clone(),
                                 on_close: node_tabs.on_close.clone(),
                                 on_transfer: node_tabs.on_transfer.clone(),
+                                on_drag_start: node_tabs.on_drag_start.clone(),
+                                on_drag_end: node_tabs.on_drag_end.clone(),
                             },
                             crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
                                 let tab = node_tabs.tabs.get(hit.index);
@@ -803,6 +809,8 @@ pub(crate) fn gather_hit_actions(
                                     on_action: node_tabs.on_action.clone(),
                                     on_close: node_tabs.on_close.clone(),
                                     on_transfer: node_tabs.on_transfer.clone(),
+                                    on_drag_start: node_tabs.on_drag_start.clone(),
+                                    on_drag_end: node_tabs.on_drag_end.clone(),
                                 }
                             }
                         })

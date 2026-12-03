@@ -7,8 +7,10 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::ScrollbarVariant;
 use crate::widgets::document_view::node::VisualLineKind;
 use crate::widgets::{
-    DragReorderMode, DraggableTabBar, DraggableTabReorderEvent, DraggableTabTransferEvent,
-    InputEvent, ProgressEvent,
+    DragLeaveEvent, DragOverEvent, DragPayload, DragReorderMode, DraggableTabBar,
+    DraggableTabDragEndEvent, DraggableTabDragPayload, DraggableTabDragStartEvent,
+    DraggableTabReorderEvent, DraggableTabTransferEvent, DropEvent, InputEvent, ProgressEvent,
+    TabsEvent,
 };
 
 use super::*;
@@ -77,44 +79,167 @@ pub(crate) fn handle_progress_drag(
     }
 }
 
-/// Handle draggable tab bar drag updates.
-pub(crate) fn handle_draggable_tab_bar_drag(
+/// Result of processing a pointer move during an active [`DraggableTabBar`] drag.
+pub(crate) struct DraggableTabBarDragStep {
+    pub drag: DraggableTabBarDrag,
+    pub event: Option<DraggableTabDragEvent>,
+    pub dirty: bool,
+}
+
+fn draggable_tab_drag_payload(drag: &DraggableTabBarDrag) -> Arc<dyn DragPayload> {
+    Arc::new(DraggableTabDragPayload {
+        bar_id: drag.bar_id.clone(),
+        index: drag.current_index,
+    })
+}
+
+fn latest_on_drag_end(
+    tree: &NodeTree,
+    drag: &DraggableTabBarDrag,
+) -> Option<Callback<DraggableTabDragEndEvent>> {
+    if tree.is_valid(drag.id)
+        && let NodeKind::DraggableTabBar(bar) = &tree.node(drag.id).kind
+        && let Some(cb) = &bar.on_drag_end
+    {
+        return Some(cb.clone());
+    }
+    drag.on_drag_end.clone()
+}
+
+fn resolve_draggable_tab_drop_target(
     tree: &NodeTree,
     x: u16,
     y: u16,
+    drag_group: Option<&Arc<str>>,
+    payload: &dyn DragPayload,
+) -> Option<NodeId> {
+    let hit = tree.hit_test(x as i16, y as i16)?;
+    if matches!(tree.node(hit).kind, NodeKind::DraggableTabBar(_)) {
+        return None;
+    }
+    let target_id = nearest_ancestor_drop_target(tree, hit)?;
+    drag_drop_target_is_compatible(tree, target_id, drag_group, payload).then_some(target_id)
+}
+
+/// Handle draggable tab bar drag updates.
+pub(crate) fn handle_draggable_tab_bar_drag(
+    tree: &mut NodeTree,
+    x: u16,
+    y: u16,
     mut drag: DraggableTabBarDrag,
-) -> Option<(DraggableTabBarDrag, Option<DraggableTabDragEvent>)> {
+) -> Option<DraggableTabBarDragStep> {
     if !tree.is_valid(drag.id) {
         return None;
     }
 
-    let node = tree.node(drag.id);
-    let NodeKind::DraggableTabBar(bar) = &node.kind else {
-        return None;
+    let (
+        disabled,
+        tabs_empty,
+        reorderable,
+        latest_on_transfer,
+        latest_on_drag_start,
+        latest_on_drag_end,
+    ) = {
+        let node = tree.node(drag.id);
+        let NodeKind::DraggableTabBar(bar) = &node.kind else {
+            return None;
+        };
+        (
+            bar.disabled,
+            bar.tabs.is_empty(),
+            bar.tabs
+                .get(drag.current_index)
+                .is_some_and(crate::widgets::draggable_tab_bar::is_reorderable_tab),
+            bar.on_transfer.clone(),
+            bar.on_drag_start.clone(),
+            bar.on_drag_end.clone(),
+        )
     };
 
-    if bar.disabled
-        || bar.tabs.is_empty()
-        || !bar
-            .tabs
-            .get(drag.current_index)
-            .is_some_and(crate::widgets::draggable_tab_bar::is_reorderable_tab)
-    {
-        return Some((drag, None));
+    if disabled || tabs_empty || !reorderable {
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty: false,
+        });
     }
 
     // Callbacks belong to the latest controlled view, not the frame where dragging began.
-    drag.on_transfer = bar.on_transfer.clone().or(drag.on_transfer);
+    drag.on_transfer = latest_on_transfer.or(drag.on_transfer);
+    drag.on_drag_start = latest_on_drag_start.or(drag.on_drag_start);
+    drag.on_drag_end = latest_on_drag_end.or(drag.on_drag_end);
 
     let distance = x.abs_diff(drag.start_x).max(y.abs_diff(drag.start_y));
     if !drag.started && distance < drag.threshold {
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty: false,
+        });
     }
+    let mut dirty = false;
     if !drag.started {
         drag.preview_snapshot_anchor =
             compute_tab_snapshot_anchor(tree, drag.source_id, drag.source_index);
+        drag.started = true;
+        dirty = true;
+        if let Some(cb) = &drag.on_drag_start {
+            cb.emit(DraggableTabDragStartEvent {
+                bar_id: drag.bar_id.clone(),
+                index: drag.current_index,
+            });
+        }
     }
-    drag.started = true;
+
+    // Compatible DropTarget widgets accept tab drags sharing the same drag group.
+    let payload = draggable_tab_drag_payload(&drag);
+    let new_drop_hover =
+        resolve_draggable_tab_drop_target(tree, x, y, drag.drag_group.as_ref(), payload.as_ref());
+    if new_drop_hover != drag.hovered_drop_target {
+        if let Some(old) = drag.hovered_drop_target {
+            set_drop_target_highlighted(tree, old, false);
+            emit_drop_target_leave(tree, old, &payload);
+        }
+        if let Some(new_id) = new_drop_hover {
+            set_drop_target_highlighted(tree, new_id, true);
+        }
+        drag.hovered_drop_target = new_drop_hover;
+        dirty = true;
+    }
+    if let Some(target_id) = new_drop_hover {
+        if tree.is_valid(target_id)
+            && let NodeKind::DropTarget(target) = &tree.node(target_id).kind
+            && let Some(cb) = &target.on_drag_over
+        {
+            let rect = tree.node(target_id).rect;
+            let (local_x, local_y) = rect.local_point(x, y);
+            cb.emit(DragOverEvent {
+                x,
+                y,
+                local_x,
+                local_y,
+                local_width: rect.w,
+                local_height: rect.h,
+                payload,
+            });
+            dirty = true;
+        }
+        if drag.reorder_mode == DragReorderMode::OnDrop {
+            drag.pending_id = drag.id;
+            drag.pending_bar_id = drag.bar_id.clone();
+            drag.pending_index = drag.current_index;
+            drag.pending_on_change = None;
+        }
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
+    }
+
+    let NodeKind::DraggableTabBar(bar) = &tree.node(drag.id).kind else {
+        return None;
+    };
 
     let (target_id, over_body) = tree
         .tab_drop_target(x as i16, y as i16)
@@ -126,31 +251,55 @@ pub(crate) fn handle_draggable_tab_bar_drag(
             drag.pending_index = drag.current_index;
             drag.pending_on_change = None;
         }
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
     }
 
     if !tree.is_valid(target_id) {
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
     }
 
     let target_node = tree.node(target_id);
     let NodeKind::DraggableTabBar(target_bar) = &target_node.kind else {
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
     };
     if target_bar.disabled {
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
     }
     let target_inner = target_node
         .rect
         .inner(target_bar.border, target_bar.padding);
     if target_inner.w == 0 || target_inner.h == 0 {
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
     }
 
     let y_dist = ((y as i16) - target_inner.y).unsigned_abs();
     let y_tolerance = target_inner.h.max(1) + 2;
     if !over_body && y_dist >= y_tolerance {
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
     }
 
     let max_col = target_inner.w.saturating_sub(1);
@@ -174,7 +323,11 @@ pub(crate) fn handle_draggable_tab_bar_drag(
         )
         .is_none()
     {
-        return Some((drag, None));
+        return Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        });
     }
 
     if can_transfer {
@@ -215,22 +368,28 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                 drag.pending_index = to_index;
                 drag.pending_on_change = target_bar.on_select.clone();
                 drag.on_transfer = target_bar.on_transfer.clone().or(drag.on_transfer);
+                drag.on_drag_end = target_bar.on_drag_end.clone().or(drag.on_drag_end);
 
-                Some((
+                Some(DraggableTabBarDragStep {
                     drag,
-                    Some(DraggableTabDragEvent::Transfer {
+                    event: Some(DraggableTabDragEvent::Transfer {
                         event,
                         on_transfer,
                         on_change: target_bar.on_select.clone(),
                     }),
-                ))
+                    dirty: true,
+                })
             }
             DragReorderMode::OnDrop => {
                 drag.pending_id = target_id;
                 drag.pending_bar_id = target_bar.bar_id.clone();
                 drag.pending_index = to_index;
                 drag.pending_on_change = target_bar.on_select.clone();
-                Some((drag, None))
+                Some(DraggableTabBarDragStep {
+                    drag,
+                    event: None,
+                    dirty,
+                })
             }
         }
     } else if target_id == drag.id {
@@ -256,9 +415,17 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                     drag.pending_id = drag.id;
                     drag.pending_bar_id = drag.bar_id.clone();
                     drag.pending_index = target;
-                    Some((drag, Some(DraggableTabDragEvent::Reorder(event))))
+                    Some(DraggableTabBarDragStep {
+                        drag,
+                        event: Some(DraggableTabDragEvent::Reorder(event)),
+                        dirty: true,
+                    })
                 } else {
-                    Some((drag, None))
+                    Some(DraggableTabBarDragStep {
+                        drag,
+                        event: None,
+                        dirty,
+                    })
                 }
             }
             DragReorderMode::OnDrop => {
@@ -277,11 +444,19 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                     drag.pending_bar_id = drag.bar_id.clone();
                     drag.pending_index = target;
                 }
-                Some((drag, None))
+                Some(DraggableTabBarDragStep {
+                    drag,
+                    event: None,
+                    dirty,
+                })
             }
         }
     } else {
-        Some((drag, None))
+        Some(DraggableTabBarDragStep {
+            drag,
+            event: None,
+            dirty,
+        })
     }
 }
 
@@ -405,6 +580,115 @@ pub(crate) fn finish_draggable_tab_bar_drag(
             }
         }
     }
+}
+
+/// Complete a [`DraggableTabBar`] drag on mouse release, delivering either a [`DropTarget`]
+/// drop or a deferred `OnDrop` reorder/transfer, followed by `on_drag_end`.
+pub(crate) fn release_draggable_tab_bar_drag(
+    tree: &mut NodeTree,
+    drag: DraggableTabBarDrag,
+    x: u16,
+    y: u16,
+) -> bool {
+    let was_started = drag.started;
+    let swap_cleared = clear_draggable_tab_bar_pending_swap(tree, drag.source_id);
+    let on_drag_end = latest_on_drag_end(tree, &drag);
+    let mut end_bar_id = drag.bar_id.clone();
+    let mut end_index = drag.current_index;
+    let mut handled = false;
+
+    if was_started
+        && let Some(target_id) = drag.hovered_drop_target
+        && tree.is_valid(target_id)
+        && matches!(tree.node(target_id).kind, NodeKind::DropTarget(_))
+    {
+        let payload = draggable_tab_drag_payload(&drag);
+        let rect = tree.node(target_id).rect;
+        let (local_x, local_y) = rect.local_point(x, y);
+        if let NodeKind::DropTarget(target) = &mut tree.node_mut(target_id).kind {
+            target.dnd_highlighted = false;
+            if let Some(cb) = &target.on_drop {
+                cb.emit(DropEvent {
+                    x,
+                    y,
+                    local_x,
+                    local_y,
+                    local_width: rect.w,
+                    local_height: rect.h,
+                    payload: payload.clone(),
+                });
+            }
+            if let Some(cb) = &target.on_drag_leave {
+                cb.emit(DragLeaveEvent { payload });
+            }
+        }
+        handled = true;
+    } else if let Some(event) = finish_draggable_tab_bar_drag(drag.clone()) {
+        match event {
+            DraggableTabDragEvent::Reorder(event) => {
+                end_index = event.to;
+                if tree.is_valid(drag.source_id)
+                    && let NodeKind::DraggableTabBar(node) = &tree.node(drag.source_id).kind
+                    && let Some(cb) = &node.on_reorder
+                {
+                    cb.emit(event);
+                    handled = true;
+                }
+            }
+            DraggableTabDragEvent::Transfer {
+                event,
+                on_transfer,
+                on_change,
+            } => {
+                end_bar_id = Some(event.to_bar.clone());
+                end_index = event.to;
+                let selected = event.to;
+                on_transfer.emit(event);
+                if let Some(on_change) = on_change {
+                    on_change.emit(TabsEvent { index: selected });
+                }
+                handled = true;
+            }
+        }
+    }
+
+    if was_started && let Some(cb) = on_drag_end {
+        cb.emit(DraggableTabDragEndEvent {
+            bar_id: end_bar_id,
+            index: end_index,
+            cancelled: false,
+        });
+        handled = true;
+    }
+
+    handled || was_started || swap_cleared
+}
+
+/// Cancel an active [`DraggableTabBar`] drag (for example via Escape or a host drag handoff).
+pub(crate) fn cancel_draggable_tab_bar_drag(
+    tree: &mut NodeTree,
+    drag: DraggableTabBarDrag,
+) -> bool {
+    let was_started = drag.started;
+    let swap_cleared = clear_draggable_tab_bar_pending_swap(tree, drag.source_id);
+    let on_drag_end = latest_on_drag_end(tree, &drag);
+    let had_drop_target = drag.hovered_drop_target.is_some();
+
+    if let Some(target_id) = drag.hovered_drop_target {
+        let payload = draggable_tab_drag_payload(&drag);
+        set_drop_target_highlighted(tree, target_id, false);
+        emit_drop_target_leave(tree, target_id, &payload);
+    }
+
+    if was_started && let Some(cb) = on_drag_end {
+        cb.emit(DraggableTabDragEndEvent {
+            bar_id: drag.bar_id,
+            index: drag.current_index,
+            cancelled: true,
+        });
+    }
+
+    was_started || swap_cleared || had_drop_target
 }
 
 /// Handle textarea mouse drag selection.
