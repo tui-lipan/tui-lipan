@@ -1640,7 +1640,7 @@ fn shared_frame(pixels: &[u8]) -> Option<SharedFrame> {
 }
 
 /// A `t=s` or `t=t` transmission: the pixels are in `name`, and this only says where.
-#[cfg(all(feature = "terminal-images", test))]
+#[cfg(all(feature = "terminal-images", test, unix))]
 pub(crate) fn kitty_transmit_shared_memory(
     name: &str,
     medium: shared_frame::Medium,

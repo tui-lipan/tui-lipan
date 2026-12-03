@@ -2,6 +2,7 @@
 //! can use the real TTY without fighting raw mode, the alternate screen, or the
 //! framework's stdin reader thread.
 
+#[cfg(unix)]
 use std::cell::RefCell;
 use std::io::{self, stdout};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +24,9 @@ static STDIN_READER_PAUSED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) trait InputHandoffControl {
     fn pause(&self) -> io::Result<()>;
+    #[cfg(unix)]
     fn resume(&self) -> io::Result<()>;
+    #[cfg(unix)]
     fn is_paused(&self) -> bool;
 }
 
@@ -43,23 +46,28 @@ pub(crate) fn pause_input_from_slot(slot: &InputHandoffSlot) {
     }
 }
 
+#[cfg(unix)]
 thread_local! {
     static INPUT_HANDOFF_CONTROL: RefCell<Option<Weak<dyn InputHandoffControl + Send + Sync>>> =
         RefCell::new(None);
 }
 
+#[cfg(unix)]
 pub(crate) fn register_input_handoff_control(control: Weak<dyn InputHandoffControl + Send + Sync>) {
     INPUT_HANDOFF_CONTROL.with(|slot| *slot.borrow_mut() = Some(control));
 }
 
+#[cfg(unix)]
 pub(crate) fn unregister_input_handoff_control() {
     INPUT_HANDOFF_CONTROL.with(|slot| *slot.borrow_mut() = None);
 }
 
+#[cfg(unix)]
 fn input_handoff_control() -> Option<std::sync::Arc<dyn InputHandoffControl + Send + Sync>> {
     INPUT_HANDOFF_CONTROL.with(|slot| slot.borrow().as_ref()?.upgrade())
 }
 
+#[cfg(unix)]
 pub(crate) fn pause_input_for_terminal_restore() {
     if let Some(control) = input_handoff_control() {
         let _ = control.pause();

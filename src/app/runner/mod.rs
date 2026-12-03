@@ -55,7 +55,7 @@ mod animation;
 mod animation_ticker;
 #[cfg(not(target_arch = "wasm32"))]
 mod control;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(unix, all(test, not(target_arch = "wasm32"))))]
 mod control_commands;
 mod drag;
 pub(crate) mod events;
@@ -118,12 +118,14 @@ pub(crate) use terminal::TerminalManager;
 enum RunnerEvent {
     Host(HostEvent),
     /// Wakeup for a queued live-control request.
+    #[cfg(unix)]
     Control,
     /// A background command queued a message or finished.
     Command,
     #[cfg(feature = "terminal")]
     TerminalMutation,
     /// The input reader resumed after an external handoff, or the host asked for a re-probe.
+    #[cfg(unix)]
     HostTerminalColorRefreshRequested,
     /// The host terminal has gone away. Input has stopped; see [`HOST_HANG_UP_GRACE`].
     #[cfg(unix)]
@@ -349,7 +351,7 @@ pub struct AppRunner<C: Component> {
     /// Reusable overlay cell snapshot buffer for transparent overlays.
     pub(crate) overlay_bg_snapshot: std::cell::RefCell<Vec<ratatui::buffer::Cell>>,
     /// Live-control requests waiting to be answered on the UI thread.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(unix)]
     control_queue: control::ControlQueue,
     /// Widget outlined by the inspector highlight, if any.
     highlight: Option<crate::style::Rect>,
@@ -735,7 +737,7 @@ impl<C: Component> AppRunner<C> {
             scrollbar_metrics_cache: std::cell::RefCell::new(Default::default()),
             paint_glyph_caches: std::rc::Rc::new(std::cell::RefCell::new(Default::default())),
             overlay_bg_snapshot: std::cell::RefCell::new(Vec::new()),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(unix)]
             control_queue: control::ControlQueue::default(),
             highlight: None,
             last_bounds: crate::style::Rect::default(),
@@ -1411,6 +1413,7 @@ impl<C: Component> AppRunner<C> {
             .map(|node| node.rect)
     }
 
+    #[cfg(any(unix, all(test, not(target_arch = "wasm32"))))]
     fn rect_for_automation_id(
         &self,
         automation_id: &crate::automation::AutomationId,

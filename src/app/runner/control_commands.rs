@@ -5,6 +5,7 @@ use super::*;
 
 impl<C: Component> AppRunner<C> {
     /// Answer every queued control request. Returns whether the UI changed.
+    #[cfg(unix)]
     pub(super) fn drain_control_requests(&mut self) -> bool {
         let mut dirty = false;
         loop {

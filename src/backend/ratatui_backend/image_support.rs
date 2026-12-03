@@ -200,6 +200,7 @@ fn query_picker() -> (Picker, bool) {
 }
 
 /// Forget the previous run's answer until this run's query replaces it.
+#[cfg(unix)]
 pub(crate) fn forget_queried_cell_size() {
     CELL_SIZE_QUERIED.store(false, std::sync::atomic::Ordering::Release);
 }

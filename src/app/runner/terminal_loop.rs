@@ -523,7 +523,13 @@ impl<C: Component> AppRunner<C> {
             self.render(&mut *terminal)?;
 
             // Held only for its Drop, which unlinks the socket when run() ends.
+            #[cfg(unix)]
             let mut _control_guard = None;
+            #[cfg(not(unix))]
+            if control::control_path().is_some() && platform_input.sender().is_some() {
+                return Err(control::unsupported().into());
+            }
+            #[cfg(unix)]
             if let Some(path) = control::control_path() {
                 // Send into the channel the loop actually drains, so a request wakes it.
                 match platform_input.sender() {
@@ -698,6 +704,7 @@ impl<C: Component> AppRunner<C> {
                 }
                 let handled_input = matches!(event, Some(RunnerEvent::Host(_)));
                 match event {
+                    #[cfg(unix)]
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
                         host_color_refresh_quiet_until =
                             Some(deferred_host_color_refresh_deadline(Instant::now()));
@@ -710,6 +717,7 @@ impl<C: Component> AppRunner<C> {
                     Some(RunnerEvent::HostHungUp) => {
                         host_hung_up_at.get_or_insert_with(Instant::now);
                     }
+                    #[cfg(unix)]
                     Some(RunnerEvent::Control) => {
                         if self.drain_control_requests() {
                             pass.dirty.mark_full();

@@ -1059,6 +1059,7 @@ mod tests {
     }
 
     /// Drag `path` to another machine and collect what is sent until `done` says it is complete.
+    #[cfg(unix)]
     fn transfer(path: PathBuf, done: impl Fn(&[ProgramCommand]) -> bool) -> Vec<ProgramCommand> {
         let channel = channel();
         let mut out = DragOut::default();
@@ -1078,6 +1079,7 @@ mod tests {
         sent
     }
 
+    #[cfg(unix)]
     fn failed(sent: &[ProgramCommand]) -> bool {
         sent.iter()
             .any(|c| matches!(c, ProgramCommand::DragError(_)))

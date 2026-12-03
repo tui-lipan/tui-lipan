@@ -2,8 +2,10 @@
 
 use super::*;
 
+#[cfg(unix)]
 const HEADLESS_AUTOMATION_VIEWPORT_ENV: &str = "TUI_LIPAN_AUTOMATION_VIEWPORT";
 
+#[cfg(unix)]
 fn headless_automation_viewport() -> Result<Rect> {
     let raw =
         std::env::var(HEADLESS_AUTOMATION_VIEWPORT_ENV).unwrap_or_else(|_| "80x24".to_owned());
@@ -30,6 +32,7 @@ fn headless_automation_viewport() -> Result<Rect> {
     })
 }
 
+#[cfg(any(unix, test))]
 pub(super) fn automation_error_code(error: &crate::automation::AutomationError) -> &'static str {
     use crate::automation::AutomationError;
 
@@ -598,13 +601,17 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Keep an off-screen controlled session alive for external automation clients.
+    #[cfg(not(unix))]
+    pub(super) fn run_headless_automation(self) -> Result<()> {
+        control::require_control_path()?;
+        Err(control::unsupported().into())
+    }
+
+    /// Keep an off-screen controlled session alive for external automation clients.
+    #[cfg(unix)]
     pub(super) fn run_headless_automation(mut self) -> Result<()> {
         crate::debug::init_logging();
-        let path = control::control_path().ok_or_else(|| {
-            std::io::Error::other(
-                "TUI_LIPAN_AUTOMATION_HEADLESS requires TUI_LIPAN_CONTROL=<socket-path>",
-            )
-        })?;
+        let path = control::require_control_path()?;
         let bounds = headless_automation_viewport()?;
         self.core.set_viewport(bounds);
         self.last_bounds = bounds;

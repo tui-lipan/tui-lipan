@@ -2294,6 +2294,7 @@ impl<C: Component> Context<C> {
     ///
     /// [`Self::quit`] is the app-facing form; the runner holds its context
     /// shared and needs the same effect from `&self`.
+    #[cfg(any(unix, all(test, not(target_arch = "wasm32"))))]
     pub(crate) fn request_quit(&self) {
         self.env.quit.set(true);
     }

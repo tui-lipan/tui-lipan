@@ -1091,6 +1091,7 @@ pub(crate) struct TerminalGuard {
     policy: SurfaceTerminalPolicy,
     keyboard_enhancement: bool,
     modifier_key_reporting: bool,
+    #[cfg(unix)]
     theme_notifications: bool,
 }
 
@@ -1236,6 +1237,7 @@ impl TerminalGuard {
             policy,
             keyboard_enhancement,
             modifier_key_reporting: false,
+            #[cfg(unix)]
             theme_notifications: false,
         };
         #[cfg(unix)]
