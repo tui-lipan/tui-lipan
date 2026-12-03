@@ -1348,7 +1348,13 @@ mod read_gate_tests {
         }
         let gate = pty.read_gate();
         gate.set_credit(128, false, Duration::from_millis(250));
-        gate.test_hold_limit(Duration::from_secs(30));
+        // On Darwin, closing the last controlling PTY slave during `exit()` blocks inside XNU's
+        // `ttywait()` until the master drains queued output, so `child.wait()` cannot fire before
+        // the bounded safety hold releases the reader. Keep the real 250 ms hold there; on Linux,
+        // stretch it to prove `child.wait()` releases the gate ahead of the safety timer.
+        if !cfg!(target_vendor = "apple") {
+            gate.test_hold_limit(Duration::from_secs(30));
+        }
         pty.write(b"first\n").unwrap();
         assert!(gate.wait_for_hold(), "reader must hold the pending output");
         pty.write(b"last\n").unwrap();

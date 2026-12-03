@@ -502,6 +502,35 @@ fn deliberate(mode: &str, mods: KeyMods, key: &KeyEvent, ours: &[u8], theirs: &[
         // Text no key names, typed with Ctrl, Alt or Super: a window reports no text for a
         // shortcut, and there is no key to report instead.
         || (key.code == KeyCode::Unidentified && ours.is_empty() && !mods.is_empty() && mods != KeyMods::SHIFT)
+        // On macOS, Ghostty's `legacyAltPrefix` treats multi-byte UTF-8 under Alt as an AppKit
+        // Option translation and substitutes `unshifted_codepoint`; our encoder is platform-neutral
+        // and prefixes the logical character, matching Ghostty on Linux and Windows.
+        || macos_alt_unshifted(mode, mods, key, theirs)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_alt_unshifted(mode: &str, mods: KeyMods, key: &KeyEvent, theirs: &[u8]) -> bool {
+    if !matches!(mode, "legacy" | "decckm") || !mods.alt || mods.ctrl || mods.super_key {
+        return false;
+    }
+    let Some(unshifted) = key.unshifted else {
+        return false;
+    };
+    let KeyCode::Char(ch) = key.code else {
+        return false;
+    };
+    if ch.len_utf8() <= 1 || ch == unshifted {
+        return false;
+    }
+    let mut expected = vec![0x1b];
+    let mut buf = [0u8; 4];
+    expected.extend_from_slice(unshifted.encode_utf8(&mut buf).as_bytes());
+    theirs == expected
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_alt_unshifted(_mode: &str, _mods: KeyMods, _key: &KeyEvent, _theirs: &[u8]) -> bool {
+    false
 }
 
 /// `seq` without the alternate keys after its code, as in `CSI 97:65;2:3u`.
