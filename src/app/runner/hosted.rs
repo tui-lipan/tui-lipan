@@ -46,8 +46,9 @@ pub struct HostedApp<C: Component> {
     reads: Rc<ClipboardReads>,
     late_pastes: VecDeque<LatePaste>,
     told: Told,
-    _no_terminal: NoTerminal,
     wake: Wake,
+    // Dropped after the runner and host services, whose teardown can run app code.
+    _no_terminal: NoTerminal,
 }
 
 /// Events the host has dispatched.
@@ -74,6 +75,7 @@ impl<C: Component> HostedApp<C> {
         profile: HostProfile,
         services: impl HostServices + 'static,
     ) -> Result<Self> {
+        let no_terminal = NoTerminal::enter();
         let services: Box<dyn HostServices> = Box::new(services);
         app.surface_mode = SurfaceMode::Fullscreen;
         // The host is asked for its colors, which costs nothing here.
@@ -159,7 +161,7 @@ impl<C: Component> HostedApp<C> {
             reads,
             late_pastes: VecDeque::new(),
             told: Told::default(),
-            _no_terminal: NoTerminal::enter(),
+            _no_terminal: no_terminal,
             ready: true,
             redraw: Some(Redraw::App),
             #[cfg(feature = "terminal")]
@@ -648,6 +650,8 @@ impl<C: Component + 'static> From<HostedApp<C>> for BoxedHostedApp {
 
 #[cfg(test)]
 mod answer_tests;
+#[cfg(test)]
+mod contract_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

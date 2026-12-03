@@ -86,7 +86,7 @@ impl Drop for NoTerminal {
     }
 }
 
-fn require_terminal() -> io::Result<()> {
+pub(crate) fn require_terminal() -> io::Result<()> {
     if HOSTED.get() == 0 {
         return Ok(());
     }
