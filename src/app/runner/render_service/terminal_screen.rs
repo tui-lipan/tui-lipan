@@ -342,7 +342,9 @@ impl<C: Component> AppRunner<C> {
         let Some(generation) = self.presentation_frame().map(|frame| frame.generation) else {
             return;
         };
-        let released = self.presentation.presented(generation, outcome);
+        let Some(released) = self.presentation.presented(generation, outcome) else {
+            return;
+        };
         #[cfg(feature = "terminal")]
         {
             // A terminal that lost a frame has everything painted for it again, not this frame.

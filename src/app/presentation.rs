@@ -963,38 +963,35 @@ impl Presentation {
         })
     }
 
-    /// Take the host's answer for the frame of `generation`. An answer for any other is late: a
-    /// newer frame took over what that one left. Returns what the answer releases.
-    pub(crate) fn presented(&mut self, generation: u64, outcome: PresentOutcome) -> Released {
+    /// Take the answer for the in-flight generation and return what it releases.
+    pub(crate) fn presented(
+        &mut self,
+        generation: u64,
+        outcome: PresentOutcome,
+    ) -> Option<Released> {
         if generation != self.generation {
-            return Released::default();
+            return None;
         }
-        let Some(mut changes) = self.in_flight.take() else {
-            return Released::default();
-        };
-        let released = match outcome {
-            PresentOutcome::Presented => {
-                return Released {
-                    #[cfg(feature = "terminal")]
-                    tokens: changes.tokens,
-                };
+        let mut changes = self.in_flight.take()?;
+        if outcome == PresentOutcome::Presented {
+            return Some(Released {
+                #[cfg(feature = "terminal")]
+                tokens: changes.tokens,
+            });
+        }
+        if outcome == PresentOutcome::Lost {
+            changes.damage = DamageLog::Full;
+            for overlay in &self.overlays {
+                changes.overlay_damage.insert(overlay.id, DamageLog::Full);
+                changes.overlay_images.insert(overlay.id, true);
             }
-            PresentOutcome::NotPresented => Released::default(),
-            PresentOutcome::Lost => {
-                changes.damage = DamageLog::Full;
-                for overlay in &self.overlays {
-                    changes.overlay_damage.insert(overlay.id, DamageLog::Full);
-                    changes.overlay_images.insert(overlay.id, true);
-                }
-                changes.structure = true;
-                changes.cursor = true;
-                changes.images = true;
-                Released::default()
-            }
-        };
+            changes.structure = true;
+            changes.cursor = true;
+            changes.images = true;
+        }
         changes.merge(std::mem::take(&mut self.pending));
         self.pending = changes;
-        released
+        Some(Released::default())
     }
 
     /// Flatten surface 0 and all active split overlays into one [`RetainedFrame`] for test

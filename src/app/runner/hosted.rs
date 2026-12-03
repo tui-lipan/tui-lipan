@@ -312,7 +312,9 @@ impl<C: Component> HostedApp<C> {
     ///
     /// After [`PresentOutcome::Lost`], the next [`Self::advance`] asks for the frame again.
     pub fn presented(&mut self, generation: u64, outcome: PresentOutcome) {
-        let released = self.runner.presentation.presented(generation, outcome);
+        let Some(released) = self.runner.presentation.presented(generation, outcome) else {
+            return;
+        };
         match outcome {
             PresentOutcome::Presented => {
                 let now = self.runner.clock_now();

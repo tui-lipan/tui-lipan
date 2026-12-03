@@ -4003,7 +4003,10 @@ fn a_frame_waits_for_the_host_to_show_it() {
         Some((frame.generation, rows))
     }
     let released = |runner: &mut AppRunner<Pane>, generation, outcome| {
-        let released = runner.presentation.presented(generation, outcome);
+        let released = runner
+            .presentation
+            .presented(generation, outcome)
+            .unwrap_or_default();
         released
             .tokens
             .iter()

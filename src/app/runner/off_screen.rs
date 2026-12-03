@@ -149,7 +149,9 @@ impl<C: Component> AppRunner<C> {
         else {
             return Ok(false);
         };
-        let released = self.presentation.presented(generation, outcome);
+        let Some(released) = self.presentation.presented(generation, outcome) else {
+            return Ok(false);
+        };
         #[cfg(feature = "terminal")]
         self.core
             .ctx
