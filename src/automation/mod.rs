@@ -23,7 +23,7 @@ pub use semantic::{
 };
 pub use session::{AutomationOptions, AutomationSession, AutomationSnapshot};
 
-#[cfg(all(unix, feature = "ui-snapshot-json"))]
+#[cfg(all(any(unix, test), feature = "ui-snapshot-json"))]
 pub(crate) use checkpoint::semantic_json;
 pub(crate) use checkpoint::{semantic_markdown, validate_checkpoint_name};
 pub(crate) use operation::AutomationStepKind;
