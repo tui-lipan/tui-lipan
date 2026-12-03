@@ -1085,7 +1085,8 @@ mod tests {
             .any(|c| matches!(c, ProgramCommand::DragError(_)))
     }
 
-    #[cfg(unix)]
+    // APFS rejects invalid UTF-8 filenames before they can reach the drag logic.
+    #[cfg(all(unix, not(target_vendor = "apple")))]
     #[test]
     fn names_and_link_targets_that_are_not_utf8_arrive_exactly() {
         use std::os::unix::ffi::OsStringExt;

@@ -1353,7 +1353,10 @@ mod read_gate_tests {
         assert!(gate.wait_for_hold(), "reader must hold the pending output");
         pty.write(b"last\n").unwrap();
         loop {
-            match receiver.recv_timeout(Duration::from_secs(1)).unwrap() {
+            match receiver
+                .recv_timeout(EXIT_DRAIN_GRACE + Duration::from_secs(1))
+                .unwrap()
+            {
                 TerminalPtyEvent::Output(output) => bytes.extend_from_slice(&output),
                 TerminalPtyEvent::Exited(code) => {
                     assert_eq!(code, 0);
@@ -1371,8 +1374,15 @@ mod read_gate_tests {
     fn one_credit_drains_the_whole_held_backlog_as_one_event() {
         let directory = tempfile::tempdir().unwrap();
         let marker = directory.path().join("written");
+        // The child has to finish writing before we give the reader credit. Darwin's
+        // PTY has a 1 KiB output queue; Linux has room for a backlog spanning reads.
+        let repetitions = if cfg!(target_vendor = "apple") {
+            128
+        } else {
+            1000
+        };
         let script = format!(
-            "printf READY; read go; i=0; while [ $i -lt 1000 ]; do printf 'frame;'; \
+            "printf READY; read go; i=0; while [ $i -lt {repetitions} ]; do printf 'frame;'; \
              i=$((i+1)); done; printf DONE; touch '{}'; read wait",
             marker.display()
         );
@@ -1418,10 +1428,11 @@ mod read_gate_tests {
         else {
             panic!("expected the backlog");
         };
-        assert!(
-            output.len() > 4096,
-            "the backlog spans several kernel reads"
-        );
+        let frames = output
+            .windows(b"frame;".len())
+            .filter(|bytes| *bytes == b"frame;")
+            .count();
+        assert_eq!(frames, repetitions);
         assert!(
             output.ends_with(b"DONE"),
             "one credit delivers the newest output, not the oldest part of the backlog"

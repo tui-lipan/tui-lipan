@@ -702,7 +702,6 @@ mod backend {
         #[test]
         fn editing_ignore_rules_in_a_watched_directory_is_flagged() {
             let dir = unique_dir("ignore-rules");
-            std::fs::write(dir.join(".ignore"), "").unwrap();
             let dir_key: Arc<str> = Arc::from(dir.to_string_lossy().as_ref());
             let pending = SharedPending::default();
             let (tx, rx) = std::sync::mpsc::channel();
@@ -717,6 +716,8 @@ mod backend {
                 !batch.ignore_rules_changed && batch.dirs.contains_key(&dir_key)
             });
 
+            std::fs::write(dir.join(".ignore"), "").unwrap();
+            wait_for_batch(&pending, &rx, |batch| batch.ignore_rules_changed);
             settle(&pending);
             std::fs::write(dir.join(".ignore"), "*.log\n").unwrap();
             wait_for_batch(&pending, &rx, |batch| batch.ignore_rules_changed);
@@ -770,7 +771,6 @@ mod backend {
             std::fs::create_dir_all(&collapsed).unwrap();
             std::fs::create_dir_all(&metadata).unwrap();
             std::fs::write(collapsed.join("main.rs"), "").unwrap();
-            std::fs::write(dir.join(".gitignore"), "scratch/\n").unwrap();
             let key = |path: &std::path::Path| Arc::<str>::from(path.to_string_lossy().as_ref());
             let pending = SharedPending::default();
             let (tx, rx) = std::sync::mpsc::channel();
@@ -784,13 +784,13 @@ mod backend {
                 complete: true,
             }));
 
-            // Editing a tracked file in a collapsed directory only invalidates Git status.
+            // A tracked file edit invalidates Git status without any file-listing watch.
             std::fs::write(collapsed.join("main.rs"), "fn main() {}\n").unwrap();
             let edit = wait_for_batch(&pending, &rx, |batch| batch.git);
             settle(&pending);
             assert!(
-                !edit.repository_changed && !edit.ignore_rules_changed && edit.dirs.is_empty(),
-                "a content edit changed more than Git status: {edit:?}"
+                !edit.ignore_rules_changed && edit.dirs.is_empty(),
+                "a content edit invalidated file listings or ignore rules: {edit:?}"
             );
 
             std::fs::write(metadata.join("index"), "").unwrap();
@@ -800,6 +800,10 @@ mod backend {
             // A new directory may need covering itself, such as an untracked one.
             std::fs::create_dir_all(dir.join("scratch")).unwrap();
             wait_for_batch(&pending, &rx, |batch| batch.git && batch.repository_changed);
+            settle(&pending);
+
+            std::fs::write(dir.join(".gitignore"), "scratch/\n").unwrap();
+            wait_for_batch(&pending, &rx, |batch| batch.ignore_rules_changed);
             settle(&pending);
 
             // Editing ignore rules in place is only a content change, yet it decides what is

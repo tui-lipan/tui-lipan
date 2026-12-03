@@ -326,6 +326,18 @@ impl Ghostty {
             modes.modify_other_keys == ModifyOtherKeys::Level2,
         );
         set_bool(sys::GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX, true);
+        #[cfg(target_vendor = "apple")]
+        {
+            // The matrix supplies logical Alt. Ghostty otherwise treats Option as text input.
+            let option_as_alt = sys::GHOSTTY_OPTION_AS_ALT_TRUE;
+            unsafe {
+                sys::ghostty_key_encoder_set(
+                    self.encoder,
+                    sys::GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
+                    (&raw const option_as_alt).cast(),
+                );
+            }
+        }
         let flags = modes.kitty_keyboard.bits();
         unsafe {
             sys::ghostty_key_encoder_set(
