@@ -216,6 +216,17 @@ impl<C: Component> HostedApp<C> {
         self.input.source().push_back(RunnerEvent::Host(event));
     }
 
+    /// Produce a full frame on the next pass, even when the app has no new damage.
+    ///
+    /// The host can use this after changing a presentation setting that leaves the grid intact.
+    pub fn request_redraw(&mut self) {
+        self.redraw = Some(
+            self.redraw
+                .map_or(Redraw::App, |cause| cause.max(Redraw::App)),
+        );
+        self.ready = true;
+    }
+
     /// Handle what was dispatched, run what is due, and say what to wait for. The host advances the
     /// app whenever it dispatched something, was woken, showed a frame, or the wait is over.
     ///
@@ -630,6 +641,7 @@ impl Wake {
 trait HostedInstance {
     fn set_waker(&mut self, wake: Arc<dyn Fn() + Send + Sync>);
     fn dispatch(&mut self, event: HostEvent);
+    fn request_redraw(&mut self);
     fn advance(&mut self) -> Result<Wait>;
     fn frame(&mut self) -> Result<Option<PresentationFrame<'_>>>;
     fn presented(&mut self, generation: u64, outcome: PresentOutcome);
@@ -644,6 +656,10 @@ impl<C: Component + 'static> HostedInstance for HostedApp<C> {
 
     fn dispatch(&mut self, event: HostEvent) {
         HostedApp::dispatch(self, event);
+    }
+
+    fn request_redraw(&mut self) {
+        HostedApp::request_redraw(self);
     }
 
     fn advance(&mut self) -> Result<Wait> {
@@ -690,6 +706,11 @@ impl BoxedHostedApp {
     /// See [`HostedApp::dispatch`].
     pub fn dispatch(&mut self, event: HostEvent) {
         self.inner.dispatch(event);
+    }
+
+    /// See [`HostedApp::request_redraw`].
+    pub fn request_redraw(&mut self) {
+        self.inner.request_redraw();
     }
 
     /// See [`HostedApp::advance`].
@@ -856,6 +877,19 @@ mod tests {
             3,
         )));
         assert_eq!(app.advance().unwrap(), Wait::Idle, "nothing shows it");
+    }
+
+    #[test]
+    fn a_host_can_request_one_full_frame_without_a_resize() {
+        let mut app = host(Typist::default());
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented).expect("initial frame");
+        assert_eq!(app.advance().unwrap(), Wait::Idle);
+
+        app.request_redraw();
+        assert_eq!(app.advance().unwrap(), Wait::Now);
+        shown(&mut app, PresentOutcome::Presented).expect("requested frame");
+        assert_eq!(app.advance().unwrap(), Wait::Idle);
     }
 
     #[test]

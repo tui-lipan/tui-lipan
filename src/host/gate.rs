@@ -7,7 +7,8 @@ use std::sync::mpsc;
 
 use super::{
     ActivationOutcome, ActivationToken, ClipboardFormat, ClipboardSelection, HostServices,
-    HostWindowId, Notification, Reply, ServiceError, ServiceResult, WindowRequest,
+    HostWindowId, Notification, Reply, ServiceError, ServiceResult, WindowFont, WindowRequest,
+    WindowZoom,
 };
 use crate::callback::{Callback, CommandWake};
 use crate::clipboard::{ClipboardContent, ClipboardHandle};
@@ -290,6 +291,29 @@ impl HostHandle {
         let reply = self.gate.reply(move |result| then.emit(result));
         self.gate.services.borrow_mut().activate(token, reply);
         Ok(())
+    }
+
+    /// Whether this window's font can be changed. Panes cannot change it.
+    pub fn supports_window_font(&self) -> bool {
+        self.origin == Origin::App && self.gate.services.borrow().supports_window_font()
+    }
+
+    /// Set this window's base font. The reply lists any unavailable families.
+    pub fn set_window_font(
+        &self,
+        font: WindowFont,
+        then: Callback<ServiceResult<Vec<String>>>,
+    ) -> ServiceResult {
+        self.require(|_| false)?;
+        let reply = self.gate.reply(move |result| then.emit(result));
+        self.gate.services.borrow_mut().set_window_font(font, reply);
+        Ok(())
+    }
+
+    /// Change this window's zoom without changing its configured font size.
+    pub fn zoom_window(&self, zoom: WindowZoom) -> ServiceResult {
+        self.require(|_| false)?;
+        self.gate.services.borrow_mut().zoom_window(zoom)
     }
 
     /// Whether the host can open additional OS windows. Always `false` for pane callers and

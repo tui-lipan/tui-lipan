@@ -1,6 +1,7 @@
 //! What a program that hosts tui-lipan outside a terminal works with.
 
 mod event;
+mod font;
 mod frame;
 mod gate;
 mod image;
@@ -15,6 +16,7 @@ pub use event::{
     HostEvent, HostPointer, HostPointerKind, HostScroll, HostSemanticAction,
     HostSemanticActionKind, HostSize, Preedit, ScrollDelta, SemanticScrollDirection,
 };
+pub use font::{WindowFont, WindowZoom};
 pub(crate) use frame::cell_width;
 pub use frame::{
     BackdropTransform, CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink, PixelPoint,

@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 
-use super::Reply;
+use super::{Reply, WindowFont, WindowZoom};
 use crate::clipboard::ClipboardContent;
 use crate::dnd::TaggedCommand;
 use crate::style::{ColorScheme, HostTerminalColors, PointerShape, Rect};
@@ -156,6 +156,21 @@ pub trait HostServices {
         Err(ServiceError::Unsupported)
     }
 
+    /// Whether this window's font and zoom can be changed.
+    fn supports_window_font(&self) -> bool {
+        false
+    }
+
+    /// Set the base font, answering with the names of unavailable families after applying fallback.
+    fn set_window_font(&mut self, _font: WindowFont, reply: Reply<Vec<String>>) {
+        reply.answer(Err(ServiceError::Unsupported));
+    }
+
+    /// Change the current window's zoom without changing its base font.
+    fn zoom_window(&mut self, _zoom: WindowZoom) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
     /// Whether the host can open and manage additional OS windows.
     fn supports_windows(&self) -> bool {
         false
@@ -245,6 +260,18 @@ impl HostServices for Box<dyn HostServices> {
 
     fn drag_and_drop(&mut self, command: &TaggedCommand) -> ServiceResult {
         (**self).drag_and_drop(command)
+    }
+
+    fn supports_window_font(&self) -> bool {
+        (**self).supports_window_font()
+    }
+
+    fn set_window_font(&mut self, font: WindowFont, reply: Reply<Vec<String>>) {
+        (**self).set_window_font(font, reply);
+    }
+
+    fn zoom_window(&mut self, zoom: WindowZoom) -> ServiceResult {
+        (**self).zoom_window(zoom)
     }
 
     fn supports_windows(&self) -> bool {

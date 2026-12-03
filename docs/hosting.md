@@ -326,3 +326,9 @@ can use the process-wide debug output via `TUI_LIPAN_DEBUG`.
 A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
 and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
 with no accessible action, and `DraggableTab::semantic_description` for a tab's status.
+
+Window hosts can offer `HostServices::set_window_font` and `zoom_window`. The app queries
+`supports_window_font` before using them. Font changes reply with the unavailable family
+names so the app can report that it is using fallback. Hosts report new cell geometry with
+`HostEvent::Resize` and can use `HostedApp::request_redraw` for changes that keep the grid
+and cell dimensions intact.
