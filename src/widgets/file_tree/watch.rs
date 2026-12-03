@@ -488,26 +488,39 @@ mod backend {
             *metadata = dirs.metadata;
             drop(metadata);
 
-            watched.retain(|path| {
-                let keep = desired.contains(path);
-                if !keep {
-                    let _ = watcher.unwatch(Path::new(path.as_ref()));
-                }
-                keep
-            });
+            let to_remove: Vec<Arc<str>> = watched
+                .iter()
+                .filter(|path| !desired.contains(*path))
+                .cloned()
+                .collect();
+            let to_add: Vec<Arc<str>> = desired
+                .into_iter()
+                .filter(|path| !watched.contains(path))
+                .collect();
             let mut complete = dirs.complete;
-            for path in desired {
-                if watched.contains(&path) {
-                    continue;
-                }
-                if watcher
-                    .watch(Path::new(path.as_ref()), RecursiveMode::NonRecursive)
+            if to_remove.is_empty() && to_add.is_empty() {
+                return complete;
+            }
+
+            // Batch removals and additions into one commit so backends like macOS FSEvents stop
+            // and restart their stream once per update rather than once per directory.
+            let mut paths = watcher.paths_mut();
+            for path in to_remove {
+                let _ = paths.remove(Path::new(path.as_ref()));
+                watched.remove(&path);
+            }
+            for path in to_add {
+                if paths
+                    .add(Path::new(path.as_ref()), RecursiveMode::NonRecursive)
                     .is_ok()
                 {
                     watched.insert(path);
                 } else {
                     complete = false;
                 }
+            }
+            if paths.commit().is_err() {
+                complete = false;
             }
             complete
         }
