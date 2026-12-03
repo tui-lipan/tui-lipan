@@ -288,6 +288,75 @@ mod imp {
         }
     }
 
+    // Darwin shared-memory descriptors accept ftruncate and mmap, but reject write and read.
+    fn map_shared<T>(
+        file: &std::fs::File,
+        len: usize,
+        protection: libc::c_int,
+        operate: impl FnOnce(*mut u8) -> T,
+    ) -> std::io::Result<T> {
+        use std::os::fd::AsRawFd as _;
+
+        // SAFETY: the caller has sized the shared-memory object to len bytes.
+        let address = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                protection,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if address == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        let result = operate(address.cast());
+        // SAFETY: this is the full mapping created above. Callers use it only in operate.
+        unsafe { libc::munmap(address, len) };
+        Ok(result)
+    }
+
+    fn write_allocated(
+        medium: Medium,
+        file: &mut std::fs::File,
+        pixels: &[u8],
+    ) -> std::io::Result<()> {
+        if cfg!(target_vendor = "apple") && medium == Medium::SharedMemory && !pixels.is_empty() {
+            return map_shared(file, pixels.len(), libc::PROT_WRITE, |destination| {
+                // SAFETY: the new object is sized to pixels.len() and does not share the source.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(pixels.as_ptr(), destination, pixels.len())
+                };
+            });
+        }
+        file.write_all(pixels)
+    }
+
+    fn copy_allocated(
+        medium: Medium,
+        source: &mut std::fs::File,
+        destination: &mut std::fs::File,
+        len: libc::off_t,
+    ) -> std::io::Result<()> {
+        use std::io::{Seek as _, SeekFrom};
+
+        if cfg!(target_vendor = "apple") && medium == Medium::SharedMemory {
+            if len == 0 {
+                return Ok(());
+            }
+            let len = usize::try_from(len).map_err(std::io::Error::other)?;
+            return map_shared(source, len, libc::PROT_READ, |address| {
+                // SAFETY: this read-only mapping covers the source's full length.
+                let pixels = unsafe { std::slice::from_raw_parts(address, len) };
+                write_allocated(medium, destination, pixels)
+            })?;
+        }
+        source.seek(SeekFrom::Start(0))?;
+        std::io::copy(source, destination)?;
+        Ok(())
+    }
+
     /// Remove `name`, whether or not anyone still holds it open.
     fn remove(medium: Medium, name: &CStr) {
         // SAFETY: `name` is a valid C string for the duration of the call.
@@ -583,14 +652,13 @@ mod imp {
             if unsafe { libc::ftruncate(descriptor, length) } < 0 {
                 return None;
             }
-            file.write_all(pixels).ok()?;
+            write_allocated(medium, &mut file, pixels).ok()?;
             frame.backing = Some(file);
             Some(frame)
         }
 
         /// Give a retry its own consumable name while keeping the pixels alive independently.
         pub(crate) fn renew(&mut self) -> std::io::Result<()> {
-            use std::io::{Seek as _, SeekFrom};
             use std::os::fd::FromRawFd as _;
 
             let medium = self.medium;
@@ -627,8 +695,7 @@ mod imp {
                     if unsafe { libc::ftruncate(descriptor, length) } < 0 {
                         return Err(std::io::Error::last_os_error());
                     }
-                    source.seek(SeekFrom::Start(0))?;
-                    std::io::copy(source, &mut file)
+                    copy_allocated(medium, source, &mut file, length)
                 })();
                 if let Err(error) = copied {
                     remove(medium, &name);

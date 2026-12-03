@@ -582,6 +582,23 @@ mod tests {
         );
     }
 
+    #[cfg(all(target_vendor = "apple", feature = "terminal-images"))]
+    #[test]
+    fn a_renewed_shared_frame_keeps_its_pixels() {
+        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+
+        let mut frame = SharedFrame::write(b"pixels").expect("write shared frame");
+        let retired = frame.name().to_owned();
+        frame.renew().expect("renew shared frame");
+        assert!(load(GraphicsMedium::SharedMemory, retired.as_bytes(), 0, 0, 1024).is_err());
+        let name = frame.name().to_owned();
+        frame.handed_over();
+        assert_eq!(
+            load(GraphicsMedium::SharedMemory, name.as_bytes(), 0, 0, 1024).unwrap(),
+            b"pixels"
+        );
+    }
+
     /// A frame nobody ever draws must not leave its object behind, or a pane closed mid-encode leaks
     /// one per frame until the machine reboots.
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
