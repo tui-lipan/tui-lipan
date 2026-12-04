@@ -285,6 +285,133 @@ impl Drop for HostFrame {
     }
 }
 
+/// Per-cell mask of screen coordinates whose `default_background` cells must keep their concrete
+/// color instead of being rewritten to SGR 49 (`Color::Reset`).
+///
+/// Empty (zero allocation) unless `default_background` is set and at least one pulsing background
+/// `EffectScope` is visible.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SolidBackgroundMask {
+    area: ratatui::layout::Rect,
+    bits: Vec<u64>,
+}
+
+impl SolidBackgroundMask {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.bits.is_empty()
+    }
+
+    pub(crate) fn contains(&self, x: u16, y: u16) -> bool {
+        if self.bits.is_empty()
+            || x < self.area.x
+            || y < self.area.y
+            || x >= self.area.right()
+            || y >= self.area.bottom()
+        {
+            return false;
+        }
+        let idx = usize::from(y - self.area.y) * usize::from(self.area.width)
+            + usize::from(x - self.area.x);
+        (self.bits[idx / 64] & (1u64 << (idx % 64))) != 0
+    }
+
+    pub(crate) fn intersects(&self, rect: ratatui::layout::Rect) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let clipped = rect.intersection(self.area);
+        (clipped.top()..clipped.bottom())
+            .any(|y| (clipped.left()..clipped.right()).any(|x| self.contains(x, y)))
+    }
+
+    pub(crate) fn set_rect(
+        &mut self,
+        frame_area: ratatui::layout::Rect,
+        rect: ratatui::layout::Rect,
+    ) {
+        let clipped = rect.intersection(frame_area);
+        if clipped.width == 0 || clipped.height == 0 {
+            return;
+        }
+        if self.bits.is_empty() {
+            let cells = usize::from(frame_area.width) * usize::from(frame_area.height);
+            if cells == 0 {
+                return;
+            }
+            self.area = frame_area;
+            self.bits.resize(cells.div_ceil(64), 0);
+        } else if self.area != frame_area {
+            return;
+        }
+        let stride = usize::from(self.area.width);
+        for y in clipped.top()..clipped.bottom() {
+            let row_start = usize::from(y - self.area.y) * stride;
+            for x in clipped.left()..clipped.right() {
+                let idx = row_start + usize::from(x - self.area.x);
+                self.bits[idx / 64] |= 1u64 << (idx % 64);
+            }
+        }
+    }
+
+    pub(crate) fn clear_rect(&mut self, rect: ratatui::layout::Rect) {
+        if self.bits.is_empty() {
+            return;
+        }
+        let clipped = rect.intersection(self.area);
+        if clipped.width == 0 || clipped.height == 0 {
+            return;
+        }
+        let stride = usize::from(self.area.width);
+        for y in clipped.top()..clipped.bottom() {
+            let row_start = usize::from(y - self.area.y) * stride;
+            for x in clipped.left()..clipped.right() {
+                let idx = row_start + usize::from(x - self.area.x);
+                self.bits[idx / 64] &= !(1u64 << (idx % 64));
+            }
+        }
+    }
+
+    pub(crate) fn include_rect_from(&mut self, underlay: &Self, rect: ratatui::layout::Rect) {
+        let clipped = rect.intersection(underlay.area);
+        for y in clipped.top()..clipped.bottom() {
+            for x in clipped.left()..clipped.right() {
+                if underlay.contains(x, y) {
+                    self.set_rect(underlay.area, ratatui::layout::Rect::new(x, y, 1, 1));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn canonicalize(&mut self) {
+        if !self.bits.is_empty() && self.bits.iter().all(|&word| word == 0) {
+            self.bits.clear();
+            self.area = ratatui::layout::Rect::default();
+        }
+    }
+
+    /// Mark every cell in `buffer` whose membership changed between `previous` and `next` so
+    /// Ratatui resends it even when the buffer cell itself did not change.
+    pub(crate) fn invalidate_changed_cells(
+        previous: &Self,
+        next: &Self,
+        buffer: &mut ratatui::buffer::Buffer,
+    ) {
+        if previous == next {
+            return;
+        }
+        let area = buffer.area;
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                if previous.contains(x, y) != next.contains(x, y)
+                    && let Some(cell) = buffer.cell_mut((x, y))
+                {
+                    cell.set_diff_option(ratatui::buffer::CellDiffOption::Skip);
+                }
+            }
+        }
+    }
+}
+
 pub(crate) struct HostBackend<W: io::Write> {
     backend: CrosstermBackend<W>,
     frame_active: std::rc::Rc<std::cell::Cell<bool>>,
@@ -296,6 +423,8 @@ pub(crate) struct HostBackend<W: io::Write> {
     parks_hidden_caret: bool,
     /// Cells with this background are written with the host's default background instead.
     default_background: Option<ratatui::style::Color>,
+    /// Screen cells that keep `default_background` as a concrete color rather than SGR 49.
+    solid_background: SolidBackgroundMask,
     #[cfg(test)]
     test_flush_action: u8,
     /// The size a test terminal reports, so tests never ask a host that may not be a tty.
@@ -333,6 +462,7 @@ impl<W: io::Write> HostBackend<W> {
             parked_caret: None,
             parks_hidden_caret: false,
             default_background: None,
+            solid_background: SolidBackgroundMask::default(),
             #[cfg(test)]
             test_flush_action: 0,
             #[cfg(test)]
@@ -387,6 +517,22 @@ impl<W: io::Write> HostBackend<W> {
     /// Whether [`Self::set_default_background`] would change the value.
     pub(crate) fn default_background_differs(&self, color: Option<crate::style::Color>) -> bool {
         self.default_background != color.map(super::common::to_ratatui_color)
+    }
+
+    /// Update the screen mask of cells that must keep `default_background` as a concrete color.
+    /// Returns the previous mask when it changed so the caller can invalidate changed cells.
+    pub(crate) fn set_solid_background_mask(
+        &mut self,
+        mask: SolidBackgroundMask,
+    ) -> Option<SolidBackgroundMask> {
+        if self.solid_background == mask {
+            return None;
+        }
+        Some(std::mem::replace(&mut self.solid_background, mask))
+    }
+
+    pub(crate) fn solid_background_mask(&self) -> &SolidBackgroundMask {
+        &self.solid_background
     }
 
     pub(crate) fn set_title(&mut self, title: &str) -> io::Result<()> {
@@ -682,12 +828,16 @@ impl<W: io::Write> io::Write for HostBackend<W> {
     }
 }
 
-/// Point a cell drawn on the host background at the host's default background instead.
+/// Point a cell drawn on the host background at the host's default background instead, unless
+/// `solid_background` keeps that cell concrete (e.g. under a pulsing background tint).
 fn use_default_background(
+    x: u16,
+    y: u16,
     cell: &mut std::borrow::Cow<'_, ratatui::buffer::Cell>,
     background: ratatui::style::Color,
+    solid_background: &SolidBackgroundMask,
 ) {
-    if cell.bg == background {
+    if cell.bg == background && !solid_background.contains(x, y) {
         cell.to_mut().bg = ratatui::style::Color::Reset;
     }
 }
@@ -720,8 +870,9 @@ impl<W: io::Write> Backend for HostBackend<W> {
             self.retired_native_epoch = Some(epoch);
             let mut prepared = self.kitty_uploads.prepare(content)?;
             if let Some(background) = self.default_background {
-                for (_, _, cell) in &mut prepared.cells {
-                    use_default_background(cell, background);
+                let solid = &self.solid_background;
+                for (x, y, cell) in &mut prepared.cells {
+                    use_default_background(*x, *y, cell, background, solid);
                 }
             }
             for delete in self
@@ -754,10 +905,11 @@ impl<W: io::Write> Backend for HostBackend<W> {
             let Some(background) = self.default_background else {
                 return self.backend.draw(content);
             };
+            let solid = &self.solid_background;
             let cells: Vec<_> = content
                 .map(|(x, y, cell)| {
                     let mut cell = std::borrow::Cow::Borrowed(cell);
-                    use_default_background(&mut cell, background);
+                    use_default_background(x, y, &mut cell, background, solid);
                     (x, y, cell)
                 })
                 .collect();
@@ -1602,5 +1754,40 @@ mod default_background_tests {
 
         let between = written(None);
         assert!(between.contains("48;2;10;20;30"), "{between:?}");
+    }
+
+    #[test]
+    fn solid_background_mask_keeps_masked_cells_concrete() {
+        let output = Output::default();
+        let mut backend = HostBackend::new(output.clone());
+        backend.set_default_background(Some(Color::Rgb(10, 20, 30)));
+        let mut mask = super::SolidBackgroundMask::default();
+        let area = ratatui::layout::Rect::new(0, 0, 4, 1);
+        mask.set_rect(area, ratatui::layout::Rect::new(1, 0, 1, 1));
+        backend.set_solid_background_mask(mask);
+
+        let mut raised = Cell::new("X");
+        raised.bg = RColor::Rgb(40, 50, 60);
+        let mut masked = Cell::new("M");
+        masked.bg = RColor::Rgb(10, 20, 30);
+        let mut unmasked = Cell::new("U");
+        unmasked.bg = RColor::Rgb(10, 20, 30);
+        backend
+            .draw([(0, 0, &raised), (1, 0, &masked), (2, 0, &unmasked)].into_iter())
+            .unwrap();
+        let bytes = String::from_utf8_lossy(&output.0.borrow()).into_owned();
+        let x = bytes.find('X').expect("raised cell");
+        let m = bytes.find('M').expect("masked cell");
+        let u = bytes.find('U').expect("unmasked cell");
+        assert!(
+            bytes[x..m].contains("48;2;10;20;30"),
+            "masked cell must keep concrete host_bg: {:?}",
+            &bytes[x..m]
+        );
+        assert!(
+            bytes[m..u].contains("49m") && !bytes[m..u].contains("48;2;10;20;30"),
+            "unmasked cell must switch to default background: {:?}",
+            &bytes[m..u]
+        );
     }
 }

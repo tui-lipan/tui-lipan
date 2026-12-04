@@ -2349,7 +2349,10 @@ impl<C: Component> Context<C> {
     /// Pass the host's own background (from [`Context::host_terminal_colors`]) to let a
     /// translucent terminal show through wherever the UI paints that color, as it does for an
     /// unstyled cell. Cells keep their concrete color for blending and capture; only the bytes
-    /// sent to the host change. `None` turns this off.
+    /// sent to the host change. Regions under a pulsing background
+    /// [`EffectScope`](crate::widgets::EffectScope) keep the concrete color for the duration of
+    /// the pulse so the trough frame does not snap translucent between tinted frames. `None`
+    /// turns this off.
     ///
     /// Set the initial value in [`Component::init`] and refresh it in
     /// [`Component::on_host_theme_changed`] to track the host background. Changing the value

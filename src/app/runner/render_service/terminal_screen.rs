@@ -17,10 +17,22 @@ use crate::app::runner::scroll_optimize::{
 };
 use crate::app::runner::terminal_loop::invalidate_previous_frame;
 use crate::backend::ratatui_backend::common::to_ratatui_rect;
-use crate::backend::ratatui_backend::{Terminal, create_inline_terminal, render_regions};
+use crate::backend::ratatui_backend::{
+    SolidBackgroundMask, Terminal, create_inline_terminal, render_regions,
+};
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
+
+fn invalidate_previous_frame_mask(
+    terminal: &mut Terminal,
+    previous: &SolidBackgroundMask,
+    next: &SolidBackgroundMask,
+) {
+    terminal.swap_buffers();
+    SolidBackgroundMask::invalidate_changed_cells(previous, next, terminal.current_buffer_mut());
+    terminal.swap_buffers();
+}
 
 impl Screen for Terminal {
     fn size(&self) -> Result<Size> {
@@ -96,6 +108,21 @@ impl Screen for Terminal {
 }
 
 impl<C: Component> AppRunner<C> {
+    fn terminal_solid_background_mask(&self, frame_area: RatatuiRect) -> SolidBackgroundMask {
+        match self.core.ctx.host_default_background() {
+            Some(host_bg) => crate::backend::ratatui_backend::render::solid_background_mask(
+                &self.core.tree,
+                frame_area,
+                host_bg,
+                self.core.ctx.host_terminal_colors(),
+                self.terminal_bg
+                    .map(crate::backend::ratatui_backend::common::to_ratatui_color),
+                &self.core.ctx.env().animations,
+            ),
+            None => SolidBackgroundMask::default(),
+        }
+    }
+
     /// Draw the tree as it stands, with live terminals already refreshed.
     ///
     /// Split from [`Self::draw_current_tree`] so a mode that needs the refresh's damage *before*
@@ -168,6 +195,13 @@ impl<C: Component> AppRunner<C> {
             let frame = terminal.get_frame();
             frame.area()
         };
+        let solid_mask = self.terminal_solid_background_mask(frame_area);
+        let previous_mask = terminal.backend_mut().set_solid_background_mask(solid_mask);
+        if let Some(previous_mask) = previous_mask.as_ref() {
+            let next_mask = terminal.backend().solid_background_mask().clone();
+            invalidate_previous_frame_mask(terminal, previous_mask, &next_mask);
+            self.scroll_diff_snapshot = None;
+        }
         #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
@@ -181,8 +215,23 @@ impl<C: Component> AppRunner<C> {
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
         let current_scroll_frames = capture_scroll_frames(&self.core.tree);
-        let scroll_plan =
-            self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames);
+        // The regular draw resends mask changes, including cells outside the scroll band.
+        // Even a stable mask inside that band would be moved by the host scroll while the
+        // incremental diff only compares logical colors.
+        let scroll_plan = if previous_mask.is_some() {
+            None
+        } else {
+            self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames)
+                .filter(|plan| {
+                    let band = ratatui::layout::Rect::new(
+                        frame_area.x,
+                        plan.scroll_rows.start,
+                        frame_area.width,
+                        plan.scroll_rows.end - plan.scroll_rows.start,
+                    );
+                    !terminal.backend().solid_background_mask().intersects(band)
+                })
+        };
         let cursor_position = StdCell::new(None);
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         if scroll_plan.is_some() && self.focused_node_requests_cursor() {
@@ -528,17 +577,30 @@ impl<C: Component> AppRunner<C> {
     ) -> crate::Result<()> {
         // Late-bound paints name their transitions by key and resolve them here, exactly as the
         // ordinary draw does. Dropped at the end of this draw.
-        let _animations = crate::animation::registry::set_render_registry(
+        let animations = crate::animation::registry::set_render_registry(
             std::rc::Rc::clone(&self.core.ctx.env().animations),
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Partial,
         );
 
+        let frame_area = terminal.get_frame().area();
+        if terminal
+            .backend()
+            .default_background_differs(self.core.ctx.host_default_background())
+            || self.terminal_solid_background_mask(frame_area)
+                != *terminal.backend().solid_background_mask()
+        {
+            // Row diffs compare logical colors, so they cannot resend a cell whose only
+            // change is how the host background is encoded. The full draw invalidates it.
+            drop(animations);
+            self.draw_tree_to_terminal(terminal, DrawMode::PaintOnly)?;
+            return Ok(());
+        }
+
         self.images = terminal.backend().partial_image_target();
         #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
-        let frame_area = terminal.get_frame().area();
         let cursor_position = StdCell::new(None);
         let mut snapshot = self
             .presentation

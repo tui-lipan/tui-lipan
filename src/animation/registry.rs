@@ -770,6 +770,25 @@ impl AnimationRegistry {
         Some(typed.current)
     }
 
+    /// The `(from, to)` endpoints of a live pulsing scalar handle, without mutating read tracking.
+    pub(crate) fn pulse_range(&self, handle: AnimationHandle) -> Option<(f32, f32)> {
+        let key = {
+            let slots = self.render_slots.borrow();
+            let slot = slots.get(usize::from(handle.slot()))?;
+            if slot.generation != handle.generation() {
+                return None;
+            }
+            slot.key.clone()?
+        };
+        let entries = self.entries.borrow();
+        let entry = entries.get(&key)?;
+        let typed = entry.as_any().downcast_ref::<TypedEntry<f32>>()?;
+        match typed.animation.as_ref() {
+            Some(RenderAnimation::Pulse(pulse)) => Some((pulse.from, pulse.to)),
+            _ => None,
+        }
+    }
+
     /// The current colour behind a late-bound paint, or [`None`] if the handle no longer resolves.
     #[cfg(test)]
     pub(crate) fn resolve_paint(&self, handle: AnimationHandle) -> Option<Color> {

@@ -125,6 +125,11 @@ pub(crate) fn style_paints_bg(style: Style) -> bool {
         .is_some_and(|bg| !bg.is_transparent_paint() && !bg.is_backdrop_sentinel())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn paint_replaces_background(paint: Paint) -> bool {
+    paint.is_opaque() && !paint.is_transparent_paint() && !paint.is_backdrop_sentinel()
+}
+
 pub(crate) fn style_uses_backdrop_bg(style: Style) -> bool {
     style
         .resolve_color_transforms()

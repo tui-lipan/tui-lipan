@@ -350,11 +350,8 @@ fn paint_with_overlay_limit_and_skips(
         let animation = overlay_animation_frame(tree, overlay);
         let overlay_opacity = overlay_visibility(tree, overlay);
         let custom_effect = animation.and_then(|(recipe, context)| recipe.effect_at(context));
-        let content_opacity = if animation.is_some_and(|(recipe, _)| recipe.paints_effect()) {
-            1.0
-        } else {
-            overlay_opacity
-        };
+        let content_opacity =
+            overlay_content_opacity(overlay_opacity, animation.map(|(recipe, _)| recipe));
         let surface_node = overlay_surface_node(tree, overlay.id);
         let restore_mode = overlay_clear_restore_mode(surface_node);
         let surface_alpha = overlay_surface_alpha(surface_node);
@@ -843,6 +840,17 @@ fn overlay_visibility(tree: &NodeTree, overlay: &crate::core::node::OverlayRoot)
         .clamp(0.0, 1.0)
 }
 
+fn overlay_content_opacity(
+    visibility: f32,
+    recipe: Option<&crate::animation::VisibilityAnimation>,
+) -> f32 {
+    if recipe.is_some_and(|recipe| recipe.paints_effect()) {
+        1.0
+    } else {
+        visibility
+    }
+}
+
 fn collect_overlay_nodes(tree: &NodeTree) -> HashSet<NodeId> {
     let mut overlay_nodes = HashSet::new();
     for overlay in tree.overlay_roots() {
@@ -1065,15 +1073,10 @@ fn render_subtree_skipping(
                         .visibility
                         .as_ref()
                         .is_some_and(|state| state.recipe.paints_effect() && state.progress() < 1.0)
-                        || animated.effective_opacity() <= f32::EPSILON
-                        || (animated.effective_opacity() < 1.0 && animated.opacity_target.is_none())
+                        || animated_snapshots_opacity_underlay(animated)
                     {
-                        let mut rect = node_offset.apply_to_rect(node.rect);
-                        rect.h = animated
-                            .prev_height
-                            .or(animated.target_height)
-                            .unwrap_or(rect.h)
-                            .min(rect.h);
+                        let mut rect =
+                            animated_effect_rect(animated, node_offset.apply_to_rect(node.rect));
                         if rect.h == 0 {
                             None
                         } else {
@@ -1163,12 +1166,7 @@ fn render_subtree_skipping(
                 let NodeKind::Animated(animated) = &node.kind else {
                     continue;
                 };
-                let mut rect = node_offset.apply_to_rect(node.rect);
-                rect.h = animated
-                    .prev_height
-                    .or(animated.target_height)
-                    .unwrap_or(rect.h)
-                    .min(rect.h);
+                let mut rect = animated_effect_rect(animated, node_offset.apply_to_rect(node.rect));
                 if rect.h == 0 {
                     continue;
                 }
@@ -2255,6 +2253,20 @@ fn render_hstack_node(
     render_hstack(f, &props, rect, rrect, clip_bounds, terminal_bg);
 }
 
+fn animated_effect_rect(animated: &crate::widgets::internal::AnimatedNode, mut rect: Rect) -> Rect {
+    rect.h = animated
+        .prev_height
+        .or(animated.target_height)
+        .unwrap_or(rect.h)
+        .min(rect.h);
+    rect
+}
+
+fn animated_snapshots_opacity_underlay(animated: &crate::widgets::internal::AnimatedNode) -> bool {
+    let opacity = animated.effective_opacity();
+    opacity <= f32::EPSILON || (opacity < 1.0 && animated.opacity_target.is_none())
+}
+
 // Keep native eligibility aligned with the actual deferred painting of an Animated wrapper.
 fn animated_paints_cells(animated: &crate::widgets::internal::AnimatedNode) -> bool {
     let color_animated = [
@@ -3254,6 +3266,425 @@ fn flush_occluded_image_cells(
             }
         }
     }
+}
+
+/// Screen cells whose `host_bg` background must remain a concrete RGB rather than SGR 49
+/// (`Color::Reset`), because a visible pulsing background `EffectScope` moves `host_bg` off itself
+/// across its cycle. Without this, the trough frame (where the pulse returns to `host_bg`) snaps
+/// back to a translucent terminal background and flashes opaque again on the next frame.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn solid_background_mask(
+    tree: &NodeTree,
+    content: ratatui::layout::Rect,
+    host_bg: crate::style::Color,
+    host_colors: Option<crate::style::HostTerminalColors>,
+    terminal_bg: Option<RColor>,
+    animations: &crate::animation::registry::AnimationRegistry,
+) -> crate::backend::ratatui_backend::SolidBackgroundMask {
+    use crate::backend::ratatui_backend::SolidBackgroundMask;
+
+    let mut mask = SolidBackgroundMask::default();
+    if content.width == 0 || content.height == 0 {
+        return mask;
+    }
+
+    let content_rect = Rect {
+        x: content.x as i16,
+        y: content.y as i16,
+        w: content.width,
+        h: content.height,
+    };
+    let overlay_nodes = collect_overlay_nodes(tree);
+    let extra_root = extra_root_wrapper_children(tree);
+    let initial_root = extra_root.map_or(tree.root, |(base, _)| base);
+
+    if tree.is_valid(initial_root) && !overlay_nodes.contains(&initial_root) {
+        collect_solid_background_subtree(
+            tree,
+            initial_root,
+            content_rect,
+            RenderOffset::ZERO,
+            content,
+            host_bg,
+            host_colors,
+            animations,
+            &mut mask,
+        );
+    }
+
+    for overlay in tree.overlay_roots() {
+        if !tree.is_valid(overlay.id) {
+            continue;
+        }
+        let surface_node = overlay_surface_node(tree, overlay.id);
+        let restore_mode = overlay_clear_restore_mode(surface_node);
+        let overlay_opacity = overlay_visibility(tree, overlay);
+        if overlay_opacity >= 1.0
+            && overlay
+                .backdrop
+                .and_then(|style| overlay_backdrop_background(style, terminal_bg))
+                .is_some()
+        {
+            mask.clear_rect(content);
+        }
+        let recipe = overlay_animation_frame(tree, overlay).map(|(recipe, _)| recipe);
+        let content_opacity = overlay_content_opacity(overlay_opacity, recipe);
+        let overlay_rect =
+            overlay_paint_offset(tree, overlay).apply_to_rect(tree.node(overlay.id).rect);
+        let clear_rect = clip_overlay_clear_rect(content_rect, overlay_rect);
+        let underlay = (content_opacity < 1.0 && !clear_rect.is_empty()).then(|| mask.clone());
+        if restore_mode == OverlayClearRestoreMode::Opaque {
+            mask.clear_rect(clear_rect);
+        }
+        let slide_offset = overlay_slide_offset(tree, overlay);
+        collect_solid_background_subtree(
+            tree,
+            overlay.id,
+            content_rect,
+            slide_offset,
+            content,
+            host_bg,
+            host_colors,
+            animations,
+            &mut mask,
+        );
+        // Mirror `apply_overlay_ancestor_effect_scopes`.
+        let mut parent = tree.node(overlay.id).parent;
+        let mut abs_rect = overlay_rect;
+        abs_rect.x = abs_rect.x.saturating_add(content.x as i16);
+        abs_rect.y = abs_rect.y.saturating_add(content.y as i16);
+        while let Some(id) = parent {
+            if !tree.is_valid(id) {
+                break;
+            }
+            let node = tree.node(id);
+            if let NodeKind::EffectScope(scope) = &node.kind {
+                apply_pulsing_scope_to_mask(
+                    scope,
+                    abs_rect,
+                    content_rect,
+                    content,
+                    host_bg,
+                    host_colors,
+                    animations,
+                    &mut mask,
+                );
+            }
+            parent = node.parent;
+        }
+
+        // The opacity pass blends with the post-backdrop underlay inside this rectangle.
+        if let Some(underlay) = underlay {
+            if content_opacity <= f32::EPSILON {
+                mask.clear_rect(clear_rect);
+            }
+            mask.include_rect_from(&underlay, clear_rect);
+        }
+    }
+
+    if let Some((_base, extra)) = extra_root
+        && tree.is_valid(extra)
+        && !overlay_nodes.contains(&extra)
+    {
+        collect_solid_background_subtree(
+            tree,
+            extra,
+            content_rect,
+            RenderOffset::ZERO,
+            content,
+            host_bg,
+            host_colors,
+            animations,
+            &mut mask,
+        );
+    }
+
+    mask.canonicalize();
+    mask
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn collect_solid_background_subtree(
+    tree: &NodeTree,
+    root: NodeId,
+    clip_rect: Rect,
+    offset: RenderOffset,
+    content: ratatui::layout::Rect,
+    host_bg: crate::style::Color,
+    host_colors: Option<crate::style::HostTerminalColors>,
+    animations: &crate::animation::registry::AnimationRegistry,
+    mask: &mut crate::backend::ratatui_backend::SolidBackgroundMask,
+) {
+    use crate::backend::ratatui_backend::SolidBackgroundMask;
+
+    enum Visit {
+        Node(NodeId, Rect, RenderOffset),
+        EffectScopePost(NodeId, Rect, Rect),
+        AnimatedPost(NodeId, ratatui::layout::Rect, Option<SolidBackgroundMask>),
+    }
+
+    let mut stack = vec![Visit::Node(root, clip_rect, offset)];
+    while let Some(visit) = stack.pop() {
+        match visit {
+            Visit::Node(id, clip, offset) => {
+                if !tree.is_valid(id) {
+                    continue;
+                }
+                let node = tree.node(id);
+                let (offset, clip) = if let NodeKind::Animated(animated) = &node.kind {
+                    let delta = animated.visual_position_offset_cells();
+                    (
+                        offset.add_cells(delta),
+                        translate_clip(Some(clip), delta).unwrap_or(clip),
+                    )
+                } else {
+                    (offset, clip)
+                };
+                let mut rect = offset.apply_to_rect(node.rect);
+                rect.x = rect.x.saturating_add(content.x as i16);
+                rect.y = rect.y.saturating_add(content.y as i16);
+                let visible = rect.intersection(&clip);
+                if visible.is_empty() {
+                    continue;
+                }
+
+                // Later siblings painting an opaque surface over an earlier breathing scope
+                // (e.g. a floating pane over a marked tiled pane) stay on their own background.
+                let visible_area = to_ratatui_rect(visible);
+                if !mask.is_empty() {
+                    if node_paints_solid_background(node) {
+                        mask.clear_rect(visible_area);
+                    } else if let NodeKind::Text(text) = &node.kind
+                        && mask.intersects(visible_area)
+                    {
+                        use crate::backend::ratatui_backend::renderers::text::{
+                            TextRenderCtx, clear_opaque_text_background,
+                        };
+
+                        let marquee = text.marquee_window(rect.w as usize, rect.h);
+                        clear_opaque_text_background(
+                            mask,
+                            marquee.as_deref().unwrap_or(&text.spans),
+                            resolve_base_style(node.active_theme(), text.style),
+                            text.overflow,
+                            TextRenderCtx {
+                                rect,
+                                rrect: visible_area,
+                                clip_rect: Some(clip),
+                                terminal_bg: None,
+                            },
+                        );
+                    }
+                }
+
+                let child_clip = match &node.kind {
+                    NodeKind::VStack(n) => {
+                        visible.intersection(&rect.inner(n.props.border, n.props.padding))
+                    }
+                    NodeKind::HStack(n) => {
+                        visible.intersection(&rect.inner(n.props.border, n.props.padding))
+                    }
+                    NodeKind::Grid(n) => {
+                        visible.intersection(&rect.inner(n.props.border, n.props.padding))
+                    }
+                    NodeKind::Flow(n) => visible.intersection(&rect.inner(n.border, n.padding)),
+                    NodeKind::ScrollView(n) => {
+                        visible.intersection(&rect.inner(n.props.border, n.props.padding))
+                    }
+                    NodeKind::StatusBarLayout(n) => {
+                        visible.intersection(&rect.inner(false, n.padding))
+                    }
+                    NodeKind::Animated(animated) if animated_paints_cells(animated) => {
+                        let area = to_ratatui_rect(
+                            animated_effect_rect(animated, rect).intersection(&clip),
+                        )
+                        .intersection(content);
+                        if !area.is_empty() {
+                            let restores_reset_bg = animated.effective_opacity() <= f32::EPSILON
+                                && animated.current_bg == Some(crate::style::Color::Reset);
+                            let underlay = (animated_snapshots_opacity_underlay(animated)
+                                && (!animated.opacity_fg_only || restores_reset_bg))
+                                .then(|| mask.clone());
+                            stack.push(Visit::AnimatedPost(id, area, underlay));
+                        }
+                        visible
+                    }
+                    NodeKind::EffectScope(scope) => {
+                        if !scope.effects.is_empty() {
+                            stack.push(Visit::EffectScopePost(id, rect, clip));
+                        }
+                        visible
+                    }
+                    _ => visible,
+                };
+
+                for &child in node.children.iter().rev() {
+                    if tree.is_valid(child)
+                        && node.kind.root_portal_content() != Some(child)
+                        && node.kind.drag_preview_child() != Some(child)
+                    {
+                        stack.push(Visit::Node(child, child_clip, offset));
+                    }
+                }
+            }
+            Visit::AnimatedPost(id, area, underlay) => {
+                let NodeKind::Animated(animated) = &tree.node(id).kind else {
+                    continue;
+                };
+                let fully_transparent =
+                    animated.effective_opacity() <= f32::EPSILON && underlay.is_some();
+                let replaces_background = animated.current_bg.is_some()
+                    || animated
+                        .inherited_bg_exit
+                        .as_ref()
+                        .is_some_and(|exit| exit.progress.current() >= 1.0);
+                if fully_transparent || replaces_background {
+                    mask.clear_rect(area);
+                }
+                if let Some(underlay) = underlay {
+                    mask.include_rect_from(&underlay, area);
+                }
+            }
+            Visit::EffectScopePost(id, rect, clip) => {
+                if !tree.is_valid(id) {
+                    continue;
+                }
+                if let NodeKind::EffectScope(scope) = &tree.node(id).kind {
+                    apply_pulsing_scope_to_mask(
+                        scope,
+                        rect,
+                        clip,
+                        content,
+                        host_bg,
+                        host_colors,
+                        animations,
+                        mask,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn node_paints_solid_background(node: &crate::core::node::Node) -> bool {
+    let style = match &node.kind {
+        NodeKind::Frame(props) => props.style,
+        #[cfg(feature = "terminal")]
+        NodeKind::Terminal(_) => return true,
+        NodeKind::VStack(n) => n.props.style,
+        NodeKind::HStack(n) => n.props.style,
+        NodeKind::Grid(n) => n.props.style,
+        NodeKind::Flow(n) => n.style,
+        NodeKind::Canvas(n) => n.style,
+        NodeKind::Center(n) => n.style,
+        NodeKind::CenterPin(n) => n.style,
+        NodeKind::ZStack(n) => n.style,
+        NodeKind::StatusBarLayout(n) => n.style,
+        NodeKind::ScrollView(n) => n.props.style,
+        _ => return false,
+    };
+    resolve_base_style(node.active_theme(), style)
+        .resolve_color_transforms()
+        .bg
+        .is_some_and(crate::backend::ratatui_backend::common::paint_replaces_background)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn apply_pulsing_scope_to_mask(
+    scope: &crate::widgets::internal::EffectScopeNode,
+    rect: Rect,
+    clip: Rect,
+    content: ratatui::layout::Rect,
+    host_bg: crate::style::Color,
+    host_colors: Option<crate::style::HostTerminalColors>,
+    animations: &crate::animation::registry::AnimationRegistry,
+    mask: &mut crate::backend::ratatui_backend::SolidBackgroundMask,
+) {
+    for effect in &scope.effects {
+        let Some(local_bounds) =
+            pulsing_background_bounds(effect, host_bg, host_colors, animations)
+        else {
+            continue;
+        };
+        let mut area = rect.intersection(&clip);
+        if let Some(bounds) = local_bounds {
+            area = area.intersection(&Rect {
+                x: rect.x.saturating_add(bounds.x),
+                y: rect.y.saturating_add(bounds.y),
+                w: bounds.w,
+                h: bounds.h,
+            });
+        }
+        if !area.is_empty() {
+            mask.set_rect(content, to_ratatui_rect(area));
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pulsing_background_bounds(
+    effect: &VisualEffect,
+    host_bg: crate::style::Color,
+    host_colors: Option<crate::style::HostTerminalColors>,
+    animations: &crate::animation::registry::AnimationRegistry,
+) -> Option<Option<Rect>> {
+    match effect {
+        VisualEffect::ColorTransform { bg: Some(t), .. } => {
+            color_transform_pulses_background(*t, host_bg, host_colors, animations).then_some(None)
+        }
+        VisualEffect::Channels {
+            channels: crate::style::EffectChannels::Both | crate::style::EffectChannels::Background,
+            inner,
+        } => pulsing_background_bounds(inner, host_bg, host_colors, animations),
+        VisualEffect::Clipped { bounds, inner, .. } => {
+            let inner_bounds = pulsing_background_bounds(inner, host_bg, host_colors, animations)?;
+            let combined = match (inner_bounds, *bounds) {
+                (Some(a), Some(b)) => Some(a.intersection(&b)),
+                (Some(a), None) => Some(a),
+                (None, b) => b,
+            };
+            Some(combined)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn color_transform_pulses_background(
+    transform: crate::style::ColorTransform,
+    host_bg: crate::style::Color,
+    host_colors: Option<crate::style::HostTerminalColors>,
+    animations: &crate::animation::registry::AnimationRegistry,
+) -> bool {
+    let amount = transform.amount();
+    if !amount.is_pulse() {
+        return false;
+    }
+    let Some((from, to)) = amount.handle().and_then(|h| animations.pulse_range(h)) else {
+        return false;
+    };
+    if from == to {
+        return false;
+    }
+    let map_color = |color: crate::style::Color| {
+        host_colors
+            .and_then(|colors| {
+                color
+                    .ansi_slot()
+                    .and_then(|slot| colors.reported_ansi(slot))
+            })
+            .unwrap_or(color)
+    };
+    let transform = transform.map_colors(map_color);
+    let at = |value: f32| {
+        transform
+            .with_amount(value)
+            .apply_with_backdrop(host_bg, Some(host_bg))
+    };
+    at(from) != host_bg || at(to) != host_bg
 }
 
 mod drag_preview;
