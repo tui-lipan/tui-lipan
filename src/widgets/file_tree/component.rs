@@ -1987,8 +1987,8 @@ fn resolve_repository_watch(ctx: &mut Context<FileTreeComponent>, generation: u6
         let complete = repository.update(dirs);
         link.send(FileTreeMsg::RepositoryWatchUpdated {
             generation,
-            repository: Some(repository),
-            complete,
+            repository: complete.map(|_| repository),
+            complete: complete.unwrap_or(false),
         });
     }))
 }

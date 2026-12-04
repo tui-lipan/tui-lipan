@@ -404,10 +404,14 @@ mod backend {
     /// It only ever invalidates Git status. Updated from a background command, since a repository
     /// can need thousands of watches and some backends restart their stream on every one.
     pub(crate) struct RepositoryWatch {
-        watcher: Mutex<notify::RecommendedWatcher>,
+        state: Mutex<Option<RepositoryWatchState>>,
         /// Shared with the event handler, which needs it to tell metadata changes apart.
         metadata: Arc<Mutex<HashSet<Arc<str>>>>,
-        watched: Mutex<HashSet<Arc<str>>>,
+    }
+
+    struct RepositoryWatchState {
+        watcher: notify::RecommendedWatcher,
+        watched: HashSet<Arc<str>>,
     }
 
     impl std::fmt::Debug for RepositoryWatch {
@@ -468,21 +472,28 @@ mod backend {
                 })
                 .map_err(|err| err.to_string())?;
             Ok(Self {
-                watcher: Mutex::new(watcher),
+                state: Mutex::new(Some(RepositoryWatchState {
+                    watcher,
+                    watched: HashSet::new(),
+                })),
                 metadata,
-                watched: Mutex::default(),
             })
         }
 
-        /// Bring the watch set to `dirs`. Returns whether every directory is watched.
-        pub(crate) fn update(&self, dirs: RepositoryWatchDirs) -> bool {
-            let (Ok(mut watcher), Ok(mut watched), Ok(mut metadata)) = (
-                self.watcher.lock(),
-                self.watched.lock(),
-                self.metadata.lock(),
-            ) else {
-                return false;
-            };
+        /// Bring the watch set to `dirs`. Returns whether every directory is watched, or
+        /// `None` if the watcher must be replaced before retrying.
+        pub(crate) fn update(&self, dirs: RepositoryWatchDirs) -> Option<bool> {
+            self.update_with_commit(dirs, |paths| paths.commit())
+        }
+
+        fn update_with_commit(
+            &self,
+            dirs: RepositoryWatchDirs,
+            commit: impl FnOnce(Box<dyn notify::PathsMut + '_>) -> notify::Result<()>,
+        ) -> Option<bool> {
+            let mut state = self.state.lock().ok()?;
+            let RepositoryWatchState { watcher, watched } = state.as_mut()?;
+            let mut metadata = self.metadata.lock().ok()?;
             let mut desired = dirs.worktree;
             desired.extend(dirs.metadata.iter().cloned());
             *metadata = dirs.metadata;
@@ -499,7 +510,7 @@ mod backend {
                 .collect();
             let mut complete = dirs.complete;
             if to_remove.is_empty() && to_add.is_empty() {
-                return complete;
+                return Some(complete);
             }
 
             // Batch removals and additions into one commit so backends like macOS FSEvents stop
@@ -519,10 +530,13 @@ mod backend {
                     complete = false;
                 }
             }
-            if paths.commit().is_err() {
-                complete = false;
+            if commit(paths).is_err() {
+                // A failed commit can leave the entire stream stopped, including old paths.
+                // Discard the backend and its bookkeeping together before the next retry.
+                *state = None;
+                return None;
             }
-            complete
+            Some(complete)
         }
     }
 
@@ -777,6 +791,35 @@ mod backend {
         }
 
         #[test]
+        fn a_failed_repository_watch_commit_retires_the_watcher() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let child = root.join("child");
+            std::fs::create_dir(&child).unwrap();
+            let dirs = |paths: &[&Path]| RepositoryWatchDirs {
+                worktree: paths
+                    .iter()
+                    .map(|path| Arc::from(path.to_string_lossy().as_ref()))
+                    .collect(),
+                complete: true,
+                ..RepositoryWatchDirs::default()
+            };
+            let watcher = RepositoryWatch::start(SharedPending::default(), || {}).unwrap();
+            assert_eq!(watcher.update(dirs(&[root])), Some(true));
+
+            let failed = watcher.update_with_commit(dirs(&[root, &child]), |paths| {
+                // Model a backend that accepted the path edits but could not commit the batch.
+                paths.commit()?;
+                Err(notify::Error::generic("injected commit failure"))
+            });
+            assert_eq!(failed, None);
+            assert_eq!(watcher.update(dirs(&[root, &child])), None);
+
+            let replacement = RepositoryWatch::start(SharedPending::default(), || {}).unwrap();
+            assert_eq!(replacement.update(dirs(&[root, &child])), Some(true));
+        }
+
+        #[test]
         fn a_repository_watch_sees_changes_in_directories_nobody_opened() {
             let dir = unique_dir("repository");
             let collapsed = dir.join("src");
@@ -791,11 +834,14 @@ mod backend {
                 let _ = tx.send(());
             })
             .unwrap();
-            assert!(repository.update(RepositoryWatchDirs {
-                metadata: HashSet::from([key(&metadata)]),
-                worktree: HashSet::from([key(&dir), key(&collapsed)]),
-                complete: true,
-            }));
+            assert_eq!(
+                repository.update(RepositoryWatchDirs {
+                    metadata: HashSet::from([key(&metadata)]),
+                    worktree: HashSet::from([key(&dir), key(&collapsed)]),
+                    complete: true,
+                }),
+                Some(true)
+            );
 
             // A tracked file edit invalidates Git status without any file-listing watch.
             std::fs::write(collapsed.join("main.rs"), "fn main() {}\n").unwrap();
@@ -870,7 +916,7 @@ mod disabled {
             Err("the file-tree-watch feature is disabled".to_string())
         }
 
-        pub(crate) fn update(&self, _dirs: RepositoryWatchDirs) -> bool {
+        pub(crate) fn update(&self, _dirs: RepositoryWatchDirs) -> Option<bool> {
             match *self {}
         }
     }
