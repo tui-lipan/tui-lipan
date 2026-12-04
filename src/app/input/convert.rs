@@ -1,31 +1,66 @@
-use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, MouseKind};
+use crate::core::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyMods, KeyText, ModifierKey, ModifierSide, ModifierSides,
+    MouseEvent, MouseKind, PhysicalKey,
+};
+use crate::host::{HostPointer, HostPointerKind};
 
-/// Tracks physical Alt reports separately from the aggregate modifier mask.
+/// Tracks which side of each modifier is held from the modifier keys a host reports, for hosts
+/// that do not say which side a key's modifiers are on.
 #[derive(Default)]
-pub(crate) struct AltTracker {
-    left: bool,
-    right: bool,
+pub(crate) struct SideTracker {
+    held: [[bool; 2]; 4],
 }
 
-impl AltTracker {
-    pub(crate) fn update(&mut self, key: crossterm::event::KeyEvent) -> crate::AltSide {
-        use crossterm::event::{KeyCode as C, KeyEventKind, ModifierKeyCode as M};
+impl SideTracker {
+    const SHIFT: usize = 0;
+    const CTRL: usize = 1;
+    const ALT: usize = 2;
+    const SUPER: usize = 3;
+
+    /// The sides held once `key` happened: the host's own when it reports any, else those the
+    /// modifier keys seen so far tell.
+    pub(crate) fn update(&mut self, key: &KeyEvent) -> ModifierSides {
         let held = key.kind != KeyEventKind::Release;
-        match key.code {
-            C::Modifier(M::LeftAlt) => self.left = held,
-            C::Modifier(M::RightAlt | M::IsoLevel3Shift) => self.right = held,
-            _ if !key.modifiers.contains(crossterm::event::KeyModifiers::ALT) => {
-                self.left = false;
-                self.right = false;
+        if let KeyCode::Modifier(modifier) = key.code
+            && let Some((index, side)) = Self::slot(modifier)
+        {
+            self.held[index][side] = held;
+        }
+        for (index, down) in [
+            (Self::SHIFT, key.mods.shift),
+            (Self::CTRL, key.mods.ctrl),
+            (Self::ALT, key.mods.alt),
+            (Self::SUPER, key.mods.super_key),
+        ] {
+            let own_key = matches!(key.code, KeyCode::Modifier(m) if Self::slot(m).is_some_and(|(i, _)| i == index));
+            if !down && !own_key {
+                self.held[index] = [false; 2];
             }
-            _ => {}
         }
-        match (self.left, self.right) {
-            (true, false) => crate::AltSide::Left,
-            (false, true) => crate::AltSide::Right,
-            (true, true) => crate::AltSide::Both,
-            (false, false) => crate::AltSide::Unknown,
+        if key.sides != ModifierSides::UNKNOWN {
+            return key.sides;
         }
+        let side = |index: usize| ModifierSide::from_held(self.held[index][0], self.held[index][1]);
+        ModifierSides {
+            shift: side(Self::SHIFT),
+            ctrl: side(Self::CTRL),
+            alt: side(Self::ALT),
+            super_key: side(Self::SUPER),
+        }
+    }
+
+    fn slot(modifier: ModifierKey) -> Option<(usize, usize)> {
+        Some(match modifier {
+            ModifierKey::LeftShift => (Self::SHIFT, 0),
+            ModifierKey::RightShift => (Self::SHIFT, 1),
+            ModifierKey::LeftControl => (Self::CTRL, 0),
+            ModifierKey::RightControl => (Self::CTRL, 1),
+            ModifierKey::LeftAlt => (Self::ALT, 0),
+            ModifierKey::RightAlt | ModifierKey::AltGraph => (Self::ALT, 1),
+            ModifierKey::LeftSuper => (Self::SUPER, 0),
+            ModifierKey::RightSuper => (Self::SUPER, 1),
+            _ => return None,
+        })
     }
 }
 
@@ -50,19 +85,21 @@ impl ShiftPause {
         self.paused = false;
     }
 
-    pub(crate) fn observe_key(&mut self, key: crossterm::event::KeyEvent) {
-        use crossterm::event::{KeyCode as C, KeyEventKind, KeyModifiers, ModifierKeyCode as M};
+    pub(crate) fn observe_key(&mut self, key: &KeyEvent) {
         match key.code {
-            C::Modifier(M::LeftShift | M::RightShift) => {
-                self.paused = key.kind != KeyEventKind::Release
-                    && KeyModifiers::SHIFT.contains(key.modifiers);
+            KeyCode::Modifier(ModifierKey::LeftShift | ModifierKey::RightShift) => {
+                let alone = KeyMods {
+                    shift: key.mods.shift,
+                    ..KeyMods::NONE
+                };
+                self.paused = key.kind != KeyEventKind::Release && key.mods == alone;
             }
             _ => self.paused = false,
         }
     }
 
-    pub(crate) fn observe_mouse(&mut self, modifiers: crossterm::event::KeyModifiers) {
-        if !modifiers.contains(crossterm::event::KeyModifiers::SHIFT) {
+    pub(crate) fn observe_mouse(&mut self, modifiers: KeyMods) {
+        if !modifiers.shift {
             self.paused = false;
         }
     }
@@ -80,10 +117,10 @@ pub(crate) struct PointerModifiers {
 }
 
 impl PointerModifiers {
-    pub(crate) fn observe_mouse(&mut self, modifiers: crossterm::event::KeyModifiers) {
+    pub(crate) fn observe_mouse(&mut self, modifiers: KeyMods) {
         self.latest = Some(KeyMods {
-            ctrl: modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
-            shift: modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
+            ctrl: modifiers.ctrl,
+            shift: modifiers.shift,
             ..KeyMods::NONE
         });
     }
@@ -111,76 +148,38 @@ impl PointerModifiers {
     }
 }
 
-pub(crate) fn to_key_event(k: crossterm::event::KeyEvent) -> Option<KeyEvent> {
-    if !matches!(
-        k.kind,
-        crossterm::event::KeyEventKind::Press | crossterm::event::KeyEventKind::Repeat
-    ) {
-        return None;
-    }
-
-    let mods = to_key_mods(k.modifiers);
-
-    let code = match k.code {
-        crossterm::event::KeyCode::Char(c) => KeyCode::Char(c),
-        crossterm::event::KeyCode::F(n) => KeyCode::F(n),
-        crossterm::event::KeyCode::Insert => KeyCode::Insert,
-        crossterm::event::KeyCode::Enter => KeyCode::Enter,
-        crossterm::event::KeyCode::Esc => KeyCode::Esc,
-        crossterm::event::KeyCode::BackTab => KeyCode::BackTab,
-        crossterm::event::KeyCode::Tab => KeyCode::Tab,
-        crossterm::event::KeyCode::Backspace => KeyCode::Backspace,
-        crossterm::event::KeyCode::Delete => KeyCode::Delete,
-        crossterm::event::KeyCode::Home => KeyCode::Home,
-        crossterm::event::KeyCode::End => KeyCode::End,
-        crossterm::event::KeyCode::PageUp => KeyCode::PageUp,
-        crossterm::event::KeyCode::PageDown => KeyCode::PageDown,
-        crossterm::event::KeyCode::Up => KeyCode::Up,
-        crossterm::event::KeyCode::Down => KeyCode::Down,
-        crossterm::event::KeyCode::Left => KeyCode::Left,
-        crossterm::event::KeyCode::Right => KeyCode::Right,
-        _ => return None,
-    };
-
-    Some(KeyEvent { code, mods })
-}
-
 #[cfg(feature = "terminal")]
-pub(crate) fn modifier_key_state(k: crossterm::event::KeyEvent) -> Option<KeyMods> {
-    use crossterm::event::{KeyCode as CKeyCode, ModifierKeyCode};
-
-    match k.code {
-        CKeyCode::Modifier(
-            ModifierKeyCode::LeftControl
-            | ModifierKeyCode::RightControl
-            | ModifierKeyCode::LeftAlt
-            | ModifierKeyCode::RightAlt
-            | ModifierKeyCode::LeftShift
-            | ModifierKeyCode::RightShift
-            | ModifierKeyCode::LeftSuper
-            | ModifierKeyCode::RightSuper,
-        ) => Some(key_modifier_state(k)),
+pub(crate) fn modifier_key_state(key: &KeyEvent) -> Option<KeyMods> {
+    match key.code {
+        KeyCode::Modifier(
+            ModifierKey::LeftControl
+            | ModifierKey::RightControl
+            | ModifierKey::LeftAlt
+            | ModifierKey::RightAlt
+            | ModifierKey::LeftShift
+            | ModifierKey::RightShift
+            | ModifierKey::LeftSuper
+            | ModifierKey::RightSuper,
+        ) => Some(key_modifier_state(key)),
         _ => None,
     }
 }
 
 #[cfg(feature = "terminal")]
-pub(crate) fn key_modifier_state(k: crossterm::event::KeyEvent) -> KeyMods {
-    use crossterm::event::{KeyCode as CKeyCode, KeyEventKind, ModifierKeyCode};
-
-    let mut mods = to_key_mods(k.modifiers);
-    let active = !matches!(k.kind, KeyEventKind::Release);
-    match k.code {
-        CKeyCode::Modifier(ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl) => {
+pub(crate) fn key_modifier_state(key: &KeyEvent) -> KeyMods {
+    let mut mods = key.mods;
+    let active = key.kind != KeyEventKind::Release;
+    match key.code {
+        KeyCode::Modifier(ModifierKey::LeftControl | ModifierKey::RightControl) => {
             mods.ctrl = active;
         }
-        CKeyCode::Modifier(ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt) => {
+        KeyCode::Modifier(ModifierKey::LeftAlt | ModifierKey::RightAlt) => {
             mods.alt = active;
         }
-        CKeyCode::Modifier(ModifierKeyCode::LeftShift | ModifierKeyCode::RightShift) => {
+        KeyCode::Modifier(ModifierKey::LeftShift | ModifierKey::RightShift) => {
             mods.shift = active;
         }
-        CKeyCode::Modifier(ModifierKeyCode::LeftSuper | ModifierKeyCode::RightSuper) => {
+        KeyCode::Modifier(ModifierKey::LeftSuper | ModifierKey::RightSuper) => {
             mods.super_key = active;
         }
         _ => {}
@@ -188,35 +187,62 @@ pub(crate) fn key_modifier_state(k: crossterm::event::KeyEvent) -> KeyMods {
     mods
 }
 
-fn to_key_mods(modifiers: crossterm::event::KeyModifiers) -> KeyMods {
-    KeyMods {
-        ctrl: modifiers.contains(crossterm::event::KeyModifiers::CONTROL),
-        alt: modifiers.contains(crossterm::event::KeyModifiers::ALT),
-        shift: modifiers.contains(crossterm::event::KeyModifiers::SHIFT),
-        super_key: modifiers.contains(crossterm::event::KeyModifiers::SUPER),
-        alt_side: crate::AltSide::Unknown,
+/// Where a key a terminal reported as from the keypad is.
+pub(crate) fn keypad_key(code: KeyCode) -> Option<PhysicalKey> {
+    use PhysicalKey as P;
+    Some(match code {
+        KeyCode::Char('0') | KeyCode::Insert => P::Numpad0,
+        KeyCode::Char('1') | KeyCode::End => P::Numpad1,
+        KeyCode::Char('2') | KeyCode::Down => P::Numpad2,
+        KeyCode::Char('3') | KeyCode::PageDown => P::Numpad3,
+        KeyCode::Char('4') | KeyCode::Left => P::Numpad4,
+        KeyCode::Char('5') | KeyCode::Unidentified => P::Numpad5,
+        KeyCode::Char('6') | KeyCode::Right => P::Numpad6,
+        KeyCode::Char('7') | KeyCode::Home => P::Numpad7,
+        KeyCode::Char('8') | KeyCode::Up => P::Numpad8,
+        KeyCode::Char('9') | KeyCode::PageUp => P::Numpad9,
+        KeyCode::Char('.') | KeyCode::Delete => P::NumpadDecimal,
+        KeyCode::Char('/') => P::NumpadDivide,
+        KeyCode::Char('*') => P::NumpadMultiply,
+        KeyCode::Char('-') => P::NumpadSubtract,
+        KeyCode::Char('+') => P::NumpadAdd,
+        KeyCode::Char('=') => P::NumpadEqual,
+        KeyCode::Char(',') => P::NumpadComma,
+        KeyCode::Enter => P::NumpadEnter,
+        _ => return None,
+    })
+}
+
+/// The text a terminal's key report typed. A terminal sends text for character keys only, and
+/// none with Ctrl, Alt or Super.
+pub(crate) fn reported_text(code: KeyCode, kind: KeyEventKind, mods: KeyMods) -> KeyText {
+    match code {
+        KeyCode::Char(ch)
+            if kind != KeyEventKind::Release && !mods.ctrl && !mods.alt && !mods.super_key =>
+        {
+            KeyText::from_char(ch)
+        }
+        _ => KeyText::EMPTY,
     }
 }
 
-pub(crate) fn to_mouse_event(m: crossterm::event::MouseEvent) -> Option<MouseEvent> {
-    let mods = to_key_mods(m.modifiers);
-
-    let kind = match m.kind {
-        crossterm::event::MouseEventKind::Down(btn) => MouseKind::Down(to_mouse_button(btn)?),
-        crossterm::event::MouseEventKind::Up(btn) => MouseKind::Up(to_mouse_button(btn)?),
-        crossterm::event::MouseEventKind::Drag(btn) => MouseKind::Drag(to_mouse_button(btn)?),
-        crossterm::event::MouseEventKind::Moved => MouseKind::Moved,
-        crossterm::event::MouseEventKind::ScrollDown => MouseKind::ScrollDown,
-        crossterm::event::MouseEventKind::ScrollUp => MouseKind::ScrollUp,
-        crossterm::event::MouseEventKind::ScrollLeft
-        | crossterm::event::MouseEventKind::ScrollRight => return None,
+/// The mouse event an app sees. It is not told of a horizontal wheel.
+pub(crate) fn to_mouse_event(pointer: HostPointer) -> Option<MouseEvent> {
+    let kind = match pointer.kind {
+        HostPointerKind::Down(button) => MouseKind::Down(button),
+        HostPointerKind::Up(button) => MouseKind::Up(button),
+        HostPointerKind::Drag(button) => MouseKind::Drag(button),
+        HostPointerKind::Moved => MouseKind::Moved,
+        HostPointerKind::ScrollDown => MouseKind::ScrollDown,
+        HostPointerKind::ScrollUp => MouseKind::ScrollUp,
+        HostPointerKind::ScrollLeft | HostPointerKind::ScrollRight => return None,
     };
 
     Some(MouseEvent {
-        x: m.column,
-        y: m.row,
+        x: pointer.column,
+        y: pointer.row,
         kind,
-        mods,
+        mods: pointer.modifiers,
     })
 }
 
@@ -244,17 +270,162 @@ pub(crate) fn translate_mouse_to_viewport(
     })
 }
 
-fn to_mouse_button(btn: crossterm::event::MouseButton) -> Option<MouseButton> {
-    match btn {
-        crossterm::event::MouseButton::Left => Some(MouseButton::Left),
-        crossterm::event::MouseButton::Right => Some(MouseButton::Right),
-        crossterm::event::MouseButton::Middle => Some(MouseButton::Middle),
+/// crossterm's events, which Windows console input is read as.
+#[cfg(any(test, not(any(unix, target_arch = "wasm32"))))]
+pub(crate) mod crossterm_events {
+    use crossterm::event::{
+        Event, KeyCode as Code, KeyEvent, KeyEventKind as Kind, KeyModifiers, ModifierKeyCode,
+        MouseButton as Button, MouseEvent, MouseEventKind,
+    };
+
+    use crossterm::event::{KeyEventState, MediaKeyCode};
+
+    use crate::core::event::{
+        KeyCode, KeyEvent as LipanKey, KeyEventKind, KeyLocks, KeyMods, MediaKey, ModifierKey,
+        MouseButton,
+    };
+    use crate::host::{HostEvent, HostPointer, HostPointerKind, HostSize};
+
+    pub(crate) fn host_event(event: Event) -> HostEvent {
+        match event {
+            Event::Key(event) => HostEvent::Key(key(event)),
+            Event::Paste(text) => HostEvent::Paste(text),
+            Event::Mouse(event) => HostEvent::Pointer(pointer(event)),
+            Event::Resize(columns, rows) => HostEvent::Resize(HostSize::new(columns, rows)),
+            Event::FocusGained => HostEvent::Focus(true),
+            Event::FocusLost => HostEvent::Focus(false),
+        }
+    }
+
+    /// A terminal's key report. A terminal tells neither where the key is, except on the keypad,
+    /// nor which side a modifier is on, except by reporting the modifier keys themselves.
+    pub(crate) fn key(event: KeyEvent) -> LipanKey {
+        let kind = match event.kind {
+            Kind::Press => KeyEventKind::Press,
+            Kind::Repeat => KeyEventKind::Repeat,
+            Kind::Release => KeyEventKind::Release,
+        };
+        let mods = modifiers(event.modifiers);
+        let code = key_code(event.code);
+        let keypad = event.state.contains(KeyEventState::KEYPAD);
+        LipanKey::new(code, mods)
+            .with_kind(kind)
+            .with_physical(keypad.then(|| super::keypad_key(code)).flatten())
+            .with_text(super::reported_text(code, kind, mods))
+            .with_locks(KeyLocks {
+                caps_lock: event.state.contains(KeyEventState::CAPS_LOCK),
+                num_lock: event.state.contains(KeyEventState::NUM_LOCK),
+            })
+    }
+
+    fn key_code(code: Code) -> KeyCode {
+        match code {
+            Code::Char(c) => KeyCode::Char(c),
+            Code::F(n) => KeyCode::F(n),
+            Code::Insert => KeyCode::Insert,
+            Code::Enter => KeyCode::Enter,
+            Code::Esc => KeyCode::Esc,
+            Code::BackTab => KeyCode::BackTab,
+            Code::Tab => KeyCode::Tab,
+            Code::Backspace => KeyCode::Backspace,
+            Code::Delete => KeyCode::Delete,
+            Code::Home => KeyCode::Home,
+            Code::End => KeyCode::End,
+            Code::PageUp => KeyCode::PageUp,
+            Code::PageDown => KeyCode::PageDown,
+            Code::Up => KeyCode::Up,
+            Code::Down => KeyCode::Down,
+            Code::Left => KeyCode::Left,
+            Code::Right => KeyCode::Right,
+            Code::CapsLock => KeyCode::CapsLock,
+            Code::ScrollLock => KeyCode::ScrollLock,
+            Code::NumLock => KeyCode::NumLock,
+            Code::PrintScreen => KeyCode::PrintScreen,
+            Code::Pause => KeyCode::Pause,
+            Code::Menu => KeyCode::Menu,
+            Code::Media(media) => KeyCode::Media(media_key(media)),
+            Code::Modifier(modifier) => KeyCode::Modifier(modifier_key(modifier)),
+            Code::KeypadBegin | Code::Null => KeyCode::Unidentified,
+        }
+    }
+
+    fn media_key(media: MediaKeyCode) -> MediaKey {
+        match media {
+            MediaKeyCode::Play => MediaKey::Play,
+            MediaKeyCode::Pause => MediaKey::Pause,
+            MediaKeyCode::PlayPause => MediaKey::PlayPause,
+            MediaKeyCode::Reverse => MediaKey::Reverse,
+            MediaKeyCode::Stop => MediaKey::Stop,
+            MediaKeyCode::FastForward => MediaKey::FastForward,
+            MediaKeyCode::Rewind => MediaKey::Rewind,
+            MediaKeyCode::TrackNext => MediaKey::TrackNext,
+            MediaKeyCode::TrackPrevious => MediaKey::TrackPrevious,
+            MediaKeyCode::Record => MediaKey::Record,
+            MediaKeyCode::LowerVolume => MediaKey::LowerVolume,
+            MediaKeyCode::RaiseVolume => MediaKey::RaiseVolume,
+            MediaKeyCode::MuteVolume => MediaKey::MuteVolume,
+        }
+    }
+
+    fn modifier_key(modifier: ModifierKeyCode) -> ModifierKey {
+        match modifier {
+            ModifierKeyCode::LeftShift => ModifierKey::LeftShift,
+            ModifierKeyCode::RightShift => ModifierKey::RightShift,
+            ModifierKeyCode::LeftControl => ModifierKey::LeftControl,
+            ModifierKeyCode::RightControl => ModifierKey::RightControl,
+            ModifierKeyCode::LeftAlt => ModifierKey::LeftAlt,
+            ModifierKeyCode::RightAlt => ModifierKey::RightAlt,
+            ModifierKeyCode::LeftSuper => ModifierKey::LeftSuper,
+            ModifierKeyCode::RightSuper => ModifierKey::RightSuper,
+            ModifierKeyCode::LeftHyper => ModifierKey::LeftHyper,
+            ModifierKeyCode::RightHyper => ModifierKey::RightHyper,
+            ModifierKeyCode::LeftMeta => ModifierKey::LeftMeta,
+            ModifierKeyCode::RightMeta => ModifierKey::RightMeta,
+            ModifierKeyCode::IsoLevel3Shift => ModifierKey::AltGraph,
+            ModifierKeyCode::IsoLevel5Shift => ModifierKey::IsoLevel5Shift,
+        }
+    }
+
+    pub(crate) fn modifiers(modifiers: KeyModifiers) -> KeyMods {
+        KeyMods {
+            ctrl: modifiers.contains(KeyModifiers::CONTROL),
+            alt: modifiers.contains(KeyModifiers::ALT),
+            shift: modifiers.contains(KeyModifiers::SHIFT),
+            super_key: modifiers.contains(KeyModifiers::SUPER),
+            hyper: modifiers.contains(KeyModifiers::HYPER),
+            meta: modifiers.contains(KeyModifiers::META),
+        }
+    }
+
+    pub(crate) fn pointer(event: MouseEvent) -> HostPointer {
+        let button = |button| match button {
+            Button::Left => MouseButton::Left,
+            Button::Right => MouseButton::Right,
+            Button::Middle => MouseButton::Middle,
+        };
+        let kind = match event.kind {
+            MouseEventKind::Down(pressed) => HostPointerKind::Down(button(pressed)),
+            MouseEventKind::Up(released) => HostPointerKind::Up(button(released)),
+            MouseEventKind::Drag(held) => HostPointerKind::Drag(button(held)),
+            MouseEventKind::Moved => HostPointerKind::Moved,
+            MouseEventKind::ScrollDown => HostPointerKind::ScrollDown,
+            MouseEventKind::ScrollUp => HostPointerKind::ScrollUp,
+            MouseEventKind::ScrollLeft => HostPointerKind::ScrollLeft,
+            MouseEventKind::ScrollRight => HostPointerKind::ScrollRight,
+        };
+        HostPointer {
+            modifiers: modifiers(event.modifiers),
+            ..HostPointer::new(kind, event.column, event.row)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::crossterm_events::{key as host_key, modifiers as host_modifiers};
     use super::*;
+    use crate::core::event::{KeyCode, MouseButton};
+    use crate::host::{HostEvent, HostSize};
     use crossterm::event::{
         KeyCode as CrosstermKeyCode, KeyEvent as CrosstermKeyEvent, KeyModifiers,
     };
@@ -262,16 +433,15 @@ mod tests {
     #[test]
     fn pointer_modifiers_supply_ctrl_held_before_reporting_until_a_key_arrives() {
         let mut pointer = super::PointerModifiers::default();
-        pointer.observe_mouse(KeyModifiers::CONTROL);
+        pointer.observe_mouse(host_modifiers(KeyModifiers::CONTROL));
         assert!(pointer.initial().ctrl);
 
         let held = KeyMods {
             ctrl: true,
             alt: true,
-            alt_side: crate::AltSide::Left,
             ..KeyMods::NONE
         };
-        pointer.observe_mouse(KeyModifiers::ALT);
+        pointer.observe_mouse(host_modifiers(KeyModifiers::ALT));
         assert_eq!(
             pointer.reconcile(held),
             KeyMods {
@@ -281,58 +451,71 @@ mod tests {
             "a mouse report corrects Ctrl and keeps what only the keyboard knows"
         );
 
-        pointer.observe_mouse(KeyModifiers::CONTROL);
+        pointer.observe_mouse(host_modifiers(KeyModifiers::CONTROL));
         pointer.forget();
         assert_eq!(pointer.initial(), KeyMods::NONE);
         assert_eq!(pointer.reconcile(held), held);
     }
 
     #[test]
-    fn alt_tracker_preserves_both_sides_and_releases_independently() {
+    fn side_tracker_follows_modifier_keys_and_prefers_the_hosts_sides() {
         use crossterm::event::{
             KeyEvent as K, KeyEventKind as Kind, KeyModifiers as Mods, ModifierKeyCode as M,
         };
-        let mut tracker = super::AltTracker::default();
-        let event =
-            |side, kind| K::new_with_kind(CrosstermKeyCode::Modifier(side), Mods::ALT, kind);
+        let mut tracker = super::SideTracker::default();
+        let event = |side, kind| {
+            host_key(K::new_with_kind(
+                CrosstermKeyCode::Modifier(side),
+                Mods::ALT,
+                kind,
+            ))
+        };
+        let alt = |sides: ModifierSides| sides.alt;
         assert_eq!(
-            tracker.update(event(M::LeftAlt, Kind::Press)),
-            crate::AltSide::Left
+            alt(tracker.update(&event(M::LeftAlt, Kind::Press))),
+            ModifierSide::Left
         );
         assert_eq!(
-            tracker.update(K::new(CrosstermKeyCode::Char('j'), Mods::ALT)),
-            crate::AltSide::Left
+            alt(tracker.update(&host_key(K::new(CrosstermKeyCode::Char('j'), Mods::ALT)))),
+            ModifierSide::Left
         );
         assert_eq!(
-            tracker.update(event(M::RightAlt, Kind::Press)),
-            crate::AltSide::Both
+            alt(tracker.update(&event(M::RightAlt, Kind::Press))),
+            ModifierSide::Both
         );
         assert_eq!(
-            tracker.update(event(M::LeftAlt, Kind::Release)),
-            crate::AltSide::Right
+            alt(tracker.update(&event(M::LeftAlt, Kind::Release))),
+            ModifierSide::Right
         );
         assert_eq!(
-            tracker.update(event(M::RightAlt, Kind::Release)),
-            crate::AltSide::Unknown
+            alt(tracker.update(&event(M::RightAlt, Kind::Release))),
+            ModifierSide::Unknown
         );
-        tracker.update(event(M::LeftAlt, Kind::Press));
+        tracker.update(&event(M::LeftAlt, Kind::Press));
         assert_eq!(
-            tracker.update(K::new(CrosstermKeyCode::Char('j'), Mods::NONE)),
-            crate::AltSide::Unknown
+            alt(tracker.update(&host_key(K::new(CrosstermKeyCode::Char('j'), Mods::NONE)))),
+            ModifierSide::Unknown
         );
+
+        let told = ModifierSides {
+            ctrl: ModifierSide::Right,
+            ..ModifierSides::UNKNOWN
+        };
+        let key = KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL).with_sides(told);
+        assert_eq!(tracker.update(&key), told);
     }
 
     #[test]
     fn function_key_is_translated() {
         let key = CrosstermKeyEvent::new(CrosstermKeyCode::F(12), KeyModifiers::empty());
-        let translated = to_key_event(key).expect("function keys translate");
+        let translated = host_key(key);
         std::assert_matches!(translated.code, KeyCode::F(12));
     }
 
     #[test]
     fn supported_key_is_translated() {
         let key = CrosstermKeyEvent::new(CrosstermKeyCode::Enter, KeyModifiers::empty());
-        let translated = to_key_event(key).expect("supported keys translate");
+        let translated = host_key(key);
         std::assert_matches!(translated.code, KeyCode::Enter);
     }
 
@@ -342,7 +525,7 @@ mod tests {
             CrosstermKeyCode::Char('c'),
             KeyModifiers::CONTROL | KeyModifiers::SHIFT,
         );
-        let translated = to_key_event(key).expect("translated");
+        let translated = host_key(key);
         assert_eq!(translated.code, KeyCode::Char('c'));
         assert!(translated.mods.ctrl);
         assert!(translated.mods.shift);
@@ -362,7 +545,7 @@ mod tests {
             KeyEventState::NONE,
         );
         assert_eq!(
-            modifier_key_state(press),
+            modifier_key_state(&host_key(press)),
             Some(KeyMods {
                 ctrl: true,
                 shift: true,
@@ -377,7 +560,7 @@ mod tests {
             KeyEventKind::Release,
             KeyEventState::NONE,
         );
-        assert_eq!(modifier_key_state(release), Some(KeyMods::NONE));
+        assert_eq!(modifier_key_state(&host_key(release)), Some(KeyMods::NONE));
     }
 
     #[cfg(feature = "terminal")]
@@ -391,7 +574,7 @@ mod tests {
             KeyEventKind::Press,
             KeyEventState::NONE,
         );
-        assert_eq!(key_modifier_state(shifted_press), KeyMods::SHIFT);
+        assert_eq!(key_modifier_state(&host_key(shifted_press)), KeyMods::SHIFT);
 
         let identity_lost_release = CrosstermKeyEvent::new_with_kind_and_state(
             CrosstermKeyCode::Char('\0'),
@@ -399,7 +582,10 @@ mod tests {
             KeyEventKind::Release,
             KeyEventState::NONE,
         );
-        assert_eq!(key_modifier_state(identity_lost_release), KeyMods::NONE);
+        assert_eq!(
+            key_modifier_state(&host_key(identity_lost_release)),
+            KeyMods::NONE
+        );
     }
 
     #[test]
@@ -425,14 +611,13 @@ mod tests {
 
         for (ct_code, expected) in cases {
             let key = CrosstermKeyEvent::new(ct_code, KeyModifiers::empty());
-            let translated =
-                to_key_event(key).unwrap_or_else(|| panic!("failed to translate {:?}", ct_code));
+            let translated = host_key(key);
             assert_eq!(translated.code, expected, "mismatch for {:?}", ct_code);
         }
     }
 
     #[test]
-    fn ignores_unsupported_keys() {
+    fn keys_apps_are_not_told_of_reach_only_who_asks() {
         let unsupported = [
             CrosstermKeyCode::Null,
             CrosstermKeyCode::CapsLock,
@@ -446,11 +631,7 @@ mod tests {
 
         for code in unsupported {
             let key = CrosstermKeyEvent::new(code, KeyModifiers::empty());
-            assert!(
-                to_key_event(key).is_none(),
-                "expected {:?} to be ignored",
-                code
-            );
+            assert!(!host_key(key).is_dispatched(), "{code:?}");
         }
     }
 
@@ -488,19 +669,19 @@ mod tests {
         code: crossterm::event::ModifierKeyCode,
         kind: crossterm::event::KeyEventKind,
         modifiers: crossterm::event::KeyModifiers,
-    ) -> crossterm::event::KeyEvent {
-        crossterm::event::KeyEvent::new_with_kind(
+    ) -> crate::core::event::KeyEvent {
+        host_key(crossterm::event::KeyEvent::new_with_kind(
             crossterm::event::KeyCode::Modifier(code),
             modifiers,
             kind,
-        )
+        ))
     }
 
     #[test]
     fn a_lone_shift_press_pauses_until_a_mouse_event_without_shift() {
         use crossterm::event::{KeyEventKind, KeyModifiers, ModifierKeyCode as M};
         let mut pause = ShiftPause::default();
-        pause.observe_key(shift_key(
+        pause.observe_key(&shift_key(
             M::LeftShift,
             KeyEventKind::Press,
             KeyModifiers::SHIFT,
@@ -508,10 +689,60 @@ mod tests {
         assert!(pause.paused());
 
         // Motion while Shift is still held keeps the host's release silent.
-        pause.observe_mouse(KeyModifiers::SHIFT);
+        pause.observe_mouse(host_modifiers(KeyModifiers::SHIFT));
         assert!(pause.paused());
-        pause.observe_mouse(KeyModifiers::NONE);
+        pause.observe_mouse(host_modifiers(KeyModifiers::NONE));
         assert!(!pause.paused());
+    }
+
+    #[test]
+    fn shift_with_another_modifier_held_does_not_pause() {
+        use crossterm::event::{KeyEventKind, KeyModifiers, ModifierKeyCode as M};
+        for held in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+            KeyModifiers::SUPER,
+            KeyModifiers::HYPER,
+            KeyModifiers::META,
+        ] {
+            let mut pause = ShiftPause::default();
+            let press = shift_key(
+                M::LeftShift,
+                KeyEventKind::Press,
+                KeyModifiers::SHIFT | held,
+            );
+            pause.observe_key(&press);
+            assert!(!pause.paused(), "{held:?}");
+        }
+    }
+
+    #[test]
+    fn console_events_reach_the_app() {
+        use crossterm::event::{Event, MouseButton as Button, MouseEvent, MouseEventKind};
+        let pressed = MouseEvent {
+            kind: MouseEventKind::Down(Button::Middle),
+            column: 3,
+            row: 4,
+            modifiers: KeyModifiers::ALT,
+        };
+        let pointer = HostPointer {
+            modifiers: host_modifiers(KeyModifiers::ALT),
+            ..HostPointer::new(HostPointerKind::Down(MouseButton::Middle), 3, 4)
+        };
+        let enter = CrosstermKeyEvent::new(CrosstermKeyCode::Enter, KeyModifiers::NONE);
+        for (event, expected) in [
+            (Event::Key(enter), HostEvent::Key(host_key(enter))),
+            (Event::Mouse(pressed), HostEvent::Pointer(pointer)),
+            (Event::Paste("a".into()), HostEvent::Paste("a".into())),
+            (
+                Event::Resize(80, 24),
+                HostEvent::Resize(HostSize::new(80, 24)),
+            ),
+            (Event::FocusGained, HostEvent::Focus(true)),
+            (Event::FocusLost, HostEvent::Focus(false)),
+        ] {
+            assert_eq!(super::crossterm_events::host_event(event), expected);
+        }
     }
 
     #[test]
@@ -520,13 +751,16 @@ mod tests {
             KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode as M,
         };
         let mut pause = ShiftPause::default();
-        pause.observe_key(shift_key(
+        pause.observe_key(&shift_key(
             M::RightShift,
             KeyEventKind::Press,
             KeyModifiers::SHIFT,
         ));
         assert!(pause.paused());
-        pause.observe_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
+        pause.observe_key(&host_key(KeyEvent::new(
+            KeyCode::Char('A'),
+            KeyModifiers::SHIFT,
+        )));
         assert!(!pause.paused());
     }
 
@@ -535,13 +769,13 @@ mod tests {
         // The release can be queued before the runner leaves all-keys reporting.
         use crossterm::event::{KeyEventKind, KeyModifiers, ModifierKeyCode as M};
         let mut pause = ShiftPause::default();
-        pause.observe_key(shift_key(
+        pause.observe_key(&shift_key(
             M::LeftShift,
             KeyEventKind::Press,
             KeyModifiers::SHIFT,
         ));
         assert!(pause.paused());
-        pause.observe_key(shift_key(
+        pause.observe_key(&shift_key(
             M::LeftShift,
             KeyEventKind::Release,
             KeyModifiers::SHIFT,
@@ -553,13 +787,13 @@ mod tests {
     fn shift_with_other_modifiers_or_a_release_does_not_pause() {
         use crossterm::event::{KeyEventKind, KeyModifiers, ModifierKeyCode as M};
         let mut pause = ShiftPause::default();
-        pause.observe_key(shift_key(
+        pause.observe_key(&shift_key(
             M::LeftShift,
             KeyEventKind::Press,
             KeyModifiers::SHIFT | KeyModifiers::ALT,
         ));
         assert!(!pause.paused());
-        pause.observe_key(shift_key(
+        pause.observe_key(&shift_key(
             M::LeftShift,
             KeyEventKind::Release,
             KeyModifiers::NONE,

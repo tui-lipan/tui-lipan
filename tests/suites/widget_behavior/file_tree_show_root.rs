@@ -54,10 +54,7 @@ impl Component for ForestTree {
 }
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::NONE,
-    }
+    KeyEvent::new(code, KeyMods::NONE)
 }
 
 #[test]

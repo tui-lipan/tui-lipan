@@ -1,12 +1,16 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::clipboard::ClipboardContent;
 use crate::clipboard::CopyFeedback;
+use crate::clipboard::asking::{ClipboardReads, Wanted};
 use crate::clipboard::error::ClipboardError;
+use crate::clipboard::osc52::write_osc52;
 #[cfg(feature = "terminal")]
 use crate::clipboard::provider::ClipboardPasteContent;
 use crate::clipboard::provider::{ClipboardProvider, ImageContent};
+use crate::host::{ClipboardFormat, ClipboardSelection, ServiceError, ServiceResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Determines what Shift+Insert should paste.
@@ -83,10 +87,8 @@ pub struct ClipboardConfig {
     pub copy_feedback: CopyFeedback,
 }
 
-impl Default for ClipboardConfig {
-    fn default() -> Self {
-        let enable_primary_selection = cfg!(target_os = "linux")
-            && (std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok());
+impl ClipboardConfig {
+    pub(crate) fn for_primary_selection(enable_primary_selection: bool) -> Self {
         let paste_shift_insert_behavior = if enable_primary_selection {
             PasteShiftInsertBehavior::PrimarySelection
         } else {
@@ -115,6 +117,14 @@ impl Default for ClipboardConfig {
             paste_max_image_bytes: 10_000_000,
             copy_feedback: CopyFeedback::default(),
         }
+    }
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        let enable_primary_selection = cfg!(target_os = "linux")
+            && (std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok());
+        Self::for_primary_selection(enable_primary_selection)
     }
 }
 
@@ -148,6 +158,10 @@ pub type ClipboardReporter = Rc<dyn Fn(ClipboardError) + 'static>;
 pub struct ClipboardService {
     provider: RefCell<Box<dyn ClipboardProvider>>,
     reporter: RefCell<ClipboardReporter>,
+    /// The app runs in a terminal, which takes text to copy through OSC 52.
+    in_terminal: Cell<bool>,
+    /// Set when reads are answered later.
+    reads: RefCell<Option<Rc<ClipboardReads>>>,
 }
 
 impl ClipboardService {
@@ -155,7 +169,22 @@ impl ClipboardService {
         Self {
             provider: RefCell::new(provider),
             reporter: RefCell::new(reporter),
+            in_terminal: Cell::new(true),
+            reads: RefCell::default(),
         }
+    }
+
+    /// The app does not run in a terminal.
+    pub(crate) fn leave_terminal(&self) {
+        self.in_terminal.set(false);
+    }
+
+    /// Have the terminal copy `text`. Returns whether there is one.
+    pub(crate) fn relay_osc52(&self, text: &str) -> bool {
+        if self.in_terminal.get() {
+            write_osc52(text);
+        }
+        self.in_terminal.get()
     }
 
     pub fn read_clipboard_text(&self) -> Result<String, ClipboardError> {
@@ -226,9 +255,79 @@ impl ClipboardService {
         self.provider.borrow().supports_file_clipboard()
     }
 
+    /// Reads are answered later, through `reads`.
+    pub(crate) fn set_reads(&self, reads: Rc<ClipboardReads>) {
+        self.reads.replace(Some(reads));
+    }
+
+    /// Read for a paste, which can wait for the answer.
+    pub(crate) fn paste<T>(&self, read: impl FnOnce(&Self) -> T) -> T {
+        match self.reads.borrow().clone() {
+            Some(reads) => reads.paste(|| read(self)),
+            None => read(self),
+        }
+    }
+
+    /// Whether reads can be answered later.
+    pub(crate) fn answers_later(&self) -> bool {
+        self.reads.borrow().is_some()
+    }
+
+    /// Do `wanted` when the clipboard has answered, if the reads of the paste being done wait for
+    /// that. Returns whether they do.
+    pub(crate) fn paste_later(&self, wanted: Wanted) -> bool {
+        let reads = self.reads.borrow();
+        reads.as_ref().is_some_and(|reads| reads.want(wanted))
+    }
+
     pub fn report_error(&self, error: ClipboardError) {
+        // Not an error yet: the answer is on its way.
+        let waiting = self
+            .reads
+            .borrow()
+            .as_ref()
+            .is_some_and(|reads| reads.is_waiting());
+        if waiting && error.operation().is_read() {
+            return;
+        }
         let reporter = self.reporter.borrow().clone();
         reporter(error);
+    }
+
+    pub(super) fn reads_are_deferred(&self) -> bool {
+        self.reads.borrow().is_some()
+    }
+
+    /// Read what is on the clipboard now, unless only the host can tell, later.
+    pub(crate) fn read_at_once(
+        &self,
+        selection: ClipboardSelection,
+        format: ClipboardFormat,
+    ) -> Option<ServiceResult<Option<ClipboardContent>>> {
+        if self.reads_are_deferred() {
+            return None;
+        }
+        Some(
+            match (selection, format) {
+                (ClipboardSelection::Clipboard, ClipboardFormat::Text) => self
+                    .read_clipboard_text()
+                    .map(|text| Some(ClipboardContent::Text(text))),
+                (ClipboardSelection::Clipboard, ClipboardFormat::Image) => self
+                    .read_clipboard_image()
+                    .map(|image| Some(ClipboardContent::Image(image))),
+                (ClipboardSelection::Clipboard, ClipboardFormat::Files) => self
+                    .read_clipboard_files()
+                    .map(|files| Some(ClipboardContent::Files(files))),
+                (ClipboardSelection::Primary, ClipboardFormat::Text) => self
+                    .read_primary_selection_text()
+                    .map(|text| Some(ClipboardContent::Text(text))),
+                (ClipboardSelection::Primary, _) => Ok(None),
+            }
+            .map_err(|error| match error {
+                ClipboardError::Unsupported { .. } => ServiceError::Unsupported,
+                error => ServiceError::Failed(error.to_string()),
+            }),
+        )
     }
 
     pub(crate) fn replace_provider(&self, provider: Box<dyn ClipboardProvider>) {
@@ -240,8 +339,10 @@ impl ClipboardService {
     }
 }
 
-#[cfg(feature = "terminal")]
-fn validate_image_size(image: &ImageContent, limit: usize) -> Result<(), ClipboardError> {
+pub(crate) fn validate_image_size(
+    image: &ImageContent,
+    limit: usize,
+) -> Result<(), ClipboardError> {
     use crate::clipboard::error::ClipboardOperation;
     let bytes = image.to_bytes().map_err(|err| {
         ClipboardError::provider(ClipboardOperation::ReadImageClipboard, err.to_string())

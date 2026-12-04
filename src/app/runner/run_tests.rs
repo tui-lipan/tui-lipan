@@ -7,15 +7,15 @@ use std::time::Duration;
 use web_time::Instant;
 
 use super::{
-    AppRunner, DirtyLevel, DirtyTracker, DragState, FrameworkCommandAction, RunnerEvent,
-    effective_active_drag_dirty_level, mouse_dispatch_dirty_level, paced_pointer_frame_due,
-    spinner_frame_for_speed, split_pointer_event,
+    AppRunner, DirtyLevel, DirtyTracker, DragState, FrameworkCommandAction,
+    effective_active_drag_dirty_level, mouse_dispatch_dirty_level, spinner_frame_for_speed,
 };
 use crate::TextEditor;
 use crate::animation::{Easing, TransitionConfig};
 #[cfg(feature = "devtools")]
 use crate::app::context::DevToolsConfig;
 use crate::app::context::{App, FocusPolicy, InlineHeight, SurfaceMode};
+use crate::app::input::convert::crossterm_events;
 use crate::app::input::runtime_dispatch::should_dispatch_text_area_tab_first;
 use crate::callback::{Callback, ScopeId};
 use crate::clipboard::{ClipboardConfig, ClipboardError, ClipboardProvider};
@@ -23,6 +23,7 @@ use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, IntoElement};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, MouseKind};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::host::{HostEvent, HostPointer, HostSize};
 use crate::layout::LayoutEngine;
 use crate::runtime::RuntimeCore;
 #[cfg(feature = "terminal")]
@@ -37,7 +38,7 @@ use crate::widgets::{
     TextArea, TextAreaEvent, VStack,
 };
 use crossterm::event::{
-    Event as CEvent, KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers as CKeyModifiers,
+    KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers as CKeyModifiers,
     MouseButton as CMouseButton, MouseEvent as CMouseEvent, MouseEventKind as CMouseEventKind,
 };
 use ratatui::Terminal as RatatuiTerminal;
@@ -122,17 +123,32 @@ impl Component for RunnerKeymapSmoke {
     }
 }
 
-fn c_key(ch: char) -> CEvent {
-    CEvent::Key(CKeyEvent::new(CKeyCode::Char(ch), CKeyModifiers::NONE))
+/// How long the app has before it next does something on its own.
+fn until_deadline<C: Component>(runner: &AppRunner<C>) -> Option<Duration> {
+    let now = runner.clock_now();
+    runner
+        .next_deadline(now)
+        .map(|due| due.saturating_duration_since(now))
 }
 
-fn c_mouse(kind: CMouseEventKind, column: u16, row: u16) -> CEvent {
-    CEvent::Mouse(CMouseEvent {
+fn c_key(ch: char) -> HostEvent {
+    HostEvent::Key(crossterm_events::key(CKeyEvent::new(
+        CKeyCode::Char(ch),
+        CKeyModifiers::NONE,
+    )))
+}
+
+fn c_pointer(kind: CMouseEventKind, column: u16, row: u16) -> HostPointer {
+    crossterm_events::pointer(CMouseEvent {
         kind,
         column,
         row,
         modifiers: CKeyModifiers::NONE,
     })
+}
+
+fn c_mouse(kind: CMouseEventKind, column: u16, row: u16) -> HostEvent {
+    HostEvent::Pointer(c_pointer(kind, column, row))
 }
 
 fn host_colors(bg: Color) -> HostTerminalColors {
@@ -396,7 +412,7 @@ fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
         "x"
     );
 
-    super::invalidate_previous_frame(&mut terminal);
+    super::terminal_loop::invalidate_previous_frame(&mut terminal);
     assert_eq!(
         terminal.backend().buffer().cell((5, 0)).unwrap().symbol(),
         "x",
@@ -424,7 +440,7 @@ fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
     let updates: Vec<_> = (0..6).map(|x| (x, 0, &overwritten)).collect();
     ratatui::backend::Backend::draw(terminal.backend_mut(), updates.into_iter()).unwrap();
 
-    super::invalidate_previous_frame(&mut terminal);
+    super::terminal_loop::invalidate_previous_frame(&mut terminal);
     terminal.draw(draw_noncharacter).unwrap();
     assert_eq!(
         terminal.backend().buffer().cell((0, 0)).unwrap().symbol(),
@@ -436,17 +452,39 @@ fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
 #[test]
 fn host_terminal_color_refresh_waits_for_quiet_window() {
     let now = Instant::now();
-    let deadline = super::deferred_host_color_refresh_deadline(now);
+    let deadline = super::terminal_loop::deferred_host_color_refresh_deadline(now);
 
-    let remaining = super::host_color_refresh_wait_remaining(Some(deadline), now)
+    let remaining = super::terminal_loop::host_color_refresh_wait_remaining(Some(deadline), now)
         .expect("deadline should block refresh");
     assert!(remaining > Duration::ZERO);
-    assert!(remaining <= super::HOST_COLOR_REFRESH_QUIET_WINDOW);
+    assert!(remaining <= super::terminal_loop::HOST_COLOR_REFRESH_QUIET_WINDOW);
     assert_eq!(
-        super::host_color_refresh_wait_remaining(Some(deadline), deadline),
+        super::terminal_loop::host_color_refresh_wait_remaining(Some(deadline), deadline),
         None
     );
-    assert_eq!(super::host_color_refresh_wait_remaining(None, now), None);
+    assert_eq!(
+        super::terminal_loop::host_color_refresh_wait_remaining(None, now),
+        None
+    );
+}
+
+#[cfg(feature = "devtools")]
+#[test]
+fn a_log_line_of_another_thread_wakes_the_panel() {
+    use crate::debug::{DevLogEntry, LogSource};
+
+    let wake = crate::callback::CommandWake::default();
+    let queue = std::sync::Arc::default();
+    let sink = super::devtools_log_sink(std::sync::Arc::clone(&queue), wake.clone());
+    let line = || DevLogEntry {
+        message: "line".to_owned(),
+        source: LogSource::App,
+    };
+    sink(line());
+    assert!(!wake.wait(Duration::ZERO), "a pass of this thread shows it");
+    std::thread::spawn(move || sink(line())).join().unwrap();
+    assert!(wake.wait(Duration::ZERO));
+    assert_eq!(queue.lock().unwrap().len(), 2);
 }
 
 #[test]
@@ -454,7 +492,9 @@ fn background_command_wakes_the_event_loop_once_until_drained() {
     let (command_tx, command_rx, wake) = crate::callback::CommandTx::channel();
     let (events_tx, events) = std::sync::mpsc::channel();
     let pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let hook = super::CommandWakeHook::install(&wake, &pending, events_tx);
+    let hook = super::terminal_loop::CommandWakeHook::install(&wake, &pending, move || {
+        events_tx.send(super::RunnerEvent::Command).is_ok()
+    });
 
     let sender = command_tx.clone();
     std::thread::spawn(move || {
@@ -488,109 +528,6 @@ fn background_command_wakes_the_event_loop_once_until_drained() {
     assert!(events.try_recv().is_err(), "an exited loop is not woken");
 }
 
-#[test]
-fn resize_burst_followed_by_key_preserves_key_as_pending_event() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Resize(81, 24)))
-        .unwrap();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Resize(82, 24)))
-        .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('x'))).unwrap();
-
-    let mut pending_event = None;
-    while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
-        if matches!(next_ev, super::RunnerEvent::Terminal(CEvent::Resize(_, _))) {
-            continue;
-        }
-        super::preserve_pending_event(&mut pending_event, next_ev);
-        break;
-    }
-
-    std::assert_matches!(
-        pending_event,
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
-    );
-    assert!(super::try_recv_channel(Some(&rx)).unwrap().is_none());
-}
-
-#[test]
-fn mouse_move_burst_followed_by_key_or_resize_preserves_non_mouse_event() {
-    for trailing in [c_key('m'), CEvent::Resize(100, 30)] {
-        let runner = AppRunner::new(App::new(), RunnerKeymapSmoke, ());
-        let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(super::RunnerEvent::Terminal(c_mouse(
-            CMouseEventKind::Moved,
-            2,
-            3,
-        )))
-        .unwrap();
-        tx.send(super::RunnerEvent::Terminal(c_mouse(
-            CMouseEventKind::Moved,
-            3,
-            4,
-        )))
-        .unwrap();
-        tx.send(super::RunnerEvent::Terminal(trailing.clone()))
-            .unwrap();
-
-        let mut pending_event = None;
-        while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
-            if let super::RunnerEvent::Terminal(CEvent::Mouse(next_m)) = next_ev {
-                if let Some(next_mouse) = runner.convert_mouse_event(next_m)
-                    && matches!(next_mouse.kind, MouseKind::Moved)
-                {
-                    continue;
-                }
-            } else {
-                super::preserve_pending_event(&mut pending_event, next_ev);
-                break;
-            }
-        }
-
-        assert_eq!(pending_event, Some(super::RunnerEvent::Terminal(trailing)));
-        assert!(super::try_recv_channel(Some(&rx)).unwrap().is_none());
-    }
-}
-
-#[test]
-fn scroll_burst_followed_by_non_scroll_event_preserves_event() {
-    let runner = AppRunner::new(App::new(), RunnerKeymapSmoke, ());
-    let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
-        CMouseEventKind::ScrollDown,
-        2,
-        3,
-    )))
-    .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
-        CMouseEventKind::ScrollDown,
-        2,
-        4,
-    )))
-    .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('s'))).unwrap();
-
-    let mut pending_event = None;
-    while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
-        if let super::RunnerEvent::Terminal(CEvent::Mouse(next_m)) = next_ev {
-            if let Some(next_mouse) = runner.convert_mouse_event(next_m)
-                && next_mouse.kind == MouseKind::ScrollDown
-            {
-                continue;
-            }
-        } else {
-            super::preserve_pending_event(&mut pending_event, next_ev);
-            break;
-        }
-    }
-
-    std::assert_matches!(
-        pending_event,
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
-    );
-    assert!(super::try_recv_channel(Some(&rx)).unwrap().is_none());
-}
-
 fn set_inline_viewport<C: Component>(runner: &mut AppRunner<C>, y: u16, height: u16) {
     runner.surface = super::SurfaceDriver::new(SurfaceMode::InlineEphemeral {
         height: InlineHeight::Fixed(height),
@@ -618,23 +555,20 @@ fn convert_coalesced_pointer_reports_outside_inline_viewport() {
     );
     set_inline_viewport(&mut runner, 4, 4);
 
-    let inside = runner.convert_coalesced_pointer(
-        c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 5),
-        None,
-    );
-    std::assert_matches!(inside, super::CoalescedPointer::Inside(mouse) if mouse.kind == MouseKind::Drag(MouseButton::Left) && mouse.y == 1,
+    let inside = runner.convert_pointer(c_pointer(CMouseEventKind::Drag(CMouseButton::Left), 2, 5));
+    std::assert_matches!(inside, super::pointer_burst::CoalescedPointer::Inside(mouse) if mouse.kind == MouseKind::Drag(MouseButton::Left) && mouse.y == 1,
         "{inside:?}"
     );
 
-    let outside = runner.convert_coalesced_pointer(
-        c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 2),
-        None,
+    let outside =
+        runner.convert_pointer(c_pointer(CMouseEventKind::Drag(CMouseButton::Left), 2, 2));
+    assert_eq!(
+        outside,
+        super::pointer_burst::CoalescedPointer::OutsideViewport
     );
-    assert_eq!(outside, super::CoalescedPointer::OutsideViewport);
 
-    let ignored =
-        runner.convert_coalesced_pointer(c_mouse(CMouseEventKind::ScrollLeft, 2, 5), None);
-    assert_eq!(ignored, super::CoalescedPointer::Ignored);
+    let ignored = runner.convert_pointer(c_pointer(CMouseEventKind::ScrollLeft, 2, 5));
+    assert_eq!(ignored, super::pointer_burst::CoalescedPointer::Ignored);
 }
 
 #[test]
@@ -651,7 +585,7 @@ fn held_modifiers_follow_the_kept_mouse_report_and_forget_it_when_reporting_stop
         },
     );
     let moved = |column, modifiers| {
-        CEvent::Mouse(CMouseEvent {
+        crossterm_events::pointer(CMouseEvent {
             kind: CMouseEventKind::Moved,
             column,
             row: 2,
@@ -662,11 +596,11 @@ fn held_modifiers_follow_the_kept_mouse_report_and_forget_it_when_reporting_stop
     runner.core.ctx.set_modifier_key_reporting(true);
 
     // Ctrl was held as the pointer moved, then released while more motion was queued.
-    let _ = runner.convert_coalesced_pointer(moved(1, CKeyModifiers::CONTROL), None);
+    let _ = runner.convert_pointer(moved(1, CKeyModifiers::CONTROL));
     runner.sync_pointer_modifiers(&mut dirty);
     assert!(runner.held_modifiers.ctrl);
-    let _ = runner.convert_coalesced_pointer(moved(2, CKeyModifiers::CONTROL), None);
-    let _ = runner.convert_coalesced_pointer(moved(3, CKeyModifiers::NONE), None);
+    let _ = runner.convert_pointer(moved(2, CKeyModifiers::CONTROL));
+    let _ = runner.convert_pointer(moved(3, CKeyModifiers::NONE));
     runner.sync_pointer_modifiers(&mut dirty);
     assert!(
         !runner.held_modifiers.ctrl,
@@ -674,77 +608,12 @@ fn held_modifiers_follow_the_kept_mouse_report_and_forget_it_when_reporting_stop
     );
 
     // A Ctrl seen before reporting stops is not replayed when it resumes with no new report.
-    let _ = runner.convert_coalesced_pointer(moved(4, CKeyModifiers::CONTROL), None);
+    let _ = runner.convert_pointer(moved(4, CKeyModifiers::CONTROL));
     runner.modifier_reporting_changed(true, &mut dirty);
     assert!(runner.held_modifiers.ctrl);
     runner.modifier_reporting_changed(false, &mut dirty);
     runner.modifier_reporting_changed(true, &mut dirty);
     assert_eq!(runner.held_modifiers, KeyMods::NONE);
-}
-
-#[test]
-fn coalesced_drag_that_leaves_inline_viewport_is_not_skipped() {
-    let mut runner = AppRunner::new(App::new(), RunnerKeymapSmoke, ());
-    init_runner(
-        &mut runner,
-        RunnerKeymapSmoke,
-        Rect {
-            x: 0,
-            y: 0,
-            w: 80,
-            h: 24,
-        },
-    );
-    set_inline_viewport(&mut runner, 4, 4);
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
-        CMouseEventKind::Drag(CMouseButton::Left),
-        2,
-        5,
-    )))
-    .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
-        CMouseEventKind::Drag(CMouseButton::Left),
-        2,
-        2,
-    )))
-    .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('x'))).unwrap();
-
-    let mut last_inside = None;
-    let mut left_viewport = false;
-    let mut pending_event = None;
-    while let Some(next_ev) = super::try_recv_channel(Some(&rx)).unwrap() {
-        match super::split_pointer_event(next_ev) {
-            Ok((next_ev, next_sub_cell)) => {
-                match runner.convert_coalesced_pointer(next_ev, next_sub_cell) {
-                    super::CoalescedPointer::Inside(mouse)
-                        if matches!(mouse.kind, MouseKind::Drag(_)) =>
-                    {
-                        last_inside = Some(mouse);
-                    }
-                    super::CoalescedPointer::OutsideViewport => {
-                        left_viewport = true;
-                        break;
-                    }
-                    super::CoalescedPointer::Inside(_) | super::CoalescedPointer::Ignored => {}
-                }
-            }
-            Err(other) => {
-                super::preserve_pending_event(&mut pending_event, *other);
-                break;
-            }
-        }
-    }
-
-    assert!(last_inside.is_some(), "kept the last in-bounds drag");
-    assert!(left_viewport, "outside-viewport drag must not be skipped");
-    assert!(pending_event.is_none());
-    std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
-    );
 }
 
 #[test]
@@ -772,19 +641,15 @@ fn coalesced_drag_outside_viewport_clears_hover_after_last_in_bounds_drag() {
     assert!(runner.update_hover(0, 0));
     assert!(runner.mouse.hovered.is_some());
 
-    let super::CoalescedPointer::Inside(drag) = runner.convert_coalesced_pointer(
-        c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 5),
-        None,
-    ) else {
+    let super::pointer_burst::CoalescedPointer::Inside(drag) =
+        runner.convert_pointer(c_pointer(CMouseEventKind::Drag(CMouseButton::Left), 2, 5))
+    else {
         panic!("in-bounds drag should convert");
     };
     let _ = runner.dispatch_mouse(drag);
     assert_eq!(
-        runner.convert_coalesced_pointer(
-            c_mouse(CMouseEventKind::Drag(CMouseButton::Left), 2, 2),
-            None,
-        ),
-        super::CoalescedPointer::OutsideViewport
+        runner.convert_pointer(c_pointer(CMouseEventKind::Drag(CMouseButton::Left), 2, 2)),
+        super::pointer_burst::CoalescedPointer::OutsideViewport
     );
 
     let mut dirty = DirtyTracker::default();
@@ -794,56 +659,48 @@ fn coalesced_drag_outside_viewport_clears_hover_after_last_in_bounds_drag() {
 }
 
 #[test]
-fn frame_skip_preserve_does_not_overwrite_existing_pending_event() {
-    let mut pending_event = Some(super::RunnerEvent::Terminal(c_key('p')));
-    super::preserve_pending_event(
-        &mut pending_event,
-        super::RunnerEvent::Terminal(CEvent::Resize(120, 40)),
-    );
-
-    std::assert_matches!(
-        pending_event,
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
-    );
-}
-
-#[test]
 fn host_color_refresh_event_does_not_drop_queued_ordinary_input() {
     let (tx, rx) = std::sync::mpsc::channel();
     let colors = host_colors(Color::rgb(3, 4, 5));
-    tx.send(super::RunnerEvent::HostTerminalColors(colors))
+    tx.send(super::RunnerEvent::Host(HostEvent::Palette(colors)))
         .unwrap();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Resize(90, 30)))
-        .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_mouse(
+    tx.send(super::RunnerEvent::Host(HostEvent::Resize(HostSize::new(
+        90, 30,
+    ))))
+    .unwrap();
+    tx.send(super::RunnerEvent::Host(c_mouse(
         CMouseEventKind::ScrollDown,
         2,
         3,
     )))
     .unwrap();
-    tx.send(super::RunnerEvent::Terminal(CEvent::Paste("paste".into())))
+    tx.send(super::RunnerEvent::Host(HostEvent::Paste("paste".into())))
         .unwrap();
-    tx.send(super::RunnerEvent::Terminal(c_key('k'))).unwrap();
+    tx.send(super::RunnerEvent::Host(c_key('k'))).unwrap();
 
     assert_eq!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::HostTerminalColors(colors))
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
+        Some(super::RunnerEvent::Host(HostEvent::Palette(colors)))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Resize(90, 30)))
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
+        Some(super::RunnerEvent::Host(HostEvent::Resize(HostSize {
+            columns: 90,
+            rows: 30,
+            ..
+        })))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Mouse(_)))
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
+        Some(super::RunnerEvent::Host(HostEvent::Pointer(_)))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Paste(_)))
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
+        Some(super::RunnerEvent::Host(HostEvent::Paste(_)))
     );
     std::assert_matches!(
-        super::try_recv_channel(Some(&rx)).unwrap(),
-        Some(super::RunnerEvent::Terminal(CEvent::Key(_)))
+        super::terminal_loop::try_recv_channel(Some(&rx)).unwrap(),
+        Some(super::RunnerEvent::Host(HostEvent::Key(_)))
     );
 }
 
@@ -852,7 +709,7 @@ fn fullscreen_input_channel_disconnect_is_an_error() {
     let (tx, rx) = std::sync::mpsc::channel();
     drop(tx);
 
-    let recv_error = super::recv_channel(Some(&rx), Duration::ZERO)
+    let recv_error = super::terminal_loop::recv_channel(Some(&rx), Duration::ZERO)
         .expect_err("disconnected blocking receiver should fail");
     std::assert_matches!(
         recv_error,
@@ -860,7 +717,7 @@ fn fullscreen_input_channel_disconnect_is_an_error() {
 
     let (tx, rx) = std::sync::mpsc::channel();
     drop(tx);
-    let try_error = super::try_recv_channel(Some(&rx))
+    let try_error = super::terminal_loop::try_recv_channel(Some(&rx))
         .expect_err("disconnected non-blocking receiver should fail");
     std::assert_matches!(
         try_error,
@@ -1737,20 +1594,17 @@ where
 }
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(code, KeyMods::default())
 }
 
 fn ctrl_char(ch: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Char(ch),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 fn node_id_by_key(tree: &NodeTree, key: &str) -> NodeId {
@@ -2037,7 +1891,7 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
     init_runner(&mut runner, component, viewport);
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 12).unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
-    let initial = runner.last_frame_snapshot.clone().unwrap();
+    let initial = runner.presentation.frame.clone().unwrap();
     let view_count = views.get();
     for tick in (2..=80).step_by(2) {
         runner.animation.spinner_frame = tick;
@@ -2046,7 +1900,7 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
         assert_eq!(runner.host_patched_rows, vec![0]);
         assert!(runner.animation.paint_damage.nodes.is_empty());
         assert_eq!(views.get(), view_count);
-        let frame = runner.last_frame_snapshot.as_ref().unwrap();
+        let frame = runner.presentation.frame.as_ref().unwrap();
         for y in 1..12 {
             for x in 0..40 {
                 assert_eq!(frame[(x, y)], initial[(x, y)], "unchanged cell {x},{y}");
@@ -2054,9 +1908,9 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
         }
     }
     // Includes returning to the original glyph, followed by Ratatui's ordinary full diff.
-    let patched = runner.last_frame_snapshot.clone().unwrap();
+    let patched = runner.presentation.frame.clone().unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
-    assert_eq!(runner.last_frame_snapshot.as_ref(), Some(&patched));
+    assert_eq!(runner.presentation.frame.as_ref(), Some(&patched));
     assert!(runner.host_patched_rows.is_empty());
 }
 
@@ -2858,7 +2712,7 @@ fn the_color_cadence_shortens_the_paint_count_not_the_fade() {
         elapsed += step;
         assert!(elapsed < Duration::from_millis(500), "the fade never ended");
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         if dirty.level() == DirtyLevel::PaintOnly {
             paints += 1;
         }
@@ -3040,7 +2894,7 @@ fn an_animated_tint_amount_ticks_as_paint_only() {
         elapsed += step;
         assert!(elapsed < Duration::from_millis(500), "the fade never ended");
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         match dirty.level() {
             DirtyLevel::None => {}
             DirtyLevel::PaintOnly => paints += 1,
@@ -3246,7 +3100,7 @@ fn full_paint_stops_a_tab_marquee_when_no_title_is_visible() {
         assert!(runner.until_next_effect_tick().is_some());
 
         mode.set(Some(hidden));
-        runner.headless_render(viewport);
+        runner.lay_out(viewport);
         assert!(
             runner.until_next_effect_tick().is_some(),
             "clock survives reconciliation"
@@ -3294,7 +3148,7 @@ fn full_paint_stops_a_clipped_text_marquee() {
         crate::backend::ratatui_backend::capture_render::render_regions_to_buffer_with_interaction(
             &runner.core.tree,
             viewport,
-            runner.headless_interaction(),
+            runner.capture_interaction(),
             0,
             None,
             &[Rect {
@@ -3311,7 +3165,7 @@ fn full_paint_stops_a_clipped_text_marquee() {
     }
 
     x.set(viewport.w as i16);
-    runner.headless_render(viewport);
+    runner.lay_out(viewport);
     assert!(
         runner.until_next_effect_tick().is_some(),
         "clock survives reconciliation"
@@ -3379,7 +3233,7 @@ fn a_pulsing_amount_breathes_on_paints_alone_wherever_it_is_used() {
                 .env()
                 .advance_clock(Duration::from_millis(100));
             let mut dirty = DirtyTracker::default();
-            runner.update_animation_cycle(&mut dirty);
+            runner.advance_timers(&mut dirty);
             match dirty.level() {
                 DirtyLevel::None => {}
                 DirtyLevel::PaintOnly => paints += 1,
@@ -3448,6 +3302,7 @@ fn every_paint_between_pulse_samples_sees_the_same_value() {
     // The clock moves on, but no sample is taken: any paint now is a partial repaint's view.
     for _ in 0..3 {
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -3599,7 +3454,7 @@ fn a_stalled_runner_samples_the_pulse_at_the_real_elapsed_time() {
         .env()
         .advance_clock(Duration::from_millis(350));
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
     assert_eq!(dirty.level(), DirtyLevel::PaintOnly);
     assert_eq!(
         runner.capture_painted_frame().cell(0, 0).bg,
@@ -3624,6 +3479,7 @@ fn an_unhovered_pulse_stops_asking_for_paints_until_hovered() {
     backend.render();
     let active = |backend: &crate::TestBackend<PulseSmoke>| {
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -3690,6 +3546,7 @@ fn a_revealed_pulse_paints_its_latest_sample_at_once() {
     let _ = backend.capture_frame();
     assert_eq!(
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -3701,6 +3558,7 @@ fn a_revealed_pulse_paints_its_latest_sample_at_once() {
 
     // The clock runs on to 750 ms with no pulse tick in between.
     backend
+        .runner
         .core
         .ctx
         .env()
@@ -4076,6 +3934,103 @@ fn cancel_drag_drop_emits_leave_and_cancel() {
 }
 
 #[test]
+fn cancel_draggable_tab_bar_drag_emits_leave_and_cancelled_end() {
+    #[derive(Clone)]
+    struct TabCancelSmoke {
+        log: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Component for TabCancelSmoke {
+        type State = ();
+        type Message = ();
+        type Properties = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let start_log = self.log.clone();
+            let end_log = self.log.clone();
+            let over_log = self.log.clone();
+            let leave_log = self.log.clone();
+            VStack::new()
+                .child(
+                    crate::widgets::DraggableTabBar::new()
+                        .tabs([
+                            crate::widgets::DraggableTab::new("Files"),
+                            crate::widgets::DraggableTab::new("Git"),
+                        ])
+                        .bar_id("top")
+                        .drag_group("sidebar")
+                        .height(Length::Px(1))
+                        .on_drag_start(Callback::new(
+                            move |event: crate::widgets::DraggableTabDragStartEvent| {
+                                start_log.borrow_mut().push(format!(
+                                    "start:{}:{}",
+                                    event.bar_id.as_deref().unwrap_or(""),
+                                    event.index
+                                ));
+                            },
+                        ))
+                        .on_drag_end(Callback::new(
+                            move |event: crate::widgets::DraggableTabDragEndEvent| {
+                                end_log.borrow_mut().push(format!(
+                                    "end:{}:{}:{}",
+                                    event.bar_id.as_deref().unwrap_or(""),
+                                    event.index,
+                                    event.cancelled
+                                ));
+                            },
+                        ))
+                        .key("bar"),
+                )
+                .child(
+                    DropTarget::new()
+                        .accept_group("sidebar")
+                        .on_drag_over(Callback::new(move |_: crate::widgets::DragOverEvent| {
+                            over_log.borrow_mut().push("over".to_string());
+                        }))
+                        .on_drag_leave(Callback::new(move |_: crate::widgets::DragLeaveEvent| {
+                            leave_log.borrow_mut().push("leave".to_string());
+                        }))
+                        .child(Text::new("Drop").height(Length::Px(3)))
+                        .key("zone"),
+                )
+                .into()
+        }
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 6,
+    };
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let component = TabCancelSmoke { log: log.clone() };
+    let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
+    init_runner(&mut runner, component, viewport);
+
+    assert!(runner.dispatch_mouse(MouseEvent {
+        x: 1,
+        y: 0,
+        kind: MouseKind::Down(MouseButton::Left),
+        mods: KeyMods::NONE,
+    }));
+    assert_eq!(runner.dispatch_active_drag(2, 2), Some(true));
+    assert!(drop_target_highlighted(&runner, "zone"));
+    assert!(runner.cancel_draggable_tab_bar_drag());
+
+    assert_eq!(
+        log.borrow().clone(),
+        vec!["start:top:0", "over", "leave", "end:top:0:true"]
+    );
+    assert!(!runner.drag.is_active());
+    assert!(!drop_target_highlighted(&runner, "zone"));
+}
+
+#[test]
 fn mouse_up_preserves_active_drag_dirty_level() {
     assert_eq!(
         mouse_dispatch_dirty_level(
@@ -4274,10 +4229,7 @@ fn manual_focus_policy_leaves_native_tab_unhandled() {
     runner.core.ctx.set_viewport(viewport);
     runner.core.render_element(viewport, None, None, None);
 
-    let result = runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Tab,
-        mods: KeyMods::NONE,
-    });
+    let result = runner.dispatch_layered_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE));
 
     assert!(!result.consumed);
     assert_eq!(runner.focus.focused, None);
@@ -4311,13 +4263,13 @@ fn default_runner_keymap_binds_ctrl_q_and_fallback_ctrl_c_quit() {
 
     let runner = App::new().mouse(false).mount(RunnerKeymapSmoke);
 
-    let ctrl_c = runner.keymap.matches(KeyEvent {
-        code: KeyCode::Char('c'),
-        mods: KeyMods {
+    let ctrl_c = runner.keymap.matches(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    });
+    ));
     assert!(
         ctrl_c
             .iter()
@@ -4330,13 +4282,13 @@ fn default_runner_keymap_binds_ctrl_q_and_fallback_ctrl_c_quit() {
             .any(|binding| binding.action == Action::Quit && binding.mode == BindingMode::Fallback)
     );
 
-    let ctrl_q = runner.keymap.matches(KeyEvent {
-        code: KeyCode::Char('q'),
-        mods: KeyMods {
+    let ctrl_q = runner.keymap.matches(KeyEvent::new(
+        KeyCode::Char('q'),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    });
+    ));
     assert!(
         ctrl_q
             .iter()
@@ -4437,7 +4389,7 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     backend.render();
     backend.focus_key(&crate::Key::from("input"));
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
     assert_eq!(backend_writes.borrow().as_slice(), &["hello"]);
 
     // 2. Unfocused, no selection, nothing handles Ctrl+C: quits (runner + TestBackend).
@@ -4474,7 +4426,7 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     );
     backend.render();
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-    assert!(backend.core.ctx.should_quit());
+    assert!(backend.runner.core.ctx.should_quit());
 
     // 3. Component on_key handles Ctrl+C: does not quit.
     let intercepted = Rc::new(Cell::new(false));
@@ -4492,7 +4444,7 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     backend.render();
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(intercepted.get());
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
 
     // 4. App::global_quit(None) disables both Ctrl+Q and Ctrl+C.
     let mut backend = crate::TestBackend::new_with_app(
@@ -4509,9 +4461,9 @@ fn ctrl_c_copies_active_input_selection_without_quitting_and_quits_when_unhandle
     );
     backend.render();
     backend.send_key(ctrl_char('q')).expect("send ctrl-q");
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
 }
 
 #[test]
@@ -4704,7 +4656,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
         backend.focus_key(&crate::Key::from("target"));
         let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
         assert!(
-            !backend.core.ctx.should_quit(),
+            !backend.runner.core.ctx.should_quit(),
             "TestBackend: {label} must not fallback-quit on Ctrl+C"
         );
         assert!(
@@ -4743,7 +4695,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(handled);
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
         }
         assert_eq!(writes.borrow().as_slice(), &["hello"]);
     }
@@ -4777,7 +4729,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(handled);
             assert!(saw.get());
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
     }
 
@@ -4812,12 +4764,12 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             assert!(fired.get());
         } else {
             let mut backend = crate::TestBackend::new_with_app(app, comp, ());
-            backend.core.ctx.register_command(entry);
+            backend.runner.core.ctx.register_command(entry);
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(handled);
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
             assert!(fired.get());
         }
     }
@@ -4848,7 +4800,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('q')).expect("send ctrl-q");
             assert!(handled);
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
 
         let chord_app = App::new()
@@ -4866,10 +4818,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             ancestor_quit_on_ctrl_c: false,
             ancestor_saw_ctrl_c: Rc::new(Cell::new(false)),
         };
-        let q_key = KeyEvent {
-            code: KeyCode::Char('q'),
-            mods: KeyMods::default(),
-        };
+        let q_key = KeyEvent::new(KeyCode::Char('q'), KeyMods::default());
         if is_runner {
             let mut runner = AppRunner::new(chord_app, chord_comp, ());
             focus_target_runner(&mut runner);
@@ -4880,9 +4829,9 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             backend.send_key(ctrl_char('x')).expect("send ctrl-x");
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
             backend.send_key(q_key).expect("send q");
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
     }
 
@@ -4907,7 +4856,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
 
         // Focused Input -> does not quit -> blur -> Ctrl+C quits
@@ -4934,12 +4883,12 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.render();
             backend.focus_key(&crate::Key::from("target"));
             backend.send_key(ctrl_char('c')).expect("send ctrl-c");
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
             backend.blur();
             backend
                 .send_key(ctrl_char('c'))
                 .expect("send ctrl-c after blur");
-            assert!(backend.core.ctx.should_quit());
+            assert!(backend.runner.core.ctx.should_quit());
         }
     }
 
@@ -4968,7 +4917,7 @@ fn focused_editors_suppress_fallback_ctrl_c_quit() {
             backend.focus_key(&crate::Key::from("target"));
             let handled = backend.send_key(ctrl_char('c')).expect("send ctrl-c");
             assert!(!handled);
-            assert!(!backend.core.ctx.should_quit());
+            assert!(!backend.runner.core.ctx.should_quit());
         }
     }
     let _ = std::fs::remove_file(&path);
@@ -5024,13 +4973,13 @@ fn runtime_clipboard_config_updates_runner_environment_and_derived_keymap() {
     assert!(
         runner
             .keymap
-            .matches(KeyEvent {
-                code: KeyCode::Insert,
-                mods: KeyMods {
+            .matches(KeyEvent::new(
+                KeyCode::Insert,
+                KeyMods {
                     shift: true,
                     ..KeyMods::default()
-                },
-            })
+                }
+            ))
             .iter()
             .any(|binding| binding.action == crate::app::input::keymap::Action::PasteFromSelection)
     );
@@ -5218,18 +5167,14 @@ fn runtime_framework_keymap_updates_runner_keymap_and_cancels_pending_framework_
     );
 
     // Completing the pending command-registry chord still works.
-    let complete_cmd = runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Char('a'),
-        mods: KeyMods::default(),
-    });
+    let complete_cmd =
+        runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char('a'), KeyMods::default()));
     assert!(complete_cmd.consumed);
     assert!(command_fired.get());
 
     // Sending 'q' now does not complete the old 'ctrl-x q' framework chord.
-    let q_result = runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Char('q'),
-        mods: KeyMods::default(),
-    });
+    let q_result =
+        runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char('q'), KeyMods::default()));
     assert!(!q_result.quit);
 
     // Built-in Ctrl+Q quits again.
@@ -5340,14 +5285,16 @@ fn copy_feedback_expiry_marks_paint_only() {
     );
 
     let mut dirty = DirtyTracker::default();
-    let poll_timeout = runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
+    let until_due = until_deadline(&runner);
 
     assert_eq!(dirty.level(), DirtyLevel::None);
-    assert!(poll_timeout <= Duration::from_millis(2));
+    assert!(until_due.is_some());
+    assert!(until_due <= Some(Duration::from_millis(2)));
 
     std::thread::sleep(Duration::from_millis(8));
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
 
     assert_eq!(dirty.level(), DirtyLevel::PaintOnly);
 }
@@ -5389,26 +5336,25 @@ fn a_chord_reveal_marks_a_full_frame_so_the_view_runs_again() {
             .build(),
     );
 
-    runner.dispatch_layered_key(KeyEvent {
-        code: KeyCode::Char('x'),
-        mods: KeyMods::CTRL,
-    });
+    runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::CTRL));
     assert!(runner.core.ctx.command_chord_pending());
 
     // Before the delay: nothing to redraw, but the loop must wake in time to draw the reveal.
     let mut dirty = DirtyTracker::default();
-    let poll_timeout = runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
+    let until_due = until_deadline(&runner);
     assert_eq!(dirty.level(), DirtyLevel::None);
-    assert!(poll_timeout <= delay);
+    assert!(until_due.is_some());
+    assert!(until_due <= Some(delay));
 
     std::thread::sleep(delay + Duration::from_millis(10));
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
     assert_eq!(dirty.level(), DirtyLevel::Full);
 
     // Idempotent once revealed - the reveal is an edge, not a per-frame repaint.
     let mut dirty = DirtyTracker::default();
-    runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
     assert_eq!(dirty.level(), DirtyLevel::None);
 }
 
@@ -7541,7 +7487,7 @@ fn standalone_text_widget_stationary_drag_autoscroll_ticks_without_mouse_motion(
 
         assert!(runner.stationary_drag_autoscroll_pending());
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
 
         let NodeKind::TextArea(node) = &runner.core.tree.node(text_area_id).kind else {
             unreachable!()
@@ -7593,7 +7539,7 @@ fn standalone_text_widget_stationary_drag_autoscroll_ticks_without_mouse_motion(
 
         assert!(runner.stationary_drag_autoscroll_pending());
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
 
         let NodeKind::DocumentView(node) = &runner.core.tree.node(document_view_id).kind else {
             unreachable!()
@@ -7648,7 +7594,7 @@ fn standalone_text_area_stationary_drag_keeps_scrolling_after_anchor_leaves_view
                 - Duration::from_millis(1),
         );
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         if matches!(dirty.level(), DirtyLevel::LayoutOnly | DirtyLevel::Full) {
             runner.core.render_element(viewport, None, None, None);
         }
@@ -7723,7 +7669,8 @@ fn stationary_document_drag_autoscroll_ticks_without_mouse_motion() {
     };
 
     let mut dirty = DirtyTracker::default();
-    let poll_timeout = runner.update_animation_cycle(&mut dirty);
+    runner.advance_timers(&mut dirty);
+    let until_due = until_deadline(&runner);
 
     let end_offset = match &runner.core.tree.node(scroll_view_id).kind {
         NodeKind::ScrollView(node) => node.offset,
@@ -7737,7 +7684,8 @@ fn stationary_document_drag_autoscroll_ticks_without_mouse_motion() {
     assert!(end_offset > start_offset);
     assert!(end_cursor > start_cursor);
     assert_eq!(dirty.level(), DirtyLevel::LayoutOnly);
-    assert!(poll_timeout <= runner.stationary_drag_autoscroll_interval());
+    assert!(until_due.is_some());
+    assert!(until_due <= Some(runner.stationary_drag_autoscroll_interval()));
 }
 
 #[test]
@@ -8388,7 +8336,7 @@ fn app_runner_and_test_backend_share_global_quit_unbind_behavior() {
         (),
     );
     assert!(!backend.send_key(ctrl_char('q')).expect("send_key succeeds"));
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
 }
 
 struct CommandShortcutSmoke {
@@ -8419,7 +8367,7 @@ fn command_shortcut_runs_in_test_backend_same_as_runner_policy() {
         .key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
     let mut backend =
         crate::TestBackend::new_with_app(app, CommandShortcutSmoke { _hit: hit.clone() }, ());
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("app.test")
             .shortcut(crate::KeyBinding::from_str("ctrl-k").expect("binding"))
             .handler(Callback::new({
@@ -8448,7 +8396,7 @@ fn app_command_highest_priority_policy_affects_real_dispatch() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("low")
             .priority(0)
             .shortcut(crate::KeyBinding::from_str("ctrl-k").expect("binding"))
@@ -8458,7 +8406,7 @@ fn app_command_highest_priority_policy_affects_real_dispatch() {
             }))
             .build(),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("high")
             .priority(10)
             .shortcut(crate::KeyBinding::from_str("ctrl-k").expect("binding"))
@@ -8518,12 +8466,13 @@ fn chord_mismatch_policy_affects_real_dispatch() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .build(),
     );
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -8534,20 +8483,14 @@ fn chord_mismatch_policy_affects_real_dispatch() {
     assert!(backend.send_key(ctrl_char('a')).expect("prefix succeeds"));
     assert!(
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::default()))
             .expect("mismatch succeeds")
     );
     assert_eq!(
         terminal_keys.borrow().as_slice(),
         &[
             ctrl_char('a'),
-            KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            }
+            KeyEvent::new(KeyCode::Char('x'), KeyMods::default())
         ]
     );
 }
@@ -8570,6 +8513,7 @@ fn focused_terminal_receives_ctrl_c_without_quitting() {
     );
     backend.render();
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -8579,14 +8523,14 @@ fn focused_terminal_receives_ctrl_c_without_quitting() {
 
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !backend.core.ctx.should_quit(),
+        !backend.runner.core.ctx.should_quit(),
         "focused terminal must consume Ctrl+C instead of quitting the app"
     );
     assert_eq!(terminal_keys.borrow().as_slice(), &[ctrl_char('c')]);
 
     backend.send_key(ctrl_char('q')).expect("send ctrl-q");
     assert!(
-        backend.core.ctx.should_quit(),
+        backend.runner.core.ctx.should_quit(),
         "Ctrl+Q still quits under FrameworkFirst"
     );
 
@@ -8671,6 +8615,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     );
     backend.render();
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -8680,7 +8625,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
 
     backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !backend.core.ctx.should_quit(),
+        !backend.runner.core.ctx.should_quit(),
         "file-configured quit = ctrl-q, ctrl-c must let focused Terminal consume Ctrl+C"
     );
     assert_eq!(terminal_keys.borrow().as_slice(), &[ctrl_char('c')]);
@@ -8736,7 +8681,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     copy_backend.focus_key(&crate::Key::from("input"));
     copy_backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !copy_backend.core.ctx.should_quit(),
+        !copy_backend.runner.core.ctx.should_quit(),
         "selection copy must win over file-configured fallback Ctrl+C quit"
     );
     assert_eq!(writes.borrow().as_slice(), &["copied"]);
@@ -8757,6 +8702,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     );
     rust_backend.render();
     let terminal_id = rust_backend
+        .runner
         .core
         .tree
         .iter()
@@ -8765,7 +8711,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     rust_backend.set_focused(terminal_id);
     rust_backend.send_key(ctrl_char('c')).expect("send ctrl-c");
     assert!(
-        !rust_backend.core.ctx.should_quit(),
+        !rust_backend.runner.core.ctx.should_quit(),
         "App::global_quit(Some(ctrl-q, ctrl-c)) must keep Ctrl+C as fallback for focused Terminal"
     );
     assert_eq!(rust_terminal_keys.borrow().as_slice(), &[ctrl_char('c')]);
@@ -8789,12 +8735,13 @@ fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .build(),
     );
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -8804,10 +8751,7 @@ fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
 
     backend.send_key(ctrl_char('a')).expect("prefix");
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods::default(),
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::default()))
         .expect("mismatch");
     // Documented ForwardPrefixAndCurrent: terminal should receive BOTH the
     // swallowed prefix (ctrl-a) and the mismatching key (x).
@@ -8815,10 +8759,7 @@ fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
         terminal_keys.borrow().as_slice(),
         &[
             ctrl_char('a'),
-            KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            }
+            KeyEvent::new(KeyCode::Char('x'), KeyMods::default())
         ],
         "prefix should be forwarded on mismatch"
     );
@@ -8948,56 +8889,6 @@ fn first_left_gesture_focuses_a_tracking_terminal_without_reaching_the_child() {
     );
 }
 
-/// Both spellings of a pointer report are pointer reports.
-///
-/// The runner's drag, motion, and wheel loops coalesce a burst of reports down to the newest one
-/// before dispatching, and they find those reports by matching this. A host reporting pixels reports
-/// every pixel of motion rather than every cell crossing, so it produces roughly an order of
-/// magnitude more of them during a drag - so a loop that recognised only the cell-precise spelling
-/// would stop coalescing exactly when there is most to coalesce, and nothing would say so. What the
-/// user sees then is a child running a backlog behind the pointer: a scrollbar grip that trails the
-/// mouse and catches up in jumps.
-#[test]
-fn a_pointer_report_is_recognised_in_either_precision() {
-    let mouse = crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Moved,
-        column: 4,
-        row: 2,
-        modifiers: crossterm::event::KeyModifiers::NONE,
-    };
-
-    let (event, sub_cell) =
-        split_pointer_event(RunnerEvent::Terminal(CEvent::Mouse(mouse))).expect("a pointer");
-    assert_eq!(event, CEvent::Mouse(mouse));
-    assert_eq!(
-        sub_cell, None,
-        "a cell-precise report says nothing about where in the cell the pointer was"
-    );
-
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    {
-        let (event, sub_cell) = split_pointer_event(RunnerEvent::Pointer {
-            event: CEvent::Mouse(mouse),
-            sub_cell: (3, 7),
-        })
-        .expect("a pointer");
-        assert_eq!(event, CEvent::Mouse(mouse));
-        assert_eq!(
-            sub_cell,
-            Some((3, 7)),
-            "the sub-cell position has to survive coalescing to reach a child asking for pixels"
-        );
-    }
-
-    let handed_back =
-        split_pointer_event(RunnerEvent::Terminal(CEvent::FocusGained)).expect_err("not a pointer");
-    assert_eq!(
-        *handed_back,
-        RunnerEvent::Terminal(CEvent::FocusGained),
-        "anything else must come back intact to be replayed, not swallowed by the loop"
-    );
-}
-
 #[cfg(feature = "terminal")]
 #[test]
 fn coalesced_wheel_ticks_forward_one_sequence_per_tick() {
@@ -9050,6 +8941,56 @@ fn forwarded_wheel_ticks_ignore_app_scroll_wheel_multiplier() {
     let emitted = forwarded.borrow();
     assert_eq!(emitted.len(), 1);
     assert_eq!(emitted[0], b"\x1b[<64;3;2M".to_vec());
+}
+
+/// A wheel burst is reported where it turned, not where the pointer did what ended the burst.
+#[cfg(feature = "terminal")]
+#[test]
+fn a_wheel_burst_keeps_its_place_in_the_cell_when_another_report_ends_it() {
+    use crate::Mockup;
+    use crate::host::HostPointerKind;
+    use crate::widgets::{TerminalCellSize, TerminalScreen};
+
+    let mut screen = TerminalScreen::new(3, 8, 0);
+    screen.set_cell_size(TerminalCellSize::new(10, 20));
+    screen.process_bytes(b"\x1b[?1000;1016h");
+    let screen = Rc::new(RefCell::new(screen));
+    let pixels = Rc::new(RefCell::new(Vec::new()));
+    let component = || {
+        let (screen, pixels) = (screen.clone(), pixels.clone());
+        Mockup::new(move || {
+            let pixels = pixels.clone();
+            Terminal::new()
+                .screen(screen.clone())
+                .on_mouse_forward_event(Callback::new(move |event: crate::ForwardedMouseEvent| {
+                    pixels.borrow_mut().push(event.pixel);
+                }))
+                .into()
+        })
+    };
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 8,
+        h: 3,
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(&mut runner, component(), viewport);
+
+    let report = |kind, sub_cell| HostPointer {
+        sub_cell: Some(sub_cell),
+        ..HostPointer::new(kind, 1, 1)
+    };
+    let wheel = report(HostPointerKind::ScrollDown, (2, 3));
+    let up = report(HostPointerKind::ScrollUp, (8, 9));
+    let mut input = super::input_queue::tests::queue([wheel, up].map(HostEvent::Pointer));
+    runner.mouse.sub_cell.set(wheel.sub_cell);
+    let mut dirty = DirtyTracker::default();
+    runner
+        .handle_pointer(wheel, &mut input, &mut dirty)
+        .expect("pointer");
+
+    assert_eq!(*pixels.borrow(), [Some((12, 23)), Some((18, 29))]);
 }
 
 /// A terminal's own multiplier scales its scrollback only. A mouse-tracking child still gets one
@@ -9841,7 +9782,7 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .handler(Callback::new({
@@ -9851,6 +9792,7 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
             .build(),
     );
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -9858,10 +9800,7 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
         .expect("terminal widget");
     backend.set_focused(terminal_id);
 
-    let plain = |ch: char| KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods::default(),
-    };
+    let plain = |ch: char| KeyEvent::new(KeyCode::Char(ch), KeyMods::default());
 
     // Completed leader chord runs the command; nothing leaks to the PTY.
     backend.send_key(ctrl_char('a')).expect("prefix");
@@ -9895,14 +9834,14 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
 
 #[cfg(feature = "terminal")]
 fn ctrl_shift_char(ch: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Char(ch),
+        KeyMods {
             ctrl: true,
             shift: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 #[cfg(feature = "terminal")]
@@ -10037,7 +9976,7 @@ fn dispatch_ctrl_v(
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-v").expect("binding"))
             .handler(Callback::new({
@@ -10046,7 +9985,7 @@ fn dispatch_ctrl_v(
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
     assert!(backend.send_key(ctrl_char('v')).expect("send_key succeeds"));
 
@@ -10102,7 +10041,7 @@ fn set_terminal_selection<C: Component>(
     line: &str,
     end_col: usize,
 ) {
-    if let NodeKind::Terminal(term) = &mut backend.core.tree.node_mut(terminal_id).kind {
+    if let NodeKind::Terminal(term) = &mut backend.runner.core.tree.node_mut(terminal_id).kind {
         term.lines = vec![vec![Span::new(line)]].into();
         let mut selection =
             crate::widgets::TerminalSelection::new(crate::widgets::TerminalPos { line: 0, col: 0 });
@@ -10131,7 +10070,7 @@ fn terminal_ctrl_c_with_selection_copies_before_app_command() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.copy")
             .shortcut(crate::KeyBinding::from_str("ctrl-c").expect("binding"))
             .handler(Callback::new({
@@ -10140,7 +10079,7 @@ fn terminal_ctrl_c_with_selection_copies_before_app_command() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     set_terminal_selection(&mut backend, terminal_id, "hello", 5);
     backend.set_focused(terminal_id);
 
@@ -10240,8 +10179,8 @@ fn panes_with_input_backend(
 #[test]
 fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let right = node_id_by_key(&backend.core.tree, "right");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let right = node_id_by_key(&backend.runner.core.tree, "right");
     set_terminal_selection(&mut backend, left, "hello", 5);
     backend.set_focused(right);
 
@@ -10253,7 +10192,7 @@ fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
         &[("right", ctrl_char('c'))],
         "the focused pane's program receives ctrl-c"
     );
-    let NodeKind::Terminal(term) = &backend.core.tree.node(left).kind else {
+    let NodeKind::Terminal(term) = &backend.runner.core.tree.node(left).kind else {
         unreachable!();
     };
     assert!(
@@ -10266,8 +10205,8 @@ fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
 #[test]
 fn ctrl_c_copies_the_focused_terminal_selection_before_another() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let right = node_id_by_key(&backend.core.tree, "right");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let right = node_id_by_key(&backend.runner.core.tree, "right");
     set_terminal_selection(&mut backend, left, "left", 4);
     set_terminal_selection(&mut backend, right, "right", 5);
     backend.set_focused(left);
@@ -10289,7 +10228,7 @@ fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
     let (mut backend, keys, writes) =
         panes_with_input_backend(Some(crate::TerminalKeyPolicy::AppCommandsThenTerminal));
     let command_hit = Rc::new(Cell::new(false));
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.interrupt")
             .shortcut(crate::KeyBinding::from_str("ctrl-c").expect("binding"))
             .handler(Callback::new({
@@ -10298,8 +10237,8 @@ fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
             }))
             .build(),
     );
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let right = node_id_by_key(&backend.core.tree, "right");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let right = node_id_by_key(&backend.runner.core.tree, "right");
     set_terminal_selection(&mut backend, left, "hello", 5);
     backend.set_focused(right);
 
@@ -10325,8 +10264,8 @@ fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
 #[test]
 fn ctrl_c_in_focused_input_still_copies_a_selection_elsewhere() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
-    let left = node_id_by_key(&backend.core.tree, "left");
-    let input = node_id_by_key(&backend.core.tree, "input");
+    let left = node_id_by_key(&backend.runner.core.tree, "left");
+    let input = node_id_by_key(&backend.runner.core.tree, "input");
     set_terminal_selection(&mut backend, left, "hello", 5);
     backend.set_focused(input);
 
@@ -10379,8 +10318,8 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     assert_eq!(frame.cell(2, 0).symbol, "👩");
     assert_eq!(frame.cell(0, 1).symbol, "❤");
     assert!(screen.borrow_mut().render_snapshot().text.contains("❤️X"));
-    let id = node_id_by_key(&backend.core.tree, "terminal");
-    let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+    let id = node_id_by_key(&backend.runner.core.tree, "terminal");
+    let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
         panic!("terminal")
     };
     node.decorations = vec![
@@ -10395,7 +10334,7 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     assert_eq!(decorated.cell(1, 3).symbol, "Z");
     assert_eq!(decorated.cell(4, 2).symbol, "!");
     assert_eq!(decorated.cell(5, 2).symbol, "X");
-    let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+    let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
         panic!("terminal")
     };
     node.decorations = Arc::from([]);
@@ -10471,13 +10410,13 @@ fn live_emoji_row_labels_snap_before_wide_cells() {
         h: 1,
     });
     backend.render();
-    let id = node_id_by_key(&backend.core.tree, "terminal");
+    let id = node_id_by_key(&backend.runner.core.tree, "terminal");
     for (label, prefix, glyph_col, suffix_col) in [
         ("!", "a", 2, 4),
         ("", "a", 1, 3),
         ("\u{301}", "a\u{301}", 1, 3),
     ] {
-        let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+        let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
             panic!("terminal")
         };
         node.decorations = vec![TerminalDecoration::label(0, 2, Span::new(label))].into();
@@ -10502,7 +10441,7 @@ fn live_emoji_row_labels_snap_before_wide_cells() {
         }
     }
     for label in ["", "\u{301}"] {
-        let NodeKind::Terminal(node) = &mut backend.core.tree.node_mut(id).kind else {
+        let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
             panic!("terminal")
         };
         node.decorations = vec![TerminalDecoration::overlay(0, 2, Span::new(label))].into();
@@ -10722,11 +10661,11 @@ fn live_screens_inherit_host_cursor_defaults_and_keep_explicit_preferences() {
             h: 4,
         });
         if before_binding {
-            backend.core.tree.host_cursor_style = Some(host);
+            backend.runner.core.tree.host_cursor_style = Some(host);
         }
         backend.render();
         if !before_binding {
-            backend.core.tree.host_cursor_style = Some(host);
+            backend.runner.core.tree.host_cursor_style = Some(host);
             assert!(backend.refresh_live_terminals());
         }
         let snapshot = screen.borrow_mut().render_snapshot();
@@ -10856,21 +10795,21 @@ fn a_live_screen_asking_for_pixel_reports_is_heard_without_a_view_pass() {
     });
     backend.render();
     let views_after_first_frame = views.get();
-    assert!(!backend.core.tree.has_terminal_pixel_mouse());
+    assert!(!backend.runner.core.tree.has_terminal_pixel_mouse());
 
     screen
         .borrow_mut()
         .process_bytes(b"\x1b[?1003h\x1b[?1006h\x1b[?1016h");
     assert!(backend.refresh_live_terminals());
     assert!(
-        backend.core.tree.has_terminal_pixel_mouse(),
+        backend.runner.core.tree.has_terminal_pixel_mouse(),
         "the child's request reaches the runner"
     );
 
     screen.borrow_mut().process_bytes(b"\x1b[?1016l");
     assert!(backend.refresh_live_terminals());
     assert!(
-        !backend.core.tree.has_terminal_pixel_mouse(),
+        !backend.runner.core.tree.has_terminal_pixel_mouse(),
         "and so does its withdrawal"
     );
     assert_eq!(views.get(), views_after_first_frame, "with no view pass");
@@ -10943,15 +10882,24 @@ fn wheel_over_a_terminal_asks_only_for_a_repaint() {
     };
 
     assert_eq!(
-        runner.dispatch_mouse_scroll_level(wheel(MouseKind::ScrollUp), 1),
+        runner.dispatch_wheel(
+            wheel(MouseKind::ScrollUp),
+            crate::app::input::mouse::Wheel::notches(1)
+        ),
         DirtyLevel::PaintOnly
     );
     assert_eq!(
-        runner.dispatch_mouse_scroll_level(wheel(MouseKind::ScrollDown), 1),
+        runner.dispatch_wheel(
+            wheel(MouseKind::ScrollDown),
+            crate::app::input::mouse::Wheel::notches(1)
+        ),
         DirtyLevel::PaintOnly
     );
     assert_eq!(
-        runner.dispatch_mouse_scroll_level(wheel(MouseKind::ScrollDown), 1),
+        runner.dispatch_wheel(
+            wheel(MouseKind::ScrollDown),
+            crate::app::input::mouse::Wheel::notches(1)
+        ),
         DirtyLevel::None,
         "a terminal already at the bottom does not scroll"
     );
@@ -11005,10 +10953,10 @@ fn terminal_scroll_wheel_multiplier_overrides_the_app_default() {
             .expect("terminal widget")
     };
 
-    runner.dispatch_mouse_scroll_level(wheel, 1);
+    runner.dispatch_wheel(wheel, crate::app::input::mouse::Wheel::notches(1));
     assert_eq!(terminal_offset(&runner), 3);
 
-    runner.dispatch_mouse_scroll_level(wheel, 2);
+    runner.dispatch_wheel(wheel, crate::app::input::mouse::Wheel::notches(2));
     assert_eq!(terminal_offset(&runner), 9);
 }
 
@@ -11150,43 +11098,6 @@ fn a_rebound_scrollbar_drag_takes_the_new_widgets_dirty_level() {
     );
 }
 
-/// Continuous pointer input draws at most once per frame interval after the last paint.
-#[test]
-fn continuous_pointer_paints_are_paced_to_the_frame_interval() {
-    let interval = Duration::from_millis(8);
-    let painted = Instant::now();
-    let soon = painted + Duration::from_millis(3);
-    let due = painted + interval;
-
-    assert_eq!(
-        paced_pointer_frame_due(DirtyLevel::PaintOnly, true, None, interval, soon),
-        None,
-        "with no frame painted yet, the report draws immediately"
-    );
-    assert_eq!(
-        paced_pointer_frame_due(DirtyLevel::PaintOnly, true, Some(painted), interval, soon),
-        Some(due),
-        "a report inside the interval waits for the interval to end"
-    );
-    assert_eq!(
-        paced_pointer_frame_due(DirtyLevel::PaintOnly, true, Some(painted), interval, due),
-        None,
-        "a report once the interval has passed draws at once"
-    );
-    assert_eq!(
-        paced_pointer_frame_due(DirtyLevel::PaintOnly, false, Some(painted), interval, soon),
-        None,
-        "keys, clicks, and releases are never held back"
-    );
-    for level in [DirtyLevel::LayoutOnly, DirtyLevel::Full] {
-        assert_eq!(
-            paced_pointer_frame_due(level, true, Some(painted), interval, soon),
-            None,
-            "{level:?} draws immediately"
-        );
-    }
-}
-
 /// A pane nobody is looking at still has a child program writing to it, so the cadence the loop
 /// wakes on has to follow the live screen rather than the focus. The interval is the app's frame
 /// rate, which is at once the fastest such a pane can redraw and the only cost an idle one imposes.
@@ -11214,9 +11125,10 @@ fn an_unfocused_live_terminal_paces_the_loop_at_the_configured_frame_rate() {
         runner.focus.focused = None;
 
         let mut dirty = DirtyTracker::default();
+        runner.advance_timers(&mut dirty);
         assert_eq!(
-            runner.update_animation_cycle(&mut dirty),
-            Duration::from_micros(expected),
+            until_deadline(&runner),
+            Some(Duration::from_micros(expected)),
             "{fps} fps"
         );
     }
@@ -11406,7 +11318,7 @@ fn terminal_ctrl_c_without_selection_runs_app_command_before_forwarding_in_mux_p
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.copy")
             .shortcut(crate::KeyBinding::from_str("ctrl-c").expect("binding"))
             .handler(Callback::new({
@@ -11415,7 +11327,7 @@ fn terminal_ctrl_c_without_selection_runs_app_command_before_forwarding_in_mux_p
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('c')).expect("send_key succeeds"));
@@ -11441,7 +11353,7 @@ fn terminal_ctrl_shift_v_still_pastes_to_terminal_before_command() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-shift-v").expect("binding"))
             .handler(Callback::new({
@@ -11450,7 +11362,7 @@ fn terminal_ctrl_shift_v_still_pastes_to_terminal_before_command() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(
@@ -11483,7 +11395,7 @@ fn terminal_performable_ctrl_v_pastes_text_before_app_command() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-v").expect("binding"))
             .handler(Callback::new({
@@ -11492,7 +11404,7 @@ fn terminal_performable_ctrl_v_pastes_text_before_app_command() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('v')).expect("send_key succeeds"));
@@ -11523,7 +11435,7 @@ fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("mux.detach")
             .shortcut(crate::KeyBinding::from_str("ctrl-a d").expect("binding"))
             .handler(Callback::new({
@@ -11532,12 +11444,13 @@ fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
             }))
             .build(),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('a')).expect("prefix succeeds"));
     assert!(
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -11562,6 +11475,7 @@ fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
     );
     assert!(
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -11793,7 +11707,7 @@ fn non_terminal_focus_keeps_normal_app_command_routing_for_ctrl_v() {
         .mouse(false)
         .key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
     let mut backend = crate::TestBackend::new_with_app(app, RunnerKeymapSmoke, ());
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("app.paste")
             .shortcut(crate::KeyBinding::from_str("ctrl-v").expect("binding"))
             .handler(Callback::new({
@@ -11802,7 +11716,7 @@ fn non_terminal_focus_keeps_normal_app_command_routing_for_ctrl_v() {
             }))
             .build(),
     );
-    backend.set_focused(node_id_by_key(&backend.core.tree, "input"));
+    backend.set_focused(node_id_by_key(&backend.runner.core.tree, "input"));
 
     assert!(backend.send_key(ctrl_char('v')).expect("send_key succeeds"));
     assert!(command_hit.get());
@@ -11824,27 +11738,21 @@ fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
         },
         (),
     );
-    let terminal_id = node_id_by_key(&backend.core.tree, "terminal");
+    let terminal_id = node_id_by_key(&backend.runner.core.tree, "terminal");
     backend.set_focused(terminal_id);
 
     assert!(backend.send_key(ctrl_char('q')).expect("ctrl-q succeeds"));
     assert!(
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::F(12),
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::F(12), KeyMods::default()))
             .expect("f12 succeeds")
     );
-    assert!(!backend.core.ctx.should_quit());
+    assert!(!backend.runner.core.ctx.should_quit());
     assert_eq!(
         keys.borrow().as_slice(),
         &[
             ctrl_char('q'),
-            KeyEvent {
-                code: KeyCode::F(12),
-                mods: KeyMods::default(),
-            }
+            KeyEvent::new(KeyCode::F(12), KeyMods::default())
         ]
     );
 }
@@ -11862,7 +11770,7 @@ fn a_held_repeat_follows_focus_into_a_terminal_only_terminal_without_running() {
     };
     let mut backend = crate::TestBackend::new_with_app(app, smoke, ());
     let runs = Rc::new(Cell::new(0));
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         crate::CommandEntry::builder("app.zoom")
             .shortcut(crate::KeyBinding::from_str("ctrl-g").expect("binding"))
             .handler(Callback::new({
@@ -11874,7 +11782,7 @@ fn a_held_repeat_follows_focus_into_a_terminal_only_terminal_without_running() {
     backend.blur();
 
     backend.send_key(ctrl_char('g')).expect("press");
-    backend.set_focused(node_id_by_key(&backend.core.tree, "terminal"));
+    backend.set_focused(node_id_by_key(&backend.runner.core.tree, "terminal"));
     assert!(backend.send_key_repeat(ctrl_char('g')).expect("repeat"));
 
     assert_eq!(runs.get(), 1, "TerminalOnly never runs app commands");
@@ -12054,10 +11962,7 @@ fn key_script_config(
 }
 
 fn char_key(ch: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(KeyCode::Char(ch), KeyMods::default())
 }
 
 #[test]
@@ -12204,10 +12109,10 @@ fn chord_reveal_snapshot_config(
         suffix_viewports: false,
         frames: 1,
         focus_steps: 0,
-        actions: vec![crate::automation::AutomationStep::key(KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods::CTRL,
-        })],
+        actions: vec![crate::automation::AutomationStep::key(KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyMods::CTRL,
+        ))],
         diagnostic: false,
         advance,
         settle: Duration::ZERO,
@@ -12383,7 +12288,7 @@ fn control_runner() -> AppRunner<ControlSmoke> {
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
     runner
 }
 
@@ -12396,11 +12301,11 @@ fn control_ping_answers_pong() {
 #[test]
 fn control_automation_errors_have_stable_codes() {
     assert_eq!(
-        super::automation_error_code(&crate::automation::AutomationError::Cancelled),
+        super::headless::automation_error_code(&crate::automation::AutomationError::Cancelled),
         "CANCELLED"
     );
     assert_eq!(
-        super::automation_error_code(&crate::automation::AutomationError::NotActionable),
+        super::headless::automation_error_code(&crate::automation::AutomationError::NotActionable),
         "NOT_ACTIONABLE"
     );
 }
@@ -12532,10 +12437,10 @@ fn control_highlight_marks_cells_in_the_captured_frame() {
     // The outline has to reach captures, not just the live paint, or an agent
     // cannot see what it highlighted.
     let mut runner = control_runner();
-    let plain = runner.headless_frame(runner.last_bounds);
+    let plain = runner.capture_off_screen(runner.last_bounds);
 
     control_exchange(&mut runner, "highlight go").expect("highlight");
-    let marked = runner.headless_frame(runner.last_bounds);
+    let marked = runner.capture_off_screen(runner.last_bounds);
 
     assert_ne!(
         plain.cells, marked.cells,
@@ -12711,7 +12616,25 @@ impl Component for DeferredRevealSmoke {
 
 /// Content arrives from a background task that has to actually wait - the shape of a subprocess
 /// answering, a socket delivering, or any thread the framework cannot fake with a clock.
-struct AsyncArrivalSmoke;
+///
+/// It arrives after a while, or, held back, once the test lets it: then it has not arrived during
+/// a capture however slow a loaded machine makes the capture.
+struct AsyncArrivalSmoke(Option<std::sync::mpsc::Receiver<()>>);
+
+impl AsyncArrivalSmoke {
+    /// How long the task takes when it is not held back.
+    const TAKES: Duration = Duration::from_millis(80);
+
+    fn after_a_while() -> Self {
+        Self(None)
+    }
+
+    /// The task, and what lets it arrive when it is dropped.
+    fn held_back() -> (Self, std::sync::mpsc::Sender<()>) {
+        let (release, held) = std::sync::mpsc::channel();
+        (Self(Some(held)), release)
+    }
+}
 
 impl Component for AsyncArrivalSmoke {
     type Message = ();
@@ -12723,8 +12646,14 @@ impl Component for AsyncArrivalSmoke {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        Update::command_only(ctx.link().command(|link| {
-            std::thread::sleep(Duration::from_millis(80));
+        let held = self.0.take();
+        Update::command_only(ctx.link().command(move |link| {
+            match held {
+                Some(held) => {
+                    let _ = held.recv();
+                }
+                None => std::thread::sleep(Self::TAKES),
+            }
             link.send(());
         }))
     }
@@ -12820,29 +12749,33 @@ fn a_virtual_advance_fires_a_deferred_command_so_its_state_is_captured() {
 fn a_real_settle_lets_asynchronous_work_land_before_capture() {
     let dir = snapshot_dir("async-arrival");
 
-    // A virtual clock cannot make a background task finish, however far it is advanced.
+    // A virtual clock cannot make a background task finish, however far it is advanced: it takes
+    // no real time.
+    let advance = Duration::from_secs(5);
+    let (smoke, release) = AsyncArrivalSmoke::held_back();
+    let started = std::time::Instant::now();
     let waiting = capture_to_string(
-        AsyncArrivalSmoke,
-        settle_snapshot_config(
-            dir.join("waiting.md"),
-            Duration::from_secs(5),
-            Duration::ZERO,
-        ),
+        smoke,
+        settle_snapshot_config(dir.join("waiting.md"), advance, Duration::ZERO),
     );
+    assert!(
+        started.elapsed() < advance,
+        "advancing a virtual clock must not wait in real time"
+    );
+    drop(release);
     assert!(
         waiting.contains("waiting") && !waiting.contains("arrived"),
         "advancing a virtual clock must not fake a background thread:\n{waiting}"
     );
 
     // Real time, pumped, does.
+    let settle = Duration::from_millis(400);
+    let started = std::time::Instant::now();
     let arrived = capture_to_string(
-        AsyncArrivalSmoke,
-        settle_snapshot_config(
-            dir.join("arrived.md"),
-            Duration::ZERO,
-            Duration::from_millis(400),
-        ),
+        AsyncArrivalSmoke::after_a_while(),
+        settle_snapshot_config(dir.join("arrived.md"), Duration::ZERO, settle),
     );
+    assert!(started.elapsed() >= settle, "the settle waits in real time");
     assert!(
         arrived.contains("arrived"),
         "expected the settle to let the background task land:\n{arrived}"
@@ -12857,22 +12790,33 @@ fn a_script_sleep_waits_in_real_time_where_the_author_put_it() {
     // `sleep:` exists so a wait can sit *between* scripted actions. The settle runs before the script
     // only, so it cannot serve this: an author who needs to wait after a key has nowhere else to say
     // so, and settling again afterwards would finish every animation the key started.
+    let sleep = Duration::from_millis(400);
     let mut config = settle_snapshot_config(dir.join("slept.md"), Duration::ZERO, Duration::ZERO);
-    config.actions = vec![crate::automation::AutomationStep::sleep(
-        Duration::from_millis(400),
-    )];
-    let slept = capture_to_string(AsyncArrivalSmoke, config);
+    config.actions = vec![crate::automation::AutomationStep::sleep(sleep)];
+    let started = std::time::Instant::now();
+    let slept = capture_to_string(AsyncArrivalSmoke::after_a_while(), config);
+    assert!(
+        started.elapsed() >= sleep,
+        "a scripted sleep waits in real time"
+    );
     assert!(
         slept.contains("arrived"),
         "a scripted sleep should let the background task land:\n{slept}"
     );
 
-    // Same script with a virtual wait instead: the clock moves, the thread does not.
+    // Same script with a virtual wait instead: the clock moves, the thread does not, and no real
+    // time passes for it.
+    let advance = Duration::from_secs(5);
     let mut config = settle_snapshot_config(dir.join("waited.md"), Duration::ZERO, Duration::ZERO);
-    config.actions = vec![crate::automation::AutomationStep::advance(
-        Duration::from_secs(5),
-    )];
-    let waited = capture_to_string(AsyncArrivalSmoke, config);
+    config.actions = vec![crate::automation::AutomationStep::advance(advance)];
+    let (smoke, release) = AsyncArrivalSmoke::held_back();
+    let started = std::time::Instant::now();
+    let waited = capture_to_string(smoke, config);
+    assert!(
+        started.elapsed() < advance,
+        "a virtual wait must not wait in real time"
+    );
+    drop(release);
     assert!(
         waited.contains("waiting"),
         "a virtual wait must not stand in for real time:\n{waited}"
@@ -13461,7 +13405,7 @@ fn closing_modal_send(
     runner
         .drain_messages_and_commands(&mut dirty)
         .expect("messages drain");
-    runner.headless_render(CLOSING_MODAL_VIEWPORT);
+    runner.lay_out(CLOSING_MODAL_VIEWPORT);
 }
 
 /// A runner whose modal was opened over the focused `before` button and is now playing its exit
@@ -13471,7 +13415,7 @@ fn closing_modal_runner() -> AppRunner<ClosingModalHost> {
     let host = || ClosingModalHost { link: link.clone() };
     let mut runner = AppRunner::new(App::new().mouse(false), host(), ());
     init_runner(&mut runner, host(), CLOSING_MODAL_VIEWPORT);
-    runner.headless_render(CLOSING_MODAL_VIEWPORT);
+    runner.lay_out(CLOSING_MODAL_VIEWPORT);
     let before = closing_modal_node(&runner, "before");
     runner.set_focus(before);
 
@@ -13523,7 +13467,7 @@ fn scripted_focus_during_an_exit_animation_outlasts_it() {
 
     let mut runner = closing_modal_runner();
     let after = closing_modal_node(&runner, "after");
-    let focused = super::HeadlessActionHost {
+    let focused = super::headless::HeadlessActionHost {
         runner: &mut runner,
         bounds: CLOSING_MODAL_VIEWPORT,
         deadline: None,
@@ -13566,13 +13510,9 @@ fn notifying_live_terminals_do_not_poll_at_frame_cadence() {
     runner.core.tree.set_terminal_mutation_waker(wake.clone());
     let mut dirty = DirtyTracker::default();
     assert!(!runner.core.tree.has_polling_terminals());
+    runner.advance_timers(&mut dirty);
     #[cfg(not(feature = "image"))]
-    assert_eq!(
-        runner.update_animation_cycle(&mut dirty),
-        Duration::from_millis(50)
-    );
-    #[cfg(feature = "image")]
-    let _ = runner.update_animation_cycle(&mut dirty);
+    assert_eq!(until_deadline(&runner), None);
     screen.borrow_mut().process_bytes(b"x");
     assert_eq!(wakes.get(), 1);
     screen.borrow_mut().process_bytes(b"\x1b_G");
@@ -13671,7 +13611,7 @@ mod terminal_attachment_paste {
                 },
                 (),
             );
-            let id = node_id_by_key(&backend.core.tree, "attachment-terminal");
+            let id = node_id_by_key(&backend.runner.core.tree, "attachment-terminal");
             backend.set_focused(id);
             backend.send_key(ctrl_char('v')).expect("clipboard paste");
             assert_eq!(
@@ -13712,7 +13652,11 @@ mod terminal_attachment_paste {
                     origin: PasteOrigin::Terminal
                 }
             );
-            assert!(backend.paste_from_source_for_mouse(crate::PasteSource::Clipboard));
+            assert!(
+                backend
+                    .runner
+                    .paste_from_source(crate::PasteSource::Clipboard)
+            );
             assert_eq!(
                 pastes.borrow()[4],
                 TerminalPasteEvent {
@@ -13758,7 +13702,7 @@ mod terminal_attachment_paste {
             },
             (),
         );
-        let id = node_id_by_key(&backend.core.tree, "attachment-terminal");
+        let id = node_id_by_key(&backend.runner.core.tree, "attachment-terminal");
         backend.set_focused(id);
         backend
             .send_key(ctrl_char('v'))
@@ -13793,7 +13737,7 @@ mod terminal_attachment_paste {
             },
             (),
         );
-        let id = node_id_by_key(&backend.core.tree, "attachment-terminal");
+        let id = node_id_by_key(&backend.runner.core.tree, "attachment-terminal");
         backend.set_focused(id);
         backend.send_key(ctrl_char('v')).expect("oversized paste");
         assert!(pastes.borrow().is_empty());
@@ -14078,9 +14022,9 @@ fn record_effect_scope(
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
 
-    let first = runner.headless_frame(bounds);
+    let first = runner.capture_off_screen(bounds);
     let mut cast = crate::capture::CastRecording::new(bounds.w, bounds.h);
     let mut frames = super::headless_record::FrameSink::new(None).expect("inert frame sink");
     let mut clock = Duration::ZERO;
@@ -14101,7 +14045,7 @@ fn headless_recording_advances_animated_effect_scopes() {
     );
     assert!(runner.core.ctx.env().effect_phase.get() > 0);
     let bounds = runner.last_bounds;
-    assert_ne!(runner.headless_frame(bounds).cells, first.cells);
+    assert_ne!(runner.capture_off_screen(bounds).cells, first.cells);
 }
 
 #[test]
@@ -14167,13 +14111,13 @@ fn headless_recording_steps_a_newly_due_effect_before_advancing() {
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
 
     // A second with no animated scope leaves the effect tick long overdue, so the scope that
     // appears next is due at once.
     runner.core.ctx.env().advance_clock(Duration::from_secs(1));
     show.set(true);
-    runner.headless_render(bounds);
+    runner.lay_out(bounds);
 
     let mut cast = crate::capture::CastRecording::new(bounds.w, bounds.h);
     let mut frames = super::headless_record::FrameSink::new(None).expect("inert frame sink");
@@ -14311,7 +14255,7 @@ fn carried_caret_frames(modal: bool) -> Vec<(u16, u16)> {
     for step in 0..4 {
         env.advance_clock(Duration::from_millis(50));
         let mut dirty = DirtyTracker::default();
-        runner.update_animation_cycle(&mut dirty);
+        runner.advance_timers(&mut dirty);
         paint(&mut runner, &format!("step {step}"));
     }
     assert!(
@@ -14381,10 +14325,10 @@ fn queued_key_reaches_a_terminal_after_its_focus_in() {
     runner
         .reconcile_for_queued_input(&mut terminal, DirtyLevel::Full)
         .unwrap();
-    let CEvent::Key(key) = c_key('x') else {
+    let HostEvent::Key(key) = c_key('x') else {
         unreachable!("c_key builds a key event");
     };
-    runner.dispatch_layered_key(super::to_key_event(key).unwrap());
+    runner.dispatch_layered_key(key);
     let mut dirty = DirtyTracker::default();
     runner.drain_messages_and_commands(&mut dirty).unwrap();
 
@@ -14438,10 +14382,10 @@ fn queued_key_reaches_a_terminal_after_it_enables_focus_reports() {
         DirtyLevel::TerminalGraphicsOnly,
         "with nothing new to read, the owed frame keeps its level"
     );
-    let CEvent::Key(key) = c_key('x') else {
+    let HostEvent::Key(key) = c_key('x') else {
         unreachable!("c_key builds a key event");
     };
-    runner.dispatch_layered_key(super::to_key_event(key).unwrap());
+    runner.dispatch_layered_key(key);
     let mut dirty = DirtyTracker::default();
     runner.drain_messages_and_commands(&mut dirty).unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
@@ -14508,24 +14452,17 @@ fn queued_keys_update_once_each_and_present_one_frame() {
         runner.render(&mut terminal).unwrap();
 
         // The whole string arrives in one read, as an unbracketed paste does.
-        let (tx, rx) = std::sync::mpsc::channel();
-        for ch in TYPED.chars() {
-            tx.send(super::RunnerEvent::Terminal(c_key(ch))).unwrap();
-        }
+        let mut input = super::input_queue::tests::queue(TYPED.chars().map(c_key));
 
         // The event loop's per-event steps: dispatch, drain the update, then draw unless more
         // keyboard input is already queued.
-        let mut pending_event = None;
         let mut presented = 0;
         let mut reconciled_value = Vec::new();
-        while let Some(event) = pending_event
-            .take()
-            .or_else(|| super::try_recv_channel(Some(&rx)).unwrap())
-        {
-            let super::RunnerEvent::Terminal(CEvent::Key(k)) = event else {
+        while let Some(event) = input.wait(Duration::ZERO).unwrap() {
+            let super::RunnerEvent::Host(HostEvent::Key(k)) = event else {
                 panic!("only keys were queued");
             };
-            runner.dispatch_layered_key(super::to_key_event(k).unwrap());
+            runner.dispatch_layered_key(k);
             let mut dirty = DirtyTracker::default();
             runner.drain_messages_and_commands(&mut dirty).unwrap();
             let level = dirty.level();
@@ -14533,11 +14470,7 @@ fn queued_keys_update_once_each_and_present_one_frame() {
 
             runner.frame_rendered = false;
             runner.host_frame_presented = false;
-            if super::keyboard_input_queued(&mut pending_event, || {
-                super::try_recv_channel(Some(&rx))
-            })
-            .unwrap()
-            {
+            if input.keyboard_is_next().unwrap() {
                 assert_eq!(
                     runner
                         .reconcile_for_queued_input(&mut terminal, level)
@@ -14570,52 +14503,6 @@ fn queued_keys_update_once_each_and_present_one_frame() {
         };
         assert_eq!(&*node.value, TYPED);
     }
-}
-
-#[test]
-fn only_queued_keyboard_input_holds_back_a_frame() {
-    let empty = || Ok(None);
-    let mut pending_event = None;
-    assert!(
-        !super::keyboard_input_queued(&mut pending_event, empty).unwrap(),
-        "a lone key with nothing behind it draws at once"
-    );
-
-    for (event, batched) in [
-        (c_key('k'), true),
-        (CEvent::Paste("text".into()), true),
-        (
-            c_mouse(CMouseEventKind::Down(CMouseButton::Left), 1, 1),
-            false,
-        ),
-        (CEvent::Resize(80, 24), false),
-        (CEvent::FocusLost, false),
-    ] {
-        let mut pending_event = None;
-        let queued = super::RunnerEvent::Terminal(event.clone());
-        assert_eq!(
-            super::keyboard_input_queued(&mut pending_event, || Ok(Some(queued.clone()))).unwrap(),
-            batched,
-            "{event:?}"
-        );
-        assert_eq!(
-            pending_event,
-            Some(queued),
-            "the event waits for the next pass"
-        );
-    }
-
-    // An event a coalescing loop already set aside counts without another receive.
-    let mut pending_event = Some(super::RunnerEvent::Terminal(c_key('p')));
-    assert!(
-        super::keyboard_input_queued(&mut pending_event, || panic!("must not receive")).unwrap()
-    );
-    assert!(
-        !super::keyboard_input_queued(&mut Some(super::RunnerEvent::Command), || panic!(
-            "must not receive"
-        ))
-        .unwrap()
-    );
 }
 
 #[test]
@@ -14707,10 +14594,10 @@ fn test_backend_pumps_a_render_on_set_theme_even_with_update_none() {
     let mut backend = crate::TestBackend::new(QuietThemeSwitch);
     backend.render();
 
-    backend.core.ctx.link().send(Theme::nord());
+    backend.runner.core.ctx.link().send(Theme::nord());
     assert!(backend.pump().expect("pump"));
     assert_eq!(backend.theme(), &Theme::nord());
-    assert_eq!(backend.core.ctx.theme(), Theme::nord());
+    assert_eq!(backend.runner.core.ctx.theme(), Theme::nord());
 }
 
 struct InitThemeComponent {
@@ -14768,8 +14655,8 @@ fn set_theme_from_init_applies_to_first_frame_and_updates_theme_ref_synchronousl
     );
 
     // Two queued messages in one drain: the second must see the theme the first installed.
-    backend.core.ctx.link().send(Theme::nord());
-    backend.core.ctx.link().send(Theme::tokyo_night());
+    backend.runner.core.ctx.link().send(Theme::nord());
+    backend.runner.core.ctx.link().send(Theme::tokyo_night());
     assert!(backend.pump().expect("pump"));
     assert_eq!(backend.theme(), &Theme::tokyo_night());
     assert_eq!(
@@ -15084,7 +14971,7 @@ fn four_step_nested_init_theme_chain_stabilizes_on_first_frame() {
     let expected_fg = expected.primary.resolved_fg().unwrap();
     assert_eq!(backend.theme(), &expected);
     assert!(
-        !backend.core.take_full_repaint_request(),
+        !backend.runner.core.take_full_repaint_request(),
         "stabilized chain leaves no pending repaint request"
     );
 
@@ -15524,6 +15411,8 @@ fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
             paint_glyph_caches: None,
             copy_feedback: None,
             copy_feedback_style: Style::default(),
+            extras: Default::default(),
+            images: Default::default(),
         };
         terminal
             .draw(|frame| {
@@ -15980,4 +15869,57 @@ fn stationary_drag_drop_autoscroll_follows_reconciled_tree() {
     assert!(!runner.stationary_drag_autoscroll_pending());
     assert!(!runner.tick_stationary_drag_autoscroll());
     assert_eq!(scroll_view_offset(&runner, right_sv), after_replace);
+}
+
+/// A deadline the ticks leave behind at or before now would turn the loop without end.
+#[test]
+fn every_deadline_is_moved_past_by_the_tick_it_is_for() {
+    use crate::Mockup;
+    use crate::widgets::{Input, Spinner, VStack};
+
+    let component = || {
+        Mockup::new(|| {
+            VStack::new()
+                .child(Spinner::new())
+                .child(
+                    Input::new("text")
+                        .caret_shape(crate::style::CaretShape::Bar)
+                        .caret_blinking(true),
+                )
+                .into()
+        })
+    };
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 4,
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(&mut runner, component(), viewport);
+    let input = runner.core.tree.focusables()[0];
+    runner.set_focus(input);
+    runner
+        .copy_feedback
+        .trigger(input, crate::clipboard::CopyFeedback::default());
+    // Ahead of the real clock, so that only the test moves time.
+    runner
+        .core
+        .ctx
+        .env()
+        .advance_clock(Duration::from_secs(3600));
+
+    let mut ticked = Vec::new();
+    for _ in 0..40 {
+        let mut dirty = DirtyTracker::default();
+        runner.advance_timers(&mut dirty);
+        ticked.push(dirty.is_dirty());
+        let due = until_deadline(&runner).expect("a spinner always has another frame");
+        assert!(!due.is_zero(), "a deadline was left behind");
+        runner.core.ctx.env().advance_clock(due);
+    }
+    assert!(
+        ticked.iter().filter(|dirty| **dirty).count() >= 30,
+        "waking without anything to do: {ticked:?}"
+    );
 }

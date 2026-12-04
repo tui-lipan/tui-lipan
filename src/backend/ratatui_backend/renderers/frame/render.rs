@@ -560,7 +560,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &Borde
 /// backdrop pass (or a `BOLD` from underlay text) would otherwise stay on the border of a dialog
 /// drawn over it, and only on those cells.
 fn set_border_style(cell: &mut ratatui::buffer::Cell, style: ratatui::style::Style) {
-    cell.modifier = ratatui::style::Modifier::empty();
+    crate::backend::ratatui_backend::cell_extras::clear_modifiers(cell);
     cell.set_style(style);
 }
 

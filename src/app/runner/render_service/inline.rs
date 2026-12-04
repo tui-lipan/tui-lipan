@@ -107,7 +107,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         clear_inline_transcript_surface(terminal)?;
-        self.last_frame_snapshot = None;
+        self.presentation.invalidate();
         self.scroll_diff_snapshot = None;
 
         self.flush_transcript_document_entries(terminal, document)
@@ -153,7 +153,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         clear_inline_transcript_surface(terminal)?;
-        self.last_frame_snapshot = None;
+        self.presentation.invalidate();
         self.scroll_diff_snapshot = None;
         Ok(())
     }
@@ -235,6 +235,8 @@ impl<C: Component> AppRunner<C> {
             paint_glyph_caches: Some(self.paint_glyph_caches.clone()),
             copy_feedback: None,
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
+            extras: Default::default(),
+            images: self.images.clone(),
         };
 
         let _host_palette_scope = crate::backend::ratatui_backend::common::push_render_host_palette(
@@ -385,7 +387,7 @@ impl<C: Component> AppRunner<C> {
         if let Ok(size) = terminal.size() {
             self.surface.inline.last_terminal_size = (size.width, size.height);
         }
-        self.last_frame_snapshot = None;
+        self.presentation.invalidate();
         self.scroll_diff_snapshot = None;
         self.last_scroll_frames.clear();
         Ok(())

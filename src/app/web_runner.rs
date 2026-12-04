@@ -45,7 +45,9 @@ use crate::capture::CapturedFrame;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use crate::clipboard::WebClipboardProvider;
 use crate::core::component::Component;
-use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
+use crate::core::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, KeyText, MouseEvent, PhysicalKey,
+};
 use crate::style::Rect;
 use crate::test_backend::TestBackend;
 
@@ -91,12 +93,21 @@ impl<C: Component> WebTerminal<C> {
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
             backend
+                .runner
                 .core
                 .ctx
                 .env()
                 .clipboard
                 .replace_provider(Box::new(WebClipboardProvider::new()));
         }
+        // A page shows frames and no more.
+        backend
+            .runner
+            .core
+            .ctx
+            .env()
+            .host
+            .set_services(Box::new(()));
         let _ = backend.pump()?;
         let mut s = Self {
             backend,
@@ -135,6 +146,7 @@ impl<C: Component> WebTerminal<C> {
 
     pub fn prime_clipboard_text(&mut self, text: String) {
         self.backend
+            .runner
             .core
             .ctx
             .env()
@@ -176,16 +188,14 @@ impl<C: Component> WebTerminal<C> {
 
     pub fn set_effect_phase(&mut self, phase: u64) {
         self.effect_phase = phase;
-        self.backend.core.set_effect_phase(phase);
+        self.backend.runner.core.set_effect_phase(phase);
     }
 
     fn paint_now(&mut self) -> Result<()> {
         self.effect_phase = self.effect_phase.wrapping_add(1);
-        self.backend.core.set_effect_phase(self.effect_phase);
-        self.backend.core.ensure_valid_commit()?;
-        let frame = self
-            .backend
-            .capture_frame_with_effect_phase(self.effect_phase);
+        self.backend.runner.core.set_effect_phase(self.effect_phase);
+        self.backend.runner.core.ensure_valid_commit()?;
+        let frame = self.backend.capture_frame();
         xterm_write(&self.term, &frame.to_ansi_diff(self.prev_frame.as_ref()));
         self.prev_frame = Some(frame);
         Ok(())
@@ -206,7 +216,7 @@ fn keyboard_event_to_key_event(ev: &web_sys::KeyboardEvent) -> Option<KeyEvent> 
         alt: ev.alt_key(),
         shift: ev.shift_key(),
         super_key: ev.meta_key(),
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
     let key = ev.key();
     let code = match key.as_str() {
@@ -242,5 +252,23 @@ fn keyboard_event_to_key_event(ev: &web_sys::KeyboardEvent) -> Option<KeyEvent> 
         }
         _ => return None,
     };
-    Some(KeyEvent { code, mods })
+    let text = match code {
+        KeyCode::Char(ch) if !mods.ctrl && !mods.alt && !mods.super_key => KeyText::from_char(ch),
+        _ => KeyText::EMPTY,
+    };
+    let kind = if ev.repeat() {
+        KeyEventKind::Repeat
+    } else {
+        KeyEventKind::Press
+    };
+    Some(
+        KeyEvent::new(code, mods)
+            .with_kind(kind)
+            .with_physical(PhysicalKey::from_code(&ev.code()))
+            .with_text(text)
+            .with_locks(KeyLocks {
+                caps_lock: ev.get_modifier_state("CapsLock"),
+                num_lock: ev.get_modifier_state("NumLock"),
+            }),
+    )
 }

@@ -2534,7 +2534,7 @@ pub(super) fn vim_load_register(
     {
         return Some(value.clone());
     }
-    match clipboard.read_clipboard_text() {
+    match clipboard.paste(|clipboard| clipboard.read_clipboard_text()) {
         Ok(text) if !text.is_empty() => Some(VimRegisterValue {
             linewise: text.ends_with('\n'),
             text,

@@ -209,10 +209,7 @@ fn backend(kind: Kind, animation: VisibilityAnimation) -> TestBackend<Host> {
 }
 fn enter(backend: &mut TestBackend<Host>) {
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .unwrap();
     backend.pump().unwrap();
 }

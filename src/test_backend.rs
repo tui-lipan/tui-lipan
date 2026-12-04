@@ -1,57 +1,19 @@
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use crate::Result;
-use crate::app::context::{App, FocusPolicy, TextAreaNewlineBinding};
-use crate::app::copy_feedback::CopyFeedbackState;
-use crate::app::input::command_registry::CommandShortcutResult;
-use crate::app::input::focus;
-use crate::app::input::handlers::KeyCtx;
-use crate::app::input::key_dispatch::{
-    CommandDispatchState, DispatchOps, DispatchOutcome, FrameworkDispatch,
-    TerminalPreflightDispatch,
-};
-use crate::app::input::keyboard;
-use crate::app::input::keymap::{Action, Keymap, KeymapConfig, KeymapRuntime};
-use crate::app::input::runtime_dispatch::{
-    FrameworkSideEffect, RuntimeKeyDispatchConfig, RuntimeKeyDispatchOutcome,
-    RuntimeKeyDispatchState, make_key_ctx, outcome_to_dispatch_result,
-    selection_clipboard_shortcut,
-};
-use crate::app::interaction_state::{DragState, MouseTrackingState, WidgetState};
-use crate::core::nested::ComponentEvent;
-
-use crate::app::focus_service::{self, FocusRefs, FocusStackEntry, OverlayKey};
+use crate::app::AppRunner;
+use crate::app::context::{App, InlineHeight, InlineStartupPolicy, ScreenBackground, SurfaceMode};
+use crate::app::focus_service;
 use crate::app::input::focus::FocusDirection;
+use crate::app::interaction_state::{DirtyLevel, DirtyTracker};
 use crate::callback::Link;
 use crate::capture::CapturedFrame;
-use crate::clipboard::ClipboardConfig;
 use crate::core::component::Component;
 use crate::core::element::{Element, Key};
-use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
-use crate::core::node::{NodeId, OverlayRoot};
+use crate::core::event::{KeyEvent, KeyMods, MouseEvent};
+use crate::core::node::NodeId;
 use crate::core::runtime_env::TranscriptEntry;
-use crate::layout::tag::Tag;
-
-/// Borrow `TestBackend`'s focus fields for the shared focus service.
-///
-/// A method would borrow all of `self`, leaving no way to also pass
-/// `&self.core.tree`; expanding at the call site keeps the borrows field-disjoint.
-macro_rules! focus_refs {
-    ($this:ident) => {
-        FocusRefs {
-            policy: $this.focus_policy,
-            focused: &mut $this.focused,
-            focused_key: &mut $this.focused_key,
-            focused_tag: &mut $this.focused_tag,
-            focus_stack: &mut $this.focus_stack,
-            unclassified_focus_request: &mut $this.unclassified_focus_request,
-            deferred_outside_focus: &mut $this.deferred_outside_focus,
-        }
-    };
-}
-use crate::runtime::{FocusRequest, RuntimeCore};
+use crate::host::{PixelSize, PresentOutcome, PresentationFrame};
 use crate::style::Rect;
 
 const DEFAULT_VIEWPORT: Rect = Rect {
@@ -63,8 +25,8 @@ const DEFAULT_VIEWPORT: Rect = Rect {
 
 /// Headless runtime for unit-testing components.
 ///
-/// `TestBackend` runs the same reconciliation, nested-component expansion, and message processing as
-/// `AppRunner`, but without entering terminal raw mode or rendering via a backend.
+/// `TestBackend` drives the [`AppRunner`](crate::AppRunner) an app runs on, without a terminal and
+/// one call at a time: input, focus, messages and layout are the app's own.
 ///
 /// This is intended for:
 /// - verifying state transitions in response to messages
@@ -72,30 +34,8 @@ const DEFAULT_VIEWPORT: Rect = Rect {
 /// - exercising `Command` scheduling and message routing
 /// - testing keyboard-driven flows via [`send_key`](Self::send_key)
 pub struct TestBackend<C: Component> {
-    pub(crate) core: crate::session::SessionEngine<C>,
-    pub(crate) focused: Option<NodeId>,
-    pub(crate) focused_key: Option<Key>,
-    pub(crate) focused_tag: Option<Tag>,
-    pub(crate) focus_policy: FocusPolicy,
-    window_focused: bool,
-    held_modifiers: KeyMods,
-    keymap: Keymap,
-    keymap_runtime: KeymapRuntime,
-    text_area_newline_binding: TextAreaNewlineBinding,
-    pub(crate) widgets: WidgetState,
-    last_post_reconcile_epoch: u32,
-    focus_stack: Vec<FocusStackEntry>,
-    unclassified_focus_request: Option<Key>,
-    deferred_outside_focus: Option<Key>,
-    last_notified_focus: Option<crate::app::focus_service::NotifiedFocus>,
-    pub(crate) mouse: MouseTrackingState,
-    pub(crate) drag: DragState,
-    pub(crate) copy_feedback: CopyFeedbackState,
-    pub(crate) screen_background: Option<crate::style::Style>,
-    key_dispatch_config: RuntimeKeyDispatchConfig,
-    key_dispatch_state: RuntimeKeyDispatchState,
-    framework_effects: Vec<FrameworkSideEffect>,
-    host_title: Option<String>,
+    pub(crate) runner: AppRunner<C>,
+    host: crate::host::RecordingHost,
 }
 
 impl<C> TestBackend<C>
@@ -182,115 +122,36 @@ where
     }
 
     fn new_with_app_inner(
-        app: App,
+        mut app: App,
         component: C,
         props: C::Properties,
         inline_transcript_mode: bool,
         clock_mode: crate::automation::ClockMode,
         viewport: Rect,
     ) -> Self {
-        let clipboard_provider = app.clipboard_provider;
-        let clipboard_reporter = app.clipboard_reporter.clone();
-        let mouse_capture = Rc::new(Cell::new(app.mouse_enabled.unwrap_or(true)));
-        let mut core = if inline_transcript_mode {
-            RuntimeCore::new_test_transcript(
-                component,
-                props,
-                viewport,
-                app.theme.clone(),
-                mouse_capture,
-            )
-        } else {
-            RuntimeCore::new_test_with_clock(
-                component,
-                props,
-                viewport,
-                app.theme.clone(),
-                app.surface_mode,
-                mouse_capture,
-                clock_mode,
-            )
-        };
-        core.system_theme = app.system_theme;
-        if let Some(provider) = clipboard_provider {
-            core.ctx.env().clipboard.replace_provider(provider);
+        app.clipboard_provider
+            .get_or_insert_with(|| Box::new(crate::clipboard::TestClipboard));
+        app.mouse_enabled.get_or_insert(true);
+        app.screen_background = ScreenBackground::Transparent;
+        if inline_transcript_mode {
+            app.surface_mode = SurfaceMode::InlineTranscript {
+                height: InlineHeight::Fixed(8),
+                startup: InlineStartupPolicy::PreserveHost,
+            };
         }
-        core.ctx.env().clipboard.replace_reporter(
-            crate::app::context::clipboard_reporter_with_handler(
-                clipboard_reporter,
-                app.clipboard_error_handler.clone(),
-                core.overlay_manager.clone(),
-            ),
+        let host = crate::host::RecordingHost::default();
+        let mut runner = AppRunner::with_clock(
+            app,
+            component,
+            props,
+            clock_mode,
+            #[cfg(feature = "devtools")]
+            None,
         );
-        let clipboard_config = crate::clipboard::normalize_config_for_primary_support(
-            app.clipboard_config.clone(),
-            core.ctx.env().clipboard.supports_primary_selection(),
-        );
-        *core.ctx.env().clipboard_config.borrow_mut() = clipboard_config.clone();
-        let mut keymap_config = KeymapConfig::from_clipboard_config(&clipboard_config);
-        if let Some(path) = app.keymap_path.clone() {
-            keymap_config = keymap_config.keymap_path(path);
-        }
-        keymap_config = keymap_config
-            .framework_keymap(app.framework_keymap.clone())
-            .user_keymap_policy(app.user_keymap_policy);
-        let keymap = Keymap::new(keymap_config);
-        let keymap_runtime = KeymapRuntime::new(&keymap);
-        let command_registry = core.ctx.command_registry();
-        let key_dispatch_state =
-            RuntimeKeyDispatchState::new(&command_registry, app.command_conflict_policy);
-        core.ctx
-            .env()
-            .command_chord_reveal_delay
-            .set(app.command_chord_reveal_delay);
-        core.ctx.env().cursor_trail.set(app.cursor_trail);
-        core.ctx
-            .env()
-            .scroll_wheel_multiplier
-            .set(app.scroll_wheel_multiplier.max(1));
-        let key_dispatch_config = RuntimeKeyDispatchConfig {
-            focus_policy: app.focus_policy,
-            key_dispatch_policy: app.key_dispatch_policy,
-            terminal_key_policy: app.terminal_key_policy,
-            command_conflict_policy: app.command_conflict_policy,
-            chord_mismatch_policy: app.chord_mismatch_policy,
-        };
-        let last_mouse = core.ctx.env().last_mouse.clone();
-        let drag = DragState::with_clock(core.ctx.env().clock.clone());
-        let copy_feedback = CopyFeedbackState::new(core.ctx.env().clock.clone());
-
-        let mut backend = Self {
-            core: core.into(),
-            focused: None,
-            focused_key: None,
-            focused_tag: None,
-            focus_policy: app.focus_policy,
-            window_focused: true,
-            held_modifiers: KeyMods::NONE,
-            keymap,
-            keymap_runtime,
-            text_area_newline_binding: app.text_area_newline_binding,
-            widgets: WidgetState::default(),
-            last_post_reconcile_epoch: 0,
-            focus_stack: Vec::new(),
-            unclassified_focus_request: None,
-            deferred_outside_focus: None,
-            last_notified_focus: None,
-            mouse: MouseTrackingState::with_pointer_cell(last_mouse),
-            drag,
-            copy_feedback,
-            screen_background: None,
-            key_dispatch_config,
-            key_dispatch_state,
-            framework_effects: Vec::new(),
-            host_title: app.title.clone(),
-        };
-
-        backend.core.init();
-        backend.sync_runtime_config_after_init();
-        backend.drain_copy_feedback_requests();
-        backend.render();
-        backend
+        let env = runner.core.ctx.env();
+        env.host.set_services(Box::new(host.clone()));
+        runner.start_off_screen(viewport);
+        Self { runner, host }
     }
 
     fn new_with_props_inner(
@@ -313,7 +174,7 @@ where
     /// [`Context::follow_system_theme`](crate::Context::follow_system_theme), or host palette
     /// reports.
     pub fn theme(&self) -> &crate::style::Theme {
-        &self.core.theme
+        &self.runner.core.theme
     }
 
     /// Simulate a host terminal palette report (as OSC 4/10/11 replies deliver at runtime).
@@ -326,18 +187,10 @@ where
         &mut self,
         colors: crate::style::HostTerminalColors,
     ) -> Result<bool> {
-        if !self.core.ctx.env().set_host_terminal_colors(Some(colors)) {
+        if !self.runner.apply_host_terminal_colors(colors, false) {
             return Ok(false);
         }
-        if self.core.system_theme {
-            self.core
-                .set_app_theme(crate::Theme::from_host_colors(colors), false);
-        }
-        self.core
-            .broadcast_component_event(ComponentEvent::HostTheme);
-        self.sync_theme_request(false);
-        let pump_dirty = self.pump()?;
-        if !pump_dirty {
+        if !self.pump()? {
             self.render();
         }
         Ok(true)
@@ -349,14 +202,10 @@ where
     /// cache, invokes mounted components' [`Component::on_host_theme_changed`] callback, drains
     /// messages already available, and renders.
     pub fn set_host_color_scheme(&mut self, scheme: crate::style::ColorScheme) -> Result<bool> {
-        if !self.core.ctx.env().set_host_color_scheme(scheme) {
+        if !self.runner.apply_host_color_scheme(scheme) {
             return Ok(false);
         }
-        self.core
-            .broadcast_component_event(ComponentEvent::HostTheme);
-        self.sync_theme_request(false);
-        let pump_dirty = self.pump()?;
-        if !pump_dirty {
+        if !self.pump()? {
             self.render();
         }
         Ok(true)
@@ -367,31 +216,36 @@ where
     /// [`App::title`], else `None`. The mount's own first render counts, so a title set from
     /// `init()` is already here when construction returns.
     pub fn host_title(&self) -> Option<&str> {
-        self.host_title.as_deref()
+        self.runner.title.as_deref()
+    }
+
+    /// What the app asked the simulated host for since the last call, in order.
+    pub fn take_host_calls(&self) -> Vec<crate::host::HostCall> {
+        self.host.take()
     }
 
     /// The [`CursorTrail`](crate::CursorTrail) the runner would draw, as set by
     /// [`App::cursor_trail`] or [`Context::set_cursor_trail`](crate::Context::set_cursor_trail).
     /// Headless rendering draws no trail; this reports what the app asked for.
     pub fn cursor_trail(&self) -> Option<crate::CursorTrail> {
-        self.core.ctx.env().cursor_trail.get()
+        self.runner.core.ctx.env().cursor_trail.get()
     }
 
     /// Whether the app called [`Context::skip_cursor_trail`](crate::Context::skip_cursor_trail)
     /// since this was last asked, clearing the request. Headless rendering draws no trail, so the
     /// request stays pending until a test takes it.
     pub fn take_cursor_trail_skip(&mut self) -> bool {
-        self.core.ctx.env().cursor_trail_skip.replace(false)
+        self.runner.core.ctx.env().cursor_trail_skip.replace(false)
     }
 
     /// Returns the current viewport used for layout.
     pub fn viewport(&self) -> Rect {
-        self.core.viewport()
+        self.runner.core.viewport()
     }
 
     /// Returns whether the simulated host terminal/window has focus.
     pub fn window_focused(&self) -> bool {
-        self.window_focused
+        self.runner.focus.window_focused
     }
 
     /// Say whether the simulated host speaks the drag-and-drop protocol.
@@ -399,7 +253,8 @@ where
     /// Off by default, as in a terminal that did not answer the startup query; while off,
     /// [`HostDragAndDrop`](crate::dnd::HostDragAndDrop) drops what the app sends.
     pub fn set_host_drag_and_drop_supported(&mut self, supported: bool) {
-        self.core
+        self.runner
+            .core
             .ctx
             .env()
             .host_drag_and_drop
@@ -411,7 +266,7 @@ where
     /// Calls [`Component::on_host_drag_and_drop`], runs its command, drains messages already
     /// available, and renders when an update asks for it. Returns whether anything re-rendered.
     pub fn host_drag_and_drop(&mut self, event: crate::dnd::TaggedEvent) -> Result<bool> {
-        let (level, _started) = self.core.on_host_drag_and_drop(event);
+        let (level, _started) = self.runner.core.on_host_drag_and_drop(event);
         let pump_dirty = self.pump()?;
         let dirty = !matches!(level, crate::UpdateLevel::None);
         if dirty && !pump_dirty {
@@ -425,8 +280,8 @@ where
     /// Includes the registration to offer drags while a widget on screen offers one, as the runner
     /// sends it between frames.
     pub fn take_host_drag_and_drop_output(&mut self) -> Vec<u8> {
-        self.core.sync_host_drag_offering();
-        self.core.ctx.env().host_drag_and_drop.take_output()
+        self.runner.core.sync_host_drag_offering();
+        self.runner.core.ctx.env().host_drag_and_drop.take_output()
     }
 
     /// Simulate a host terminal/window focus transition.
@@ -437,33 +292,14 @@ where
     /// remain asynchronous; call [`Self::pump`] later to process messages they produce. This does
     /// not affect widget focus.
     pub fn set_window_focused(&mut self, focused: bool) -> Result<bool> {
-        if self.window_focused == focused {
+        let mut dirty = DirtyTracker::default();
+        if !self.runner.set_window_focused(focused, &mut dirty) {
             return Ok(false);
         }
-
-        self.window_focused = focused;
-        let mut lifecycle_dirty = false;
         if !focused {
-            lifecycle_dirty |= {
-                let overlays = std::rc::Rc::clone(&self.core.overlay_manager);
-                crate::app::input::mouse::release_pointer_hover(
-                    &mut self.mouse,
-                    &mut self.core.tree,
-                    &mut overlays.borrow_mut(),
-                )
-            };
+            self.runner.set_held_modifiers(KeyMods::NONE, &mut dirty);
         }
-        self.core
-            .broadcast_component_event(ComponentEvent::WindowFocus(focused));
-        if !focused && !self.held_modifiers.is_empty() {
-            self.held_modifiers = KeyMods::NONE;
-            self.core
-                .broadcast_component_event(ComponentEvent::Modifiers(KeyMods::NONE));
-        }
-        let pump_dirty = self.pump()?;
-        if lifecycle_dirty && !pump_dirty {
-            self.render();
-        }
+        self.show(dirty)?;
         Ok(true)
     }
 
@@ -473,30 +309,26 @@ where
     /// value and applies the returned updates. This models enhanced-keyboard modifier press/release
     /// events; use [`Self::send_key`] for ordinary combined key events.
     pub fn set_held_modifiers(&mut self, modifiers: KeyMods) -> Result<bool> {
-        if self.held_modifiers == modifiers {
-            return Ok(false);
-        }
-
-        self.held_modifiers = modifiers;
-        self.core
-            .broadcast_component_event(ComponentEvent::Modifiers(modifiers));
-        self.pump()?;
-        Ok(true)
+        let mut dirty = DirtyTracker::default();
+        let changed = self.runner.set_held_modifiers(modifiers, &mut dirty);
+        self.show(dirty)?;
+        Ok(changed)
     }
 
     /// Returns whether the app currently requests standalone modifier-key reports.
     pub fn modifier_key_reporting_enabled(&self) -> bool {
-        self.core.ctx.modifier_key_reporting_enabled()
+        self.runner.core.ctx.modifier_key_reporting_enabled()
     }
 
     #[allow(missing_docs)]
     pub fn transcript_history_len(&self) -> usize {
-        self.core.transcript_history_snapshot().len()
+        self.runner.core.transcript_history_snapshot().len()
     }
 
     #[allow(missing_docs)]
     pub fn transcript_replay_summary(&self, include_live_viewport: bool) -> Vec<String> {
-        self.core
+        self.runner
+            .core
             .transcript_replay_document(include_live_viewport)
             .iter()
             .map(summarize_transcript_entry)
@@ -505,68 +337,55 @@ where
 
     /// Set the viewport used for layout.
     pub fn set_viewport(&mut self, viewport: Rect) {
-        self.core.set_viewport(viewport);
+        self.runner.core.set_viewport(viewport);
     }
 
     /// Returns a cloneable link to the root component.
     pub fn link(&self) -> Link<C::Message> {
-        self.core.ctx.link().clone()
+        self.runner.core.ctx.link().clone()
     }
 
     /// Borrow the mounted component instance.
     pub fn component(&self) -> &C {
-        &self.core.component
+        &self.runner.core.component
     }
 
     /// Mutably borrow the mounted component instance.
     pub fn component_mut(&mut self) -> &mut C {
-        &mut self.core.component
+        &mut self.runner.core.component
     }
 
     /// Borrow the component state.
     pub fn state(&self) -> &C::State {
-        &self.core.ctx.state
+        &self.runner.core.ctx.state
     }
 
     /// Mutably borrow the component state.
     pub fn state_mut(&mut self) -> &mut C::State {
-        &mut self.core.ctx.state
+        &mut self.runner.core.ctx.state
     }
 
     /// Returns the currently focused node, if any.
     pub fn focused(&self) -> Option<NodeId> {
-        self.focused
+        self.runner.focus.focused
     }
 
     /// Manually set which node has focus.
     pub fn set_focused(&mut self, id: NodeId) {
-        self.set_focused_silent(id);
-        focus_service::release_closing_saves(&self.core.tree, &mut self.focus_stack);
-        self.notify_focus_change();
-    }
-
-    fn set_focused_silent(&mut self, id: NodeId) {
-        self.focused = Some(id);
-        self.focused_key = self.core.tree.node(id).key.clone();
-        self.focused_tag = Some(crate::layout::tag::tag_of_node(self.core.tree.node(id)));
+        self.runner.move_focus(id);
     }
 
     /// Clear focus and its remembered keyed target.
     ///
-    /// A later render under [`FocusPolicy::Auto`] restores the default focus target.
+    /// A later render under [`FocusPolicy::Auto`](crate::FocusPolicy::Auto) restores the default focus target.
     pub fn blur(&mut self) {
-        self.focused = None;
-        self.focused_key = None;
-        self.focused_tag = None;
-        self.unclassified_focus_request = None;
-        self.deferred_outside_focus = None;
-        focus_service::release_closing_saves(&self.core.tree, &mut self.focus_stack);
-        self.notify_focus_change();
+        self.runner.blur();
     }
 
     /// Borrow the last rendered `Element` tree.
     pub fn element(&self) -> &Element {
         let element = self
+            .runner
             .core
             .cached_expanded_element
             .as_ref()
@@ -590,7 +409,7 @@ where
 
     /// Enqueue a message for the root component without processing it.
     pub fn enqueue(&self, msg: C::Message) {
-        self.core.ctx.link().send(msg);
+        self.runner.core.ctx.link().send(msg);
     }
 
     /// Enqueue a message and process the runtime until idle.
@@ -608,9 +427,10 @@ where
     /// whole window.
     pub fn update_level(&mut self, msg: C::Message) -> Result<crate::UpdateLevel> {
         let level = self
+            .runner
             .core
             .update_from_boxed(crate::callback::ScopeId(1), Box::new(msg))?;
-        self.sync_runtime_keymap_config();
+        self.runner.sync_runtime_keymap_config();
         Ok(level)
     }
 
@@ -628,7 +448,7 @@ where
     /// handled; that work is not counted here so browser embeddings can use the return value for
     /// `preventDefault` without stealing shortcuts when unrelated updates flush.
     pub fn send_key(&mut self, key: KeyEvent) -> Result<bool> {
-        self.dispatch_key_event(key, false)
+        self.press_key(key)
     }
 
     /// Inject a terminal's auto-repeat of a held key, as the Kitty keyboard protocol reports it.
@@ -637,261 +457,23 @@ where
     /// [`CommandBuilder::repeatable(false)`](crate::CommandBuilder::repeatable) is consumed
     /// without running the command.
     pub fn send_key_repeat(&mut self, key: KeyEvent) -> Result<bool> {
-        self.dispatch_key_event(key, true)
+        self.press_key(key.with_kind(crate::KeyEventKind::Repeat))
     }
 
-    fn dispatch_key_event(&mut self, key: KeyEvent, repeat: bool) -> Result<bool> {
-        self.sync_runtime_keymap_config();
-        let clipboard = Rc::clone(&self.core.ctx.env().clipboard);
-        let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
-        self.framework_effects.clear();
-
-        self.key_dispatch_state.release_stale_hold(key, repeat);
-
-        // Mirrors `AppRunner::dispatch_layered_key`: a focused KeyCapture sees the key first.
-        if crate::app::input::handlers::key_capture::preflight(&self.core.tree, self.focused, key) {
-            self.keymap_runtime.reset();
-            self.reset_command_chord();
-            let pump_dirty = self.pump()?;
-            if !pump_dirty {
-                self.render();
-            }
-            return Ok(true);
-        }
-
-        // Mirrors `AppRunner::dispatch_layered_key_event`: a held shortcut keeps its repeats.
-        let registry = self.core.ctx.command_registry();
-        let focused_terminal = self
-            .focused
-            .is_some_and(|id| self.core.tree.is_valid(id) && self.focused_is_terminal(id));
-        let commands_allowed = crate::app::input::runtime_dispatch::focus_allows_commands(
-            focused_terminal,
-            self.key_dispatch_config.terminal_key_policy,
-        ) && !focus_service::overlay_blocks_commands(
-            &self.core.tree,
-            self.focused,
-            matches!(key.code, KeyCode::Esc),
-        );
-        if self
-            .key_dispatch_state
-            .dispatch_held_repeat(key, repeat, commands_allowed, &registry)
-        {
-            if !self.pump()? {
-                self.render();
-            }
-            return Ok(true);
-        }
-
-        // Mirrors `AppRunner::dispatch_layered_key`: a cancelling Esc is consumed, so tests see the
-        // same thing production does rather than a stray `ESC` reaching the focused widget.
-        if matches!(key.code, KeyCode::Esc) && self.reset_command_chord() {
-            self.render();
-            return Ok(true);
-        }
-
-        let focus = if self
-            .focused
-            .is_some_and(|id| self.core.tree.is_valid(id) && self.focused_is_terminal(id))
-        {
-            crate::app::input::key_dispatch::FocusKind::Terminal
-        } else {
-            crate::app::input::key_dispatch::FocusKind::Widget
-        };
-
-        let mut chord_text_action = None;
-        if focus == crate::app::input::key_dispatch::FocusKind::Widget {
-            use crate::app::input::keymap::KeymapRuntimeResult;
-            match self.keymap_runtime.feed(key) {
-                KeymapRuntimeResult::Pending => return Ok(true),
-                KeymapRuntimeResult::Matched(binding) if binding.is_chord => {
-                    if binding.action == Action::Quit {
-                        self.core.ctx.quit();
-                        let _ = self.pump()?;
-                        return Ok(true);
-                    }
-                    if binding.action == Action::DismissOverlay && self.handle_overlay_escape() {
-                        let _ = self.pump()?;
-                        self.render();
-                        return Ok(true);
-                    }
-                    if !binding.action.runs_in_text_widget() {
-                        return Ok(true);
-                    }
-                    chord_text_action = Some(binding.action);
-                }
-                KeymapRuntimeResult::Matched(_) | KeymapRuntimeResult::None => {}
-            }
-        } else {
-            self.keymap_runtime.reset();
-        }
-
-        let selection_handled = chord_text_action.is_none() && {
-            let mut key_ctx = make_key_ctx(
-                Some(&self.widgets.read_only_selection),
-                &mut self.widgets.input_history,
-                &mut self.widgets.textarea_history,
-                &mut self.widgets.text_area_vim_state,
-                &mut self.widgets.hex_history,
-                &mut self.widgets.hex_pending_edit,
-                &self.keymap,
-                self.text_area_newline_binding,
-                &clipboard,
-                &clipboard_config,
-                &mut self.copy_feedback,
-            );
-            selection_clipboard_shortcut(&mut self.core.tree, self.focused, &mut key_ctx, key)
-        };
-        if selection_handled {
-            let pump_dirty = self.pump()?;
-            if !pump_dirty {
-                self.render();
-            }
-            return Ok(true);
-        }
-
-        let dismiss_handled = self
-            .keymap
-            .matches(key)
-            .iter()
-            .any(|binding| binding.action == Action::DismissOverlay)
-            && self.handle_overlay_escape();
-        if dismiss_handled {
-            let _ = self.pump()?;
-            self.render();
-            return Ok(true);
-        }
-
-        if self.top_capturing_overlay_is_empty() {
-            if self
-                .keymap
-                .matches(key)
-                .iter()
-                .any(|binding| binding.action == Action::Quit)
-            {
-                self.core.ctx.quit();
-                let _ = self.pump()?;
-            }
-            return Ok(true);
-        }
-
-        if self
-            .core
-            .tree
-            .top_capturing_overlay()
-            .is_some_and(|overlay| overlay.captures_focus)
-            && self.focused.is_none()
-            && !matches!(key.code, KeyCode::Esc)
-        {
-            return Ok(true);
-        }
-
-        if focus == crate::app::input::key_dispatch::FocusKind::Terminal {
-            self.keymap_runtime.reset();
-        }
-        let key_dispatch_config = self.key_dispatch_config;
-
-        let TestBackend {
-            core,
-            focused,
-            focused_key,
-            focused_tag,
-            focus_stack,
-            unclassified_focus_request,
-            deferred_outside_focus,
-            keymap,
-            keymap_runtime,
-            text_area_newline_binding,
-            widgets:
-                WidgetState {
-                    input_history,
-                    textarea_history,
-                    text_area_vim_state,
-                    hex_history,
-                    hex_pending_edit,
-                    ..
-                },
-            key_dispatch_state,
-            framework_effects,
-            copy_feedback,
-            ..
-        } = self;
-
-        let command_registry = core.ctx.command_registry();
-        let mut key_ctx = KeyCtx {
-            read_only_selection: None,
-            input_history,
-            textarea_history,
-            text_area_vim_state,
-            hex_history,
-            hex_pending_edit,
-            keymap,
-            text_area_newline_binding: *text_area_newline_binding,
-            clipboard: &clipboard,
-            clipboard_config: &clipboard_config,
-            copy_feedback,
-            dirty_override: None,
-            chord_action: None,
-        };
-
-        if let Some(action) = chord_text_action {
-            keyboard::dispatch_chord_action(&mut core.tree, *focused, action, &mut key_ctx);
-            if !self.pump()? {
-                self.render();
-            }
-            return Ok(true);
-        }
-
-        let mut ops = TestBackendDispatchOps {
-            core,
-            focused,
-            focused_key,
-            focused_tag,
-            focus_stack,
-            unclassified_focus_request,
-            deferred_outside_focus,
-            keymap,
-            keymap_runtime,
-            key_dispatch_state,
-            key_dispatch_config,
-            framework_effects,
-            command_registry,
-            repeat,
-            key_ctx: &mut key_ctx,
-            clipboard: &clipboard,
-            clipboard_config: &clipboard_config,
-        };
-        let outcome = crate::app::input::key_dispatch::dispatch_key(
-            crate::app::input::key_dispatch::DispatchRequest::new(key, focus)
-                .key_policy(key_dispatch_config.key_dispatch_policy)
-                .terminal_policy(key_dispatch_config.terminal_key_policy)
-                .chord_mismatch_policy(key_dispatch_config.chord_mismatch_policy),
-            &mut ops,
-        );
-        let dispatch = ops.finish(outcome);
-
-        if dispatch.quit {
-            self.core.ctx.quit();
-        }
-
-        let pump_dirty = self.pump()?;
-        if (dispatch.dirty || dispatch.layout_dirty || dispatch.quit) && !pump_dirty {
-            self.render();
-        }
-
-        Ok(dispatch.handled)
+    fn press_key(&mut self, key: KeyEvent) -> Result<bool> {
+        let mut dirty = DirtyTracker::default();
+        let handled = self.runner.press_key(key, &mut dirty);
+        self.show(dirty)?;
+        Ok(handled)
     }
 
-    #[cfg(feature = "terminal")]
-    fn focused_is_terminal(&self, id: NodeId) -> bool {
-        matches!(
-            self.core.tree.node(id).kind,
-            crate::core::node::NodeKind::Terminal(_)
-        )
-    }
-
-    #[cfg(not(feature = "terminal"))]
-    fn focused_is_terminal(&self, _id: NodeId) -> bool {
-        false
+    /// Run what is queued, and render if that or what went before dirtied anything.
+    fn show(&mut self, dirty: DirtyTracker) -> Result<bool> {
+        let pumped = self.pump()?;
+        if dirty.is_dirty() && !pumped {
+            self.render();
+        }
+        Ok(dirty.is_dirty() || pumped)
     }
 
     #[cfg(test)]
@@ -902,262 +484,68 @@ where
 
     #[cfg(test)]
     fn focus_for_node_by_key(&mut self, key: Key) -> bool {
-        let id = self
-            .core
-            .tree
+        let tree = &self.runner.core.tree;
+        let Some(id) = tree
             .iter()
             .find(|node| node.key.as_ref() == Some(&key))
-            .map(|node| node.id);
-        let Some(id) = id else {
+            .map(|node| node.id)
+        else {
             return false;
         };
-        if !self.core.tree.node(id).is_focusable() || self.focused == Some(id) {
+        if !tree.node(id).is_focusable() || self.focused() == Some(id) {
             return false;
         }
         self.set_focused(id);
         true
     }
 
+    /// Enter text that is not a key's alone, as an input method commits it: typed into what has the
+    /// focus, past every shortcut.
+    ///
+    /// Returns `true` if that changed anything or something rendered.
+    pub fn send_text(&mut self, text: &str) -> Result<bool> {
+        let mut dirty = DirtyTracker::default();
+        match self.runner.type_text(text) {
+            DirtyLevel::None => {}
+            _ => dirty.mark_full(),
+        }
+        self.show(dirty)
+    }
+
     /// Inject a text paste event through the same focused-widget pipeline as the real runner.
     pub fn send_paste(&mut self, text: &str) -> Result<bool> {
-        if self.top_capturing_overlay_is_empty() {
-            return Ok(true);
+        let handled = self.runner.paste(text);
+        let mut dirty = DirtyTracker::default();
+        if handled {
+            dirty.mark_full();
         }
-
-        let clipboard = Rc::clone(&self.core.ctx.env().clipboard);
-        let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
-
-        let mut key_ctx = KeyCtx {
-            read_only_selection: None,
-            input_history: &mut self.widgets.input_history,
-            textarea_history: &mut self.widgets.textarea_history,
-            text_area_vim_state: &mut self.widgets.text_area_vim_state,
-            hex_history: &mut self.widgets.hex_history,
-            hex_pending_edit: &mut self.widgets.hex_pending_edit,
-            keymap: &self.keymap,
-            text_area_newline_binding: self.text_area_newline_binding,
-            clipboard: &clipboard,
-            clipboard_config: &clipboard_config,
-            copy_feedback: &mut self.copy_feedback,
-            dirty_override: None,
-            chord_action: None,
-        };
-
-        let widget_handled = keyboard::dispatch_paste(
-            &mut self.core.tree,
-            self.focused,
-            text,
-            crate::PasteOrigin::Terminal,
-            &mut key_ctx,
-        );
-        let (handled, paste_dirty) = if widget_handled {
-            (true, false)
-        } else {
-            let result = self.core.bubble_paste(
-                self.focused,
-                self.focused_key.as_ref(),
-                text,
-                crate::PasteOrigin::Terminal,
-            );
-            (result.handled, result.dirty)
-        };
-
-        let pump_dirty = self.pump()?;
-        if (handled || paste_dirty) && !pump_dirty {
-            self.render();
-        }
-
+        self.show(dirty)?;
         Ok(handled)
-    }
-
-    pub(crate) fn paste_from_source_for_mouse(
-        &mut self,
-        source: crate::clipboard::PasteSource,
-    ) -> bool {
-        let clipboard = Rc::clone(&self.core.ctx.env().clipboard);
-        let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
-        let Some(text) =
-            crate::ui::router::read_paste_source(source, &clipboard, &clipboard_config)
-        else {
-            return false;
-        };
-
-        let focused = self.focused;
-        let mut key_ctx = make_key_ctx(
-            Some(&self.widgets.read_only_selection),
-            &mut self.widgets.input_history,
-            &mut self.widgets.textarea_history,
-            &mut self.widgets.text_area_vim_state,
-            &mut self.widgets.hex_history,
-            &mut self.widgets.hex_pending_edit,
-            &self.keymap,
-            self.text_area_newline_binding,
-            &clipboard,
-            &clipboard_config,
-            &mut self.copy_feedback,
-        );
-        if keyboard::dispatch_paste(
-            &mut self.core.tree,
-            focused,
-            &text,
-            crate::PasteOrigin::Clipboard,
-            &mut key_ctx,
-        ) {
-            return true;
-        }
-        let result = self.core.bubble_paste(
-            focused,
-            self.focused_key.as_ref(),
-            &text,
-            crate::PasteOrigin::Clipboard,
-        );
-        result.handled || result.dirty
-    }
-
-    pub(crate) fn copy_active_selection_for_mouse(
-        &mut self,
-        target: crate::clipboard::CopyOnSelect,
-        intent: keyboard::CopyIntent,
-        scope: keyboard::SelectionScope,
-    ) -> bool {
-        let clipboard = Rc::clone(&self.core.ctx.env().clipboard);
-        let clipboard_config = self.core.ctx.env().clipboard_config.borrow().clone();
-        let mut key_ctx = make_key_ctx(
-            Some(&self.widgets.read_only_selection),
-            &mut self.widgets.input_history,
-            &mut self.widgets.textarea_history,
-            &mut self.widgets.text_area_vim_state,
-            &mut self.widgets.hex_history,
-            &mut self.widgets.hex_pending_edit,
-            &self.keymap,
-            self.text_area_newline_binding,
-            &clipboard,
-            &clipboard_config,
-            &mut self.copy_feedback,
-        );
-        keyboard::copy_active_selection(&mut self.core.tree, scope, target, intent, &mut key_ctx)
     }
 
     /// Dispatch a mouse event through the same pipeline as the real runner.
     ///
     /// Returns `true` if the event was handled by any widget or component.
     pub fn send_mouse(&mut self, ev: MouseEvent) -> Result<bool> {
-        use crate::app::mouse_dispatch;
-        let bubble_dirty = mouse_dispatch::dispatch_mouse_test_backend(self, ev);
-        self.notify_focus_change();
-        let pump_dirty = self.pump()?;
-        if bubble_dirty && !pump_dirty {
-            self.render();
+        let mut dirty = DirtyTracker::default();
+        if self.runner.dispatch_mouse(ev) {
+            dirty.mark_full();
         }
-        Ok(bubble_dirty || pump_dirty)
-    }
-
-    pub(crate) fn reset_command_chord(&mut self) -> bool {
-        self.key_dispatch_state.reset_command_chord();
-        self.core
-            .ctx
-            .env()
-            .command_chord_pending_since
-            .replace(None)
-            .is_some()
-    }
-
-    /// Focus the node a pointer press on `id` targets (see `focus::pointer_focus_target`).
-    ///
-    /// Returns `true` if the focused node changed.
-    pub(crate) fn focus_for_node(&mut self, id: NodeId) -> bool {
-        if self.focus_policy == FocusPolicy::Manual {
-            return false;
-        }
-        if !self.core.tree.is_valid(id) {
-            return false;
-        }
-        if !self.core.tree.allows_pointer_focus(id) {
-            return false;
-        }
-        if focus::in_excluded_scope(&self.core.tree, id) {
-            return false;
-        }
-        let Some(target) = focus::pointer_focus_target(&self.core.tree, id) else {
-            return false;
-        };
-        if self.focused == Some(target) {
-            return false;
-        }
-        self.set_focused_silent(target);
-        focus_service::release_closing_saves(&self.core.tree, &mut self.focus_stack);
-        true
+        self.show(dirty)
     }
 
     /// Move focus to the next focusable node (Tab behavior).
     pub fn focus_next(&mut self) {
-        if self.focus_overlay_next() {
-            self.notify_focus_change();
-            return;
-        }
-
-        focus::focus_next(
-            &self.core.tree,
-            &mut self.focused,
-            &mut self.focused_key,
-            &mut self.focused_tag,
-        );
-        focus_service::release_closing_saves(&self.core.tree, &mut self.focus_stack);
-        self.notify_focus_change();
+        self.step_focus(FocusDirection::Next);
     }
 
     /// Move focus to the previous focusable node (Shift+Tab behavior).
     pub fn focus_prev(&mut self) {
-        if self.focus_overlay_prev() {
-            self.notify_focus_change();
-            return;
-        }
-
-        focus::focus_prev(
-            &self.core.tree,
-            &mut self.focused,
-            &mut self.focused_key,
-            &mut self.focused_tag,
-        );
-        focus_service::release_closing_saves(&self.core.tree, &mut self.focus_stack);
-        self.notify_focus_change();
+        self.step_focus(FocusDirection::Prev);
     }
 
-    fn apply_focus_request(&mut self, request: FocusRequest) {
-        focus_service::apply_focus_request(&self.core.tree, &mut focus_refs!(self), request);
-    }
-
-    fn sync_clipboard_config(&mut self) {
-        if !self.core.ctx.env().clipboard_config_changed.replace(false) {
-            return;
-        }
-        let config = self.core.ctx.env().clipboard_config.borrow().clone();
-        self.keymap.reconfigure_clipboard(&config);
-        self.keymap_runtime = KeymapRuntime::new(&self.keymap);
-    }
-
-    fn sync_framework_keymap(&mut self) {
-        let Some(keymap) = self.core.ctx.env().take_framework_keymap_request() else {
-            return;
-        };
-        self.keymap.reconfigure_framework_keymap(keymap);
-        self.keymap_runtime = KeymapRuntime::new(&self.keymap);
-    }
-
-    fn sync_runtime_keymap_config(&mut self) {
-        self.sync_clipboard_config();
-        self.sync_framework_keymap();
-        self.sync_theme_request(true);
-    }
-
-    fn sync_runtime_config_after_init(&mut self) {
-        self.sync_clipboard_config();
-        self.sync_framework_keymap();
-        self.sync_theme_request(false);
-    }
-
-    fn sync_theme_request(&mut self, request_repaint: bool) {
-        self.core.sync_theme_request(request_repaint);
+    fn step_focus(&mut self, direction: FocusDirection) {
+        self.runner.step_focus(direction);
     }
 
     /// Process all queued messages and any messages produced by background commands.
@@ -1174,7 +562,7 @@ where
         loop {
             let (rendered, callbacks_ran) = self.pump_once()?;
             dirty |= rendered;
-            if !callbacks_ran || self.core.queue.borrow().is_empty() {
+            if !callbacks_ran || self.runner.core.queue.borrow().is_empty() {
                 return Ok(dirty);
             }
         }
@@ -1183,37 +571,7 @@ where
     /// One drain and, when needed, one render. Returns whether it re-rendered, and whether that
     /// render ran snapshot callbacks.
     fn pump_once(&mut self) -> Result<(bool, bool)> {
-        let mut dirty = false;
-
-        loop {
-            self.core.drain_commands();
-
-            let next = { self.core.queue.borrow_mut().pop_front() };
-            let Some((scope, msg)) = next else {
-                break;
-            };
-
-            dirty |= !matches!(
-                self.core.update_from_boxed(scope, msg)?,
-                crate::core::component::UpdateLevel::None
-            );
-            self.sync_theme_request(true);
-        }
-
-        while let Some((scope, _)) = self.core.take_lifecycle_update() {
-            dirty |= self.core.components.is_mounted_scope(scope);
-        }
-        self.sync_runtime_keymap_config();
-
-        dirty |= self.core.take_full_repaint_request();
-
-        dirty |= self.drain_copy_feedback_requests();
-
-        dirty |= self.core.ctx.env().focus_request.borrow().is_some();
-
-        // A requested snapshot forces a paint, as it does in the runner.
-        dirty |= !self.core.ctx.env().pending_ui_snapshot.borrow().is_empty();
-
+        let dirty = self.runner.run_queued()?;
         let callbacks_ran = dirty && self.render_frame();
         Ok((dirty, callbacks_ran))
     }
@@ -1307,46 +665,23 @@ where
         if dt.is_zero() {
             return;
         }
-        let was_revealed = self.core.ctx.command_chord_revealed();
-        self.core.ctx.env().advance_clock(dt);
-
-        let (_, _, needs_layout) =
-            crate::app::animation::tick_tree_animations(&mut self.core.tree, dt);
-        let transitions = self
+        let mut rebuild = self.runner.advance_motion(dt);
+        let now = self.runner.core.ctx.env().now();
+        rebuild |= self
+            .runner
             .core
-            .ctx
-            .env()
-            .animations
-            .tick(dt, self.core.ctx.env().clock.elapsed());
-        let now = self.core.ctx.env().now();
-        let overlay_dirty = self.core.overlay_manager.borrow_mut().tick_at(now).dirty;
-        {
-            let tree = &self.core.tree;
-            let read_only = &self.widgets.read_only_selection;
-            self.copy_feedback.record_selections(|id| {
-                crate::app::copy_feedback::copied_selection(tree, read_only, id)
-            });
-        }
-        let mut selection_cleared = false;
-        for copied in self.copy_feedback.tick_at(now).clear {
-            selection_cleared |= crate::app::copy_feedback::clear_copied_selection(
-                &mut self.core.tree,
-                &mut self.widgets.read_only_selection,
-                &copied,
-            );
-        }
-        if selection_cleared {
-            // Clearing runs the widget's change callback, as the runner does; let the app see it.
+            .overlay_manager
+            .borrow_mut()
+            .tick_at(now)
+            .dirty;
+        let mut cleared = DirtyTracker::default();
+        self.runner.tick_copy_feedback(&mut cleared);
+        if cleared.level() == DirtyLevel::Full {
+            // Clearing a selection runs the widget's change callback; let the app see it.
             let _ = self.pump();
+            rebuild = true;
         }
-
-        let revealed = self.core.ctx.command_chord_revealed();
-        if selection_cleared
-            || needs_layout
-            || transitions.view_changed
-            || overlay_dirty
-            || revealed != was_revealed
-        {
+        if rebuild {
             self.render();
         }
     }
@@ -1359,7 +694,7 @@ where
     /// any live screen had moved.
     #[cfg(feature = "terminal")]
     pub fn refresh_live_terminals(&mut self) -> bool {
-        self.core.tree.refresh_live_terminals()
+        self.runner.core.tree.refresh_live_terminals()
     }
 
     /// Recompute the current `Element` tree and layout.
@@ -1369,199 +704,10 @@ where
 
     /// [`Self::render`], reporting whether serving pending snapshot requests ran any callback.
     fn render_frame(&mut self) -> bool {
-        #[cfg(feature = "terminal")]
-        self.core.tree.refresh_live_terminals();
-        #[cfg(not(feature = "terminal"))]
-        self.core.tree.refresh_live_texts();
-        self.drain_copy_feedback_requests();
-        let bounds = self.core.viewport();
-        let collapse_key = match &self.drag.active {
-            crate::app::interaction_state::ActiveDrag::DragDrop(drag)
-                if drag.preview.uses_source_slot() && self.core.tree.is_valid(drag.source_id) =>
-            {
-                self.core.tree.node(drag.source_id).key.clone()
-            }
-            _ => None,
-        };
-        crate::layout::drag_source_layout_hint::set_drag_source_snapshot_collapse_key(collapse_key);
-        self.core.render_element(
-            bounds,
-            self.focused,
-            self.focused_key.as_ref(),
-            self.mouse.hovered,
-        );
-        crate::layout::drag_source_layout_hint::clear_drag_source_snapshot_collapse_key();
-        self.core.tree.refresh_live_texts();
-        if let Some(title) = self.core.ctx.take_title_request() {
-            self.host_title = Some(title);
-        }
-        self.sync_runtime_keymap_config();
-        focus_service::restore_focus_after_closed_overlays(&self.core.tree, &mut focus_refs!(self));
-        if let Some(request) = self.core.ctx.take_focus_request() {
-            self.apply_focus_request(request);
-        }
-        focus::restore_focus(
-            &self.core.tree,
-            &mut self.focused,
-            &mut self.focused_key,
-            &mut self.focused_tag,
-            self.focus_policy,
-        );
-        focus_service::classify_focus_request(&self.core.tree, &mut focus_refs!(self));
-        self.ensure_overlay_focus();
-        self.core
-            .focus
-            .update_from_tree(&self.core.tree, self.focused, self.focused_key.as_ref());
-        self.notify_focus_change();
-        self.mouse.hovered = self.mouse.hovered.filter(|id| self.core.tree.is_valid(*id));
-        self.refresh_hover_from_last_mouse();
-        self.prune_widget_caches_if_needed();
-        let snapshot_callbacks_ran = self.deliver_pending_ui_snapshot();
-        let env = self.core.ctx.env();
-        let observers_ran = env
-            .paint_observers
-            .deliver(env.now(), || self.capture_frame());
-        snapshot_callbacks_ran || observers_ran
-    }
-
-    /// Serve the app's pending `Context::request_ui_snapshot*` calls from the frame just rendered,
-    /// as the runner does after each paint. Returns whether any callback ran; the messages callbacks
-    /// send wait for [`Self::pump`].
-    fn deliver_pending_ui_snapshot(&mut self) -> bool {
-        let pending = self.core.ctx.take_pending_ui_snapshot();
-        if pending.is_empty() {
-            return false;
-        }
-        let ran_callbacks = !pending.callbacks.is_empty();
-        pending
-            .deliver(self.capture_ui_snapshot())
-            .expect("the app's requested UI snapshot file should be writable");
-        ran_callbacks
-    }
-
-    /// Drop per-node widget caches whose node left the tree, as `AppRunner` does after its own
-    /// reconciliation. Without this a stale [`NodeId`] survives into later dispatches, where
-    /// reading it trips the arena's validity assertion.
-    fn prune_widget_caches_if_needed(&mut self) {
-        let epoch = self.core.tree.epoch();
-        if self.last_post_reconcile_epoch == epoch {
-            return;
-        }
-        self.last_post_reconcile_epoch = epoch;
-
-        self.widgets.prune(&self.core.tree);
-    }
-
-    fn drain_copy_feedback_requests(&mut self) -> bool {
-        let requests = self.core.ctx.take_copy_feedback_requests();
-        if requests.is_empty() {
-            return false;
-        }
-
-        let feedback = self.core.ctx.env().clipboard_config.borrow().copy_feedback;
-        if !feedback.is_visible() {
-            return false;
-        }
-
-        let mut dirty = false;
-        for (id, range) in requests {
-            if self.core.tree.is_valid(id) {
-                let range = range.and_then(|selection| {
-                    crate::app::copy_feedback::capture_terminal_range(
-                        &self.core.tree,
-                        id,
-                        selection,
-                    )
-                });
-                self.copy_feedback.trigger_range(id, feedback, range);
-                dirty = true;
-            }
-        }
-        dirty
-    }
-
-    fn notify_focus_change(&mut self) {
-        if let Some(change) = focus_service::notify_focus_change(
-            &self.core.tree,
-            self.focused,
-            &mut self.last_notified_focus,
-        ) {
-            self.core.focus.update_from_tree(
-                &self.core.tree,
-                self.focused,
-                self.focused_key.as_ref(),
-            );
-            self.core
-                .broadcast_component_event(ComponentEvent::Focus(&change));
-        }
-    }
-
-    fn ensure_overlay_focus(&mut self) {
-        focus_service::ensure_overlay_focus(&self.core.tree, &mut focus_refs!(self));
-    }
-
-    fn top_capturing_overlay_is_empty(&self) -> bool {
-        focus_service::top_capturing_overlay_is_empty(&self.core.tree, self.focused)
-    }
-
-    fn focus_overlay_next(&mut self) -> bool {
-        focus_service::overlay_step(
-            &self.core.tree,
-            &mut focus_refs!(self),
-            FocusDirection::Next,
-        )
-    }
-
-    fn focus_overlay_prev(&mut self) -> bool {
-        focus_service::overlay_step(
-            &self.core.tree,
-            &mut focus_refs!(self),
-            FocusDirection::Prev,
-        )
-    }
-
-    fn refresh_hover_from_last_mouse(&mut self) {
-        let Some((x, y)) = self.mouse.last_mouse.get() else {
-            return;
-        };
-
-        crate::app::mouse_dispatch::update_hover_test_backend(self, x, y, true);
-    }
-
-    fn handle_overlay_escape(&mut self) -> bool {
-        let overlays: Vec<_> = self.core.tree.overlay_roots().to_vec();
-        for overlay in overlays.iter().rev() {
-            if overlay.dismiss_policy.dismiss_on_escape() {
-                return self.dismiss_overlay(overlay);
-            }
-            if overlay.dismiss_policy.escape_passthrough() {
-                return false;
-            }
-            if overlay.captures_focus {
-                return true;
-            }
-        }
-        false
-    }
-
-    pub(crate) fn dismiss_overlay(&mut self, overlay: &OverlayRoot) -> bool {
-        let dismissed = if let Some(id) = overlay.overlay_id {
-            self.core.overlay_manager.borrow_mut().dismiss(id)
-        } else if let Some(cb) = &overlay.on_dismiss {
-            cb.emit(());
-            true
-        } else {
-            false
-        };
-
-        if dismissed && overlay.captures_focus {
-            focus_service::dismiss_capturing_overlay(
-                &self.core.tree,
-                &mut focus_refs!(self),
-                OverlayKey::of(overlay),
-            );
-        }
-        dismissed
+        self.runner.lay_out(self.runner.core.viewport());
+        self.runner
+            .show_observers()
+            .expect("the app's requested UI snapshot file should be writable")
     }
 
     /// Set an opt-in root viewport background fill for captures.
@@ -1570,90 +716,42 @@ where
     /// style (typically `Style::new().bg(color)`), or `None` to leave the
     /// background transparent. Useful for previewing a theme's filled backdrop.
     pub fn set_screen_background(&mut self, style: Option<crate::style::Style>) {
-        self.screen_background = style;
-    }
-
-    fn screen_background_ratatui(&self) -> Option<ratatui::style::Style> {
-        self.screen_background
-            .map(crate::backend::ratatui_backend::common::to_ratatui_style)
-    }
-
-    fn capture_interaction(
-        &self,
-    ) -> crate::backend::ratatui_backend::capture_render::CaptureInteraction<'_> {
-        let (drag_preview_node, drag_preview_grab_offset) = match &self.drag.active {
-            crate::app::interaction_state::ActiveDrag::DragDrop(drag)
-                if drag.started && matches!(drag.preview, crate::widgets::DragPreview::Element) =>
-            {
-                let node = self
-                    .core
-                    .tree
-                    .is_valid(drag.source_id)
-                    .then(|| {
-                        self.core
-                            .tree
-                            .node(drag.source_id)
-                            .kind
-                            .drag_preview_child()
-                    })
-                    .flatten();
-                let grab = drag.preview_snapshot_anchor.and_then(|r| {
-                    if r.x < 0 || r.y < 0 || r.w == 0 || r.h == 0 {
-                        return None;
-                    }
-                    let gx = (i32::from(drag.start_x) - i32::from(r.x))
-                        .clamp(0, i32::from(r.w.saturating_sub(1)))
-                        as u16;
-                    let gy = (i32::from(drag.start_y) - i32::from(r.y))
-                        .clamp(0, i32::from(r.h.saturating_sub(1)))
-                        as u16;
-                    Some((gx, gy))
-                });
-                (node, grab)
-            }
-            _ => (None, None),
-        };
-        let static_caret_node = crate::app::caret::preserved_caret_node(
-            &self.core.tree,
-            self.focused,
-            &self.focus_stack,
-        );
-        let caret_node =
-            crate::app::caret::caret_owner_node(&self.core.tree, self.focused, static_caret_node);
-        crate::backend::ratatui_backend::capture_render::CaptureInteraction {
-            copy_feedback: Some(&self.copy_feedback),
-            focused: self.focused,
-            static_caret_node,
-            hovered: self.mouse.hovered,
-            mouse_pos: self.mouse.last_mouse.get(),
-            vim_mode: caret_node
-                .and_then(|id| self.widgets.text_area_vim_state.get(&id))
-                .map(|state| state.mode),
-            drag_preview_node,
-            drag_preview_grab_offset,
-        }
+        self.runner.screen_background =
+            style.map_or(ScreenBackground::Transparent, ScreenBackground::Custom);
     }
 
     /// Render and capture the current frame output.
     pub fn capture_frame(&self) -> CapturedFrame {
-        self.capture_frame_with_effect_phase(0)
+        self.runner.capture_off_screen(self.viewport())
     }
 
-    pub(crate) fn capture_frame_with_effect_phase(&self, effect_phase: u64) -> CapturedFrame {
-        // Matches the runner's draw: late-bound paints name their transitions, and a capture has to
-        // resolve them or an animated colour would show as its fallback.
-        let _animations = crate::animation::registry::set_render_registry(
-            std::rc::Rc::clone(&self.core.ctx.env().animations),
-            self.core.ctx.env().clock.elapsed(),
-            crate::animation::registry::PaintExtent::Full,
-        );
-        crate::backend::ratatui_backend::capture_render::render_to_captured_frame_with_interaction(
-            &self.core.tree,
-            self.core.viewport(),
-            self.capture_interaction(),
-            effect_phase,
-            self.screen_background_ratatui(),
-        )
+    /// Paint the current frame for a host and let `show` present it.
+    ///
+    /// The frame is what a host outside a terminal gets: cells `cell_size` pixels large, with
+    /// images to draw rather than half blocks. Its damage is relative to the last one `show`
+    /// answered with [`PresentOutcome::Presented`]. Returns `false`, without calling `show`, when
+    /// such a frame shows everything already.
+    ///
+    /// Call [`Self::render`] first so the node tree and layout reflect the latest state. A cell size
+    /// that differs from the last one is laid out here.
+    pub fn present(
+        &mut self,
+        cell_size: PixelSize,
+        show: impl FnOnce(&PresentationFrame<'_>) -> PresentOutcome,
+    ) -> bool {
+        let known = self
+            .runner
+            .core
+            .ctx
+            .env()
+            .host_cell
+            .replace(Some(cell_size));
+        if known != Some(cell_size) {
+            self.render();
+        }
+        self.runner
+            .present_off_screen(cell_size, show)
+            .expect("painting into memory does not fail")
     }
 
     /// Capture a frame using a temporary fit-to-content viewport plus margins.
@@ -1676,25 +774,17 @@ where
     /// Call [`Self::render`] first after a view change. Live terminal requests are read directly.
     pub fn pointer_shape_at(&self, x: u16, y: u16) -> Option<crate::style::PointerShape> {
         crate::app::pointer::pointer_at(
-            &self.core.tree,
+            &self.runner.core.tree,
             x as i16,
             y as i16,
-            self.core.ctx.pointer_mode(),
+            self.runner.core.ctx.pointer_mode(),
         )
     }
 
     /// Resolve the pointer for the current mouse position, including a captured drag.
     /// Returns `None` when the window is unfocused or mouse capture is disabled.
     pub fn pointer_shape(&self) -> Option<crate::PointerShape> {
-        if !self.window_focused || !self.core.ctx.env().mouse_capture.get() {
-            return None;
-        }
-        crate::app::pointer::interaction_pointer(
-            &self.core.tree,
-            &self.mouse,
-            &self.drag,
-            self.core.ctx.pointer_mode(),
-        )
+        self.runner.wanted_pointer()
     }
 
     /// Capture a UI snapshot with custom describe options.
@@ -1702,15 +792,7 @@ where
         &self,
         options: &crate::ui_snapshot::UiSnapshotOptions,
     ) -> crate::ui_snapshot::UiSnapshot {
-        let _animations = self.core.capture_animations();
-        crate::ui_snapshot::build_ui_snapshot(
-            &self.core.tree,
-            self.core.viewport(),
-            self.capture_interaction(),
-            0,
-            self.screen_background_ratatui(),
-            options,
-        )
+        self.runner.ui_snapshot(self.viewport(), options)
     }
 
     /// Capture a UI snapshot using a temporary fit-to-content viewport plus margins.
@@ -1750,7 +832,7 @@ where
         margin_h: u16,
         capture: impl FnOnce(&Self) -> T,
     ) -> T {
-        let original_viewport = self.core.viewport();
+        let original_viewport = self.runner.core.viewport();
         let (min_w, min_h) = self.content_min_size();
         let target_viewport = Rect {
             x: 0,
@@ -1769,7 +851,7 @@ where
 
     /// Returns the reconciliation key of the currently focused node, if any.
     pub fn focused_key(&self) -> Option<&crate::core::element::Key> {
-        self.focused_key.as_ref()
+        self.runner.focus.focused_key.as_ref()
     }
 
     /// Whether focus is on the widget carrying `key` or inside its subtree, like
@@ -1777,8 +859,8 @@ where
     /// current focus rather than the last frame's.
     pub fn has_focus_within_key(&self, key: impl Into<crate::core::element::Key>) -> bool {
         let key = key.into();
-        let tree = &self.core.tree;
-        let mut cur = self.focused;
+        let tree = &self.runner.core.tree;
+        let mut cur = self.runner.focus.focused;
         while let Some(id) = cur.filter(|id| tree.is_valid(*id)) {
             let node = tree.node(id);
             if node.key.as_ref() == Some(&key) {
@@ -1791,7 +873,7 @@ where
 
     /// Returns the node id currently under the mouse, if any.
     pub fn hovered(&self) -> Option<NodeId> {
-        self.mouse.hovered
+        self.runner.mouse.hovered
     }
 }
 
@@ -1827,428 +909,14 @@ fn collect_element_texts(element: &Element, out: &mut Vec<String>) {
     }
 }
 
-struct TestBackendDispatchOps<'a, C: Component> {
-    core: &'a mut RuntimeCore<C>,
-    focused: &'a mut Option<NodeId>,
-    focused_key: &'a mut Option<Key>,
-    focused_tag: &'a mut Option<Tag>,
-    focus_stack: &'a mut Vec<FocusStackEntry>,
-    unclassified_focus_request: &'a mut Option<Key>,
-    deferred_outside_focus: &'a mut Option<Key>,
-    keymap: &'a Keymap,
-    keymap_runtime: &'a mut KeymapRuntime,
-    key_dispatch_state: &'a mut RuntimeKeyDispatchState,
-    key_dispatch_config: RuntimeKeyDispatchConfig,
-    framework_effects: &'a mut Vec<FrameworkSideEffect>,
-    command_registry: crate::app::input::command_registry::CommandRegistry,
-    repeat: bool,
-    key_ctx: &'a mut KeyCtx<'a>,
-    #[allow(dead_code)]
-    clipboard: &'a crate::clipboard::ClipboardService,
-    #[allow(dead_code)]
-    clipboard_config: &'a ClipboardConfig,
-}
-
-impl<C: Component> TestBackendDispatchOps<'_, C> {
-    fn top_capturing_overlay_is_empty(&self) -> bool {
-        focus_service::top_capturing_overlay_is_empty(&self.core.tree, *self.focused)
-    }
-
-    fn handle_overlay_escape(&mut self) -> bool {
-        let overlays: Vec<_> = self.core.tree.overlay_roots().to_vec();
-        for overlay in overlays.iter().rev() {
-            if overlay.dismiss_policy.dismiss_on_escape() {
-                return self.dismiss_overlay(overlay);
-            }
-            if overlay.dismiss_policy.escape_passthrough() {
-                return false;
-            }
-            if overlay.captures_focus {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn dismiss_overlay(&mut self, overlay: &OverlayRoot) -> bool {
-        let dismissed = if let Some(id) = overlay.overlay_id {
-            self.core.overlay_manager.borrow_mut().dismiss(id)
-        } else if let Some(cb) = &overlay.on_dismiss {
-            cb.emit(());
-            true
-        } else {
-            false
-        };
-
-        if dismissed && overlay.captures_focus {
-            let mut refs = FocusRefs {
-                policy: self.key_dispatch_config.focus_policy,
-                focused: &mut *self.focused,
-                focused_key: &mut *self.focused_key,
-                focused_tag: &mut *self.focused_tag,
-                focus_stack: &mut *self.focus_stack,
-                unclassified_focus_request: &mut *self.unclassified_focus_request,
-                deferred_outside_focus: &mut *self.deferred_outside_focus,
-            };
-            focus_service::dismiss_capturing_overlay(
-                &self.core.tree,
-                &mut refs,
-                OverlayKey::of(overlay),
-            );
-        }
-        dismissed
-    }
-
-    fn focus_overlay_next(&mut self) -> bool {
-        let mut refs = FocusRefs {
-            policy: self.key_dispatch_config.focus_policy,
-            focused: &mut *self.focused,
-            focused_key: &mut *self.focused_key,
-            focused_tag: &mut *self.focused_tag,
-            focus_stack: &mut *self.focus_stack,
-            unclassified_focus_request: &mut *self.unclassified_focus_request,
-            deferred_outside_focus: &mut *self.deferred_outside_focus,
-        };
-        focus_service::overlay_step(&self.core.tree, &mut refs, FocusDirection::Next)
-    }
-
-    fn focus_overlay_prev(&mut self) -> bool {
-        let mut refs = FocusRefs {
-            policy: self.key_dispatch_config.focus_policy,
-            focused: &mut *self.focused,
-            focused_key: &mut *self.focused_key,
-            focused_tag: &mut *self.focused_tag,
-            focus_stack: &mut *self.focus_stack,
-            unclassified_focus_request: &mut *self.unclassified_focus_request,
-            deferred_outside_focus: &mut *self.deferred_outside_focus,
-        };
-        focus_service::overlay_step(&self.core.tree, &mut refs, FocusDirection::Prev)
-    }
-
-    #[cfg(feature = "terminal")]
-    fn focused_is_terminal(&self, id: NodeId) -> bool {
-        matches!(
-            self.core.tree.node(id).kind,
-            crate::core::node::NodeKind::Terminal(_)
-        )
-    }
-
-    fn forward_terminal_key(&mut self, key: KeyEvent) -> bool {
-        #[cfg(feature = "terminal")]
-        if let Some(id) = self.focused.filter(|id| self.core.tree.is_valid(*id))
-            && self.focused_is_terminal(id)
-        {
-            use crate::app::input::handlers::terminal::forward_key;
-            let forward = forward_key(&mut self.core.tree, id, key);
-            if let Some(level) = forward.dirty_override() {
-                self.key_ctx.dirty_override = Some(level);
-            }
-            return forward.handled;
-        }
-        keyboard::dispatch_key(&mut self.core.tree, *self.focused, key, self.key_ctx)
-    }
-
-    fn finish(self, outcome: DispatchOutcome) -> RuntimeKeyDispatchOutcome {
-        let mut result = outcome_to_dispatch_result(outcome);
-
-        if let Some(level) = self.key_ctx.dirty_override {
-            result.dirty = true;
-            result.layout_dirty = matches!(
-                level,
-                crate::app::interaction_state::DirtyLevel::LayoutOnly
-                    | crate::app::interaction_state::DirtyLevel::Full
-            );
-        }
-
-        let command_chord_pending = self.key_dispatch_state.command_runtime.is_pending();
-        if self
-            .core
-            .ctx
-            .env()
-            .set_command_chord_pending(command_chord_pending)
-        {
-            result.dirty = true;
-        }
-
-        result
-    }
-}
-
-impl<C: Component> DispatchOps for TestBackendDispatchOps<'_, C> {
-    fn continue_command_chord(&mut self, key: KeyEvent) -> CommandDispatchState {
-        let was_pending = self.key_dispatch_state.command_runtime.is_pending();
-        match self
-            .key_dispatch_state
-            .command_runtime
-            .feed(key, &self.command_registry)
-        {
-            CommandShortcutResult::Pending
-                if !was_pending
-                    && self.key_dispatch_config.key_dispatch_policy
-                        == crate::KeyDispatchPolicy::WidgetFirst =>
-            {
-                self.key_dispatch_state.command_runtime.reset();
-                self.key_dispatch_state.pending_command_prefix = None;
-                CommandDispatchState::None
-            }
-            CommandShortcutResult::Pending => {
-                // Remember the first key that starts an accepted chord so a later
-                // mismatch can replay it under `ForwardPrefixAndCurrent`.
-                if !was_pending {
-                    self.key_dispatch_state.pending_command_prefix = Some(key);
-                }
-                CommandDispatchState::Pending
-            }
-            CommandShortcutResult::Matched(_id) if !was_pending => {
-                self.key_dispatch_state.command_runtime.reset();
-                self.key_dispatch_state.pending_command_prefix = None;
-                CommandDispatchState::None
-            }
-            CommandShortcutResult::Matched(id) => {
-                self.key_dispatch_state.pending_command_prefix = None;
-                self.key_dispatch_state.held_shortcut =
-                    self.command_registry
-                        .run_shortcut(id.clone(), key, self.repeat);
-                CommandDispatchState::Matched(id.as_str().into())
-            }
-            CommandShortcutResult::Mismatch => {
-                // Keep the swallowed prefix so the consuming sink can forward it
-                // ahead of the mismatching key under `ForwardPrefixAndCurrent`.
-                // Other policies leave it to be cleared on the next reset or
-                // non-chord key.
-                CommandDispatchState::Mismatch
-            }
-            CommandShortcutResult::None => {
-                self.key_dispatch_state.pending_command_prefix = None;
-                CommandDispatchState::None
-            }
-        }
-    }
-
-    fn reset_command_chord(&mut self) {
-        self.key_dispatch_state.reset_command_chord();
-    }
-
-    fn dispatch_widget(&mut self, key: KeyEvent) -> bool {
-        crate::app::input::runtime_dispatch::dispatch_widget_with_policy(
-            &mut self.core.tree,
-            *self.focused,
-            key,
-            self.key_ctx,
-            self.key_dispatch_config.key_dispatch_policy,
-        )
-    }
-
-    fn dispatch_bubble(&mut self, key: KeyEvent) -> bool {
-        use crate::app::input::key_dispatch::ChordMismatchPolicy;
-        if matches!(
-            self.key_dispatch_config.chord_mismatch_policy,
-            ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.key_dispatch_state.pending_command_prefix.take()
-        {
-            let prefix_bubble =
-                self.core
-                    .bubble_key(*self.focused, self.focused_key.as_ref(), prefix);
-            if prefix_bubble.handled || prefix_bubble.dirty {
-                self.key_ctx.dirty_override = Some(crate::app::interaction_state::DirtyLevel::Full);
-            }
-        }
-        self.core
-            .bubble_key(*self.focused, self.focused_key.as_ref(), key)
-            .handled
-    }
-
-    fn dispatch_command(&mut self, key: KeyEvent) -> bool {
-        let matches = self
-            .command_registry
-            .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
-        if let Some(id) = matches.into_iter().next() {
-            self.key_dispatch_state.held_shortcut =
-                self.command_registry.run_shortcut(id, key, self.repeat);
-            return true;
-        }
-        false
-    }
-
-    fn dispatch_framework(&mut self, key: KeyEvent) -> FrameworkDispatch {
-        use crate::app::input::keymap::{Action, BindingMode, KeymapRuntimeResult};
-
-        let runtime_match = match self.keymap_runtime.feed(key) {
-            KeymapRuntimeResult::Pending => return FrameworkDispatch::Handled,
-            KeymapRuntimeResult::Matched(binding) => Some(binding),
-            KeymapRuntimeResult::None => None,
-        };
-        let action_from_chord = runtime_match.is_some_and(|binding| binding.is_chord);
-        let matches = if action_from_chord {
-            runtime_match
-                .map(|binding| vec![binding.binding_match()])
-                .unwrap_or_default()
-        } else {
-            self.keymap.matches(key)
-        };
-        let has_quit = matches
-            .iter()
-            .any(|binding| binding.action == Action::Quit && binding.mode != BindingMode::Fallback);
-
-        if !self.top_capturing_overlay_is_empty() && has_quit {
-            return FrameworkDispatch::Quit;
-        }
-
-        if matches
-            .iter()
-            .any(|binding| binding.action == Action::DismissOverlay)
-            && self.handle_overlay_escape()
-        {
-            return FrameworkDispatch::Handled;
-        }
-
-        if matches
-            .iter()
-            .any(|binding| binding.action == Action::FocusNext)
-        {
-            if !action_from_chord
-                && crate::app::input::runtime_dispatch::should_dispatch_text_area_tab_first(
-                    &self.core.tree,
-                    *self.focused,
-                    key,
-                )
-                && keyboard::dispatch_key(&mut self.core.tree, *self.focused, key, self.key_ctx)
-            {
-                return FrameworkDispatch::Handled;
-            }
-            if self.focus_overlay_next() {
-                return FrameworkDispatch::Handled;
-            }
-            if focus::step_for_policy(
-                &self.core.tree,
-                self.focused,
-                self.focused_key,
-                self.focused_tag,
-                self.key_dispatch_config.focus_policy,
-                FocusDirection::Next,
-            ) {
-                focus_service::release_closing_saves(&self.core.tree, self.focus_stack);
-                return FrameworkDispatch::Handled;
-            }
-            return FrameworkDispatch::None;
-        }
-
-        if matches
-            .iter()
-            .any(|binding| binding.action == Action::FocusPrev)
-        {
-            if !action_from_chord
-                && crate::app::input::runtime_dispatch::should_dispatch_text_area_tab_first(
-                    &self.core.tree,
-                    *self.focused,
-                    key,
-                )
-                && keyboard::dispatch_key(&mut self.core.tree, *self.focused, key, self.key_ctx)
-            {
-                return FrameworkDispatch::Handled;
-            }
-            if self.focus_overlay_prev() {
-                return FrameworkDispatch::Handled;
-            }
-            if focus::step_for_policy(
-                &self.core.tree,
-                self.focused,
-                self.focused_key,
-                self.focused_tag,
-                self.key_dispatch_config.focus_policy,
-                FocusDirection::Prev,
-            ) {
-                focus_service::release_closing_saves(&self.core.tree, self.focus_stack);
-                return FrameworkDispatch::Handled;
-            }
-            return FrameworkDispatch::None;
-        }
-
-        if matches
-            .iter()
-            .any(|binding| binding.action == Action::ToggleDevTools)
-        {
-            self.framework_effects
-                .push(FrameworkSideEffect::ToggleDevtools);
-            return FrameworkDispatch::Handled;
-        }
-
-        if has_quit {
-            if action_from_chord || self.top_capturing_overlay_is_empty() {
-                return FrameworkDispatch::Quit;
-            }
-            let bubble = self
-                .core
-                .bubble_key(*self.focused, self.focused_key.as_ref(), key);
-            if bubble.handled {
-                return FrameworkDispatch::Handled;
-            }
-            return FrameworkDispatch::Quit;
-        }
-
-        FrameworkDispatch::None
-    }
-
-    fn dispatch_framework_fallback(&mut self, key: KeyEvent) -> FrameworkDispatch {
-        crate::app::input::runtime_dispatch::dispatch_framework_fallback(
-            &self.core.tree,
-            *self.focused,
-            self.keymap,
-            key,
-        )
-    }
-
-    fn dispatch_terminal_preflight(&mut self, key: KeyEvent) -> TerminalPreflightDispatch {
-        #[cfg(not(feature = "terminal"))]
-        {
-            let _ = key;
-            TerminalPreflightDispatch::NotApplicable
-        }
-        #[cfg(feature = "terminal")]
-        {
-            use crate::app::input::handlers::terminal::{TerminalPreflightResult, preflight_key};
-            let Some(id) = self.focused.filter(|id| self.core.tree.is_valid(*id)) else {
-                return TerminalPreflightDispatch::NotApplicable;
-            };
-            match preflight_key(
-                &mut self.core.tree,
-                id,
-                key,
-                self.clipboard,
-                self.clipboard_config,
-            ) {
-                TerminalPreflightResult::Consumed => TerminalPreflightDispatch::Consumed,
-                TerminalPreflightResult::Forward => TerminalPreflightDispatch::Forward,
-                TerminalPreflightResult::NotConsumed => TerminalPreflightDispatch::NotConsumed,
-                TerminalPreflightResult::NotApplicable => TerminalPreflightDispatch::NotApplicable,
-            }
-        }
-    }
-
-    fn dispatch_terminal(&mut self, key: KeyEvent) -> bool {
-        use crate::app::input::key_dispatch::ChordMismatchPolicy;
-        if matches!(
-            self.key_dispatch_config.chord_mismatch_policy,
-            ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.key_dispatch_state.pending_command_prefix.take()
-        {
-            self.forward_terminal_key(prefix);
-        }
-        self.forward_terminal_key(key)
-    }
-
-    fn dispatch_ambient_scroll(&mut self, key: KeyEvent) -> bool {
-        keyboard::dispatch_ambient_page_scroll(&mut self.core.tree, key)
-    }
-}
-
 impl<C: Component> TestBackend<C> {
     /// Rect of the widget carrying `key`, if it is in the current tree.
     ///
     /// This is a reconciliation-oriented test helper. Automation scripts resolve
     /// `#name` through [`AutomationId`](crate::AutomationId), not this key.
     pub fn rect_of_key(&self, key: &Key) -> Option<Rect> {
-        self.core
+        self.runner
+            .core
             .tree
             .iter()
             .find(|node| node.key.as_ref() == Some(key))
@@ -2262,38 +930,37 @@ impl<C: Component> TestBackend<C> {
     /// only live widgets are candidates, and a keyed container that is not focusable itself (a
     /// `Select`, a wrapper) focuses its first focusable descendant.
     pub fn focus_key(&mut self, key: &Key) -> bool {
-        let tree = &self.core.tree;
+        let tree = &self.runner.core.tree;
         let Some(id) = focus_service::keyed_node(tree, key, None)
             .and_then(|keyed| focus_service::focus_target_for_keyed_node(tree, keyed))
         else {
             return false;
         };
-        if self.focused == Some(id) {
+        if self.runner.focus.focused == Some(id) {
             // Already focused counts as success: a script asking for focus wants
             // the end state, not a transition.
             return true;
         }
         self.set_focused(id);
-        self.notify_focus_change();
         true
     }
 }
 
 impl<C: Component> crate::session::OperationHost for TestBackend<C> {
     fn duplicate_automation_id(&self) -> Option<crate::automation::AutomationId> {
-        self.core.duplicate_automation_id().cloned()
+        self.runner.core.duplicate_automation_id().cloned()
     }
 
     fn semantics(&self) -> crate::automation::SemanticTree {
-        self.core.semantic_tree(self.focused)
+        self.runner.core.semantic_tree(self.runner.focus.focused)
     }
 
     fn current_pointer(&self) -> Option<(u16, u16)> {
-        self.mouse.last_mouse.get()
+        self.runner.mouse.last_mouse.get()
     }
 
     fn clock_mode(&self) -> crate::automation::ClockMode {
-        self.core.ctx.env().clock.mode()
+        self.runner.core.ctx.env().clock.mode()
     }
 
     fn send_key(&mut self, key: KeyEvent) -> Result<()> {
@@ -2305,11 +972,10 @@ impl<C: Component> crate::session::OperationHost for TestBackend<C> {
     }
 
     fn focus_node(&mut self, node: NodeId) -> Result<bool> {
-        if !self.core.tree.node(node).is_focusable() {
+        if !self.runner.core.tree.node(node).is_focusable() {
             return Ok(false);
         }
         self.set_focused(node);
-        self.notify_focus_change();
         Ok(true)
     }
 
@@ -2352,36 +1018,36 @@ impl<C: Component> crate::session::OperationHost for TestBackend<C> {
     }
 
     fn drain_round(&mut self) -> std::result::Result<bool, crate::automation::AutomationError> {
-        self.core.drain_due_timers();
+        self.runner.core.drain_due_timers();
         self.pump()
             .map_err(crate::automation::AutomationError::from)
     }
 
     fn idle_report(&self, dirty: bool) -> crate::automation::IdleReport {
-        let (due_timers, future_timers) = self.core.deferred_timer_counts();
+        let (due_timers, future_timers) = self.runner.core.deferred_timer_counts();
         crate::automation::IdleReport {
-            queued_messages: self.core.queue.borrow().len(),
+            queued_messages: self.runner.core.queue.borrow().len(),
             due_timers,
             future_timers,
             dirty,
-            tracked_commands: self.core.ctx.env().activity.tracked_commands(),
+            tracked_commands: self.runner.core.ctx.env().activity.tracked_commands(),
             external_links_untracked: true,
         }
     }
 
     fn logical_elapsed(&self) -> Duration {
-        self.core.ctx.env().clock.elapsed()
+        self.runner.core.ctx.env().clock.elapsed()
     }
 
     fn wait_for_activity(&mut self, timeout: Duration) {
-        let _ = self.core.wait_for_command(timeout);
+        let _ = self.runner.core.wait_for_command(timeout);
     }
 
     fn commit_after_drain(
         &mut self,
     ) -> std::result::Result<(), crate::automation::AutomationError> {
         self.render();
-        if let Some(id) = self.core.duplicate_automation_id() {
+        if let Some(id) = self.runner.core.duplicate_automation_id() {
             return Err(crate::automation::AutomationError::DuplicateAutomationId {
                 id: id.clone(),
             });
@@ -2403,7 +1069,7 @@ impl<C: Component> crate::session::OperationHost for TestBackend<C> {
         crate::utils::atomic_file::write(&path, &bytes)?;
         Ok(crate::automation::Checkpoint {
             name: std::sync::Arc::from(name),
-            generation: self.core.generation(),
+            generation: self.runner.core.generation(),
             artifacts: vec![crate::automation::CheckpointArtifact {
                 format: crate::automation::CheckpointFormat::Markdown,
                 bytes: None,
@@ -2485,7 +1151,7 @@ mod tests {
         assert!(source.set([Span::new("after")]));
         assert!(!source.set([Span::new("after")]));
         assert_eq!(retained[0].content.as_ref(), "before");
-        assert_eq!(backend.core.tree.refresh_live_texts().len(), 1);
+        assert_eq!(backend.runner.core.tree.refresh_live_texts().len(), 1);
         assert!(backend.capture_frame().plain_text().contains("after"));
         backend.render();
         assert!(backend.capture_frame().plain_text().contains("after"));
@@ -2535,13 +1201,14 @@ mod tests {
         backend.render();
 
         let input_id = backend
+            .runner
             .core
             .tree
             .iter()
             .find(|node| matches!(node.kind, NodeKind::Input(_)))
             .map(|node| node.id)
             .expect("read-only input exists");
-        let rect = backend.core.tree.node(input_id).rect;
+        let rect = backend.runner.core.tree.node(input_id).rect;
         let y = rect.y.max(0) as u16;
         for (x, kind) in [
             (rect.x.max(0) as u16, MouseKind::Down(MouseButton::Left)),
@@ -2558,7 +1225,11 @@ mod tests {
                 .unwrap();
         }
         assert!(
-            backend.widgets.read_only_selection.contains_key(&input_id),
+            backend
+                .runner
+                .widgets
+                .read_only_selection
+                .contains_key(&input_id),
             "dragging a read-only input records its selection"
         );
 
@@ -2566,9 +1237,9 @@ mod tests {
         // workflow is what has to leave no stale state behind.
         backend.dispatch(()).unwrap();
 
-        assert!(!backend.core.tree.is_valid(input_id));
+        assert!(!backend.runner.core.tree.is_valid(input_id));
         assert!(
-            backend.widgets.read_only_selection.is_empty(),
+            backend.runner.widgets.read_only_selection.is_empty(),
             "a cache entry for a node that left the tree is pruned"
         );
     }
@@ -2677,6 +1348,7 @@ mod tests {
         // Automation and the web runner build their runtime through this same constructor.
         let backend = TestBackend::new_with_app(app, CopyFeedbackHarness, ());
         backend
+            .runner
             .core
             .ctx
             .env()
@@ -2690,7 +1362,10 @@ mod tests {
             handled.borrow().as_slice(),
             &["Reading the clipboard is not supported on this system"]
         );
-        assert_eq!(backend.core.overlay_manager.borrow().entries().len(), 1);
+        assert_eq!(
+            backend.runner.core.overlay_manager.borrow().entries().len(),
+            1
+        );
     }
 
     #[test]
@@ -2706,7 +1381,7 @@ mod tests {
             });
 
         let backend = TestBackend::new_with_app(app, CopyFeedbackHarness, ());
-        let config = backend.core.ctx.env().clipboard_config.borrow();
+        let config = backend.runner.core.ctx.env().clipboard_config.borrow();
         assert!(!config.enable_primary_selection);
         assert_eq!(config.copy_on_mouse_select, crate::CopyOnSelect::Disabled);
         assert_eq!(config.middle_click_paste, crate::PasteSource::Disabled);
@@ -2715,13 +1390,13 @@ mod tests {
             crate::PasteShiftInsertBehavior::Clipboard
         );
 
-        let matches = backend.keymap.matches(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods {
+        let matches = backend.runner.keymap.matches(KeyEvent::new(
+            KeyCode::Insert,
+            KeyMods {
                 shift: true,
                 ..KeyMods::NONE
             },
-        });
+        ));
         assert!(
             matches
                 .iter()
@@ -2745,16 +1420,17 @@ mod tests {
             })
             .unwrap();
 
-        let ctrl_c = backend.keymap.matches(KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let ctrl_c = backend.runner.keymap.matches(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::NONE
             },
-        });
+        ));
         assert!(ctrl_c.iter().all(|binding| binding.action != Action::Copy));
         assert!(
             !backend
+                .runner
                 .core
                 .ctx
                 .clipboard_config()
@@ -2765,13 +1441,13 @@ mod tests {
     #[test]
     fn clipboard_config_set_during_init_applies_before_the_first_input() {
         let backend = TestBackend::new(InitClipboardHarness);
-        let ctrl_c = backend.keymap.matches(KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let ctrl_c = backend.runner.keymap.matches(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::NONE
             },
-        });
+        ));
 
         assert!(ctrl_c.iter().all(|binding| binding.action != Action::Copy));
     }
@@ -3295,15 +1971,23 @@ mod tests {
     fn context_copy_feedback_request_reaches_test_backend_state() {
         let mut backend = TestBackend::new(CopyFeedbackHarness);
         backend.focus_next();
-        let target = backend.focused.expect("copy button should be focusable");
+        let target = backend
+            .runner
+            .focus
+            .focused
+            .expect("copy button should be focusable");
 
         backend.enqueue(target);
         backend.focus_next();
-        let redirected_focus = backend.focused.expect("second button should be focusable");
+        let redirected_focus = backend
+            .runner
+            .focus
+            .focused
+            .expect("second button should be focusable");
         backend.pump().unwrap();
 
-        assert!(backend.copy_feedback.is_active(target));
-        assert!(!backend.copy_feedback.is_active(redirected_focus));
+        assert!(backend.runner.copy_feedback.is_active(target));
+        assert!(!backend.runner.copy_feedback.is_active(redirected_focus));
     }
 
     #[test]
@@ -3316,13 +2000,14 @@ mod tests {
 
         let first = backend.focused().expect("initial focus");
         let duplicate = backend
+            .runner
             .core
             .tree
             .focusables()
             .into_iter()
             .find(|id| *id != first)
             .expect("second focusable");
-        backend.core.tree.node_mut(duplicate).key = Some(Key::from("first"));
+        backend.runner.core.tree.node_mut(duplicate).key = Some(Key::from("first"));
         backend.set_focused(duplicate);
 
         assert!(log.borrow().is_empty());
@@ -3371,6 +2056,7 @@ mod tests {
 
         assert_eq!(backend.focused_key(), None);
         let overlay = backend
+            .runner
             .core
             .tree
             .top_capturing_overlay()
@@ -3589,7 +2275,7 @@ mod tests {
 
         assert_eq!(backend.focused(), None);
         assert_eq!(backend.focused_key(), Some(&Key::from("future")));
-        assert_eq!(backend.unclassified_focus_request, None);
+        assert_eq!(backend.runner.focus.unclassified_focus_request, None);
 
         backend
             .dispatch(PendingFocusMsg::MountFuture)
@@ -3621,6 +2307,7 @@ mod tests {
             .dispatch(PendingFocusMsg::RequestFuture)
             .expect("future focus request");
         let target = backend
+            .runner
             .core
             .tree
             .iter()
@@ -3804,7 +2491,7 @@ mod tests {
             .expect("modal host request");
 
         assert_eq!(backend.focused_key(), Some(&Key::from("modal-host")));
-        assert_eq!(backend.deferred_outside_focus, None);
+        assert_eq!(backend.runner.focus.deferred_outside_focus, None);
     }
 
     #[test]
@@ -3816,7 +2503,7 @@ mod tests {
             .expect("unresolved request");
         assert_eq!(backend.focused_key(), Some(&Key::from("inside")));
         assert_eq!(
-            backend.unclassified_focus_request,
+            backend.runner.focus.unclassified_focus_request,
             Some(Key::from("late-inside"))
         );
 
@@ -4007,26 +2694,35 @@ mod tests {
             .dispatch(AutoFocusDismissMsg::Open)
             .expect("modal should open");
         assert_eq!(backend.focused_key(), Some(&Key::from("inside")));
-        assert_eq!(backend.focus_stack.len(), 1);
+        assert_eq!(backend.runner.focus.focus_stack.len(), 1);
 
         // Simulate a reconcile remounting the modal under a new NodeId: the
         // saved entry now carries a dead identity no live overlay matches.
-        backend.focus_stack[0].overlay = OverlayKey::Node(crate::core::node::NodeId::INVALID);
+        backend.runner.focus.focus_stack[0].overlay =
+            OverlayKey::Node(crate::core::node::NodeId::INVALID);
 
         // The next render rebinds the dead entry to the live overlay instead of
         // pushing a duplicate save taken while the modal already held focus.
         backend.render();
-        assert_eq!(backend.focus_stack.len(), 1, "no duplicate save");
+        assert_eq!(
+            backend.runner.focus.focus_stack.len(),
+            1,
+            "no duplicate save"
+        );
         let live = OverlayKey::of(
             backend
+                .runner
                 .core
                 .tree
                 .top_capturing_overlay()
                 .expect("modal on top"),
         );
-        assert_eq!(backend.focus_stack[0].overlay, live, "entry rebound");
         assert_eq!(
-            backend.focus_stack[0].focused,
+            backend.runner.focus.focus_stack[0].overlay, live,
+            "entry rebound"
+        );
+        assert_eq!(
+            backend.runner.focus.focus_stack[0].focused,
             Some(background),
             "the original pre-overlay save is preserved"
         );
@@ -4050,7 +2746,8 @@ mod tests {
         backend
             .dispatch(AutoFocusDismissMsg::Open)
             .expect("modal should open");
-        backend.focus_stack[0].overlay = OverlayKey::Node(crate::core::node::NodeId::INVALID);
+        backend.runner.focus.focus_stack[0].overlay =
+            OverlayKey::Node(crate::core::node::NodeId::INVALID);
 
         // Dismiss with the stale identity still in place: the exact match
         // fails, so the dead-entry fallback must consume the save.
@@ -4067,10 +2764,7 @@ mod tests {
         let mut backend = TestBackend::new(TabStoplessModalHarness);
         assert!(backend.focus_key(&Key::from("only")));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::default()))
             .unwrap();
         assert_eq!(backend.state().text(), "x");
     }
@@ -4080,15 +2774,15 @@ mod tests {
         let app = crate::App::new().user_keymap_policy(crate::UserKeymapPolicy::Disabled);
         let mut backend = TestBackend::new_with_app(app, TabStoplessModalHarness, ());
         assert_eq!(backend.focused_key(), None, "nothing to auto-focus");
-        assert!(backend.top_capturing_overlay_is_empty());
+        assert!(backend.runner.top_capturing_overlay_is_empty());
 
         assert!(backend.send_key(ctrl_key('q')).unwrap());
-        assert!(backend.core.ctx.should_quit());
+        assert!(backend.runner.core.ctx.should_quit());
 
         let mut backend = TestBackend::new(TabStoplessModalHarness);
         assert!(backend.focus_key(&Key::from("only")));
         assert!(
-            !backend.top_capturing_overlay_is_empty(),
+            !backend.runner.top_capturing_overlay_is_empty(),
             "a focused widget makes the overlay live"
         );
     }
@@ -4099,10 +2793,7 @@ mod tests {
         assert_eq!(backend.focused_key(), Some(&Key::from("capture")));
         for code in [KeyCode::Char('a'), KeyCode::Tab, KeyCode::F(5)] {
             backend
-                .send_key(KeyEvent {
-                    code,
-                    mods: KeyMods::default(),
-                })
+                .send_key(KeyEvent::new(code, KeyMods::default()))
                 .unwrap();
         }
         let codes = backend
@@ -4130,17 +2821,14 @@ mod tests {
                 crate::KeyBindings::from_str("ctrl-x b").unwrap(),
             ));
         let mut backend = TestBackend::new_with_app(app, KeyCaptureHarness, ());
-        backend.core.ctx.command_registry().register(
+        backend.runner.core.ctx.command_registry().register(
             crate::CommandEntry::builder("test.chord")
                 .shortcut(crate::KeyBinding::from_str("ctrl-a d").unwrap())
                 .handler(Callback::new(|_| {}))
                 .build(),
         );
 
-        let plain_b = KeyEvent {
-            code: KeyCode::Char('b'),
-            mods: KeyMods::NONE,
-        };
+        let plain_b = KeyEvent::new(KeyCode::Char('b'), KeyMods::NONE);
         let sent = [ctrl_key('x'), plain_b, ctrl_key('a')];
         for event in sent {
             assert!(backend.send_key(event).unwrap());
@@ -4152,8 +2840,8 @@ mod tests {
             "the recorder saw every chord prefix"
         );
         assert_eq!(backend.state().1, 0);
-        assert!(!backend.core.ctx.should_quit());
-        assert!(!backend.core.ctx.command_chord_pending());
+        assert!(!backend.runner.core.ctx.should_quit());
+        assert!(!backend.runner.core.ctx.command_chord_pending());
     }
 
     #[test]
@@ -4177,7 +2865,7 @@ mod tests {
         );
 
         assert!(
-            !backend.top_capturing_overlay_is_empty(),
+            !backend.runner.top_capturing_overlay_is_empty(),
             "pane-wrapped content must not read as an empty overlay"
         );
     }
@@ -4245,6 +2933,7 @@ mod tests {
 
         assert_eq!(backend.focused_key(), None);
         let overlay = backend
+            .runner
             .core
             .tree
             .top_capturing_overlay()
@@ -4265,9 +2954,10 @@ mod tests {
         );
 
         assert_eq!(backend.focused_key(), Some(&Key::from("trigger")));
-        assert!(backend.core.tree.top_capturing_overlay().is_none());
+        assert!(backend.runner.core.tree.top_capturing_overlay().is_none());
         assert!(
             backend
+                .runner
                 .core
                 .tree
                 .overlay_roots()
@@ -4290,11 +2980,15 @@ mod tests {
             (),
         );
 
-        backend.apply_focus_request(crate::runtime::FocusRequest::Key(Key::from("content")));
+        crate::app::focus_service::apply_focus_request(
+            &backend.runner.core.tree,
+            &mut backend.runner.focus.refs(),
+            crate::runtime::FocusRequest::Key(Key::from("content")),
+        );
         backend.render();
 
         assert_eq!(backend.focused_key(), Some(&Key::from("content")));
-        assert_eq!(backend.deferred_outside_focus, None);
+        assert_eq!(backend.runner.focus.deferred_outside_focus, None);
     }
 
     #[test]
@@ -4304,7 +2998,7 @@ mod tests {
         let focused = backend
             .focused()
             .expect("background should receive initial focus");
-        assert_eq!(backend.core.tree.node(focused).key, None);
+        assert_eq!(backend.runner.core.tree.node(focused).key, None);
 
         backend
             .dispatch(AutoFocusDismissMsg::Open)
@@ -4339,7 +3033,7 @@ mod tests {
         }
 
         let mut backend = TestBackend::new(Root);
-        assert_eq!(backend.core.ctx.last_mouse(), None);
+        assert_eq!(backend.runner.core.ctx.last_mouse(), None);
         let kinds = [
             MouseKind::Moved,
             MouseKind::Down(MouseButton::Left),
@@ -4357,7 +3051,7 @@ mod tests {
                     mods: KeyMods::default(),
                 })
                 .expect("mouse event");
-            assert_eq!(backend.core.ctx.last_mouse(), Some(position));
+            assert_eq!(backend.runner.core.ctx.last_mouse(), Some(position));
         }
     }
 
@@ -4398,6 +3092,7 @@ mod tests {
         let mut backend =
             TestBackend::new_with_app(app, FocusEventHarness { log: log.clone() }, ());
         let rect = backend
+            .runner
             .core
             .tree
             .iter()
@@ -4465,22 +3160,17 @@ mod tests {
         backend: &mut TestBackend<C>,
         bindings: Vec<crate::app::input::keymap::Binding>,
     ) {
-        backend.keymap = keymap_for_test(bindings);
-        backend.keymap_runtime = crate::app::input::keymap::KeymapRuntime::new(&backend.keymap);
+        backend.runner.keymap = keymap_for_test(bindings);
+        backend.runner.keymap_runtime =
+            crate::app::input::keymap::KeymapRuntime::new(&backend.runner.keymap);
     }
 
     fn plain_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char(c), KeyMods::default())
     }
 
     fn plain_code(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn app_commands_first() -> crate::app::context::App {
@@ -4489,13 +3179,13 @@ mod tests {
     }
 
     fn ctrl_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(c),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     struct Counter;
@@ -4595,6 +3285,7 @@ mod tests {
     fn focused_chord_input_backend() -> TestBackend<ChordInputRoot> {
         let mut backend = TestBackend::new(ChordInputRoot);
         let input_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -4634,9 +3325,9 @@ mod tests {
         );
 
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
-        assert!(!backend.core.ctx.should_quit());
+        assert!(!backend.runner.core.ctx.should_quit());
         assert!(backend.send_key(plain_key('q')).expect("match succeeds"));
-        assert!(backend.core.ctx.should_quit());
+        assert!(backend.runner.core.ctx.should_quit());
         assert_eq!(backend.state(), "");
     }
 
@@ -4655,7 +3346,7 @@ mod tests {
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
         assert!(backend.send_key(plain_key('z')).expect("mismatch succeeds"));
         assert_eq!(backend.state(), "z");
-        assert!(!backend.core.ctx.should_quit());
+        assert!(!backend.runner.core.ctx.should_quit());
     }
 
     type Runs = Rc<RefCell<Vec<&'static str>>>;
@@ -4665,6 +3356,7 @@ mod tests {
         let app = crate::App::new().key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
         let mut backend = TestBackend::new_with_app(app, ChordInputRoot, ());
         let input_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -4699,6 +3391,7 @@ mod tests {
             ("chord-grow", "ctrl-x =", true),
         ] {
             backend
+                .runner
                 .core
                 .ctx
                 .command_registry()
@@ -4742,7 +3435,7 @@ mod tests {
     #[test]
     fn a_held_shortcut_stays_with_the_registration_that_took_the_press() {
         let (mut backend, runs) = repeat_backend();
-        let registry = backend.core.ctx.command_registry();
+        let registry = backend.runner.core.ctx.command_registry();
         let closing_runs = Rc::clone(&runs);
         let closing_registry = registry.clone();
         registry.register(
@@ -4790,25 +3483,28 @@ mod tests {
     fn a_fresh_press_ends_ownership_before_any_sink_can_take_it() {
         let (mut backend, runs) = repeat_backend();
         backend
+            .runner
             .core
             .ctx
             .command_registry()
             .register(recording_command(&runs, "grow", "g", true));
         backend.send_key(plain_key('g')).expect("press");
-        assert!(backend.key_dispatch_state.held_shortcut.is_some());
+        assert!(backend.runner.key_dispatch_state.held_shortcut.is_some());
 
         backend
+            .runner
             .key_dispatch_state
-            .release_stale_hold(plain_key('g'), true);
+            .release_stale_hold(plain_key('g').with_kind(crate::KeyEventKind::Repeat));
         assert!(
-            backend.key_dispatch_state.held_shortcut.is_some(),
+            backend.runner.key_dispatch_state.held_shortcut.is_some(),
             "a repeat of the owned key keeps it"
         );
         backend
+            .runner
             .key_dispatch_state
-            .release_stale_hold(plain_key('g'), false);
+            .release_stale_hold(plain_key('g'));
         assert!(
-            backend.key_dispatch_state.held_shortcut.is_none(),
+            backend.runner.key_dispatch_state.held_shortcut.is_none(),
             "a fresh press of the same key ends it"
         );
     }
@@ -4817,14 +3513,14 @@ mod tests {
     fn a_capturing_overlay_without_focus_blocks_held_commands() {
         let backend = TestBackend::new(TabStoplessModalHarness);
         assert!(focus_service::overlay_blocks_commands(
-            &backend.core.tree,
-            backend.focused,
+            &backend.runner.core.tree,
+            backend.runner.focus.focused,
             false,
         ));
         let backend = TestBackend::new(ChordInputRoot);
         assert!(!focus_service::overlay_blocks_commands(
-            &backend.core.tree,
-            backend.focused,
+            &backend.runner.core.tree,
+            backend.runner.focus.focused,
             false,
         ));
     }
@@ -4846,7 +3542,7 @@ mod tests {
             .key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst)
             .command_chord_reveal_delay(delay);
         let backend = TestBackend::new_with_app(app, CommandChordIndicatorRoot, ());
-        backend.core.ctx.command_registry().register(
+        backend.runner.core.ctx.command_registry().register(
             crate::CommandEntry::builder("test.chord")
                 .shortcut(crate::KeyBinding::from_str("ctrl-x q").expect("binding"))
                 .handler(Callback::new(|_| {}))
@@ -4858,10 +3554,10 @@ mod tests {
     #[test]
     fn a_zero_reveal_delay_reveals_a_chord_as_soon_as_it_is_pending() {
         let mut backend = chord_reveal_backend(std::time::Duration::ZERO);
-        assert!(!backend.core.ctx.command_chord_revealed());
+        assert!(!backend.runner.core.ctx.command_chord_revealed());
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
-        assert!(backend.core.ctx.command_chord_pending());
-        assert!(backend.core.ctx.command_chord_revealed());
+        assert!(backend.runner.core.ctx.command_chord_pending());
+        assert!(backend.runner.core.ctx.command_chord_revealed());
     }
 
     #[test]
@@ -4871,27 +3567,28 @@ mod tests {
 
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
         // Pending is immediate so instant chrome still reacts; only the reveal waits.
-        assert!(backend.core.ctx.command_chord_pending());
-        assert!(!backend.core.ctx.command_chord_revealed());
+        assert!(backend.runner.core.ctx.command_chord_pending());
+        assert!(!backend.runner.core.ctx.command_chord_revealed());
         let since = backend
+            .runner
             .core
             .ctx
             .command_chord_pending_since()
             .expect("a pending chord records when it started");
 
         backend.advance(delay + std::time::Duration::from_millis(20));
-        assert!(backend.core.ctx.command_chord_revealed());
+        assert!(backend.runner.core.ctx.command_chord_revealed());
         assert_eq!(
-            backend.core.ctx.command_chord_pending_since(),
+            backend.runner.core.ctx.command_chord_pending_since(),
             Some(since),
             "the reveal must not restart the clock"
         );
 
         // Completing the chord clears both.
         assert!(backend.send_key(plain_key('q')).expect("suffix succeeds"));
-        assert!(!backend.core.ctx.command_chord_pending());
-        assert!(!backend.core.ctx.command_chord_revealed());
-        assert_eq!(backend.core.ctx.command_chord_pending_since(), None);
+        assert!(!backend.runner.core.ctx.command_chord_pending());
+        assert!(!backend.runner.core.ctx.command_chord_revealed());
+        assert_eq!(backend.runner.core.ctx.command_chord_pending_since(), None);
     }
 
     #[test]
@@ -4901,15 +3598,12 @@ mod tests {
 
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::default()))
             .expect("esc cancels");
         std::thread::sleep(delay + std::time::Duration::from_millis(20));
-        assert!(!backend.core.ctx.command_chord_pending());
+        assert!(!backend.runner.core.ctx.command_chord_pending());
         assert!(
-            !backend.core.ctx.command_chord_revealed(),
+            !backend.runner.core.ctx.command_chord_revealed(),
             "a chord that ended before the delay must never count as revealed"
         );
     }
@@ -4919,21 +3613,23 @@ mod tests {
         let mut backend = chord_reveal_backend(std::time::Duration::from_secs(60));
 
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
-        assert!(!backend.core.ctx.command_chord_revealed());
+        assert!(!backend.runner.core.ctx.command_chord_revealed());
 
         // A config reload lowering the delay applies to the chord already in flight.
         backend
+            .runner
             .core
             .ctx
             .set_command_chord_reveal_delay(std::time::Duration::ZERO);
-        assert!(backend.core.ctx.command_chord_revealed());
+        assert!(backend.runner.core.ctx.command_chord_revealed());
 
         // And raising it again withdraws the reveal rather than latching.
         backend
+            .runner
             .core
             .ctx
             .set_command_chord_reveal_delay(std::time::Duration::from_secs(60));
-        assert!(!backend.core.ctx.command_chord_revealed());
+        assert!(!backend.runner.core.ctx.command_chord_revealed());
     }
 
     #[test]
@@ -4966,7 +3662,7 @@ mod tests {
             WheelListApp,
             (),
         );
-        assert_eq!(backend.core.ctx.scroll_wheel_multiplier(), 3);
+        assert_eq!(backend.runner.core.ctx.scroll_wheel_multiplier(), 3);
 
         let wheel_down = MouseEvent {
             x: 1,
@@ -4976,6 +3672,7 @@ mod tests {
         };
         let list_offset = |backend: &TestBackend<WheelListApp>| {
             backend
+                .runner
                 .core
                 .tree
                 .iter()
@@ -4990,12 +3687,12 @@ mod tests {
         assert_eq!(list_offset(&backend), 3);
 
         backend.dispatch(5).expect("update multiplier to 5");
-        assert_eq!(backend.core.ctx.scroll_wheel_multiplier(), 5);
+        assert_eq!(backend.runner.core.ctx.scroll_wheel_multiplier(), 5);
         assert!(backend.send_mouse(wheel_down).expect("wheel down"));
         assert_eq!(list_offset(&backend), 8);
 
         backend.dispatch(0).expect("clamp multiplier to 1");
-        assert_eq!(backend.core.ctx.scroll_wheel_multiplier(), 1);
+        assert_eq!(backend.runner.core.ctx.scroll_wheel_multiplier(), 1);
         assert!(backend.send_mouse(wheel_down).expect("wheel down"));
         assert_eq!(list_offset(&backend), 9);
     }
@@ -5090,8 +3787,8 @@ mod tests {
         let mut backend = chord_reveal_backend(delay);
 
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
-        assert!(backend.core.ctx.command_chord_pending());
-        assert!(!backend.core.ctx.command_chord_revealed());
+        assert!(backend.runner.core.ctx.command_chord_pending());
+        assert!(!backend.runner.core.ctx.command_chord_revealed());
         let pending = backend.capture_ui_snapshot().to_markdown();
         assert!(
             pending.contains("PENDING"),
@@ -5101,7 +3798,7 @@ mod tests {
 
         backend.advance(std::time::Duration::from_millis(400));
         assert!(
-            backend.core.ctx.command_chord_revealed(),
+            backend.runner.core.ctx.command_chord_revealed(),
             "virtual time must satisfy the reveal delay without wall-clock sleep"
         );
         let revealed = backend.capture_ui_snapshot().to_markdown();
@@ -5116,7 +3813,7 @@ mod tests {
         let command_hit = Rc::new(std::cell::Cell::new(false));
         let app = crate::App::new().key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst);
         let mut backend = TestBackend::new_with_app(app, CommandChordIndicatorRoot, ());
-        backend.core.ctx.command_registry().register(
+        backend.runner.core.ctx.command_registry().register(
             crate::CommandEntry::builder("test.chord")
                 .shortcut(crate::KeyBinding::from_str("ctrl-x q").expect("binding"))
                 .handler(Callback::new({
@@ -5129,6 +3826,7 @@ mod tests {
         assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
         assert!(
             backend
+                .runner
                 .core
                 .ctx
                 .env()
@@ -5150,6 +3848,7 @@ mod tests {
         );
         assert!(
             backend
+                .runner
                 .core
                 .ctx
                 .env()
@@ -5256,10 +3955,7 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("enter should dispatch")
         );
         assert!(
@@ -5280,10 +3976,7 @@ mod tests {
         let mut backend = focused_button_backend(ButtonActivationRoot::with_handling_key());
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("enter should dispatch");
 
         assert!(handled);
@@ -5296,10 +3989,7 @@ mod tests {
         let mut backend = focused_button_backend(ButtonActivationRoot::with_nonhandling_key());
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("enter should dispatch");
 
         assert!(handled);
@@ -5312,10 +4002,7 @@ mod tests {
         let mut backend = focused_button_backend(ButtonActivationRoot::disabled());
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("enter should dispatch");
 
         assert!(!handled);
@@ -5328,18 +4015,12 @@ mod tests {
 
         assert!(
             !backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::CTRL,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
                 .expect("modified enter should dispatch")
         );
         assert!(
             !backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(' '),
-                    mods: KeyMods::SHIFT,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(' '), KeyMods::SHIFT))
                 .expect("modified space should dispatch")
         );
         assert!(backend.state().clicks.is_empty());
@@ -5350,9 +4031,9 @@ mod tests {
         let mut backend = TestBackend::new(ButtonActivationRoot::enabled());
         let key = Key::from("activate-button");
 
-        backend.focused = None;
-        backend.focused_key = None;
-        backend.focused_tag = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = None;
+        backend.runner.focus.focused_tag = None;
 
         backend.focus_next();
 
@@ -5586,6 +4267,7 @@ mod tests {
 
         backend.blur();
         let input_rect = backend
+            .runner
             .core
             .tree
             .iter()
@@ -5654,6 +4336,7 @@ mod tests {
     fn pointer_focus_false_blocks_acquisition_but_not_click_tab_or_request() {
         let mut backend = TestBackend::new(PointerFocusRoot);
         let child_rect = backend
+            .runner
             .core
             .tree
             .iter()
@@ -5685,7 +4368,7 @@ mod tests {
             .dispatch(PointerFocusMsg::Request)
             .expect("focus request should dispatch");
         assert_eq!(backend.focused_key(), Some(&Key::from("child")));
-        assert!(backend.core.ctx.has_focus_within_key("region"));
+        assert!(backend.runner.core.ctx.has_focus_within_key("region"));
     }
 
     struct FocusAwareChild {
@@ -5761,10 +4444,7 @@ mod tests {
             child_seen: Rc::clone(&child_seen),
         });
         backend.render();
-        let key = KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods::NONE,
-        };
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE);
         assert!(backend.focus_key(&Key::from("first")));
         backend.render();
 
@@ -5872,6 +4552,7 @@ mod tests {
         backend.focus_next();
         assert_eq!(backend.focused_key(), Some(&Key::from("input")));
         let row_rect = backend
+            .runner
             .core
             .tree
             .iter()
@@ -5969,6 +4650,7 @@ mod tests {
         backend.blur();
 
         let hidden_rect = backend
+            .runner
             .core
             .tree
             .iter()
@@ -6033,6 +4715,7 @@ mod tests {
 
     fn click_button<C: Component>(backend: &mut TestBackend<C>) {
         let rect = backend
+            .runner
             .core
             .tree
             .iter()
@@ -6078,6 +4761,7 @@ mod tests {
             (),
         );
         let rect = input
+            .runner
             .core
             .tree
             .iter()
@@ -6094,7 +4778,7 @@ mod tests {
             .expect("input click should dispatch");
         assert_eq!(input.focused(), None);
         std::assert_matches!(
-            input.drag.active,
+            input.runner.drag.active,
             crate::app::interaction_state::ActiveDrag::Input(_)
         );
     }
@@ -6205,14 +4889,11 @@ mod tests {
         let mut backend = TestBackend::new(BubbleRoot {
             calls: Rc::clone(&calls),
         });
-        backend.focused = None;
-        backend.focused_key = Some(Key::from("bubble-child"));
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = Some(Key::from("bubble-child"));
 
         let handled = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('x'), Default::default()))
             .expect("send_key should succeed");
 
         assert!(handled);
@@ -6329,8 +5010,8 @@ mod tests {
     #[test]
     fn unresolved_focus_bubbles_from_the_deepest_mounted_component() {
         let (mut backend, calls) = root_owned_focus_backend(false);
-        backend.focused = None;
-        backend.focused_key = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = None;
 
         backend
             .send_key(plain_code(KeyCode::Char('x')))
@@ -7039,7 +5720,7 @@ mod tests {
     #[test]
     fn send_key_drives_bound_text_area_vim_mode_and_cursor_updates() {
         let mut backend = TestBackend::new(VimTextAreaRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         assert!(
@@ -7059,10 +5740,7 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Esc,
-                    mods: Default::default(),
-                })
+                .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
                 .expect("escape key succeeds")
         );
         assert_eq!(
@@ -7104,10 +5782,7 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Esc,
-                    mods: Default::default(),
-                })
+                .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
                 .expect("visual escape succeeds")
         );
         assert!(
@@ -7200,7 +5875,7 @@ mod tests {
     #[test]
     fn capture_frame_places_cursor_after_inline_virtual_text_at_anchor() {
         let mut backend = TestBackend::new(TextAreaVirtualTextCursorRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
         backend.set_viewport(Rect {
             x: 0,
@@ -7219,7 +5894,7 @@ mod tests {
     #[test]
     fn capture_frame_renders_inline_virtual_text_without_corrupting_sentinel_selection() {
         let mut backend = TestBackend::new(TextAreaVirtualTextSentinelRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
         backend.set_viewport(Rect {
             x: 0,
@@ -7239,7 +5914,7 @@ mod tests {
     #[test]
     fn capture_frame_shows_vim_search_prompt_and_match_highlight() {
         let mut backend = TestBackend::new(VimSearchRenderRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         backend
@@ -7272,10 +5947,7 @@ mod tests {
         );
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
 
         let committed = backend.capture_frame();
@@ -7313,6 +5985,7 @@ mod tests {
         });
         backend.render();
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -7346,6 +6019,7 @@ mod tests {
         });
         backend.render();
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -7384,6 +6058,7 @@ mod tests {
         });
         backend.render();
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -7420,6 +6095,7 @@ mod tests {
         });
         backend.render();
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -7453,6 +6129,7 @@ mod tests {
         });
         backend.render();
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -7486,6 +6163,7 @@ mod tests {
         });
         backend.render();
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -7515,7 +6193,7 @@ mod tests {
     #[test]
     fn capture_frame_styles_vim_search_prefix_and_count() {
         let mut backend = TestBackend::new(VimStyledSearchBarRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         backend
@@ -7543,10 +6221,7 @@ mod tests {
         }
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
         let committed = backend.capture_frame();
         assert_eq!(committed.cell(20, 0).symbol, "[");
@@ -7558,7 +6233,7 @@ mod tests {
     #[test]
     fn capture_frame_esc_cancels_pending_vim_search_bar() {
         let mut backend = TestBackend::new(VimSearchRenderRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         backend
@@ -7572,10 +6247,7 @@ mod tests {
         assert!(pending.to_fixed_grid_lines()[usize::from(search_y)].starts_with("  al"));
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
             .expect("escape cancels search");
 
         let cancelled = backend.capture_frame();
@@ -7594,7 +6266,7 @@ mod tests {
     #[test]
     fn capture_frame_esc_hides_committed_vim_search_but_repeat_restores_status() {
         let mut backend = TestBackend::new(VimSearchRenderRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         backend
@@ -7603,10 +6275,7 @@ mod tests {
         backend.send_key(char_key('a')).expect("query key succeeds");
         backend.send_key(char_key('l')).expect("query key succeeds");
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
 
         let committed = backend.capture_frame();
@@ -7616,10 +6285,7 @@ mod tests {
         assert!(committed_rows[0].contains("alpha beta alpha [2/2]"));
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
             .expect("escape hides committed search");
         let hidden = backend.capture_frame();
         let hidden_rows = hidden.to_fixed_grid_lines();
@@ -7642,7 +6308,7 @@ mod tests {
     #[test]
     fn capture_frame_highlights_backward_vim_search_target_match() {
         let mut backend = TestBackend::new(VimBackwardSearchRenderRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         backend
@@ -7666,10 +6332,7 @@ mod tests {
         assert_ne!(pending.cell(14, 0).bg, Color::Blue);
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, Default::default()))
             .expect("search submit succeeds");
         backend
             .send_key(char_key('n'))
@@ -7700,7 +6363,7 @@ mod tests {
             h: 4,
         });
         backend.render();
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         backend
@@ -7731,7 +6394,7 @@ mod tests {
     #[test]
     fn capture_frame_highlights_vim_current_line_full_width() {
         let mut backend = TestBackend::new(VimCurrentLineRenderRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         let frame = backend.capture_frame();
@@ -7753,7 +6416,7 @@ mod tests {
     #[test]
     fn capture_frame_shows_vim_search_bar_when_content_width_collapses() {
         let mut backend = TestBackend::new(VimCollapsedContentSearchRoot);
-        let root = backend.core.tree.root;
+        let root = backend.runner.core.tree.root;
         backend.set_focused(root);
 
         backend
@@ -7777,10 +6440,7 @@ mod tests {
     }
 
     fn page_down() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::PageDown,
-            mods: Default::default(),
-        }
+        KeyEvent::new(KeyCode::PageDown, Default::default())
     }
 
     struct AdvanceSmoothScrollHarness;
@@ -7870,6 +6530,7 @@ mod tests {
     fn document_offset_by_key<C: Component>(backend: &TestBackend<C>, key: &str) -> usize {
         let target = Key::from(key.to_string());
         backend
+            .runner
             .core
             .tree
             .iter()
@@ -7893,7 +6554,7 @@ mod tests {
         backend.render();
 
         assert_eq!(document_offset_by_key(&backend, "smooth-scroll"), 0);
-        assert!(backend.core.tree.has_animated_scrolls());
+        assert!(backend.runner.core.tree.has_animated_scrolls());
 
         backend.advance_frame(Duration::from_millis(50));
 
@@ -8002,6 +6663,7 @@ mod tests {
         backend.advance_frame(Duration::from_millis(50));
 
         let animated_opacity = backend
+            .runner
             .core
             .tree
             .iter()
@@ -8014,6 +6676,7 @@ mod tests {
         assert!((0.0..1.0).contains(&animated_opacity));
 
         let property_fg = backend
+            .runner
             .core
             .tree
             .iter()
@@ -8089,6 +6752,7 @@ mod tests {
     fn scroll_offset_by_key<C: Component>(backend: &TestBackend<C>, key: &str) -> usize {
         let target = Key::from(key.to_string());
         backend
+            .runner
             .core
             .tree
             .iter()
@@ -8103,6 +6767,7 @@ mod tests {
     fn rect_by_key<C: Component>(backend: &TestBackend<C>, key: &str) -> crate::style::Rect {
         let target = Key::from(key.to_string());
         backend
+            .runner
             .core
             .tree
             .iter()
@@ -8113,6 +6778,7 @@ mod tests {
 
     fn first_input_value<C: Component>(backend: &TestBackend<C>) -> String {
         backend
+            .runner
             .core
             .tree
             .iter_with_overlays()
@@ -8437,8 +7103,8 @@ mod tests {
     #[test]
     fn ambient_page_scroll_handles_page_down_without_focus() {
         let mut backend = TestBackend::new(AmbientPageScrollRoot);
-        backend.focused = None;
-        backend.focused_key = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = None;
 
         let handled = backend
             .send_key(page_down())
@@ -8451,8 +7117,8 @@ mod tests {
     #[test]
     fn ambient_page_scroll_runs_after_component_on_key_bubbling() {
         let mut backend = TestBackend::new(AmbientPageScrollHandledByOnKey);
-        backend.focused = None;
-        backend.focused_key = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = None;
 
         let handled = backend
             .send_key(page_down())
@@ -8490,6 +7156,7 @@ mod tests {
         backend.render();
 
         let input = backend
+            .runner
             .core
             .tree
             .iter()
@@ -8497,6 +7164,7 @@ mod tests {
             .expect("palette input")
             .rect;
         let list = backend
+            .runner
             .core
             .tree
             .iter()
@@ -8511,9 +7179,9 @@ mod tests {
     fn modal_search_palette_component_focus_still_drives_query_input() {
         let app = app_commands_first();
         let mut backend = TestBackend::new_with_app(app, ModalSearchPaletteRoot, ());
-        backend.focused = None;
-        backend.focused_key = Some(Key::from("modal-palette"));
-        backend.focused_tag = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = Some(Key::from("modal-palette"));
+        backend.runner.focus.focused_tag = None;
         backend.render();
 
         let handled = backend
@@ -8558,8 +7226,10 @@ mod tests {
 
     fn focused_is_input(backend: &TestBackend<KeyedInputPaletteRoot>) -> bool {
         backend
+            .runner
+            .focus
             .focused
-            .is_some_and(|id| matches!(backend.core.tree.node(id).kind, NodeKind::Input(_)))
+            .is_some_and(|id| matches!(backend.runner.core.tree.node(id).kind, NodeKind::Input(_)))
     }
 
     /// `input_key` addresses the query input directly, instead of relying on the container key's
@@ -8601,9 +7271,9 @@ mod tests {
             },
             (),
         );
-        backend.focused = None;
-        backend.focused_key = Some(Key::from("app-command-palette"));
-        backend.focused_tag = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = Some(Key::from("app-command-palette"));
+        backend.runner.focus.focused_tag = None;
         backend.render();
 
         assert!(
@@ -8627,9 +7297,9 @@ mod tests {
     fn app_commands_first_preserves_file_tree_explorer_focus_and_typing() {
         let mut backend =
             TestBackend::new_with_app(app_commands_first(), AppCommandFileTreeRoot, ());
-        backend.focused = None;
-        backend.focused_key = Some(Key::from("__ft_tree"));
-        backend.focused_tag = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = Some(Key::from("__ft_tree"));
+        backend.runner.focus.focused_tag = None;
         backend.render();
 
         assert!(
@@ -8638,7 +7308,10 @@ mod tests {
                 .expect("slash should dispatch"),
             "file tree should consume explorer focus key"
         );
-        assert_eq!(backend.focused_key, Some(Key::from("__ft_input")));
+        assert_eq!(
+            backend.runner.focus.focused_key,
+            Some(Key::from("__ft_input"))
+        );
         assert!(
             backend
                 .send_key(plain_key('m'))
@@ -8652,9 +7325,9 @@ mod tests {
     #[test]
     fn app_commands_first_preserves_combo_box_typing_navigation_and_commit() {
         let mut backend = TestBackend::new_with_app(app_commands_first(), AppCommandComboRoot, ());
-        backend.focused = None;
-        backend.focused_key = Some(Key::from("app-command-combo"));
-        backend.focused_tag = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = Some(Key::from("app-command-combo"));
+        backend.runner.focus.focused_tag = None;
         backend.render();
 
         assert!(backend.send_key(plain_key('a')).expect("type query"));
@@ -8681,9 +7354,9 @@ mod tests {
     #[test]
     fn app_commands_first_preserves_tree_keyboard_actions() {
         let mut backend = TestBackend::new_with_app(app_commands_first(), AppCommandTreeRoot, ());
-        backend.focused = None;
-        backend.focused_key = Some(Key::from("app-command-tree"));
-        backend.focused_tag = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = Some(Key::from("app-command-tree"));
+        backend.runner.focus.focused_tag = None;
         backend.render();
 
         assert!(
@@ -8744,10 +7417,7 @@ mod tests {
     }
 
     fn char_key(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: Default::default(),
-        }
+        KeyEvent::new(KeyCode::Char(ch), Default::default())
     }
 
     #[test]
@@ -8760,6 +7430,7 @@ mod tests {
 
         let editor_key = Key::from("under-editor");
         let editor_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -8779,14 +7450,11 @@ mod tests {
         assert!(changes.borrow().is_empty());
 
         let dismissed = backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: Default::default(),
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, Default::default()))
             .expect("dismiss should succeed");
         assert!(dismissed);
         assert!(backend.focused().is_some());
-        assert_eq!(backend.focused_key, Some(editor_key));
+        assert_eq!(backend.runner.focus.focused_key, Some(editor_key));
 
         backend
             .send_key(char_key('x'))
@@ -8937,6 +7605,7 @@ mod tests {
             .expect("hovering tooltip trigger should succeed");
 
         let overlay = backend
+            .runner
             .core
             .tree
             .overlay_roots()
@@ -8968,7 +7637,7 @@ mod tests {
                 mods: Default::default(),
             })
             .expect("leaving the hover-only trigger should succeed");
-        assert!(backend.core.tree.overlay_roots().is_empty());
+        assert!(backend.runner.core.tree.overlay_roots().is_empty());
 
         backend
             .send_mouse(MouseEvent {
@@ -8999,7 +7668,7 @@ mod tests {
                 })
                 .expect("first tooltip click should succeed");
         }
-        assert_eq!(backend.core.tree.overlay_roots().len(), 1);
+        assert_eq!(backend.runner.core.tree.overlay_roots().len(), 1);
 
         for kind in [
             MouseKind::Down(MouseButton::Left),
@@ -9014,7 +7683,7 @@ mod tests {
                 })
                 .expect("second tooltip click should succeed");
         }
-        assert!(backend.core.tree.overlay_roots().is_empty());
+        assert!(backend.runner.core.tree.overlay_roots().is_empty());
         assert!(backend.focused_key().is_some());
     }
 
@@ -9030,13 +7699,13 @@ mod tests {
                 mods: Default::default(),
             })
             .expect("mouse move should succeed");
-        assert!(backend.mouse.hovered.is_some());
+        assert!(backend.runner.mouse.hovered.is_some());
 
         backend
             .send_key(char_key('m'))
             .expect("opening modal should succeed");
-        assert!(backend.core.tree.top_capturing_overlay().is_some());
-        assert!(backend.mouse.hovered.is_none());
+        assert!(backend.runner.core.tree.top_capturing_overlay().is_some());
+        assert!(backend.runner.mouse.hovered.is_none());
 
         backend
             .send_mouse(MouseEvent {
@@ -9046,7 +7715,7 @@ mod tests {
                 mods: Default::default(),
             })
             .expect("mouse move should succeed");
-        assert!(backend.mouse.hovered.is_none());
+        assert!(backend.runner.mouse.hovered.is_none());
     }
 
     #[test]
@@ -9062,7 +7731,7 @@ mod tests {
             })
             .expect("mouse move should succeed");
 
-        assert!(backend.mouse.hovered.is_some());
+        assert!(backend.runner.mouse.hovered.is_some());
 
         let frame = backend.capture_frame();
         let cell = first_cell_with_symbol(&frame, "H");
@@ -9089,7 +7758,7 @@ mod tests {
             .set_window_focused(false)
             .expect("focus loss should succeed");
         assert!(backend.hovered().is_none());
-        assert!(backend.core.ctx.last_mouse().is_none());
+        assert!(backend.runner.core.ctx.last_mouse().is_none());
 
         let frame = backend.capture_frame();
         let cell = first_cell_with_symbol(&frame, "H");
@@ -9100,8 +7769,8 @@ mod tests {
     #[test]
     fn ambient_page_scroll_requires_a_unique_target() {
         let mut backend = TestBackend::new(AmbiguousAmbientPageScrollRoot);
-        backend.focused = None;
-        backend.focused_key = None;
+        backend.runner.focus.focused = None;
+        backend.runner.focus.focused_key = None;
 
         let handled = backend
             .send_key(page_down())
@@ -10997,6 +9666,7 @@ mod tests {
     fn send_paste_inserts_into_focused_input() {
         let mut backend = TestBackend::new(PasteIntoInput);
         let input_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -11017,6 +9687,7 @@ mod tests {
     fn send_paste_inserts_into_focused_text_area() {
         let mut backend = TestBackend::new(PasteIntoInput);
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -11123,6 +9794,7 @@ mod tests {
             backend.render();
 
             let (content_x, gutter_x, y, drag_start_y, drag_end_y) = backend
+                .runner
                 .core
                 .tree
                 .iter()

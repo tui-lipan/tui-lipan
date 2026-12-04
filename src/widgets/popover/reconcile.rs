@@ -25,6 +25,7 @@ pub(crate) fn reconcile_popover(
             on_close: popover.on_close.clone(),
             open: popover.open,
             animation,
+            chrome: popover.chrome,
             scope: popover.scope,
             capture_focus: popover.capture_focus,
             capture_pointer: popover.capture_pointer,

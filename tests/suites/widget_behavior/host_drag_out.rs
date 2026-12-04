@@ -12,6 +12,11 @@ use tui_lipan::dnd::{
 use tui_lipan::prelude::*;
 use tui_lipan::{FileTreeChangeSource, FileTreeDirectoryListing};
 
+#[cfg(windows)]
+const TEST_ROOT: &str = r"C:\remote\repo";
+#[cfg(not(windows))]
+const TEST_ROOT: &str = "/remote/repo";
+
 #[derive(Default)]
 struct State {
     heard: Vec<HostEvent>,
@@ -51,7 +56,7 @@ impl Component for Files {
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         let finished = Rc::clone(&self.finished);
-        let tree = FileTree::new("/remote/repo")
+        let tree = FileTree::new(TEST_ROOT)
             .entry_source(FileTreeEntrySource::provided([
                 FileTreeDirectoryListing::new(
                     ".",
@@ -165,8 +170,19 @@ fn a_drag_begun_on_a_row_offers_that_rows_file() {
         panic!("{offer:?}");
     };
     assert_eq!(mimes[0].as_ref(), URI_LIST);
-    assert_eq!(presented(&offer, 0), b"file:///remote/repo/second.txt\r\n");
-    assert_eq!(presented(&offer, 1), b"/remote/repo/second.txt");
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            presented(&offer, 0),
+            b"file:///C:/remote/repo/second.txt\r\n"
+        );
+        assert_eq!(presented(&offer, 1), br"C:\remote\repo\second.txt");
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(presented(&offer, 0), b"file:///remote/repo/second.txt\r\n");
+        assert_eq!(presented(&offer, 1), b"/remote/repo/second.txt");
+    }
     assert_eq!(offer.last(), Some(&ProgramCommand::StartDrag));
     assert!(
         backend.state().heard.is_empty(),

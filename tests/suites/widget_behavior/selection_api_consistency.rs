@@ -8,10 +8,7 @@ use tui_lipan::{
 };
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::NONE,
-    }
+    KeyEvent::new(code, KeyMods::NONE)
 }
 
 fn left_click(x: u16, y: u16) -> MouseEvent {
@@ -833,13 +830,13 @@ fn multi_select_enter_commits_with_or_without_highlight_and_respects_disabled() 
 
     // Modified Enter (Ctrl+Enter has its own List callback) does not commit.
     cleared
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods {
+        .send_key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        })
+        ))
         .unwrap();
     assert!(cleared.state().commits.is_empty());
 

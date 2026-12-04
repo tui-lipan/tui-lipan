@@ -1910,7 +1910,14 @@ pub(crate) fn render_text_area(
                     && cy >= rrect.y as i16
                     && cy < (rrect.y as i32 + rrect.height as i32) as i16
                 {
-                    caret.place(f, ratatui::layout::Position::new(cx as u16, cy as u16));
+                    let position = ratatui::layout::Position::new(cx as u16, cy as u16);
+                    caret.place(f, position);
+                    let content_end = i32::from(content_x) + i32::from(content_rect_width);
+                    let end = content_end.min(i32::from(rrect.x) + i32::from(rrect.width));
+                    crate::backend::ratatui_backend::render::preedit::text_line(
+                        position,
+                        u16::try_from(end.max(0)).unwrap_or(u16::MAX),
+                    );
                 }
             }
         }
@@ -2095,6 +2102,13 @@ pub(crate) fn render_text_area(
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TextAreaContentOverride {
+    pub scroll_offset: usize,
+    pub h_scroll_offset: usize,
+    pub skip_gutter: bool,
+}
+
 pub(crate) fn render_text_area_node(
     state: &mut RenderState<'_, '_, '_>,
     node: &crate::core::node::Node,
@@ -2102,6 +2116,38 @@ pub(crate) fn render_text_area_node(
     rect: Rect,
     rrect: ratatui::layout::Rect,
     clip_bounds: Option<Rect>,
+) {
+    render_text_area_node_inner(state, node, ta, rect, rrect, clip_bounds, None);
+}
+
+/// Render only the inner text content of a `TextArea` into an overscanned pixel-scroll surface.
+pub(crate) fn render_text_area_content_only(
+    state: &mut RenderState<'_, '_, '_>,
+    node: &crate::core::node::Node,
+    ta: &crate::widgets::internal::TextAreaNode,
+    rect: Rect,
+    rrect: ratatui::layout::Rect,
+    content_override: TextAreaContentOverride,
+) {
+    render_text_area_node_inner(
+        state,
+        node,
+        ta,
+        rect,
+        rrect,
+        Some(rect),
+        Some(content_override),
+    );
+}
+
+fn render_text_area_node_inner(
+    state: &mut RenderState<'_, '_, '_>,
+    node: &crate::core::node::Node,
+    ta: &crate::widgets::internal::TextAreaNode,
+    rect: Rect,
+    rrect: ratatui::layout::Rect,
+    clip_bounds: Option<Rect>,
+    content_override: Option<TextAreaContentOverride>,
 ) {
     let is_focused = Some(node.id) == state.ctx.focused && !ta.disabled;
     let is_hovered = Some(node.id) == state.ctx.hovered && !ta.disabled;
@@ -2279,6 +2325,22 @@ pub(crate) fn render_text_area_node(
         }
     }
 
+    let content_only = content_override.is_some();
+    let skip_gutter = content_override.is_some_and(|over| over.skip_gutter);
+    let mut geometry = ta.geometry.clone();
+    if content_only {
+        geometry.inner_w = rect.w;
+        geometry.inner_h = rect.h;
+        geometry.viewport_height = rect.h;
+        geometry.h_scrollbar_visible = false;
+        if skip_gutter {
+            geometry.gutter_width = 0;
+            geometry.content_width = usize::from(rect.w);
+        } else {
+            geometry.content_width = usize::from(rect.w).saturating_sub(geometry.gutter_width);
+        }
+    }
+
     let scrollbar_cache = &state.ctx.scrollbar_metrics_cache;
     let f = &mut *state.f;
     render_text_area(
@@ -2292,7 +2354,9 @@ pub(crate) fn render_text_area_node(
         },
         TextAreaRenderParts {
             vim: TextAreaVimRenderCtx {
-                search_feedback: ta.vim_search_feedback.as_ref(),
+                search_feedback: (!content_only)
+                    .then_some(ta.vim_search_feedback.as_ref())
+                    .flatten(),
                 config: &ta.vim_config,
                 mode: ta.vim_mode,
                 visual_line_caret: ta.vim_visual_line_caret,
@@ -2317,7 +2381,7 @@ pub(crate) fn render_text_area_node(
                     contrast_policy,
                 ),
                 placeholder_style: placeholder_base,
-                line_numbers: ta.line_numbers,
+                line_numbers: ta.line_numbers && !skip_gutter,
                 line_number_mode: ta.line_number_mode,
                 line_number_style: finalize_style(
                     chrome_base.patch(line_number_style),
@@ -2326,13 +2390,17 @@ pub(crate) fn render_text_area_node(
                 ),
                 min_line_number_width: ta.min_line_number_width,
                 wrap: ta.wrap,
-                border: ta.border,
+                border: !content_only && ta.border,
                 border_style: ta.border_style,
-                padding: ta.padding,
+                padding: if content_only {
+                    Padding::default()
+                } else {
+                    ta.padding
+                },
             },
             scroll: TextAreaScrollRenderCtx {
-                scroll_offset: ta.scroll_offset,
-                scrollbar: ta.scrollbar,
+                scroll_offset: content_override.map_or(ta.scroll_offset, |over| over.scroll_offset),
+                scrollbar: !content_only && ta.scrollbar,
                 scrollbar_variant: ta.scrollbar_variant,
                 scrollbar_gap: ta.scrollbar_gap,
                 scrollbar_thumb: ta.scrollbar_thumb,
@@ -2341,14 +2409,15 @@ pub(crate) fn render_text_area_node(
                 scrollbar_track_style,
                 h_scrollbar_variant: ta.h_scrollbar_variant,
                 h_scrollbar_thumb: ta.h_scrollbar_thumb,
-                h_scroll_offset: ta.h_scroll_offset,
+                h_scroll_offset: content_override
+                    .map_or(ta.h_scroll_offset, |over| over.h_scroll_offset),
                 value_hash: ta.content_hash,
                 peer_hash: hash_peer_source_lines(ta.peer_source_lines.as_ref()),
                 visual_cache: &ta.visual_cache,
                 color_cache: &ta.color_cache,
                 metrics_cache: Some(scrollbar_cache),
-                parent_integrated_v,
-                parent_integrated_h,
+                parent_integrated_v: (!content_only).then_some(parent_integrated_v).flatten(),
+                parent_integrated_h: (!content_only).then_some(parent_integrated_h).flatten(),
             },
             interaction: TextAreaInteractionRenderCtx {
                 is_focused,
@@ -2386,8 +2455,10 @@ pub(crate) fn render_text_area_node(
                 ),
                 image_placeholder_hover_style,
                 sentinels: &ta.sentinels,
-                gutter_lines: ta.gutter_lines.as_deref().map(|v| v.as_slice()),
-                gutter_col_width: ta.gutter_col_width,
+                gutter_lines: (!skip_gutter)
+                    .then_some(ta.gutter_lines.as_deref().map(|v| v.as_slice()))
+                    .flatten(),
+                gutter_col_width: if skip_gutter { 0 } else { ta.gutter_col_width },
                 gutter_gap: ta.gutter_gap,
                 split_wrap_padding_gutter_style: ta.split_wrap_padding_gutter_style.map(|style| {
                     finalize_style(
@@ -2409,7 +2480,7 @@ pub(crate) fn render_text_area_node(
                     .map(|v| v.as_slice()),
                 decorations: ta.decorations.as_slice(),
                 virtual_texts: ta.virtual_texts.as_slice(),
-                geometry: &ta.geometry,
+                geometry: &geometry,
                 #[cfg(feature = "diff-view")]
                 diff_context_separator_click: ta.diff_context_separator_click.as_ref(),
                 hover_mouse_pos: is_hovered.then_some(()).and(state.ctx.mouse_pos),

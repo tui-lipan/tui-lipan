@@ -448,10 +448,7 @@ fn toggling_item_effect_keeps_composed_row_state_and_focus() {
     backend.render();
     assert!(backend.focus_key(&"counter-button".into()));
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::default(),
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::default()))
         .unwrap();
     let focused = backend.focused().expect("counter button is focused");
     assert!(backend.capture_frame().to_fixed_grid().contains("Count: 1"));

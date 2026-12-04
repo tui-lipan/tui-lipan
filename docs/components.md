@@ -36,6 +36,8 @@ instance (`self`). Use `type State = ()` when the component needs no local UI st
 | `on_host_theme_changed` | No | `(&mut self, &mut Context<Self>) -> Update` | React to host terminal palette or light/dark scheme changes |
 | `on_focus_changed` | No | `(&mut self, &FocusChanged, &mut Context<Self>) -> Update` | Observe a completed widget focus transition |
 | `on_host_drag_and_drop` | No, root only | `(&mut self, HostEvent, &mut Context<Self>) -> Update` | Respond to the host's drag-and-drop protocol |
+| `on_files_dropped` | No, root only | `(&mut self, &[PathBuf], &mut Context<Self>) -> Update` | Take files dropped on a [host](hosting.md#events) that does not say where |
+| `on_close_requested` | No, root only | `(&mut self, &mut Context<Self>) -> Update` | Answer a [host](hosting.md#events) asked to close, such as a window; quits by default |
 | `on_props_changed` | No | `(&mut self, &Props, &mut Context<Self>) -> Update` | React to property changes |
 | `unmount` | No | `(&mut self, &mut Context<Self>)` | Teardown before removal |
 
@@ -51,7 +53,7 @@ for widget focus.
 CSI `?1004` focus reporting receives its own host sequences.
 
 `on_modifiers_changed` reports the effective set of physically
-held Ctrl, Alt, Shift, and Super keys, including physical Alt side when available. Call
+held Ctrl, Alt, Shift, and Super keys; which side is held is on each `KeyEvent`. Call
 `ctx.set_modifier_key_reporting(true)` while an overlay needs physical modifier identity or captures
 shortcuts, and disable it when the overlay closes. Fullscreen Unix input decodes associated text,
 so shifted, composed, and AltGr text remains usable while reporting is enabled. Unix inline
@@ -195,6 +197,8 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.theme_extension::<T>()` | Clone a typed app-specific theme extension |
 | `ctx.host_terminal_colors()` | Read the runner-managed `HostTerminalColors` cache when live host colors are enabled |
 | `ctx.set_host_default_background(color)` | Write cells whose background is `color` as the host terminal's default background, so a translucent terminal shows through them; `None` turns it off. Unlike `App::host_background_hint`, which gives blending a concrete color, this changes only the bytes sent to the host. Read `host_terminal_colors()` in `init` and `on_host_theme_changed` to follow the host palette. |
+| `ctx.host()` | Ask the host to notify, open a URL, ring the bell, copy or read the clipboard (see [Hosting](hosting.md#services)) |
+| `ctx.cell_size()` | Pixels a cell covers on a [host](hosting.md); `None` in a terminal |
 | `ctx.host_drag_and_drop()` | Send drag-and-drop commands to the host terminal; events arrive at `on_host_drag_and_drop` (see [Drag and drop](drag-and-drop.md)) |
 | `ctx.host_cursor_style()` | Read the host cursor shape and blink from the startup probe, or `None` when the host did not answer |
 | `ctx.host_color_scheme()` | Read the light or dark `ColorScheme` the host reported through DEC mode 2031, or `None` before it reports one |
@@ -213,7 +217,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 
 Live host terminal colors are opt-in. Use `App::system_theme()` for a framework-wide theme derived from the host palette, or `App::live_host_terminal_colors(true)` when app code needs extra host-derived tokens. The runner probes OSC 4/10/11 once at startup, refreshes on terminal focus gained, and services `ctx.request_host_terminal_color_refresh()` while coordinating with its input reader. On Unix fullscreen surfaces it additionally enables DEC private mode 2031 and asks for the current scheme once (`CSI ? 996 n`); compatible terminals then send exact dark/light palette-change notifications that trigger the same complete OSC 4/10/11 refresh. The reported scheme is available as `ctx.host_color_scheme()`: it is the terminal's own setting, so prefer it to guessing light or dark from the background color, and fall back to the background when it is `None`. The persistent input worker observes those replies without handing the byte stream to a second parser, so interleaved input remains intact while all 16 resolved RGB ANSI slots plus foreground and background are acquired. Palette-only changes advance the cache generation and repaint immediately. A changed refresh schedules a complete repaint without presenting a cleared intermediate frame. Inline, non-Unix, and unsupported terminals retain startup, focus-gained, and manual refresh behavior. The runner never polls continuously. Use `ctx.host_terminal_colors()` for app-specific tokens beyond the framework theme; keep those tokens app-owned.
 
-If an `EffectScope` pulses the background away from the host color, those cells keep a concrete background even at the trough of the pulse. A later opaque paint can use the host's default background again wherever it fully covers the pulse. A translucent paint or fading overlay preserves the pulse where the underlying background remains visible.
+If an `EffectScope` pulses the background away from the host color, those cells keep a concrete background even at the trough of the pulse. A later opaque paint can use the host's default background again wherever it fully covers the pulse. Translucent paint and layers that blend with the underlying background preserve the pulse where it remains visible.
 
 When the `devtools` feature is enabled, the built-in panel can be controlled from app code as well as the global keymap. This is useful for wiring DevTools to a button, command palette entry, startup action, or app-specific command:
 

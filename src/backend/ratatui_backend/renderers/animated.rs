@@ -3,6 +3,7 @@ use ratatui::style::Color as RColor;
 use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthStr;
 
+use crate::backend::ratatui_backend::cell_extras::{copy_decoration, same_terminal_decoration};
 use crate::backend::ratatui_backend::common::BufferSnapshot;
 use crate::backend::ratatui_backend::common::{
     apply_effect_style_clipped, from_ratatui_color, to_ratatui_color, to_ratatui_rect,
@@ -172,8 +173,7 @@ fn composite_opacity_over_underlay(
             let (ink, strength) = if shows_underlay {
                 after_wide = false;
                 cell.set_symbol(saved.symbol());
-                cell.modifier = saved.modifier;
-                cell.underline_color = saved.underline_color;
+                copy_decoration(cell, saved);
                 (saved.fg, 1.0 - opacity)
             } else {
                 (cell.fg, opacity)
@@ -216,8 +216,7 @@ fn cells_match(cell: &BufferCell, saved: &BufferCell) -> bool {
     cell.symbol() == saved.symbol()
         && cell.fg == saved.fg
         && cell.bg == saved.bg
-        && cell.underline_color == saved.underline_color
-        && cell.modifier == saved.modifier
+        && same_terminal_decoration(cell, saved)
 }
 
 fn non_reset(color: RColor) -> Option<RColor> {

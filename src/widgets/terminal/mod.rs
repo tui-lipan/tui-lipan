@@ -12,6 +12,7 @@ mod ghostty;
 mod graphics;
 #[cfg(feature = "terminal-images")]
 mod graphics_media;
+mod keys;
 #[cfg(feature = "terminal-images")]
 mod media_work;
 #[cfg(feature = "terminal-images")]
@@ -58,12 +59,11 @@ pub use damage::{DamagedRow, GraphicsDamage, TerminalDamage, TerminalMutation};
 pub use copy_mode::{CopyModeAction, CopyModeGrid, CopyModeViewport, TerminalCopyMode};
 pub(crate) use events::TerminalMouseCallback;
 pub use events::{
-    ForwardedMouseEvent, KittyKeyboardFlags, MouseEncoding, MouseMode, MouseModeState,
-    MouseReportError, MouseReportGeometry, TerminalContextMenuPolicy, TerminalInputEvent,
-    TerminalInputKind, TerminalKeyModes, TerminalLinkEvent, TerminalLinkKind, TerminalPasteEvent,
-    TerminalPasteShortcutBehavior, TerminalPathFilter, encode_mouse_event, encode_paste,
-    focus_sequences, key_event_to_bytes, mouse_event_to_bytes, paste_sequences,
-    terminal_selection_text,
+    ForwardedMouseEvent, MouseEncoding, MouseMode, MouseModeState, MouseReportError,
+    MouseReportGeometry, TerminalContextMenuPolicy, TerminalInputEvent, TerminalInputKind,
+    TerminalLinkEvent, TerminalLinkKind, TerminalPasteEvent, TerminalPasteShortcutBehavior,
+    TerminalPathFilter, encode_mouse_event, encode_paste, focus_sequences, mouse_event_to_bytes,
+    paste_sequences, terminal_selection_text,
 };
 #[cfg(feature = "terminal-images")]
 pub use graphics::{
@@ -78,6 +78,9 @@ pub(crate) use graphics::{
 };
 #[cfg(feature = "terminal-images")]
 pub use graphics_media::{GraphicsMediaPolicy, GraphicsRelayPolicy};
+pub use keys::{
+    KittyKeyboardFlags, ModifyOtherKeys, TerminalKeyEncoder, TerminalKeyModes, key_event_to_bytes,
+};
 pub use mod_private::Terminal;
 pub use osc::{
     TerminalCommandPhase, TerminalSemanticEvent, TerminalSemanticState, TerminalWorkingDirectory,
@@ -91,7 +94,7 @@ pub use screen::{
     SemanticMark, SemanticMarkKind, TerminalCellSize, TerminalClipboardEvent,
     TerminalClipboardTarget, TerminalColorPalette, TerminalDecoration, TerminalEngineKind,
     TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot, TerminalScreen,
-    TerminalScreenHandle, TerminalTextPosition, TerminalViewport,
+    TerminalScreenHandle, TerminalTextPosition, TerminalUnderline, TerminalViewport,
 };
 #[cfg(feature = "terminal")]
 pub use selection::{
@@ -102,6 +105,7 @@ pub use selection::{
 pub(crate) use layout::{measure_terminal, terminal_content_layout, terminal_mouse_content_rect};
 pub(crate) use node::{TerminalLinkHover, TerminalNode, apply_terminal_selection_input};
 pub(crate) use reconcile::reconcile_terminal;
+pub(crate) use screen::TerminalOverscanRow;
 
 #[cfg(feature = "terminal")]
 /// The text a copy of `sel` puts on the clipboard: the selection without the blank lines at its
@@ -160,6 +164,7 @@ impl Default for Terminal {
             color_cache_key: 0,
             wrapped_rows: Arc::from([]),
             hyperlinks: Arc::from([]),
+            underlines: Arc::from([]),
             screen: None,
             decorations: Arc::from([] as [TerminalDecoration; 0]),
             scrollback_offset: 0,
@@ -210,6 +215,7 @@ impl Default for Terminal {
             on_blur: None,
             on_key: None,
             on_input: None,
+            encode_keys: true,
             on_paste: None,
         }
     }
@@ -337,6 +343,7 @@ impl Terminal {
         self.color_cache_key = snapshot.sequence;
         self.wrapped_rows = snapshot.wrapped_rows;
         self.hyperlinks = snapshot.hyperlinks;
+        self.underlines = snapshot.underlines;
         self.scrollback_offset = snapshot.scrollback_offset;
         self.total_scrollback_rows = snapshot.total_scrollback_rows;
         self.mouse_mode = snapshot.mouse_mode;
@@ -691,7 +698,14 @@ impl Terminal {
         self
     }
 
-    /// Set callback for terminal-encoded key input.
+    /// Whether to encode keys for `on_input`. Disable this when `on_key` sends the keys itself.
+    /// Clipboard and focus input still use `on_input`. Defaults to `true`.
+    pub fn encode_keys(mut self, enabled: bool) -> Self {
+        self.encode_keys = enabled;
+        self
+    }
+
+    /// Set callback for terminal-encoded input.
     pub fn on_input(mut self, cb: Callback<TerminalInputEvent>) -> Self {
         self.on_input = Some(cb);
         self
@@ -700,19 +714,18 @@ impl Terminal {
 
 impl From<Terminal> for Element {
     fn from(mut terminal: Terminal) -> Self {
-        let on_input = terminal.on_input.clone();
+        let on_input = terminal.on_input.clone().filter(|_| terminal.encode_keys);
         let fallback_on_key = terminal.on_key.clone();
         let key_modes = terminal.key_modes;
         let live_screen = terminal.screen.clone();
         terminal.on_key = if on_input.is_some() || fallback_on_key.is_some() {
-            Some(KeyHandler::new(move |key| {
+            Some(KeyHandler::every_key_event(move |key| {
                 let mut handled = false;
-                let key_modes = live_screen
-                    .as_ref()
-                    .map_or(key_modes, TerminalScreenHandle::key_modes);
-
                 if let Some(on_input) = on_input.as_ref()
-                    && let Some(bytes) = key_event_to_bytes(key, key_modes)
+                    && let Some(bytes) = match &live_screen {
+                        Some(screen) => screen.encode_key(key),
+                        None => key_event_to_bytes(key, key_modes),
+                    }
                 {
                     on_input.emit(TerminalInputEvent {
                         kind: TerminalInputKind::Key,
@@ -722,7 +735,10 @@ impl From<Terminal> for Element {
                     handled = true;
                 }
 
-                if let Some(handler) = fallback_on_key.as_ref() {
+                if let Some(handler) = fallback_on_key
+                    .as_ref()
+                    .filter(|handler| key.is_dispatched() || handler.wants_every_key_event())
+                {
                     handled = handler.handle(key) || handled;
                 }
 
@@ -765,7 +781,7 @@ mod tests {
 
     /// Encode a chord for a child that negotiated nothing (a shell, an editor).
     fn enc(code: KeyCode, mods: KeyMods) -> Option<Vec<u8>> {
-        key_event_to_bytes(KeyEvent { code, mods }, TerminalKeyModes::default())
+        key_event_to_bytes(KeyEvent::new(code, mods), TerminalKeyModes::default())
     }
 
     /// Encode a chord for a child that pushed the Kitty protocol's disambiguate flag, as
@@ -778,29 +794,26 @@ mod tests {
             },
             ..TerminalKeyModes::default()
         };
-        key_event_to_bytes(KeyEvent { code, mods }, modes)
+        key_event_to_bytes(KeyEvent::new(code, mods), modes)
     }
 
     const CTRL_SHIFT: KeyMods = KeyMods {
         ctrl: true,
         shift: true,
         alt: false,
-        super_key: false,
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
     const CTRL_ALT: KeyMods = KeyMods {
         ctrl: true,
         alt: true,
         shift: false,
-        super_key: false,
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
     const ALT_SHIFT: KeyMods = KeyMods {
         alt: true,
         shift: true,
         ctrl: false,
-        super_key: false,
-        alt_side: crate::AltSide::Unknown,
+        ..KeyMods::NONE
     };
 
     #[test]
@@ -1045,16 +1058,10 @@ mod tests {
             Some(b"\x1b[15~".to_vec())
         );
 
-        // Super is still dropped: the protocol has a bit for it, but the chord belongs to the app.
+        // The protocol has a bit for Super.
         assert_eq!(
-            kitty(
-                KeyCode::Char('1'),
-                KeyMods {
-                    super_key: true,
-                    ..KeyMods::default()
-                }
-            ),
-            None
+            kitty(KeyCode::Char('1'), KeyMods::SUPER),
+            Some(b"\x1b[49;9u".to_vec())
         );
     }
 
@@ -1100,10 +1107,10 @@ mod tests {
     #[test]
     fn plain_arrows_are_unmodified() {
         assert_eq!(enc(KeyCode::Left, KeyMods::NONE), Some(b"\x1b[D".to_vec()));
-        // Alt alone keeps the historical ESC-prefix form.
+        // Alt takes xterm's modifier parameter, as other modifiers do.
         assert_eq!(
             enc(KeyCode::Left, KeyMods::ALT),
-            Some(b"\x1b\x1b[D".to_vec())
+            Some(b"\x1b[1;3D".to_vec())
         );
     }
 
@@ -1115,15 +1122,7 @@ mod tests {
             app_cursor: true,
             ..TerminalKeyModes::default()
         };
-        let app = |code| {
-            key_event_to_bytes(
-                KeyEvent {
-                    code,
-                    mods: KeyMods::NONE,
-                },
-                modes,
-            )
-        };
+        let app = |code| key_event_to_bytes(KeyEvent::new(code, KeyMods::NONE), modes);
         assert_eq!(app(KeyCode::Up), Some(b"\x1bOA".to_vec()));
         assert_eq!(app(KeyCode::Down), Some(b"\x1bOB".to_vec()));
         assert_eq!(app(KeyCode::Right), Some(b"\x1bOC".to_vec()));
@@ -1133,24 +1132,12 @@ mod tests {
 
         // Modified cursor keys stay on the CSI parameterized form regardless of DECCKM.
         assert_eq!(
-            key_event_to_bytes(
-                KeyEvent {
-                    code: KeyCode::Left,
-                    mods: KeyMods::CTRL
-                },
-                modes
-            ),
+            key_event_to_bytes(KeyEvent::new(KeyCode::Left, KeyMods::CTRL), modes),
             Some(b"\x1b[1;5D".to_vec())
         );
         // The tilde keys are unaffected too.
         assert_eq!(
-            key_event_to_bytes(
-                KeyEvent {
-                    code: KeyCode::PageUp,
-                    mods: KeyMods::NONE
-                },
-                modes
-            ),
+            key_event_to_bytes(KeyEvent::new(KeyCode::PageUp, KeyMods::NONE), modes),
             Some(b"\x1b[5~".to_vec())
         );
     }

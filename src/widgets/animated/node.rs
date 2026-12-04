@@ -34,6 +34,7 @@ pub struct AnimatedNode {
     pub target_height: Option<u16>,
     pub height_anim: Option<Transition<f32>>,
     pub position_transition: bool,
+    pub size_transition: bool,
     /// What this widget animates to when its keyed element disappears from its parent container.
     /// `None` opts out.
     pub auto_exit: Option<ExitAnimation>,
@@ -65,6 +66,15 @@ pub struct AnimatedNode {
     pub current_y_offset: f32,
     pub x_position_anim: Option<Transition<f32>>,
     pub y_position_anim: Option<Transition<f32>>,
+    /// Render-only animated width/height when [`Animated::size_transition`] is active.
+    pub(crate) current_size_w: Option<f32>,
+    pub(crate) current_size_h: Option<f32>,
+    pub(crate) size_w_anim: Option<Transition<f32>>,
+    pub(crate) size_h_anim: Option<Transition<f32>>,
+    /// Child layout width/height held at `max(start, target)` while `size_w_anim`/`size_h_anim`
+    /// runs so shrinking panes keep their content painted without re-laying out mid-motion.
+    pub(crate) size_layout_w: Option<u16>,
+    pub(crate) size_layout_h: Option<u16>,
     pub on_opacity_transition_end: Option<Callback<()>>,
     pub on_height_transition_end: Option<Callback<()>>,
     pub on_position_transition_end: Option<Callback<()>>,
@@ -97,6 +107,11 @@ pub struct AnimatedTickResult {
     pub paint_dirty: bool,
     pub layout_dirty: bool,
     pub still_animating: bool,
+    pub motion_completed: bool,
+    /// `true` when this tick changed only in-flight position/size motion (not colors, opacity,
+    /// layout dimensions, or completion), so a multi-surface host can update surface geometry
+    /// without repainting cells.
+    pub motion_only: bool,
 }
 
 impl AnimatedNode {
@@ -297,17 +312,44 @@ impl AnimatedNode {
             || self.width_anim.is_some()
             || self.height_anim.is_some()
             || self.exit_hold.is_some()
-            || self.position_is_animating()
+            || self.motion_is_animating()
     }
 
-    fn position_is_animating(&self) -> bool {
+    pub(crate) fn position_is_animating(&self) -> bool {
         self.x_position_anim.is_some() || self.y_position_anim.is_some()
+    }
+
+    pub(crate) fn size_is_animating(&self) -> bool {
+        self.size_w_anim.is_some() || self.size_h_anim.is_some()
+    }
+
+    pub(crate) fn motion_is_animating(&self) -> bool {
+        self.position_is_animating() || self.size_is_animating()
+    }
+
+    pub(crate) fn visual_position_offset(&self) -> (f32, f32) {
+        (self.current_x_offset, self.current_y_offset)
     }
 
     pub(crate) fn visual_position_offset_cells(&self) -> (i16, i16) {
         (
             offset_to_i16_cells(self.current_x_offset),
             offset_to_i16_cells(self.current_y_offset),
+        )
+    }
+
+    pub(crate) fn visual_size(&self, fallback: (u16, u16)) -> (f32, f32) {
+        (
+            self.current_size_w.unwrap_or(f32::from(fallback.0)),
+            self.current_size_h.unwrap_or(f32::from(fallback.1)),
+        )
+    }
+
+    pub(crate) fn visual_size_cells(&self, fallback: (u16, u16)) -> (u16, u16) {
+        let (w, h) = self.visual_size(fallback);
+        (
+            w.round().clamp(0.0, f32::from(u16::MAX)) as u16,
+            h.round().clamp(0.0, f32::from(u16::MAX)) as u16,
         )
     }
 
@@ -453,11 +495,15 @@ impl AnimatedNode {
             }
         }
 
+        // Record whether anything other than in-flight position/size motion dirtied paint.
+        let non_motion_paint_dirty = result.paint_dirty || result.changed;
+
         // An exit translation moves *away* from the layout rectangle and settles there. The FLIP
         // machinery below does the opposite: it caps late-phase wobble toward zero and snaps the
         // offset to zero on completion, because a move ends at the rect it animated into. Applying
         // either to an exit would drag the element back as it left.
         let exit_translating = self.exit_owned.position;
+        let was_motion_animating = self.motion_is_animating();
         let was_position_animating = self.position_is_animating();
         if was_position_animating {
             let old_cells = self.visual_position_offset_cells();
@@ -511,6 +557,48 @@ impl AnimatedNode {
                 cb.emit(());
             }
         }
+
+        if self.size_is_animating() {
+            let old_w = self.current_size_w;
+            let old_h = self.current_size_h;
+            let mut size_finished = false;
+            if let Some(transition) = &mut self.size_w_anim {
+                transition.tick(dt);
+                self.current_size_w = Some(transition.current().max(0.0));
+                if transition.is_complete() {
+                    self.size_w_anim = None;
+                    self.current_size_w = None;
+                    self.size_layout_w = None;
+                    size_finished = true;
+                }
+            }
+            if let Some(transition) = &mut self.size_h_anim {
+                transition.tick(dt);
+                self.current_size_h = Some(transition.current().max(0.0));
+                if transition.is_complete() {
+                    self.size_h_anim = None;
+                    self.current_size_h = None;
+                    self.size_layout_h = None;
+                    size_finished = true;
+                }
+            }
+            if self.current_size_w != old_w || self.current_size_h != old_h || size_finished {
+                result.changed = true;
+                result.paint_dirty = true;
+            }
+            if size_finished {
+                result.layout_dirty = true;
+            }
+        }
+
+        if was_motion_animating && !self.motion_is_animating() {
+            result.motion_completed = true;
+        }
+        result.motion_only = result.changed
+            && !non_motion_paint_dirty
+            && !result.layout_dirty
+            && !result.motion_completed
+            && self.motion_is_animating();
 
         result.still_animating = self.is_animating();
         result
@@ -591,10 +679,17 @@ impl From<Animated> for AnimatedNode {
             target_height: None,
             height_anim: None,
             position_transition: value.position_transition,
+            size_transition: value.size_transition,
             current_x_offset: 0.0,
             current_y_offset: 0.0,
             x_position_anim: None,
             y_position_anim: None,
+            current_size_w: None,
+            current_size_h: None,
+            size_w_anim: None,
+            size_h_anim: None,
+            size_layout_w: None,
+            size_layout_h: None,
             on_opacity_transition_end: value.on_opacity_transition_end,
             on_height_transition_end: value.on_height_transition_end,
             on_position_transition_end: value.on_position_transition_end,

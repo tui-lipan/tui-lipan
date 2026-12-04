@@ -39,6 +39,8 @@ pub enum SemanticRole {
     Table,
     /// Table row.
     Row,
+    /// Table column header cell.
+    ColumnHeader,
     /// Table cell.
     Cell,
     /// Tab collection.
@@ -129,6 +131,155 @@ pub enum SemanticChecked {
     Mixed,
 }
 
+/// Stable identifier for a node in a [`SemanticTree`].
+///
+/// IDs stay stable across frames for the same widget or synthetic item so accessibility bridges
+/// can publish incremental tree updates and route actions back to the target node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SemanticNodeId(u64);
+
+impl SemanticNodeId {
+    /// Synthetic application root ID.
+    pub const ROOT: Self = Self(0);
+
+    /// Opaque raw identifier value.
+    #[inline]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// Live-region announcement politeness for assistive technologies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SemanticLive {
+    /// Not a live region.
+    #[default]
+    Off,
+    /// Announce updates at the next graceful pause (for example status bars).
+    Polite,
+    /// Announce updates immediately (for example alerts and toasts).
+    Assertive,
+}
+
+/// Numeric range state for adjustable or progress controls.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct SemanticRange {
+    /// Current numeric value.
+    pub value: f64,
+    /// Minimum allowed value.
+    pub min: f64,
+    /// Maximum allowed value.
+    pub max: f64,
+    /// Step increment, when discrete.
+    pub step: Option<f64>,
+}
+
+impl SemanticRange {
+    fn canonical_bits(value: f64) -> u64 {
+        if value == 0.0 {
+            0.0_f64.to_bits()
+        } else {
+            value.to_bits()
+        }
+    }
+}
+
+impl PartialEq for SemanticRange {
+    fn eq(&self, other: &Self) -> bool {
+        Self::canonical_bits(self.value) == Self::canonical_bits(other.value)
+            && Self::canonical_bits(self.min) == Self::canonical_bits(other.min)
+            && Self::canonical_bits(self.max) == Self::canonical_bits(other.max)
+            && self.step.map(Self::canonical_bits) == other.step.map(Self::canonical_bits)
+    }
+}
+
+impl Eq for SemanticRange {}
+
+/// Character position inside [`SemanticText`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SemanticTextPosition {
+    /// Zero-based index into [`SemanticText::lines`].
+    pub line: usize,
+    /// Zero-based Unicode scalar (`char`) index within that line (`0..=line.text.chars().count()`).
+    pub character: usize,
+}
+
+/// One line of text inside [`SemanticText`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SemanticTextLine {
+    /// Line text without a trailing newline.
+    pub text: String,
+    /// Whether this line soft-wraps into the following line without a hard line break.
+    pub soft_wrapped: bool,
+    /// Bounding rectangle of this line in cell coordinates, when known.
+    pub bounds: Option<Rect>,
+}
+
+/// Text content, caret, and selection exposed by an input, text area, or terminal pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SemanticText {
+    /// Lines in reading order. Always contains at least one entry.
+    pub lines: Vec<SemanticTextLine>,
+    /// Active caret or selection focus position, when present.
+    pub caret: Option<SemanticTextPosition>,
+    /// Selection anchor position. Equal to `caret` when there is only a caret.
+    pub selection_anchor: Option<SemanticTextPosition>,
+    /// Whether the text cannot be edited directly.
+    pub read_only: bool,
+    /// Whether the control holds multi-line text.
+    pub multiline: bool,
+    /// Whether the text is masked (such as a password field). When `true`, `lines` holds mask
+    /// characters rather than the underlying secret.
+    pub masked: bool,
+}
+
+impl SemanticText {
+    /// Convert a `(line, character)` position to a flat Unicode scalar index counting `\n`
+    /// separators between non-soft-wrapped lines.
+    pub fn flat_char_offset(&self, pos: SemanticTextPosition) -> usize {
+        let mut offset = 0usize;
+        for (idx, line) in self.lines.iter().enumerate() {
+            let line_chars = line.text.chars().count();
+            if idx == pos.line {
+                return offset.saturating_add(pos.character.min(line_chars));
+            }
+            offset = offset.saturating_add(line_chars);
+            if !line.soft_wrapped {
+                offset = offset.saturating_add(1);
+            }
+        }
+        offset
+    }
+
+    /// Convert a flat Unicode scalar index (inverse of [`Self::flat_char_offset`]) back to a
+    /// `(line, character)` position.
+    pub fn position_for_flat_char_offset(&self, target: usize) -> SemanticTextPosition {
+        let mut remaining = target;
+        let last_idx = self.lines.len().saturating_sub(1);
+        for (idx, line) in self.lines.iter().enumerate() {
+            let line_chars = line.text.chars().count();
+            if remaining <= line_chars || idx == last_idx {
+                return SemanticTextPosition {
+                    line: idx,
+                    character: remaining.min(line_chars),
+                };
+            }
+            remaining = remaining.saturating_sub(line_chars);
+            if !line.soft_wrapped {
+                remaining = remaining.saturating_sub(1);
+            }
+        }
+        SemanticTextPosition {
+            line: 0,
+            character: 0,
+        }
+    }
+}
+
 /// Operation a semantic node accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -149,28 +300,54 @@ pub enum SemanticAction {
     Expand,
     /// Collapse shown content.
     Collapse,
+    /// Increment a numeric value by one step.
+    Increment,
+    /// Decrement a numeric value by one step.
+    Decrement,
+    /// Move the text caret or set a text selection range.
+    SetTextSelection,
 }
 
 /// One node in a committed semantic tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SemanticNode {
+    /// Stable node identifier within this tree and across frames.
+    pub id: SemanticNodeId,
     /// App-authored automation identity.
     pub automation_id: Option<AutomationId>,
     /// Stable semantic role.
     pub role: SemanticRole,
     /// Accessible name.
     pub name: Option<String>,
+    /// Supplementary description (for example a validation error message).
+    pub description: Option<String>,
     /// Redaction-safe value.
     pub value: Option<SemanticValue>,
+    /// Numeric range state for sliders and progress indicators.
+    pub range: Option<SemanticRange>,
+    /// Text content, caret, and selection for inputs, text areas, and terminal panes.
+    pub text: Option<SemanticText>,
+    /// Live-region announcement politeness.
+    pub live: SemanticLive,
     /// Whether this node has keyboard focus.
     pub focused: bool,
     /// Whether this node accepts interaction.
     pub enabled: bool,
+    /// Whether this control is read-only.
+    pub read_only: bool,
+    /// Whether this control currently holds an invalid value.
+    pub invalid: bool,
+    /// Whether this control represents ongoing busy/loading activity.
+    pub busy: bool,
+    /// Whether this node is a modal dialog.
+    pub modal: bool,
     /// Selection state where applicable.
     pub selected: Option<bool>,
     /// Expansion state where applicable.
     pub expanded: Option<bool>,
+    /// 1-based hierarchical level (for tree items and headings).
+    pub level: Option<usize>,
     /// Checked state where applicable.
     pub checked: Option<SemanticChecked>,
     /// Layout bounds before clipping.
@@ -256,6 +433,59 @@ impl SemanticTree {
             .filter(|node| node.automation_id.as_ref() == Some(id))
             .collect()
     }
+
+    /// Find the node with stable [`SemanticNodeId`] `id`, including the synthetic root.
+    pub fn node(&self, id: SemanticNodeId) -> Option<&SemanticNode> {
+        if id == self.root.id {
+            return Some(&self.root);
+        }
+        self.nodes().find(|node| node.id == id)
+    }
+}
+
+fn alloc_unique_id(mut candidate: u64, used: &mut HashSet<u64>) -> SemanticNodeId {
+    if candidate == SemanticNodeId::ROOT.raw() {
+        candidate = 1;
+    }
+    while !used.insert(candidate) {
+        candidate = candidate.wrapping_add(1);
+        if candidate == SemanticNodeId::ROOT.raw() {
+            candidate = 1;
+        }
+    }
+    SemanticNodeId(candidate)
+}
+
+fn realized_semantic_id(id: NodeId, used: &mut HashSet<u64>) -> SemanticNodeId {
+    let raw = (((u64::from(id.generation) & 0x3FFF_FFFF) << 30)
+        | u64::from(id.index & 0x3FFF_FFFF))
+    .saturating_add(1);
+    alloc_unique_id(raw, used)
+}
+
+fn synthetic_semantic_id(
+    parent: NodeId,
+    tag: u8,
+    primary: usize,
+    secondary: usize,
+    used: &mut HashSet<u64>,
+) -> SemanticNodeId {
+    // FNV-1a 64-bit hash in the upper half of u64 (bit 63 set) so synthetic items never collide
+    // with realized node IDs and remain stable across frames for the same item index.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for bytes in [
+        parent.index.to_le_bytes().as_slice(),
+        parent.generation.to_le_bytes().as_slice(),
+        &[tag],
+        &(primary as u64).to_le_bytes(),
+        &(secondary as u64).to_le_bytes(),
+    ] {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    alloc_unique_id(hash | (1_u64 << 63), used)
 }
 
 pub(crate) fn project_semantic_tree(
@@ -265,6 +495,8 @@ pub(crate) fn project_semantic_tree(
     generation: u64,
 ) -> SemanticTree {
     let mut seen = HashSet::new();
+    let mut used_ids = HashSet::new();
+    used_ids.insert(SemanticNodeId::ROOT.raw());
     // A hoisted portal leaves two nodes behind: an empty placeholder where the app declared it,
     // and the content it moved to an overlay root. The placeholder is where the widget author's
     // role, name, and automation ID sit, so both are skipped in the application pass and the
@@ -278,7 +510,15 @@ pub(crate) fn project_semantic_tree(
     let mut children = Vec::new();
     if tree.is_valid(tree.root)
         && let Some(root) = project_node(
-            tree, tree.root, viewport, viewport, focused, &skipped, &mut seen, None,
+            tree,
+            tree.root,
+            viewport,
+            viewport,
+            focused,
+            &skipped,
+            &mut seen,
+            &mut used_ids,
+            None,
         )
     {
         children.push(root);
@@ -292,6 +532,7 @@ pub(crate) fn project_semantic_tree(
             focused,
             &HashSet::new(),
             &mut seen,
+            &mut used_ids,
             Some(overlay.order),
         ) {
             if let Some(placeholder) = hoisted_portal_placeholder(tree, overlay.id) {
@@ -305,14 +546,24 @@ pub(crate) fn project_semantic_tree(
         generation,
         viewport,
         root: SemanticNode {
+            id: SemanticNodeId::ROOT,
             automation_id: None,
             role: SemanticRole::Application,
             name: None,
+            description: None,
             value: None,
+            range: None,
+            text: None,
+            live: SemanticLive::Off,
             focused: false,
             enabled: true,
+            read_only: false,
+            invalid: false,
+            busy: false,
+            modal: false,
             selected: None,
             expanded: None,
+            level: None,
             checked: None,
             bounds: viewport,
             clipped_bounds: viewport,
@@ -350,6 +601,12 @@ fn inherit_portal_semantics(node: &mut SemanticNode, root: &Node, placeholder: &
         && let Some(role) = placeholder.semantic_role
     {
         node.role = role;
+        if role == SemanticRole::Dialog {
+            node.modal = true;
+        }
+        if root.semantic_live.is_none() && placeholder.semantic_live.is_none() {
+            node.live = default_live_for_role(role);
+        }
     }
     if root.semantic_name.is_none()
         && let Some(name) = &placeholder.semantic_name
@@ -360,6 +617,16 @@ fn inherit_portal_semantics(node: &mut SemanticNode, root: &Node, placeholder: &
         && let Some(automation_id) = &placeholder.automation_id
     {
         node.automation_id = Some(automation_id.clone());
+    }
+    if root.semantic_live.is_none()
+        && let Some(live) = placeholder.semantic_live
+    {
+        node.live = live;
+    }
+    if root.semantic_level.is_none()
+        && let Some(level) = placeholder.semantic_level
+    {
+        node.level = Some(level);
     }
 }
 
@@ -372,12 +639,17 @@ fn project_node(
     focused: Option<NodeId>,
     skipped_overlay_roots: &HashSet<NodeId>,
     seen: &mut HashSet<NodeId>,
+    used_ids: &mut HashSet<u64>,
     overlay_order: Option<u64>,
 ) -> Option<SemanticNode> {
     if !tree.is_valid(id) || !seen.insert(id) {
         return None;
     }
     let node = tree.node(id);
+    if node.semantic_hidden {
+        return None;
+    }
+    let semantic_id = realized_semantic_id(id, used_ids);
     let clipped_bounds = node
         .rect
         .intersection(&ancestor_clip)
@@ -392,6 +664,7 @@ fn project_node(
         focused,
         skipped_overlay_roots,
         seen,
+        used_ids,
         overlay_order,
     );
     children.extend(synthetic_semantic_children(
@@ -400,6 +673,7 @@ fn project_node(
         viewport,
         enabled,
         overlay_order,
+        used_ids,
     ));
     let role = node.semantic_role.unwrap_or_else(|| role_for_node(node));
     let name = node
@@ -407,7 +681,17 @@ fn project_node(
         .as_ref()
         .map(ToString::to_string)
         .or_else(|| name_for_node(node));
+    let description = description_for_node(node);
     let value = value_for_node(node);
+    let range = range_for_node(node);
+    let text = text_for_node(node);
+    let live = node
+        .semantic_live
+        .unwrap_or_else(|| default_live_for_role(role));
+    let read_only = is_read_only_node(node);
+    let invalid = is_invalid_node(node);
+    let busy = matches!(node.kind, NodeKind::Spinner(_));
+    let modal = role == SemanticRole::Dialog;
     let (derived_selected, derived_expanded, checked) = states_for_node(node);
     let selected = node.semantic_selected.or(derived_selected);
     let expanded = node.semantic_expanded.or(derived_expanded);
@@ -421,14 +705,24 @@ fn project_node(
     let actionable = enabled && in_view && !actions.is_empty();
 
     Some(SemanticNode {
+        id: semantic_id,
         automation_id: node.automation_id.clone(),
         role,
         name,
+        description,
         value,
+        range,
+        text,
+        live,
         focused: focused == Some(id),
         enabled,
+        read_only,
+        invalid,
+        busy,
+        modal,
         selected,
         expanded,
+        level: node.semantic_level,
         checked,
         bounds: node.rect,
         clipped_bounds,
@@ -450,6 +744,7 @@ fn project_children(
     focused: Option<NodeId>,
     skipped_overlay_roots: &HashSet<NodeId>,
     seen: &mut HashSet<NodeId>,
+    used_ids: &mut HashSet<u64>,
     overlay_order: Option<u64>,
 ) -> Vec<SemanticNode> {
     node.children
@@ -464,6 +759,7 @@ fn project_children(
                 focused,
                 skipped_overlay_roots,
                 seen,
+                used_ids,
                 overlay_order,
             )
         })
@@ -567,22 +863,31 @@ pub(crate) fn click_point(bounds: Rect) -> (i16, i16) {
     )
 }
 
+const SYNTHETIC_LIST_ITEM: u8 = 1;
+const SYNTHETIC_TABLE_HEADER_ROW: u8 = 2;
+const SYNTHETIC_TABLE_HEADER_CELL: u8 = 3;
+const SYNTHETIC_TABLE_ROW: u8 = 4;
+const SYNTHETIC_TABLE_CELL: u8 = 5;
+const SYNTHETIC_TAB: u8 = 6;
+
 fn synthetic_semantic_children(
     node: &Node,
     clipped_bounds: Rect,
     viewport: Rect,
     enabled: bool,
     overlay_order: Option<u64>,
+    used_ids: &mut HashSet<u64>,
 ) -> Vec<SemanticNode> {
     match &node.kind {
         NodeKind::List(list) => {
             let content = node.rect.inner(list.border, list.padding);
             let top_indicator = u16::from(list.show_scroll_indicators && list.top_indicator);
+            let mut line = top_indicator;
             list.items
                 .iter()
                 .enumerate()
                 .skip(list.offset)
-                .scan(top_indicator, |line, (index, item)| {
+                .map(|(index, item)| {
                     let height = u16::try_from(crate::widgets::list::utils::list_item_height(item))
                         .unwrap_or(u16::MAX)
                         .max(1);
@@ -590,121 +895,239 @@ fn synthetic_semantic_children(
                         x: content.x,
                         y: content
                             .y
-                            .saturating_add(i16::try_from(*line).unwrap_or(i16::MAX)),
+                            .saturating_add(i16::try_from(line).unwrap_or(i16::MAX)),
                         w: content.w,
                         h: height,
                     };
-                    *line = line.saturating_add(height);
-                    let name = item
-                        .spans
-                        .iter()
-                        .map(|span| span.content.as_ref())
-                        .collect::<String>();
-                    Some(synthetic_node(
-                        SemanticRole::ListItem,
-                        Some(name),
-                        list.selected.map(|selected| selected == index),
+                    line = line.saturating_add(height);
+                    let sem = item.semantic.as_deref();
+                    let role = sem.and_then(|s| s.role).unwrap_or(SemanticRole::ListItem);
+                    let name = if let Some(override_name) = sem.and_then(|s| s.name.as_ref()) {
+                        Some(override_name.to_string())
+                    } else if role == SemanticRole::Separator {
+                        None
+                    } else {
+                        Some(
+                            item.spans
+                                .iter()
+                                .map(|span| span.content.as_ref())
+                                .collect::<String>(),
+                        )
+                    };
+                    let item_enabled = enabled && !item.disabled;
+                    let selectable = item.is_selectable();
+                    let selected = selectable
+                        .then(|| list.selected.map(|selected| selected == index))
+                        .flatten();
+                    let actions = if selectable && item_enabled {
+                        semantic_actions(node)
+                    } else {
+                        Vec::new()
+                    };
+                    let id =
+                        synthetic_semantic_id(node.id, SYNTHETIC_LIST_ITEM, index, 0, used_ids);
+                    let mut synth = synthetic_node(
+                        id,
+                        role,
+                        name,
+                        selected,
                         bounds,
                         clipped_bounds,
                         viewport,
-                        enabled,
-                        semantic_actions(node),
+                        item_enabled,
+                        actions,
                         node.id,
                         overlay_order,
                         Vec::new(),
-                    ))
+                    );
+                    if let Some(sem) = sem {
+                        synth.description = sem.description.as_ref().map(ToString::to_string);
+                        synth.expanded = sem.expanded;
+                        synth.checked = sem.checked;
+                        synth.level = sem.level;
+                        if role == SemanticRole::TreeItem && item_enabled {
+                            if sem.expanded == Some(false) {
+                                synth.actions.push(SemanticAction::Expand);
+                            } else if sem.expanded == Some(true) {
+                                synth.actions.push(SemanticAction::Collapse);
+                            }
+                        }
+                    }
+                    synth
                 })
                 .collect()
         }
         NodeKind::Table(table) => {
             let content = node.rect.inner(table.border, table.padding);
-            let header_height = table.header.as_ref().map_or(0, |header| {
-                header
+            let mut rows = Vec::new();
+            let mut line = 0u16;
+            if let Some(header) = &table.header {
+                let row_height = header.height.max(1);
+                let bounds = Rect {
+                    x: content.x,
+                    y: content.y,
+                    w: content.w,
+                    h: row_height,
+                };
+                let cell_width = if header.cells.is_empty() {
+                    bounds.w
+                } else {
+                    bounds.w / u16::try_from(header.cells.len()).unwrap_or(u16::MAX).max(1)
+                };
+                let cells = header
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .map(|(cell_index, cell)| {
+                        let x_offset = u16::try_from(cell_index)
+                            .unwrap_or(u16::MAX)
+                            .saturating_mul(cell_width);
+                        let id = synthetic_semantic_id(
+                            node.id,
+                            SYNTHETIC_TABLE_HEADER_CELL,
+                            0,
+                            cell_index,
+                            used_ids,
+                        );
+                        synthetic_node(
+                            id,
+                            SemanticRole::ColumnHeader,
+                            Some(cell.content.to_string()),
+                            None,
+                            Rect {
+                                x: bounds
+                                    .x
+                                    .saturating_add(i16::try_from(x_offset).unwrap_or(i16::MAX)),
+                                y: bounds.y,
+                                w: cell_width,
+                                h: bounds.h,
+                            },
+                            clipped_bounds,
+                            viewport,
+                            enabled,
+                            Vec::new(),
+                            node.id,
+                            overlay_order,
+                            Vec::new(),
+                        )
+                    })
+                    .collect();
+                let header_id =
+                    synthetic_semantic_id(node.id, SYNTHETIC_TABLE_HEADER_ROW, 0, 0, used_ids);
+                rows.push(synthetic_node(
+                    header_id,
+                    SemanticRole::Row,
+                    None,
+                    None,
+                    bounds,
+                    clipped_bounds,
+                    viewport,
+                    enabled,
+                    Vec::new(),
+                    node.id,
+                    overlay_order,
+                    cells,
+                ));
+                line = header
                     .height
                     .saturating_add(header.bottom_margin)
-                    .saturating_add(table.row_gap)
-            });
-            table
-                .rows
-                .iter()
-                .enumerate()
-                .skip(table.offset)
-                .scan(header_height, |line, (index, row)| {
-                    let row_height = row.height.max(1);
-                    let bounds = Rect {
-                        x: content.x,
-                        y: content
-                            .y
-                            .saturating_add(i16::try_from(*line).unwrap_or(i16::MAX)),
-                        w: content.w,
-                        h: row_height,
-                    };
-                    *line = line
-                        .saturating_add(row_height)
-                        .saturating_add(row.bottom_margin)
-                        .saturating_add(table.row_gap);
-                    let cell_width = if row.cells.is_empty() {
-                        bounds.w
-                    } else {
-                        bounds.w / u16::try_from(row.cells.len()).unwrap_or(u16::MAX).max(1)
-                    };
-                    let cells = row
-                        .cells
-                        .iter()
-                        .enumerate()
-                        .map(|(cell_index, cell)| {
-                            let x_offset = u16::try_from(cell_index)
-                                .unwrap_or(u16::MAX)
-                                .saturating_mul(cell_width);
-                            synthetic_node(
-                                SemanticRole::Cell,
-                                Some(cell.content.to_string()),
-                                None,
-                                Rect {
-                                    x: bounds.x.saturating_add(
-                                        i16::try_from(x_offset).unwrap_or(i16::MAX),
-                                    ),
-                                    y: bounds.y,
-                                    w: cell_width,
-                                    h: bounds.h,
-                                },
-                                clipped_bounds,
-                                viewport,
-                                enabled,
-                                semantic_actions(node),
-                                node.id,
-                                overlay_order,
-                                Vec::new(),
-                            )
-                        })
-                        .collect();
-                    Some(synthetic_node(
-                        SemanticRole::Row,
-                        None,
-                        table.selected.map(|selected| selected == index),
-                        bounds,
-                        clipped_bounds,
-                        viewport,
-                        enabled,
-                        semantic_actions(node),
-                        node.id,
-                        overlay_order,
-                        cells,
-                    ))
-                })
-                .collect()
+                    .saturating_add(table.row_gap);
+            }
+            for (index, row) in table.rows.iter().enumerate().skip(table.offset) {
+                let row_height = row.height.max(1);
+                let bounds = Rect {
+                    x: content.x,
+                    y: content
+                        .y
+                        .saturating_add(i16::try_from(line).unwrap_or(i16::MAX)),
+                    w: content.w,
+                    h: row_height,
+                };
+                line = line
+                    .saturating_add(row_height)
+                    .saturating_add(row.bottom_margin)
+                    .saturating_add(table.row_gap);
+                let cell_width = if row.cells.is_empty() {
+                    bounds.w
+                } else {
+                    bounds.w / u16::try_from(row.cells.len()).unwrap_or(u16::MAX).max(1)
+                };
+                let cells = row
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .map(|(cell_index, cell)| {
+                        let x_offset = u16::try_from(cell_index)
+                            .unwrap_or(u16::MAX)
+                            .saturating_mul(cell_width);
+                        let id = synthetic_semantic_id(
+                            node.id,
+                            SYNTHETIC_TABLE_CELL,
+                            index,
+                            cell_index,
+                            used_ids,
+                        );
+                        synthetic_node(
+                            id,
+                            SemanticRole::Cell,
+                            Some(cell.content.to_string()),
+                            None,
+                            Rect {
+                                x: bounds
+                                    .x
+                                    .saturating_add(i16::try_from(x_offset).unwrap_or(i16::MAX)),
+                                y: bounds.y,
+                                w: cell_width,
+                                h: bounds.h,
+                            },
+                            clipped_bounds,
+                            viewport,
+                            enabled,
+                            semantic_actions(node),
+                            node.id,
+                            overlay_order,
+                            Vec::new(),
+                        )
+                    })
+                    .collect();
+                let row_id =
+                    synthetic_semantic_id(node.id, SYNTHETIC_TABLE_ROW, index, 0, used_ids);
+                rows.push(synthetic_node(
+                    row_id,
+                    SemanticRole::Row,
+                    None,
+                    table.selected.map(|selected| selected == index),
+                    bounds,
+                    clipped_bounds,
+                    viewport,
+                    enabled,
+                    semantic_actions(node),
+                    node.id,
+                    overlay_order,
+                    cells,
+                ));
+            }
+            rows
         }
         NodeKind::Tabs(tabs) => {
             let content = node.rect.inner(tabs.border, tabs.padding);
-            let width = content.w / u16::try_from(tabs.tabs.len()).unwrap_or(u16::MAX).max(1);
+            let spans = crate::widgets::Tabs::tab_spans(
+                &tabs.tabs,
+                tabs.divider,
+                tabs.overflow,
+                usize::from(content.w),
+            );
             tabs.tabs
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
-                    let offset = u16::try_from(index)
-                        .unwrap_or(u16::MAX)
-                        .saturating_mul(width);
+                    let (offset, width) = spans
+                        .iter()
+                        .find(|(span_index, _, _)| *span_index == index)
+                        .map_or((content.w, 0), |(_, x, w)| (*x, *w));
+                    let id = synthetic_semantic_id(node.id, SYNTHETIC_TAB, index, 0, used_ids);
                     synthetic_node(
+                        id,
                         SemanticRole::Tab,
                         Some(tab.label.to_string()),
                         Some(tabs.selected == Some(index)),
@@ -714,7 +1137,7 @@ fn synthetic_semantic_children(
                                 .saturating_add(i16::try_from(offset).unwrap_or(i16::MAX)),
                             y: content.y,
                             w: width,
-                            h: 1,
+                            h: content.h.min(1),
                         },
                         clipped_bounds,
                         viewport,
@@ -729,25 +1152,40 @@ fn synthetic_semantic_children(
         }
         NodeKind::DraggableTabBar(tabs) => {
             let content = node.rect.inner(tabs.border, tabs.padding);
-            let width = content.w / u16::try_from(tabs.tabs.len()).unwrap_or(u16::MAX).max(1);
-            tabs.tabs
+            let (displayed, selected) = tabs.displayed_tabs();
+            let layout = crate::widgets::DraggableTabBar::viewport_layout(
+                &displayed,
+                &tabs.display_options(),
+                &tabs.viewport_options(usize::from(content.w)),
+            );
+            displayed
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
-                    let offset = u16::try_from(index)
-                        .unwrap_or(u16::MAX)
-                        .saturating_mul(width);
-                    synthetic_node(
+                    let (offset, width) = layout
+                        .visible_tabs
+                        .iter()
+                        .find(|visible| visible.index == index)
+                        .map_or((content.w, 0), |visible| {
+                            let width = visible.end.saturating_sub(visible.start);
+                            (
+                                u16::try_from(visible.start).unwrap_or(u16::MAX),
+                                u16::try_from(width).unwrap_or(u16::MAX),
+                            )
+                        });
+                    let id = synthetic_semantic_id(node.id, SYNTHETIC_TAB, index, 0, used_ids);
+                    let mut node = synthetic_node(
+                        id,
                         SemanticRole::Tab,
                         Some(tab.label.to_string()),
-                        Some(tabs.selected == Some(index)),
+                        Some(selected == Some(index)),
                         Rect {
                             x: content
                                 .x
                                 .saturating_add(i16::try_from(offset).unwrap_or(i16::MAX)),
                             y: content.y,
                             w: width,
-                            h: 1,
+                            h: content.h.min(1),
                         },
                         clipped_bounds,
                         viewport,
@@ -756,7 +1194,9 @@ fn synthetic_semantic_children(
                         node.id,
                         overlay_order,
                         Vec::new(),
-                    )
+                    );
+                    node.description = tab.semantic_description.as_ref().map(ToString::to_string);
+                    node
                 })
                 .collect()
         }
@@ -766,6 +1206,7 @@ fn synthetic_semantic_children(
 
 #[allow(clippy::too_many_arguments)]
 fn synthetic_node(
+    id: SemanticNodeId,
     role: SemanticRole,
     name: Option<String>,
     selected: Option<bool>,
@@ -781,14 +1222,24 @@ fn synthetic_node(
     let clipped_bounds = bounds.intersection(&ancestor_clip).intersection(&viewport);
     let in_view = clipped_bounds.w > 0 && clipped_bounds.h > 0;
     SemanticNode {
+        id,
         automation_id: None,
         role,
         name,
+        description: None,
         value: None,
+        range: None,
+        text: None,
+        live: SemanticLive::Off,
         focused: false,
         enabled,
+        read_only: false,
+        invalid: false,
+        busy: false,
+        modal: false,
         selected,
         expanded: None,
+        level: None,
         checked: None,
         bounds,
         clipped_bounds,
@@ -808,9 +1259,19 @@ fn first_action_target(node: &SemanticNode) -> Option<&SemanticNode> {
     node.children.iter().find_map(first_action_target)
 }
 
+fn default_live_for_role(role: SemanticRole) -> SemanticLive {
+    match role {
+        SemanticRole::Alert => SemanticLive::Assertive,
+        SemanticRole::Status => SemanticLive::Polite,
+        _ => SemanticLive::Off,
+    }
+}
+
 fn role_for_node(node: &Node) -> SemanticRole {
     match &node.kind {
         NodeKind::Text(_) => SemanticRole::Text,
+        #[cfg(feature = "big-text")]
+        NodeKind::BigText(_) => SemanticRole::Heading,
         NodeKind::Button(_) => SemanticRole::Button,
         NodeKind::Input(_) => SemanticRole::TextBox,
         NodeKind::TextArea(_) => SemanticRole::TextArea,
@@ -822,14 +1283,16 @@ fn role_for_node(node: &Node) -> SemanticRole {
         NodeKind::ScrollView(_) | NodeKind::DocumentView(_) => SemanticRole::ScrollView,
         NodeKind::ProgressBar(_) => SemanticRole::ProgressBar,
         NodeKind::Slider(_) => SemanticRole::Slider,
+        NodeKind::Spinner(_) => SemanticRole::Status,
         NodeKind::Divider(_) => SemanticRole::Separator,
         NodeKind::StatusBarLayout(_) => SemanticRole::Status,
-        NodeKind::Canvas(_) | NodeKind::AsciiCanvas(_) => SemanticRole::Image,
+        NodeKind::AsciiCanvas(_) => SemanticRole::Image,
         #[cfg(feature = "image")]
         NodeKind::Image(_) => SemanticRole::Image,
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(_) => SemanticRole::Terminal,
-        NodeKind::Group(_)
+        NodeKind::Canvas(_)
+        | NodeKind::Group(_)
         | NodeKind::Portal(_)
         | NodeKind::VStack(_)
         | NodeKind::HStack(_)
@@ -857,16 +1320,70 @@ fn name_for_node(node: &Node) -> Option<String> {
                 .map(|span| span.content.as_ref())
                 .collect(),
         ),
+        #[cfg(feature = "big-text")]
+        NodeKind::BigText(big) => Some(big.text.plain_content().into_owned()),
         NodeKind::Button(button) => Some(button.label.to_string()),
         NodeKind::Input(input) => input.placeholder.as_ref().map(ToString::to_string),
+        NodeKind::TextArea(text_area) => text_area.placeholder.as_ref().map(ToString::to_string),
         NodeKind::Checkbox(checkbox) => checkbox.label.as_ref().map(ToString::to_string),
         NodeKind::Slider(slider) => slider.label.clone(),
+        NodeKind::ProgressBar(progress) => progress.label.clone(),
+        NodeKind::Spinner(spinner) => spinner.label.as_ref().map(ToString::to_string),
         NodeKind::List(list) => list.title.as_ref().map(ToString::to_string),
         NodeKind::Frame(frame) => frame
             .header
             .left
             .as_ref()
             .map(|label| label.content.plain_content().into_owned()),
+        #[cfg(feature = "terminal")]
+        NodeKind::Terminal(terminal) => terminal
+            .screen
+            .as_ref()
+            .and_then(crate::TerminalScreenHandle::title)
+            .filter(|title| !title.is_empty()),
+        _ => None,
+    }
+}
+
+fn description_for_node(node: &Node) -> Option<String> {
+    match &node.kind {
+        NodeKind::Input(input) => input.error.as_ref().map(ToString::to_string),
+        _ => None,
+    }
+}
+
+fn is_read_only_node(node: &Node) -> bool {
+    match &node.kind {
+        NodeKind::Input(input) => input.read_only,
+        NodeKind::TextArea(text_area) => text_area.read_only,
+        NodeKind::DocumentView(_) => true,
+        #[cfg(feature = "terminal")]
+        NodeKind::Terminal(_) => true,
+        _ => false,
+    }
+}
+
+fn is_invalid_node(node: &Node) -> bool {
+    match &node.kind {
+        NodeKind::Input(input) => input.error.is_some(),
+        _ => false,
+    }
+}
+
+fn range_for_node(node: &Node) -> Option<SemanticRange> {
+    match &node.kind {
+        NodeKind::Slider(slider) => Some(SemanticRange {
+            value: slider.value,
+            min: slider.min,
+            max: slider.max,
+            step: Some(slider.step),
+        }),
+        NodeKind::ProgressBar(progress) => Some(SemanticRange {
+            value: progress.progress,
+            min: 0.0,
+            max: 1.0,
+            step: progress.step,
+        }),
         _ => None,
     }
 }
@@ -886,6 +1403,386 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
             Some(SemanticValue::public(progress.progress.to_string()))
         }
         _ => None,
+    }
+}
+
+fn byte_offset_to_char_index(text: &str, byte_offset: usize) -> usize {
+    let mut clamped = byte_offset.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    text[..clamped].chars().count()
+}
+
+fn byte_offset_to_line_char(text: &str, byte_offset: usize) -> SemanticTextPosition {
+    let mut clamped = byte_offset.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    let prefix = &text[..clamped];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count();
+    let line_start = prefix.rfind('\n').map_or(0, |pos| pos + 1);
+    let character = prefix[line_start..].chars().count();
+    SemanticTextPosition { line, character }
+}
+
+fn text_for_node(node: &Node) -> Option<SemanticText> {
+    if node.semantic_value_sensitive {
+        return None;
+    }
+    match &node.kind {
+        NodeKind::Input(input) => {
+            let masked = input.mask.is_some();
+            let text = if let Some(mask_char) = input.mask {
+                let len = input.value.chars().count();
+                let mut buf = String::with_capacity(len * mask_char.len_utf8());
+                for _ in 0..len {
+                    buf.push(mask_char);
+                }
+                buf
+            } else {
+                input.value.to_string()
+            };
+            let cursor_char = byte_offset_to_char_index(&input.value, input.cursor);
+            let caret = SemanticTextPosition {
+                line: 0,
+                character: cursor_char,
+            };
+            let selection_anchor = input
+                .anchor
+                .map(|anchor| SemanticTextPosition {
+                    line: 0,
+                    character: byte_offset_to_char_index(&input.value, anchor),
+                })
+                .unwrap_or(caret);
+            let bounds = input.pointer_text_rect(node.rect);
+            Some(SemanticText {
+                lines: vec![SemanticTextLine {
+                    text,
+                    soft_wrapped: false,
+                    bounds: Some(bounds),
+                }],
+                caret: Some(caret),
+                selection_anchor: Some(selection_anchor),
+                read_only: input.read_only || input.on_change.is_none(),
+                multiline: false,
+                masked,
+            })
+        }
+        NodeKind::TextArea(text_area) => {
+            let content = node.rect.inner(text_area.border, text_area.padding);
+            let lines: Vec<SemanticTextLine> = text_area
+                .value
+                .split('\n')
+                .enumerate()
+                .map(|(idx, line)| {
+                    let bounds = idx
+                        .checked_sub(text_area.scroll_offset)
+                        .filter(|&row| row < usize::from(content.h))
+                        .map(|row| Rect {
+                            x: content.x,
+                            y: content
+                                .y
+                                .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
+                            w: content.w,
+                            h: 1,
+                        });
+                    SemanticTextLine {
+                        text: line.to_owned(),
+                        soft_wrapped: false,
+                        bounds,
+                    }
+                })
+                .collect();
+            let caret = byte_offset_to_line_char(&text_area.value, text_area.cursor);
+            let selection_anchor = text_area
+                .anchor
+                .map(|anchor| byte_offset_to_line_char(&text_area.value, anchor))
+                .unwrap_or(caret);
+            Some(SemanticText {
+                lines,
+                caret: Some(caret),
+                selection_anchor: Some(selection_anchor),
+                read_only: text_area.read_only || text_area.on_change.is_none(),
+                multiline: true,
+                masked: false,
+            })
+        }
+        NodeKind::DocumentView(dv) => Some(document_view_semantic_text(node.rect, dv)),
+        #[cfg(feature = "terminal")]
+        NodeKind::Terminal(terminal) => Some(terminal_semantic_text(node.rect, terminal)),
+        _ => None,
+    }
+}
+
+fn document_view_offset_to_position(
+    dv: &crate::widgets::document_view::node::DocumentViewNode,
+    byte_offset: usize,
+) -> SemanticTextPosition {
+    let cache = &dv.visual_cache;
+    if cache.line_texts.is_empty() {
+        return byte_offset_to_line_char(&dv.value, byte_offset);
+    }
+    let clamped = byte_offset.min(cache.flat_text.len());
+    let line_idx = match cache.line_starts.binary_search(&clamped) {
+        Ok(idx) => {
+            // If multiple zero-length rows share the same start offset, pick the last one whose
+            // start equals `clamped` so selection lands on the content row rather than chrome.
+            let mut idx = idx;
+            while idx + 1 < cache.line_starts.len() && cache.line_starts[idx + 1] == clamped {
+                idx += 1;
+            }
+            idx
+        }
+        Err(next) => next.saturating_sub(1),
+    };
+    let line_idx = line_idx.min(cache.line_texts.len().saturating_sub(1));
+    let start = cache.line_starts.get(line_idx).copied().unwrap_or(0);
+    let line_text = &cache.line_texts[line_idx];
+    let local_bytes = clamped.saturating_sub(start);
+    let character = byte_offset_to_char_index(line_text, local_bytes);
+    SemanticTextPosition {
+        line: line_idx,
+        character,
+    }
+}
+
+fn document_view_semantic_text(
+    rect: Rect,
+    dv: &crate::widgets::document_view::node::DocumentViewNode,
+) -> SemanticText {
+    let inner = rect.inner(dv.border, dv.padding);
+    let layout = dv.content_layout(inner);
+    let scroll = dv.scroll_override.unwrap_or(dv.scroll_offset);
+    let cache = &dv.visual_cache;
+
+    let lines = if !cache.line_texts.is_empty() {
+        let count = cache.line_texts.len();
+        cache
+            .line_texts
+            .iter()
+            .enumerate()
+            .map(|(idx, line)| {
+                let bounds = idx
+                    .checked_sub(scroll)
+                    .filter(|&row| row < usize::from(layout.content_height))
+                    .map(|row| Rect {
+                        x: layout.content_x,
+                        y: layout
+                            .content_y
+                            .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
+                        w: layout.content_width,
+                        h: 1,
+                    });
+                let soft_wrapped = idx + 1 < count && cache.newline_after(idx).is_none();
+                SemanticTextLine {
+                    text: line.to_string(),
+                    soft_wrapped,
+                    bounds,
+                }
+            })
+            .collect()
+    } else {
+        dv.value
+            .split('\n')
+            .enumerate()
+            .map(|(idx, line)| {
+                let bounds = idx
+                    .checked_sub(scroll)
+                    .filter(|&row| row < usize::from(layout.content_height))
+                    .map(|row| Rect {
+                        x: layout.content_x,
+                        y: layout
+                            .content_y
+                            .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
+                        w: layout.content_width,
+                        h: 1,
+                    });
+                SemanticTextLine {
+                    text: line.to_owned(),
+                    soft_wrapped: false,
+                    bounds,
+                }
+            })
+            .collect()
+    };
+
+    let (caret, selection_anchor) = match dv.selection_anchor {
+        Some(anchor) => (
+            Some(document_view_offset_to_position(dv, dv.selection_cursor)),
+            Some(document_view_offset_to_position(dv, anchor)),
+        ),
+        None => (None, None),
+    };
+
+    SemanticText {
+        lines,
+        caret,
+        selection_anchor,
+        read_only: true,
+        multiline: true,
+        masked: false,
+    }
+}
+
+#[cfg(feature = "terminal")]
+fn terminal_col_to_char_index(line: &str, target_col: usize) -> usize {
+    use unicode_width::UnicodeWidthChar;
+
+    let mut col = 0usize;
+    for (char_idx, ch) in line.chars().enumerate() {
+        if col >= target_col {
+            return char_idx;
+        }
+        col = col.saturating_add(ch.width().unwrap_or(0));
+    }
+    line.chars().count()
+}
+
+#[cfg(feature = "terminal")]
+fn terminal_trim_row(raw: &str, min_cols: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+
+    let mut keep_bytes = 0usize;
+    let mut col = 0usize;
+    for (byte_idx, ch) in raw.char_indices() {
+        let end = byte_idx + ch.len_utf8();
+        let w = ch.width().unwrap_or(0);
+        if ch != ' ' || col < min_cols {
+            keep_bytes = end;
+        }
+        col = col.saturating_add(w);
+    }
+    raw[..keep_bytes].to_owned()
+}
+
+#[cfg(feature = "terminal")]
+fn terminal_semantic_text(
+    rect: Rect,
+    terminal: &crate::widgets::internal::TerminalNode,
+) -> SemanticText {
+    let content = rect.inner(terminal.border, terminal.padding);
+    let raw_rows: Vec<String> = if !terminal.lines.is_empty() {
+        terminal
+            .lines
+            .iter()
+            .map(|spans| {
+                spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect()
+    } else if !terminal.text.is_empty() {
+        terminal.text.split('\n').map(ToOwned::to_owned).collect()
+    } else {
+        vec![String::new()]
+    };
+    let row_count = raw_rows.len();
+
+    // Determine optional viewport selection (anchor, focus) in (row, col) display coordinates.
+    let viewport_sel: Option<((usize, usize), (usize, usize))> = terminal
+        .selection
+        .filter(|sel| !sel.is_empty())
+        .and_then(|sel| {
+            let (start, end) = sel.normalized();
+            let top = terminal
+                .total_scrollback_rows
+                .saturating_sub(terminal.scrollback_offset);
+            let bottom = top.saturating_add(row_count.saturating_sub(1));
+            if row_count == 0 || end.line < top || start.line > bottom {
+                return None;
+            }
+            let project = |pos: crate::widgets::TerminalPos| -> (usize, usize) {
+                let row = crate::viewport_row(
+                    terminal.total_scrollback_rows,
+                    terminal.scrollback_offset,
+                    pos.line,
+                );
+                if row < 0 {
+                    (0, 0)
+                } else if (row as usize) >= row_count {
+                    (row_count - 1, usize::MAX)
+                } else {
+                    (row as usize, pos.col)
+                }
+            };
+            Some((project(sel.anchor), project(sel.cursor)))
+        });
+
+    let cursor_row_col = if terminal.shows_caret() && row_count > 0 {
+        let (r, c) = terminal
+            .cursor_position_override
+            .unwrap_or((terminal.cursor_row, terminal.cursor_col));
+        let r = usize::from(r);
+        (r < row_count).then_some((r, usize::from(c)))
+    } else {
+        None
+    };
+
+    let mut lines = Vec::with_capacity(row_count);
+    for (row_idx, raw) in raw_rows.iter().enumerate() {
+        let mut min_cols = 0usize;
+        if let Some((cr, cc)) = cursor_row_col
+            && cr == row_idx
+        {
+            min_cols = min_cols.max(cc);
+        }
+        if let Some(((ar, ac), (fr, fc))) = viewport_sel {
+            if ar == row_idx && ac != usize::MAX {
+                min_cols = min_cols.max(ac);
+            }
+            if fr == row_idx && fc != usize::MAX {
+                min_cols = min_cols.max(fc);
+            }
+        }
+        let text = terminal_trim_row(raw, min_cols);
+        let soft_wrapped =
+            terminal.wrapped_rows.get(row_idx).copied().unwrap_or(false) && row_idx + 1 < row_count;
+        let bounds = (row_idx < usize::from(content.h)).then_some(Rect {
+            x: content.x,
+            y: content
+                .y
+                .saturating_add(i16::try_from(row_idx).unwrap_or(i16::MAX)),
+            w: content.w,
+            h: 1,
+        });
+        lines.push(SemanticTextLine {
+            text,
+            soft_wrapped,
+            bounds,
+        });
+    }
+
+    let resolve_pos = |(row, col): (usize, usize)| -> SemanticTextPosition {
+        let line_text = &lines[row].text;
+        let character = if col == usize::MAX {
+            line_text.chars().count()
+        } else {
+            terminal_col_to_char_index(line_text, col)
+        };
+        SemanticTextPosition {
+            line: row,
+            character,
+        }
+    };
+
+    let (selection_anchor, caret) = if let Some((anchor, focus)) = viewport_sel {
+        (Some(resolve_pos(anchor)), Some(resolve_pos(focus)))
+    } else if let Some(cursor) = cursor_row_col {
+        let pos = resolve_pos(cursor);
+        (Some(pos), Some(pos))
+    } else {
+        (None, None)
+    };
+
+    SemanticText {
+        lines,
+        caret,
+        selection_anchor,
+        read_only: true,
+        multiline: true,
+        masked: false,
     }
 }
 
@@ -918,12 +1815,44 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
         actions.push(SemanticAction::Focus);
     }
     match &node.kind {
-        NodeKind::Input(_) | NodeKind::TextArea(_) => actions.push(SemanticAction::SetValue),
+        NodeKind::Input(input) => {
+            if !input.read_only {
+                actions.push(SemanticAction::SetValue);
+            }
+            actions.push(SemanticAction::SetTextSelection);
+        }
+        NodeKind::TextArea(text_area) => {
+            if !text_area.read_only {
+                actions.push(SemanticAction::SetValue);
+            }
+            actions.push(SemanticAction::SetTextSelection);
+            actions.push(SemanticAction::Scroll);
+        }
+        NodeKind::Slider(slider) => {
+            if slider.on_change.is_some() {
+                actions.push(SemanticAction::SetValue);
+                actions.push(SemanticAction::Increment);
+                actions.push(SemanticAction::Decrement);
+            }
+        }
+        NodeKind::ProgressBar(progress) if progress.on_change.is_some() => {
+            actions.push(SemanticAction::SetValue);
+        }
         NodeKind::Checkbox(_) => actions.push(SemanticAction::Toggle),
         NodeKind::ScrollView(_)
         | NodeKind::DocumentView(_)
         | NodeKind::List(_)
         | NodeKind::Table(_) => actions.push(SemanticAction::Scroll),
+        #[cfg(feature = "terminal")]
+        NodeKind::Terminal(terminal) => {
+            actions.push(SemanticAction::SetTextSelection);
+            if terminal.total_scrollback_rows > 0
+                || terminal.on_scroll.is_some()
+                || terminal.on_scroll_to.is_some()
+            {
+                actions.push(SemanticAction::Scroll);
+            }
+        }
         NodeKind::DragSource(_) | NodeKind::DropTarget(_) => actions.push(SemanticAction::Drag),
         NodeKind::DraggableTabBar(tabs)
             if tabs.on_reorder.is_some() || tabs.on_transfer.is_some() =>
@@ -956,5 +1885,849 @@ fn supports_semantic_click(node: &Node) -> bool {
         // A track scrolls its view; it is not a control of its own.
         NodeKind::Scrollbar(_) => false,
         _ => node.has_on_click(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use crate::prelude::*;
+    use crate::session::OperationHost;
+
+    use super::*;
+
+    struct SemanticRichApp;
+
+    impl Component for SemanticRichApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &()) {}
+
+        fn update(&mut self, _msg: (), _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let mut input = crate::TextInput::new("héllo");
+            input.set_cursor(4);
+            input.set_anchor(Some(1));
+
+            VStack::new()
+                .child(
+                    Input::bound(&input)
+                        .placeholder("Greeting")
+                        .error(Some("Invalid greeting"))
+                        .on_change(Callback::new(|_| {})),
+                )
+                .child(
+                    Input::new("secret")
+                        .mask(Some('*'))
+                        .placeholder("Password")
+                        .on_change(Callback::new(|_| {})),
+                )
+                .child(
+                    TextArea::new("line one\nline two")
+                        .cursor(13)
+                        .anchor(Some(9))
+                        .placeholder("Notes")
+                        .on_change(Callback::new(|_| {})),
+                )
+                .child(Hyperlink::new("Docs").href("https://example.com"))
+                .child(
+                    Slider::new(25.0)
+                        .min(0.0)
+                        .max(100.0)
+                        .step(5.0)
+                        .label("Volume")
+                        .on_change(Callback::new(|_| {})),
+                )
+                .child(ProgressBar::new(0.4).label("Sync"))
+                .child(Spinner::new().label("Loading"))
+                .child(
+                    Table::new()
+                        .rows([TableRow::new(["Alice", "Admin"])])
+                        .header(TableRow::new(["Name", "Role"])),
+                )
+                .child(
+                    Tabs::new()
+                        .tabs([Tab::new("One"), Tab::new("Two"), Tab::new("Three")])
+                        .selected(1)
+                        .on_select(Callback::new(|_| {})),
+                )
+                .child(Element::from(Text::new("Announcement")).semantic_live(SemanticLive::Polite))
+                .into()
+        }
+    }
+
+    #[test]
+    fn semantic_role_overrides_a_control_in_the_snapshot() {
+        let mut backend = crate::TestBackend::new(crate::Mockup::new(|| {
+            Element::from(
+                MouseRegion::new()
+                    .child(Text::new("Open"))
+                    .on_click(Callback::new(|_| {})),
+            )
+            .semantic_role(SemanticRole::Button)
+            .semantic_name("Open picker")
+        }));
+        backend.render();
+        let tree = backend.semantics();
+        let control = tree
+            .nodes()
+            .find(|node| node.name.as_deref() == Some("Open picker"))
+            .expect("custom control");
+        assert_eq!(control.role, SemanticRole::Button);
+        assert!(control.actions.contains(&SemanticAction::Click));
+    }
+
+    #[test]
+    fn semantic_hidden_omits_a_subtree_but_keeps_its_paint() {
+        let mut backend = crate::TestBackend::new(crate::Mockup::new(|| {
+            VStack::new()
+                .child(
+                    Element::from(VStack::new().child(Text::new("Decoration"))).semantic_hidden(),
+                )
+                .child(Text::new("Content"))
+                .into()
+        }));
+        backend.render();
+        let tree = backend.semantics();
+        assert!(
+            tree.nodes()
+                .any(|node| node.name.as_deref() == Some("Content"))
+        );
+        assert!(
+            !tree
+                .nodes()
+                .any(|node| node.name.as_deref() == Some("Decoration"))
+        );
+        assert!(
+            backend
+                .capture_frame()
+                .to_fixed_grid()
+                .contains("Decoration")
+        );
+    }
+
+    #[test]
+    fn semantic_tree_exposes_stable_ids_text_ranges_live_and_roles() {
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            SemanticRichApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 80,
+                h: 24,
+            },
+        );
+        backend.render();
+        let first = backend.semantics();
+        backend.render();
+        let second = backend.semantics();
+
+        let ids: Vec<SemanticNodeId> = first.nodes().map(|n| n.id).collect();
+        let unique: HashSet<_> = ids.iter().copied().collect();
+        assert_eq!(ids.len(), unique.len(), "every semantic node ID is unique");
+        let second_ids: Vec<SemanticNodeId> = second.nodes().map(|n| n.id).collect();
+        assert_eq!(ids, second_ids, "node IDs stay stable across frames");
+
+        let greeting = first
+            .nodes()
+            .find(|n| n.role == SemanticRole::TextBox && n.name.as_deref() == Some("Greeting"))
+            .expect("greeting input");
+        assert!(greeting.invalid);
+        assert_eq!(greeting.description.as_deref(), Some("Invalid greeting"));
+        let g_text = greeting.text.as_ref().expect("input text");
+        assert_eq!(g_text.lines[0].text, "héllo");
+        assert_eq!(
+            g_text.selection_anchor,
+            Some(SemanticTextPosition {
+                line: 0,
+                character: 1
+            })
+        );
+        assert_eq!(
+            g_text.caret,
+            Some(SemanticTextPosition {
+                line: 0,
+                character: 3
+            })
+        );
+
+        let password = first
+            .nodes()
+            .find(|n| n.role == SemanticRole::TextBox && n.name.as_deref() == Some("Password"))
+            .expect("password input");
+        let p_text = password.text.as_ref().expect("password text");
+        assert!(p_text.masked);
+        assert_eq!(p_text.lines[0].text, "******");
+
+        let notes = first
+            .nodes()
+            .find(|n| n.role == SemanticRole::TextArea)
+            .expect("text area");
+        assert_eq!(notes.name.as_deref(), Some("Notes"));
+        let n_text = notes.text.as_ref().expect("text area text");
+        assert_eq!(n_text.lines.len(), 2);
+        assert_eq!(n_text.lines[0].text, "line one");
+        assert_eq!(n_text.lines[1].text, "line two");
+        assert_eq!(
+            n_text.selection_anchor,
+            Some(SemanticTextPosition {
+                line: 1,
+                character: 0
+            })
+        );
+        assert_eq!(
+            n_text.caret,
+            Some(SemanticTextPosition {
+                line: 1,
+                character: 4
+            })
+        );
+
+        assert!(
+            first
+                .nodes()
+                .any(|n| n.role == SemanticRole::Link && n.name.as_deref() == Some("Docs"))
+        );
+
+        let slider = first
+            .nodes()
+            .find(|n| n.role == SemanticRole::Slider)
+            .expect("slider");
+        assert_eq!(
+            slider.range,
+            Some(SemanticRange {
+                value: 25.0,
+                min: 0.0,
+                max: 100.0,
+                step: Some(5.0),
+            })
+        );
+        assert!(slider.actions.contains(&SemanticAction::Increment));
+        assert!(slider.actions.contains(&SemanticAction::Decrement));
+
+        let progress = first
+            .nodes()
+            .find(|n| n.role == SemanticRole::ProgressBar)
+            .expect("progress");
+        assert_eq!(progress.name.as_deref(), Some("Sync"));
+        assert_eq!(progress.range.map(|r| r.value), Some(0.4));
+
+        let spinner = first
+            .nodes()
+            .find(|n| n.role == SemanticRole::Status && n.busy)
+            .expect("spinner");
+        assert_eq!(spinner.name.as_deref(), Some("Loading"));
+        assert_eq!(spinner.live, SemanticLive::Polite);
+
+        let headers: Vec<_> = first
+            .nodes()
+            .filter(|n| n.role == SemanticRole::ColumnHeader)
+            .filter_map(|n| n.name.as_deref())
+            .collect();
+        assert_eq!(headers, vec!["Name", "Role"]);
+
+        let tabs: Vec<_> = first
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Tab)
+            .collect();
+        assert_eq!(tabs.len(), 3);
+        assert!(tabs[0].bounds.w < 10, "tab bounds use actual label width");
+        assert!(tabs[1].bounds.x > tabs[0].bounds.x);
+
+        let live_text = first
+            .nodes()
+            .find(|n| n.name.as_deref() == Some("Announcement"))
+            .expect("live text");
+        assert_eq!(live_text.live, SemanticLive::Polite);
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn terminal_semantic_text_exposes_lines_cursor_and_selection() {
+        struct TermApp {
+            screen: std::rc::Rc<std::cell::RefCell<crate::TerminalScreen>>,
+            selection: Option<crate::TerminalSelection>,
+        }
+
+        impl Component for TermApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _props: &()) {}
+
+            fn update(&mut self, _msg: (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                Terminal::new()
+                    .screen(self.screen.clone())
+                    .selection(self.selection)
+                    .into()
+            }
+        }
+
+        let screen = std::rc::Rc::new(std::cell::RefCell::new(crate::TerminalScreen::new(
+            4, 40, 100,
+        )));
+        screen
+            .borrow_mut()
+            .process_bytes(b"\x1b]0;shell\x07hello world\r\n$ ");
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 4,
+        };
+
+        // Without selection: exposes cursor and preserves trailing space up to cursor.
+        let mut cursor_backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TermApp {
+                screen: screen.clone(),
+                selection: None,
+            },
+            (),
+            viewport,
+        );
+        cursor_backend.render();
+        let cursor_tree = cursor_backend.semantics();
+        let term = cursor_tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Terminal)
+            .expect("terminal node");
+        assert_eq!(term.name.as_deref(), Some("shell"));
+        let text = term.text.as_ref().expect("terminal text");
+        assert_eq!(text.lines[0].text, "hello world");
+        assert_eq!(text.lines[1].text, "$ ");
+        assert_eq!(
+            text.caret,
+            Some(SemanticTextPosition {
+                line: 1,
+                character: 2
+            })
+        );
+        assert_eq!(text.selection_anchor, text.caret);
+
+        // With selection: exposes anchor and focus positions.
+        let sel = crate::TerminalSelection {
+            anchor: crate::TerminalPos { line: 0, col: 0 },
+            cursor: crate::TerminalPos { line: 0, col: 5 },
+        };
+        let mut sel_backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TermApp {
+                screen,
+                selection: Some(sel),
+            },
+            (),
+            viewport,
+        );
+        sel_backend.render();
+        let sel_tree = sel_backend.semantics();
+        let term = sel_tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Terminal)
+            .expect("terminal node");
+        let text = term.text.as_ref().expect("terminal text");
+        assert_eq!(text.lines[0].text, "hello world");
+        assert_eq!(text.lines[1].text, "$");
+        assert_eq!(
+            text.selection_anchor,
+            Some(SemanticTextPosition {
+                line: 0,
+                character: 0
+            })
+        );
+        assert_eq!(
+            text.caret,
+            Some(SemanticTextPosition {
+                line: 0,
+                character: 5
+            })
+        );
+    }
+
+    #[test]
+    fn canvas_is_group_while_ascii_canvas_stays_image() {
+        use crate::prelude::*;
+
+        struct CanvasApp;
+        impl Component for CanvasApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                Canvas::new()
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 0,
+                            w: 20,
+                            h: 1,
+                        },
+                        Button::new("Inside Canvas"),
+                    )
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 2,
+                            w: 10,
+                            h: 3,
+                        },
+                        AsciiCanvas::new(["###", "# #", "###"]),
+                    )
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            CanvasApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 10,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let root_canvas = tree.root.children.first().expect("canvas root");
+        assert_eq!(root_canvas.role, SemanticRole::Group);
+        assert!(
+            tree.nodes()
+                .any(|n| n.role == SemanticRole::Button
+                    && n.name.as_deref() == Some("Inside Canvas"))
+        );
+        assert!(
+            tree.nodes().any(|n| n.role == SemanticRole::Image),
+            "AsciiCanvas should remain SemanticRole::Image"
+        );
+    }
+
+    #[test]
+    fn draggable_tab_bar_semantic_names_include_position_label() {
+        use crate::prelude::*;
+
+        struct TabBarApp;
+        impl Component for TabBarApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                DraggableTabBar::new()
+                    .tabs([DraggableTab::new("dev"), DraggableTab::new("ops")])
+                    .selected(1)
+                    .position_label(|slot, base| format!("{}:{base}", slot + 1).into())
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TabBarApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 3,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let tabs: Vec<(&str, Option<bool>)> = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Tab)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.selected))
+            .collect();
+        assert_eq!(tabs, vec![("1:dev", Some(false)), ("2:ops", Some(true))]);
+
+        // Also verify pending_swap drag preview renumbers slot labels and selected index.
+        let bar_id = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::TabList)
+            .and_then(|n| n.runtime_node)
+            .expect("tab bar node");
+        let mut swapped_tree = backend.runner.core.tree.clone();
+        if let NodeKind::DraggableTabBar(bar) = &mut swapped_tree.node_mut(bar_id).kind {
+            bar.pending_swap = Some((1, 0));
+        }
+        let preview = project_semantic_tree(
+            &swapped_tree,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 3,
+            },
+            None,
+            2,
+        );
+        let preview_tabs: Vec<(&str, Option<bool>)> = preview
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Tab)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.selected))
+            .collect();
+        assert_eq!(
+            preview_tabs,
+            vec![("1:ops", Some(true)), ("2:dev", Some(false))]
+        );
+    }
+
+    #[test]
+    fn document_view_exposes_lines_wrap_and_selection() {
+        use crate::prelude::*;
+
+        struct DocApp;
+        impl Component for DocApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                DocumentView::new("alpha beta gamma\nsecond line")
+                    .wrap(true)
+                    .line_numbers(false)
+                    .border(false)
+                    .width(Length::Px(12))
+                    .height(Length::Px(5))
+                    .into()
+            }
+        }
+
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 5,
+        };
+        let mut backend =
+            crate::TestBackend::new_with_app_and_viewport(App::new(), DocApp, (), viewport);
+        backend.render();
+        let tree = backend.semantics();
+
+        let doc = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::ScrollView)
+            .expect("document view node");
+        assert!(doc.read_only);
+        let text = doc.text.as_ref().expect("document view semantic text");
+        assert!(text.read_only);
+        assert!(text.multiline);
+        assert_eq!(text.caret, None);
+        assert_eq!(text.selection_anchor, None);
+        assert!(
+            text.lines.len() >= 3,
+            "wrapped first line + second line: {:?}",
+            text.lines
+        );
+        assert!(
+            text.lines.iter().any(|line| line.text.contains("alpha")),
+            "lines: {:?}",
+            text.lines
+        );
+        assert!(
+            text.lines.iter().any(|line| line.text == "second line"),
+            "lines: {:?}",
+            text.lines
+        );
+
+        // Verify selection byte offsets in visual_cache.flat_text project to caret & anchor.
+        let doc_id = doc.runtime_node.expect("runtime node");
+        let mut selected_tree = backend.runner.core.tree.clone();
+        let (anchor, cursor) =
+            if let NodeKind::DocumentView(dv) = &mut selected_tree.node_mut(doc_id).kind {
+                let start = dv
+                    .visual_cache
+                    .flat_text
+                    .find("second")
+                    .expect("second in flat_text");
+                let end = start + "second".len();
+                dv.selection_anchor = Some(start);
+                dv.selection_cursor = end;
+                (start, end)
+            } else {
+                panic!("expected DocumentView node");
+            };
+        assert!(cursor > anchor);
+
+        let selected_sem = project_semantic_tree(&selected_tree, viewport, None, 2);
+        let selected_doc = selected_sem
+            .nodes()
+            .find(|n| n.role == SemanticRole::ScrollView)
+            .expect("selected doc");
+        let selected_text = selected_doc.text.as_ref().expect("selected doc text");
+        let second_line_idx = selected_text
+            .lines
+            .iter()
+            .position(|l| l.text == "second line")
+            .expect("second line index");
+        assert_eq!(
+            selected_text.selection_anchor,
+            Some(SemanticTextPosition {
+                line: second_line_idx,
+                character: 0
+            })
+        );
+        assert_eq!(
+            selected_text.caret,
+            Some(SemanticTextPosition {
+                line: second_line_idx,
+                character: 6
+            })
+        );
+    }
+
+    #[test]
+    fn context_menu_exposes_menu_and_menu_items() {
+        use crate::prelude::*;
+
+        struct MenuApp;
+        impl Component for MenuApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                ContextMenu::new(Text::new("Trigger"))
+                    .open(true)
+                    .anchor(Some((0, 0)))
+                    .entries([
+                        ContextMenuEntry::header("Pane"),
+                        ContextMenuEntry::action("copy", "Copy").detail("Ctrl+C"),
+                        ContextMenuEntry::action("wrap", "Word wrap").checked(true),
+                        ContextMenuEntry::action("paste", "Paste").disabled(true),
+                        ContextMenuEntry::separator(),
+                        ContextMenuEntry::submenu(
+                            "move",
+                            "Move to",
+                            [ContextMenuEntry::action("w1", "Workspace 1")],
+                        ),
+                    ])
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            MenuApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 50,
+                h: 20,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let menu = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Menu)
+            .expect("menu node");
+        assert!(
+            menu.children
+                .iter()
+                .any(|n| n.role == SemanticRole::Heading && n.name.as_deref() == Some("Pane")),
+            "header child: {:?}",
+            menu.children
+        );
+        let copy = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Copy"))
+            .expect("Copy menu item");
+        assert_eq!(copy.description.as_deref(), Some("Ctrl+C"));
+        assert_eq!(copy.selected, Some(true));
+        assert!(copy.enabled);
+
+        let wrap = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Word wrap"))
+            .expect("Word wrap menu item");
+        assert_eq!(wrap.checked, Some(SemanticChecked::True));
+
+        let paste = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Paste"))
+            .expect("Paste menu item");
+        assert!(!paste.enabled);
+
+        assert!(
+            menu.children
+                .iter()
+                .any(|n| n.role == SemanticRole::Separator)
+        );
+
+        let submenu = menu
+            .children
+            .iter()
+            .find(|n| n.role == SemanticRole::MenuItem && n.name.as_deref() == Some("Move to"))
+            .expect("Move to submenu item");
+        assert_eq!(submenu.expanded, Some(false));
+    }
+
+    #[test]
+    fn tree_and_file_tree_expose_tree_items_with_expanded_and_level() {
+        use crate::prelude::*;
+        use crate::{FileTree, FileTreeDirectoryListing, FileTreeEntry, FileTreeEntrySource};
+
+        struct TreeApp;
+        impl Component for TreeApp {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, (): &()) {}
+
+            fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                let plain = Tree::forest([
+                    TreeNode::new("src")
+                        .expanded(true)
+                        .child(TreeNode::new("lib.rs")),
+                    TreeNode::new("tests")
+                        .expanded(false)
+                        .child(TreeNode::new("it.rs")),
+                ])
+                .height(Length::Px(5));
+
+                let composed = Tree::forest([TreeNode::new(
+                    ListItem::new("Session A").content(Text::new("Session A")),
+                )
+                .expanded(true)
+                .child(TreeNode::new(
+                    ListItem::new("Pane 1").content(Text::new("Pane 1")),
+                ))])
+                .height(Length::Px(4));
+
+                let files = FileTree::new("/repo")
+                    .entry_source(FileTreeEntrySource::provided([
+                        FileTreeDirectoryListing::new(
+                            ".",
+                            [
+                                FileTreeEntry::directory("crates"),
+                                FileTreeEntry::file("Cargo.toml"),
+                            ],
+                        ),
+                        FileTreeDirectoryListing::new("crates", [FileTreeEntry::file("main.rs")]),
+                    ]))
+                    .height(Length::Px(6));
+
+                VStack::new()
+                    .child(plain)
+                    .child(composed)
+                    .child(files)
+                    .into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new(),
+            TreeApp,
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 50,
+                h: 20,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+
+        let tree_items: Vec<(&str, Option<bool>, Option<usize>)> = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::TreeItem)
+            .map(|n| (n.name.as_deref().unwrap_or(""), n.expanded, n.level))
+            .collect();
+
+        // Plain Tree: src (expanded, L1), lib.rs (leaf, L2), tests (collapsed, L1).
+        assert!(
+            tree_items.contains(&("src", Some(true), Some(1))),
+            "plain expanded branch missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("lib.rs", None, Some(2))),
+            "plain leaf child missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("tests", Some(false), Some(1))),
+            "plain collapsed branch missing: {tree_items:?}"
+        );
+
+        // Composed Tree: Session A (expanded, L1), Pane 1 (leaf, L2).
+        assert!(
+            tree_items.contains(&("Session A", Some(true), Some(1))),
+            "composed branch missing: {tree_items:?}"
+        );
+        assert!(
+            tree_items.contains(&("Pane 1", None, Some(2))),
+            "composed leaf missing: {tree_items:?}"
+        );
+
+        // FileTree: repo root / crates directory / Cargo.toml expose TreeItem + expanded + level.
+        assert!(
+            tree_items
+                .iter()
+                .any(|(name, exp, lvl)| name.contains("crates")
+                    && *exp == Some(false)
+                    && lvl.is_some()),
+            "FileTree directory missing TreeItem/expanded/level: {tree_items:?}"
+        );
+        assert!(
+            tree_items
+                .iter()
+                .any(|(name, exp, lvl)| name.contains("Cargo.toml")
+                    && exp.is_none()
+                    && lvl.is_some()),
+            "FileTree file missing TreeItem/level: {tree_items:?}"
+        );
     }
 }

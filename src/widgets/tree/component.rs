@@ -193,7 +193,8 @@ impl Component for TreeComponent {
         let list: Element = match ctx.props.focus_key.clone() {
             Some(key) => list.key(key),
             None => list.into(),
-        };
+        }
+        .semantic_role(crate::automation::SemanticRole::Tree);
         crate::widgets::VStack::new()
             .gap(ctx.props.gap)
             .child(list)
@@ -683,6 +684,13 @@ fn prefix_spans(entry: &TreeEntry<'_>, props: &TreeProps, max_depth: usize) -> V
 }
 
 fn build_item(entry: &TreeEntry<'_>, props: &TreeProps, max_depth: usize) -> ListItem {
+    let clean_name: String = entry
+        .node
+        .item
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
     let mut spans = prefix_spans(entry, props, max_depth);
 
     // The tree's own chrome leads the label; everything else about the row is the node's. Gutter,
@@ -697,7 +705,14 @@ fn build_item(entry: &TreeEntry<'_>, props: &TreeProps, max_depth: usize) -> Lis
     item.primary_max_label_width = item
         .primary_max_label_width
         .map(|width| width.saturating_add(tree_width));
-    item
+    item.with_semantic(crate::widgets::list::ListItemSemantic {
+        role: Some(crate::automation::SemanticRole::TreeItem),
+        name: (!clean_name.is_empty()).then(|| Arc::from(clean_name)),
+        description: None,
+        expanded: entry.node.is_collapsible().then_some(entry.expanded),
+        checked: None,
+        level: Some(entry.branch.depth.saturating_add(1)),
+    })
 }
 
 /// Cells of the arrow column: the widest arrow.

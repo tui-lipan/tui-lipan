@@ -49,7 +49,7 @@ impl Component for JumpTree {
 }
 
 fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-    KeyEvent { code, mods }
+    KeyEvent::new(code, mods)
 }
 
 /// The path the tree last reported selecting after `presses`, if it reported one at all.

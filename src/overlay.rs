@@ -8,7 +8,7 @@ use crate::animation::{Transition, VisibilityAnimation, VisibilityAnimationState
 use crate::callback::Callback;
 use crate::core::element::Element;
 use crate::core::node::{NodeId, WidgetNode};
-use crate::style::{Length, Padding, Style};
+use crate::style::{Length, OverlayChrome, Padding, Style};
 use crate::widgets::{Toast, ToastCopyAffordance};
 
 /// Controls whether overlay-like widget content renders at the root or inline.
@@ -125,6 +125,7 @@ pub(crate) struct Portal {
     pub(crate) dismiss_policy: DismissPolicy,
     pub(crate) on_close: Option<Callback<()>>,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) captures_focus: bool,
     pub(crate) auto_focus: bool,
     pub(crate) captures_pointer: PointerCapture,
@@ -144,6 +145,7 @@ pub(crate) struct PortalPresentation {
     pub dismiss_policy: DismissPolicy,
     pub on_close: Option<Callback<()>>,
     pub backdrop: Option<Style>,
+    pub chrome: Option<OverlayChrome>,
     pub captures_focus: bool,
     pub auto_focus: bool,
     pub captures_pointer: PointerCapture,
@@ -156,6 +158,7 @@ impl From<&Portal> for PortalPresentation {
             dismiss_policy: portal.dismiss_policy,
             on_close: portal.on_close.clone(),
             backdrop: portal.backdrop,
+            chrome: portal.chrome,
             captures_focus: portal.captures_focus,
             auto_focus: portal.auto_focus,
             captures_pointer: portal.captures_pointer,
@@ -196,6 +199,7 @@ pub(crate) struct OverlayEntry {
     pub(crate) captures_focus: bool,
     pub(crate) auto_focus: bool,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) captures_pointer: PointerCapture,
     pub(crate) animation: VisibilityAnimation,
     pub(crate) opacity_transition: Option<Transition<f32>>,
@@ -236,6 +240,7 @@ impl OverlayEntry {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TickResult {
     pub(crate) dirty: bool,
+    pub(crate) transition_only: bool,
     pub(crate) has_active_transitions: bool,
 }
 
@@ -458,6 +463,8 @@ impl OverlayManager {
 
     pub(crate) fn tick_at(&mut self, now: Instant) -> TickResult {
         let mut result = TickResult::default();
+        let mut structural_dirty = false;
+        let mut transition_dirty = false;
 
         self.entries.retain_mut(|entry| {
             if !entry.pending_dismiss && entry.hover_remaining.is_none() {
@@ -466,14 +473,14 @@ impl OverlayManager {
                     .map(|timeout| now.duration_since(entry.created_at) >= timeout)
                     .unwrap_or(false);
                 if expired {
-                    result.dirty |= Self::begin_dismiss(entry, now);
+                    structural_dirty |= Self::begin_dismiss(entry, now);
                 }
             }
 
             if let Some(deadline) = entry.copy_feedback_until {
                 if now >= deadline {
                     entry.copy_feedback_until = None;
-                    result.dirty = true;
+                    structural_dirty = true;
                 } else {
                     result.has_active_transitions = true;
                 }
@@ -488,7 +495,11 @@ impl OverlayManager {
                 let complete = transition.tick(delta);
                 let after = transition.current();
                 if (after - before).abs() > f32::EPSILON {
-                    result.dirty = true;
+                    if entry.animation.paints_effect() || after <= f32::EPSILON {
+                        structural_dirty = true;
+                    } else {
+                        transition_dirty = true;
+                    }
                 }
 
                 if complete {
@@ -496,7 +507,7 @@ impl OverlayManager {
                         if let Some(cb) = entry.on_dismiss.take() {
                             cb.emit(());
                         }
-                        result.dirty = true;
+                        structural_dirty = true;
                         return false;
                     }
                     entry.opacity_transition = None;
@@ -513,10 +524,52 @@ impl OverlayManager {
             result.has_active_transitions = true;
         }
 
+        result.dirty = structural_dirty || transition_dirty;
+        result.transition_only = transition_dirty && !structural_dirty;
         if result.dirty {
             self.bump_generation();
         }
         result
+    }
+
+    /// Update already-reconciled managed `OverlayRoot` opacity and animation snapshots in place
+    /// after a transition-only tick, recording each updated [`OverlayId`].
+    pub(crate) fn sync_overlay_root_transitions(
+        &self,
+        roots: &mut [crate::core::node::OverlayRoot],
+        updated_ids: &mut Vec<OverlayId>,
+    ) -> bool {
+        let managed_count = roots.iter().filter(|r| r.overlay_id.is_some()).count();
+        if managed_count != self.entries.len() {
+            return false;
+        }
+        if !self
+            .entries
+            .iter()
+            .all(|entry| roots.iter().any(|root| root.overlay_id == Some(entry.id)))
+        {
+            return false;
+        }
+        for root in roots.iter_mut() {
+            let Some(id) = root.overlay_id else {
+                continue;
+            };
+            let Some(entry) = self.entries.iter().find(|entry| entry.id == id) else {
+                return false;
+            };
+            let next_opacity = entry.opacity();
+            if (root.opacity - next_opacity).abs() > f32::EPSILON
+                || entry.opacity_transition.is_some()
+            {
+                updated_ids.push(id);
+            }
+            root.opacity = next_opacity;
+            root.animation = Some(crate::core::node::OverlayAnimationSource::Snapshot(
+                entry.animation.clone(),
+                entry.animation_context(),
+            ));
+        }
+        true
     }
 
     pub(crate) fn trigger_copy_feedback(&mut self, id: OverlayId, duration: Duration) -> bool {
@@ -593,6 +646,7 @@ impl OverlayManager {
             DismissPolicy::None
         };
         let on_click = toast.on_click.clone();
+        let chrome = toast.chrome;
         let restack = toast.restack;
         let content = toast.into_element();
         let content = match restack {
@@ -617,6 +671,7 @@ impl OverlayManager {
             captures_focus: false,
             auto_focus: false,
             backdrop: None,
+            chrome,
             captures_pointer: PointerCapture::None,
             animation,
             opacity_transition: None,
@@ -777,8 +832,8 @@ mod tests {
 
         let mut backend = crate::test_backend::TestBackend::new(ToastClickRoot);
         backend.dispatch(ToastClickMsg::Show).unwrap();
-        let root = backend.core.tree.overlay_roots()[0].clone();
-        let rect = backend.core.tree.node(root.id).rect;
+        let root = backend.runner.core.tree.overlay_roots()[0].clone();
+        let rect = backend.runner.core.tree.node(root.id).rect;
         let click = MouseEvent {
             x: rect.x as u16 + 1,
             y: rect.y as u16 + 1,
@@ -797,8 +852,8 @@ mod tests {
 
         let mut backend = crate::test_backend::TestBackend::new(ToastClickRoot);
         backend.dispatch(ToastClickMsg::Show).unwrap();
-        let root = backend.core.tree.overlay_roots()[0].clone();
-        let rect = backend.core.tree.node(root.id).rect;
+        let root = backend.runner.core.tree.overlay_roots()[0].clone();
+        let rect = backend.runner.core.tree.node(root.id).rect;
         assert!(
             backend
                 .send_mouse(MouseEvent {
@@ -821,8 +876,8 @@ mod tests {
             .clipboard_provider(RecordingClipboard(Rc::clone(&written)));
         let mut backend = crate::test_backend::TestBackend::new_with_app(app, ToastClickRoot, ());
         backend.dispatch(ToastClickMsg::ShowCopy).unwrap();
-        let root = backend.core.tree.overlay_roots()[0].clone();
-        let rect = backend.core.tree.node(root.id).rect;
+        let root = backend.runner.core.tree.overlay_roots()[0].clone();
+        let rect = backend.runner.core.tree.node(root.id).rect;
         assert!(
             backend
                 .send_mouse(MouseEvent {

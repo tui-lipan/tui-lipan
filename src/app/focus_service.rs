@@ -1,12 +1,5 @@
-//! The focus state machine shared by the terminal runner and [`TestBackend`].
-//!
-//! Both hosts keep their own field layout and build a [`FocusRefs`] over it, so
-//! there is exactly one implementation of overlay focus capture, focus-stack
-//! save/restore, ring traversal and focus-event delivery. That matters because
-//! the focus test suite drives `TestBackend`: a second copy here would mean the
-//! tests validate code that never ships.
-//!
-//! [`TestBackend`]: crate::TestBackend
+//! The focus state machine: overlay focus capture, focus-stack save and restore, ring traversal
+//! and focus-event delivery, over a [`FocusRefs`] of the runner's fields.
 
 use std::sync::Arc;
 

@@ -301,6 +301,7 @@ The docs are split into focused files. **Update the right file.**
 | Inline viewport mode | `docs/inline-mode.md` |
 | New pattern or anti-pattern | `docs/patterns.md` |
 | Application performance guidance | `docs/perf.md` |
+| Host API (`tui_lipan::host`) | `docs/hosting.md` |
 | Runtime architecture or module-level design | `docs/DESIGN.md` |
 | Snapshot / visual testing / control channel | `docs/testing.md` |
 | Adding a new widget (contributor) | `docs/widget-authoring.md` (checklist + wiring guide) |
@@ -319,6 +320,7 @@ docs/enums.md             Enum & type reference (all variants with defaults)
 docs/perf.md              App performance, update scope, DevTools, tracing, benchmarks
 docs/styling.md           Style, Color, Length, Padding, themes, contrast
 docs/web-backend.md       Browser/WASM backend
+docs/hosting.md           Hosting an app outside a terminal (tui_lipan::host)
 docs/focus.md             Focus traversal, programmatic focus, key bubbling
 docs/keybindings.md       keymap.conf, chord API, TextArea newline keys
 docs/clipboard.md         Clipboard config, image clipboard

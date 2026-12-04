@@ -240,6 +240,19 @@ impl<C: Component> AppRunner<C> {
         true
     }
 
+    pub(crate) fn cancel_draggable_tab_bar_drag(&mut self) -> bool {
+        let ActiveDrag::DraggableTabBar(drag) = self.drag.active.clone() else {
+            return false;
+        };
+        if !drag.started {
+            return false;
+        }
+        let handled = drag::cancel_draggable_tab_bar_drag(&mut self.core.tree, drag);
+        self.clear_dnd_snapshot_cache();
+        self.drag.clear();
+        handled
+    }
+
     pub(crate) fn drag_preview_context(
         &self,
     ) -> Option<(u16, u16, &crate::app::input::drag::DragDropDrag)> {
@@ -1099,15 +1112,16 @@ impl<C: Component> AppRunner<C> {
     ) -> (bool, crate::app::input::drag::DraggableTabBarDrag) {
         let edge_scrolled = self.maybe_scroll_draggable_tab_bar_drag_edge(x, y, &drag_state);
 
-        let Some((next_drag, reorder)) =
-            drag::handle_draggable_tab_bar_drag(&self.core.tree, x, y, drag_state.clone())
+        let Some(step) =
+            drag::handle_draggable_tab_bar_drag(&mut self.core.tree, x, y, drag_state.clone())
         else {
             return (edge_scrolled, drag_state);
         };
+        let next_drag = step.drag;
         let swap_preview_changed =
             drag::sync_draggable_tab_bar_pending_swap(&mut self.core.tree, &next_drag);
 
-        if let Some(event) = reorder {
+        if let Some(event) = step.event {
             match event {
                 drag::DraggableTabDragEvent::Reorder(event) => {
                     if self.core.tree.is_valid(next_drag.id)
@@ -1130,41 +1144,19 @@ impl<C: Component> AppRunner<C> {
             }
         }
 
-        (edge_scrolled || swap_preview_changed, next_drag)
+        (
+            edge_scrolled || swap_preview_changed || step.dirty,
+            next_drag,
+        )
     }
 
-    pub(crate) fn finish_draggable_tab_bar_drag(
+    pub(crate) fn release_draggable_tab_bar_drag(
         &mut self,
         drag_state: crate::app::input::drag::DraggableTabBarDrag,
+        x: u16,
+        y: u16,
     ) -> bool {
-        let Some(event) = drag::finish_draggable_tab_bar_drag(drag_state.clone()) else {
-            return false;
-        };
-
-        match event {
-            drag::DraggableTabDragEvent::Reorder(event) => {
-                if !self.core.tree.is_valid(drag_state.source_id) {
-                    return false;
-                }
-                if let NodeKind::DraggableTabBar(node) =
-                    &self.core.tree.node(drag_state.source_id).kind
-                    && let Some(cb) = &node.on_reorder
-                {
-                    cb.emit(event);
-                    return true;
-                }
-            }
-            drag::DraggableTabDragEvent::Transfer {
-                event,
-                on_transfer,
-                on_change,
-            } => {
-                emit_draggable_tab_transfer(&on_transfer, event, on_change);
-                return true;
-            }
-        }
-
-        false
+        drag::release_draggable_tab_bar_drag(&mut self.core.tree, drag_state, x, y)
     }
 
     /// Handle textarea mouse drag selection.
@@ -1710,6 +1702,7 @@ impl<C: Component> AppRunner<C> {
                 selection: Some(next),
                 text: Some(text),
                 pointer: Some(next.cursor),
+                host_focus: None,
             });
         }
         true
@@ -1768,9 +1761,10 @@ impl<C: Component> AppRunner<C> {
             ActiveDrag::DraggableTabBar(drag) => {
                 let drag = drag.clone();
                 if !self.core.tree.is_valid(drag.id) {
+                    let cancelled = drag::cancel_draggable_tab_bar_drag(&mut self.core.tree, drag);
                     self.clear_dnd_snapshot_cache();
                     self.drag.clear();
-                    return Some(false);
+                    return Some(cancelled);
                 }
                 // Suppress hover visuals while dragging tabs.
                 let hover_cleared = self.mouse.hovered.take().is_some()

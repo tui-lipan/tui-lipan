@@ -4,7 +4,9 @@
 //! These are intended for diagnostic purposes and should not be used in production.
 
 #[cfg(feature = "devtools")]
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+#[cfg(feature = "devtools")]
+use std::collections::VecDeque;
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::OpenOptions;
@@ -13,6 +15,8 @@ use std::io::Write;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(feature = "devtools")]
+use std::sync::{Arc, OnceLock, Weak};
 
 /// Global counter for mouse events processed by the framework.
 ///
@@ -32,12 +36,11 @@ const DEBUG_ENV: &str = "TUI_LIPAN_DEBUG";
 const DEBUG_FILE_ENV: &str = "TUI_LIPAN_DEBUG_FILE";
 
 static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
-#[cfg(feature = "devtools")]
-static DEVTOOLS_LOGS_ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[cfg(feature = "devtools")]
 thread_local! {
     static DEVTOOLS_LOG_SUPPRESSED: Cell<bool> = const { Cell::new(false) };
+    static LOG_CONTEXT: RefCell<LogContext> = const { RefCell::new(LogContext::Terminal) };
 }
 
 /// RAII guard that suppresses `debug_log!` → devtools-panel routing for the
@@ -45,12 +48,12 @@ thread_local! {
 ///
 /// Obtain via [`suppress_devtools_log`].
 #[cfg(feature = "devtools")]
-pub(crate) struct DevtoolsLogGuard;
+pub(crate) struct DevtoolsLogGuard(bool);
 
 #[cfg(feature = "devtools")]
 impl Drop for DevtoolsLogGuard {
     fn drop(&mut self) {
-        DEVTOOLS_LOG_SUPPRESSED.with(|cell| cell.set(false));
+        DEVTOOLS_LOG_SUPPRESSED.set(self.0);
     }
 }
 
@@ -61,8 +64,7 @@ impl Drop for DevtoolsLogGuard {
 /// blink) so their logs don't appear in the user-facing devtools log view.
 #[cfg(feature = "devtools")]
 pub(crate) fn suppress_devtools_log() -> DevtoolsLogGuard {
-    DEVTOOLS_LOG_SUPPRESSED.with(|cell| cell.set(true));
-    DevtoolsLogGuard
+    DevtoolsLogGuard(DEVTOOLS_LOG_SUPPRESSED.replace(true))
 }
 
 /// Origin of a `debug_log!` line, used by devtools to optionally hide noisy
@@ -93,11 +95,109 @@ impl DevLogEntry {
 }
 
 #[cfg(feature = "devtools")]
-type DevtoolsLogSink = Box<dyn FnMut(DevLogEntry) + Send>;
+type TerminalLogSink = Arc<dyn Fn(DevLogEntry) + Send + Sync>;
 
 #[cfg(feature = "devtools")]
-static DEVTOOLS_LOG_SINK: LazyLock<Mutex<Option<DevtoolsLogSink>>> =
-    LazyLock::new(|| Mutex::new(None));
+static TERMINAL_LOG_SINK: Mutex<Option<TerminalLogSink>> = Mutex::new(None);
+#[cfg(feature = "devtools")]
+static HAS_TERMINAL_LOG_SINK: AtomicBool = AtomicBool::new(false);
+
+/// An independently owned log subscription for a hosted runtime.
+#[cfg(feature = "devtools")]
+pub(crate) struct HostedLogs {
+    pub(crate) queue: Arc<Mutex<VecDeque<DevLogEntry>>>,
+    pub(crate) wake: OnceLock<crate::callback::CommandWake>,
+    ui_thread: std::thread::ThreadId,
+}
+
+#[cfg(feature = "devtools")]
+impl HostedLogs {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            queue: Arc::default(),
+            wake: OnceLock::new(),
+            ui_thread: std::thread::current().id(),
+        })
+    }
+
+    fn push(&self, entry: DevLogEntry) {
+        if let Ok(mut queue) = self.queue.lock() {
+            queue.push_back(entry);
+        }
+        if std::thread::current().id() != self.ui_thread
+            && let Some(wake) = self.wake.get()
+        {
+            wake.notify();
+        }
+    }
+}
+
+#[cfg(feature = "devtools")]
+#[derive(Clone)]
+pub(crate) enum LogContext {
+    Terminal,
+    // Empty for a host with logs disabled. Weak so a command cannot keep a window subscribed.
+    Hosted(Weak<HostedLogs>),
+}
+
+#[cfg(feature = "devtools")]
+impl LogContext {
+    pub(crate) fn hosted(logs: Option<&Arc<HostedLogs>>) -> Self {
+        Self::Hosted(logs.map_or_else(Weak::new, Arc::downgrade))
+    }
+
+    pub(crate) fn current() -> Self {
+        LOG_CONTEXT.with(|context| context.borrow().clone())
+    }
+
+    pub(crate) fn enter(self) -> LogContextGuard {
+        LogContextGuard {
+            previous: LOG_CONTEXT.replace(self),
+            suppressed: DEVTOOLS_LOG_SUPPRESSED.replace(false),
+        }
+    }
+}
+
+#[cfg(feature = "devtools")]
+pub(crate) struct LogContextGuard {
+    previous: LogContext,
+    suppressed: bool,
+}
+
+#[cfg(feature = "devtools")]
+impl Drop for LogContextGuard {
+    fn drop(&mut self) {
+        LOG_CONTEXT.replace(std::mem::replace(&mut self.previous, LogContext::Terminal));
+        DEVTOOLS_LOG_SUPPRESSED.set(self.suppressed);
+    }
+}
+
+#[cfg(feature = "devtools")]
+pub(crate) struct TerminalLogSubscription(TerminalLogSink);
+
+#[cfg(feature = "devtools")]
+impl Drop for TerminalLogSubscription {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = TERMINAL_LOG_SINK.lock()
+            && slot.as_ref().is_some_and(|sink| Arc::ptr_eq(sink, &self.0))
+        {
+            *slot = None;
+            HAS_TERMINAL_LOG_SINK.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(feature = "devtools")]
+pub(crate) fn subscribe_terminal_logs(
+    sink: impl Fn(DevLogEntry) + Send + Sync + 'static,
+) -> TerminalLogSubscription {
+    let sink: TerminalLogSink = Arc::new(sink);
+    if let Ok(mut slot) = TERMINAL_LOG_SINK.lock() {
+        *slot = Some(sink.clone());
+        HAS_TERMINAL_LOG_SINK.store(true, Ordering::Relaxed);
+    }
+    TerminalLogSubscription(sink)
+}
 
 struct DebugLogger {
     enabled: bool,
@@ -167,20 +267,24 @@ pub(crate) fn enabled() -> bool {
 }
 
 #[cfg(feature = "devtools")]
-fn push_devtools_log_entry(entry: DevLogEntry) {
-    if DEVTOOLS_LOG_SUPPRESSED.with(|cell| cell.get()) {
+fn log_to_devtools(source: LogSource, message: impl FnOnce() -> String) {
+    if DEVTOOLS_LOG_SUPPRESSED.get() {
         return;
     }
-    if let Ok(mut sink) = DEVTOOLS_LOG_SINK.lock()
-        && let Some(sink) = sink.as_mut()
-    {
-        sink(entry);
+    match LogContext::current() {
+        LogContext::Hosted(logs) => {
+            if let Some(logs) = logs.upgrade() {
+                logs.push(DevLogEntry::new(message(), source));
+            }
+        }
+        LogContext::Terminal if HAS_TERMINAL_LOG_SINK.load(Ordering::Relaxed) => {
+            let sink = TERMINAL_LOG_SINK.lock().ok().and_then(|slot| slot.clone());
+            if let Some(sink) = sink {
+                sink(DevLogEntry::new(message(), source));
+            }
+        }
+        LogContext::Terminal => {}
     }
-}
-
-#[cfg(feature = "devtools")]
-pub(crate) fn set_devtools_logs_enabled(enabled: bool) {
-    DEVTOOLS_LOGS_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
 #[doc(hidden)]
@@ -193,59 +297,29 @@ pub fn __emit_internal_log(args: fmt::Arguments<'_>) {
     log(args, LogSource::Framework);
 }
 
-#[cfg(feature = "devtools")]
-pub(crate) fn set_devtools_log_sink<F>(sink: F)
-where
-    F: FnMut(DevLogEntry) + Send + 'static,
-{
-    if let Ok(mut slot) = DEVTOOLS_LOG_SINK.lock() {
-        *slot = Some(Box::new(sink));
-    }
-}
-
-#[cfg(feature = "devtools")]
-pub(crate) fn clear_devtools_log_sink() {
-    if let Ok(mut slot) = DEVTOOLS_LOG_SINK.lock() {
-        *slot = None;
-    }
-}
-
 /// Emit a debug log line if enabled.
 pub(crate) fn log(args: fmt::Arguments<'_>, source: LogSource) {
+    let debug = enabled();
     #[cfg(not(feature = "devtools"))]
     let _ = source;
-
     #[cfg(feature = "devtools")]
-    {
-        if !DEVTOOLS_LOGS_ENABLED.load(Ordering::Relaxed) {
-            if !enabled() {
-                return;
-            }
-            if let Ok(mut logger) = DEBUG_LOGGER.lock() {
-                logger.log(args);
-            }
-            return;
+    let mut formatted = None;
+    #[cfg(feature = "devtools")]
+    log_to_devtools(source, || {
+        let message = args.to_string();
+        if debug {
+            formatted = Some(message.clone());
         }
+        message
+    });
 
-        let message = format!("{args}");
-        push_devtools_log_entry(DevLogEntry::new(message.clone(), source));
-
-        if !enabled() {
-            return;
-        }
-        if let Ok(mut logger) = DEBUG_LOGGER.lock() {
+    if debug && let Ok(mut logger) = DEBUG_LOGGER.lock() {
+        #[cfg(feature = "devtools")]
+        if let Some(message) = formatted {
             logger.log(format_args!("{message}"));
-        }
-    }
-
-    #[cfg(not(feature = "devtools"))]
-    {
-        if !enabled() {
             return;
         }
-        if let Ok(mut logger) = DEBUG_LOGGER.lock() {
-            logger.log(args);
-        }
+        logger.log(args);
     }
 }
 
@@ -292,136 +366,28 @@ pub fn reset_mouse_events() {
 
 #[cfg(all(test, feature = "devtools", not(target_arch = "wasm32")))]
 mod devtools_tests {
-    use std::sync::LazyLock;
-    use std::sync::{Arc, Mutex};
-
-    use super::{
-        LogSource, clear_devtools_log_sink, log, set_devtools_log_sink, set_devtools_logs_enabled,
-    };
-
-    static DEVTOOLS_SINK_TEST_GUARD: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+    use super::*;
 
     #[test]
-    fn log_pushes_to_devtools_sink_without_env_logging() {
-        let _guard = DEVTOOLS_SINK_TEST_GUARD
-            .lock()
-            .expect("devtools sink test guard poisoned");
-        set_devtools_logs_enabled(true);
-        clear_devtools_log_sink();
-
+    fn terminal_logs_include_background_threads_until_unsubscribed() {
         let seen = Arc::new(Mutex::new(Vec::new()));
-        set_devtools_log_sink({
-            let seen = Arc::clone(&seen);
-            move |entry| {
-                seen.lock().expect("log sink lock poisoned").push(entry);
-            }
+        let subscription = subscribe_terminal_logs({
+            let seen = seen.clone();
+            move |entry| seen.lock().unwrap().push(entry)
         });
 
-        log(format_args!("devtools {}", 42), LogSource::App);
+        std::thread::spawn(|| log(format_args!("terminal worker"), LogSource::App))
+            .join()
+            .unwrap();
+        drop(subscription);
+        log(format_args!("after unsubscribe"), LogSource::App);
 
-        let seen = seen.lock().expect("log sink lock poisoned");
-        let devtools_42: Vec<_> = seen.iter().filter(|e| e.message == "devtools 42").collect();
-        assert_eq!(
-            devtools_42.len(),
-            1,
-            "parallel tests may share the global devtools sink; got entries: {seen:?}"
-        );
-
-        clear_devtools_log_sink();
-    }
-
-    #[test]
-    fn clear_devtools_sink_stops_new_entries() {
-        let _guard = DEVTOOLS_SINK_TEST_GUARD
-            .lock()
-            .expect("devtools sink test guard poisoned");
-        set_devtools_logs_enabled(true);
-        clear_devtools_log_sink();
-
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        set_devtools_log_sink({
-            let seen = Arc::clone(&seen);
-            move |entry| {
-                seen.lock().expect("log sink lock poisoned").push(entry);
-            }
-        });
-
-        log(format_args!("first"), LogSource::App);
-        clear_devtools_log_sink();
-        log(format_args!("second"), LogSource::App);
-
-        let seen = seen.lock().expect("log sink lock poisoned");
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|entry| entry.message == "terminal worker"));
         assert!(
-            seen.iter().any(|e| e.message == "first"),
-            "expected first log in sink, got: {seen:?}"
+            !seen
+                .iter()
+                .any(|entry| entry.message == "after unsubscribe")
         );
-        assert!(
-            !seen.iter().any(|e| e.message == "second"),
-            "sink was cleared; second log should not be captured, got: {seen:?}"
-        );
-    }
-
-    #[test]
-    fn background_threads_also_push_to_devtools_sink() {
-        let _guard = DEVTOOLS_SINK_TEST_GUARD
-            .lock()
-            .expect("devtools sink test guard poisoned");
-        set_devtools_logs_enabled(true);
-        clear_devtools_log_sink();
-
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        set_devtools_log_sink({
-            let seen = Arc::clone(&seen);
-            move |entry| {
-                seen.lock().expect("log sink lock poisoned").push(entry);
-            }
-        });
-
-        std::thread::spawn(|| {
-            log(format_args!("from worker thread"), LogSource::App);
-        })
-        .join()
-        .expect("worker thread should log successfully");
-
-        let seen = seen.lock().expect("log sink lock poisoned");
-        let from_worker: Vec<_> = seen
-            .iter()
-            .filter(|e| e.message == "from worker thread")
-            .collect();
-        assert_eq!(
-            from_worker.len(),
-            1,
-            "parallel tests may share the global devtools sink; got entries: {seen:?}"
-        );
-
-        clear_devtools_log_sink();
-    }
-
-    #[test]
-    fn log_skips_devtools_sink_when_logs_disabled() {
-        let _guard = DEVTOOLS_SINK_TEST_GUARD
-            .lock()
-            .expect("devtools sink test guard poisoned");
-        clear_devtools_log_sink();
-
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        set_devtools_log_sink({
-            let seen = Arc::clone(&seen);
-            move |entry| {
-                seen.lock().expect("log sink lock poisoned").push(entry);
-            }
-        });
-
-        set_devtools_logs_enabled(false);
-        log(format_args!("should-not-hit-sink"), LogSource::App);
-        set_devtools_logs_enabled(true);
-
-        let seen = seen.lock().expect("log sink lock poisoned");
-        assert!(
-            !seen.iter().any(|e| e.message == "should-not-hit-sink"),
-            "devtools logs disabled should skip sink, got: {seen:?}"
-        );
-
-        clear_devtools_log_sink();
     }
 }

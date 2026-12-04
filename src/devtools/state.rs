@@ -152,6 +152,9 @@ fn dirty_level_sort_rank(level: DirtyLevel) -> u8 {
         DirtyLevel::PaintOnly | DirtyLevel::DamagePaintOnly => 1,
         #[cfg(feature = "terminal")]
         DirtyLevel::TerminalGraphicsOnly | DirtyLevel::TerminalPaintOnly => 1,
+        #[cfg(feature = "image")]
+        DirtyLevel::ImageFramesOnly => 1,
+        DirtyLevel::SurfaceMotionOnly => 1,
         DirtyLevel::None => 0,
     }
 }

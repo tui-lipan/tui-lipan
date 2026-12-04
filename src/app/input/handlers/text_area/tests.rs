@@ -34,20 +34,17 @@ use crate::widgets::{
 };
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(code, KeyMods::default())
 }
 
 fn ctrl_char(ch: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Char(ch),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 fn linear_smooth() -> ScrollBehavior {
@@ -1399,20 +1396,20 @@ fn vim_normal_enter_bubbles_without_inserting_newline() {
 
 #[test]
 fn vim_modes_bubble_unhandled_non_char_editor_keys() {
-    let ctrl_backspace = KeyEvent {
-        code: KeyCode::Backspace,
-        mods: KeyMods {
+    let ctrl_backspace = KeyEvent::new(
+        KeyCode::Backspace,
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    };
-    let ctrl_u = KeyEvent {
-        code: KeyCode::Char('u'),
-        mods: KeyMods {
+    );
+    let ctrl_u = KeyEvent::new(
+        KeyCode::Char('u'),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    };
+    );
     let cases = [
         (key(KeyCode::Backspace), Action::Backspace),
         (key(KeyCode::Delete), Action::Delete),
@@ -4840,6 +4837,7 @@ impl Component for VimTextAreaDispatchSmoke {
 
 fn editor_node_id(backend: &TestBackend<impl Component>) -> NodeId {
     backend
+        .runner
         .core
         .tree
         .iter()
@@ -4866,7 +4864,7 @@ fn text_area_clear_binding_still_wins_before_app_command_in_widget_first_policy(
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.clear")
             .shortcut(KeyBinding::from_str("ctrl-u").expect("binding"))
             .handler(Callback::new({
@@ -4900,7 +4898,7 @@ fn text_area_key_interceptor_still_runs_before_builtins_and_commands() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.kill")
             .shortcut(KeyBinding::from_str("ctrl-k").expect("binding"))
             .handler(Callback::new({
@@ -4960,7 +4958,7 @@ fn ctrl_a_select_all_vs_app_prefix_respects_policy() {
         },
         (),
     );
-    widget_backend.core.ctx.command_registry().register(
+    widget_backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.prefix")
             .shortcut(KeyBinding::from_str("ctrl-a x").expect("binding"))
             .handler(Callback::new({
@@ -4995,7 +4993,7 @@ fn ctrl_a_select_all_vs_app_prefix_respects_policy() {
         },
         (),
     );
-    command_backend.core.ctx.command_registry().register(
+    command_backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.prefix")
             .shortcut(KeyBinding::from_str("ctrl-a x").expect("binding"))
             .handler(Callback::new({
@@ -5038,7 +5036,7 @@ fn vim_text_area_pending_command_keeps_widget_precedence_over_app_shortcut() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.delete-word")
             .shortcut(KeyBinding::from_str("d w").expect("binding"))
             .handler(Callback::new({
@@ -5082,7 +5080,7 @@ fn app_commands_first_can_preempt_vim_text_area_shortcut_by_policy() {
         },
         (),
     );
-    backend.core.ctx.command_registry().register(
+    backend.runner.core.ctx.command_registry().register(
         CommandEntry::builder("app.delete-word")
             .shortcut(KeyBinding::from_str("d w").expect("binding"))
             .handler(Callback::new({
@@ -5155,13 +5153,13 @@ fn uncontrolled_text_area_several_edits_before_render_and_clipboard_rejection() 
     // Move to pos 1, select "bc" (cursor 3, anchor 1), and reconcile.
     assert!(handle_key(&mut tree, root, key(KeyCode::Right), &mut ctx));
     reconcile_uncontrolled(&mut tree, "abcd");
-    let shift_right = KeyEvent {
-        code: KeyCode::Right,
-        mods: KeyMods {
+    let shift_right = KeyEvent::new(
+        KeyCode::Right,
+        KeyMods {
             shift: true,
             ..KeyMods::default()
         },
-    };
+    );
     assert!(handle_key(&mut tree, root, shift_right, &mut ctx));
     reconcile_uncontrolled(&mut tree, "abcd");
     assert!(handle_key(&mut tree, root, shift_right, &mut ctx));

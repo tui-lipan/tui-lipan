@@ -17,12 +17,13 @@ pub use operation::{
 };
 pub use selector::{Selector, SelectorMatch};
 pub use semantic::{
-    SemanticAction, SemanticChecked, SemanticIter, SemanticNode, SemanticRole, SemanticTree,
-    SemanticValue, ValueSensitivity,
+    SemanticAction, SemanticChecked, SemanticIter, SemanticLive, SemanticNode, SemanticNodeId,
+    SemanticRange, SemanticRole, SemanticText, SemanticTextLine, SemanticTextPosition,
+    SemanticTree, SemanticValue, ValueSensitivity,
 };
 pub use session::{AutomationOptions, AutomationSession, AutomationSnapshot};
 
-#[cfg(feature = "ui-snapshot-json")]
+#[cfg(all(any(unix, test), feature = "ui-snapshot-json"))]
 pub(crate) use checkpoint::semantic_json;
 pub(crate) use checkpoint::{semantic_markdown, validate_checkpoint_name};
 pub(crate) use operation::AutomationStepKind;

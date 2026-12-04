@@ -127,6 +127,7 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
                 selection: None,
                 text: None,
                 pointer: None,
+                host_focus: None,
             });
         }
         dirty = true;

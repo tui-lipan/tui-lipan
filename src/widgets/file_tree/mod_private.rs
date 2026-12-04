@@ -335,6 +335,7 @@ mod theme_runtime_tests {
 
     fn marker_style(backend: &TestBackend<Probe>, marker: &str) -> Style {
         backend
+            .runner
             .core
             .tree
             .iter()

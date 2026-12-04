@@ -1987,8 +1987,8 @@ fn resolve_repository_watch(ctx: &mut Context<FileTreeComponent>, generation: u6
         let complete = repository.update(dirs);
         link.send(FileTreeMsg::RepositoryWatchUpdated {
             generation,
-            repository: Some(repository),
-            complete,
+            repository: complete.map(|_| repository),
+            complete: complete.unwrap_or(false),
         });
     }))
 }
@@ -3910,6 +3910,18 @@ mod tests {
         LazyLock::new(HashMap::new);
     static NO_IGNORED_PATHS: LazyLock<HashSet<Arc<str>>> = LazyLock::new(HashSet::new);
 
+    fn host_path(root: impl AsRef<Path>, rel: &str) -> Arc<str> {
+        let mut path = root.as_ref().to_path_buf();
+        for part in rel.split('/').filter(|part| !part.is_empty()) {
+            path.push(part);
+        }
+        Arc::from(path.to_string_lossy().as_ref())
+    }
+
+    fn synthetic_repo_root() -> &'static str {
+        if cfg!(windows) { r"C:\repo" } else { "/repo" }
+    }
+
     fn test_root() -> FsNode {
         FsNode {
             name: Arc::from("repo"),
@@ -4351,7 +4363,10 @@ mod tests {
 
         // Local Git ChangedOnly with hidden root: initial snapshot seeds the first visible row, and
         // a later snapshot inserting an earlier row keeps selection on the original path.
-        let local_props = crate::widgets::file_tree::FileTree::new("/repo")
+        let repo = synthetic_repo_root();
+        let a_rs = host_path(repo, "a.rs");
+        let b_rs = host_path(repo, "b.rs");
+        let local_props = crate::widgets::file_tree::FileTree::new(repo)
             .change_view(crate::widgets::file_tree::FileTreeChangeView::ChangedOnly)
             .show_root(false)
             .props;
@@ -4359,7 +4374,7 @@ mod tests {
         assert_eq!(runtime.ctx.state.uncontrolled_selected_path, None);
 
         let mut initial = GitStatusSnapshot::default();
-        initial.changed_paths.push(Arc::from("/repo/b.rs"));
+        initial.changed_paths.push(b_rs.clone());
         runtime.component.update(
             FileTreeMsg::GitSnapshotLoaded {
                 generation: runtime.ctx.state.git_load_generation,
@@ -4370,12 +4385,12 @@ mod tests {
         );
         assert_eq!(
             runtime.ctx.state.uncontrolled_selected_path.as_deref(),
-            Some("/repo/b.rs")
+            Some(b_rs.as_ref())
         );
 
         let mut updated = GitStatusSnapshot::default();
-        updated.changed_paths.push(Arc::from("/repo/a.rs"));
-        updated.changed_paths.push(Arc::from("/repo/b.rs"));
+        updated.changed_paths.push(a_rs);
+        updated.changed_paths.push(b_rs.clone());
         runtime.component.update(
             FileTreeMsg::GitSnapshotLoaded {
                 generation: runtime.ctx.state.git_load_generation,
@@ -4386,7 +4401,7 @@ mod tests {
         );
         assert_eq!(
             runtime.ctx.state.uncontrolled_selected_path.as_deref(),
-            Some("/repo/b.rs")
+            Some(b_rs.as_ref())
         );
         let projection = build_projection(&runtime.ctx.props, &runtime.ctx.state, None);
         assert_eq!(
@@ -4450,7 +4465,7 @@ mod tests {
         let dir = unique_component_test_dir("empty-cycle");
         std::fs::create_dir_all(dir.join("empty")).expect("create dirs");
         let root = dir.to_string_lossy().to_string();
-        let empty_path: Arc<str> = Arc::from(format!("{root}/empty").as_str());
+        let empty_path = host_path(&dir, "empty");
 
         let props = crate::widgets::file_tree::FileTree::new(root).props;
         let mut state = FileTreeComponent::new().create_state(&props);
@@ -5373,9 +5388,9 @@ mod tests {
                 .props,
         );
         let root_path = runtime.ctx.state.root.path.clone();
-        let src: Arc<str> = Arc::from(format!("{root_path}/src"));
-        let other: Arc<str> = Arc::from(format!("{root_path}/other"));
-        let listed: Arc<str> = Arc::from(format!("{src}/only_in_listing.rs"));
+        let src = host_path(root_path.as_ref(), "src");
+        let other = host_path(root_path.as_ref(), "other");
+        let listed = host_path(src.as_ref(), "only_in_listing.rs");
         runtime.ctx.state.explorer_input.set_text("listing");
         runtime.ctx.state.search_expanded_snapshot = Some(runtime.ctx.state.expanded.clone());
         runtime.ctx.state.explorer_query_id = 1;
@@ -5595,7 +5610,7 @@ mod tests {
                 .props,
         );
         let root_path = runtime.ctx.state.root.path.clone();
-        let nested: Arc<str> = Arc::from(format!("{root_path}/src/nested"));
+        let nested = host_path(root_path.as_ref(), "src/nested");
 
         let typed = runtime.component.update(
             FileTreeMsg::ExplorerQueryChanged(InputEvent {
@@ -5643,7 +5658,7 @@ mod tests {
         std::fs::write(dir.join("a.rs"), "").unwrap();
         std::fs::write(dir.join("b.rs"), "").unwrap();
         let root = dir.to_string_lossy().into_owned();
-        let selected = Arc::<str>::from(format!("{root}/b.rs"));
+        let selected = host_path(&dir, "b.rs");
         let mut runtime = file_tree_runtime(
             crate::widgets::file_tree::FileTree::new(root.clone())
                 .explorer(true)
@@ -5706,7 +5721,7 @@ mod tests {
                 filter: ExplorerFilter {
                     visible_paths: [
                         runtime.ctx.state.root.path.clone(),
-                        Arc::from(format!("{root}/aa.rs")),
+                        host_path(&dir, "aa.rs"),
                         selected.clone(),
                     ]
                     .into_iter()
@@ -6217,42 +6232,32 @@ mod tests {
         std::fs::create_dir_all(dir.join("src/widgets")).expect("create dirs");
         std::fs::write(dir.join("src/widgets/tree.rs"), "").expect("write file");
         let root = dir.to_string_lossy().to_string();
+        let src_path = host_path(&dir, "src");
+        let widgets_path = host_path(&dir, "src/widgets");
 
         let props = crate::widgets::file_tree::FileTree::new(root.clone())
             // Relative and absolute spellings both resolve; a path outside the root is dropped.
-            .initial_expanded_paths(["src", &format!("{root}/src/widgets"), "/elsewhere/src"])
+            .initial_expanded_paths(["src", widgets_path.as_ref(), "/elsewhere/src"])
             .props;
         let state = FileTreeComponent::new().create_state(&props);
 
-        assert!(state.expanded.contains(format!("{root}/src").as_str()));
-        assert!(
-            state
-                .expanded
-                .contains(format!("{root}/src/widgets").as_str())
-        );
+        assert!(state.expanded.contains(src_path.as_ref()));
+        assert!(state.expanded.contains(widgets_path.as_ref()));
         assert!(!state.expanded.contains("/elsewhere/src"));
         // Seeded directories are loaded, not left as lazy placeholders.
         let mut loaded_state = state;
-        let widgets = node_by_path_mut(&mut loaded_state.root, &format!("{root}/src/widgets"))
-            .expect("widgets node");
+        let widgets =
+            node_by_path_mut(&mut loaded_state.root, widgets_path.as_ref()).expect("widgets node");
         assert!(widgets.loaded);
         assert_eq!(widgets.children.len(), 1);
 
         // A collapsed ancestor keeps its descendants' seeds without being reopened by them.
-        let collapsed = crate::widgets::file_tree::FileTree::new(root.clone())
-            .initial_expanded_paths([format!("{root}/src/widgets")])
+        let collapsed = crate::widgets::file_tree::FileTree::new(root)
+            .initial_expanded_paths([widgets_path.as_ref()])
             .props;
         let collapsed_state = FileTreeComponent::new().create_state(&collapsed);
-        assert!(
-            !collapsed_state
-                .expanded
-                .contains(format!("{root}/src").as_str())
-        );
-        assert!(
-            collapsed_state
-                .expanded
-                .contains(format!("{root}/src/widgets").as_str())
-        );
+        assert!(!collapsed_state.expanded.contains(src_path.as_ref()));
+        assert!(collapsed_state.expanded.contains(widgets_path.as_ref()));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -6263,10 +6268,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("src/widgets")).expect("create dirs");
         std::fs::write(dir.join("src/widgets/tree.rs"), "").expect("write file");
         let root = dir.to_string_lossy().to_string();
-        let src = Arc::<str>::from(format!("{root}/src"));
-        let widgets = format!("{root}/src/widgets");
+        let src = host_path(&dir, "src");
+        let widgets = host_path(&dir, "src/widgets");
         let props = crate::widgets::file_tree::FileTree::new(root)
-            .initial_expanded_paths([widgets.clone()])
+            .initial_expanded_paths([widgets.as_ref()])
             .props;
         let mut runtime = RuntimeCore::new_test(
             FileTreeComponent::new(),
@@ -6359,21 +6364,23 @@ mod tests {
         std::fs::create_dir_all(dir.join("two/src")).expect("create two");
         let one = dir.join("one").to_string_lossy().to_string();
         let two = dir.join("two").to_string_lossy().to_string();
+        let one_src = host_path(dir.join("one"), "src");
+        let two_src = host_path(dir.join("two"), "src");
 
-        let props = crate::widgets::file_tree::FileTree::new(one.clone())
-            .initial_expanded_paths([format!("{one}/src"), format!("{two}/src")])
+        let props = crate::widgets::file_tree::FileTree::new(one)
+            .initial_expanded_paths([one_src.as_ref(), two_src.as_ref()])
             .props;
         let mut state = FileTreeComponent::new().create_state(&props);
-        assert!(state.expanded.contains(format!("{one}/src").as_str()));
+        assert!(state.expanded.contains(one_src.as_ref()));
 
-        let rerooted = crate::widgets::file_tree::FileTree::new(two.clone())
-            .initial_expanded_paths([format!("{one}/src"), format!("{two}/src")])
+        let rerooted = crate::widgets::file_tree::FileTree::new(two)
+            .initial_expanded_paths([one_src.as_ref(), two_src.as_ref()])
             .props;
         rebuild_root_for_props(&mut state, &rerooted);
 
-        assert!(state.expanded.contains(format!("{two}/src").as_str()));
+        assert!(state.expanded.contains(two_src.as_ref()));
         // The previous root's entry is not carried into a tree that cannot show it.
-        assert!(!state.expanded.contains(format!("{one}/src").as_str()));
+        assert!(!state.expanded.contains(one_src.as_ref()));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7072,14 +7079,16 @@ mod tests {
 
     #[test]
     fn path_label_style_affects_label_not_icon_or_suffix() {
+        let repo = synthetic_repo_root();
+        let main_rs = host_path(repo, "src/main.rs");
         let label_style = Style::new().fg(Color::Green).bold();
-        let props = crate::widgets::file_tree::FileTree::new("/repo")
+        let props = crate::widgets::file_tree::FileTree::new(repo)
             .path_style("src/main.rs", FileTreeItemStyle::new().label(label_style))
             .git_icon_style(crate::widgets::file_tree::git::GitIconStyle::Text)
             .props;
         let node = FsNode {
             name: Arc::from("main.rs"),
-            path: Arc::from("/repo/src/main.rs"),
+            path: main_rs.clone(),
             kind: FileKind::File,
             loaded: true,
             loading: false,
@@ -7088,7 +7097,7 @@ mod tests {
         };
         let mut decorations = HashMap::new();
         decorations.insert(
-            Arc::from("/repo/src/main.rs"),
+            main_rs,
             crate::widgets::file_tree::git::GitFileDecorations::from_status(
                 crate::widgets::file_tree::git::GitFileStatus::new(
                     None,
@@ -7097,7 +7106,7 @@ mod tests {
                 true,
             ),
         );
-        let path_styles = resolved_path_styles(&props.path_styles, "/repo", false);
+        let path_styles = resolved_path_styles(&props.path_styles, repo, false);
         let expanded = HashSet::new();
         let mut lookup = HashMap::new();
         let mut ctx = ProjectionBuildContext {
@@ -7108,7 +7117,7 @@ mod tests {
             git_decorations: &decorations,
             symlink_targets: &NO_SYMLINK_TARGETS,
             ignored_paths: &NO_IGNORED_PATHS,
-            root_path: "/repo",
+            root_path: repo,
             highlighted_path: None,
             receded_paths: &mut HashSet::new(),
             path_styles: &path_styles,
@@ -7129,15 +7138,17 @@ mod tests {
 
     #[test]
     fn suffix_only_path_style_patches_only_description_spans() {
+        let repo = synthetic_repo_root();
+        let main_rs = host_path(repo, "src/main.rs");
         let suffix_style = Style::new().dim();
-        let props = crate::widgets::file_tree::FileTree::new("/repo")
+        let props = crate::widgets::file_tree::FileTree::new(repo)
             .path_style("src/main.rs", FileTreeItemStyle::new().suffix(suffix_style))
             .git_icon_style(crate::widgets::file_tree::git::GitIconStyle::Text)
             .show_diff_stats(true)
             .props;
         let node = FsNode {
             name: Arc::from("main.rs"),
-            path: Arc::from("/repo/src/main.rs"),
+            path: main_rs.clone(),
             kind: FileKind::File,
             loaded: true,
             loading: false,
@@ -7146,7 +7157,7 @@ mod tests {
         };
         let mut decorations = HashMap::new();
         decorations.insert(
-            Arc::from("/repo/src/main.rs"),
+            main_rs,
             crate::widgets::file_tree::git::GitFileDecorations {
                 status: crate::widgets::file_tree::git::GitFileStatus::new(
                     None,
@@ -7156,7 +7167,7 @@ mod tests {
                 direct: true,
             },
         );
-        let path_styles = resolved_path_styles(&props.path_styles, "/repo", false);
+        let path_styles = resolved_path_styles(&props.path_styles, repo, false);
         let expanded = HashSet::new();
         let mut lookup = HashMap::new();
         let mut ctx = ProjectionBuildContext {
@@ -7167,7 +7178,7 @@ mod tests {
             git_decorations: &decorations,
             symlink_targets: &NO_SYMLINK_TARGETS,
             ignored_paths: &NO_IGNORED_PATHS,
-            root_path: "/repo",
+            root_path: repo,
             highlighted_path: None,
             receded_paths: &mut HashSet::new(),
             path_styles: &path_styles,
@@ -7331,11 +7342,15 @@ mod tests {
 
     #[test]
     fn path_styles_resolve_relative_and_absolute_under_effective_root() {
+        let repo = synthetic_repo_root();
+        let main_rs = host_path(repo, "src/main.rs");
+        let lib_rs = host_path(repo, "src/lib.rs");
+        let escape_rs = host_path(Path::new(repo).parent().unwrap(), "escape.rs");
         let item_style = FileTreeItemStyle::new().row(Style::new().bg(Color::Blue));
         let styles = HashMap::from([
             (Arc::<str>::from("src/main.rs"), item_style),
             (
-                Arc::<str>::from("/repo/src/lib.rs"),
+                lib_rs.clone(),
                 item_style.label(Style::new().fg(Color::Green)),
             ),
             (
@@ -7344,18 +7359,22 @@ mod tests {
             ),
         ]);
 
-        let resolved = resolved_path_styles(&styles, "/repo", false);
+        let resolved = resolved_path_styles(&styles, repo, false);
 
-        assert!(resolved.contains_key("/repo/src/main.rs"));
-        assert!(resolved.contains_key("/repo/src/lib.rs"));
-        assert!(!resolved.contains_key("/escape.rs"));
+        assert!(resolved.contains_key(main_rs.as_ref()));
+        assert!(resolved.contains_key(lib_rs.as_ref()));
+        assert!(!resolved.contains_key(escape_rs.as_ref()));
     }
 
     #[test]
     fn changed_only_root_groups_changed_paths_by_directory() {
+        let repo = synthetic_repo_root();
+        let lib_rs = host_path(repo, "src/lib.rs");
+        let file_tree_rs = host_path(repo, "src/widgets/file_tree.rs");
+        let elsewhere = host_path(Path::new(repo).parent().unwrap(), "elsewhere/ignored.rs");
         let source_root = FsNode {
             name: Arc::from("repo"),
-            path: Arc::from("/repo"),
+            path: Arc::from(repo),
             kind: FileKind::Directory,
             loaded: true,
             loading: false,
@@ -7364,11 +7383,7 @@ mod tests {
         };
         let snapshot = GitStatusSnapshot {
             entries: HashMap::new(),
-            changed_paths: vec![
-                Arc::from("/repo/src/lib.rs"),
-                Arc::from("/repo/src/widgets/file_tree.rs"),
-                Arc::from("/elsewhere/ignored.rs"),
-            ],
+            changed_paths: vec![lib_rs, file_tree_rs.clone(), elsewhere],
             kinds: HashMap::new(),
             virtual_changes: false,
             ignored_paths: HashSet::new(),
@@ -7384,7 +7399,7 @@ mod tests {
         assert_eq!(root.children[0].children[1].kind, FileKind::File);
         assert_eq!(
             root.children[0].children[0].children[0].path.as_ref(),
-            "/repo/src/widgets/file_tree.rs"
+            file_tree_rs.as_ref()
         );
     }
 
@@ -7416,7 +7431,7 @@ mod tests {
     fn changed_only_tree(changed: &[&str]) -> FsNode {
         let source_root = FsNode {
             name: Arc::from("repo"),
-            path: Arc::from("/repo"),
+            path: Arc::from(synthetic_repo_root()),
             kind: FileKind::Directory,
             loaded: true,
             loading: false,
@@ -7435,21 +7450,25 @@ mod tests {
 
     #[test]
     fn compacting_folds_single_directory_chains_into_the_innermost_path() {
+        let repo = synthetic_repo_root();
         let mut root = changed_only_tree(&[
-            "/repo/src/view/sidebar/tree.rs",
-            "/repo/src/view/sidebar/row.rs",
-            "/repo/docs/index.md",
-            "/repo/docs/guide/intro.md",
+            host_path(repo, "src/view/sidebar/tree.rs").as_ref(),
+            host_path(repo, "src/view/sidebar/row.rs").as_ref(),
+            host_path(repo, "docs/index.md").as_ref(),
+            host_path(repo, "docs/guide/intro.md").as_ref(),
         ]);
 
         compact_directory_chains(&mut root);
 
         // The root is the heading and never folds, even with a single child of its own.
-        assert_eq!(root.path.as_ref(), "/repo");
+        assert_eq!(root.path.as_ref(), repo);
         let names: Vec<&str> = root.children.iter().map(|c| c.name.as_ref()).collect();
         assert_eq!(names, ["docs", "src/view/sidebar"]);
         let folded = &root.children[1];
-        assert_eq!(folded.path.as_ref(), "/repo/src/view/sidebar");
+        assert_eq!(
+            folded.path.as_ref(),
+            host_path(repo, "src/view/sidebar").as_ref()
+        );
         assert_eq!(folded.kind, FileKind::Directory);
         assert_eq!(folded.children.len(), 2);
         // `docs` holds a file beside its directory, so it stays; `guide` holds only a file.
@@ -7460,22 +7479,23 @@ mod tests {
 
     #[test]
     fn a_query_unfolds_compacted_directories() {
-        let props = crate::widgets::file_tree::FileTree::new("/repo")
+        let repo = synthetic_repo_root();
+        let props = crate::widgets::file_tree::FileTree::new(repo)
             .change_view(crate::widgets::file_tree::FileTreeChangeView::ChangedOnly)
             .compact_directories(true)
             .show_icons(false)
             .props;
         let mut state = test_state_with_root(FsNode {
             name: Arc::from("repo"),
-            path: Arc::from("/repo"),
+            path: Arc::from(repo),
             kind: FileKind::Directory,
             loaded: true,
             loading: false,
             error: None,
             children: Vec::new(),
         });
-        state.git_snapshot.changed_paths = vec![Arc::from("/repo/src/widgets/tree.rs")];
-        state.expanded.insert(Arc::from("/repo"));
+        state.git_snapshot.changed_paths = vec![host_path(repo, "src/widgets/tree.rs")];
+        state.expanded.insert(Arc::from(repo));
         let label = |projection: &FileTreeProjection| {
             projection.root.children[0].item.spans[0]
                 .content
@@ -7485,7 +7505,7 @@ mod tests {
 
         let folded = build_projection(&props, &state, None);
         let mut filter = ExplorerFilter::default();
-        filter.visible_paths.insert(Arc::from("/repo/src"));
+        filter.visible_paths.insert(host_path(repo, "src"));
         let searching = build_projection(&props, &state, Some(&filter));
 
         assert_eq!(label(&folded), "src/widgets");
@@ -7853,19 +7873,22 @@ mod tests {
 
     #[test]
     fn changed_only_projection_lookup_uses_displayed_paths() {
-        let mut props = crate::widgets::file_tree::FileTree::new("/repo")
+        let repo = synthetic_repo_root();
+        let src = host_path(repo, "src");
+        let main_rs = host_path(repo, "src/main.rs");
+        let mut props = crate::widgets::file_tree::FileTree::new(repo)
             .git_changed_only(true)
             .show_icons(false)
             .props;
         props.git_status = false;
 
         let mut expanded = HashSet::new();
-        expanded.insert(Arc::from("/repo"));
-        expanded.insert(Arc::from("/repo/src"));
+        expanded.insert(Arc::from(repo));
+        expanded.insert(src);
         let state = FileTreeState {
             root: FsNode {
                 name: Arc::from("repo"),
-                path: Arc::from("/repo"),
+                path: Arc::from(repo),
                 kind: FileKind::Directory,
                 loaded: true,
                 loading: false,
@@ -7876,7 +7899,7 @@ mod tests {
             expanded,
             git_snapshot: GitStatusSnapshot {
                 entries: HashMap::new(),
-                changed_paths: vec![Arc::from("/repo/src/main.rs")],
+                changed_paths: vec![main_rs.clone()],
                 kinds: HashMap::new(),
                 virtual_changes: false,
                 ignored_paths: HashSet::new(),
@@ -7900,7 +7923,7 @@ mod tests {
             search_expanded_snapshot: None,
             search_found_dir: None,
             requested_entry_paths: HashSet::new(),
-            uncontrolled_selected_path: Some(Arc::from("/repo")),
+            uncontrolled_selected_path: Some(Arc::from(repo)),
             symlink_targets: HashMap::new(),
             tree_focused: false,
             watch: WatchState::default(),
@@ -7915,17 +7938,44 @@ mod tests {
                 .lookup
                 .get(&crate::widgets::TreePath::from(vec![0, 0]))
                 .map(|entry| entry.path.as_ref()),
-            Some("/repo/src/main.rs")
+            Some(main_rs.as_ref())
         );
     }
 
     #[test]
     fn selected_path_maps_to_visible_row_index() {
-        let props = crate::widgets::file_tree::FileTree::new("/repo")
+        let repo = synthetic_repo_root();
+        let props = crate::widgets::file_tree::FileTree::new(repo)
             .show_icons(false)
             .selected_path("src/main.rs")
             .props;
-        let state = test_state_with_root(test_root());
+        let mut state = test_state_with_root(FsNode {
+            name: Arc::from("repo"),
+            path: Arc::from(repo),
+            kind: FileKind::Directory,
+            loaded: true,
+            loading: false,
+            error: None,
+            children: vec![FsNode {
+                name: Arc::from("src"),
+                path: host_path(repo, "src"),
+                kind: FileKind::Directory,
+                loaded: true,
+                loading: false,
+                error: None,
+                children: vec![FsNode {
+                    name: Arc::from("main.rs"),
+                    path: host_path(repo, "src/main.rs"),
+                    kind: FileKind::File,
+                    loaded: true,
+                    loading: false,
+                    error: None,
+                    children: Vec::new(),
+                }],
+            }],
+        });
+        state.expanded.insert(Arc::from(repo));
+        state.expanded.insert(host_path(repo, "src"));
 
         let projection = build_projection(&props, &state, None);
 

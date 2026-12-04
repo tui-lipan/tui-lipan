@@ -815,7 +815,8 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
   wait for the repair reread: a file added to an empty directory nested inside an otherwise empty
   untracked directory, and an edit to a global `core.excludesFile`.
 - The whole tree and Git status are reread every 30 seconds to repair missed events, or every 5
-  seconds while anything cannot be watched. Watching stops when the tree unmounts. It needs the
+  seconds while anything cannot be watched. If a batch of Git watches fails to apply, the next
+  retry creates a fresh watcher. Watching stops when the tree unmounts. It needs the
   `file-tree-watch` feature; without it, `Watch` polls every 5 seconds.
 - Git status reads run with `GIT_OPTIONAL_LOCKS=0`, so refreshing never rewrites the index.
 - Every directory is expandable, including one that turns out to be empty; a lazy tree cannot know

@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use super::osc52::write_osc52;
 use super::service::{ClipboardConfig, ClipboardService};
 
 /// Handle for programmatic clipboard access from components.
@@ -29,13 +28,11 @@ impl ClipboardHandle {
 
     /// Copy text to the system clipboard.
     ///
-    /// Also emits OSC 52 when enabled (for clipboard over SSH) and writes to
+    /// Also emits OSC 52 in a terminal when enabled (for clipboard over SSH) and writes to
     /// the primary selection on supported platforms.
     pub fn copy(&self, text: &str) -> Result<(), super::error::ClipboardError> {
         let config = self.config.borrow().clone();
-        if config.enable_osc52 {
-            write_osc52(text);
-        }
+        let relayed = config.enable_osc52 && self.service.relay_osc52(text);
 
         let clipboard_result = self.service.write_clipboard_text(text);
 
@@ -44,19 +41,20 @@ impl ClipboardHandle {
             let _ = self.service.write_primary_selection_text(text);
         }
 
-        if config.enable_osc52 {
-            Ok(())
-        } else {
-            clipboard_result
-        }
+        if relayed { Ok(()) } else { clipboard_result }
     }
 
     /// Relay text to the outer terminal through OSC 52 without touching the native provider.
     ///
     /// Terminal hosts use this after applying their own trust/configuration policy to an OSC 52
-    /// request parsed from a child. Unlike [`copy`](Self::copy), this method is unconditional.
+    /// request parsed from a child. Unlike [`copy`](Self::copy), this method is unconditional. Outside
+    /// a terminal, the host's clipboard is the outer one.
     pub fn relay_osc52(&self, text: &str) {
-        write_osc52(text);
+        if !self.service.relay_osc52(text)
+            && let Err(error) = self.service.write_clipboard_text(text)
+        {
+            self.service.report_error(error);
+        }
     }
 
     /// Apply a clipboard-store request received from a child through OSC 52.
@@ -72,7 +70,33 @@ impl ClipboardHandle {
         Ok(true)
     }
 
+    pub(crate) fn osc52_enabled(&self) -> bool {
+        self.config.borrow().enable_osc52
+    }
+
+    pub(crate) fn paste_max_image_bytes(&self) -> usize {
+        self.config.borrow().paste_max_image_bytes
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(crate) fn read_content_at_once(
+        &self,
+    ) -> Option<Result<Option<crate::ClipboardContent>, super::error::ClipboardError>> {
+        (!self.service.reads_are_deferred()).then(|| self.read_content())
+    }
+
+    pub(crate) fn read_at_once(
+        &self,
+        selection: crate::host::ClipboardSelection,
+        format: crate::host::ClipboardFormat,
+    ) -> Option<crate::host::ServiceResult<Option<crate::ClipboardContent>>> {
+        self.service.read_at_once(selection, format)
+    }
+
     /// Read text from the system clipboard.
+    ///
+    /// Outside a terminal it can only be read later, and this fails: see
+    /// [`HostHandle::read_clipboard`](crate::host::HostHandle::read_clipboard).
     pub fn read(&self) -> Result<String, super::error::ClipboardError> {
         self.service.read_clipboard_text()
     }

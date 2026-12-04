@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#
+# Record, verify, and compare terminal PTY byte baselines.
+#
+# Usage:
+#   scripts/byte-baseline check [dir]         Verify against committed goldens (or dir)
+#   scripts/byte-baseline record [dir]        Record goldens into tests/byte-baselines (or dir)
+#   scripts/byte-baseline verify-5x [dir]     Run 5 consecutive times to prove determinism
+#   scripts/byte-baseline compare <dir-a> <dir-b>  Byte-compare two recorded golden directories
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export CARGO_BUILD_JOBS
+
+cmd="${1:-check}"
+shift || true
+
+run_suite() {
+    local dir="${1:-}"
+    if [[ -n "$dir" ]]; then
+        TUI_LIPAN_BYTE_BASELINE_DIR="$dir" \
+            cargo test --features terminal-images --test terminal_byte_baseline
+    else
+        cargo test --features terminal-images --test terminal_byte_baseline
+    fi
+}
+
+case "$cmd" in
+    check)
+        run_suite "${1:-}"
+        ;;
+    record)
+        dir="${1:-}"
+        if [[ -n "$dir" ]]; then
+            TUI_LIPAN_UPDATE_BYTE_BASELINES=1 TUI_LIPAN_BYTE_BASELINE_DIR="$dir" \
+                cargo test --features terminal-images --test terminal_byte_baseline
+        else
+            TUI_LIPAN_UPDATE_BYTE_BASELINES=1 \
+                cargo test --features terminal-images --test terminal_byte_baseline
+        fi
+        ;;
+    verify-5x)
+        dir="${1:-}"
+        for run in 1 2 3 4 5; do
+            printf '==> byte-baseline determinism run %d/5\n' "$run"
+            run_suite "$dir"
+        done
+        ;;
+    compare)
+        if [[ "$#" -ne 2 ]]; then
+            printf 'usage: %s compare <dir-a> <dir-b>\n' "$0" >&2
+            exit 2
+        fi
+        dir_a="$1"
+        dir_b="$2"
+        diff -ru --binary "$dir_a" "$dir_b"
+        printf 'byte-baseline: %s and %s are byte-identical\n' "$dir_a" "$dir_b"
+        ;;
+    *)
+        printf 'unknown command: %s (expected check | record | verify-5x | compare)\n' "$cmd" >&2
+        exit 2
+        ;;
+esac

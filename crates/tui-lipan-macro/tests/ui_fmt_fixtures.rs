@@ -12,11 +12,15 @@ mod ui_ast;
 #[path = "../src/ui_format.rs"]
 mod ui_format;
 
+fn read_fixture(path: &std::path::Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 #[test]
 fn formats_all_ui_fixtures() {
     for case in fixture_cases() {
-        let input = fs::read_to_string(case.input_path).unwrap();
-        let expected = fs::read_to_string(case.expected_path).unwrap();
+        let input = read_fixture(&case.input_path);
+        let expected = read_fixture(&case.expected_path);
 
         let formatted = ui_format::format_file_contents(&input)
             .unwrap()
@@ -29,7 +33,7 @@ fn formats_all_ui_fixtures() {
 #[test]
 fn second_pass_is_noop_for_all_expected_fixtures() {
     for case in fixture_cases() {
-        let expected = fs::read_to_string(case.expected_path).unwrap();
+        let expected = read_fixture(&case.expected_path);
         let second_pass = ui_format::format_file_contents(&expected).unwrap();
 
         assert!(

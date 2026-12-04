@@ -16,7 +16,28 @@ pub(crate) fn handle_scroll_wheel_n(
     scroll_ticks: usize,
     fallback_multiplier: u16,
 ) -> bool {
-    scroll_wheel_n(tree, event, scroll_ticks, fallback_multiplier) != WheelScroll::None
+    let wheel = Wheel::notches(u16::try_from(scroll_ticks).unwrap_or(u16::MAX));
+    scroll_wheel_n(tree, event, wheel, fallback_multiplier) != WheelScroll::None
+}
+
+/// How far the wheel turned.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wheel {
+    pub(crate) steps: u16,
+    /// The steps are lines rather than notches, which are as many lines as their target says.
+    pub(crate) lines: bool,
+    /// Along the horizontal axis, whatever modifiers are held.
+    pub(crate) horizontal: bool,
+}
+
+impl Wheel {
+    pub(crate) fn notches(steps: u16) -> Self {
+        Self {
+            steps,
+            lines: false,
+            horizontal: false,
+        }
+    }
 }
 
 /// What a wheel event moved, which decides how much of the next frame has to be redone.
@@ -35,10 +56,11 @@ pub(crate) enum WheelScroll {
 /// [`handle_scroll_wheel_n`], reporting what scrolled rather than only whether something did.
 pub(crate) fn scroll_wheel_n(
     tree: &mut NodeTree,
-    event: MouseEvent,
-    scroll_ticks: usize,
+    mut event: MouseEvent,
+    wheel: Wheel,
     fallback_multiplier: u16,
 ) -> WheelScroll {
+    event.mods.shift |= wheel.horizontal;
     let Some(hit) = tree.wheel_test(event.x as i16, event.y as i16) else {
         return WheelScroll::None;
     };
@@ -70,12 +92,16 @@ pub(crate) fn scroll_wheel_n(
                         &tree.node(id).kind,
                         NodeKind::ScrollView(view) if view.scroll_wheel
                     )));
-        let scroll_lines = effective_scroll_lines(
-            &tree.node(id).kind,
-            scroll_ticks,
-            fallback_multiplier,
-            event.mods.shift || remapped,
-        );
+        let scroll_lines = if wheel.lines {
+            usize::from(wheel.steps)
+        } else {
+            effective_scroll_lines(
+                &tree.node(id).kind,
+                usize::from(wheel.steps),
+                fallback_multiplier,
+                event.mods.shift || remapped,
+            )
+        };
         let Some(action) = scroll_action_from_mouse_n(event, scroll_lines) else {
             return WheelScroll::None;
         };
@@ -109,6 +135,9 @@ pub(crate) fn scroll_wheel_n(
                 handlers::tabs::handle_tab_bar_scroll(tree, id, action)
             }
             ScrollableTag::DocumentView => handlers::document_view::handle_scroll(tree, id, action),
+            ScrollableTag::PanView if wheel.lines => {
+                handlers::pan_view::handle_scroll_by(tree, id, action, (1, 1))
+            }
             ScrollableTag::PanView => handlers::pan_view::handle_scroll(tree, id, action),
             ScrollableTag::NonScrollable => false,
         };

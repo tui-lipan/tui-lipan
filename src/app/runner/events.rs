@@ -1070,6 +1070,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn apply_pointer_leave(&mut self, dirty: &mut super::DirtyTracker) {
+        self.forget_scroll(dirty);
         let overlays = std::rc::Rc::clone(&self.core.overlay_manager);
         let hover_dirty = mouse::release_pointer_hover(
             &mut self.mouse,
@@ -1101,7 +1102,7 @@ impl<C: Component> AppRunner<C> {
     /// * the tick count is forwarded to the tree handler so that a burst of events results in a
     ///   single tree mutation.
     pub(crate) fn dispatch_mouse_scroll(&mut self, mouse: MouseEvent, scroll_ticks: u16) -> bool {
-        self.dispatch_mouse_scroll_level(mouse, scroll_ticks)
+        self.dispatch_wheel(mouse, mouse::Wheel::notches(scroll_ticks))
             .is_dirty()
     }
 
@@ -1111,10 +1112,10 @@ impl<C: Component> AppRunner<C> {
     /// A terminal moving through its scrollback needs only a repaint: it reads its rows when it
     /// paints and has no children to lay out. Re-reconciling the whole tree for each tick of a fast
     /// wheel over a pane was most of what scrolling one cost.
-    pub(crate) fn dispatch_mouse_scroll_level(
+    pub(crate) fn dispatch_wheel(
         &mut self,
         mouse: MouseEvent,
-        scroll_ticks: u16,
+        wheel: mouse::Wheel,
     ) -> super::DirtyLevel {
         self.note_pointer_for_trail(mouse);
         let (x, y) = self.to_content_coords(mouse.x, mouse.y);
@@ -1128,7 +1129,12 @@ impl<C: Component> AppRunner<C> {
             .set_hovered_toast(hovered_toast);
 
         #[cfg(feature = "terminal")]
-        if self.forward_terminal_mouse_ticks(adjusted_mouse, scroll_ticks) {
+        if wheel.horizontal {
+            // A program that has the mouse has all of it, and is not told of a horizontal wheel.
+            if terminal_mouse_forward_plan(&self.core.tree, adjusted_mouse, None).is_some() {
+                return super::DirtyLevel::None;
+            }
+        } else if self.forward_terminal_mouse_ticks(adjusted_mouse, wheel.steps) {
             return super::DirtyLevel::LayoutOnly;
         }
 
@@ -1136,7 +1142,7 @@ impl<C: Component> AppRunner<C> {
         let scrolled = mouse::scroll_wheel_n(
             &mut self.core.tree,
             adjusted_mouse,
-            usize::from(scroll_ticks),
+            wheel,
             fallback_multiplier,
         );
         let selection_dirty = if scrolled != mouse::WheelScroll::None && self.drag.is_active() {

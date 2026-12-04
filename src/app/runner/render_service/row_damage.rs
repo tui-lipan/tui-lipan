@@ -12,10 +12,10 @@
 use ratatui::backend::Backend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect as RatatuiRect};
-use std::cell::Cell as StdCell;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
+use crate::app::presentation::RetainedFrame;
 use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
 use crate::core::node::NodeId;
@@ -177,7 +177,8 @@ where
             return Err(DamageRejection::NodeMissing);
         }
         let snapshot = self
-            .last_frame_snapshot
+            .presentation
+            .frame
             .as_ref()
             .ok_or(DamageRejection::NoMatchingRetainedFrame)?;
         if *snapshot.area() != frame_area || frame_area.width == 0 || frame_area.height == 0 {
@@ -191,6 +192,10 @@ where
         &self,
         frame_area: ratatui::layout::Rect,
     ) -> Result<(), DamageRejection> {
+        // A host that draws images itself keeps each where the partial paint leaves it.
+        if self.images.is_host() {
+            return Ok(());
+        }
         // Static native images can keep their complete scene while cells are painted at a row
         // clip. Composed images still require a whole paint to preserve their protocol placements.
         let cached_plans_valid =
@@ -279,7 +284,7 @@ where
             return Err(DamageRejection::BorderedTerminal);
         }
         #[cfg(feature = "terminal-images")]
-        if !terminal.images.is_empty() {
+        if !terminal.images.is_empty() && !self.images.is_host() {
             return Err(DamageRejection::HasImages);
         }
         if node.rect.w == 0 || node.rect.h == 0 {
@@ -319,6 +324,17 @@ where
     ) -> Result<RowDamagePlan, DamageRejection> {
         self.validate_damage_surface(frame_area)?;
         self.finish_damage_plan(Vec::new(), areas, true, frame_area)
+    }
+
+    /// Repaint `rows` for the pictures a paint of them tells of. Their cells are as they were.
+    #[cfg(feature = "terminal")]
+    pub(super) fn plan_graphics_rows(
+        &self,
+        rows: Vec<u16>,
+        frame_area: ratatui::layout::Rect,
+    ) -> Option<RowDamagePlan> {
+        self.validate_damage_surface(frame_area).ok()?;
+        self.finish_damage_plan(rows, &[], true, frame_area).ok()
     }
 
     fn add_node_damage(
@@ -428,7 +444,7 @@ where
             let area = RatatuiRect::new(area.x as u16, area.y as u16, area.w, area.h);
             merge_area(&mut planned, area);
         }
-        let snapshot = self.last_frame_snapshot.as_ref();
+        let snapshot = self.presentation.frame.as_ref();
         // An area as wide as the frame is a band of rows, and bands already join their neighbours.
         planned.retain(|area| {
             let whole_rows = area.width >= frame_area.width
@@ -456,126 +472,31 @@ where
             }
         }
     }
+}
 
-    /// Repaint the plan's bands: the rows it names, plus the undamaged rows a band joins them
-    /// across (see [`RowDamagePlan::bands`]).
-    ///
-    /// Each band is painted by one ordinary tree walk clipped to that band, over Ratatui's current
-    /// buffer used as scratch. Only the band is read, written, compared or sent, so the cost tracks
-    /// the band's cells and one tree traversal per band rather than the size of the window. A row
-    /// painted only because a band crosses it comes out as it already was and sends nothing.
-    ///
-    /// The retained frame advances one band at a time, at the moment the host accepts that band.
-    /// That is the transaction boundary and it is not the end of this function: a band the backend
-    /// rejected must not be recorded as shown, and a band it accepted must be recorded even if the
-    /// cursor sync or the flush afterwards fails, because the host already has it.
-    pub(super) fn draw_row_damage(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-        plan: &RowDamagePlan,
-    ) -> crate::Result<()> {
-        // Late-bound paints name their transitions by key and resolve them here, exactly as the
-        // ordinary draw does. Dropped at the end of this draw.
-        let _animations = crate::animation::registry::set_render_registry(
-            std::rc::Rc::clone(&self.core.ctx.env().animations),
-            self.core.ctx.env().clock.elapsed(),
-            crate::animation::registry::PaintExtent::Partial,
-        );
-
-        #[cfg(feature = "terminal-images")]
-        let _native_plans = terminal.backend().native_plan_scope();
-        #[cfg(feature = "terminal")]
-        let presentations = crate::widgets::presentation::PresentationScope::begin();
-        let output_frame = terminal.backend().begin_output_frame()?;
-        let output_epoch = terminal.backend().output_epoch();
-        let frame_area = terminal.get_frame().area();
-        let cursor_position = StdCell::new(None);
-        let mut snapshot = self
-            .last_frame_snapshot
-            .take()
-            .expect("the plan proved a retained frame of this geometry");
-
-        crossterm::execute!(
-            terminal.backend_mut(),
-            crossterm::style::Print("\x1b[?2026h")
-        )?;
-        let mut painted: Vec<u16> = Vec::with_capacity(plan.rows.len());
-        let result: crate::Result<()> = self.with_render_context(&cursor_position, |ctx| {
-            for band in plan.bands(frame_area.height) {
-                patch_rows(terminal, ctx, &mut snapshot, frame_area, band.clone())?;
-                painted.extend(band);
-            }
-            for &area in &plan.areas {
-                let rows = area.top()..area.bottom();
-                if !patch_area(terminal, ctx, &mut snapshot, area)? {
-                    // The new paint put a double-width glyph across the area's edge, so the rows
-                    // are painted whole instead.
-                    patch_rows(terminal, ctx, &mut snapshot, frame_area, rows.clone())?;
-                }
-                painted.extend(rows);
-            }
-            Ok(())
-        });
-        // Where the paint above asked for the caret, which is the whole answer because the plan
-        // guaranteed the caret's own row was painted. The cursor trail sees it first: a jump a
-        // solid trail will draw keeps the caret hidden in this frame rather than showing it at its
-        // destination until the next full draw paints the trail. Inside the synchronized update,
-        // for the same reason `Terminal::draw` places it before returning: the host must not be
-        // left showing a caret from a half-finished frame.
-        if plan.keeps_caret && cursor_position.get().is_none() {
-            cursor_position.set(self.recorded_caret);
-        }
-        self.recorded_caret = cursor_position.get();
-        let placed = if result.is_ok() {
-            self.observe_cursor_trail(cursor_position.get());
-            let caret = cursor_position
-                .get()
-                .filter(|_| !self.cursor_trail.hides_caret());
-            place_caret(terminal, caret)
-        } else {
-            Ok(())
-        };
-        crossterm::execute!(
-            terminal.backend_mut(),
-            crossterm::style::Print("\x1b[?2026l")
-        )?;
-
-        self.last_frame_snapshot = Some(snapshot);
-        // A continuously animated spinner may run for hours without a full paint. Retain each
-        // physical row only once, rather than accumulating one entry per animation frame.
-        for row in painted {
-            if !self.host_patched_rows.contains(&row) {
-                self.host_patched_rows.push(row);
-            }
-        }
-        result?;
-        placed?;
-        self.frame_rendered = true;
-
-        let static_caret = self.preserved_caret_node();
-        self.terminal.update_cursor_with_static(
-            terminal.backend_mut(),
-            &self.core.tree,
-            self.focus.focused,
-            static_caret,
-            self.core.ctx.host_cursor_style(),
-            &self.widgets.text_area_vim_state,
-        )?;
-        terminal.backend_mut().finish_output_frame(output_frame)?;
-        self.host_frame_presented = terminal.backend().output_epoch() == output_epoch;
-        #[cfg(feature = "terminal")]
-        if self.host_frame_presented {
-            self.core
-                .ctx
-                .env()
-                .terminal_presentation_observers
-                .deliver(presentations.take());
-        }
-        // Deliberately no `swap_buffers`. Ratatui's current buffer was borrowed as scratch and put
-        // back as it was found; its previous buffer still describes the last full draw, and
-        // `host_patched_rows` is what reconciles that with the rows written here.
-        Ok(())
+/// Repaint what `plan` names, adding each row to `painted` once the host has it.
+pub(super) fn paint_plan<B: Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    ctx: &RenderContext<'_>,
+    snapshot: &mut RetainedFrame,
+    frame_area: RatatuiRect,
+    plan: &RowDamagePlan,
+    painted: &mut Vec<u16>,
+) -> std::result::Result<(), B::Error> {
+    for band in plan.bands(frame_area.height) {
+        patch_rows(terminal, ctx, snapshot, frame_area, band.clone())?;
+        painted.extend(band);
     }
+    for &area in &plan.areas {
+        let rows = area.top()..area.bottom();
+        if !patch_area(terminal, ctx, snapshot, area)? {
+            // The new paint put a double-width glyph across the area's edge, so the rows
+            // are painted whole instead.
+            patch_rows(terminal, ctx, snapshot, frame_area, rows.clone())?;
+        }
+        painted.extend(rows);
+    }
+    Ok(())
 }
 
 /// Repaint a band of physical rows in one tree walk and send only what changed to the host.
@@ -587,7 +508,7 @@ where
 pub(super) fn patch_rows<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
     ctx: &RenderContext<'_>,
-    snapshot: &mut Buffer,
+    snapshot: &mut RetainedFrame,
     frame_area: RatatuiRect,
     rows: std::ops::Range<u16>,
 ) -> std::result::Result<(), B::Error> {
@@ -608,7 +529,7 @@ pub(super) fn patch_rows<B: Backend>(
 pub(super) fn patch_area<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
     ctx: &RenderContext<'_>,
-    snapshot: &mut Buffer,
+    snapshot: &mut RetainedFrame,
     area: RatatuiRect,
 ) -> std::result::Result<bool, B::Error> {
     paint_and_send(terminal, ctx, snapshot, area, true)
@@ -626,7 +547,7 @@ pub(super) fn patch_area<B: Backend>(
 fn paint_and_send<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
     ctx: &RenderContext<'_>,
-    snapshot: &mut Buffer,
+    snapshot: &mut RetainedFrame,
     area: RatatuiRect,
     check_edges: bool,
 ) -> std::result::Result<bool, B::Error> {
@@ -679,7 +600,7 @@ fn paint_and_send<B: Backend>(
         terminal.backend_mut().draw(updates.into_iter())?;
     }
     // The host has these cells. Recording them cannot wait for the rest of the frame to succeed.
-    write_area(snapshot, &next);
+    snapshot.patch(&next, &ctx.extras.take());
     Ok(true)
 }
 

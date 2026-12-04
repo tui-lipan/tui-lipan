@@ -12,8 +12,9 @@ use std::collections::HashMap;
 use super::{
     DragReorderMode, DraggableTab, DraggableTabActionEvent, DraggableTabBar,
     DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent,
-    DraggableTabReorderEvent, DraggableTabTransferEvent, OverflowLabels, PositionLabelFormatter,
-    TabDisplayOptions, TabViewportOptions, TabWidthLock,
+    DraggableTabDragEndEvent, DraggableTabDragStartEvent, DraggableTabReorderEvent,
+    DraggableTabTransferEvent, OverflowLabels, PositionLabelFormatter, TabDisplayOptions,
+    TabViewportOptions, TabWidthLock,
 };
 use crate::utils::file_icons::FileIconOverride;
 use crate::widgets::file_tree::FileIconStyle;
@@ -76,6 +77,8 @@ pub struct DraggableTabBarNode {
     pub on_close: Option<Callback<DraggableTabCloseEvent>>,
     pub on_reorder: Option<Callback<DraggableTabReorderEvent>>,
     pub on_transfer: Option<Callback<DraggableTabTransferEvent>>,
+    pub on_drag_start: Option<Callback<DraggableTabDragStartEvent>>,
+    pub on_drag_end: Option<Callback<DraggableTabDragEndEvent>>,
     pub on_click: Option<Callback<MouseEvent>>,
     pub on_context_menu: Option<Callback<(Option<usize>, MouseEvent)>>,
     pub on_key: Option<KeyHandler>,
@@ -88,6 +91,45 @@ pub struct DraggableTabBarNode {
 }
 
 impl DraggableTabBarNode {
+    /// Returns the displayed tab order, labels (with `position_label` applied, including across any
+    /// active `pending_swap` drag preview), and effective selected index.
+    pub(crate) fn displayed_tabs(&self) -> (Vec<DraggableTab>, Option<usize>) {
+        let mut tabs = self.tabs.to_vec();
+        let mut selected = self.selected;
+        let swapped = if let Some((from, to)) = self.pending_swap
+            && from < tabs.len()
+            && to < tabs.len()
+            && from != to
+        {
+            let order = super::DraggableTabReorderEvent::new(from, to)
+                .order(tabs.len(), |index| tabs[index].vacant);
+            tabs = order.iter().map(|&index| tabs[index].clone()).collect();
+            selected = selected.map(|active| {
+                order
+                    .iter()
+                    .position(|&index| index == active)
+                    .unwrap_or(active)
+            });
+            Some((from.min(to), from.max(to)))
+        } else {
+            None
+        };
+        if let Some(format) = &self.position_label {
+            for (position, tab) in tabs.iter_mut().enumerate() {
+                if let Some(base) = &tab.base_label {
+                    if swapped.is_some_and(|(first, last)| position >= first && position <= last) {
+                        tab.label = format(position, base);
+                    }
+                } else {
+                    let base = tab.label.clone();
+                    tab.label = format(position, &base);
+                    tab.base_label = Some(base);
+                }
+            }
+        }
+        (tabs, selected)
+    }
+
     /// Smallest requested animation interval among animated per-tab effects, if any.
     pub(crate) fn animated_effect_interval(&self) -> Option<std::time::Duration> {
         crate::style::effects_animation_interval(
@@ -110,7 +152,10 @@ impl DraggableTabBarNode {
     }
 
     fn can_drag_tabs(&self) -> bool {
-        self.draggable && (self.on_reorder.is_some() || self.on_transfer.is_some())
+        self.draggable
+            && (self.on_reorder.is_some()
+                || self.on_transfer.is_some()
+                || self.on_drag_start.is_some())
     }
 
     pub(crate) fn display_options(&self) -> TabDisplayOptions<'_> {
@@ -261,6 +306,7 @@ impl WidgetNode for DraggableTabBarNode {
                 || self.on_close.is_some()
                 || self.on_reorder.is_some()
                 || self.on_transfer.is_some()
+                || self.on_drag_start.is_some()
                 || self.show_overflow_controls
                 || self.scroll_wheel)
     }
@@ -345,6 +391,8 @@ impl From<DraggableTabBar> for DraggableTabBarNode {
             on_close: value.on_close,
             on_reorder: value.on_reorder,
             on_transfer: value.on_transfer,
+            on_drag_start: value.on_drag_start,
+            on_drag_end: value.on_drag_end,
             on_click: value.on_click,
             on_context_menu: value.on_context_menu,
             on_key: value.on_key,

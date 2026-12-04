@@ -14,14 +14,15 @@ use crate::widgets::ScrollEvent;
 
 use super::damage::TerminalDamage;
 use super::events::{
-    MouseModeState, TerminalInputEvent, TerminalKeyModes, TerminalLinkEvent,
-    TerminalPasteShortcutBehavior,
+    MouseModeState, TerminalInputEvent, TerminalLinkEvent, TerminalPasteShortcutBehavior,
 };
 #[cfg(feature = "terminal-images")]
 use super::graphics::TerminalImagePlacement;
+use super::keys::TerminalKeyModes;
 use super::layout::terminal_content_layout;
 use super::screen::{
     TerminalDecoration, TerminalHyperlink, TerminalRenderSnapshot, TerminalScreenHandle,
+    TerminalUnderline,
 };
 use super::selection::{
     ScrollbackLineage, TerminalSelection, TerminalSelectionEvent, rebase_selection,
@@ -34,6 +35,7 @@ pub(crate) struct TerminalNode {
     pub lines: Arc<[Vec<Span>]>,
     pub wrapped_rows: Arc<[bool]>,
     pub hyperlinks: Arc<[TerminalHyperlink]>,
+    pub underlines: Arc<[TerminalUnderline]>,
     pub link_hover: Option<TerminalLinkHover>,
     pub cursor_row: u16,
     pub cursor_col: u16,
@@ -90,6 +92,11 @@ pub(crate) struct TerminalNode {
     pub total_scrollback_rows: usize,
     pub viewport_rows: usize,
     pub viewport_cols: usize,
+    /// Last viewport size emitted via `Terminal::on_resize` (kept at pre-motion size while an
+    /// ancestor `Animated` motion transition is active).
+    pub reported_viewport: Option<super::screen::TerminalViewport>,
+    /// Set while a resize was held back during an ancestor `Animated` motion transition.
+    pub deferred_resize: bool,
     pub scroll_wheel: bool,
     pub scroll_wheel_multiplier: Option<u16>,
     pub scroll_override: Option<usize>,
@@ -227,6 +234,7 @@ impl TerminalNode {
         self.lines = snapshot.color_lines.clone();
         self.wrapped_rows = snapshot.wrapped_rows.clone();
         self.hyperlinks = snapshot.hyperlinks.clone();
+        self.underlines = snapshot.underlines.clone();
         (self.cursor_row, self.cursor_col) = self
             .cursor_position_override
             .unwrap_or((snapshot.cursor_row, snapshot.cursor_col));

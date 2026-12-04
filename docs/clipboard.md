@@ -246,7 +246,8 @@ fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
 `ClipboardHandle` returned by `ctx.clipboard()` respects the app-level `ClipboardConfig` - it automatically emits OSC 52 when enabled and writes to the primary selection on supported platforms.
 When OSC 52 is enabled, a native clipboard-provider failure does not fail `copy()`: the outer
 terminal still received the copy request. Terminal hosts that already applied their own policy to a
-parsed child request can call `relay_osc52()` to emit only the outer-terminal sequence.
+parsed child request can call `relay_osc52()` to emit only the outer-terminal sequence. Outside a
+terminal, no OSC 52 is written and the [host's](hosting.md) clipboard takes its place.
 `accept_osc52_store()` applies a parsed child request only when `enable_osc52` is enabled, returning
 `Ok(false)` without touching the native clipboard otherwise. `ManagedTerminal` uses this policy.
 

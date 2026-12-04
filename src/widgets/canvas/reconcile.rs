@@ -520,7 +520,7 @@ mod tests {
         });
         backend.render();
 
-        let tree = &backend.core.tree;
+        let tree = &backend.runner.core.tree;
         let text_id = find_by_key(tree, "nested-text").expect("nested component text should exist");
         assert_eq!(tree.node(text_id).rect.x, 13);
         assert_eq!(tree.node(text_id).rect.y, 7);

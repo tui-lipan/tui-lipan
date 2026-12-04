@@ -2,6 +2,8 @@
 
 `TestBackend` supports headless snapshot testing via `capture_frame()`. After a `render()` (or `dispatch()` / `send_key()` which implicitly re-render), call `capture_frame()` to get a `CapturedFrame` containing the full rendered buffer as crate-owned types - no ratatui types leak.
 
+`present()` hands the same frame to a host instead, as one outside a terminal gets it: cells, damage, and images to draw rather than half blocks. See [Hosting](hosting.md).
+
 ### Plain-text snapshot with `insta`
 
 ```rust
@@ -48,6 +50,11 @@ For explicit properties and app configuration, use
 `TestBackend::new_with_app_and_viewport(app, component, props, rect)`.
 `set_viewport` remains available for testing resize behavior after mounting.
 
+### Entered text
+
+`send_text(text)` enters text that is not a key's, as an input method commits it. See
+[Hosting](hosting.md#events) for what takes it.
+
 ### Host window focus
 
 `TestBackend` starts with host-window focus set to `true`. Use
@@ -75,6 +82,11 @@ messages, and re-render.
 frame: the latest `Context::set_title` a render picked up, else `App::title`, else `None`. The
 mount's own first render counts, so a title set from `init()` is visible as soon as construction
 returns. A title set from a message handler shows up after the next `render()`.
+
+### Host requests
+
+`take_host_calls()` is what the app asked its [host](hosting.md#services) for since the last call,
+such as a URL to open.
 
 ### Cursor trail
 
@@ -252,7 +264,7 @@ can uncover text. Image pixel buffers are unchanged; this method does not redact
 serializer that carries images beside the cells (`ui-snapshot-png`). See
 [terminal-images.md](widgets/terminal-images.md#captures).
 
-`CapturedCell` fields: `symbol`, `fg`, `bg`, `underline_color`, `modifiers` (`CellModifiers` with bool fields `bold`, `dim`, `italic`, `reverse`, `strikethrough`, and `underline: Option<UnderlineStyle>`: `Single`, `Double`, `Curly`, `Dotted`, or `Dashed`). UI renders only produce `Single`; terminal captures keep the shape the program asked for.
+`CapturedCell` fields: `symbol`, `fg`, `bg`, `underline_color`, `modifiers` (`CellModifiers` with bool fields `bold`, `dim`, `italic`, `reverse`, `strikethrough`, `hidden`, and `underline: Option<UnderlineStyle>`: `Single`, `Double`, `Curly`, `Dotted`, or `Dashed`). Widgets draw `Single`; a terminal pane keeps the shape its program asked for.
 
 ### Agent / design-review snapshots
 

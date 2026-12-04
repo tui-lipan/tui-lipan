@@ -14,6 +14,8 @@ pub(super) struct TaskKey {
 pub(super) struct Task {
     action: Box<dyn FnOnce() + Send + 'static>,
     token: CancellationToken,
+    #[cfg(feature = "devtools")]
+    logs: crate::debug::LogContext,
 }
 
 impl Task {
@@ -29,6 +31,8 @@ impl Task {
         Self {
             action: Box::new(action),
             token,
+            #[cfg(feature = "devtools")]
+            logs: crate::debug::LogContext::current(),
         }
     }
 
@@ -41,6 +45,8 @@ impl Task {
     }
 
     pub(super) fn run(self) {
+        #[cfg(feature = "devtools")]
+        let _logs = self.logs.enter();
         (self.action)();
     }
 }

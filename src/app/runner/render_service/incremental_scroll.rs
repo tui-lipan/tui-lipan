@@ -1,18 +1,12 @@
-use ratatui::backend::Backend;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Position;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::Result;
-use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
 use crate::core::node::NodeId;
 use crate::style::Rect;
 
 use super::super::scroll_optimize::{
-    IncrementalScrollPlan, apply_rendered_scroll, apply_terminal_scroll,
-    collect_scroll_repaint_regions, subtree_has_hoverables,
+    IncrementalScrollPlan, collect_scroll_repaint_regions, subtree_has_hoverables,
 };
 use super::super::{ActiveDrag, ScrollFrameSnapshot};
 use super::{AppRunner, DrawMode};
@@ -41,6 +35,7 @@ impl<C: Component> AppRunner<C> {
             || !self.core.tree.overlay_roots().is_empty()
             || self.active_selection_drag_requires_full_repaint()
             || self.cursor_trail_requires_full_draw()
+            || (self.images.is_host() && self.presentation.has_images())
             || {
                 #[cfg(feature = "devtools")]
                 {
@@ -78,7 +73,7 @@ impl<C: Component> AppRunner<C> {
             return None;
         }
 
-        let snapshot = self.last_frame_snapshot.as_ref()?;
+        let snapshot = self.presentation.frame.as_ref()?;
         if snapshot.area != frame_area {
             return None;
         }
@@ -194,69 +189,5 @@ impl<C: Component> AppRunner<C> {
             .node(scroll_id)
             .rect
             .contains(mx as i16, my as i16)
-    }
-
-    pub(super) fn draw_incremental_scroll(
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-        ctx: &RenderContext<'_>,
-        plan: &IncrementalScrollPlan,
-        last_snapshot: &mut Buffer,
-        diff_snapshot: &mut Buffer,
-        _cursor_requested: bool,
-    ) -> Result<()> {
-        diff_snapshot.clone_from(last_snapshot);
-
-        let exposed_rows = if plan.delta_rows > 0 {
-            plan.scroll_rows.end - plan.delta_rows as u16..plan.scroll_rows.end
-        } else {
-            plan.scroll_rows.start..plan.scroll_rows.start + plan.delta_rows.unsigned_abs()
-        };
-        {
-            let mut frame = terminal.get_frame();
-            {
-                let rendered = frame.buffer_mut();
-                rendered.clone_from(last_snapshot);
-                apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows, &exposed_rows);
-            }
-            render_regions(&mut frame, ctx, &plan.repaint_regions);
-            last_snapshot.clone_from(frame.buffer_mut());
-        }
-
-        // The diff baseline is what the terminal shows once it has run the
-        // scroll-region command below, which is not the same fill as the frame
-        // above — see `apply_terminal_scroll`.
-        apply_terminal_scroll(
-            diff_snapshot,
-            &plan.scroll_rows,
-            plan.delta_rows,
-            &exposed_rows,
-        );
-
-        let updates = diff_snapshot.diff(last_snapshot);
-
-        if plan.delta_rows > 0 {
-            terminal
-                .backend_mut()
-                .scroll_region_up(plan.scroll_rows.clone(), plan.delta_rows as u16)?;
-        } else {
-            terminal
-                .backend_mut()
-                .scroll_region_down(plan.scroll_rows.clone(), plan.delta_rows.unsigned_abs())?;
-        }
-        terminal.backend_mut().draw(updates.into_iter())?;
-
-        if let Some(cursor_pos) = ctx.cursor_position.get() {
-            terminal.show_cursor()?;
-            terminal.set_cursor_position(Position {
-                x: cursor_pos.x,
-                y: cursor_pos.y,
-            })?;
-        } else {
-            terminal.hide_cursor()?;
-        }
-
-        terminal.swap_buffers();
-        terminal.backend_mut().flush()?;
-        Ok(())
     }
 }

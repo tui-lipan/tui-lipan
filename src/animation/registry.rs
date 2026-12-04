@@ -355,12 +355,18 @@ fn current_paint_area() -> Option<PaintArea> {
 ///
 /// Dropping it also ends the draw: if it was a full paint, perpetual animations it did not read
 /// are suspended. See [`AnimationRegistry::begin_paint`].
-pub(crate) struct RenderRegistryScope(Option<RenderScope>);
+pub(crate) struct RenderRegistryScope {
+    previous: Option<RenderScope>,
+    previous_areas: Option<Vec<PaintArea>>,
+}
 
 impl Drop for RenderRegistryScope {
     fn drop(&mut self) {
-        let ending =
-            RENDER_SCOPE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), self.0.take()));
+        let ending = RENDER_SCOPE
+            .with(|slot| std::mem::replace(&mut *slot.borrow_mut(), self.previous.take()));
+        if let Some(areas) = self.previous_areas.take() {
+            PAINT_AREAS.replace(areas);
+        }
         if let Some(scope) = ending {
             scope.registry.finish_paint();
         }
@@ -381,7 +387,10 @@ pub(crate) fn set_render_registry(
     }
     let prev =
         RENDER_SCOPE.with(|slot| slot.borrow_mut().replace(RenderScope { registry, elapsed }));
-    RenderRegistryScope(prev)
+    RenderRegistryScope {
+        previous_areas: prev.as_ref().map(|_| PAINT_AREAS.take()),
+        previous: prev,
+    }
 }
 
 /// The colour a late-bound paint currently holds, if a registry is installed and still has it.

@@ -306,6 +306,40 @@ pub fn overwrite_at_column(spans: &[Span], column: usize, overlay: Span) -> Vec<
     out
 }
 
+/// The columns of `spans` that [`overwrite_at_column`] replaces: the overlay's own, and what is
+/// left of a wide character it half covers.
+#[cfg(feature = "terminal")]
+pub(crate) fn overwritten_columns(
+    spans: &[Span],
+    column: usize,
+    overlay: &Span,
+) -> std::ops::Range<usize> {
+    let width = display_width(overlay.content.as_ref());
+    if width == 0 {
+        return column..column;
+    }
+    let end = column.saturating_add(width);
+    let starts_at = |column| insertion_column(spans, column);
+    let last = starts_at(end);
+    let end = if last < end && last < spans_width(spans) {
+        end + 1
+    } else {
+        end
+    };
+    starts_at(column).min(column)..end
+}
+
+/// The column [`insert_at_column`] inserts at: a wide character that covers `column` moves whole.
+#[cfg(feature = "terminal")]
+pub(crate) fn insertion_column(spans: &[Span], column: usize) -> usize {
+    let cursor = crate::utils::text::cursor_at_column(spans, column);
+    spans_width(&crate::utils::text::collect_span_range(
+        spans,
+        Default::default(),
+        cursor,
+    ))
+}
+
 /// Return a copy of `spans` with `insert` placed at display column `column`.
 pub fn insert_at_column(spans: &[Span], column: usize, insert: Span) -> Vec<Span> {
     let cursor = crate::utils::text::cursor_at_column(spans, column);

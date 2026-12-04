@@ -112,19 +112,13 @@ fn clicking_explorer_focuses_it_inside_an_excluded_scope() {
         vec![FileTreeExplorerFocusOrigin::Pointer]
     );
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('m'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('m'), KeyMods::NONE))
         .expect("type into explorer input");
     settle(&mut backend);
     assert!(backend.capture_frame().plain_text().contains('m'));
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
         .expect("leave pointer-focused explorer");
     settle(&mut backend);
     assert_eq!(backend.state().explorer_escapes, 1);
@@ -145,10 +139,7 @@ fn slash_entered_explorer_returns_to_tree_without_external_escape() {
     settle(&mut backend);
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('/'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('/'), KeyMods::NONE))
         .expect("open explorer from tree");
     settle(&mut backend);
     assert_eq!(backend.focused_key().map(AsRef::as_ref), Some("__ft_input"));
@@ -158,10 +149,7 @@ fn slash_entered_explorer_returns_to_tree_without_external_escape() {
     );
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
         .expect("return to tree");
     settle(&mut backend);
     assert!(backend.focused().is_some());
@@ -170,10 +158,7 @@ fn slash_entered_explorer_returns_to_tree_without_external_escape() {
     assert_eq!(backend.state().explorer_blurs, 1);
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('/'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('/'), KeyMods::NONE))
         .expect("tree handles explorer shortcut again");
     settle(&mut backend);
     assert_eq!(backend.focused_key().map(AsRef::as_ref), Some("__ft_input"));
@@ -208,10 +193,7 @@ fn enter_commits_explorer_and_focuses_the_tree() {
     settle(&mut backend);
     assert_eq!(backend.focused_key().map(AsRef::as_ref), Some("__ft_input"));
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .expect("commit explorer");
     settle(&mut backend);
 

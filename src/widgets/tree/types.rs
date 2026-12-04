@@ -145,7 +145,7 @@ mod tests {
     use super::*;
 
     fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-        KeyEvent { code, mods }
+        KeyEvent::new(code, mods)
     }
 
     #[test]

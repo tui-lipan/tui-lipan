@@ -168,10 +168,7 @@ fn tab_pressed_during_the_exit_animation_outlasts_it() {
     let mut backend = closing();
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Tab,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
         .expect("tab");
     backend.render();
     assert_eq!(backend.focused_key(), Some(&Key::from("after")));

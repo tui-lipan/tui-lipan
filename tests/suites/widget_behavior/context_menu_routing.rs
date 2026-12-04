@@ -88,10 +88,7 @@ fn context_menu_does_not_activate_on_keyboard_navigation() {
     right(&mut backend, 1, 1);
     assert!(*backend.state(), "MouseRegion opens the menu");
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert!(
@@ -99,18 +96,12 @@ fn context_menu_does_not_activate_on_keyboard_navigation() {
         "moving the highlight must not run an action"
     );
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert!(events.borrow().is_empty());
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .unwrap();
     assert_eq!(&*events.borrow(), &["activated 1"]);
 }
@@ -174,10 +165,7 @@ impl Component for CascadingMenu {
 
 fn key(backend: &mut TestBackend<CascadingMenu>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .unwrap();
     backend.render();
 }
@@ -647,10 +635,7 @@ fn selection_caps_wrap_the_whole_highlighted_entry_at_every_level() {
 
     for code in [KeyCode::Down, KeyCode::Right] {
         backend
-            .send_key(KeyEvent {
-                code,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(code, KeyMods::NONE))
             .unwrap();
     }
     backend.render();
@@ -683,16 +668,10 @@ fn submenu_anchors_against_explicit_and_constrained_parent_width() {
     });
     backend.render();
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
         .unwrap();
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Right,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
         .unwrap();
     backend.render();
 
@@ -722,16 +701,10 @@ fn submenu_anchors_against_explicit_and_constrained_parent_width() {
     });
     narrow.render();
     narrow
-        .send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
         .unwrap();
     narrow
-        .send_key(KeyEvent {
-            code: KeyCode::Right,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
         .unwrap();
     narrow.render();
     assert!(
@@ -775,18 +748,12 @@ fn submenu_tracks_scrolled_parent_row_and_closes_when_scrolled_out_of_view() {
     // Navigate down 5 times so "Row 5 Sub" is scrolled into the 3-row viewport, then open submenu.
     for _ in 0..5 {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Down,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
             .unwrap();
         backend.render();
     }
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Right,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
         .unwrap();
     backend.render();
 
@@ -1211,10 +1178,7 @@ fn highlighted_entry_detail_uses_the_active_detail_style() {
     assert_eq!(detail_fg(&backend, "K1"), Color::Red);
     assert_eq!(detail_fg(&backend, "K2"), Color::Blue);
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(detail_fg(&backend, "K1"), Color::Blue);
@@ -1470,10 +1434,7 @@ fn programmatic_bound_editor_edits_preserve_and_extend_undo_history() {
     backend.focus_key(&tui_lipan::Key::from("bound-editor"));
     for ch in ['h', 'i', ' '] {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
         backend.render();
     }
@@ -1489,14 +1450,8 @@ fn programmatic_bound_editor_edits_preserve_and_extend_undo_history() {
     backend.render();
     assert_eq!(backend.state().text(), "hi there again");
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     backend.send_key(undo).unwrap();
     backend.render();
@@ -1618,10 +1573,7 @@ fn context_menu_keeps_static_caret_without_selection_and_hides_caret_with_select
 
     // Dismissing restores focus and blinking caret.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
         .unwrap();
     backend.render();
     let after_close = backend.capture_frame();
@@ -1698,10 +1650,7 @@ fn intercepted_paste_replacing_bound_editor_resets_undo_history() {
 
     for ch in ['o', 'l', 'd'] {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
         backend.render();
     }
@@ -1714,10 +1663,7 @@ fn intercepted_paste_replacing_bound_editor_resets_undo_history() {
 
     // Pressing Ctrl+Z must NOT restore content from the previous editor instance.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('z'),
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL))
         .unwrap();
     backend.render();
     assert_eq!(
@@ -1783,10 +1729,7 @@ fn programmatic_undo_and_redo_preserve_runtime_history() {
 
     for ch in ['h', 'e', 'l', 'l', 'o'] {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
         backend.render();
     }
@@ -1796,14 +1739,8 @@ fn programmatic_undo_and_redo_preserve_runtime_history() {
     backend.render();
     assert_eq!(backend.state().text(), "hello world");
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     // Flow A: Programmatic undo followed by programmatic redo preserves full keyboard undo stack.
     backend.dispatch(Msg::Undo).unwrap();
@@ -1895,10 +1832,7 @@ fn captured_static_caret_respects_suspended_vim_insert_mode() {
 
     // Enter Vim Insert mode -> focused block caret becomes a blinking bar.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('i'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('i'), KeyMods::NONE))
         .unwrap();
     backend.render();
     let focused_cursor = backend
@@ -1990,10 +1924,7 @@ fn mixing_keyboard_undo_and_programmatic_undo_never_panics_and_shares_history() 
     // 1. Type "hello" via keyboard.
     for ch in ['h', 'e', 'l', 'l', 'o'] {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
         backend.render();
     }
@@ -2008,14 +1939,8 @@ fn mixing_keyboard_undo_and_programmatic_undo_never_panics_and_shares_history() 
     backend.render();
     assert_eq!(backend.state().text(), "hello world");
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     // 3. Keyboard Ctrl+Z reverts the programmatic insertion back to "hello".
     backend.send_key(undo).unwrap();
@@ -2101,14 +2026,8 @@ fn coalesced_programmatic_edits_preserve_exact_undo_and_redo_semantics() {
     backend.render();
     assert_eq!(backend.state().text(), "");
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     // Keyboard Ctrl+Y redoes the exact coalesced edit ("ab"), and Ctrl+Z undoes back to "".
     backend.send_key(redo).unwrap();
@@ -2171,17 +2090,11 @@ fn rejected_controlled_edits_do_not_corrupt_bound_history_or_panic() {
     backend.focus_key(&tui_lipan::Key::from("digits-only-editor"));
     backend.render();
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
 
     // Rejected edit on an empty bound editor must not leave a stale undo record.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('a'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('a'), KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().text(), "");
@@ -2198,20 +2111,14 @@ fn rejected_controlled_edits_do_not_corrupt_bound_history_or_panic() {
     // Type accepted digits, then a rejected letter: prior history stays intact for both paths.
     for ch in ['1', '2'] {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
         backend.render();
     }
     assert_eq!(backend.state().text(), "12");
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().text(), "12");
@@ -2225,10 +2132,7 @@ fn rejected_controlled_edits_do_not_corrupt_bound_history_or_panic() {
     assert_eq!(backend.state().text(), "12");
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('y'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('y'), KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().text(), "12");
@@ -2297,23 +2201,14 @@ fn transformed_controlled_edits_keep_bound_history_consistent() {
 
     for ch in ['a', 'b', '9'] {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
         backend.render();
     }
     assert_eq!(backend.state().text(), "AB");
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     backend.send_key(undo).unwrap();
     backend.render();
@@ -2411,23 +2306,14 @@ fn bound_inline_image_sentinel_remap_is_atomic_across_undo_and_redo() {
 
     // Delete the first image sentinel ([E000]); the remaining sentinel remaps from [E001] to [E000].
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), format!("{s0}"));
     assert_eq!(backend.state().images, vec![img1.clone()]);
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     // Undo restores distinct [E000][E001] identifiers (not [E000][E000]) and both images.
     backend.send_key(undo).unwrap();
@@ -2559,23 +2445,14 @@ fn bound_custom_sentinel_middle_delete_remap_is_atomic_across_undo_and_redo() {
 
     // Delete the middle sentinel ([E101]); [E102] remaps down to [E101].
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), format!("{c0}{c1}"));
     assert_eq!(backend.state().sentinels, vec![s0.clone(), s2.clone()]);
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     // Undo restores all three distinct sentinel codepoints and metadata.
     backend.send_key(undo).unwrap();
@@ -2668,10 +2545,7 @@ fn text_editor_apply_commits_bound_history_and_never_panics() {
 
     // 2. Press Backspace so on_change routes through TextEditor::apply(&ev).
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().text(), "ab");
@@ -2687,10 +2561,7 @@ fn text_editor_apply_commits_bound_history_and_never_panics() {
 
     // 4. Keyboard redo and programmatic redo walk forward cleanly.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('y'),
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().text(), "abc");
@@ -2804,10 +2675,7 @@ fn identical_text_at_different_history_positions_preserves_distinct_image_metada
 
     // 1. Paste image B via Ctrl+V -> "[E000] [E001] ", images = [A, B].
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('v'),
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('v'), KeyMods::CTRL))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), format!("{s0} {s1} "));
@@ -2823,23 +2691,14 @@ fn identical_text_at_different_history_positions_preserves_distinct_image_metada
         .set_cursor_keep_anchor(first_with_space);
     backend.render();
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), format!("{s0} "));
     assert_eq!(backend.state().images, vec![img_b.clone()]);
 
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     // 3. Keyboard undo deletion -> "[E000] [E001] ", [A, B].
     backend.send_key(undo).unwrap();
@@ -3012,10 +2871,7 @@ fn rejecting_controlled_edits_also_rejects_image_and_sentinel_metadata_changes()
 
     // 1. Reject deleting the first inline image sentinel: on_images_change must NOT fire.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), initial_text);
@@ -3025,10 +2881,7 @@ fn rejecting_controlled_edits_also_rejects_image_and_sentinel_metadata_changes()
 
     // 2. Reject pasting a new inline image via Ctrl+V: on_images_change must NOT fire.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('v'),
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('v'), KeyMods::CTRL))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), initial_text);
@@ -3042,10 +2895,7 @@ fn rejecting_controlled_edits_also_rejects_image_and_sentinel_metadata_changes()
     backend.state_mut().editor.set_cursor(after_first_custom);
     backend.render();
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), initial_text);
@@ -3057,10 +2907,7 @@ fn rejecting_controlled_edits_also_rejects_image_and_sentinel_metadata_changes()
     backend.dispatch(Msg::SetReject(false)).unwrap();
     backend.render();
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().sentinels, vec![c1]);
@@ -3143,10 +2990,7 @@ fn apply_with_metadata_commits_text_history_and_metadata_atomically() {
     backend.render();
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
 
@@ -3159,10 +3003,7 @@ fn apply_with_metadata_commits_text_history_and_metadata_atomically() {
     );
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('z'),
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), format!("{s0}{s1}"));
@@ -3287,10 +3128,7 @@ fn transformed_controlled_edits_preserve_or_reject_sentinel_metadata_consistentl
     // 1. Incompatible sentinel-mangling transform on a metadata-bearing deletion rejects the
     //    entire transaction instead of leaving text and image metadata inconsistent.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), format!("x {s0} {s1}"));
@@ -3306,10 +3144,7 @@ fn transformed_controlled_edits_preserve_or_reject_sentinel_metadata_consistentl
         .unwrap();
     backend.render();
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Backspace,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(backend.state().editor.text(), format!("X  {s0}"));
@@ -3318,14 +3153,8 @@ fn transformed_controlled_edits_preserve_or_reject_sentinel_metadata_consistentl
 
     // 3. Keyboard undo/redo and programmatic undo_with_images/redo_with_images restore exact
     //    text and image metadata in both directions.
-    let undo = KeyEvent {
-        code: KeyCode::Char('z'),
-        mods: KeyMods::CTRL,
-    };
-    let redo = KeyEvent {
-        code: KeyCode::Char('y'),
-        mods: KeyMods::CTRL,
-    };
+    let undo = KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL);
+    let redo = KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL);
 
     // Undo without uppercasing transforming the restored text back: switch mode? Wait: even with
     // UppercaseAscii active, undo restores "x E000 E001" -> uppercased to "X E000 E001" while
@@ -3456,20 +3285,14 @@ fn redo_reemits_sentinel_deleted_lifecycle_event_with_same_id() {
 
         // 1. Delete middle sentinel -> emits SentinelEvent::Deleted with middle_id.
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Backspace,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
             .unwrap();
         backend.render();
         assert_eq!(backend.state().deleted_ids, vec![middle_id]);
 
         // 2. Undo deletion -> restores sentinel, no deletion event emitted.
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('z'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('z'), KeyMods::CTRL))
             .unwrap();
         backend.render();
         assert_eq!(backend.state().sentinels.len(), 3);
@@ -3477,10 +3300,7 @@ fn redo_reemits_sentinel_deleted_lifecycle_event_with_same_id() {
 
         // 3. Redo deletion -> re-emits SentinelEvent::Deleted with the exact same middle_id.
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('y'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL))
             .unwrap();
         backend.render();
         assert_eq!(backend.state().sentinels.len(), 2);
@@ -3593,10 +3413,7 @@ fn ordinary_edit_transformed_to_drop_sentinels_is_rejected() {
         // Because the transformation introduces an incompatible sentinel change without matching
         // metadata, both `apply()` and `apply_with_images()` reject it cleanly.
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('a'),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('a'), KeyMods::NONE))
             .unwrap();
         backend.render();
 

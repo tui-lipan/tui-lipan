@@ -428,10 +428,7 @@ mod tests {
     use crate::widgets::{HStack, ScrollAxis, ScrollBehavior, ScrollView, Text};
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn make_scroll_view() -> crate::Element {
@@ -499,17 +496,14 @@ mod tests {
                 KeyCode::Home,
             ] {
                 assert!(
-                    !handle_key(&mut tree, root_id, &KeyEvent { code, mods }),
+                    !handle_key(&mut tree, root_id, &KeyEvent::new(code, mods)),
                     "{mods:?}+{code:?} should be left to the app"
                 );
                 assert_eq!(scroll_offset(&tree), offset, "{mods:?}+{code:?} scrolled");
             }
         }
 
-        let shift_page_down = KeyEvent {
-            code: KeyCode::PageDown,
-            mods: KeyMods::SHIFT,
-        };
+        let shift_page_down = KeyEvent::new(KeyCode::PageDown, KeyMods::SHIFT);
         assert!(handle_key(&mut tree, root_id, &shift_page_down));
         assert!(scroll_offset(&tree) > offset);
     }

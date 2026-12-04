@@ -2089,7 +2089,7 @@ mod tests {
         code: KeyCode,
         mods: KeyMods,
     ) {
-        backend.send_key(KeyEvent { code, mods }).unwrap();
+        backend.send_key(KeyEvent::new(code, mods)).unwrap();
         backend.render();
     }
 
@@ -2284,32 +2284,26 @@ mod tests {
     }
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     #[test]
     fn navigation_requires_physical_left_alt_and_no_other_modifiers() {
-        use crate::{AltSide, KeyMods};
-        for side in [AltSide::Unknown, AltSide::Right, AltSide::Both] {
-            let event = KeyEvent {
-                code: KeyCode::Char('j'),
-                mods: KeyMods {
-                    alt_side: side,
-                    ..KeyMods::ALT
-                },
-            };
+        use crate::{KeyMods, ModifierSide, ModifierSides};
+        let alt_on = |side| ModifierSides {
+            alt: side,
+            ..ModifierSides::UNKNOWN
+        };
+        for side in [
+            ModifierSide::Unknown,
+            ModifierSide::Right,
+            ModifierSide::Both,
+        ] {
+            let event = KeyEvent::new(KeyCode::Char('j'), KeyMods::ALT).with_sides(alt_on(side));
             assert!(super::nav_key_to_msg(event).is_none());
         }
-        let event = KeyEvent {
-            code: KeyCode::Char('j'),
-            mods: KeyMods {
-                alt_side: AltSide::Left,
-                ..KeyMods::ALT
-            },
-        };
+        let event =
+            KeyEvent::new(KeyCode::Char('j'), KeyMods::ALT).with_sides(alt_on(ModifierSide::Left));
         std::assert_matches!(
             super::nav_key_to_msg(event),
             Some(SearchPaletteMsg::NavigateDown)
@@ -2739,13 +2733,11 @@ mod tests {
         );
         let without_caller = search_input_key_interceptor(link, None, false, false);
         for ch in ['j', 'k'] {
-            let event = KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods {
-                    alt_side: crate::AltSide::Left,
-                    ..KeyMods::ALT
-                },
-            };
+            let event =
+                KeyEvent::new(KeyCode::Char(ch), KeyMods::ALT).with_sides(crate::ModifierSides {
+                    alt: crate::ModifierSide::Left,
+                    ..crate::ModifierSides::UNKNOWN
+                });
             assert!(handler.handle(event), "left Alt+{ch} must not insert text");
             assert!(without_caller.handle(event));
         }

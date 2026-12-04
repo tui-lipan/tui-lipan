@@ -141,7 +141,12 @@ pub(crate) struct Node {
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override carried by a composite widget.
     pub(crate) semantic_expanded: Option<bool>,
+    /// 1-based hierarchical level override carried by a composite widget.
+    pub(crate) semantic_level: Option<usize>,
+    /// Live-region politeness override.
+    pub(crate) semantic_live: Option<crate::automation::SemanticLive>,
     /// Whether semantic output must redact this node's value.
+    pub(crate) semantic_hidden: bool,
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
     pub pointer_focus: bool,
@@ -283,6 +288,9 @@ impl Node {
             semantic_name: None,
             semantic_selected: None,
             semantic_expanded: None,
+            semantic_level: None,
+            semantic_live: None,
+            semantic_hidden: false,
             semantic_value_sensitive: false,
             pointer_focus: true,
             pointer_shape: None,
@@ -306,6 +314,9 @@ impl Node {
         self.semantic_name = None;
         self.semantic_selected = None;
         self.semantic_expanded = None;
+        self.semantic_level = None;
+        self.semantic_live = None;
+        self.semantic_hidden = false;
         self.semantic_value_sensitive = false;
         self.pointer_focus = true;
         self.pointer_shape = None;
@@ -966,6 +977,45 @@ impl NodeTree {
         self.ancestor_frame_integrated_coord(cur, Edge::Bottom, Edge::Top)
     }
 
+    /// Returns `true` if any ancestor of `id` is an [`AnimatedNode`] currently running a position
+    /// or size motion transition.
+    pub(crate) fn has_animating_motion_ancestor(&self, id: NodeId) -> bool {
+        let mut cur = self.is_valid(id).then(|| self.node(id).parent).flatten();
+        while let Some(anc_id) = cur {
+            if !self.is_valid(anc_id) {
+                break;
+            }
+            let anc = self.node(anc_id);
+            if let NodeKind::Animated(animated) = &anc.kind
+                && animated.motion_is_animating()
+            {
+                return true;
+            }
+            cur = anc.parent;
+        }
+        false
+    }
+
+    /// Returns `true` if any `Terminal` descendant under `root` deferred an `on_resize` callback
+    /// while an ancestor `Animated` motion was in flight.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn subtree_has_deferred_terminal_resize(&self, root: NodeId) -> bool {
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if !self.is_valid(id) {
+                continue;
+            }
+            let node = self.node(id);
+            if let NodeKind::Terminal(term) = &node.kind
+                && term.deferred_resize
+            {
+                return true;
+            }
+            stack.extend(node.children.iter().copied());
+        }
+        false
+    }
+
     /// Mutable access to a node by id.
     pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
         self.arena.get_mut(id)
@@ -1203,6 +1253,10 @@ impl NodeTree {
 
     pub(crate) fn overlay_roots(&self) -> &[OverlayRoot] {
         &self.overlay_roots
+    }
+
+    pub(crate) fn overlay_roots_mut(&mut self) -> &mut [OverlayRoot] {
+        &mut self.overlay_roots
     }
 
     pub(crate) fn required_inline_overlay_height(&self) -> u16 {
@@ -2217,9 +2271,21 @@ impl NodeTree {
             }
         }
 
-        assert_eq!(
-            self.live_text_ids, full_live_text_ids,
-            "live text index must match full scan"
+        let assert_same_id_set = |actual: &[NodeId], expected: &[NodeId], msg: &str| {
+            let mut a: Vec<_> = actual.iter().map(|id| (id.index, id.generation)).collect();
+            let mut b: Vec<_> = expected
+                .iter()
+                .map(|id| (id.index, id.generation))
+                .collect();
+            a.sort_unstable();
+            b.sort_unstable();
+            assert_eq!(a, b, "{msg}");
+        };
+
+        assert_same_id_set(
+            &self.live_text_ids,
+            &full_live_text_ids,
+            "live text index must match full scan",
         );
         assert_eq!(
             self.has_pointer_targets, full_pointer_targets,
@@ -2257,37 +2323,42 @@ impl NodeTree {
             "incremental has_terminal_link_hover must match full scan"
         );
         #[cfg(feature = "terminal")]
-        assert_eq!(
-            self.live_terminal_ids, full_live_terminal_ids,
-            "incremental live terminal ids must match full scan"
+        assert_same_id_set(
+            &self.live_terminal_ids,
+            &full_live_terminal_ids,
+            "incremental live terminal ids must match full scan",
         );
         assert_eq!(
             self.has_spinners, full_spinners,
             "incremental has_spinners must match full scan"
         );
-        assert_eq!(
-            self.spinner_ids, full_spinner_ids,
-            "incremental spinner ids must match full scan"
+        assert_same_id_set(
+            &self.spinner_ids,
+            &full_spinner_ids,
+            "incremental spinner ids must match full scan",
         );
         assert_eq!(
             self.has_animated_widgets, full_animated_widgets,
             "incremental has_animated_widgets must match full scan"
         );
-        assert_eq!(
-            self.animated_widget_ids, full_animated_widget_ids,
-            "incremental animated widget ids must match full scan"
+        assert_same_id_set(
+            &self.animated_widget_ids,
+            &full_animated_widget_ids,
+            "incremental animated widget ids must match full scan",
         );
         assert_eq!(
             self.has_animated_scrolls, full_animated_scrolls,
             "incremental has_animated_scrolls must match full scan"
         );
-        assert_eq!(
-            self.animated_scroll_ids, full_animated_scroll_ids,
-            "incremental animated scroll ids must match full scan"
+        assert_same_id_set(
+            &self.animated_scroll_ids,
+            &full_animated_scroll_ids,
+            "incremental animated scroll ids must match full scan",
         );
-        assert_eq!(
-            self.animated_effect_scope_ids, full_animated_effect_scope_ids,
-            "incremental animated effect scope ids must match full scan"
+        assert_same_id_set(
+            &self.animated_effect_scope_ids,
+            &full_animated_effect_scope_ids,
+            "incremental animated effect scope ids must match full scan",
         );
         #[cfg(feature = "image")]
         assert_eq!(
@@ -2295,9 +2366,10 @@ impl NodeTree {
             "incremental has_animated_images must match full scan"
         );
         #[cfg(feature = "image")]
-        assert_eq!(
-            self.animated_image_ids, full_animated_image_ids,
-            "incremental animated image ids must match full scan"
+        assert_same_id_set(
+            &self.animated_image_ids,
+            &full_animated_image_ids,
+            "incremental animated image ids must match full scan",
         );
     }
 }
@@ -2414,6 +2486,7 @@ mod tests {
             on_dismiss: None,
             on_click: None,
             backdrop: None,
+            chrome: None,
             opacity: 1.0,
             animation: None,
             captures_focus: false,

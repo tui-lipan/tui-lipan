@@ -1287,6 +1287,7 @@ mod tests {
 
         let offset = |backend: &TestBackend<DevToolsPanel>| -> usize {
             backend
+                .runner
                 .core
                 .tree
                 .iter()
@@ -1303,10 +1304,7 @@ mod tests {
                 })
                 .expect("app metrics ScrollView")
         };
-        let page = |code| KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        };
+        let page = |code| KeyEvent::new(code, KeyMods::default());
 
         assert_eq!(offset(&backend), 0);
         // Nothing is focused, so this can only land via the ambient fallback.
@@ -1338,6 +1336,7 @@ mod tests {
     /// Rect of the DevTools panel frame in a rendered backend.
     fn panel_frame_rect(backend: &TestBackend<DevToolsPanel>) -> Rect {
         backend
+            .runner
             .core
             .tree
             .iter()
@@ -1406,6 +1405,7 @@ mod tests {
 
         assert!(backend.capture_frame().plain_text().contains(&value));
         let panel = backend
+            .runner
             .core
             .tree
             .iter()
@@ -1442,6 +1442,7 @@ mod tests {
         backend.render();
 
         let panel = backend
+            .runner
             .core
             .tree
             .iter()
@@ -1454,6 +1455,7 @@ mod tests {
         assert_eq!(panel.rect.w, 32);
 
         let scroll = backend
+            .runner
             .core
             .tree
             .iter()
@@ -1493,6 +1495,7 @@ mod tests {
         backend.render();
 
         let offset = backend
+            .runner
             .core
             .tree
             .iter()

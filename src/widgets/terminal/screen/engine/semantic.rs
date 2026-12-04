@@ -8,6 +8,7 @@
 use alacritty_terminal::vte::{Params, Parser, Perform};
 
 use super::{EngineObserver, ModeFlags};
+use crate::widgets::terminal::ModifyOtherKeys;
 
 /// Which cursor properties the child explicitly set, for an engine that cannot tell its own
 /// defaults from the child's requests.
@@ -47,28 +48,37 @@ impl CursorRequests {
     }
 }
 
+/// The modes the shared parser keeps because neither engine's mode bits say them.
+///
 /// The mouse tracking mode in effect, by xterm's rules: setting `DECSET 9`, `1000`, `1002` or
 /// `1003` replaces whichever was on, resetting any of them turns tracking off, and `XTSAVE` and
-/// `XTRESTORE` of any of them save and restore the mode in effect.
+/// `XTRESTORE` of any of them save and restore the mode in effect. Ghostty keeps each mode's bit
+/// apart from the mode in effect, so `?1002h ?1000h` leaves both bits set, and Alacritty keeps
+/// `1002` on through a `?1000l`. The screen therefore answers `DECRQM` for these modes itself, from
+/// this state.
 ///
-/// Neither engine's mode bits say this. Ghostty keeps each mode's bit apart from the mode in
-/// effect, so `?1002h ?1000h` leaves both bits set, and Alacritty keeps `1002` on through a
-/// `?1000l`. The screen therefore answers `DECRQM` for these modes itself, from this state.
+/// The `modifyOtherKeys` level a program sets with xterm's `XTMODKEYS` (`CSI > 4 ; <level> m`),
+/// which neither engine keeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct MouseTracking {
+pub(super) struct ProgramModes {
     mode: Option<u16>,
     saved: Option<u16>,
+    modify_other_keys: ModifyOtherKeys,
 }
 
-/// Whether `mode` is one of the mouse tracking modes [`MouseTracking`] owns.
+/// Whether `mode` is one of the mouse tracking modes [`ProgramModes`] owns.
 pub(super) fn is_mouse_tracking_mode(mode: u16) -> bool {
     matches!(mode, 9 | 1000 | 1002 | 1003)
 }
 
-impl MouseTracking {
+impl ProgramModes {
     /// Apply a private-mode CSI. Returns the `DECRPM` reply when it is a `DECRQM` for a tracking
     /// mode.
     fn csi(&mut self, params: &Params, intermediates: &[u8], action: char) -> Option<Vec<u8>> {
+        if intermediates == b">" {
+            self.modify_keys(params, action);
+            return None;
+        }
         let tracking = || {
             params
                 .iter()
@@ -101,7 +111,26 @@ impl MouseTracking {
         None
     }
 
-    /// The mode in effect as its [`ModeFlags`] bit, or none.
+    /// `XTMODKEYS` for the `modifyOtherKeys` resource (4): `CSI > 4 ; <level> m` sets the level,
+    /// and `CSI > 4 m`, `CSI > m` and `CSI > 4 n` turn it off.
+    fn modify_keys(&mut self, params: &Params, action: char) {
+        let mut params = params.iter();
+        let (resource, value) = (params.next(), params.next());
+        self.modify_other_keys = match (action, resource, value) {
+            ('m', None | Some([0] | [4]), None) | ('n', Some([4]), _) => ModifyOtherKeys::Off,
+            ('m', Some([4]), Some([0])) => ModifyOtherKeys::Off,
+            ('m', Some([4]), Some([1])) => ModifyOtherKeys::Level1,
+            ('m', Some([4]), Some(_)) => ModifyOtherKeys::Level2,
+            _ => return,
+        };
+    }
+
+    /// The `modifyOtherKeys` level in effect.
+    pub(super) fn modify_other_keys(self) -> ModifyOtherKeys {
+        self.modify_other_keys
+    }
+
+    /// The mouse mode in effect as its [`ModeFlags`] bit, or none.
     pub(super) fn flags(self) -> ModeFlags {
         match self.mode {
             Some(9) => ModeFlags::MOUSE_X10,
@@ -114,7 +143,7 @@ impl MouseTracking {
 
     /// A distinct small number per mode, for a mode fingerprint.
     pub(super) fn fingerprint(self) -> u64 {
-        u64::from(self.mode.unwrap_or(0))
+        u64::from(self.mode.unwrap_or(0)) | (self.modify_other_keys as u64) << 10
     }
 }
 
@@ -123,17 +152,17 @@ pub(super) fn advance_until_anchor<O: EngineObserver>(
     parser: &mut Parser,
     observer: &mut O,
     cursor: Option<&mut CursorRequests>,
-    mouse: &mut MouseTracking,
+    modes: &mut ProgramModes,
     bytes: &[u8],
 ) -> usize {
-    parser.advance_until_terminated(&mut SemanticPerform(observer, cursor, mouse), bytes)
+    parser.advance_until_terminated(&mut SemanticPerform(observer, cursor, modes), bytes)
 }
 
 /// Every callback besides OSC, CSI, and ESC dispatch keeps the trait's no-op default.
 struct SemanticPerform<'o, O>(
     &'o mut O,
     Option<&'o mut CursorRequests>,
-    &'o mut MouseTracking,
+    &'o mut ProgramModes,
 );
 
 impl<O: EngineObserver> SemanticPerform<'_, O> {
@@ -153,7 +182,9 @@ impl<O: EngineObserver> SemanticPerform<'_, O> {
 
 impl<O: EngineObserver> Perform for SemanticPerform<'_, O> {
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
-        if ignore {
+        // Every sequence read here has a private marker or an intermediate. Those without, SGR
+        // above all, are most of what a program writes.
+        if ignore || intermediates.is_empty() {
             return;
         }
         if let Some(cursor) = self.1.as_deref_mut() {
@@ -184,7 +215,7 @@ impl<O: EngineObserver> Perform for SemanticPerform<'_, O> {
             if let Some(cursor) = self.1.as_deref_mut() {
                 *cursor = CursorRequests::default();
             }
-            *self.2 = MouseTracking::default();
+            *self.2 = ProgramModes::default();
         }
     }
 
@@ -256,7 +287,7 @@ impl SemanticTestDriver {
             }
         }
         self.0.advance(
-            &mut SemanticPerform(&mut Forward(observer), None, &mut MouseTracking::default()),
+            &mut SemanticPerform(&mut Forward(observer), None, &mut ProgramModes::default()),
             bytes,
         );
     }

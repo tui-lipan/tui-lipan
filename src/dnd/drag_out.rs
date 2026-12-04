@@ -996,7 +996,7 @@ mod tests {
         let channel = channel();
         let finished = Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = Rc::clone(&finished);
-        let drag = HostDrag::files(["/tmp/x"])
+        let drag = HostDrag::files([std::env::temp_dir().join("x")])
             .operations(DropOperations::EITHER)
             .on_finished(Callback::new(move |done: HostDragFinished| {
                 seen.borrow_mut().push(done.operation)
@@ -1059,6 +1059,7 @@ mod tests {
     }
 
     /// Drag `path` to another machine and collect what is sent until `done` says it is complete.
+    #[cfg(unix)]
     fn transfer(path: PathBuf, done: impl Fn(&[ProgramCommand]) -> bool) -> Vec<ProgramCommand> {
         let channel = channel();
         let mut out = DragOut::default();
@@ -1078,12 +1079,14 @@ mod tests {
         sent
     }
 
+    #[cfg(unix)]
     fn failed(sent: &[ProgramCommand]) -> bool {
         sent.iter()
             .any(|c| matches!(c, ProgramCommand::DragError(_)))
     }
 
-    #[cfg(unix)]
+    // APFS rejects invalid UTF-8 filenames before they can reach the drag logic.
+    #[cfg(all(unix, not(target_vendor = "apple")))]
     #[test]
     fn names_and_link_targets_that_are_not_utf8_arrive_exactly() {
         use std::os::unix::ffi::OsStringExt;
@@ -1129,7 +1132,11 @@ mod tests {
     fn a_request_no_worker_can_serve_fails_the_drag() {
         let channel = channel();
         let mut out = DragOut::default();
-        out.host_event(&gesture(), |_| Some(HostDrag::files(["/tmp/x"])), &channel);
+        out.host_event(
+            &gesture(),
+            |_| Some(HostDrag::files([std::env::temp_dir().join("x")])),
+            &channel,
+        );
         channel.take_output();
         // A worker that is gone, as one that could not be started leaves it.
         let (requests, receive) = mpsc::channel();

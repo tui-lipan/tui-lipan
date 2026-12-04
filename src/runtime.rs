@@ -120,6 +120,7 @@ pub(crate) struct RuntimeCore<C: Component> {
     pub(crate) command_tx: CommandTx,
     pub(crate) command_rx: CommandRx,
     pub(crate) command_wake: crate::callback::CommandWake,
+    pub(crate) wake_on_dispatch: Rc<Cell<bool>>,
     accepting_messages: Rc<Cell<bool>>,
     initialized: bool,
     unmounted: bool,
@@ -243,19 +244,24 @@ where
             clipboard_config,
             host_terminal_color_refresh_enabled,
         } = config;
+        let (command_tx, command_rx, command_wake) = CommandTx::channel();
         let queue: MsgQueue = Rc::new(RefCell::new(VecDeque::new()));
         let accepting_messages = Rc::new(Cell::new(true));
+        let wake_on_dispatch = Rc::new(Cell::new(false));
         let dispatcher = {
             let queue = queue.clone();
             let accepting_messages = accepting_messages.clone();
+            let wake_on_dispatch = wake_on_dispatch.clone();
+            let wake = command_wake.clone();
             Dispatcher::new(move |scope, msg| {
                 if accepting_messages.get() {
                     queue.borrow_mut().push_back((scope, msg));
+                    if wake_on_dispatch.get() {
+                        wake.notify();
+                    }
                 }
             })
         };
-
-        let (command_tx, command_rx, command_wake) = CommandTx::channel();
         let quit = Rc::new(Cell::new(false));
 
         let focus = Rc::new(FocusContext::default());
@@ -337,6 +343,9 @@ where
             devtools_request,
             title_request: Rc::default(),
             host_default_background: Rc::default(),
+            host: Default::default(),
+            host_cell: Default::default(),
+            host_surface_limit: Default::default(),
             host_drag_and_drop: Rc::default(),
             #[cfg(feature = "devtools")]
             devtools_metrics,
@@ -368,6 +377,7 @@ where
             },
         );
 
+        env.host.set_wake(command_wake.clone());
         // A drag's file contents are read off the UI thread; reaching the outbox wakes the loop.
         {
             let wake = command_wake.clone();
@@ -390,6 +400,7 @@ where
             command_tx,
             command_rx,
             command_wake,
+            wake_on_dispatch,
             accepting_messages,
             initialized: false,
             unmounted: false,
@@ -464,6 +475,7 @@ where
     }
 
     #[cfg(test)]
+    #[cfg(test)]
     pub(crate) fn new_test(
         component: C,
         props: C::Properties,
@@ -483,6 +495,7 @@ where
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn new_test_with_clock(
         component: C,
         props: C::Properties,
@@ -509,6 +522,7 @@ where
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn new_test_transcript(
         component: C,
         props: C::Properties,
@@ -628,12 +642,29 @@ where
         self.lifecycle_updates.pop_front()
     }
 
+    /// Queue messages from other threads until `limit` are queued. Returns whether there may be
+    /// more of them.
+    pub(crate) fn queue_commands(&mut self, limit: usize) -> bool {
+        let mut queue = self.queue.borrow_mut();
+        while queue.len() < limit
+            && let Ok((scope, msg)) = self.command_rx.try_recv()
+        {
+            queue.push_back((scope, msg));
+        }
+        let full = queue.len() >= limit;
+        drop(queue);
+        self.ctx.env().host.deliver();
+        full
+    }
+
     pub(crate) fn drain_commands(&mut self) {
         let mut queue = self.queue.borrow_mut();
         while let Ok((scope, msg)) = self.command_rx.try_recv() {
             let msg: Box<dyn Any> = msg;
             queue.push_back((scope, msg));
         }
+        drop(queue);
+        self.ctx.env().host.deliver();
     }
 
     pub(crate) fn wait_for_command(&mut self, timeout: std::time::Duration) -> bool {
@@ -746,12 +777,35 @@ where
         (self.deliver_host_drag_and_drop(event), false)
     }
 
+    /// Tell the app of files dropped on its host.
+    pub(crate) fn on_files_dropped(&mut self, paths: &[std::path::PathBuf]) -> UpdateLevel {
+        self.ctx.set_active_theme(&self.theme);
+        let update = self.component.on_files_dropped(paths, &mut self.ctx);
+        self.run_root_update(update)
+    }
+
+    /// Ask the app what to do about its host being closed.
+    pub(crate) fn on_close_requested(&mut self) -> UpdateLevel {
+        self.ctx.set_active_theme(&self.theme);
+        let update = self.component.on_close_requested(&mut self.ctx);
+        self.run_root_update(update)
+    }
+
     fn deliver_host_drag_and_drop(&mut self, event: crate::dnd::TaggedEvent) -> UpdateLevel {
         self.ctx.set_active_theme(&self.theme);
         #[cfg(unix)]
-        let cell = crate::app::input::pixel_mouse::cell_size();
+        let terminal = crate::app::input::pixel_mouse::cell_size();
         #[cfg(not(unix))]
-        let cell = None;
+        let terminal = None;
+        let host = self.ctx.env().host_cell.get();
+        let cell = host
+            .and_then(|cell| {
+                Some((
+                    u16::try_from(cell.width).ok()?,
+                    u16::try_from(cell.height).ok()?,
+                ))
+            })
+            .or(terminal);
         let event = crate::dnd::host::host_event(event, cell, |x, y| self.tree.keyed_at(x, y));
         let update = self.component.on_host_drag_and_drop(event, &mut self.ctx);
         self.run_root_update(update)
@@ -913,6 +967,8 @@ where
         focused_key: Option<&Key>,
         hovered: Option<NodeId>,
     ) {
+        #[cfg(feature = "image")]
+        let _cells = crate::widgets::internal::layout_on_cells(self.ctx.env().host_cell.get());
         self.set_root_viewport(bounds);
         self.ctx.set_active_theme(&self.theme);
         self.focus
@@ -1086,6 +1142,8 @@ where
             return false;
         }
 
+        #[cfg(feature = "image")]
+        let _cells = crate::widgets::internal::layout_on_cells(self.ctx.env().host_cell.get());
         self.set_root_viewport(bounds);
         self.focus
             .update_from_tree(&self.tree, focused, focused_key);
@@ -1141,6 +1199,8 @@ where
             return true;
         }
 
+        #[cfg(feature = "image")]
+        let _cells = crate::widgets::internal::layout_on_cells(self.ctx.env().host_cell.get());
         self.set_root_viewport(viewport);
         self.hover.begin_scoped_view(&self.tree, hovered, scopes);
 
@@ -1927,10 +1987,7 @@ mod tests {
     }
 
     fn bubble_key_event() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char('k'),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char('k'), KeyMods::default())
     }
 
     #[test]

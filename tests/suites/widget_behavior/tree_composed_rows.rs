@@ -170,10 +170,7 @@ fn click(backend: &mut TestBackend<ComposedTree>, x: u16, y: u16) {
 }
 fn key(backend: &mut TestBackend<ComposedTree>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .unwrap();
     backend.render();
 }

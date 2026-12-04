@@ -18,6 +18,7 @@ use ratatui::layout::Position;
 use ratatui::style::{Color as RColor, Modifier};
 
 use super::{CursorTrailFill, Vec2};
+use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
 use crate::style::Color;
 
 /// Glyph masks are 8x8 samples per cell.
@@ -939,7 +940,7 @@ fn smooth(
         }
         Fit::Glyph { symbol, fg, bg } => {
             cell.set_char(symbol);
-            cell.modifier = Modifier::empty();
+            clear_modifiers(cell);
             cell.fg = blend(under, trail, fg * strength);
             cell.bg = blend(under, trail, bg * strength);
         }
@@ -966,13 +967,13 @@ fn blocky(cell: &mut Cell, mask: u64, under: Option<(u8, u8, u8)>, color: RColor
             }
             None => {
                 cell.set_char('█');
-                cell.modifier = Modifier::empty();
+                clear_modifiers(cell);
                 cell.fg = color;
             }
         },
         Match::Glyph { symbol, inverted } => {
             cell.set_char(symbol);
-            cell.modifier = Modifier::empty();
+            clear_modifiers(cell);
             match (inverted, under_color) {
                 (true, Some(under)) => {
                     cell.fg = under;

@@ -142,10 +142,7 @@ fn rows_keep_their_tree_indices_across_a_gap() {
         assert_eq!(*backend.state(), Some(1), "composed={composed}");
         assert!(backend.focus_key(&"groups".into()));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Down,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
             .unwrap();
         backend.render();
         assert_eq!(
@@ -207,10 +204,7 @@ fn page(composed: bool) -> Vec<usize> {
         KeyCode::PageUp,
     ] {
         backend
-            .send_key(KeyEvent {
-                code,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(code, KeyMods::NONE))
             .unwrap();
         backend.render();
         seen.push(backend.state().expect("paging selects a row"));

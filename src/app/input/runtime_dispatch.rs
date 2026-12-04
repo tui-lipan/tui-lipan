@@ -25,7 +25,7 @@ use crate::app::interaction_state::DirtyLevel;
 use crate::app::interaction_state::HexPendingEdit;
 use crate::clipboard::{ClipboardConfig, ClipboardService};
 use crate::core::element::Key;
-use crate::core::event::{KeyCode, KeyEvent};
+use crate::core::event::{KeyCode, KeyEvent, KeyEventKind};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::tag::Tag;
 use crate::runtime::BubbleKeyResult;
@@ -62,12 +62,12 @@ impl RuntimeKeyDispatchState {
 
     /// Ownership maintenance: a fresh press, or any other key, ends the previous hold. Runs for
     /// every key event before any sink (including a `KeyCapture`) can consume it.
-    pub(crate) fn release_stale_hold(&mut self, key: KeyEvent, repeat: bool) {
-        if !repeat
+    pub(crate) fn release_stale_hold(&mut self, key: KeyEvent) {
+        if key.kind != KeyEventKind::Repeat
             || self
                 .held_shortcut
                 .as_ref()
-                .is_some_and(|held| held.key() != key)
+                .is_some_and(|held| !held.key().same_chord(&key))
         {
             self.held_shortcut = None;
         }
@@ -81,14 +81,13 @@ impl RuntimeKeyDispatchState {
     pub(crate) fn dispatch_held_repeat(
         &mut self,
         key: KeyEvent,
-        repeat: bool,
         commands_allowed: bool,
         registry: &CommandRegistry,
     ) -> bool {
         let Some(held) = self.held_shortcut.take() else {
             return false;
         };
-        if !repeat || held.key() != key {
+        if key.kind != KeyEventKind::Repeat || !held.key().same_chord(&key) {
             return false;
         }
         if commands_allowed {

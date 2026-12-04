@@ -196,8 +196,9 @@ pub use drag_drop::{
 };
 pub use draggable_tab_bar::{
     DragReorderMode, DraggableTab, DraggableTabActionEvent, DraggableTabBar,
-    DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent, DraggableTabHitPart,
-    DraggableTabKind, DraggableTabReorderEvent, DraggableTabTransferEvent,
+    DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent,
+    DraggableTabDragEndEvent, DraggableTabDragPayload, DraggableTabDragStartEvent,
+    DraggableTabHitPart, DraggableTabKind, DraggableTabReorderEvent, DraggableTabTransferEvent,
 };
 pub use effect_scope::EffectScope;
 pub use er_diagram::{ErAttribute, ErCardinality, ErDiagram, ErDiagramTheme, ErEntity, ErRelation};
@@ -310,17 +311,18 @@ pub use terminal::TerminalPtyHandoff;
 pub use terminal::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, ForwardedMouseEvent,
     HistoryRead, HistoryReadError, HistoryReadFrame, HistoryReadRow, HistoryReadStep,
-    KittyKeyboardFlags, MouseEncoding, MouseMode, MouseModeState, MouseReportError,
-    MouseReportGeometry, ProgramStatusCause, ProgramStatusEvent, ProgramStatusRecord,
-    ProgramStatusSnapshot, ProgramStatusState, ScrollbackLineage, SemanticMark, SemanticMarkKind,
-    Terminal, TerminalBuffer, TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget,
-    TerminalColorPalette, TerminalCommandPhase, TerminalContextMenuPolicy, TerminalCopyMode,
-    TerminalDecoration, TerminalHyperlink, TerminalInputEvent, TerminalInputKind, TerminalKeyModes,
-    TerminalLinkEvent, TerminalLinkKind, TerminalLogicalLine, TerminalPasteEvent,
-    TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalPos, TerminalPty, TerminalPtyConfig,
-    TerminalPtyError, TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats,
-    TerminalRenderSnapshot, TerminalScreen, TerminalScreenHandle, TerminalSelection,
-    TerminalSelectionEvent, TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition,
+    KittyKeyboardFlags, ModifyOtherKeys, MouseEncoding, MouseMode, MouseModeState,
+    MouseReportError, MouseReportGeometry, ProgramStatusCause, ProgramStatusEvent,
+    ProgramStatusRecord, ProgramStatusSnapshot, ProgramStatusState, ScrollbackLineage,
+    SemanticMark, SemanticMarkKind, Terminal, TerminalBuffer, TerminalCellSize,
+    TerminalClipboardEvent, TerminalClipboardTarget, TerminalColorPalette, TerminalCommandPhase,
+    TerminalContextMenuPolicy, TerminalCopyMode, TerminalDecoration, TerminalHyperlink,
+    TerminalInputEvent, TerminalInputKind, TerminalKeyEncoder, TerminalKeyModes, TerminalLinkEvent,
+    TerminalLinkKind, TerminalLogicalLine, TerminalPasteEvent, TerminalPasteShortcutBehavior,
+    TerminalPathFilter, TerminalPos, TerminalPty, TerminalPtyConfig, TerminalPtyError,
+    TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats, TerminalRenderSnapshot,
+    TerminalScreen, TerminalScreenHandle, TerminalSelection, TerminalSelectionEvent,
+    TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition, TerminalUnderline,
     TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource, absolute_line,
     encode_mouse_event, encode_paste, focus_sequences, from_viewport, key_event_to_bytes,
     mouse_event_to_bytes, paste_sequences, rebase_selection, terminal_selection_text, to_viewport,

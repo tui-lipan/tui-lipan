@@ -55,11 +55,8 @@ pub(crate) fn short_type_name(full: &str) -> String {
 
 #[cfg(feature = "devtools")]
 thread_local! {
-    static MEMO_HIT_COUNT: Cell<u32> = const { Cell::new(0) };
-    static MEMO_MISS_COUNT: Cell<u32> = const { Cell::new(0) };
-    static MEMO_MISS_REASONS: RefCell<Vec<(MemoMissReason, u32)>> = const { RefCell::new(Vec::new()) };
-    static FRAME_DIAGNOSTICS_ENABLED: Cell<bool> = const { Cell::new(false) };
-    static VIEW_TIMINGS: RefCell<Vec<ViewTimingSample>> = const { RefCell::new(Vec::new()) };
+    static FRAME_DIAGNOSTICS: RefCell<FrameDiagnostics> =
+        const { RefCell::new(FrameDiagnostics::new()) };
 }
 
 /// One exclusive `view()` sample collected during a frame.
@@ -81,25 +78,21 @@ const VIEW_TIMING_CAP: usize = 512;
 /// counters.
 #[cfg(feature = "devtools")]
 pub(crate) fn set_frame_diagnostics_enabled(enabled: bool) {
-    FRAME_DIAGNOSTICS_ENABLED.with(|flag| flag.set(enabled));
+    FRAME_DIAGNOSTICS.with_borrow_mut(|frame| frame.enabled = enabled);
 }
 
 #[cfg(feature = "devtools")]
 pub(crate) fn frame_diagnostics_enabled() -> bool {
-    FRAME_DIAGNOSTICS_ENABLED.with(|flag| flag.get())
+    FRAME_DIAGNOSTICS.with_borrow(|frame| frame.enabled)
 }
 
 #[cfg(feature = "devtools")]
 pub(crate) fn record_view_timing(scope: ScopeId, name: Arc<str>, duration: std::time::Duration) {
-    if !frame_diagnostics_enabled() {
-        return;
-    }
-    VIEW_TIMINGS.with(|timings| {
-        let mut timings = timings.borrow_mut();
-        if timings.len() >= VIEW_TIMING_CAP {
+    FRAME_DIAGNOSTICS.with_borrow_mut(|frame| {
+        if !frame.enabled || frame.timings.len() >= VIEW_TIMING_CAP {
             return;
         }
-        timings.push(ViewTimingSample {
+        frame.timings.push(ViewTimingSample {
             scope,
             name,
             duration,
@@ -107,44 +100,37 @@ pub(crate) fn record_view_timing(scope: ScopeId, name: Arc<str>, duration: std::
     });
 }
 
-/// Frame diagnostics gathered so far, set aside while work that is not the app's runs.
+/// Frame diagnostics gathered so far, set aside while another app or the DevTools panel runs.
 #[cfg(feature = "devtools")]
-pub(crate) struct SetAsideDiagnostics {
+#[derive(Default)]
+pub(crate) struct FrameDiagnostics {
     enabled: bool,
-    hits: u32,
-    misses: u32,
-    reasons: Vec<(MemoMissReason, u32)>,
+    memo: MemoFrameStats,
     timings: Vec<ViewTimingSample>,
 }
 
-/// Take what the frame has gathered so far and stop gathering, until
-/// [`restore_frame_diagnostics`].
 #[cfg(feature = "devtools")]
-pub(crate) fn set_aside_frame_diagnostics() -> SetAsideDiagnostics {
-    let saved = SetAsideDiagnostics {
-        enabled: frame_diagnostics_enabled(),
-        hits: MEMO_HIT_COUNT.with(|count| count.replace(0)),
-        misses: MEMO_MISS_COUNT.with(|count| count.replace(0)),
-        reasons: MEMO_MISS_REASONS.with(|reasons| std::mem::take(&mut *reasons.borrow_mut())),
-        timings: take_view_timings(),
-    };
-    set_frame_diagnostics_enabled(false);
-    saved
-}
+impl FrameDiagnostics {
+    const fn new() -> Self {
+        Self {
+            enabled: false,
+            memo: MemoFrameStats {
+                hits: 0,
+                misses: 0,
+                reasons: Vec::new(),
+            },
+            timings: Vec::new(),
+        }
+    }
 
-/// Drop whatever was gathered since [`set_aside_frame_diagnostics`] and put back what it took.
-#[cfg(feature = "devtools")]
-pub(crate) fn restore_frame_diagnostics(saved: SetAsideDiagnostics) {
-    MEMO_HIT_COUNT.with(|count| count.set(saved.hits));
-    MEMO_MISS_COUNT.with(|count| count.set(saved.misses));
-    MEMO_MISS_REASONS.with(|reasons| *reasons.borrow_mut() = saved.reasons);
-    VIEW_TIMINGS.with(|timings| *timings.borrow_mut() = saved.timings);
-    set_frame_diagnostics_enabled(saved.enabled);
+    pub(crate) fn replace_current(self) -> Self {
+        FRAME_DIAGNOSTICS.replace(self)
+    }
 }
 
 #[cfg(feature = "devtools")]
 pub(crate) fn take_view_timings() -> Vec<ViewTimingSample> {
-    VIEW_TIMINGS.with(|timings| std::mem::take(&mut *timings.borrow_mut()))
+    FRAME_DIAGNOSTICS.with_borrow_mut(|frame| std::mem::take(&mut frame.timings))
 }
 
 /// Aggregated exclusive `view()` time for one component scope in a frame.
@@ -219,6 +205,7 @@ pub(crate) enum MemoDependencyKind {
     Viewport,
     Transition,
     HostTerminalColors,
+    HostCell,
     Context(&'static str),
 }
 
@@ -233,20 +220,17 @@ pub(crate) struct MemoFrameStats {
 
 #[cfg(feature = "devtools")]
 fn increment_memo_hit_counter() {
-    MEMO_HIT_COUNT.with(|count| count.set(count.get().wrapping_add(1)));
+    FRAME_DIAGNOSTICS.with_borrow_mut(|frame| frame.memo.hits = frame.memo.hits.wrapping_add(1));
 }
 
 #[cfg(feature = "devtools")]
 fn record_memo_miss(reason: MemoMissReason) {
-    // The plain miss count always accumulates (matches pre-diagnostics
-    // behavior and feeds the hit-rate line); reason bookkeeping only runs
-    // while the stats panel is actually collecting.
-    MEMO_MISS_COUNT.with(|count| count.set(count.get().wrapping_add(1)));
-    if !frame_diagnostics_enabled() {
-        return;
-    }
-    MEMO_MISS_REASONS.with(|reasons| {
-        let mut reasons = reasons.borrow_mut();
+    FRAME_DIAGNOSTICS.with_borrow_mut(|frame| {
+        frame.memo.misses = frame.memo.misses.wrapping_add(1);
+        if !frame.enabled {
+            return;
+        }
+        let reasons = &mut frame.memo.reasons;
         if let Some((_, count)) = reasons.iter_mut().find(|(r, _)| *r == reason) {
             *count = count.saturating_add(1);
         } else {
@@ -257,31 +241,13 @@ fn record_memo_miss(reason: MemoMissReason) {
 
 #[cfg(feature = "devtools")]
 pub(crate) fn take_memo_frame_stats() -> MemoFrameStats {
-    let hits = MEMO_HIT_COUNT.with(|count| {
-        let current = count.get();
-        count.set(0);
-        current
+    let mut memo = FRAME_DIAGNOSTICS.with_borrow_mut(|frame| std::mem::take(&mut frame.memo));
+    memo.reasons.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| format!("{a:?}").cmp(&format!("{b:?}")))
     });
-    let misses = MEMO_MISS_COUNT.with(|count| {
-        let current = count.get();
-        count.set(0);
-        current
-    });
-    let mut reasons = MEMO_MISS_REASONS.with(|reasons| std::mem::take(&mut *reasons.borrow_mut()));
-    if !reasons.is_empty() {
-        reasons.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| format!("{a:?}").cmp(&format!("{b:?}")))
-        });
-        if reasons.len() > 4 {
-            reasons.truncate(4);
-        }
-    }
-    MemoFrameStats {
-        hits,
-        misses,
-        reasons,
-    }
+    memo.reasons.truncate(4);
+    memo
 }
 
 #[cfg(feature = "devtools")]
@@ -332,6 +298,7 @@ pub(crate) fn memo_miss_reason_label(reason: MemoMissReason) -> String {
         MemoMissReason::DependencyChanged(MemoDependencyKind::HostTerminalColors) => {
             "dep:host-colors".into()
         }
+        MemoMissReason::DependencyChanged(MemoDependencyKind::HostCell) => "dep:host-cell".into(),
         MemoMissReason::DependencyChanged(MemoDependencyKind::Context(name)) => {
             format!("dep:ctx({})", short_type_name(name))
         }
@@ -501,6 +468,9 @@ struct ElementMetadata {
     semantic_name: Option<Arc<str>>,
     semantic_selected: Option<bool>,
     semantic_expanded: Option<bool>,
+    semantic_level: Option<usize>,
+    semantic_live: Option<crate::automation::SemanticLive>,
+    semantic_hidden: bool,
     semantic_value_sensitive: bool,
     pointer_shape: Option<crate::style::PointerShape>,
     host_drag: Option<crate::dnd::HostDragSource>,
@@ -521,6 +491,9 @@ impl ElementMetadata {
             semantic_name: self.semantic_name,
             semantic_selected: self.semantic_selected,
             semantic_expanded: self.semantic_expanded,
+            semantic_level: self.semantic_level,
+            semantic_live: self.semantic_live,
+            semantic_hidden: self.semantic_hidden,
             semantic_value_sensitive: self.semantic_value_sensitive,
             pointer_shape: self.pointer_shape,
             host_drag: self.host_drag,
@@ -551,6 +524,13 @@ impl ElementMetadata {
         if self.semantic_expanded.is_some() {
             element.semantic_expanded = self.semantic_expanded;
         }
+        if self.semantic_level.is_some() {
+            element.semantic_level = self.semantic_level;
+        }
+        if self.semantic_live.is_some() {
+            element.semantic_live = self.semantic_live;
+        }
+        element.semantic_hidden |= self.semantic_hidden;
         element.semantic_value_sensitive |= self.semantic_value_sensitive;
         element.pointer_shape = element.pointer_shape.or(self.pointer_shape);
         if element.host_drag.is_none() {
@@ -1393,6 +1373,9 @@ impl ComponentRegistry {
                 semantic_name,
                 semantic_selected,
                 semantic_expanded,
+                semantic_level,
+                semantic_live,
+                semantic_hidden,
                 semantic_value_sensitive,
                 pointer_shape,
                 host_drag,
@@ -1407,6 +1390,9 @@ impl ComponentRegistry {
                 semantic_name,
                 semantic_selected,
                 semantic_expanded,
+                semantic_level,
+                semantic_live,
+                semantic_hidden,
                 semantic_value_sensitive,
                 pointer_shape,
                 host_drag,
@@ -1544,6 +1530,9 @@ impl ComponentRegistry {
             semantic_name,
             semantic_selected,
             semantic_expanded,
+            semantic_level,
+            semantic_live,
+            semantic_hidden,
             semantic_value_sensitive,
             pointer_shape,
             host_drag,
@@ -1558,6 +1547,9 @@ impl ComponentRegistry {
             semantic_name,
             semantic_selected,
             semantic_expanded,
+            semantic_level,
+            semantic_live,
+            semantic_hidden,
             semantic_value_sensitive,
             pointer_shape,
             host_drag,
@@ -1758,6 +1750,9 @@ mod tests {
                 full_repaint: Rc::new(Cell::new(false)),
                 title_request: Default::default(),
                 host_default_background: Default::default(),
+                host: Default::default(),
+                host_cell: Default::default(),
+                host_surface_limit: Default::default(),
                 host_drag_and_drop: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
@@ -2080,6 +2075,9 @@ mod tests {
                 full_repaint: Rc::new(Cell::new(false)),
                 title_request: Default::default(),
                 host_default_background: Default::default(),
+                host: Default::default(),
+                host_cell: Default::default(),
+                host_surface_limit: Default::default(),
                 host_drag_and_drop: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
@@ -2313,6 +2311,9 @@ mod tests {
                 full_repaint: Rc::new(Cell::new(false)),
                 title_request: Default::default(),
                 host_default_background: Default::default(),
+                host: Default::default(),
+                host_cell: Default::default(),
+                host_surface_limit: Default::default(),
                 host_drag_and_drop: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
