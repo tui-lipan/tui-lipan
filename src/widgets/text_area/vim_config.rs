@@ -71,10 +71,7 @@ impl TextAreaVimKeymap {
             return key;
         };
 
-        KeyEvent {
-            code: KeyCode::Char(binding.command),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char(binding.command), KeyMods::NONE)
     }
 }
 

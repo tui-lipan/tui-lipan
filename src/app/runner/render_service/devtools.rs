@@ -139,7 +139,7 @@ impl<C: Component> AppRunner<C> {
         self.devtools_state
             .borrow_mut()
             .push_frame_metrics(crate::devtools::FrameMetrics {
-                timestamp: Instant::now(),
+                timestamp: self.clock_now(),
                 dirty_level: dirty_level_label(draw_mode).to_string(),
                 total_duration,
                 reconcile_duration,
@@ -170,16 +170,13 @@ impl<C: Component> AppRunner<C> {
         self.devtools_input_frame = dirty.devtools_input_only();
     }
 
-    /// How long until the panel should be rebuilt on its own: `Some(ZERO)` when due now, `None`
-    /// when it shows everything there is to show and nothing needs to wake the loop for it.
-    ///
-    /// Folds in the staleness sources that are polled rather than pushed: app metric rows the host
-    /// published and frame samples ageing out of the FPS window.
+    /// Note what made the panel stale without anyone saying so: app metric rows the host published
+    /// and frame samples ageing out of the FPS window.
     #[cfg(feature = "devtools")]
-    pub(crate) fn devtools_panel_refresh_wait(&mut self, now: Instant) -> Option<Duration> {
+    pub(crate) fn note_devtools_staleness(&mut self, now: Instant) {
         let mut state = self.devtools_state.borrow_mut();
         if !state.visible {
-            return None;
+            return;
         }
         if state.app_metrics.take_changed() && state.is_app_tab_active() {
             self.devtools_panel_stale = true;
@@ -187,19 +184,28 @@ impl<C: Component> AppRunner<C> {
         if state.expire_fps_samples(now) && state.is_stats_tab_active() {
             self.devtools_panel_stale = true;
         }
+    }
+
+    /// When the panel should be rebuilt on its own, `now` or earlier being at once, and `None` when
+    /// it shows everything there is to show.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn devtools_panel_due(&self, now: Instant) -> Option<Instant> {
+        let state = self.devtools_state.borrow();
+        if !state.visible {
+            return None;
+        }
         if self.devtools_panel_refresh_now {
-            return Some(Duration::ZERO);
+            return Some(now);
         }
         if self.devtools_panel_stale {
-            let due = self
-                .devtools_panel_refreshed_at
-                .map_or(now, |at| at + DEVTOOLS_PANEL_REFRESH_INTERVAL);
-            return Some(due.saturating_duration_since(now));
+            return Some(
+                self.devtools_panel_refreshed_at
+                    .map_or(now, |at| at + DEVTOOLS_PANEL_REFRESH_INTERVAL),
+            );
         }
         state
             .next_fps_expiry()
             .filter(|_| state.is_stats_tab_active())
-            .map(|expiry| expiry.saturating_duration_since(now))
     }
 
     /// Rebuild the DevTools panel alone and repaint only the cells it covers.
@@ -209,16 +215,16 @@ impl<C: Component> AppRunner<C> {
     /// neither repainted nor compared. Anything that rules out a partial repaint falls back to an
     /// ordinary draw of the tree. The frame is DevTools' own work: it records no metrics.
     #[cfg(feature = "devtools")]
-    pub(crate) fn render_devtools_panel_refresh(
+    pub(crate) fn render_devtools_panel_refresh<S: super::Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
     ) -> crate::Result<()> {
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
             return Ok(());
         }
         self.devtools_panel_stale = false;
         self.devtools_panel_refresh_now = false;
-        self.devtools_panel_refreshed_at = Some(Instant::now());
+        self.devtools_panel_refreshed_at = Some(self.clock_now());
         // The host is shown DevTools' cells, not an app frame: paint observers, captures and frame
         // pacing must not count it, so the app frame state this iteration had is put back after.
         let app_frame_rendered = self.frame_rendered;
@@ -227,10 +233,10 @@ impl<C: Component> AppRunner<C> {
         let _log_guard = crate::debug::suppress_devtools_log();
         self.devtools_metrics_suppressed = true;
         // What the app's frame has gathered so far stays its own, and the panel adds nothing.
-        let diagnostics = crate::core::nested::set_aside_frame_diagnostics();
-        let result = self.refresh_devtools_panel(terminal);
+        let diagnostics = crate::core::nested::FrameDiagnostics::default().replace_current();
+        let result = self.refresh_devtools_panel(screen);
         self.core.finish_layout_frame();
-        crate::core::nested::restore_frame_diagnostics(diagnostics);
+        diagnostics.replace_current();
         self.devtools_metrics_suppressed = false;
         self.frame_rendered = app_frame_rendered;
         self.host_frame_presented = app_frame_presented;
@@ -238,14 +244,11 @@ impl<C: Component> AppRunner<C> {
     }
 
     #[cfg(feature = "devtools")]
-    fn refresh_devtools_panel(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> crate::Result<()> {
+    fn refresh_devtools_panel<S: super::Screen>(&mut self, screen: &mut S) -> crate::Result<()> {
         let Some(scope) = self.core.extra_root_scope() else {
-            return self.render(terminal);
+            return self.render(screen);
         };
-        let size = terminal.size()?;
+        let size = screen.size()?;
         let bounds = self.content_bounds(size.width, size.height);
         self.sync_runtime_overlay_bounds(size.width, size.height);
         let before = self.devtools_panel_rect();
@@ -259,25 +262,26 @@ impl<C: Component> AppRunner<C> {
                 self.mouse.hovered,
             )
         {
-            return self.render(terminal);
+            return self.render(screen);
         }
-        self.settle_after_reconcile()?;
+        self.settle_after_reconcile();
+        self.core.commit_checked(self.core.ctx.viewport())?;
         if self.skip_draw {
             return Ok(());
         }
-        let frame_area = terminal.get_frame().area();
+        let frame_area = screen.area();
         let areas: Vec<_> = [before, self.devtools_panel_rect()]
             .into_iter()
             .flatten()
             .collect();
         match self.plan_area_damage(&areas, frame_area) {
-            Ok(plan) => self.draw_row_damage(terminal, &plan)?,
+            Ok(plan) => screen.draw_rows(self, &plan)?,
             Err(super::row_damage::DamageRejection::NothingVisible) => {}
             Err(_) => {
-                self.draw_current_tree(terminal, DrawMode::LayoutOnly)?;
+                self.draw_current_tree(screen, DrawMode::LayoutOnly)?;
             }
         }
-        self.sync_mouse_motion_capture(terminal)?;
+        screen.sync_mouse_motion(self)?;
         Ok(())
     }
 

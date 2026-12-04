@@ -174,19 +174,43 @@ impl VisibilityAnimation {
         self.slide != (0.0, 0.0)
     }
 
+    /// Paint offset, in fractional cells, of content `width` by `height` at visibility `progress`.
+    pub(crate) fn slide_offset_fractional(
+        &self,
+        progress: f32,
+        width: u16,
+        height: u16,
+    ) -> (f32, f32) {
+        let hidden = 1.0 - progress.clamp(0.0, 1.0);
+        (
+            self.slide.0 * f32::from(width) * hidden,
+            self.slide.1 * f32::from(height) * hidden,
+        )
+    }
+
     /// Paint offset, in cells, of content `width` by `height` at visibility `progress`.
     pub(crate) fn slide_offset_cells(&self, progress: f32, width: u16, height: u16) -> (i16, i16) {
-        let hidden = 1.0 - progress.clamp(0.0, 1.0);
-        let cells = |fraction: f32, extent: u16| {
-            (fraction * f32::from(extent) * hidden)
+        let (dx, dy) = self.slide_offset_fractional(progress, width, height);
+        let cells = |offset: f32| {
+            offset
                 .round()
                 .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
         };
-        (cells(self.slide.0, width), cells(self.slide.1, height))
+        (cells(dx), cells(dy))
     }
 
     pub(crate) fn paints_effect(&self) -> bool {
         self.effect.is_some()
+    }
+
+    /// Whether this recipe's custom effect reads the backdrop beneath the overlay while
+    /// animating. Keeping such an overlay merged even once settled avoids flipping `1 <-> 2`
+    /// surfaces (and paying full-surface conversions) on settle and close.
+    pub(crate) fn uses_backdrop_effect(&self) -> bool {
+        let probe = VisibilityAnimationContext::new(0.5, VisibilityAnimationPhase::Entering);
+        self.effect
+            .as_ref()
+            .is_some_and(|effect| effect(probe).uses_backdrop())
     }
 
     pub(crate) fn effect_at(&self, context: VisibilityAnimationContext) -> Option<VisualEffect> {

@@ -1,0 +1,334 @@
+# Hosting
+
+A host shows a tui-lipan app somewhere other than a terminal. `tui_lipan::host` holds the types
+it works with.
+
+## Driving an app
+
+A `HostedApp` is an app whose loop is the host's. It stays on the thread it was made on.
+
+```rust,no_run
+use std::sync::Arc;
+use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome, Wait};
+use tui_lipan::prelude::*;
+
+fn drive<C: Component<Properties = ()>>(
+    component: C,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    mut next_event: impl FnMut(Wait) -> Option<HostEvent>,
+    mut present: impl FnMut(&tui_lipan::host::PresentationFrame<'_>) -> PresentOutcome,
+) -> tui_lipan::Result<()> {
+    let cell = PixelSize { width: 10, height: 20 };
+    let mut app = HostedApp::new(App::new(), component, (), HostProfile::new(80, 24, cell), ())?;
+    app.set_waker(wake);
+    loop {
+        match app.advance()? {
+            Wait::Exit => return Ok(()),
+            Wait::Now => {
+                if let Some(frame) = app.frame()? {
+                    let generation = frame.generation;
+                    let outcome = present(&frame);
+                    app.presented(generation, outcome);
+                }
+            }
+            wait => {
+                if let Some(event) = next_event(wait) {
+                    app.dispatch(event);
+                }
+            }
+        }
+    }
+}
+```
+
+`cargo run --example hosted` is a whole host without a window.
+
+- `advance` handles what was dispatched, runs what is due and says what to wait for. Advance again
+  after dispatching, after a wake, after a frame, and when `Wait::Until` has come. `Wait::Idle` means
+  nothing happens without an event or a wake: there is nothing to poll.
+- Events dispatched together are handled together. A burst of keys is one frame, in which each key
+  acted on what the one before it produced; motion and resizes come to their last.
+- A frame is the app's, not a copy, so its outcome is reported once it is let go. Until a frame is
+  `Presented`, what it changed is part of the next. After `Lost`, the next frame is damaged whole.
+- The waker can be called from any thread, and is called once until the app is advanced.
+- A command that runs on the app's thread (`Command::on_ui_thread`) runs inside `advance`, and the
+  host is not answered until it returns. Keep such work short, or the window stops responding.
+- Dropping the app unmounts it. What it asked of other threads is not waited for.
+- With `ClockMode::Controlled`, time passes by `advance_clock` alone: nothing moves, and no held
+  frame comes due, until the host lets it.
+
+## Services
+
+`HostServices` is what a host can do besides showing frames: clipboard, title, pointer shape, the area
+text is entered at (for an input method), notifications, URLs, the bell, colors, drag and drop. Every
+method says `ServiceError::Unsupported` unless the host implements it; `()` is a host with none.
+The runtime tells it the title, pointer and caret area after the frame that changed them.
+
+`ctx.host().activate(token, callback)` asks the window host to activate an existing window. Pass
+the compositor's launch token when a launcher supplies one. The callback reports whether the
+window gained focus or the host requested attention. Terminal hosts report `Unsupported`. Programs
+in panes cannot request activation.
+
+What another program has a say in is answered through a `Reply`: clipboard reads and writes,
+notifications and URLs. A host answers at once or later, once, from any thread, and the answer wakes
+the app. A reply dropped without an answer says that the host failed. A host decides how long it waits
+for another program, and never waits in the call.
+
+A paste happens when the clipboard answers, in the widget that asked and only while that has the
+focus. Keys typed meanwhile wait behind it, for five seconds at most. The app is told of the input
+that pasted once, as if the clipboard had answered at once. Only a paste waits: what an app reads
+itself through `ctx.clipboard()` fails.
+
+An app asks through `ctx.host()`:
+
+```rust
+use tui_lipan::host::{Notification, ServiceResult};
+use tui_lipan::prelude::*;
+
+fn finished<C: Component>(
+    ctx: &Context<C>,
+    url_from_a_pane: &str,
+    opened: Callback<ServiceResult>,
+) -> ServiceResult {
+    ctx.host().notify(&Notification::new("Build", "Finished"))?;
+    ctx.host().for_pane().on_done(opened).open_url(url_from_a_pane)
+}
+```
+
+`Ok` means the request was let through. What came of it goes to `on_done`.
+`ctx.host().read_clipboard(..)` reads the clipboard on any host; `ctx.clipboard().read()` only where
+the answer comes at once, as in a terminal. Use `read_clipboard_content` when you can use
+files or images as well as text. It checks files first, then an image, then text.
+
+`for_pane()` is for what a program in a pane wants: a link it printed, the title, bell or
+notification it asked for, text it copies. `App::pane_policy` says what of that the host ever hears
+of (URLs and the title by default, not notifications nor the bell), and
+`ClipboardConfig::enable_osc52` whether panes may copy. URLs are `http`, `https` or `mailto` whoever
+asks, and control characters never reach the host. A host does not check any of this again.
+
+In a terminal, URLs open with the system's opener, the bell is BEL and a notification OSC 777.
+`App::terminal_host_services` lets an app provide those services for its terminal frontend.
+Use `for_pane().relay_clipboard` to relay an OSC 52 store to the outer terminal or host clipboard.
+`RecordingHost` writes down what it is asked; `TestBackend` has one (`take_host_calls`).
+
+A host has no terminal to hand to another program: `terminal_handoff` fails with
+`ErrorKind::Unsupported`, and OSC 52 is not written.
+
+Multi-window hosts implement `HostServices::supports_windows`, `open_window`, `focus_window`, and
+`close_window` (terminals answer `ServiceError::Unsupported`). An app asks through
+`ctx.host().open_window(WindowRequest::component(app, component, props).title("..."), on_opened)`
+(or `WindowRequest::opaque(value)` for custom embedders), then brings a window forward or closes it
+with `ctx.host().focus_window(id)` / `ctx.host().close_window(id)`. Each OS window runs its own
+`HostedApp` (type-erased via `BoxedHostedApp`); panes are always refused (`for_pane()`).
+
+## Events
+
+A `HostEvent` is something that happened to the host: a key, entered text, a paste, the pointer, a resize, focus,
+a color scheme or palette, drag and drop, a request to close. The terminal readers translate what they read to
+these, and the run loop sees nothing else of it.
+
+- `Key` carries a [`KeyEvent`](events.md#keyevent): a key went down, repeats or came up. Fill in
+  what the platform tells: the physical key, the text the key typed, which side each modifier is on
+  and the lock states. Modifiers and lock keys have codes of their own, and every event carries the
+  modifiers held.
+- `Text` is what was entered without being one key's, such as what an input method commits or a
+  key's text longer than `KeyText::CAPACITY`. It is
+  typed into the focused `Input` or `TextArea` (in Vim, where that inserts) and reaches a pane's
+  program as it is, never as a paste. No shortcut, key handler or `on_paste` sees it, and nothing else
+  takes it. When a command chord is pending with `ChordMismatchPolicy::CancelOnly`, entered
+  text cancels the chord and is consumed. Report what was entered as this or as keys, not both.
+- `Preedit` is what an input method composes. The focused `Input`, `TextArea` or terminal pane
+  shows it underlined at its caret, which moves to the start of the input method's cursor, and the
+  caret area the host is told follows it. A cursor that spans text, the clause being converted,
+  shows in the theme's text selection style. In an `Input` or `TextArea` the rest of the line moves
+  right to make room; in a pane it covers the cells after the program's cursor, as terminals draw
+  it. A blinking caret stays lit while it shows. It is never typed and never reaches a pane's program: the input
+  method commits with `Text`, and empty preedit text clears it. A preedit belongs to the widget
+  that had the focus.
+- A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
+- `Scroll` is for a trackpad or a wheel finer than its notches. Pass on what the platform says,
+  unrounded: the app adds it up for each axis, and starts over when it turns back or the target or
+  the modifiers change, the pointer leaves or a whole notch comes. `ScrollDelta::Notches` (what winit
+  calls lines) scrolls as `ScrollUp` does, `scroll_wheel_multiplier` included, once it comes to one.
+  `ScrollDelta::Pixels` scrolls one line for each cell height, or column for each cell width, whatever
+  the multiplier, and tells a program in a pane that has the mouse of a notch for each line. Positive
+  is up and left. A program is not told of horizontal scrolling. On multi-surface hosts
+  (`max_surfaces > 1`), sub-cell pixel remainders in `ScrollView`, `List`, `DocumentView` and
+  `TextArea` promote the inner viewport to a clipped surface whose `origin` moves by physical pixels
+  without damaging cells, then smoothly settle onto the nearest cell boundary when input pauses.
+- `FilesDropped` has no position, which most windows do not tell (`Component::on_files_dropped`). A
+  host that knows sends `DragAndDrop` events.
+- `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an
+  editor asks to save first and quits later, or not at all.
+- `SemanticAction` routes an assistive technology's request (activate, focus, edit or select text,
+  adjust a range, expand/collapse, scroll) targeting a `SemanticNodeId` from
+  `HostedApp::semantics()` back into the app as real input. Only call `HostedApp::semantics()`
+  when accessibility is active.
+
+## Frames
+
+A `PresentationFrame` is what to show until the next one: surfaces back to front, the cursor, and
+the background where no surface is. Pixel measures use the frame's `cell_size`.
+
+A `Surface` is a layer of cells with an origin, a clip and an opacity. One surface holding the
+whole frame is always valid. Its `cells` are a `CellGrid`, read in place:
+
+```rust
+use tui_lipan::host::{Damage, PresentationFrame};
+
+fn draw(frame: &PresentationFrame<'_>) {
+    for surface in &frame.surfaces {
+        match surface.damage {
+            Damage::Full => {
+                for row in surface.cells.rows() {
+                    for cell in row.filter(|cell| !cell.is_continuation()) {
+                        let _ = (cell.symbol(), cell.width(), cell.fg(), cell.modifiers());
+                    }
+                }
+            }
+            Damage::Rows(rows) => {
+                for damage in rows {
+                    let cells = surface.cells.row(damage.row);
+                    for cell in cells
+                        .skip(usize::from(damage.columns.start))
+                        .take(damage.columns.len())
+                    {
+                        let _ = cell.symbol();
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+- Colors are symbolic (`Reset`, named, indexed, RGB). Resolve them against the host's palette, so
+  a palette change is a repaint.
+- `modifiers().underline` is the underline's shape and `underline_color()` its color. A terminal
+  pane's shapes and colors arrive as its program asked for them.
+- `hyperlink()` names the OSC 8 link of a pane's cell. Equal means the same link. Its destination
+  was written by the program: show it, but let the app open it.
+- `is_transparent()` is true for a cell of a surface above the first that nothing painted: draw
+  nothing there, so what is below shows. A painted cell whose background is `Reset` is opaque and
+  takes the frame's background, on any surface. Cells of the first surface are never transparent.
+- Damage is relative to the last frame reported as presented. Drawing it over that frame gives the
+  new one, and it never splits a wide glyph.
+- On multi-surface hosts (`max_surfaces > 1`), an `Animated` subtree wrapping a `Terminal` pane
+  while moving or resizing (`position_transition` / `size_transition`) can promote above surface
+  `0` and below split overlays. A framed resize may use additional narrow surfaces for its moving
+  right and bottom borders. Their origins and clips animate at physical-pixel granularity inside
+  the workspace clip without repainting the terminal cells. The surface budget and painter order
+  still determine whether the pane can promote. Descendant `Terminal::on_resize` callbacks are
+  deferred until the motion settles so the PTY keeps its pre-motion size.
+  Components can check `ctx.host_surface_limit()` to opt in when the host supports multiple
+  surfaces and keep their usual layout transitions in a terminal.
+- Trackpad pixel scrolling (`ScrollDelta::Pixels`) in `Terminal` scrollback promotes the terminal's
+  viewport to a clipped surface with one row of overscan so sub-row motion moves by physical pixels
+  without converting cells, while live output keeps rendering and mouse-tracking child programs
+  continue receiving wheel bytes unless `Shift` is held.
+- Overlays (`Modal`, `CommandPalette`, `Popover`, `Toast`) and `Theme::overlay_chrome` can opt in
+  to host-drawn rounded corners and soft drop shadows via `OverlayChrome` (off by default);
+  resolved pixel values are exposed on `Surface::corner_radius` and `Surface::shadow`, and ignored
+  by terminal frontends.
+
+## Images
+
+`surface.images` holds what to draw over the surface's cells, in order. Nothing in it depends on a
+graphics protocol: terminal panes and `Image` widgets are placed alike. Cells under an image hold
+the text that is there without it.
+
+```rust
+use tui_lipan::host::{ImageScene, ImageSourceKey, ImageRevision, PixelRect};
+
+fn draw_images(
+    images: ImageScene<'_>,
+    has: impl Fn(ImageSourceKey, ImageRevision) -> bool,
+    mut upload: impl FnMut(ImageSourceKey, &[u8], usize),
+    mut draw: impl FnMut(ImageSourceKey, PixelRect, PixelRect, &[PixelRect]),
+) {
+    for image in images.placements() {
+        if !has(image.source, image.revision) {
+            let Some(source) = images.source(image.source) else {
+                continue;
+            };
+            let Some(pixels) = source.pixels() else {
+                continue;
+            };
+            upload(image.source, pixels.data(), pixels.stride());
+        }
+        draw(
+            image.source,
+            image.source_rect,
+            image.dest,
+            images.region(image.visible),
+        );
+    }
+}
+```
+
+- A `source` names one image for as long as it is shown, and its `revision` the pixels it has.
+  A source that stops showing and comes back keeps its name, so a texture kept for it a while
+  (an animation's frames, an image scrolled out and back) is drawn again without an upload.
+- `ImageScene::source` gives an `ImageSource` the host may keep while it draws the image, to read
+  the pixels again after losing its textures. Pixels are decoded once per source.
+- Draw `source_rect` scaled into `dest`, clipped to the rectangles of `visible`. Overlays and
+  whatever else was painted over the image are already taken out of them.
+- `plane` is below or above the surface's text, both above cell backgrounds.
+- What is drawn over an image can recolor it, as a modal's dimming backdrop does. The pixels stay
+  the source's own: `recolored` names areas of `dest`, from `ImageScene::recoloring`, each with a
+  recolor to apply before filtering. `ImageScene::recolor` gives its `RecolorTable`, which maps
+  a pixel's color exactly as the cells over it map a background of that color: three 256-entry
+  tables, or a cube of 64 levels a channel where the layers mix channels. Reuse an uploaded
+  recolor table by its `RecolorKey` while a backdrop animates or the source pixels change.
+- `images_changed` says whether any of this changed since the frame last presented. It is apart
+  from the cells' damage.
+- A pane's next picture, and an animated `Image` widget's next frame, come as a frame whose only
+  change is its images: nothing is painted for them while they stay where they are.
+
+The host owns GPU caching and eviction. Key textures by app, `ImageSourceKey`, and
+`ImageRevision`. Upload again when a revision changes or its texture was evicted. Key uploaded
+recolor tables by `RecolorKey` within the app and fetch a missing table from the current scene.
+Keep GPU resources referenced by a retained surface or an in-flight submission until those uses
+end. The host can evict unused entries to enforce its own budget and repopulate them from later
+scenes. Retaining an `ImageSource` also retains its CPU-side data.
+
+`TestBackend::present` paints frames like this without a runner, for tests and for trying a host
+out.
+
+## Presenting
+
+A host answers each frame by its `generation`:
+
+| `PresentOutcome` | Meaning |
+|------------------|---------|
+| `Presented` | The frame shows. Terminal presentation tokens in it are released |
+| `NotPresented` | What was shown before still is. The changes stay part of the next frame |
+| `Lost` | Nothing the host had can be relied on. The next frame is damaged in full |
+
+A frame the host has yet to answer counts as `NotPresented` once it asks for the next one.
+Only the in-flight generation accepts an acknowledgement, once.
+
+After `NotPresented`, arrange to retry when the surface is drawable again, such as on the
+next vblank, visibility change, or surface acquisition opportunity. Call `frame()` on that
+occasion even if `advance()` returns `Wait::Idle` or `Wait::Until`. The app retains the
+changes across that wait, and any newer changes can join the retry. If the surface's retained
+contents were discarded, report `Lost` for the failed frame so the app requests a full frame.
+
+
+## DevTools logs
+
+Each hosted app collects its own DevTools logs from component callbacks and framework commands.
+Use `App::devtools_config` to configure the app's panel. Logs from threads a host starts directly
+can use the process-wide debug output via `TUI_LIPAN_DEBUG`.
+
+## Accessibility
+
+A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
+and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
+with no accessible action, and `DraggableTab::semantic_description` for a tab's status.
+
+Window hosts can offer `HostServices::set_window_font` and `zoom_window`. The app queries
+`supports_window_font` before using them. Font changes reply with the unavailable family
+names so the app can report that it is using fallback. Hosts report new cell geometry with
+`HostEvent::Resize` and can use `HostedApp::request_redraw` for changes that keep the grid
+and cell dimensions intact.

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use unicode_width::UnicodeWidthStr;
 
 use crate::core::element::Element;
-use crate::style::{Align, BorderStyle, Length, Padding, Paint, Rect, RichText, Span, Style};
+use crate::style::{
+    Align, BorderStyle, Length, OverlayChrome, Padding, Paint, Rect, RichText, Span, Style,
+};
 use crate::widgets::frame::EdgeDecoration;
 use crate::widgets::text::Overflow;
 use crate::widgets::{BorderLabels, Frame, FrameLabel, Text};
@@ -37,6 +39,7 @@ pub(crate) fn copy_zone_with_right_padding(rect: Rect, right_padding: u16) -> Re
 #[derive(Clone)]
 pub struct Toast {
     pub(crate) animation: VisibilityAnimation,
+    pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) restack: Option<TransitionConfig>,
     /// Message content. For a toast built with [`Self::rich`], the plain text of its spans.
     pub message: Arc<str>,
@@ -89,6 +92,16 @@ impl Toast {
         self
     }
 
+    /// Opt in to host-drawn rounded corners and/or a soft drop shadow for this toast.
+    ///
+    /// Defaults to `None` (inherit `Theme::overlay_chrome.toast`, which itself defaults to
+    /// `None`). Pass `Some(OverlayChrome::NONE)` to force square corners and no shadow even when
+    /// the theme opts in. Ignored by terminal frontends.
+    pub fn chrome(mut self, chrome: impl Into<Option<OverlayChrome>>) -> Self {
+        self.chrome = chrome.into();
+        self
+    }
+
     /// Glide to a new place in the stack instead of jumping there.
     ///
     /// Toasts stack in arrival order, so one arriving or leaving moves the others. With this set,
@@ -106,6 +119,7 @@ impl Toast {
             rich_message: None,
             duration: 3.0,
             animation: VisibilityAnimation::new(),
+            chrome: None,
             restack: None,
             dismiss_on_click: true,
             on_click: None,

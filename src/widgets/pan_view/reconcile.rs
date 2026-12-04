@@ -37,6 +37,11 @@ pub(crate) fn reconcile_pan_view(ctx: &mut ReconcileCtx<'_>, args: PanViewReconc
         child_size.0,
         child_size.1,
     );
+    let child_size = if pan.fill_content && pan.child.is_some() {
+        (child_size.0.max(rect.w), child_size.1.max(rect.h))
+    } else {
+        child_size
+    };
     let metrics = pan_metrics(child_size.0, child_size.1, rect.w, rect.h);
 
     let (old_override, old_children) = if let NodeKind::PanView(node) = &ctx.tree.node(id).kind {

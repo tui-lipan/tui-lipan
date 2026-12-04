@@ -430,7 +430,7 @@ pub struct App {
     pub(crate) toast_placement: ToastPlacement,
     pub(crate) toast_gap: u16,
     pub(crate) toast_margin: Padding,
-    pub(crate) clipboard_config: ClipboardConfig,
+    pub(crate) clipboard_config: Option<ClipboardConfig>,
     pub(crate) keymap_path: Option<PathBuf>,
     pub(crate) framework_keymap: FrameworkKeymap,
     pub(crate) user_keymap_policy: UserKeymapPolicy,
@@ -444,6 +444,9 @@ pub struct App {
     pub(crate) text_area_newline_binding: TextAreaNewlineBinding,
     pub(crate) contrast_policy: ContrastPolicy,
     pub(crate) clipboard_provider: Option<Box<dyn ClipboardProvider>>,
+    pub(crate) pane_policy: crate::host::PanePolicy,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) terminal_host_services: Option<Box<dyn crate::host::HostServices>>,
     pub(crate) clipboard_reporter: ClipboardReporter,
     pub(crate) clipboard_error_handler: Option<ClipboardErrorHandler>,
     pub(crate) terminal_bg: Option<Color>,
@@ -469,7 +472,7 @@ impl Default for App {
             toast_placement: ToastPlacement::default(),
             toast_gap: 1,
             toast_margin: Padding::BORDER,
-            clipboard_config: ClipboardConfig::default(),
+            clipboard_config: None,
             keymap_path: None,
             framework_keymap: FrameworkKeymap::default(),
             user_keymap_policy: UserKeymapPolicy::default(),
@@ -483,6 +486,9 @@ impl Default for App {
             text_area_newline_binding: TextAreaNewlineBinding::default(),
             contrast_policy: ContrastPolicy::default(),
             clipboard_provider: None,
+            pane_policy: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            terminal_host_services: None,
             clipboard_reporter: crate::clipboard::default_clipboard_reporter(),
             clipboard_error_handler: None,
             terminal_bg: None,
@@ -649,7 +655,7 @@ impl App {
 
     /// Configure clipboard behavior.
     pub fn clipboard_config(mut self, config: ClipboardConfig) -> Self {
-        self.clipboard_config = config;
+        self.clipboard_config = Some(config);
         self
     }
 
@@ -759,6 +765,23 @@ impl App {
     /// Provide a custom clipboard provider implementation.
     pub fn clipboard_provider(mut self, provider: impl ClipboardProvider + 'static) -> Self {
         self.clipboard_provider = Some(Box::new(provider));
+        self
+    }
+
+    /// Say what programs in terminal panes may ask of the host.
+    pub fn pane_policy(mut self, policy: crate::host::PanePolicy) -> Self {
+        self.pane_policy = policy;
+        self
+    }
+
+    /// Supply the URL, notification and bell services for a terminal run. Hosted runs
+    /// use their own services. The pane policy applies in both cases.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn terminal_host_services(
+        mut self,
+        services: impl crate::host::HostServices + 'static,
+    ) -> Self {
+        self.terminal_host_services = Some(Box::new(services));
         self
     }
 

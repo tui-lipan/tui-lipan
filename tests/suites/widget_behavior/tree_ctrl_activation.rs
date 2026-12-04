@@ -208,10 +208,7 @@ fn ctrl_click_and_ctrl_enter_are_distinct_and_do_not_toggle_directories() {
         assert!(!backend.capture_frame().plain_text().contains("nested"));
         assert!(backend.focus_key(&"entries".into()));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
             .unwrap();
         backend.render();
         assert_eq!(backend.state().ctrl_activated.len(), 2);
@@ -316,10 +313,7 @@ fn ctrl_only_lists_respect_disabled_rows_and_structural_headers() {
             assert_eq!(*backend.state(), 1);
             assert!(backend.focus_key(&"entries".into()));
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::CTRL,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
                 .unwrap();
             assert_eq!(*backend.state(), 2);
         }

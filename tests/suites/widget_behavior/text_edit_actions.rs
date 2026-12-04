@@ -28,30 +28,27 @@ fn app_without_binding() -> App {
 }
 
 fn ctrl(c: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(c),
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Char(c),
+        KeyMods {
             ctrl: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 fn plain(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(code, KeyMods::default())
 }
 
 fn shift_left() -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Left,
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Left,
+        KeyMods {
             shift: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 fn send<C: Component>(backend: &mut TestBackend<C>, keys: &[KeyEvent]) {
@@ -472,14 +469,14 @@ fn vim_text_area_deletes_only_in_insert_mode() {
 fn text_area_deletes_the_current_line_and_undoes() {
     let app = app_binding(FrameworkAction::DeleteLine, "ctrl-shift-d");
     let mut backend = text_area_backend_with(app, false);
-    let ctrl_shift_d = KeyEvent {
-        code: KeyCode::Char('d'),
-        mods: KeyMods {
+    let ctrl_shift_d = KeyEvent::new(
+        KeyCode::Char('d'),
+        KeyMods {
             ctrl: true,
             shift: true,
             ..KeyMods::default()
         },
-    };
+    );
 
     send(&mut backend, &[ctrl_shift_d]);
     assert_eq!(backend.state().text(), "first");

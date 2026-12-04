@@ -435,6 +435,42 @@ impl Tabs {
         self
     }
 
+    pub(crate) fn tab_spans(
+        tabs: &[Tab],
+        divider: char,
+        overflow: TabsOverflow,
+        inner_w: usize,
+    ) -> Vec<(usize, u16, u16)> {
+        let budgets = tab_width_budgets(tabs, divider, inner_w, overflow);
+        let mut used = 0usize;
+        let mut spans = Vec::with_capacity(tabs.len());
+
+        for (i, tab) in tabs.iter().enumerate() {
+            if used >= inner_w {
+                break;
+            }
+            let remaining = budgets.as_ref().map_or_else(
+                || inner_w.saturating_sub(used).min(u16::MAX as usize),
+                |budgets| budgets.get(i).copied().unwrap_or(0) as usize,
+            );
+            let tab_width = tab_segment_width(tab.label.as_ref(), remaining);
+            spans.push((
+                i,
+                u16::try_from(used).unwrap_or(u16::MAX),
+                u16::try_from(tab_width).unwrap_or(u16::MAX),
+            ));
+            used = used.saturating_add(tab_width);
+            if used >= inner_w {
+                break;
+            }
+            if i + 1 < tabs.len() {
+                let remaining = inner_w.saturating_sub(used);
+                used = used.saturating_add(tab_divider_width(divider, remaining));
+            }
+        }
+        spans
+    }
+
     pub(crate) fn index_at_col(
         tabs: &[Tab],
         divider: char,

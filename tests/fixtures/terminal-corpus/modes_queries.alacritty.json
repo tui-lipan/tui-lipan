@@ -12,7 +12,7 @@
         "visible": true
       },
       "history_rows": 0,
-      "key_modes": "TerminalKeyModes { app_cursor: true, bracketed_paste: true, kitty_keyboard: KittyKeyboardFlags { disambiguate_escape_codes: true, report_event_types: true, report_alternate_keys: false, report_all_keys_as_escape_codes: false, report_associated_text: false } }",
+      "key_modes": "TerminalKeyModes { app_cursor: true, app_keypad: false, bracketed_paste: true, kitty_keyboard: KittyKeyboardFlags { disambiguate_escape_codes: true, report_event_types: true, report_alternate_keys: false, report_all_keys_as_escape_codes: false, report_associated_text: false }, modify_other_keys: Off }",
       "marks": "[]",
       "mouse_mode": "MouseModeState { mode: ButtonEvent, encoding: Sgr, focus_events_enabled: true }",
       "responses": [
@@ -183,7 +183,7 @@
         "visible": true
       },
       "history_rows": 0,
-      "key_modes": "TerminalKeyModes { app_cursor: true, bracketed_paste: false, kitty_keyboard: KittyKeyboardFlags { disambiguate_escape_codes: false, report_event_types: false, report_alternate_keys: false, report_all_keys_as_escape_codes: false, report_associated_text: false } }",
+      "key_modes": "TerminalKeyModes { app_cursor: true, app_keypad: false, bracketed_paste: false, kitty_keyboard: KittyKeyboardFlags { disambiguate_escape_codes: false, report_event_types: false, report_alternate_keys: false, report_all_keys_as_escape_codes: false, report_associated_text: false }, modify_other_keys: Off }",
       "marks": "[]",
       "mouse_mode": "MouseModeState { mode: None, encoding: X10, focus_events_enabled: false }",
       "responses": [

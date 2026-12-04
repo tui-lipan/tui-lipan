@@ -7,6 +7,8 @@ use ratatui::widgets::{BorderType, Borders};
 use crate::app::ContrastPolicy;
 use crate::style::{BorderStyle, Color, Paint, Rect, Style};
 
+use crate::backend::ratatui_backend::cell_extras::replacing_extras;
+
 use super::colors::{from_ratatui_color, to_ratatui_color};
 use super::style_resolve::{current_render_terminal_bg, finalize_style};
 
@@ -113,7 +115,7 @@ pub(crate) fn to_ratatui_style_with_terminal_bg(
         out = out.underline_color(color);
     }
 
-    out
+    replacing_extras(out, style.underline.is_some())
 }
 
 pub(crate) fn style_paints_bg(style: Style) -> bool {

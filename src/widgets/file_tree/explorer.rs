@@ -110,6 +110,11 @@ impl ExplorerIndex {
         let mut label_matcher = Matcher::new(Config::DEFAULT);
         let mut path_matcher = Matcher::new(Config::DEFAULT.match_paths());
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+        let normalized_path_query = query.contains('\\').then(|| query.replace('\\', "/"));
+        let path_pattern = normalized_path_query
+            .as_deref()
+            .map(|q| Pattern::parse(q, CaseMatching::Smart, Normalization::Smart));
+        let path_pattern = path_pattern.as_ref().unwrap_or(&pattern);
         let allow_path_fuzzy_match = should_fuzzy_match_full_path(query);
 
         let mut hits: Vec<SearchHit> = Vec::new();
@@ -118,7 +123,7 @@ impl ExplorerIndex {
             let rank = match label_score {
                 Some(score) => (true, score),
                 None if allow_path_fuzzy_match => {
-                    match pattern.score(candidate.relative.slice(..), &mut path_matcher) {
+                    match path_pattern.score(candidate.relative.slice(..), &mut path_matcher) {
                         Some(score) => (false, score),
                         None => continue,
                     }
@@ -256,19 +261,25 @@ fn index_candidate(
 }
 
 fn relative_path(path: &str, root_path: &str, provided_paths: bool) -> String {
-    if provided_paths {
+    let relative = if provided_paths {
         let root = ProvidedPath::from_path(root_path);
-        return ProvidedPath::from_path(path)
+        ProvidedPath::from_path(path)
             .strip_prefix(&root)
             .map_or_else(
                 || path.to_string(),
                 |relative| relative.as_str().to_string(),
-            );
+            )
+    } else {
+        Path::new(path).strip_prefix(root_path).map_or_else(
+            |_| path.to_string(),
+            |relative| relative.to_string_lossy().into_owned(),
+        )
+    };
+    if relative.contains('\\') {
+        relative.replace('\\', "/")
+    } else {
+        relative
     }
-    Path::new(path).strip_prefix(root_path).map_or_else(
-        |_| path.to_string(),
-        |relative| relative.to_string_lossy().into_owned(),
-    )
 }
 
 fn should_fuzzy_match_full_path(query: &str) -> bool {
@@ -798,11 +809,13 @@ mod tests {
         let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_ref()).collect();
 
         // The tree lists directories first, so with room for one entry it shows `b_dir`.
+        let b_dir = Path::new(canonical.as_ref()).join("b_dir");
+        let inner = b_dir.join("inner.rs");
         assert_eq!(
             paths,
             [
-                format!("{canonical}/b_dir").as_str(),
-                format!("{canonical}/b_dir/inner.rs").as_str()
+                b_dir.to_string_lossy().as_ref(),
+                inner.to_string_lossy().as_ref()
             ]
         );
         assert_searchable_entries_are_loadable(&entries, true, 1);

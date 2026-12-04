@@ -225,23 +225,26 @@ mod tests {
             backend.render();
         }
 
-        let ActiveDrag::DragDrop(drag) = &backend.drag.active else {
+        let ActiveDrag::DragDrop(drag) = &backend.runner.drag.active else {
             panic!("drag should be active");
         };
         let preview = backend
+            .runner
             .core
             .tree
             .node(drag.source_id)
             .kind
             .drag_preview_child()
             .expect("element preview should be mounted");
-        let nodes = subtree(&backend.core.tree, preview);
+        let nodes = subtree(&backend.runner.core.tree, preview);
         assert!(
             nodes.len() > 1,
             "preview should contain the button and popover"
         );
         assert!(
-            nodes.iter().all(|id| backend.core.tree.node(*id).inert),
+            nodes
+                .iter()
+                .all(|id| backend.runner.core.tree.node(*id).inert),
             "every preview descendant must be inert"
         );
         let focused = backend.focused();
@@ -250,7 +253,7 @@ mod tests {
             "focus must not land inside the preview"
         );
         assert!(
-            backend.core.tree.overlay_roots().is_empty(),
+            backend.runner.core.tree.overlay_roots().is_empty(),
             "an open popover inside the preview must not become an overlay"
         );
     }
@@ -335,32 +338,35 @@ mod tests {
         backend.dispatch(ClosingMsg::Close).unwrap();
         backend.render();
 
-        let ActiveDrag::DragDrop(drag) = &backend.drag.active else {
+        let ActiveDrag::DragDrop(drag) = &backend.runner.drag.active else {
             panic!("drag should stay active while the preview modal closes");
         };
         let preview = backend
+            .runner
             .core
             .tree
             .node(drag.source_id)
             .kind
             .drag_preview_child()
             .expect("preview should stay mounted");
-        let closing = subtree(&backend.core.tree, preview).into_iter().any(|id| {
-            matches!(
-                &backend.core.tree.node(id).kind,
-                NodeKind::Portal(portal)
-                    if portal
-                        .animation
-                        .as_ref()
-                        .is_some_and(|animation| animation.is_closing())
-            )
-        });
+        let closing = subtree(&backend.runner.core.tree, preview)
+            .into_iter()
+            .any(|id| {
+                matches!(
+                    &backend.runner.core.tree.node(id).kind,
+                    NodeKind::Portal(portal)
+                        if portal
+                            .animation
+                            .as_ref()
+                            .is_some_and(|animation| animation.is_closing())
+                )
+            });
         assert!(
             closing,
             "the removed modal should be retained as a closing portal"
         );
         assert!(
-            backend.core.tree.overlay_roots().is_empty(),
+            backend.runner.core.tree.overlay_roots().is_empty(),
             "a closing portal inside the preview must not become an overlay"
         );
     }

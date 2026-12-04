@@ -2,6 +2,9 @@ use ratatui::buffer::Cell as BufferCell;
 use ratatui::style::Color as RColor;
 use ratatui::widgets::Block;
 
+use crate::backend::ratatui_backend::cell_extras::{
+    is_undecorated_for_terminal, same_terminal_decoration,
+};
 use crate::backend::ratatui_backend::common::{
     BufferSnapshot, apply_effect_style_clipped, blend_paint_over_ratatui, from_ratatui_color,
     paint_to_ratatui_bg, preserve_palette_blend, resolve_host_palette_color, to_ratatui_color,
@@ -183,10 +186,7 @@ fn paint_overlay_backdrop(
     );
 }
 pub(crate) fn is_clear_equivalent(cell: &BufferCell) -> bool {
-    cell.symbol() == " "
-        && cell.bg == RColor::Reset
-        && cell.underline_color == RColor::Reset
-        && cell.modifier.is_empty()
+    cell.symbol() == " " && cell.bg == RColor::Reset && is_undecorated_for_terminal(cell)
 }
 
 pub(crate) fn composite_overlay_opacity(
@@ -243,8 +243,7 @@ fn cells_match(cell: &BufferCell, saved: &BufferCell) -> bool {
     cell.symbol() == saved.symbol()
         && cell.fg == saved.fg
         && cell.bg == saved.bg
-        && cell.underline_color == saved.underline_color
-        && cell.modifier == saved.modifier
+        && same_terminal_decoration(cell, saved)
 }
 
 fn non_reset(color: RColor) -> Option<RColor> {

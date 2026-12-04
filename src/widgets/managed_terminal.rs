@@ -23,10 +23,14 @@
 //! For advanced use cases (custom PTY handling, multiple terminals, etc.),
 //! use the low-level [`Terminal`] widget with [`TerminalPty`] directly.
 
+mod output;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+
+use output::Taker;
 
 use crate::callback::{Callback, CommandLink};
 use crate::core::component::{Component, Context, Update};
@@ -369,6 +373,8 @@ pub enum ManagedTerminalMsg {
     PtyReady(TerminalPty),
     /// PTY event received (output, exited, error)
     PtyEvent(TerminalPtyEvent),
+    /// The program wrote something, which waits to be taken
+    PtyOutput,
     /// Terminal input event from user
     TerminalInput(TerminalInputEvent),
     /// Mouse event bytes to forward to PTY
@@ -386,6 +392,9 @@ pub enum ManagedTerminalMsg {
 /// Internal state for the managed terminal component.
 pub struct ManagedTerminalState {
     screen: Rc<RefCell<TerminalScreen>>,
+    output: Taker,
+    /// Room for what is taken next.
+    taken: Vec<u8>,
     pty: Option<TerminalPty>,
     cols: u16,
     rows: u16,
@@ -405,13 +414,11 @@ impl Component for ManagedTerminal {
         let mut screen =
             TerminalScreen::new(props.initial_rows, props.initial_cols, props.scrollback);
         screen.set_prompt_redraw_on_resize(cfg!(unix));
-        // Size images against the host's real cell, and tell the child the same thing through the
-        // PTY, so a picture the child sized for itself lands on the cells it reserved.
-        #[cfg(feature = "terminal-images")]
-        screen.set_cell_size(crate::host_cell_size());
 
         ManagedTerminalState {
             screen: Rc::new(RefCell::new(screen)),
+            output: Taker::default(),
+            taken: Vec::new(),
             pty: None,
             cols: props.initial_cols,
             rows: props.initial_rows,
@@ -424,15 +431,19 @@ impl Component for ManagedTerminal {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+        // Size images against the host's real cell, and tell the child the same thing through the
+        // PTY, so a picture the child sized for itself lands on the cells it reserved.
+        #[cfg(feature = "terminal-images")]
+        ctx.state.screen.borrow_mut().set_cell_size(cell_size(ctx));
         // Emit initial status
         if let Some(on_status) = &ctx.props.on_status {
             on_status.emit(ManagedTerminalStatus::Starting);
         }
 
         if ctx.props.auto_start {
-            let config = ctx.props.config.clone();
+            let (config, output) = (spawn_config(ctx), ctx.state.output.output());
             Update::command_only(ctx.link().command(move |link| {
-                Self::spawn_pty(link, &config);
+                Self::spawn_pty(link, config, output);
             }))
         } else {
             Update::none()
@@ -452,7 +463,9 @@ impl Component for ManagedTerminal {
                 }
                 Update::full()
             }
+            ManagedTerminalMsg::PtyOutput => Self::take_output(ctx),
             ManagedTerminalMsg::PtyEvent(event) => {
+                let _ = Self::take_output(ctx);
                 match event {
                     TerminalPtyEvent::Output(bytes) => {
                         return Self::process_output(ctx, &bytes);
@@ -544,9 +557,9 @@ impl Component for ManagedTerminal {
             }
             ManagedTerminalMsg::Start => {
                 if ctx.state.pty.is_none() {
-                    let config = ctx.props.config.clone();
+                    let (config, output) = (spawn_config(ctx), ctx.state.output.output());
                     return Update::full_with_command(ctx.link().command(move |link| {
-                        Self::spawn_pty(link, &config);
+                        Self::spawn_pty(link, config, output);
                     }));
                 }
                 Update::none()
@@ -618,6 +631,18 @@ impl Component for ManagedTerminal {
 }
 
 impl ManagedTerminal {
+    fn take_output(ctx: &mut Context<Self>) -> Update {
+        let mut taken = std::mem::take(&mut ctx.state.taken);
+        ctx.state.output.take(&mut taken);
+        let update = if taken.is_empty() {
+            Update::none()
+        } else {
+            Self::process_output(ctx, &taken)
+        };
+        ctx.state.taken = taken;
+        update
+    }
+
     fn process_output(ctx: &mut Context<Self>, bytes: &[u8]) -> Update {
         let status_before = ctx.state.status.clone();
         let screen = Rc::clone(&ctx.state.screen);
@@ -626,7 +651,7 @@ impl ManagedTerminal {
         Self::respond_to_queries(ctx, screen.drain_responses());
         for event in screen.drain_clipboard_events() {
             if matches!(event.target, TerminalClipboardTarget::Clipboard) {
-                let _ = ctx.clipboard().accept_osc52_store(&event.text);
+                let _ = ctx.host().for_pane().copy(&event.text);
             }
         }
         drop(screen);
@@ -686,19 +711,41 @@ impl ManagedTerminal {
     }
 }
 
+/// The cell a picture is measured in: the host's, however it tells.
+#[cfg(feature = "terminal-images")]
+fn cell_size(ctx: &Context<ManagedTerminal>) -> crate::widgets::TerminalCellSize {
+    match ctx.cell_size() {
+        Some(cell) => crate::widgets::TerminalCellSize::new(
+            u16::try_from(cell.width).unwrap_or(u16::MAX),
+            u16::try_from(cell.height).unwrap_or(u16::MAX),
+        ),
+        None => crate::host_cell_size(),
+    }
+}
+
+fn spawn_config(ctx: &Context<ManagedTerminal>) -> TerminalPtyConfig {
+    let config = ctx.props.config.clone();
+    #[cfg(feature = "terminal-images")]
+    let config = config.cell_size(cell_size(ctx));
+    config
+}
+
 impl ManagedTerminal {
     /// Spawn the PTY and set up event handling.
-    fn spawn_pty(link: CommandLink<ManagedTerminalMsg>, config: &TerminalPtyConfig) {
-        #[cfg_attr(not(feature = "terminal-images"), allow(unused_mut))]
-        let mut config = config.clone();
-        #[cfg(feature = "terminal-images")]
-        {
-            config = config.cell_size(crate::host_cell_size());
-        }
+    fn spawn_pty(
+        link: CommandLink<ManagedTerminalMsg>,
+        config: TerminalPtyConfig,
+        output: Arc<output::Output>,
+    ) {
         let event_link = link.clone();
 
-        match TerminalPty::spawn(config, move |event| {
-            event_link.send(ManagedTerminalMsg::PtyEvent(event));
+        match TerminalPty::spawn(config, move |event| match event {
+            TerminalPtyEvent::Output(bytes) => {
+                if output.push(&bytes) {
+                    event_link.send(ManagedTerminalMsg::PtyOutput);
+                }
+            }
+            event => event_link.send(ManagedTerminalMsg::PtyEvent(event)),
         }) {
             Ok(pty) => link.send(ManagedTerminalMsg::PtyReady(pty)),
             Err(err) => link.send(ManagedTerminalMsg::PtyEvent(TerminalPtyEvent::Error(
@@ -718,6 +765,50 @@ mod tests {
         assert_eq!(terminal.props.scroll_wheel_multiplier, Some(3));
         let terminal = ManagedTerminal::new().scroll_wheel_multiplier(0);
         assert_eq!(terminal.props.scroll_wheel_multiplier, Some(1));
+    }
+
+    #[test]
+    fn an_exit_takes_what_was_read_before_it() {
+        let props = ManagedTerminalProps {
+            auto_start: false,
+            ..Default::default()
+        };
+        let mut backend = crate::TestBackend::new_with_props(ManagedTerminal::new(), props);
+        backend.state().output.output().push(b"last words");
+        let exited = ManagedTerminalMsg::PtyEvent(TerminalPtyEvent::Exited(0));
+        backend.dispatch(exited).unwrap();
+        let screen = backend.state().screen.borrow_mut().render_snapshot();
+        assert!(screen.text.contains("last words"), "{}", screen.text);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn all_a_program_wrote_is_shown_when_it_has_exited() {
+        use std::time::Instant;
+
+        let status = Rc::new(RefCell::new(ManagedTerminalStatus::Starting));
+        let seen = status.clone();
+        let config = TerminalPtyConfig::new("/bin/sh")
+            .arg("-c")
+            .arg("seq 1 40000");
+        let terminal = ManagedTerminal::new()
+            .config(config)
+            .on_status(Callback::new(move |status| *seen.borrow_mut() = status));
+        let props = terminal.props.clone();
+        let mut backend = crate::TestBackend::new_with_props(terminal, props);
+        let started = Instant::now();
+        while !matches!(*status.borrow(), ManagedTerminalStatus::Exited(_)) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "it never exited"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            backend.pump().unwrap();
+        }
+        assert_eq!(*status.borrow(), ManagedTerminalStatus::Exited(0));
+        let screen = backend.state().screen.borrow_mut().render_snapshot();
+        let rows: Vec<_> = screen.text.lines().map(str::trim).collect();
+        assert!(rows.ends_with(&["39999", "40000", ""]), "{rows:?}");
     }
 
     #[test]
@@ -776,7 +867,7 @@ mod tests {
             UpdateLevel::TerminalGraphics
         );
         backend.render();
-        assert!(backend.core.tree.iter().any(|node| matches!(&node.kind, crate::core::node::NodeKind::Terminal(terminal) if terminal.screen.is_some())));
+        assert!(backend.runner.core.tree.iter().any(|node| matches!(&node.kind, crate::core::node::NodeKind::Terminal(terminal) if terminal.screen.is_some())));
     }
 
     #[test]

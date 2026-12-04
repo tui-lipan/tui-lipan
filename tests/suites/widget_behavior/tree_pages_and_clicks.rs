@@ -41,10 +41,7 @@ fn page_down_moves_a_composed_tree_selection_by_a_page() {
     backend.render();
     assert!(backend.focus_key(&"rows".into()));
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::PageDown,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::PageDown, KeyMods::NONE))
         .unwrap();
     backend.render();
     let selected = backend.state().expect("PageDown selects a row");
@@ -53,10 +50,7 @@ fn page_down_moves_a_composed_tree_selection_by_a_page() {
         "one page down from the first row lands about a viewport further: {selected}"
     );
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::PageUp,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::PageUp, KeyMods::NONE))
         .unwrap();
     backend.render();
     assert_eq!(*backend.state(), Some(0), "and PageUp pages back");
@@ -73,10 +67,7 @@ fn moving_down_a_composed_tree_scrolls_only_as_the_cursor_nears_the_bottom() {
     });
     backend.render();
     assert!(backend.focus_key(&"rows".into()));
-    let down = KeyEvent {
-        code: KeyCode::Down,
-        mods: KeyMods::NONE,
-    };
+    let down = KeyEvent::new(KeyCode::Down, KeyMods::NONE);
     for _ in 0..8 {
         backend.send_key(down).unwrap();
         backend.render();
@@ -90,10 +81,7 @@ fn moving_down_a_composed_tree_scrolls_only_as_the_cursor_nears_the_bottom() {
     );
     for _ in 0..3 {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Up,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
             .unwrap();
         backend.render();
     }

@@ -9,29 +9,26 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{
-    Event as CrosstermEvent, KeyCode as CrosstermKeyCode, KeyEvent as CrosstermKeyEvent,
-    KeyEventKind as CrosstermKeyEventKind, KeyEventState as CrosstermKeyEventState,
-    KeyModifiers as CrosstermKeyModifiers, MediaKeyCode as CrosstermMediaKeyCode,
-    ModifierKeyCode as CrosstermModifierKeyCode, MouseButton as CrosstermMouseButton,
-    MouseEvent as CrosstermMouseEvent, MouseEventKind as CrosstermMouseEventKind,
-};
 use termina::Parser;
 use termina::escape::csi::{Csi, Mode};
 use termina::event::{
     Event as TerminaEvent, KeyCode as TerminaKeyCode, KeyEvent as TerminaKeyEvent,
-    KeyEventKind as TerminaKeyEventKind, KeyEventState as TerminaKeyEventState,
-    MediaKeyCode as TerminaMediaKeyCode, ModifierKeyCode as TerminaModifierKeyCode,
+    KeyEventKind as TerminaKeyEventKind, ModifierKeyCode as TerminaModifierKeyCode,
     Modifiers as TerminaModifiers, MouseButton as TerminaMouseButton,
     MouseEvent as TerminaMouseEvent, MouseEventKind as TerminaMouseEventKind,
 };
 
+use crate::app::input::convert;
 use crate::app::input::pixel_mouse::{self, PointerReport};
 use crate::backend::ratatui_backend::host_input::is_hang_up;
 use crate::backend::ratatui_backend::terminal_handoff::{
     InputHandoffControl, InputHandoffSlot, register_input_handoff_control,
     unregister_input_handoff_control,
 };
+use crate::core::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, MediaKey, ModifierKey, MouseButton,
+};
+use crate::host::{HostEvent, HostPointer, HostPointerKind, HostSize};
 use crate::style::HostTerminalColors;
 use crate::style::terminal_colors::{HostColorResponseParser, build_live_color_query_batch};
 
@@ -477,7 +474,7 @@ struct WorkerInput {
     text: crate::app::input::kitty_text::KittyText,
     colors: HostColorResponseParser,
     /// The newest plain motion report of the read being dispatched. See [`WorkerInput::send`].
-    pending_motion: Option<RunnerEvent>,
+    pending_motion: Option<HostEvent>,
     pixel: PixelSwitch,
     cell_reply: CellSizeReplyScanner,
     /// Finds the host's drag-and-drop escape codes, which termina's parser drops.
@@ -510,23 +507,8 @@ enum HostReply {
     DragAndDrop(Vec<u8>),
 }
 
-fn is_pointer_report(event: &RunnerEvent) -> bool {
-    matches!(
-        event,
-        RunnerEvent::Terminal(CrosstermEvent::Mouse(_)) | RunnerEvent::Pointer { .. }
-    )
-}
-
-fn is_plain_motion(event: &RunnerEvent) -> bool {
-    let (RunnerEvent::Terminal(CrosstermEvent::Mouse(mouse))
-    | RunnerEvent::Pointer {
-        event: CrosstermEvent::Mouse(mouse),
-        ..
-    }) = event
-    else {
-        return false;
-    };
-    mouse.kind == CrosstermMouseEventKind::Moved
+fn is_plain_motion(event: &HostEvent) -> bool {
+    matches!(event, HostEvent::Pointer(pointer) if pointer.kind == HostPointerKind::Moved)
 }
 
 impl WorkerInput {
@@ -553,7 +535,10 @@ impl WorkerInput {
                 }
                 HostReply::DragAndDrop(body) => {
                     for event in self.drag_and_drop_events.push_body(&body) {
-                        if events.send(RunnerEvent::HostDragAndDrop(event)).is_err() {
+                        if events
+                            .send(RunnerEvent::Host(HostEvent::DragAndDrop(event)))
+                            .is_err()
+                        {
                             return false;
                         }
                     }
@@ -607,12 +592,12 @@ impl WorkerInput {
     fn dispatch(&mut self, events: &mpsc::Sender<RunnerEvent>) -> bool {
         let mut resized = false;
         while let Some(event) = self.parser.pop() {
-            let Some(event) = termina_runner_event(event) else {
+            let Some(event) = map_termina_event(event) else {
                 continue;
             };
-            resized |= matches!(event, RunnerEvent::Terminal(CrosstermEvent::Resize(..)));
+            resized |= matches!(event, HostEvent::Resize(_));
             // A report whose coordinates could mean either cells or pixels is not placed anywhere.
-            if self.pixel.unsure && is_pointer_report(&event) {
+            if self.pixel.unsure && matches!(event, HostEvent::Pointer(_)) {
                 continue;
             }
             if !self.send(event, events) {
@@ -669,18 +654,18 @@ impl WorkerInput {
     /// Only motion with no button held is merged. A press, a release, a drag, a wheel notch or a
     /// key each mean something on their own, so they go in order - behind the motion that came
     /// before them, so the runner still learns where the pointer was first.
-    fn send(&mut self, event: RunnerEvent, events: &mpsc::Sender<RunnerEvent>) -> bool {
+    fn send(&mut self, event: HostEvent, events: &mpsc::Sender<RunnerEvent>) -> bool {
         if is_plain_motion(&event) {
             self.pending_motion = Some(event);
             return true;
         }
-        self.flush_motion(events) && events.send(event).is_ok()
+        self.flush_motion(events) && events.send(RunnerEvent::Host(event)).is_ok()
     }
 
     fn flush_motion(&mut self, events: &mpsc::Sender<RunnerEvent>) -> bool {
         self.pending_motion
             .take()
-            .is_none_or(|motion| events.send(motion).is_ok())
+            .is_none_or(|motion| events.send(RunnerEvent::Host(motion)).is_ok())
     }
 }
 
@@ -996,7 +981,7 @@ fn finish_color_query_if_ready(
         return false;
     };
     if let Some(colors) = input.colors.finish_query(active.previous.as_ref()) {
-        let _ = events.send(RunnerEvent::HostTerminalColors(colors));
+        let _ = events.send(RunnerEvent::Host(HostEvent::Palette(colors)));
     }
     if active.refresh_pending {
         let _ = events.send(RunnerEvent::HostTerminalColorRefreshRequested);
@@ -1125,7 +1110,9 @@ impl WindowSizeWatch {
         input.ask_cell_size(&mut io::stdout());
         input.sync_pixel_mouse(&mut io::stdout());
         events
-            .send(RunnerEvent::Terminal(CrosstermEvent::Resize(columns, rows)))
+            .send(RunnerEvent::Host(HostEvent::Resize(HostSize::new(
+                columns, rows,
+            ))))
             .is_ok()
     }
 }
@@ -1282,34 +1269,11 @@ fn poll_terminal_input(
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum TerminaEventAction {
-    Input(CrosstermEvent),
-    /// A pointer position the host reported in pixels, split into cell and sub-cell parts.
-    Pointer(CrosstermEvent, (u16, u16)),
-    /// A theme report, solicited by `CSI ? 996 n` or sent on change under mode 2031.
-    ThemeReport(crate::style::ColorScheme),
-    Ignore,
-}
-
-/// What the runner should hear about a parsed host event, if anything.
-fn termina_runner_event(event: TerminaEvent) -> Option<RunnerEvent> {
-    match map_termina_event(event) {
-        TerminaEventAction::Input(event) => Some(RunnerEvent::Terminal(event)),
-        TerminaEventAction::Pointer(event, sub_cell) => {
-            Some(RunnerEvent::Pointer { event, sub_cell })
-        }
-        TerminaEventAction::ThemeReport(scheme) => Some(RunnerEvent::HostColorScheme(scheme)),
-        TerminaEventAction::Ignore => None,
-    }
-}
-
-pub(crate) fn map_termina_event(event: TerminaEvent) -> TerminaEventAction {
-    match event {
-        TerminaEvent::Key(key) => {
-            TerminaEventAction::Input(CrosstermEvent::Key(map_key_event(key)))
-        }
-        TerminaEvent::Mouse(mouse) => map_pointer_event(mouse),
+/// What the app should hear about a parsed host event, if anything.
+pub(crate) fn map_termina_event(event: TerminaEvent) -> Option<HostEvent> {
+    Some(match event {
+        TerminaEvent::Key(key) => HostEvent::Key(map_key_event(key)),
+        TerminaEvent::Mouse(mouse) => HostEvent::Pointer(map_pointer_event(mouse)),
         TerminaEvent::WindowResized(size) => {
             // The pixel dimensions ride along with every resize, which is what keeps the cell size
             // current through a font zoom rather than only at startup.
@@ -1319,21 +1283,20 @@ pub(crate) fn map_termina_event(event: TerminaEvent) -> TerminaEventAction {
                 size.pixel_width,
                 size.pixel_height,
             );
-            TerminaEventAction::Input(CrosstermEvent::Resize(size.cols, size.rows))
+            HostEvent::Resize(HostSize::new(size.cols, size.rows))
         }
-        TerminaEvent::FocusIn => TerminaEventAction::Input(CrosstermEvent::FocusGained),
-        TerminaEvent::FocusOut => TerminaEventAction::Input(CrosstermEvent::FocusLost),
-        TerminaEvent::Paste(text) => TerminaEventAction::Input(CrosstermEvent::Paste(text)),
+        TerminaEvent::FocusIn => HostEvent::Focus(true),
+        TerminaEvent::FocusOut => HostEvent::Focus(false),
+        TerminaEvent::Paste(text) => HostEvent::Paste(text),
+        // Solicited by `CSI ? 996 n` or sent on change under mode 2031.
         TerminaEvent::Csi(Csi::Mode(Mode::ReportTheme(mode))) => {
-            TerminaEventAction::ThemeReport(match mode {
+            HostEvent::ColorScheme(match mode {
                 termina::escape::csi::ThemeMode::Dark => crate::style::ColorScheme::Dark,
                 termina::escape::csi::ThemeMode::Light => crate::style::ColorScheme::Light,
             })
         }
-        TerminaEvent::Csi(_) | TerminaEvent::Osc(_) | TerminaEvent::Dcs(_) => {
-            TerminaEventAction::Ignore
-        }
-    }
+        TerminaEvent::Csi(_) | TerminaEvent::Osc(_) | TerminaEvent::Dcs(_) => return None,
+    })
 }
 
 /// A pointer report, in cells or in pixels depending on what the host was asked for.
@@ -1343,51 +1306,57 @@ pub(crate) fn map_termina_event(event: TerminaEvent) -> TerminaEventAction {
 /// `column`/`row` either way. So when the mode is on, those fields hold zero-based *pixels*, and the
 /// split has to happen here, before anything downstream can mistake one for the other.
 /// (`MouseReport::Sgr1016` models the sequence for emitting, and never arrives as input.)
-fn map_pointer_event(mouse: TerminaMouseEvent) -> TerminaEventAction {
-    let mut event = map_mouse_event(mouse);
-    match pixel_mouse::read_report(mouse.column, mouse.row) {
-        PointerReport::Cells => TerminaEventAction::Input(CrosstermEvent::Mouse(event)),
-        PointerReport::Pixels(position) => {
-            event.column = position.cell.0;
-            event.row = position.cell.1;
-            TerminaEventAction::Pointer(CrosstermEvent::Mouse(event), position.sub_cell)
-        }
+fn map_pointer_event(mouse: TerminaMouseEvent) -> HostPointer {
+    let kind = match mouse.kind {
+        TerminaMouseEventKind::Down(button) => HostPointerKind::Down(map_mouse_button(button)),
+        TerminaMouseEventKind::Up(button) => HostPointerKind::Up(map_mouse_button(button)),
+        TerminaMouseEventKind::Drag(button) => HostPointerKind::Drag(map_mouse_button(button)),
+        TerminaMouseEventKind::Moved => HostPointerKind::Moved,
+        TerminaMouseEventKind::ScrollDown => HostPointerKind::ScrollDown,
+        TerminaMouseEventKind::ScrollUp => HostPointerKind::ScrollUp,
+        TerminaMouseEventKind::ScrollLeft => HostPointerKind::ScrollLeft,
+        TerminaMouseEventKind::ScrollRight => HostPointerKind::ScrollRight,
+    };
+    let mut pointer = HostPointer {
+        modifiers: map_modifiers(mouse.modifiers),
+        ..HostPointer::new(kind, mouse.column, mouse.row)
+    };
+    if let PointerReport::Pixels(position) = pixel_mouse::read_report(mouse.column, mouse.row) {
+        (pointer.column, pointer.row) = position.cell;
+        pointer.sub_cell = Some(position.sub_cell);
     }
+    pointer
 }
 
-fn map_key_event(key: TerminaKeyEvent) -> CrosstermKeyEvent {
-    let mut state = CrosstermKeyEventState::NONE;
-    if key.state.contains(TerminaKeyEventState::KEYPAD) {
-        state.insert(CrosstermKeyEventState::KEYPAD);
-    }
-    if key.state.contains(TerminaKeyEventState::CAPS_LOCK)
-        || key.modifiers.contains(TerminaModifiers::CAPS_LOCK)
-    {
-        state.insert(CrosstermKeyEventState::CAPS_LOCK);
-    }
-    if key.state.contains(TerminaKeyEventState::NUM_LOCK)
-        || key.modifiers.contains(TerminaModifiers::NUM_LOCK)
-    {
-        state.insert(CrosstermKeyEventState::NUM_LOCK);
-    }
-
-    CrosstermKeyEvent::new_with_kind_and_state(
-        map_reported_key_code(key.code, key.kind, key.modifiers),
-        map_modifiers(key.modifiers),
-        match key.kind {
-            TerminaKeyEventKind::Press => CrosstermKeyEventKind::Press,
-            TerminaKeyEventKind::Release => CrosstermKeyEventKind::Release,
-            TerminaKeyEventKind::Repeat => CrosstermKeyEventKind::Repeat,
-        },
-        state,
-    )
+/// A terminal's key report. See [`crossterm_events::key`](crate::app::input::convert) for what a
+/// terminal does not tell.
+fn map_key_event(key: TerminaKeyEvent) -> KeyEvent {
+    use termina::event::KeyEventState;
+    let kind = match key.kind {
+        TerminaKeyEventKind::Press => KeyEventKind::Press,
+        TerminaKeyEventKind::Release => KeyEventKind::Release,
+        TerminaKeyEventKind::Repeat => KeyEventKind::Repeat,
+    };
+    let mods = map_modifiers(key.modifiers);
+    let code = map_reported_key_code(key.code, key.kind, key.modifiers);
+    let keypad = key.state.contains(KeyEventState::KEYPAD);
+    KeyEvent::new(code, mods)
+        .with_kind(kind)
+        .with_physical(keypad.then(|| convert::keypad_key(code)).flatten())
+        .with_text(convert::reported_text(code, kind, mods))
+        .with_locks(KeyLocks {
+            caps_lock: key.state.contains(KeyEventState::CAPS_LOCK)
+                || key.modifiers.contains(TerminaModifiers::CAPS_LOCK),
+            num_lock: key.state.contains(KeyEventState::NUM_LOCK)
+                || key.modifiers.contains(TerminaModifiers::NUM_LOCK),
+        })
 }
 
 fn map_reported_key_code(
     code: TerminaKeyCode,
     kind: TerminaKeyEventKind,
     modifiers: TerminaModifiers,
-) -> CrosstermKeyCode {
+) -> KeyCode {
     // Ghostty/Wayland can pair a LeftShift press (57441) with a CapsLock-coded release (57358)
     // while the release's modifier mask still contains Shift. Treat that exact release shape as
     // Shift; a real CapsLock release without Shift remains CapsLock.
@@ -1395,141 +1364,103 @@ fn map_reported_key_code(
         && matches!(code, TerminaKeyCode::CapsLock)
         && modifiers.contains(TerminaModifiers::SHIFT)
     {
-        return CrosstermKeyCode::Modifier(CrosstermModifierKeyCode::LeftShift);
+        return KeyCode::Modifier(ModifierKey::LeftShift);
     }
     // Some Kitty-protocol terminals append `:0` as the shifted alternate for a Shift release.
     // Termina 0.4 treats that zero as U+0000 and replaces the already-decoded Shift key with it,
     // so the release would never reach modifier-state tracking. REPORT_ALL_KEYS makes ordinary
     // modified text report its physical non-NUL key, which keeps this release-only repair narrow.
     if matches!(kind, TerminaKeyEventKind::Release) && matches!(code, TerminaKeyCode::Char('\0')) {
-        return CrosstermKeyCode::Modifier(CrosstermModifierKeyCode::LeftShift);
+        return KeyCode::Modifier(ModifierKey::LeftShift);
     }
     map_key_code(code)
 }
 
-fn map_key_code(code: TerminaKeyCode) -> CrosstermKeyCode {
+fn map_key_code(code: TerminaKeyCode) -> KeyCode {
     match code {
-        TerminaKeyCode::Char(ch) => CrosstermKeyCode::Char(ch),
-        TerminaKeyCode::Enter => CrosstermKeyCode::Enter,
-        TerminaKeyCode::Backspace => CrosstermKeyCode::Backspace,
-        TerminaKeyCode::Tab => CrosstermKeyCode::Tab,
-        TerminaKeyCode::Escape => CrosstermKeyCode::Esc,
-        TerminaKeyCode::Left => CrosstermKeyCode::Left,
-        TerminaKeyCode::Right => CrosstermKeyCode::Right,
-        TerminaKeyCode::Up => CrosstermKeyCode::Up,
-        TerminaKeyCode::Down => CrosstermKeyCode::Down,
-        TerminaKeyCode::Home => CrosstermKeyCode::Home,
-        TerminaKeyCode::End => CrosstermKeyCode::End,
-        TerminaKeyCode::BackTab => CrosstermKeyCode::BackTab,
-        TerminaKeyCode::PageUp => CrosstermKeyCode::PageUp,
-        TerminaKeyCode::PageDown => CrosstermKeyCode::PageDown,
-        TerminaKeyCode::Insert => CrosstermKeyCode::Insert,
-        TerminaKeyCode::Delete => CrosstermKeyCode::Delete,
-        TerminaKeyCode::KeypadBegin => CrosstermKeyCode::KeypadBegin,
-        TerminaKeyCode::CapsLock => CrosstermKeyCode::CapsLock,
-        TerminaKeyCode::ScrollLock => CrosstermKeyCode::ScrollLock,
-        TerminaKeyCode::NumLock => CrosstermKeyCode::NumLock,
-        TerminaKeyCode::PrintScreen => CrosstermKeyCode::PrintScreen,
-        TerminaKeyCode::Pause => CrosstermKeyCode::Pause,
-        TerminaKeyCode::Menu => CrosstermKeyCode::Menu,
-        TerminaKeyCode::Null => CrosstermKeyCode::Null,
-        TerminaKeyCode::Function(number) => CrosstermKeyCode::F(number),
-        TerminaKeyCode::Modifier(modifier) => {
-            CrosstermKeyCode::Modifier(map_modifier_key(modifier))
-        }
-        TerminaKeyCode::Media(media) => CrosstermKeyCode::Media(map_media_key(media)),
+        TerminaKeyCode::Char(ch) => KeyCode::Char(ch),
+        TerminaKeyCode::Enter => KeyCode::Enter,
+        TerminaKeyCode::Backspace => KeyCode::Backspace,
+        TerminaKeyCode::Tab => KeyCode::Tab,
+        TerminaKeyCode::Escape => KeyCode::Esc,
+        TerminaKeyCode::Left => KeyCode::Left,
+        TerminaKeyCode::Right => KeyCode::Right,
+        TerminaKeyCode::Up => KeyCode::Up,
+        TerminaKeyCode::Down => KeyCode::Down,
+        TerminaKeyCode::Home => KeyCode::Home,
+        TerminaKeyCode::End => KeyCode::End,
+        TerminaKeyCode::BackTab => KeyCode::BackTab,
+        TerminaKeyCode::PageUp => KeyCode::PageUp,
+        TerminaKeyCode::PageDown => KeyCode::PageDown,
+        TerminaKeyCode::Insert => KeyCode::Insert,
+        TerminaKeyCode::Delete => KeyCode::Delete,
+        TerminaKeyCode::Function(number) => KeyCode::F(number),
+        TerminaKeyCode::CapsLock => KeyCode::CapsLock,
+        TerminaKeyCode::ScrollLock => KeyCode::ScrollLock,
+        TerminaKeyCode::NumLock => KeyCode::NumLock,
+        TerminaKeyCode::PrintScreen => KeyCode::PrintScreen,
+        TerminaKeyCode::Pause => KeyCode::Pause,
+        TerminaKeyCode::Menu => KeyCode::Menu,
+        TerminaKeyCode::Media(media) => KeyCode::Media(map_media_key(media)),
+        TerminaKeyCode::Modifier(modifier) => KeyCode::Modifier(map_modifier_key(modifier)),
+        TerminaKeyCode::KeypadBegin | TerminaKeyCode::Null => KeyCode::Unidentified,
     }
 }
 
-fn map_modifiers(modifiers: TerminaModifiers) -> CrosstermKeyModifiers {
-    let mut mapped = CrosstermKeyModifiers::NONE;
-    if modifiers.contains(TerminaModifiers::SHIFT) {
-        mapped.insert(CrosstermKeyModifiers::SHIFT);
-    }
-    if modifiers.contains(TerminaModifiers::CONTROL) {
-        mapped.insert(CrosstermKeyModifiers::CONTROL);
-    }
-    if modifiers.contains(TerminaModifiers::ALT) {
-        mapped.insert(CrosstermKeyModifiers::ALT);
-    }
-    if modifiers.contains(TerminaModifiers::SUPER) {
-        mapped.insert(CrosstermKeyModifiers::SUPER);
-    }
-    if modifiers.contains(TerminaModifiers::HYPER) {
-        mapped.insert(CrosstermKeyModifiers::HYPER);
-    }
-    if modifiers.contains(TerminaModifiers::META) {
-        mapped.insert(CrosstermKeyModifiers::META);
-    }
-    mapped
-}
-
-fn map_modifier_key(modifier: TerminaModifierKeyCode) -> CrosstermModifierKeyCode {
-    match modifier {
-        TerminaModifierKeyCode::LeftShift => CrosstermModifierKeyCode::LeftShift,
-        TerminaModifierKeyCode::LeftControl => CrosstermModifierKeyCode::LeftControl,
-        TerminaModifierKeyCode::LeftAlt => CrosstermModifierKeyCode::LeftAlt,
-        TerminaModifierKeyCode::LeftSuper => CrosstermModifierKeyCode::LeftSuper,
-        TerminaModifierKeyCode::LeftHyper => CrosstermModifierKeyCode::LeftHyper,
-        TerminaModifierKeyCode::LeftMeta => CrosstermModifierKeyCode::LeftMeta,
-        TerminaModifierKeyCode::RightShift => CrosstermModifierKeyCode::RightShift,
-        TerminaModifierKeyCode::RightControl => CrosstermModifierKeyCode::RightControl,
-        TerminaModifierKeyCode::RightAlt => CrosstermModifierKeyCode::RightAlt,
-        TerminaModifierKeyCode::RightSuper => CrosstermModifierKeyCode::RightSuper,
-        TerminaModifierKeyCode::RightHyper => CrosstermModifierKeyCode::RightHyper,
-        TerminaModifierKeyCode::RightMeta => CrosstermModifierKeyCode::RightMeta,
-        TerminaModifierKeyCode::IsoLevel3Shift => CrosstermModifierKeyCode::IsoLevel3Shift,
-        TerminaModifierKeyCode::IsoLevel5Shift => CrosstermModifierKeyCode::IsoLevel5Shift,
-    }
-}
-
-fn map_media_key(media: TerminaMediaKeyCode) -> CrosstermMediaKeyCode {
+fn map_media_key(media: termina::event::MediaKeyCode) -> MediaKey {
+    use termina::event::MediaKeyCode as M;
     match media {
-        TerminaMediaKeyCode::Play => CrosstermMediaKeyCode::Play,
-        TerminaMediaKeyCode::Pause => CrosstermMediaKeyCode::Pause,
-        TerminaMediaKeyCode::PlayPause => CrosstermMediaKeyCode::PlayPause,
-        TerminaMediaKeyCode::Reverse => CrosstermMediaKeyCode::Reverse,
-        TerminaMediaKeyCode::Stop => CrosstermMediaKeyCode::Stop,
-        TerminaMediaKeyCode::FastForward => CrosstermMediaKeyCode::FastForward,
-        TerminaMediaKeyCode::Rewind => CrosstermMediaKeyCode::Rewind,
-        TerminaMediaKeyCode::TrackNext => CrosstermMediaKeyCode::TrackNext,
-        TerminaMediaKeyCode::TrackPrevious => CrosstermMediaKeyCode::TrackPrevious,
-        TerminaMediaKeyCode::Record => CrosstermMediaKeyCode::Record,
-        TerminaMediaKeyCode::LowerVolume => CrosstermMediaKeyCode::LowerVolume,
-        TerminaMediaKeyCode::RaiseVolume => CrosstermMediaKeyCode::RaiseVolume,
-        TerminaMediaKeyCode::MuteVolume => CrosstermMediaKeyCode::MuteVolume,
+        M::Play => MediaKey::Play,
+        M::Pause => MediaKey::Pause,
+        M::PlayPause => MediaKey::PlayPause,
+        M::Reverse => MediaKey::Reverse,
+        M::Stop => MediaKey::Stop,
+        M::FastForward => MediaKey::FastForward,
+        M::Rewind => MediaKey::Rewind,
+        M::TrackNext => MediaKey::TrackNext,
+        M::TrackPrevious => MediaKey::TrackPrevious,
+        M::Record => MediaKey::Record,
+        M::LowerVolume => MediaKey::LowerVolume,
+        M::RaiseVolume => MediaKey::RaiseVolume,
+        M::MuteVolume => MediaKey::MuteVolume,
     }
 }
 
-fn map_mouse_event(mouse: TerminaMouseEvent) -> CrosstermMouseEvent {
-    CrosstermMouseEvent {
-        kind: match mouse.kind {
-            TerminaMouseEventKind::Down(button) => {
-                CrosstermMouseEventKind::Down(map_mouse_button(button))
-            }
-            TerminaMouseEventKind::Up(button) => {
-                CrosstermMouseEventKind::Up(map_mouse_button(button))
-            }
-            TerminaMouseEventKind::Drag(button) => {
-                CrosstermMouseEventKind::Drag(map_mouse_button(button))
-            }
-            TerminaMouseEventKind::Moved => CrosstermMouseEventKind::Moved,
-            TerminaMouseEventKind::ScrollDown => CrosstermMouseEventKind::ScrollDown,
-            TerminaMouseEventKind::ScrollUp => CrosstermMouseEventKind::ScrollUp,
-            TerminaMouseEventKind::ScrollLeft => CrosstermMouseEventKind::ScrollLeft,
-            TerminaMouseEventKind::ScrollRight => CrosstermMouseEventKind::ScrollRight,
-        },
-        column: mouse.column,
-        row: mouse.row,
-        modifiers: map_modifiers(mouse.modifiers),
+fn map_modifiers(modifiers: TerminaModifiers) -> KeyMods {
+    KeyMods {
+        ctrl: modifiers.contains(TerminaModifiers::CONTROL),
+        alt: modifiers.contains(TerminaModifiers::ALT),
+        shift: modifiers.contains(TerminaModifiers::SHIFT),
+        super_key: modifiers.contains(TerminaModifiers::SUPER),
+        hyper: modifiers.contains(TerminaModifiers::HYPER),
+        meta: modifiers.contains(TerminaModifiers::META),
     }
 }
 
-fn map_mouse_button(button: TerminaMouseButton) -> CrosstermMouseButton {
+fn map_modifier_key(modifier: TerminaModifierKeyCode) -> ModifierKey {
+    match modifier {
+        TerminaModifierKeyCode::LeftShift => ModifierKey::LeftShift,
+        TerminaModifierKeyCode::LeftControl => ModifierKey::LeftControl,
+        TerminaModifierKeyCode::LeftAlt => ModifierKey::LeftAlt,
+        TerminaModifierKeyCode::LeftSuper => ModifierKey::LeftSuper,
+        TerminaModifierKeyCode::LeftHyper => ModifierKey::LeftHyper,
+        TerminaModifierKeyCode::LeftMeta => ModifierKey::LeftMeta,
+        TerminaModifierKeyCode::RightShift => ModifierKey::RightShift,
+        TerminaModifierKeyCode::RightControl => ModifierKey::RightControl,
+        TerminaModifierKeyCode::RightAlt => ModifierKey::RightAlt,
+        TerminaModifierKeyCode::RightSuper => ModifierKey::RightSuper,
+        TerminaModifierKeyCode::RightHyper => ModifierKey::RightHyper,
+        TerminaModifierKeyCode::RightMeta => ModifierKey::RightMeta,
+        TerminaModifierKeyCode::IsoLevel3Shift => ModifierKey::AltGraph,
+        TerminaModifierKeyCode::IsoLevel5Shift => ModifierKey::IsoLevel5Shift,
+    }
+}
+
+fn map_mouse_button(button: TerminaMouseButton) -> MouseButton {
     match button {
-        TerminaMouseButton::Left => CrosstermMouseButton::Left,
-        TerminaMouseButton::Right => CrosstermMouseButton::Right,
-        TerminaMouseButton::Middle => CrosstermMouseButton::Middle,
+        TerminaMouseButton::Left => MouseButton::Left,
+        TerminaMouseButton::Right => MouseButton::Right,
+        TerminaMouseButton::Middle => MouseButton::Middle,
     }
 }
 
@@ -1539,12 +1470,19 @@ mod tests {
     use termina::escape::csi::ThemeMode;
     use termina::escape::osc::Osc;
     use termina::event::KeyEventState;
+    #[cfg(target_os = "linux")]
     use web_time::Instant;
 
     fn parsed_event(bytes: &[u8]) -> TerminaEvent {
         let mut parser = Parser::default();
         parser.parse(bytes, false);
         parser.pop().expect("sequence should parse")
+    }
+
+    /// The key as an app is told of it.
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
+    fn key_name(key: KeyEvent) -> String {
+        format!("{:?}", key.code)
     }
 
     #[test]
@@ -1569,11 +1507,11 @@ mod tests {
             );
             assert_eq!(
                 map_termina_event(event.clone()),
-                TerminaEventAction::ThemeReport(scheme)
+                Some(HostEvent::ColorScheme(scheme))
             );
             assert!(matches!(
-                termina_runner_event(event),
-                Some(RunnerEvent::HostColorScheme(reported)) if reported == scheme
+                map_termina_event(event),
+                Some(HostEvent::ColorScheme(reported)) if reported == scheme
             ));
         }
     }
@@ -1591,8 +1529,10 @@ mod tests {
             let received: Vec<_> = receiver
                 .into_iter()
                 .map(|event| match event {
-                    RunnerEvent::Terminal(CrosstermEvent::Key(key)) => format!("{:?}", key.code),
-                    RunnerEvent::HostDragAndDrop(tagged) => match tagged.event {
+                    RunnerEvent::Host(HostEvent::Key(KeyEvent { code, .. })) => {
+                        format!("{code:?}")
+                    }
+                    RunnerEvent::Host(HostEvent::DragAndDrop(tagged)) => match tagged.event {
                         crate::dnd::TerminalEvent::DragOver { .. } => "over".into(),
                         crate::dnd::TerminalEvent::DragLeave => "leave".into(),
                         other => format!("{other:?}"),
@@ -1617,7 +1557,7 @@ mod tests {
         // The runner records the scheme and still re-probes the palette for it.
         assert_eq!(
             receiver.recv().unwrap(),
-            RunnerEvent::HostColorScheme(crate::style::ColorScheme::Dark)
+            RunnerEvent::Host(HostEvent::ColorScheme(crate::style::ColorScheme::Dark))
         );
     }
 
@@ -1630,7 +1570,7 @@ mod tests {
         input.colors.start_query();
         assert!(input.push(b"1111/1111\x1b\\ def \xf0\x9f\x99\x82\x1b[201~", &events));
 
-        let RunnerEvent::Terminal(CrosstermEvent::Paste(text)) = receiver.recv().unwrap() else {
+        let RunnerEvent::Host(HostEvent::Paste(text)) = receiver.recv().unwrap() else {
             panic!("the split bracketed paste should remain one input event");
         };
         assert_eq!(text, "abc \x1b]4;1;rgb:1111/1111/1111\x1b\\ def 🙂");
@@ -1648,13 +1588,9 @@ mod tests {
         );
     }
 
-    fn mouse_kind(event: RunnerEvent) -> (CrosstermMouseEventKind, u16) {
+    fn mouse_kind(event: RunnerEvent) -> (HostPointerKind, u16) {
         match event {
-            RunnerEvent::Terminal(CrosstermEvent::Mouse(mouse))
-            | RunnerEvent::Pointer {
-                event: CrosstermEvent::Mouse(mouse),
-                ..
-            } => (mouse.kind, mouse.column),
+            RunnerEvent::Host(HostEvent::Pointer(mouse)) => (mouse.kind, mouse.column),
             other => panic!("expected a mouse event, got {other:?}"),
         }
     }
@@ -1668,7 +1604,7 @@ mod tests {
 
         assert_eq!(
             mouse_kind(receiver.try_recv().unwrap()),
-            (CrosstermMouseEventKind::Moved, 11),
+            (HostPointerKind::Moved, 11),
             "the newest position, not the first one of the read"
         );
         assert!(receiver.try_recv().is_err());
@@ -1687,7 +1623,7 @@ mod tests {
             assert!(input.push(format!("\x1b[<35;{column};5M").as_bytes(), &events));
             assert_eq!(
                 mouse_kind(receiver.try_recv().unwrap()),
-                (CrosstermMouseEventKind::Moved, column - 1),
+                (HostPointerKind::Moved, column - 1),
                 "coalescing never makes a position wait for a later read"
             );
         }
@@ -1705,16 +1641,16 @@ mod tests {
 
         assert_eq!(
             mouse_kind(receiver.try_recv().unwrap()),
-            (CrosstermMouseEventKind::Moved, 19),
+            (HostPointerKind::Moved, 19),
             "the runner learns where the pointer went before it learns of the press"
         );
         assert_eq!(
             mouse_kind(receiver.try_recv().unwrap()).0,
-            CrosstermMouseEventKind::Down(CrosstermMouseButton::Left)
+            HostPointerKind::Down(MouseButton::Left)
         );
         assert_eq!(
             mouse_kind(receiver.try_recv().unwrap()),
-            (CrosstermMouseEventKind::Moved, 29)
+            (HostPointerKind::Moved, 29)
         );
         assert!(receiver.try_recv().is_err());
     }
@@ -1741,8 +1677,8 @@ mod tests {
 
         std::assert_matches!(
             receiver.recv().unwrap(),
-            RunnerEvent::Terminal(CrosstermEvent::Key(event))
-                if event.code == CrosstermKeyCode::Char('é'));
+            RunnerEvent::Host(HostEvent::Key(event))
+                if event.code == (KeyCode::Char('é')));
     }
 
     #[test]
@@ -1764,8 +1700,8 @@ mod tests {
         assert!(input.push(b"P", &events));
         std::assert_matches!(
             receiver.recv().unwrap(),
-            RunnerEvent::Terminal(CrosstermEvent::Key(event))
-                if event.code == CrosstermKeyCode::F(1));
+            RunnerEvent::Host(HostEvent::Key(event))
+                if event.code == (KeyCode::F(1)));
         start_color_query_if_ready(&mut output, &mut input, &mut query, true).unwrap();
         assert_eq!(output, build_live_color_query_batch());
         assert!(query.as_ref().unwrap().deadline.is_some());
@@ -1802,7 +1738,7 @@ mod tests {
         assert!(finish_color_query_if_ready(&events, &mut input, &mut query));
         assert_eq!(
             receiver.recv().unwrap(),
-            RunnerEvent::HostTerminalColors(previous)
+            RunnerEvent::Host(HostEvent::Palette(previous))
         );
         assert_eq!(
             receiver.recv().unwrap(),
@@ -1825,27 +1761,28 @@ mod tests {
                 | TerminaModifiers::CAPS_LOCK,
             state: KeyEventState::KEYPAD | KeyEventState::NUM_LOCK,
         };
-        let TerminaEventAction::Input(CrosstermEvent::Key(mapped)) =
-            map_termina_event(TerminaEvent::Key(key))
-        else {
-            panic!("key should map to Crossterm input");
+        let Some(HostEvent::Key(mapped)) = map_termina_event(TerminaEvent::Key(key)) else {
+            panic!("key should map to input");
         };
-        assert_eq!(mapped.code, CrosstermKeyCode::F(12));
-        assert_eq!(mapped.kind, CrosstermKeyEventKind::Repeat);
+        assert_eq!(mapped.code, (KeyCode::F(12)));
+        assert_eq!(mapped.kind, KeyEventKind::Repeat);
         assert_eq!(
-            mapped.modifiers,
-            CrosstermKeyModifiers::SHIFT
-                | CrosstermKeyModifiers::CONTROL
-                | CrosstermKeyModifiers::ALT
-                | CrosstermKeyModifiers::SUPER
-                | CrosstermKeyModifiers::HYPER
-                | CrosstermKeyModifiers::META
+            mapped.mods,
+            KeyMods {
+                ctrl: true,
+                alt: true,
+                shift: true,
+                super_key: true,
+                hyper: true,
+                meta: true,
+            }
         );
         assert_eq!(
-            mapped.state,
-            CrosstermKeyEventState::KEYPAD
-                | CrosstermKeyEventState::CAPS_LOCK
-                | CrosstermKeyEventState::NUM_LOCK
+            mapped.locks,
+            KeyLocks {
+                caps_lock: true,
+                num_lock: true,
+            }
         );
 
         let mouse = TerminaMouseEvent {
@@ -1856,20 +1793,21 @@ mod tests {
         };
         std::assert_matches!(
             map_termina_event(TerminaEvent::Mouse(mouse)),
-            TerminaEventAction::Input(CrosstermEvent::Mouse(CrosstermMouseEvent {
-                kind: CrosstermMouseEventKind::Drag(CrosstermMouseButton::Right),
+            Some(HostEvent::Pointer(HostPointer {
+                kind: HostPointerKind::Drag(MouseButton::Right),
                 column: 7,
                 row: 9,
-                modifiers: CrosstermKeyModifiers::SHIFT,
+                sub_cell: None,
+                modifiers: KeyMods::SHIFT,
             }))
         );
         assert_eq!(
             map_termina_event(TerminaEvent::FocusIn),
-            TerminaEventAction::Input(CrosstermEvent::FocusGained)
+            Some(HostEvent::Focus(true))
         );
         assert_eq!(
             map_termina_event(TerminaEvent::FocusOut),
-            TerminaEventAction::Input(CrosstermEvent::FocusLost)
+            Some(HostEvent::Focus(false))
         );
         assert_eq!(
             map_termina_event(TerminaEvent::WindowResized(termina::WindowSize {
@@ -1878,49 +1816,45 @@ mod tests {
                 pixel_width: None,
                 pixel_height: None,
             })),
-            TerminaEventAction::Input(CrosstermEvent::Resize(80, 24))
+            Some(HostEvent::Resize(HostSize::new(80, 24)))
         );
         assert_eq!(
             map_termina_event(TerminaEvent::Paste("hello".into())),
-            TerminaEventAction::Input(CrosstermEvent::Paste("hello".into()))
+            Some(HostEvent::Paste("hello".into()))
         );
     }
 
     #[test]
     fn malformed_shift_releases_map_back_to_shift() {
-        let TerminaEventAction::Input(CrosstermEvent::Key(capslock_coded)) =
+        let Some(HostEvent::Key(capslock_coded)) =
             map_termina_event(parsed_event(b"\x1b[57358;130:3u"))
         else {
-            panic!("CapsLock-coded Shift release should map to Crossterm input");
+            panic!("CapsLock-coded Shift release should map to input");
         };
         assert_eq!(
             capslock_coded.code,
-            CrosstermKeyCode::Modifier(CrosstermModifierKeyCode::LeftShift)
+            KeyCode::Modifier(ModifierKey::LeftShift)
         );
-        assert_eq!(capslock_coded.kind, CrosstermKeyEventKind::Release);
+        assert_eq!(capslock_coded.kind, KeyEventKind::Release);
 
-        let TerminaEventAction::Input(CrosstermEvent::Key(mapped)) =
-            map_termina_event(parsed_event(b"\x1b[57441:0;2:3u"))
+        let Some(HostEvent::Key(mapped)) = map_termina_event(parsed_event(b"\x1b[57441:0;2:3u"))
         else {
-            panic!("Shift release should map to Crossterm input");
+            panic!("Shift release should map to input");
         };
 
-        assert_eq!(
-            mapped.code,
-            CrosstermKeyCode::Modifier(CrosstermModifierKeyCode::LeftShift)
-        );
-        assert_eq!(mapped.kind, CrosstermKeyEventKind::Release);
+        assert_eq!(mapped.code, KeyCode::Modifier(ModifierKey::LeftShift));
+        assert_eq!(mapped.kind, KeyEventKind::Release);
     }
 
     #[test]
     fn unrelated_protocol_responses_are_not_exposed_as_input() {
         assert_eq!(
             map_termina_event(TerminaEvent::Csi(Csi::Mode(Mode::QueryTheme))),
-            TerminaEventAction::Ignore
+            None
         );
         assert_eq!(
             map_termina_event(TerminaEvent::Osc(Osc::SetWindowTitle("ignored"))),
-            TerminaEventAction::Ignore
+            None
         );
     }
 
@@ -1994,7 +1928,11 @@ mod tests {
         assert!(size.on_signal(&terminal, &events, &mut input));
         std::assert_matches!(
             receiver.try_recv(),
-            Ok(RunnerEvent::Terminal(CrosstermEvent::Resize(83, 25)))
+            Ok(RunnerEvent::Host(HostEvent::Resize(HostSize {
+                columns: 83,
+                rows: 25,
+                ..
+            })))
         );
         // Drained: the next poll waits for the next signal.
         assert!(
@@ -2066,8 +2004,8 @@ mod tests {
         assert!(read_terminal_bytes(&mut terminal_reader, &mut input, &events).unwrap());
         std::assert_matches!(
             receiver.recv().unwrap(),
-            RunnerEvent::Terminal(CrosstermEvent::Key(event))
-                if event.code == CrosstermKeyCode::F(1));
+            RunnerEvent::Host(HostEvent::Key(event))
+                if event.code == (KeyCode::F(1)));
         assert!(input.settle(&events));
         start_color_query_if_ready(&mut output, &mut input, &mut query, true).unwrap();
         assert_eq!(output, build_live_color_query_batch());
@@ -2136,11 +2074,11 @@ mod tests {
             let coordinator = TerminaInputCoordinator::start(input_handoff_slot()).expect("start");
             let started = Instant::now();
             while started.elapsed() < Duration::from_secs(5) {
-                if let Ok(RunnerEvent::Terminal(CrosstermEvent::Key(key))) = coordinator
+                if let Ok(RunnerEvent::Host(HostEvent::Key(key))) = coordinator
                     .receiver()
                     .recv_timeout(Duration::from_millis(100))
                 {
-                    report.line("first_key", format!("{:?}", key.code));
+                    report.line("first_key", key_name(key));
                     break;
                 }
             }
@@ -2235,13 +2173,14 @@ mod tests {
                     .receiver()
                     .recv_timeout(Duration::from_millis(100))
                 {
-                    Ok(RunnerEvent::Terminal(CrosstermEvent::Mouse(mouse))) => {
+                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse)))
+                        if mouse.sub_cell.is_none() =>
+                    {
                         format!("cells {},{}", mouse.column, mouse.row)
                     }
-                    Ok(RunnerEvent::Pointer {
-                        event: CrosstermEvent::Mouse(mouse),
-                        ..
-                    }) => format!("pixels {},{}", mouse.column, mouse.row),
+                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse))) => {
+                        format!("pixels {},{}", mouse.column, mouse.row)
+                    }
                     _ => continue,
                 };
                 report.line("report", read);
@@ -2313,10 +2252,10 @@ mod tests {
                     .receiver()
                     .recv_timeout(Duration::from_millis(100))
                 {
-                    Ok(RunnerEvent::Terminal(CrosstermEvent::Key(key))) => {
-                        seen.push(format!("key {:?}", key.code));
+                    Ok(RunnerEvent::Host(HostEvent::Key(key))) => {
+                        seen.push(format!("key {}", key_name(key)));
                     }
-                    Ok(RunnerEvent::Terminal(CrosstermEvent::Mouse(mouse))) => {
+                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse))) => {
                         seen.push(format!("click {},{}", mouse.column, mouse.row));
                     }
                     _ => {}
@@ -2382,12 +2321,14 @@ mod tests {
         assert!(input.push(b"\x1b[<0;11;6M\x1b[<0;11;6ma", &events));
         let received: Vec<_> = receiver.try_iter().collect();
         assert!(
-            !received.iter().any(is_pointer_report),
+            !received
+                .iter()
+                .any(|event| matches!(event, RunnerEvent::Host(HostEvent::Pointer(_)))),
             "a click whose cell is unknown is not delivered: {received:?}"
         );
         std::assert_matches!(
             received.as_slice(),
-            [RunnerEvent::Terminal(CrosstermEvent::Key(_))],
+            [RunnerEvent::Host(HostEvent::Key(_))],
             "keys still are"
         );
 
@@ -2453,13 +2394,17 @@ mod tests {
                     .receiver()
                     .recv_timeout(Duration::from_millis(100))
                 {
-                    Ok(RunnerEvent::Terminal(CrosstermEvent::Mouse(mouse))) => {
+                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse)))
+                        if mouse.sub_cell.is_none() =>
+                    {
                         format!("cells {},{}", mouse.column, mouse.row)
                     }
-                    Ok(RunnerEvent::Pointer {
-                        event: CrosstermEvent::Mouse(mouse),
-                        sub_cell,
-                    }) => format!(
+                    Ok(RunnerEvent::Host(HostEvent::Pointer(
+                        mouse @ HostPointer {
+                            sub_cell: Some(sub_cell),
+                            ..
+                        },
+                    ))) => format!(
                         "pixels {},{} +{},{}",
                         mouse.column, mouse.row, sub_cell.0, sub_cell.1
                     ),
@@ -2547,10 +2492,12 @@ mod tests {
                     .receiver()
                     .recv_timeout(Duration::from_millis(100))
                 {
-                    Ok(RunnerEvent::Pointer {
-                        event: CrosstermEvent::Mouse(mouse),
-                        sub_cell,
-                    }) => {
+                    Ok(RunnerEvent::Host(HostEvent::Pointer(
+                        mouse @ HostPointer {
+                            sub_cell: Some(sub_cell),
+                            ..
+                        },
+                    ))) => {
                         let read = format!(
                             "{},{} +{},{}",
                             mouse.column, mouse.row, sub_cell.0, sub_cell.1
@@ -2559,7 +2506,7 @@ mod tests {
                         seen += 1;
                     }
                     // The answer is the host's, not something typed.
-                    Ok(RunnerEvent::Terminal(CrosstermEvent::Key(key))) => {
+                    Ok(RunnerEvent::Host(HostEvent::Key(key))) => {
                         report.line("stray_key", format!("{key:?}"));
                     }
                     _ => {}

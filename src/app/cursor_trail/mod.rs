@@ -687,15 +687,6 @@ struct Running {
     within: bool,
 }
 
-/// What the runner should do about the trail on this pass of the event loop.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CursorTrailTick {
-    /// A frame is due: the trail moved on, or it has ended and its cells must be cleared.
-    pub(crate) needs_paint: bool,
-    /// How long until the next trail frame is due.
-    pub(crate) next_due: Option<Duration>,
-}
-
 /// One frame of the trail, ready to paint.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CursorTrailFrame {
@@ -1040,41 +1031,50 @@ impl CursorTrailState {
         }
     }
 
-    /// Advance the trail clock and say whether, and when, it needs a frame.
+    /// Advance the trail clock and say whether a frame is due: the trail moved on, or it has ended
+    /// and its cells must be cleared.
     pub(crate) fn tick(
         &mut self,
         config: Option<CursorTrail>,
         frame_interval: Duration,
         now: Instant,
-    ) -> CursorTrailTick {
+    ) -> bool {
         self.advance(config, now);
+        if self.landing.is_some() {
+            // Nothing moves while a jump waits, but the host may still show an earlier trail to
+            // clear, or not yet the held caret.
+            return self.painted != self.frame(config);
+        }
+        if self.running.is_some() || self.sparks.alive() {
+            return self.frame_due(frame_interval, now).is_none();
+        }
+        self.painted.is_some()
+    }
+
+    /// When the next trail frame is due, if it is not due already.
+    fn frame_due(&self, frame_interval: Duration, now: Instant) -> Option<Instant> {
+        self.last_frame
+            .map(|last| last + frame_interval)
+            .filter(|due| now < *due)
+    }
+
+    /// When [`Self::tick`] next has something to do, once it has run at `now`.
+    pub(crate) fn next_due(
+        &self,
+        config: Option<CursorTrail>,
+        frame_interval: Duration,
+        now: Instant,
+    ) -> Option<Instant> {
         if let Some(landing) = self.landing {
             let still = now.saturating_duration_since(landing.last_move);
             let waited = now.saturating_duration_since(landing.since);
-            return CursorTrailTick {
-                // Nothing moves while a jump waits, but the host may still show an earlier
-                // trail to clear, or not yet the held caret.
-                needs_paint: self.painted != self.frame(config),
-                next_due: config.map(|config| config.settle.due(still, waited)),
-            };
+            return config.map(|config| now + config.settle.due(still, waited));
         }
-        if self.running.is_some() || self.sparks.alive() {
-            let since = self
-                .last_frame
-                .map(|last| now.saturating_duration_since(last));
-            let due = since.is_none_or(|since| since >= frame_interval);
-            return CursorTrailTick {
-                needs_paint: due,
-                next_due: Some(match since {
-                    Some(since) if !due => frame_interval - since,
-                    _ => frame_interval,
-                }),
-            };
-        }
-        CursorTrailTick {
-            needs_paint: self.painted.is_some(),
-            next_due: None,
-        }
+        // A frame already due was asked for by the tick, and the one after it is a frame away.
+        (self.running.is_some() || self.sparks.alive()).then(|| {
+            self.frame_due(frame_interval, now)
+                .unwrap_or(now + frame_interval)
+        })
     }
 
     /// Whether this frame must be a full draw: a smear or a spark is moving, or the host still
@@ -1307,7 +1307,7 @@ mod tests {
             state.record_full_draw(frame.clone(), at);
             match frame {
                 Some(frame) => frames.push(frame),
-                None if !tick.needs_paint && state.landing.is_none() => break,
+                None if !tick && state.landing.is_none() => break,
                 None => {}
             }
             at += INTERVAL;
@@ -1857,7 +1857,7 @@ mod tests {
         see(&mut tinted, tint, 40, 3, 1, start);
         see(&mut tinted, tint, 0, 4, 1, start);
         for at in [start, start + INTERVAL] {
-            assert!(!tinted.tick(tint, INTERVAL, at).needs_paint);
+            assert!(!tinted.tick(tint, INTERVAL, at));
             assert!(
                 tinted.frame(tint).is_none(),
                 "a tint draws nothing while the caret may still move"
@@ -1881,16 +1881,18 @@ mod tests {
         }
         let prompt = start + Duration::from_millis(33);
         see(&mut state, jump, 40, 6, 1, prompt);
-        let tick = state.tick(jump, INTERVAL, prompt);
-        assert!(!tick.needs_paint, "the held caret is already on screen");
+        assert!(
+            !state.tick(jump, INTERVAL, prompt),
+            "the held caret is already on screen"
+        );
         assert_eq!(
-            tick.next_due,
-            Some(LANDING_QUIET),
+            state.next_due(jump, INTERVAL, prompt),
+            Some(prompt + LANDING_QUIET),
             "waits for the caret to hold still"
         );
 
         let settled = prompt + LANDING_QUIET;
-        assert!(state.tick(jump, INTERVAL, settled).needs_paint);
+        assert!(state.tick(jump, INTERVAL, settled));
         let frame = state
             .frame(jump)
             .expect("the smear starts once the caret settles");
@@ -2076,8 +2078,8 @@ mod tests {
             quiet,
             max: Duration::from_millis(500),
         });
-        let tick = state.tick(config, INTERVAL, start);
-        assert_eq!(tick.next_due, Some(quiet));
+        state.tick(config, INTERVAL, start);
+        assert_eq!(state.next_due(config, INTERVAL, start), Some(start + quiet));
         state.tick(config, INTERVAL, start + LANDING_QUIET);
         assert!(state.running.is_none(), "still waiting past the default");
         state.tick(config, INTERVAL, start + quiet);
@@ -2348,7 +2350,7 @@ mod tests {
                     let sparks = shown.sparks.iter().map(|spark| spark.position).collect();
                     frames.push((covered, sparks));
                 }
-                None if !tick.needs_paint => break,
+                None if !tick => break,
                 None => {}
             }
             at += INTERVAL;

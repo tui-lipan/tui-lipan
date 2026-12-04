@@ -16,7 +16,9 @@ use crate::app::input::text_area_vim::{
 };
 use crate::app::interaction_state::DirtyLevel;
 use crate::callback::{Callback, KeyHandler};
+use crate::clipboard::ClipboardCommand;
 use crate::clipboard::ImageContent;
+use crate::clipboard::asking::Wanted;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::ScrollbarVariant;
@@ -360,6 +362,8 @@ pub(crate) fn handle_key(
             let sentinel =
                 sentinel_info_for(image_mode, images.len(), &image_placeholder, &sentinels);
             let state = ctx.text_area_vim_state.entry(id).or_default();
+            // A put that waits for the clipboard is done as if the key came then.
+            let before = ctx.clipboard.answers_later().then(|| state.clone());
             let vim_key = if matches!(state.mode, TextAreaVimMode::Insert) {
                 key
             } else {
@@ -401,6 +405,12 @@ pub(crate) fn handle_key(
                 &vim_clipboard,
                 on_vim_mode_change.as_ref(),
             ) {
+                if let Some(before) = before
+                    && ctx.clipboard.paste_later(Wanted::Vim(key))
+                {
+                    *state = before;
+                    return true;
+                }
                 sync_text_area_vim_after_key(
                     tree,
                     id,
@@ -563,11 +573,105 @@ pub(crate) fn handle_key(
     }
 }
 
+/// Type text that is not a key's. Vim takes it where it takes text.
+pub(crate) fn handle_text(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+        return false;
+    };
+    let Some(on_change) = ta.on_change.clone() else {
+        return false;
+    };
+    if ta.disabled || ta.read_only {
+        return false;
+    }
+    let vim = ta.vim_motions;
+    if vim && ctx.text_area_vim_state.entry(id).or_default().mode != TextAreaVimMode::Insert {
+        return false;
+    }
+
+    let value = ta.value.clone();
+    let (cursor, anchor) = (ta.cursor, ta.anchor);
+    let bound_history = ta.bound_history.clone();
+    let (images, sentinels) = (ta.images.clone(), ta.sentinels.clone());
+    let on_edit = ta.on_edit.clone();
+    let on_editor_state_change = ta.on_editor_state_change.clone();
+    let on_images_change = ta.on_images_change.clone();
+    let on_sentinels_change = ta.on_sentinels_change.clone();
+    let on_sentinel_event = ta.on_sentinel_event.clone();
+    let emission = TextAreaEmission {
+        on_change: &on_change,
+        on_edit: on_edit.as_ref(),
+        on_editor_state_change: on_editor_state_change.as_ref(),
+        old_value: &value,
+        images: &images,
+        image_mode: ta.image_mode,
+        sentinels: &sentinels,
+        on_images_change: on_images_change.as_ref(),
+        on_sentinels_change: on_sentinels_change.as_ref(),
+        on_sentinel_event: on_sentinel_event.as_ref(),
+    };
+
+    let editor = ctx.textarea_history.entry(id).or_insert_with(|| {
+        let mut editor = TextEditor::new(value.as_ref().to_string());
+        editor.set_cursor(cursor);
+        editor.set_anchor(anchor);
+        editor
+    });
+    let mut editor = editor.sync_for_widget(
+        value.as_ref(),
+        cursor,
+        anchor,
+        bound_history.as_ref(),
+        !images.is_empty() || !sentinels.is_empty(),
+    );
+    let handled = editor.insert_str(text);
+    editor.set_visual_nav_col(None);
+    editor.visual_row_end = None;
+    if handled
+        && vim
+        && let Some(state) = ctx.text_area_vim_state.get_mut(&id)
+    {
+        remap_vim_marks_for_last_edit(state, &editor);
+        sync_text_area_vim_render_feedback(tree, id, state, &editor);
+    }
+    finish_text_area_edit_if_handled(tree, id, &mut editor, &emission, handled)
+}
+
 pub(crate) fn handle_paste(
     tree: &mut NodeTree,
     id: NodeId,
     text: &str,
     ctx: &mut KeyCtx<'_>,
+) -> bool {
+    let limit = ctx.clipboard_config.paste_max_bytes;
+    insert(tree, id, ctx, |context| {
+        router::dispatch_text_paste(text, context, limit)
+    })
+}
+
+/// Do a clipboard command that waited for its answer.
+pub(crate) fn handle_late_command(
+    tree: &mut NodeTree,
+    id: NodeId,
+    command: ClipboardCommand,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    let (clipboard, config) = (ctx.clipboard, ctx.clipboard_config);
+    insert(tree, id, ctx, |context| {
+        router::perform_command(command, context, clipboard, config, None).mutated
+    })
+}
+
+fn insert(
+    tree: &mut NodeTree,
+    id: NodeId,
+    ctx: &mut KeyCtx<'_>,
+    insert: impl FnOnce(&mut TextAreaClipboardContext<'_>) -> bool,
 ) -> bool {
     let node = tree.node(id);
     let NodeKind::TextArea(ta) = &node.kind else {
@@ -641,7 +745,7 @@ pub(crate) fn handle_paste(
                 editable: true,
             },
         );
-        router::dispatch_text_paste(text, &mut context, ctx.clipboard_config.paste_max_bytes)
+        insert(&mut context)
     };
     let mutated = editor.text() != before_text
         || editor.cursor() != before_cursor

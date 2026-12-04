@@ -596,6 +596,13 @@ pub(crate) fn to_crokey_event(key: KeyEvent) -> crossterm::event::KeyEvent {
         KeyCode::Right => CTKeyCode::Right,
         KeyCode::Insert => CTKeyCode::Insert,
         KeyCode::F(n) => CTKeyCode::F(n),
+        KeyCode::CapsLock => CTKeyCode::CapsLock,
+        KeyCode::ScrollLock => CTKeyCode::ScrollLock,
+        KeyCode::NumLock => CTKeyCode::NumLock,
+        KeyCode::PrintScreen => CTKeyCode::PrintScreen,
+        KeyCode::Pause => CTKeyCode::Pause,
+        KeyCode::Menu => CTKeyCode::Menu,
+        KeyCode::Media(_) | KeyCode::Modifier(_) | KeyCode::Unidentified => CTKeyCode::Null,
     };
 
     crossterm::event::KeyEvent {
@@ -673,7 +680,7 @@ fn key_event_from_combination(
         }
     };
 
-    Ok(KeyEvent { code, mods })
+    Ok(KeyEvent::new(code, mods))
 }
 
 // Compiled on native under `test` as well, so the canonical-string path stays
@@ -751,7 +758,7 @@ fn key_event_from_canonical(canonical: &str) -> Result<KeyEvent, KeyEventExpansi
             ));
         }
     };
-    Ok(KeyEvent { code, mods })
+    Ok(KeyEvent::new(code, mods))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -792,6 +799,7 @@ fn wasm_event_canonical(key: &KeyEvent) -> String {
         KeyCode::Right => raw.push_str("right"),
         KeyCode::F(n) => raw.push_str(&format!("f{n}")),
         KeyCode::BackTab => unreachable!("handled above"),
+        other => raw.push_str(&format!("{other:?}").to_lowercase()),
     }
     canonicalize_combination(&normalize_binding(&raw))
 }
@@ -808,10 +816,8 @@ pub(crate) fn normalize_ctrl_char(key: KeyEvent) -> KeyEvent {
     };
     KeyEvent {
         code: KeyCode::Char(letter),
-        mods: KeyMods {
-            ctrl: true,
-            ..KeyMods::default()
-        },
+        mods: KeyMods::CTRL,
+        ..key
     }
 }
 
@@ -1000,14 +1006,8 @@ pub enum ChordResult<T> {
 ///     (KeyBinding::from_str("ctrl+q").unwrap(), "quit"),
 /// ]);
 ///
-/// let ctrl_x = KeyEvent {
-///     code: KeyCode::Char('x'),
-///     mods: KeyMods { ctrl: true, ..KeyMods::default() },
-/// };
-/// let b = KeyEvent {
-///     code: KeyCode::Char('b'),
-///     mods: KeyMods::default(),
-/// };
+/// let ctrl_x = KeyEvent::new(KeyCode::Char('x'), KeyMods::CTRL);
+/// let b = KeyEvent::new(KeyCode::Char('b'), KeyMods::NONE);
 ///
 /// assert_eq!(matcher.feed(&ctrl_x), ChordResult::Pending);
 /// assert_eq!(matcher.feed(&b), ChordResult::Matched(&"sidebar"));
@@ -1160,35 +1160,29 @@ mod tests {
         assert_eq!(minus.canonical(), "-");
         assert_eq!(shift_eq.canonical(), "Shift+=");
 
-        assert!(plus.matches_sequence(&[KeyEvent {
-            code: KeyCode::Char('+'),
-            mods: KeyMods::default(),
-        }]));
-        assert!(alt_plus.matches_sequence(&[KeyEvent {
-            code: KeyCode::Char('+'),
-            mods: KeyMods {
+        assert!(plus.matches_sequence(&[KeyEvent::new(KeyCode::Char('+'), KeyMods::default())]));
+        assert!(alt_plus.matches_sequence(&[KeyEvent::new(
+            KeyCode::Char('+'),
+            KeyMods {
                 alt: true,
                 ..KeyMods::default()
-            },
-        }]));
-        assert!(minus.matches_sequence(&[KeyEvent {
-            code: KeyCode::Char('-'),
-            mods: KeyMods::default(),
-        }]));
-        assert!(shift_eq.matches_sequence(&[KeyEvent {
-            code: KeyCode::Char('='),
-            mods: KeyMods {
+            }
+        )]));
+        assert!(minus.matches_sequence(&[KeyEvent::new(KeyCode::Char('-'), KeyMods::default())]));
+        assert!(shift_eq.matches_sequence(&[KeyEvent::new(
+            KeyCode::Char('='),
+            KeyMods {
                 shift: true,
                 ..KeyMods::default()
-            },
-        }]));
-        assert!(!plus.matches_sequence(&[KeyEvent {
-            code: KeyCode::Char('='),
-            mods: KeyMods {
+            }
+        )]));
+        assert!(!plus.matches_sequence(&[KeyEvent::new(
+            KeyCode::Char('='),
+            KeyMods {
                 shift: true,
                 ..KeyMods::default()
-            },
-        }]));
+            }
+        )]));
     }
 
     #[test]
@@ -1203,23 +1197,20 @@ mod tests {
     #[test]
     fn key_binding_matches_function_key() {
         let binding = KeyBinding::from_str("f12").expect("binding parses");
-        let key = KeyEvent {
-            code: KeyCode::F(12),
-            mods: KeyMods::default(),
-        };
+        let key = KeyEvent::new(KeyCode::F(12), KeyMods::default());
         assert!(binding.matches_sequence(&[key]));
     }
 
     #[test]
     fn key_binding_matches_single_event() {
         let binding = KeyBinding::from_str("ctrl-c").expect("binding parses");
-        let key = KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let key = KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        };
+        );
         assert!(binding.matches_sequence(&[key]));
     }
 
@@ -1231,13 +1222,13 @@ mod tests {
             .expect("expands");
         assert_eq!(
             events,
-            vec![KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods {
+            vec![KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
-                },
-            }]
+                }
+            )]
         );
 
         let chord = KeyBinding::from_str("ctrl-x b")
@@ -1299,10 +1290,7 @@ mod tests {
     #[test]
     fn normalizes_raw_ctrl_chars_for_matching() {
         let binding = KeyBinding::from_str("ctrl-v").expect("binding parses");
-        let key = KeyEvent {
-            code: KeyCode::Char('\x16'),
-            mods: KeyMods::default(),
-        };
+        let key = KeyEvent::new(KeyCode::Char('\x16'), KeyMods::default());
         assert!(binding.matches_sequence(&[key]));
     }
 
@@ -1312,18 +1300,9 @@ mod tests {
         let backtab = KeyBinding::from_str("shift-tab").expect("shift-tab parses");
 
         assert_ne!(tab, backtab);
-        assert!(tab.matches_sequence(&[KeyEvent {
-            code: KeyCode::Tab,
-            mods: KeyMods::default(),
-        }]));
-        assert!(backtab.matches_sequence(&[KeyEvent {
-            code: KeyCode::BackTab,
-            mods: KeyMods::default(),
-        }]));
-        assert!(!backtab.matches_sequence(&[KeyEvent {
-            code: KeyCode::Tab,
-            mods: KeyMods::default(),
-        }]));
+        assert!(tab.matches_sequence(&[KeyEvent::new(KeyCode::Tab, KeyMods::default())]));
+        assert!(backtab.matches_sequence(&[KeyEvent::new(KeyCode::BackTab, KeyMods::default())]));
+        assert!(!backtab.matches_sequence(&[KeyEvent::new(KeyCode::Tab, KeyMods::default())]));
     }
 
     #[test]
@@ -1393,10 +1372,7 @@ mod tests {
         assert_eq!(label("page-up"), "PageUp");
         assert_eq!(label("f12"), "F12");
         assert_eq!(label("ctrl-space"), "Ctrl+Space");
-        let backtab = KeyBinding::from_key_event(KeyEvent {
-            code: KeyCode::BackTab,
-            mods: KeyMods::NONE,
-        });
+        let backtab = KeyBinding::from_key_event(KeyEvent::new(KeyCode::BackTab, KeyMods::NONE));
         assert_eq!(backtab.label(), "Shift+Tab");
     }
 
@@ -1453,14 +1429,9 @@ mod tests {
 
     #[test]
     fn comma_key_source_does_not_collide_with_the_alternatives_separator() {
-        let comma = KeyBinding::from_key_event(KeyEvent {
-            code: KeyCode::Char(','),
-            mods: KeyMods::NONE,
-        });
-        let ctrl_comma = KeyBinding::from_key_event(KeyEvent {
-            code: KeyCode::Char(','),
-            mods: KeyMods::CTRL,
-        });
+        let comma = KeyBinding::from_key_event(KeyEvent::new(KeyCode::Char(','), KeyMods::NONE));
+        let ctrl_comma =
+            KeyBinding::from_key_event(KeyEvent::new(KeyCode::Char(','), KeyMods::CTRL));
         let chord = KeyBinding::from_str("ctrl-x comma").unwrap();
         assert_eq!(comma, KeyBinding::from_str(",").unwrap());
         assert_eq!(ctrl_comma, KeyBinding::from_str("ctrl-,").unwrap());
@@ -1482,7 +1453,7 @@ mod tests {
 
     #[test]
     fn key_events_record_only_reported_modifiers() {
-        let event = |code, mods| KeyBinding::from_key_event(KeyEvent { code, mods });
+        let event = |code, mods| KeyBinding::from_key_event(KeyEvent::new(code, mods));
         let ctrl_shift = KeyMods {
             ctrl: true,
             shift: true,
@@ -1510,10 +1481,7 @@ mod tests {
             KeyBinding::from_str("shift-tab").unwrap()
         );
         let recorded = event(KeyCode::Char('w'), KeyMods::SUPER);
-        assert!(recorded.matches_sequence(&[KeyEvent {
-            code: KeyCode::Char('w'),
-            mods: KeyMods::SUPER,
-        }]));
+        assert!(recorded.matches_sequence(&[KeyEvent::new(KeyCode::Char('w'), KeyMods::SUPER)]));
     }
 
     #[test]
@@ -1542,17 +1510,14 @@ mod tests {
     fn chord_matches_sequence() {
         let chord = KeyBinding::from_str("ctrl+x b").expect("chord parses");
         let events = [
-            KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('x'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
                 },
-            },
-            KeyEvent {
-                code: KeyCode::Char('b'),
-                mods: KeyMods::default(),
-            },
+            ),
+            KeyEvent::new(KeyCode::Char('b'), KeyMods::default()),
         ];
         assert!(chord.matches_sequence(&events));
     }
@@ -1595,20 +1560,17 @@ mod tests {
     // --- ChordMatcher ---
 
     fn ctrl_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(c),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn plain_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char(c), KeyMods::default())
     }
 
     #[test]

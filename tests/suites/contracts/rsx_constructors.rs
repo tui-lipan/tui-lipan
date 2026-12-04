@@ -72,10 +72,11 @@ constructor_examples! {
 #[test]
 fn constructor_compile_tests_cover_the_documented_keys() {
     let docs = include_str!("../../../docs/macros.md");
-    let (_, constructors) = docs.split_once("### Constructor Keys\n").unwrap();
-    let table = constructors.split("\n### ").next().unwrap();
-    let documented: BTreeSet<_> = table
+    let documented: BTreeSet<_> = docs
         .lines()
+        .skip_while(|line| *line != "### Constructor Keys")
+        .skip(1)
+        .take_while(|line| !line.starts_with("### "))
         .filter_map(|line| {
             let mut cells = line.strip_prefix("| `")?.split("` | `");
             Some((cells.next()?, cells.next()?))

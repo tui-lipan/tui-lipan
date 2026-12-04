@@ -37,14 +37,26 @@
 //! Length prefixing keeps payloads binary- and newline-safe without escaping, so
 //! a client in any language is a few lines of code.
 
-use std::collections::{HashMap, VecDeque};
+#[cfg(any(unix, test))]
+use std::collections::HashMap;
+#[cfg(unix)]
+use std::collections::VecDeque;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(any(unix, test))]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+#[cfg(any(unix, test))]
+use std::sync::mpsc::Sender;
+#[cfg(unix)]
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+#[cfg(any(unix, test))]
 use std::sync::{Arc, Mutex};
 
+#[cfg(any(unix, test))]
 const PROTOCOL_VERSION: u16 = 1;
+#[cfg(unix)]
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
+#[cfg(any(unix, test))]
 pub(crate) const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Socket path; setting it enables the control channel.
@@ -52,20 +64,25 @@ pub(crate) const CONTROL_ENV: &str = "TUI_LIPAN_CONTROL";
 
 /// Requests waiting for the UI thread.
 ///
-/// The queue carries the payload and [`RunnerEvent::Control`] is only a wakeup,
+/// The queue carries the payload and `RunnerEvent::Control` is only a wakeup,
 /// so the event enum stays cheap to clone and compare.
+#[cfg(any(unix, test))]
 #[derive(Clone, Default)]
 pub(crate) struct ControlQueue {
     state: Arc<ControlState>,
 }
 
+#[cfg(any(unix, test))]
 #[derive(Default)]
 struct ControlState {
+    #[cfg(unix)]
     pending: Mutex<VecDeque<ControlRequest>>,
     cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
+#[cfg(any(unix, test))]
 impl ControlQueue {
+    #[cfg(unix)]
     fn push(&self, request: ControlRequest) -> Result<(), ()> {
         self.state
             .pending
@@ -75,6 +92,7 @@ impl ControlQueue {
         Ok(())
     }
 
+    #[cfg(unix)]
     pub(crate) fn pop(&self) -> Option<ControlRequest> {
         self.state.pending.lock().ok()?.pop_front()
     }
@@ -107,6 +125,7 @@ impl ControlQueue {
 }
 
 /// A command from a client, with the channel its reply must go back on.
+#[cfg(any(unix, test))]
 pub(crate) struct ControlRequest {
     /// Client-chosen request identity.
     pub(crate) id: String,
@@ -121,6 +140,7 @@ pub(crate) struct ControlRequest {
 }
 
 /// The result of running one command.
+#[cfg(any(unix, test))]
 #[derive(Debug)]
 pub(crate) enum ControlReply {
     /// Success, with a payload that may be empty.
@@ -129,6 +149,7 @@ pub(crate) enum ControlReply {
     Err { code: &'static str, message: String },
 }
 
+#[cfg(any(unix, test))]
 impl ControlReply {
     /// Serialise as a status line plus length-prefixed payload.
     fn encode(&self, id: &str) -> Vec<u8> {
@@ -153,14 +174,24 @@ pub(crate) fn control_path() -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
+pub(crate) fn require_control_path() -> std::io::Result<std::path::PathBuf> {
+    control_path().ok_or_else(|| {
+        std::io::Error::other(
+            "TUI_LIPAN_AUTOMATION_HEADLESS requires TUI_LIPAN_CONTROL=<socket-path>",
+        )
+    })
+}
+
 /// Owns the listening socket and removes it on drop.
 ///
 /// A stale socket file left behind by a crashed run would make the next start
 /// fail with `Address already in use`, so cleanup is tied to the guard.
+#[cfg(unix)]
 pub(crate) struct ControlGuard {
     path: std::path::PathBuf,
 }
 
+#[cfg(unix)]
 impl Drop for ControlGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
@@ -210,12 +241,8 @@ pub(crate) fn spawn(
 
 /// Control channel needs Unix sockets; other platforms report that plainly.
 #[cfg(not(unix))]
-pub(crate) fn spawn(
-    _path: std::path::PathBuf,
-    _queue: ControlQueue,
-    _events: Sender<super::RunnerEvent>,
-) -> crate::Result<ControlGuard> {
-    Err(std::io::Error::other("TUI_LIPAN_CONTROL requires Unix domain sockets").into())
+pub(crate) fn unsupported() -> std::io::Error {
+    std::io::Error::other("TUI_LIPAN_CONTROL requires Unix domain sockets")
 }
 
 /// Read commands from one client until it disconnects.
@@ -277,6 +304,7 @@ fn serve(
 }
 
 /// Hand one command to the UI thread and wait for its reply.
+#[cfg(unix)]
 fn exchange(
     id: String,
     timeout: std::time::Duration,
@@ -338,6 +366,7 @@ fn exchange(
     reply
 }
 
+#[cfg(any(unix, test))]
 fn parse_request_header(line: &str) -> Result<(String, std::time::Duration, String), ControlReply> {
     let Some(rest) = line.strip_prefix(&format!("tui-lipan/{PROTOCOL_VERSION} ")) else {
         return Err(ControlReply::Err {
@@ -385,6 +414,7 @@ fn parse_request_header(line: &str) -> Result<(String, std::time::Duration, Stri
 
 /// A parsed control command.
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(any(unix, test))]
 pub(crate) enum ControlCommand {
     /// Negotiate protocol capabilities.
     Hello,
@@ -404,6 +434,7 @@ pub(crate) enum ControlCommand {
 
 /// What a `highlight` command points at.
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(any(unix, test))]
 pub(crate) enum HighlightTarget {
     /// The widget carrying this automation ID.
     AutomationId(String),
@@ -413,6 +444,7 @@ pub(crate) enum HighlightTarget {
 
 /// Format requested by a `snapshot` command.
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(any(unix, test))]
 pub(crate) enum SnapshotFormat {
     /// Agent-readable markdown.
     Markdown,
@@ -423,6 +455,7 @@ pub(crate) enum SnapshotFormat {
 }
 
 /// Parse one command line.
+#[cfg(any(unix, test))]
 pub(crate) fn parse_command(line: &str) -> Result<ControlCommand, String> {
     let line = line.trim();
     let (verb, rest) = match line.split_once(char::is_whitespace) {

@@ -173,7 +173,7 @@ impl TerminalReadGate {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn wait_for_hold(&self) -> bool {
         let state = self.0.state.lock().unwrap();
         let (_state, timeout) = self

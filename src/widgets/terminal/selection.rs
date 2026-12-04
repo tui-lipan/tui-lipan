@@ -31,6 +31,9 @@ pub struct TerminalSelectionEvent {
     /// drag produced this event. It is `None` when the selection changed without the pointer,
     /// such as a key clearing it. A drag below the last row reports one column past the right edge.
     pub pointer: Option<TerminalPos>,
+    /// The focus requested by a host text selection action, in absolute scrollback coordinates.
+    /// This is also set when the host only moves the caret and leaves the selection empty.
+    pub host_focus: Option<TerminalPos>,
 }
 
 /// Scrollback lineage counters used to rebase or invalidate absolute selections.

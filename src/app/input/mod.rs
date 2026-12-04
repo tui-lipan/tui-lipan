@@ -1,7 +1,6 @@
 //! Input handling module.
 
 pub mod command_registry;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod convert;
 pub mod drag;
 pub mod focus;

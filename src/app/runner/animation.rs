@@ -2,6 +2,8 @@
 #[cfg(feature = "image")]
 use crate::backend::ratatui_backend::image_support;
 use crate::core::component::Component;
+#[cfg(feature = "image")]
+use crate::core::node::NodeId;
 use crate::core::node::NodeKind;
 #[cfg(feature = "image")]
 use crate::style::Rect;
@@ -166,7 +168,14 @@ impl<C: Component> AppRunner<C> {
 
     #[cfg(test)]
     pub(crate) fn update_animated_widgets(&mut self, dt: Duration) -> (bool, bool, bool) {
-        crate::app::animation::tick_animated_widgets(&mut self.core.tree, dt)
+        let mut scratch = Vec::new();
+        let outcome =
+            crate::app::animation::tick_animated_widgets(&mut self.core.tree, dt, &mut scratch);
+        (
+            outcome.changed,
+            outcome.needs_paint || outcome.surface_motion_only,
+            outcome.needs_layout,
+        )
     }
 
     #[cfg(test)]
@@ -174,19 +183,20 @@ impl<C: Component> AppRunner<C> {
         crate::app::animation::tick_smooth_scrolls(&mut self.core.tree, dt)
     }
 
+    /// Move animated images on by `delta_ms`. The ones that showed another frame.
     #[cfg(feature = "image")]
-    pub(crate) fn update_image_frames(&mut self, delta_ms: u32) -> bool {
+    pub(crate) fn update_image_frames(&mut self, delta_ms: u32) -> Vec<NodeId> {
         if self.surface.is_inline() {
-            return false;
+            return Vec::new();
         }
 
         let Some(viewport) = self.image_animation_viewport() else {
-            return false;
+            return Vec::new();
         };
 
         let image_ids = self.core.tree.animated_image_ids().to_vec();
 
-        let mut any_advanced = false;
+        let mut advanced = Vec::new();
         for id in image_ids {
             if self
                 .core
@@ -201,11 +211,11 @@ impl<C: Component> AppRunner<C> {
             if let NodeKind::Image(node) = &mut self.core.tree.node_mut(id).kind
                 && node.tick_animation(delta_ms)
             {
-                any_advanced = true;
+                advanced.push(id);
             }
         }
 
-        any_advanced
+        advanced
     }
 
     #[cfg(feature = "image")]

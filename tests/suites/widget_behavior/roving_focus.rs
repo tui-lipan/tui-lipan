@@ -174,10 +174,7 @@ fn date_picker_is_one_tab_stop_and_arrows_move_day() {
     );
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Left,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Left, KeyMods::NONE))
         .unwrap();
     assert_eq!(selects.get(), 1);
     assert_eq!(last.get(), (2024, 1, 30));
@@ -187,10 +184,7 @@ fn date_picker_is_one_tab_stop_and_arrows_move_day() {
     );
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::PageDown,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::PageDown, KeyMods::NONE))
         .unwrap();
     assert_eq!(last.get(), (2024, 2, 29));
     assert_eq!(
@@ -229,19 +223,13 @@ fn radio_is_one_tab_stop_and_arrows_change_selection() {
     assert_eq!(backend.focused_key(), first_key.as_ref());
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
         .unwrap();
     assert_eq!(changes.get(), 2);
     assert_eq!(backend.focused_key(), first_key.as_ref());
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Up,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
         .unwrap();
     assert_eq!(changes.get(), 1);
 }

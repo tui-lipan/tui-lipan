@@ -456,7 +456,7 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
                 .push(format!("\x1b[?{raw};{setting}$y").into_bytes());
             return;
         }
-        // The shared parser answers for mouse tracking, which it owns; see `MouseTracking`.
+        // The shared parser answers for mouse tracking, which it owns; see `ProgramModes`.
         if is_mouse_tracking_mode(mode.raw()) {
             return;
         }

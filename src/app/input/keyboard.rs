@@ -7,6 +7,7 @@
 use crate::app::input::drag::{self, document_view_selected_text_from_node};
 use crate::app::input::handlers::{self, KeyCtx};
 use crate::app::input::keymap::{Action, Keymap};
+use crate::clipboard::asking::Wanted;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::ui::capabilities::{
@@ -770,10 +771,10 @@ pub(crate) fn dispatch_chord_action(
     action: crate::app::input::keymap::Action,
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
-    const INERT_KEY: KeyEvent = KeyEvent {
-        code: crate::core::event::KeyCode::F(u8::MAX),
-        mods: crate::core::event::KeyMods::NONE,
-    };
+    const INERT_KEY: KeyEvent = KeyEvent::new(
+        crate::core::event::KeyCode::F(u8::MAX),
+        crate::core::event::KeyMods::NONE,
+    );
 
     let Some(id) = focused.filter(|id| tree.is_valid(*id)) else {
         return false;
@@ -820,6 +821,55 @@ pub(crate) fn dispatch_paste(
         handlers::InteractiveTag::Terminal => {
             handlers::terminal::handle_paste(tree, id, text, origin, ctx)
         }
+        _ => false,
+    }
+}
+
+/// Do a paste that waited for the clipboard. No key handler sees a key again.
+pub(crate) fn dispatch_late_paste(
+    tree: &mut NodeTree,
+    id: NodeId,
+    wanted: Wanted,
+    ctx: &mut KeyCtx<'_>,
+) {
+    use handlers::InteractiveTag;
+
+    match (handlers::classify_interactive(&tree.node(id).kind), wanted) {
+        (InteractiveTag::Input, Wanted::Command(command)) => {
+            handlers::input_widget::handle_late_command(tree, id, command, ctx);
+        }
+        (InteractiveTag::TextArea, Wanted::Command(command)) => {
+            handlers::text_area::handle_late_command(tree, id, command, ctx);
+        }
+        (InteractiveTag::TextArea, Wanted::Vim(key)) => {
+            ctx.chord_action = Some(ctx.keymap.resolve_action(key));
+            handlers::text_area::handle_key(tree, id, key, ctx);
+            ctx.chord_action = None;
+        }
+        #[cfg(feature = "terminal")]
+        (InteractiveTag::Terminal, Wanted::Pane(key)) => {
+            handlers::terminal::handle_late_key(tree, id, key, ctx);
+        }
+        #[cfg(feature = "terminal")]
+        (InteractiveTag::Terminal, Wanted::Content(origin)) => {
+            handlers::terminal::handle_paste(tree, id, "", origin, ctx);
+        }
+        _ => {}
+    }
+}
+
+/// Type `text` into a widget. Returns whether that changed what it shows.
+pub(crate) fn dispatch_text(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    match handlers::classify_interactive(&tree.node(id).kind) {
+        handlers::InteractiveTag::Input => handlers::input_widget::handle_text(tree, id, text, ctx),
+        handlers::InteractiveTag::TextArea => handlers::text_area::handle_text(tree, id, text, ctx),
+        #[cfg(feature = "terminal")]
+        handlers::InteractiveTag::Terminal => handlers::terminal::handle_text(tree, id, text),
         _ => false,
     }
 }
@@ -901,33 +951,33 @@ mod tests {
     }
 
     fn ctrl_c() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn ctrl_insert() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Insert,
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn ctrl_x() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn dispatch_selection_shortcut(
@@ -1209,10 +1259,7 @@ mod tests {
     }
 
     fn enter_key(mods: KeyMods) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Enter,
-            mods,
-        }
+        KeyEvent::new(KeyCode::Enter, mods)
     }
 
     #[test]
@@ -2031,10 +2078,7 @@ mod tests {
                     enable_osc52: false,
                     ..Default::default()
                 },
-                KeyEvent {
-                    code: KeyCode::Insert,
-                    mods: KeyMods::CTRL,
-                },
+                KeyEvent::new(KeyCode::Insert, KeyMods::CTRL),
             );
             assert!(handled, "rows {rows:?}");
             // A terminal cannot cut, so the cut key reaches the program even over a selection.
@@ -2047,10 +2091,7 @@ mod tests {
                     enable_osc52: false,
                     ..Default::default()
                 },
-                KeyEvent {
-                    code: KeyCode::Char('x'),
-                    mods: KeyMods::CTRL,
-                },
+                KeyEvent::new(KeyCode::Char('x'), KeyMods::CTRL),
             );
             assert!(!cut, "Ctrl+X was consumed over rows {rows:?}");
             assert_eq!(writes.borrow().as_slice(), copied, "rows {rows:?}");

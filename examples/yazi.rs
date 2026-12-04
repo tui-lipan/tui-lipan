@@ -891,10 +891,7 @@ mod tests {
 
     fn press(backend: &mut TestBackend<Yazi>, c: char) {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(c),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(c), KeyMods::NONE))
             .expect("dispatch key");
     }
 

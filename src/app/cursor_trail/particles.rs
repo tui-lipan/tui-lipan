@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
-use ratatui::style::{Color as RColor, Modifier};
+use ratatui::style::Color as RColor;
+
+use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
 
 use super::raster::{SmearPaint, mix, rgb, under};
 use super::{CaretOwnerId, CursorTrailParticles, Vec2};
@@ -209,7 +211,7 @@ pub(crate) fn paint(
             _ => color,
         };
         cell.set_char(char::from_u32(0x2800 + bits).expect("braille code point"));
-        cell.modifier = Modifier::empty();
+        clear_modifiers(cell);
         cell.fg = fg;
     }
 }

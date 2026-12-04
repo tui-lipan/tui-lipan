@@ -96,10 +96,7 @@ fn picker(focus_after_pick: FocusAfterPick) -> (TestBackend<Picker>, Option<tui_
 
 fn press(backend: &mut TestBackend<Picker>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .expect("key dispatches");
     backend.pump().expect("messages pump");
     backend.render();

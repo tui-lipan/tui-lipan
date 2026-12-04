@@ -270,6 +270,7 @@ impl TabLeadingContent {
 #[derive(Clone, Debug)]
 pub struct DraggableTab {
     pub(crate) label: Arc<str>,
+    pub(crate) semantic_description: Option<Arc<str>>,
     pub(crate) kind: DraggableTabKind,
     pub(crate) style: Style,
     pub(crate) hover_style: Style,
@@ -295,6 +296,7 @@ impl DraggableTab {
     pub fn new(label: impl Into<Arc<str>>) -> Self {
         Self {
             label: label.into(),
+            semantic_description: None,
             kind: DraggableTabKind::Tab,
             style: Style::default(),
             hover_style: Style::default(),
@@ -312,6 +314,12 @@ impl DraggableTab {
             effects: Vec::new(),
             base_label: None,
         }
+    }
+
+    /// Describe a status the tab's label does not convey, for assistive technology.
+    pub fn semantic_description(mut self, description: impl Into<Arc<str>>) -> Self {
+        self.semantic_description = Some(description.into());
+        self
     }
 
     /// Create a pinned action tab, such as a `+` new-tab button.

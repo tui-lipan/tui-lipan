@@ -470,7 +470,6 @@ pub(crate) fn scale_feedback_style(style: Style, intensity: f32) -> Style {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct CopyFeedbackTick {
     pub(crate) needs_paint: bool,
-    pub(crate) next_due: Option<Duration>,
     /// Selections whose flash just ended and asked for them to be cleared.
     pub(crate) clear: Vec<CopiedSelection>,
 }
@@ -629,12 +628,10 @@ impl CopyFeedbackState {
                     deadline: now + duration,
                 };
                 animating |= flash.feedback.effect.is_animated() && !duration.is_zero();
-                tick.next_due = min_due(tick.next_due, duration);
                 true
             }
             CopyFeedbackPhase::Active { deadline, .. } if now < deadline => {
                 animating |= flash.feedback.effect.is_animated();
-                tick.next_due = min_due(tick.next_due, deadline.saturating_duration_since(now));
                 true
             }
             CopyFeedbackPhase::Active { .. } => {
@@ -647,22 +644,27 @@ impl CopyFeedbackState {
         });
 
         if animating {
-            match self.next_frame {
-                Some(next_frame) if now < next_frame => {
-                    tick.next_due =
-                        min_due(tick.next_due, next_frame.saturating_duration_since(now));
-                }
-                _ => {
-                    tick.needs_paint = true;
-                    self.next_frame = Some(now + FRAME_INTERVAL);
-                    tick.next_due = min_due(tick.next_due, FRAME_INTERVAL);
-                }
+            if self.next_frame.is_none_or(|next_frame| now >= next_frame) {
+                tick.needs_paint = true;
+                self.next_frame = Some(now + FRAME_INTERVAL);
             }
         } else {
             self.next_frame = None;
         }
 
         tick
+    }
+
+    /// When [`Self::tick_at`] next has something to do, if a flash is showing.
+    pub(crate) fn next_due(&self, now: Instant) -> Option<Instant> {
+        self.flashes
+            .values()
+            .map(|flash| match flash.phase {
+                CopyFeedbackPhase::Pending => now,
+                CopyFeedbackPhase::Active { deadline, .. } => deadline,
+            })
+            .chain(self.next_frame)
+            .min()
     }
 }
 
@@ -672,10 +674,6 @@ impl Default for CopyFeedbackState {
             crate::automation::ClockMode::Realtime,
         ))
     }
-}
-
-fn min_due(current: Option<Duration>, candidate: Duration) -> Option<Duration> {
-    Some(current.map_or(candidate, |current| current.min(candidate)))
 }
 
 pub(crate) fn register_copy_feedback(
@@ -792,9 +790,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
 
         assert!(feedback.is_active(id));
-        let tick = feedback.tick_at(Instant::now());
-        assert!(!tick.needs_paint);
-        assert!(tick.next_due.is_some());
+        let now = Instant::now();
+        assert_eq!(
+            feedback.next_due(now),
+            Some(now),
+            "it starts on the next tick"
+        );
+        assert!(!feedback.tick_at(now).needs_paint);
+        assert!(feedback.next_due(now) > Some(now));
         assert!(feedback.is_active(id));
     }
 
@@ -807,7 +810,7 @@ mod tests {
 
         let first = feedback.tick_at(start);
         assert!(first.needs_paint);
-        assert_eq!(first.next_due, Some(FRAME_INTERVAL));
+        assert_eq!(feedback.next_due(start), Some(start + FRAME_INTERVAL));
 
         let early = feedback.tick_at(start + Duration::from_millis(4));
         assert!(
@@ -821,10 +824,7 @@ mod tests {
         let end = feedback.tick_at(start + Duration::from_secs(1));
         assert!(end.needs_paint, "the final paint removes the highlight");
         assert!(feedback.flashes.is_empty());
-        assert_eq!(
-            feedback.tick_at(start + Duration::from_secs(2)).next_due,
-            None
-        );
+        assert_eq!(feedback.next_due(start + Duration::from_secs(1)), None);
     }
 
     #[test]
@@ -832,9 +832,12 @@ mod tests {
         let mut feedback = CopyFeedbackState::default();
         let id = NodeId::new(1, 0);
         feedback.trigger(id, CopyFeedback::default());
-        let tick = feedback.tick_at(Instant::now());
-        assert!(!tick.needs_paint);
-        assert_eq!(tick.next_due, Some(Duration::from_millis(150)));
+        let now = Instant::now();
+        assert!(!feedback.tick_at(now).needs_paint);
+        assert_eq!(
+            feedback.next_due(now),
+            Some(now + Duration::from_millis(150))
+        );
     }
 
     fn text_selection(id: NodeId) -> CopiedSelection {

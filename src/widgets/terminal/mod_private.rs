@@ -7,13 +7,14 @@ use crate::widgets::ScrollEvent;
 use std::sync::Arc;
 
 use super::events::{
-    MouseModeState, TerminalInputEvent, TerminalKeyModes, TerminalLinkEvent,
-    TerminalPasteShortcutBehavior,
+    MouseModeState, TerminalInputEvent, TerminalLinkEvent, TerminalPasteShortcutBehavior,
 };
 #[cfg(feature = "terminal-images")]
 use super::graphics::TerminalImagePlacement;
+use super::keys::TerminalKeyModes;
 use super::screen::{
-    TerminalDecoration, TerminalHyperlink, TerminalScreenHandle, TerminalViewport,
+    TerminalDecoration, TerminalHyperlink, TerminalScreenHandle, TerminalUnderline,
+    TerminalViewport,
 };
 use super::selection::{TerminalSelection, TerminalSelectionEvent};
 
@@ -34,6 +35,7 @@ pub struct Terminal {
     pub(crate) color_cache_key: u64,
     pub(crate) wrapped_rows: Arc<[bool]>,
     pub(crate) hyperlinks: Arc<[TerminalHyperlink]>,
+    pub(crate) underlines: Arc<[TerminalUnderline]>,
     /// Set by [`Terminal::screen`](super::Terminal::screen): the widget reads this screen itself
     /// instead of being handed a snapshot, so output can repaint without a rebuild.
     pub(crate) screen: Option<TerminalScreenHandle>,
@@ -91,4 +93,5 @@ pub struct Terminal {
     pub(crate) on_key: Option<KeyHandler>,
     pub(crate) on_paste: Option<Callback<crate::widgets::TerminalPasteEvent>>,
     pub(crate) on_input: Option<Callback<TerminalInputEvent>>,
+    pub(crate) encode_keys: bool,
 }

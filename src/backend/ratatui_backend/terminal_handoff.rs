@@ -2,17 +2,17 @@
 //! can use the real TTY without fighting raw mode, the alternate screen, or the
 //! framework's stdin reader thread.
 
+#[cfg(unix)]
 use std::cell::RefCell;
 use std::io::{self, stdout};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use crossterm::event;
-
 use crate::app::context::SurfaceMode;
+use crate::host::HostEvent;
 
-use super::host_input::{HostEvent, read_host_event};
+use super::host_input::{HostRead, read_host_event};
 use super::native_terminal::surface_terminal_policy;
 use super::terminal_transition::{
     CrosstermTransitionExecutor, execute_plan_with_rollback, resume_plan, suspend_plan,
@@ -24,7 +24,9 @@ static STDIN_READER_PAUSED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) trait InputHandoffControl {
     fn pause(&self) -> io::Result<()>;
+    #[cfg(unix)]
     fn resume(&self) -> io::Result<()>;
+    #[cfg(unix)]
     fn is_paused(&self) -> bool;
 }
 
@@ -44,27 +46,62 @@ pub(crate) fn pause_input_from_slot(slot: &InputHandoffSlot) {
     }
 }
 
+#[cfg(unix)]
 thread_local! {
     static INPUT_HANDOFF_CONTROL: RefCell<Option<Weak<dyn InputHandoffControl + Send + Sync>>> =
         RefCell::new(None);
 }
 
+#[cfg(unix)]
 pub(crate) fn register_input_handoff_control(control: Weak<dyn InputHandoffControl + Send + Sync>) {
     INPUT_HANDOFF_CONTROL.with(|slot| *slot.borrow_mut() = Some(control));
 }
 
+#[cfg(unix)]
 pub(crate) fn unregister_input_handoff_control() {
     INPUT_HANDOFF_CONTROL.with(|slot| *slot.borrow_mut() = None);
 }
 
+#[cfg(unix)]
 fn input_handoff_control() -> Option<std::sync::Arc<dyn InputHandoffControl + Send + Sync>> {
     INPUT_HANDOFF_CONTROL.with(|slot| slot.borrow().as_ref()?.upgrade())
 }
 
+#[cfg(unix)]
 pub(crate) fn pause_input_for_terminal_restore() {
     if let Some(control) = input_handoff_control() {
         let _ = control.pause();
     }
+}
+
+thread_local! {
+    static HOSTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Held while this thread drives an app that has no terminal to hand over.
+pub(crate) struct NoTerminal(std::marker::PhantomData<*const ()>);
+
+impl NoTerminal {
+    pub(crate) fn enter() -> Self {
+        HOSTED.set(HOSTED.get() + 1);
+        Self(std::marker::PhantomData)
+    }
+}
+
+impl Drop for NoTerminal {
+    fn drop(&mut self) {
+        HOSTED.set(HOSTED.get() - 1);
+    }
+}
+
+pub(crate) fn require_terminal() -> io::Result<()> {
+    if HOSTED.get() == 0 {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the app's host has no terminal to hand over",
+    ))
 }
 
 /// Set when [`resume_after_external_process`] succeeds so the runner can clear ratatui buffers
@@ -92,18 +129,16 @@ pub(crate) fn reset_handoff_state_for_terminal_restore() {
 fn for_each_host_event(
     max_events: usize,
     wait: Duration,
-    mut on_event: impl FnMut(event::Event),
+    mut on_event: impl FnMut(HostEvent),
 ) -> io::Result<()> {
     for _ in 0..max_events {
         match read_host_event(wait)? {
-            HostEvent::Input(ev) => on_event(ev),
+            HostRead::Input(event) => on_event(event),
             #[cfg(unix)]
-            HostEvent::Pointer(ev, _) => on_event(ev),
+            HostRead::ThemeRefresh => {}
             #[cfg(unix)]
-            HostEvent::ThemeRefresh => {}
-            #[cfg(unix)]
-            HostEvent::HungUp => break,
-            HostEvent::Quiet => break,
+            HostRead::HungUp => break,
+            HostRead::Quiet => break,
         }
     }
     Ok(())
@@ -112,7 +147,7 @@ fn for_each_host_event(
 /// Drop pending stdin so CSI/OSC/DA responses and mode-switch garbage are not read as keys.
 ///
 /// Must run while the fullscreen reader thread is still paused so only this call competes
-/// with [`event::read`]. On Unix, also flushes the kernel TTY input queue (`tcflush`).
+/// for it. On Unix, also flushes the kernel TTY input queue (`tcflush`).
 fn discard_pending_terminal_input() -> io::Result<()> {
     drain_crossterm_events(8192)?;
     #[cfg(unix)]
@@ -153,10 +188,13 @@ fn flush_stdin_input_queue_unix() {
 
 /// Release the terminal for an external full-screen program.
 ///
+/// An app on a host without a terminal gets [`io::ErrorKind::Unsupported`].
+///
 /// `surface_mode` must match the running app surface mode.
 /// Pass the same mode and `mouse_enabled` value to
 /// [`resume_after_external_process`] when the subprocess exits.
 pub fn suspend_for_external_process(surface_mode: SurfaceMode) -> io::Result<()> {
+    require_terminal()?;
     let policy = surface_terminal_policy(surface_mode);
     #[cfg(unix)]
     let termina_paused = if let Some(control) = input_handoff_control() {
@@ -236,6 +274,7 @@ pub fn resume_after_external_process(
     surface_mode: SurfaceMode,
     mouse_enabled: bool,
 ) -> io::Result<()> {
+    require_terminal()?;
     let policy = surface_terminal_policy(surface_mode);
     #[cfg(unix)]
     let termina_paused = input_handoff_control().is_some_and(|control| control.is_paused());

@@ -18,7 +18,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 #[cfg(all(windows, test))]
 mod windows_tests;
 
-use super::events::{TerminalKeyModes, key_event_to_bytes};
+use super::keys::{TerminalKeyModes, key_event_to_bytes};
 #[cfg(any(unix, test))]
 use super::read_gate::PTY_READ_BUFFER_SIZE;
 use super::read_gate::{ReadBudget, TerminalReadGate};
@@ -288,6 +288,9 @@ impl Clone for TerminalPty {
 /// without readiness polling. Generous on purpose, because expiring early is what truncates output.
 const EXIT_DRAIN_GRACE: Duration = Duration::from_secs(2);
 
+/// More than a PTY holds of what a child wrote before it exited. Output beyond it is someone else's.
+const UNREAD_LIMIT: usize = 1024 * 1024;
+
 /// Handshake that keeps [`TerminalPtyEvent::Exited`] behind the output the child already wrote.
 ///
 /// `child.wait()` returns the moment the child dies, which is typically *before* the reader thread
@@ -308,6 +311,10 @@ struct ExitState {
     code: Option<i32>,
     /// Set once `Exited` has been handed to the callback, so only one thread ever emits it.
     emitted: bool,
+    /// The reader is handing over output, for which the callback may wait for its consumer.
+    delivering: bool,
+    /// How much the reader has handed over since the child exited.
+    delivered: usize,
     /// Set when the PTY is being torn down (`kill`/`handoff`). Both waits below give up on it,
     /// because a deactivated reader will never reach the end of the stream to report a drain.
     stopped: bool,
@@ -349,9 +356,38 @@ impl ExitSync {
         self.claim_when(timeout, |state| state.code.is_none())
     }
 
-    /// Wait side: give the reader a chance to claim the exit once it has drained, then step in.
+    /// Wait side: give the reader a chance to claim the exit once it has drained, then step in. A
+    /// reader whose consumer is behind is waited for while the child's own output can be left.
     fn claim_after_drain(&self, timeout: Duration) -> Option<i32> {
-        self.claim_when(timeout, |state| !state.emitted)
+        let mut state = self.state.lock().ok()?;
+        loop {
+            let waited = self
+                .signal
+                .wait_timeout_while(state, timeout, |state| !state.stopped && !state.emitted)
+                .ok()?;
+            state = waited.0;
+            if !waited.1.timed_out() || !state.delivering || state.delivered > UNREAD_LIMIT {
+                break;
+            }
+        }
+        drop(state);
+        self.claim()
+    }
+
+    /// Hand `len` bytes of output over with `deliver`.
+    fn deliver(&self, len: usize, deliver: impl FnOnce()) {
+        self.set_delivering(true, 0);
+        deliver();
+        self.set_delivering(false, len);
+    }
+
+    fn set_delivering(&self, delivering: bool, len: usize) {
+        if let Ok(mut state) = self.state.lock() {
+            state.delivering = delivering;
+            if state.code.is_some() {
+                state.delivered = state.delivered.saturating_add(len);
+            }
+        }
     }
 
     fn claim_when(
@@ -561,7 +597,9 @@ impl TerminalPty {
                             if budget.drain {
                                 drain_pending(&mut reader, &mut buffer, &mut output, budget.bytes);
                             }
-                            on_event(TerminalPtyEvent::Output(Arc::<[u8]>::from(output)));
+                            thread_inner.exit.deliver(output.len(), || {
+                                on_event(TerminalPtyEvent::Output(output.into()));
+                            });
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(err) => {
@@ -1130,6 +1168,39 @@ mod tests {
     /// ahead of the reader used to discard whatever was still sitting in the master's buffer: a
     /// command that wrote and exited immediately could lose its output entirely.
     #[test]
+    fn an_exit_waits_for_a_consumer_that_is_behind_but_not_for_the_output_of_others() {
+        let exit = Arc::new(ExitSync::default());
+        exit.publish(3);
+        let grace = Duration::from_millis(2);
+        let (taking, taken) = mpsc::channel::<()>();
+        let reader = {
+            let exit = exit.clone();
+            std::thread::spawn(move || {
+                exit.deliver(1, || taken.recv().unwrap());
+                exit.claim()
+            })
+        };
+        while !exit.state.lock().unwrap().delivering {
+            std::thread::yield_now();
+        }
+        let waiter = {
+            let exit = exit.clone();
+            std::thread::spawn(move || exit.claim_after_drain(grace))
+        };
+        std::thread::sleep(grace * 5);
+        assert!(!waiter.is_finished());
+        // Whoever is first reports it, and only they.
+        taking.send(()).unwrap();
+        assert!(reader.join().unwrap().is_some() ^ waiter.join().unwrap().is_some());
+
+        let exit = ExitSync::default();
+        exit.publish(3);
+        exit.deliver(UNREAD_LIMIT + 1, || {});
+        exit.set_delivering(true, 0);
+        assert_eq!(exit.claim_after_drain(grace), Some(3));
+    }
+
+    #[test]
     fn a_fast_command_s_output_arrives_before_its_exit() {
         // The race needs the child to write and exit in one breath, so retry: a single run that
         // happens to schedule the reader first would pass either way.
@@ -1277,12 +1348,21 @@ mod read_gate_tests {
         }
         let gate = pty.read_gate();
         gate.set_credit(128, false, Duration::from_millis(250));
-        gate.test_hold_limit(Duration::from_secs(30));
+        // On Darwin, closing the last controlling PTY slave during `exit()` blocks inside XNU's
+        // `ttywait()` until the master drains queued output, so `child.wait()` cannot fire before
+        // the bounded safety hold releases the reader. Keep the real 250 ms hold there; on Linux,
+        // stretch it to prove `child.wait()` releases the gate ahead of the safety timer.
+        if !cfg!(target_vendor = "apple") {
+            gate.test_hold_limit(Duration::from_secs(30));
+        }
         pty.write(b"first\n").unwrap();
         assert!(gate.wait_for_hold(), "reader must hold the pending output");
         pty.write(b"last\n").unwrap();
         loop {
-            match receiver.recv_timeout(Duration::from_secs(1)).unwrap() {
+            match receiver
+                .recv_timeout(EXIT_DRAIN_GRACE + Duration::from_secs(1))
+                .unwrap()
+            {
                 TerminalPtyEvent::Output(output) => bytes.extend_from_slice(&output),
                 TerminalPtyEvent::Exited(code) => {
                     assert_eq!(code, 0);
@@ -1300,8 +1380,15 @@ mod read_gate_tests {
     fn one_credit_drains_the_whole_held_backlog_as_one_event() {
         let directory = tempfile::tempdir().unwrap();
         let marker = directory.path().join("written");
+        // The child has to finish writing before we give the reader credit. Darwin's
+        // PTY has a 1 KiB output queue; Linux has room for a backlog spanning reads.
+        let repetitions = if cfg!(target_vendor = "apple") {
+            128
+        } else {
+            1000
+        };
         let script = format!(
-            "printf READY; read go; i=0; while [ $i -lt 1000 ]; do printf 'frame;'; \
+            "printf READY; read go; i=0; while [ $i -lt {repetitions} ]; do printf 'frame;'; \
              i=$((i+1)); done; printf DONE; touch '{}'; read wait",
             marker.display()
         );
@@ -1347,10 +1434,11 @@ mod read_gate_tests {
         else {
             panic!("expected the backlog");
         };
-        assert!(
-            output.len() > 4096,
-            "the backlog spans several kernel reads"
-        );
+        let frames = output
+            .windows(b"frame;".len())
+            .filter(|bytes| *bytes == b"frame;")
+            .count();
+        assert_eq!(frames, repetitions);
         assert!(
             output.ends_with(b"DONE"),
             "one credit delivers the newest output, not the oldest part of the backlog"

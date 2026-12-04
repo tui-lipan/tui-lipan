@@ -1,3 +1,9 @@
+mod host_scene;
+mod paint_state;
+pub(crate) use host_scene::{
+    CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
+};
+pub(crate) use paint_state::ImagePaintState;
 #[cfg(feature = "terminal-images")]
 mod composed_scene;
 #[cfg(feature = "terminal-images")]
@@ -8,18 +14,14 @@ mod native_patches;
 mod native_scene;
 #[cfg(feature = "terminal-images")]
 pub(crate) use native_patches::{
-    NativeImageLease, native_layer_scope, render_native_terminal_images, take_retired_native_ids,
-    uncertain_layer_scope,
+    NativeImageLease, render_native_terminal_images, take_retired_native_ids,
 };
 #[cfg(feature = "terminal-images")]
 pub(crate) use native_scene::{
-    DesiredScene, HostGraphicsScene, NativePlanScope, SceneTransition, native_owners_scope,
-    native_source_unavailable, owner_scope as native_scene_owner_scope, take_deferred_presentation,
-    take_desired,
+    CommittedPlans, DesiredScene, HostGraphicsScene, SceneTransition, native_source_unavailable,
 };
 
 #[cfg(feature = "terminal-images")]
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 #[cfg(feature = "terminal-images")]
@@ -55,30 +57,14 @@ use crate::backend::ratatui_backend::common::{
     BackdropBackgroundEffect, to_ratatui_rect, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::image_support;
-use crate::backend::ratatui_backend::renderers::image_effects::{
-    ReplayedEffect, for_each_pending_image_effect,
-};
+use crate::backend::ratatui_backend::renderers::image_effects::ReplayedEffect;
 #[cfg(feature = "terminal-images")]
 use crate::backend::ratatui_backend::shared_frame::{self, SharedFrame};
+use crate::host::PixelSize;
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Rect, Theme};
 use crate::widgets::internal::ImageNode;
 use crate::widgets::{ImageFit, ImageProtocol};
-
-#[cfg(feature = "terminal-images")]
-thread_local! {
-    static IMAGE_OCCLUSIONS: RefCell<Vec<ratatui::layout::Rect>> = const { RefCell::new(Vec::new()) };
-    static PAINTED_IMAGE_OCCLUSIONS: RefCell<Vec<ratatui::layout::Rect>> = const { RefCell::new(Vec::new()) };
-    static IMAGE_PLACEHOLDERS_PAINTED: Cell<bool> = const { Cell::new(false) };
-    /// Images a frame capture drew, in draw order. `Some` only inside [`record_capture_images`].
-    static CAPTURE_IMAGES: RefCell<Option<Vec<CaptureImageDraw>>> = const { RefCell::new(None) };
-}
-
-thread_local! {
-    /// Backdrops that recolor the cells of images drawn from here on this frame, in the order they
-    /// apply. See [`set_image_backdrops`].
-    static IMAGE_BACKDROPS: RefCell<Vec<ImageBackdrop>> = const { RefCell::new(Vec::new()) };
-}
 
 /// A recolor the renderer will apply over `rect` after the images under it have drawn.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -118,25 +104,10 @@ impl PixelEffect {
     }
 }
 
-/// Tell image draws which backdrops will recolor the cells they cover.
-///
-/// A backdrop recolors cells after they are drawn, and an image is not cells, so its pixels have
-/// to be put through the same transform before they are encoded. The renderer knows every overlay
-/// before any pane draws, which is when this is set; it narrows the list before each overlay
-/// draws, since a backdrop only reaches what is beneath it.
-pub(crate) fn set_image_backdrops(backdrops: Vec<ImageBackdrop>) {
-    IMAGE_BACKDROPS.with(|slot| *slot.borrow_mut() = backdrops);
-}
-
-/// Drop the frame's backdrop list. [`set_image_backdrops`] installs the next one.
-pub(crate) fn clear_image_backdrops() {
-    IMAGE_BACKDROPS.with(|slot| slot.borrow_mut().clear());
-}
-
 /// The backdrops over an image laid out on a `columns` x `rows` cell box, as cell rects relative to
 /// its top-left cell. Only the pixels in covered cells change.
 #[derive(Debug, PartialEq, Eq, Hash)]
-struct BackdropMask {
+pub(crate) struct BackdropMask {
     columns: u16,
     rows: u16,
     layers: Vec<(ratatui::layout::Rect, PixelEffect)>,
@@ -144,44 +115,6 @@ struct BackdropMask {
 
 /// Backdrops beyond this many over one image are ignored; each one is a bit in a per-cell mask.
 const MAX_BACKDROP_LAYERS: usize = 64;
-
-/// The layers that will cover part of an image laid out over `area`, if any: passes still to come
-/// in the layer the image draws in, then the backdrops of overlays above it.
-fn backdrop_mask_for(area: Rect) -> Option<Arc<BackdropMask>> {
-    if area.is_empty() {
-        return None;
-    }
-    let (x0, y0) = (i32::from(area.x), i32::from(area.y));
-    let (x1, y1) = (x0 + i32::from(area.w), y0 + i32::from(area.h));
-    let mut layers = Vec::new();
-    let mut add = |backdrop: &ImageBackdrop| {
-        if layers.len() == MAX_BACKDROP_LAYERS {
-            return;
-        }
-        let left = x0.max(i32::from(backdrop.rect.x));
-        let top = y0.max(i32::from(backdrop.rect.y));
-        let right = x1.min(i32::from(backdrop.rect.right()));
-        let bottom = y1.min(i32::from(backdrop.rect.bottom()));
-        if left < right && top < bottom {
-            let covered = ratatui::layout::Rect::new(
-                (left - x0) as u16,
-                (top - y0) as u16,
-                (right - left) as u16,
-                (bottom - top) as u16,
-            );
-            layers.push((covered, backdrop.effect.clone()));
-        }
-    };
-    for_each_pending_image_effect(&mut add);
-    IMAGE_BACKDROPS.with(|slot| slot.borrow().iter().for_each(&mut add));
-    (!layers.is_empty()).then(|| {
-        Arc::new(BackdropMask {
-            columns: area.w,
-            rows: area.h,
-            layers,
-        })
-    })
-}
 
 impl BackdropMask {
     /// A non-zero identity for cache and stream keys.
@@ -223,22 +156,40 @@ impl BackdropMask {
         let row_of: Vec<u32> = (0..height)
             .map(|y| cell_of(y, height, fitted_h.max(1), cell_h, rows))
             .collect();
+        self.apply_to_cells(image, &column_of, &row_of, flatten)
+    }
 
-        let mut cell_layers = vec![0u64; (columns * rows) as usize];
+    /// [`Self::apply`], for pixels whose columns and rows land in the mask's `column_of` and
+    /// `row_of`. Those outside the mask stay as they are.
+    fn apply_to_cells(
+        &self,
+        image: &image::DynamicImage,
+        column_of: &[u32],
+        row_of: &[u32],
+        flatten: Option<(u8, u8, u8)>,
+    ) -> image::DynamicImage {
+        // One column and row more than the mask has, which no layer covers, stand for the outside.
+        let (columns, rows) = (u32::from(self.columns), u32::from(self.rows));
+        let stride = columns + 1;
+        let inside = |cells: &[u32], limit: u32| -> Vec<u32> {
+            cells.iter().map(|&cell| cell.min(limit)).collect()
+        };
+        let (column_of, row_of) = (inside(column_of, columns), inside(row_of, rows));
+        let mut cell_layers = vec![0u64; (stride * (rows + 1)) as usize];
         for (bit, (rect, _)) in self.layers.iter().enumerate() {
             for y in rect.top()..rect.bottom().min(self.rows) {
                 for x in rect.left()..rect.right().min(self.columns) {
-                    cell_layers[usize::from(y) * usize::from(self.columns) + usize::from(x)] |=
-                        1 << bit;
+                    cell_layers[(u32::from(y) * stride + u32::from(x)) as usize] |= 1 << bit;
                 }
             }
         }
 
+        let width = column_of.len();
         let mut recolorer = Recolorer::new(self);
         // Pixels under the same layers come in runs at least a cell wide, so the layers are looked up
         // once per run and not per pixel.
         let runs_at = |y: u32| {
-            let row = &cell_layers[(row_of[y as usize] * columns) as usize..][..columns as usize];
+            let row = &cell_layers[(row_of[y as usize] * stride) as usize..][..stride as usize];
             column_of
                 .chunk_by(|&left, &right| row[left as usize] == row[right as usize])
                 .map(|run| (row[run[0] as usize], run.len()))
@@ -246,7 +197,7 @@ impl BackdropMask {
 
         if let (image::DynamicImage::ImageRgb8(rgb), None) = (image, flatten) {
             let mut out = rgb.clone();
-            for (y, mut row) in out.chunks_exact_mut(width as usize * 3).enumerate() {
+            for (y, mut row) in out.chunks_exact_mut(width * 3).enumerate() {
                 for (layers, len) in runs_at(y as u32) {
                     let (run, rest) = row.split_at_mut(len * 3);
                     row = rest;
@@ -257,7 +208,7 @@ impl BackdropMask {
         }
 
         let mut out = image.to_rgba8();
-        for (y, mut row) in out.chunks_exact_mut(width as usize * 4).enumerate() {
+        for (y, mut row) in out.chunks_exact_mut(width * 4).enumerate() {
             for (layers, len) in runs_at(y as u32) {
                 let (run, rest) = row.split_at_mut(len * 4);
                 row = rest;
@@ -546,6 +497,7 @@ pub(crate) fn capture_image_mark_index(symbol: &str) -> Option<usize> {
 /// One image [`draw_encoded_image`] drew during a frame capture: the cells it covers, and the
 /// pixels scaled into them.
 #[cfg(feature = "terminal-images")]
+#[derive(Clone)]
 pub(crate) struct CaptureImageDraw {
     pub(crate) area: ratatui::layout::Rect,
     pub(crate) pixels: Arc<image::DynamicImage>,
@@ -555,33 +507,16 @@ pub(crate) struct CaptureImageDraw {
     pub(crate) underlays: Vec<Option<usize>>,
 }
 
-/// Run `render` with image draws recorded for a frame capture instead of encoded for the host.
 #[cfg(feature = "terminal-images")]
-pub(crate) fn record_capture_images<R>(render: impl FnOnce() -> R) -> (R, Vec<CaptureImageDraw>) {
-    struct Restore(Option<Option<Vec<CaptureImageDraw>>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            if let Some(previous) = self.0.take() {
-                CAPTURE_IMAGES.with(|slot| *slot.borrow_mut() = previous);
-            }
-        }
+impl std::fmt::Debug for CaptureImageDraw {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptureImageDraw")
+            .field("area", &self.area)
+            .field("width", &self.pixels.width())
+            .field("height", &self.pixels.height())
+            .field("z_index", &self.z_index)
+            .finish_non_exhaustive()
     }
-
-    let mut restore = Restore(Some(
-        CAPTURE_IMAGES.with(|slot| slot.replace(Some(Vec::new()))),
-    ));
-    let result = render();
-    let previous = restore.0.take().unwrap_or_default();
-    let drawn = CAPTURE_IMAGES
-        .with(|slot| slot.replace(previous))
-        .unwrap_or_default();
-    (result, drawn)
-}
-
-/// Whether a frame capture is recording image draws on this thread.
-#[cfg(feature = "terminal-images")]
-fn capturing_images() -> bool {
-    CAPTURE_IMAGES.with(|slot| slot.borrow().is_some())
 }
 
 /// Record an image for the frame capture in progress and mark the cells it covers.
@@ -591,22 +526,9 @@ fn record_capture_image(
     area: ratatui::layout::Rect,
     pixels: Arc<image::DynamicImage>,
     z_index: i32,
+    paint: &mut ImagePaintState,
 ) {
-    let index = CAPTURE_IMAGES.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let drawn = slot.as_mut().expect("checked above");
-        (drawn.len() < CAPTURE_IMAGE_LIMIT).then(|| {
-            drawn.push(CaptureImageDraw {
-                area,
-                pixels: Arc::clone(&pixels),
-                underlays: Vec::new(),
-                z_index,
-                symbols: Vec::new(),
-            });
-            drawn.len() - 1
-        })
-    });
-    let Some(index) = index else {
+    let Some(index) = paint.push_capture_draw(area, Arc::clone(&pixels), z_index) else {
         return;
     };
     let marker = capture_image_mark(index);
@@ -614,8 +536,7 @@ fn record_capture_image(
     let mut symbols = vec![String::new(); underlays.len()];
     let buffer = f.buffer_mut();
     let visible = area.intersection(buffer.area);
-    let mut holes = IMAGE_OCCLUSIONS.with(|slot| slot.borrow().clone());
-    holes.extend(super::image_effects::pending_image_occlusions());
+    let holes = paint.combined_occlusions().into_owned();
     for y in visible.top()..visible.bottom() {
         for x in uncovered_x_spans(visible.left(), visible.right(), y, &holes)
             .into_iter()
@@ -624,7 +545,7 @@ fn record_capture_image(
             if capture_cell_shows_image(buffer, (x, y), area, &pixels, z_index) {
                 let offset =
                     usize::from(y - area.y) * usize::from(area.width) + usize::from(x - area.x);
-                symbols[offset] = capture_underlying_symbol(&buffer[(x, y)], x, y);
+                symbols[offset] = capture_underlying_symbol(paint, &buffer[(x, y)], x, y);
                 if !crate::widgets::image_cell_is_opaque(
                     &pixels,
                     (area.width, area.height),
@@ -637,33 +558,33 @@ fn record_capture_image(
             }
         }
     }
-    CAPTURE_IMAGES.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let draw = &mut slot.as_mut().expect("capture active")[index];
+    if let Some(draw) = paint.capture_draw_mut(index) {
         draw.underlays = underlays;
         draw.symbols = symbols;
-    });
+    }
 }
 
 #[cfg(feature = "terminal-images")]
-fn capture_underlying_symbol(cell: &ratatui::buffer::Cell, x: u16, y: u16) -> String {
-    CAPTURE_IMAGES.with(|slot| {
-        let slot = slot.borrow();
-        let previous =
-            capture_image_mark_index(cell.symbol()).and_then(|index| slot.as_ref()?.get(index));
-        previous
-            .and_then(|draw| {
-                let col = x.checked_sub(draw.area.x)?;
-                let row = y.checked_sub(draw.area.y)?;
-                if col >= draw.area.width || row >= draw.area.height {
-                    return None;
-                }
-                draw.symbols
-                    .get(usize::from(row) * usize::from(draw.area.width) + usize::from(col))
-            })
-            .cloned()
-            .unwrap_or_else(|| cell.symbol().to_owned())
-    })
+fn capture_underlying_symbol(
+    paint: &ImagePaintState,
+    cell: &ratatui::buffer::Cell,
+    x: u16,
+    y: u16,
+) -> String {
+    let previous =
+        capture_image_mark_index(cell.symbol()).and_then(|index| paint.capture_draw(index));
+    previous
+        .and_then(|draw| {
+            let col = x.checked_sub(draw.area.x)?;
+            let row = y.checked_sub(draw.area.y)?;
+            if col >= draw.area.width || row >= draw.area.height {
+                return None;
+            }
+            draw.symbols
+                .get(usize::from(row) * usize::from(draw.area.width) + usize::from(col))
+        })
+        .cloned()
+        .unwrap_or_else(|| cell.symbol().to_owned())
 }
 
 #[cfg(feature = "terminal-images")]
@@ -685,104 +606,7 @@ fn capture_cell_shows_image(
         )
 }
 
-/// Remember which cells a Kitty placeholder row must not cover this frame.
-///
-/// A placeholder row is written from its first cell as one escape sequence that walks the cursor
-/// across the whole width. A later overlay or Canvas layer is painted into the buffer afterwards,
-/// but unchanged cells are not re-emitted, so a new native frame can show through it on the host.
-/// Subtracting the rects from the walk is what stops that; [`CellDiffOption::AlwaysUpdate`] on the
-/// same cells is the belt in case a walk still races them.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn set_image_occlusions(rects: Vec<ratatui::layout::Rect>) {
-    IMAGE_OCCLUSIONS.with(|slot| *slot.borrow_mut() = rects);
-    PAINTED_IMAGE_OCCLUSIONS.with(|slot| slot.borrow_mut().clear());
-    IMAGE_PLACEHOLDERS_PAINTED.set(false);
-}
-
-/// Swap the active holes mid-frame, keeping what earlier layers already painted.
-///
-/// Each overlay walks around only the overlays above it, never its own rectangle, so the list
-/// changes per layer while the painted bookkeeping covers the whole frame.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn replace_image_occlusions(rects: Vec<ratatui::layout::Rect>) {
-    IMAGE_OCCLUSIONS.with(|slot| *slot.borrow_mut() = rects);
-}
-
-/// Add holes for one image-owning subtree, restoring the frame-wide list on drop.
-///
-/// Floating terminal panes are ordinary Canvas layers rather than root-portal overlays. A lower
-/// pane must walk around the panes above it, while the upper pane must still draw inside its own
-/// rectangle, so those holes only apply while the lower terminal node is rendered.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn push_image_occlusions(
-    rects: impl IntoIterator<Item = ratatui::layout::Rect>,
-) -> ImageOcclusionScope {
-    let original_len = IMAGE_OCCLUSIONS.with(|slot| {
-        let mut active = slot.borrow_mut();
-        let original_len = active.len();
-        active.extend(rects);
-        original_len
-    });
-    ImageOcclusionScope(original_len)
-}
-
-/// Restores the active occlusion list even if a widget renderer panics.
-#[cfg(feature = "terminal-images")]
-pub(crate) struct ImageOcclusionScope(usize);
-
-#[cfg(feature = "terminal-images")]
-impl Drop for ImageOcclusionScope {
-    fn drop(&mut self) {
-        IMAGE_OCCLUSIONS.with(|slot| slot.borrow_mut().truncate(self.0));
-    }
-}
-
-/// Drop the frame's occlusion list. [`set_image_occlusions`] installs the next one.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn clear_image_occlusions() {
-    IMAGE_OCCLUSIONS.with(|slot| slot.borrow_mut().clear());
-    PAINTED_IMAGE_OCCLUSIONS.with(|slot| slot.borrow_mut().clear());
-    IMAGE_PLACEHOLDERS_PAINTED.set(false);
-}
-
-/// Whether this frame wrote Kitty placeholders, so overlay cells must be forced through the diff.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn image_placeholders_painted() -> bool {
-    IMAGE_PLACEHOLDERS_PAINTED.get()
-}
-
-/// Holes used by a placeholder walk that actually painted this frame.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn painted_image_occlusions() -> Vec<ratatui::layout::Rect> {
-    PAINTED_IMAGE_OCCLUSIONS.with(|slot| slot.borrow().clone())
-}
-
-/// Whether every cell of `area` is covered by this frame's occlusions.
-///
-/// Worth asking before a placement is decoded rather than after: the walk that discovers it has no
-/// visible span to write is the *last* step, by which point the frame has already been read out of
-/// the child's file, decoded, encoded and copied into shared memory - a full pipeline for a picture
-/// that goes nowhere. A pane entirely under DevTools, an overlay, or a later terminal layer costs
-/// nothing now.
-#[cfg(feature = "terminal-images")]
-pub(crate) fn image_area_fully_occluded(area: ratatui::layout::Rect) -> bool {
-    if area.width == 0 || area.height == 0 {
-        return false;
-    }
-    IMAGE_OCCLUSIONS.with(|slot| {
-        let mut holes = slot.borrow().clone();
-        holes.extend(super::image_effects::pending_image_occlusions());
-        if holes.is_empty() {
-            return false;
-        }
-        let right = area.x.saturating_add(area.width);
-        (area.y..area.y.saturating_add(area.height))
-            .all(|y| uncovered_x_spans(area.x, right, y, &holes).is_empty())
-    })
-}
-
 /// Columns of `y` in `[x0, x1)` that no occlusion covers, as half-open spans.
-#[cfg(feature = "terminal-images")]
 fn uncovered_x_spans(x0: u16, x1: u16, y: u16, holes: &[ratatui::layout::Rect]) -> Vec<(u16, u16)> {
     if x0 >= x1 {
         return Vec::new();
@@ -836,26 +660,38 @@ impl EncodedProtocol {
         }
     }
 
-    fn render(&self, f: &mut ratatui::Frame<'_>, area: ratatui::layout::Rect) {
+    fn render(
+        &self,
+        f: &mut ratatui::Frame<'_>,
+        area: ratatui::layout::Rect,
+        paint: &mut ImagePaintState,
+    ) {
         match self {
             Self::Ratatui {
                 protocol,
                 transmission_pending,
             } => {
+                let _ = paint;
                 f.render_widget(RatatuiImageWidget::new(protocol), area);
                 transmission_pending.store(false, Ordering::Release);
             }
             #[cfg(feature = "terminal-images")]
-            Self::CompressedKitty(protocol) => protocol.render(f, area),
+            Self::CompressedKitty(protocol) => protocol.render(f, area, paint),
         }
     }
 
     /// Draw the part of a full-size encode inside `clip`, when the protocol can do that without
     /// re-encoding. Returns `false` when it cannot, and nothing was drawn.
-    fn render_clipped(&self, f: &mut ratatui::Frame<'_>, image_rect: Rect, clip: Rect) -> bool {
+    fn render_clipped(
+        &self,
+        f: &mut ratatui::Frame<'_>,
+        image_rect: Rect,
+        clip: Rect,
+        paint: &mut ImagePaintState,
+    ) -> bool {
         match self {
             Self::Ratatui { .. } => {
-                let _ = (f, image_rect, clip);
+                let _ = (f, image_rect, clip, paint);
                 false
             }
             #[cfg(feature = "terminal-images")]
@@ -864,6 +700,7 @@ impl EncodedProtocol {
                     f,
                     (i32::from(image_rect.x), i32::from(image_rect.y)),
                     to_ratatui_rect(clip),
+                    paint,
                 );
                 true
             }
@@ -899,11 +736,18 @@ impl EncodedProtocol {
 /// Everywhere else a row stays one span: a placement per cell of a large pane is a megabyte of
 /// commands per frame, and more placements than the host can draw at the frame's rate.
 #[cfg(feature = "terminal-images")]
-fn terminal_image_cell_spans(spans: Vec<(u16, u16)>, y: u16) -> Vec<(u16, u16)> {
+fn terminal_image_cell_spans(
+    spans: Vec<(u16, u16)>,
+    y: u16,
+    uncertain: &[ratatui::layout::Rect],
+) -> Vec<(u16, u16)> {
+    if uncertain.is_empty() {
+        return spans;
+    }
     let mut split = Vec::with_capacity(spans.len());
     for (left, right) in spans {
         let mut start = left;
-        for (from, to) in native_patches::uncertain_x_spans((left, right), y) {
+        for (from, to) in uncertain_x_spans((left, right), y, uncertain) {
             if start < from {
                 split.push((start, from));
             }
@@ -917,18 +761,25 @@ fn terminal_image_cell_spans(spans: Vec<(u16, u16)>, y: u16) -> Vec<(u16, u16)> 
     split
 }
 
+/// Columns a later layer may overwrite, as half-open runs within the row span.
 #[cfg(feature = "terminal-images")]
-fn record_painted_image_holes(area: ratatui::layout::Rect, holes: Vec<ratatui::layout::Rect>) {
-    PAINTED_IMAGE_OCCLUSIONS.with(|slot| {
-        let mut painted = slot.borrow_mut();
-        for hole in holes {
-            let intersection = area.intersection(hole);
-            if intersection.width > 0 && intersection.height > 0 && !painted.contains(&intersection)
-            {
-                painted.push(intersection);
-            }
+fn uncertain_x_spans(
+    (left, right): (u16, u16),
+    y: u16,
+    layers: &[ratatui::layout::Rect],
+) -> Vec<(u16, u16)> {
+    let mut covered = Vec::new();
+    let mut left_uncovered = left;
+    for (start, end) in uncovered_x_spans(left, right, y, layers) {
+        if left_uncovered < start {
+            covered.push((left_uncovered, start));
         }
-    });
+        left_uncovered = end;
+    }
+    if left_uncovered < right {
+        covered.push((left_uncovered, right));
+    }
+    covered
 }
 
 #[cfg(feature = "terminal-images")]
@@ -1080,8 +931,13 @@ impl CompressedKitty {
         })
     }
 
-    fn render(&self, f: &mut ratatui::Frame<'_>, area: ratatui::layout::Rect) {
-        self.render_clipped(f, (i32::from(area.x), i32::from(area.y)), area);
+    fn render(
+        &self,
+        f: &mut ratatui::Frame<'_>,
+        area: ratatui::layout::Rect,
+        paint: &mut ImagePaintState,
+    ) {
+        self.render_clipped(f, (i32::from(area.x), i32::from(area.y)), area, paint);
     }
 
     /// Draw the placeholder cells of the image placed at `origin` that fall inside `clip`. Every
@@ -1093,6 +949,7 @@ impl CompressedKitty {
         f: &mut ratatui::Frame<'_>,
         origin: (i32, i32),
         clip: ratatui::layout::Rect,
+        paint: &mut ImagePaintState,
     ) {
         let (origin_x, origin_y) = origin;
         let row_start = origin_x.max(i32::from(clip.x));
@@ -1104,8 +961,7 @@ impl CompressedKitty {
         let height = self.size.height.min(297);
         let mut transmit = self.pending_transmission();
         let mut symbol = String::new();
-        let mut holes = IMAGE_OCCLUSIONS.with(|slot| slot.borrow().clone());
-        holes.extend(super::image_effects::pending_image_occlusions());
+        let holes = paint.combined_occlusions().into_owned();
         let mut painted_placeholders = false;
         let area = ratatui::layout::Rect::new(
             row_start,
@@ -1126,6 +982,7 @@ impl CompressedKitty {
             let spans = terminal_image_cell_spans(
                 uncovered_x_spans(row_start, row_end, row_y, &holes),
                 row_y,
+                paint.uncertain_layers(),
             );
             for &(start, end) in &spans {
                 let span = PlaceholderSpan {
@@ -1134,11 +991,11 @@ impl CompressedKitty {
                     width: end.saturating_sub(start),
                 };
                 painted_placeholders |=
-                    self.paint_placeholder_span(f, span, &mut transmit, &mut symbol);
+                    self.paint_placeholder_span(f, span, &mut transmit, &mut symbol, paint);
             }
         }
         if painted_placeholders {
-            record_painted_image_holes(area, holes);
+            paint.record_painted_holes(area, &holes);
         }
     }
 
@@ -1148,6 +1005,7 @@ impl CompressedKitty {
         span: PlaceholderSpan,
         transmit: &mut Option<String>,
         symbol: &mut String,
+        paint: &mut ImagePaintState,
     ) -> bool {
         const UNIT_WIDTH: CellDiffOption =
             CellDiffOption::ForcedWidth(NonZeroU16::new(1).expect("one is non-zero"));
@@ -1184,7 +1042,7 @@ impl CompressedKitty {
         if let Some(cell) = f.buffer_mut().cell_mut(span.anchor) {
             cell.set_symbol(symbol).set_diff_option(UNIT_WIDTH);
         }
-        IMAGE_PLACEHOLDERS_PAINTED.set(true);
+        paint.mark_placeholders_painted();
         true
     }
 
@@ -1194,6 +1052,7 @@ impl CompressedKitty {
         f: &mut ratatui::Frame<'_>,
         origin: (i32, i32),
         clip: ratatui::layout::Rect,
+        paint: &ImagePaintState,
     ) {
         let whole = PlacedRegion {
             crop: crate::widgets::TerminalImageCrop {
@@ -1204,7 +1063,7 @@ impl CompressedKitty {
             },
             cells: (self.size.width, self.size.height),
         };
-        self.render_placed_region(f, origin, clip, whole);
+        self.render_placed_region(f, origin, clip, whole, paint);
     }
 
     /// Place one crop of these pixels over `region.cells`, whose top-left cell is `origin`. The host
@@ -1215,17 +1074,19 @@ impl CompressedKitty {
         origin: (i32, i32),
         clip: ratatui::layout::Rect,
         region: PlacedRegion,
+        paint: &ImagePaintState,
     ) {
         if region.cells.0 == 0 || region.cells.1 == 0 {
             return;
         }
-        let mut holes = IMAGE_OCCLUSIONS.with(|slot| slot.borrow().clone());
-        holes.extend(super::image_effects::pending_image_occlusions());
+        let holes = paint.combined_occlusions();
         let mut transmit = self.pending_transmission();
         for y in clip.y..clip.bottom() {
-            for (left, right) in
-                terminal_image_cell_spans(uncovered_x_spans(clip.x, clip.right(), y, &holes), y)
-            {
+            for (left, right) in terminal_image_cell_spans(
+                uncovered_x_spans(clip.x, clip.right(), y, &holes),
+                y,
+                paint.uncertain_layers(),
+            ) {
                 self.place_row(f, origin, (left, right, y), region, &mut transmit);
             }
         }
@@ -1482,27 +1343,21 @@ impl Drop for KittyUpload {
 }
 
 #[cfg(feature = "terminal-images")]
-pub(crate) fn begin_partial_image_scene(regions: &[Rect]) {
-    if !capturing_images() {
-        native_scene::begin(false);
-        composed_scene::begin_partial_frame(regions);
-    }
+fn begin_partial_image_scene(regions: &[Rect]) {
+    composed_scene::begin_partial_frame(regions);
 }
 
 /// Keep this frame's uploads alive through cache eviction, but release discarded paints on the
 /// next frame. Captures must not clear uploads staged by an outer live paint.
 #[cfg(feature = "terminal-images")]
-pub(crate) fn begin_kitty_frame() {
-    if !capturing_images() {
-        native_scene::begin(true);
-        composed_scene::begin_frame();
-        PENDING_KITTY_UPLOADS.with(|pending| pending.borrow_mut().clear());
-        PENDING_KITTY_PLACEMENTS.with(|pending| pending.borrow_mut().clear());
-        if let Some(encoder) = ENCODER.get()
-            && let Ok(mut inner) = encoder.inner.lock()
-        {
-            inner.cache.remove_unowned_native_images();
-        }
+fn begin_kitty_frame() {
+    composed_scene::begin_frame();
+    PENDING_KITTY_UPLOADS.with(|pending| pending.borrow_mut().clear());
+    PENDING_KITTY_PLACEMENTS.with(|pending| pending.borrow_mut().clear());
+    if let Some(encoder) = ENCODER.get()
+        && let Ok(mut inner) = encoder.inner.lock()
+    {
+        inner.cache.remove_unowned_native_images();
     }
 }
 
@@ -1785,7 +1640,7 @@ fn shared_frame(pixels: &[u8]) -> Option<SharedFrame> {
 }
 
 /// A `t=s` or `t=t` transmission: the pixels are in `name`, and this only says where.
-#[cfg(all(feature = "terminal-images", test))]
+#[cfg(all(feature = "terminal-images", test, unix))]
 pub(crate) fn kitty_transmit_shared_memory(
     name: &str,
     medium: shared_frame::Medium,
@@ -2005,6 +1860,7 @@ impl EncodeRequest {
     /// the two cell shapes differ, and one row more or fewer moves the picture on the host, which
     /// fits it into whatever box it is given. Keeping the box also keeps it the same for every
     /// variant of the stream, dimmed or not.
+    #[cfg(feature = "terminal-images")]
     fn filling_its_box(mut self) -> Self {
         self.fills_box = true;
         self
@@ -2904,7 +2760,17 @@ fn fit_pixels_proportionally(
     (new_w, new_h)
 }
 
-fn resolve_image_render_rect(node: &ImageNode, bounds: Rect) -> Rect {
+/// The cell size the terminal's images are laid out with.
+fn terminal_cell() -> PixelSize {
+    let font = image_support::picker_snapshot().font_size();
+    PixelSize {
+        width: u32::from(font.width),
+        height: u32::from(font.height),
+    }
+}
+
+/// The cells an image is drawn over, at `cell` pixels each.
+fn resolve_image_render_rect(node: &ImageNode, bounds: Rect, cell: PixelSize) -> Rect {
     let Some(image) = node.current_image() else {
         return bounds;
     };
@@ -2912,10 +2778,7 @@ fn resolve_image_render_rect(node: &ImageNode, bounds: Rect) -> Rect {
         return bounds;
     }
 
-    let picker = image_support::picker_snapshot();
-    let font_size = picker.font_size();
-    let cell_w = u32::from(font_size.width.max(1));
-    let cell_h = u32::from(font_size.height.max(1));
+    let (cell_w, cell_h) = (cell.width.max(1), cell.height.max(1));
 
     let image_w = image.width();
     let image_h = image.height();
@@ -2971,6 +2834,7 @@ fn build_encode_request(
     node: &ImageNode,
     draw_rect: Rect,
     background_rgb: Option<(u8, u8, u8)>,
+    paint: &ImagePaintState,
 ) -> Option<EncodeRequest> {
     let decoded = node.current_image()?;
     if draw_rect.w == 0 || draw_rect.h == 0 {
@@ -3008,19 +2872,8 @@ fn build_encode_request(
 
     Some(
         EncodeRequest::new(node.source_hash, key, decoded, CacheRetention::Variants)
-            .with_backdrop(live_backdrop_mask(draw_rect, resolved)),
+            .with_backdrop(paint.live_backdrop_mask(draw_rect, resolved)),
     )
-}
-
-/// The backdrops to dim an image's pixels under before encoding it for `protocol`.
-///
-/// Half blocks are cells, which the backdrop dims itself; dimming their pixels too would dim them
-/// twice.
-fn live_backdrop_mask(area: Rect, protocol: ImageProtocol) -> Option<Arc<BackdropMask>> {
-    if matches!(protocol, ImageProtocol::Halfblocks) {
-        return None;
-    }
-    backdrop_mask_for(area)
 }
 
 #[cfg(feature = "terminal-images")]
@@ -3216,8 +3069,9 @@ fn resolve_protocol_async(
     node: &ImageNode,
     draw_rect: Rect,
     background_rgb: Option<(u8, u8, u8)>,
+    paint: &ImagePaintState,
 ) -> ProtocolResolve {
-    let Some(request) = build_encode_request(node, draw_rect, background_rgb) else {
+    let Some(request) = build_encode_request(node, draw_rect, background_rgb, paint) else {
         return ProtocolResolve::Unavailable;
     };
 
@@ -3235,8 +3089,29 @@ pub(crate) struct TerminalImageRender {
     pub(crate) use_placements: bool,
 }
 
+/// Record a terminal's images for a host that draws them, if this paints for one.
+#[cfg(feature = "terminal-images")]
+pub(crate) fn record_terminal_images(
+    f: &mut ratatui::Frame<'_>,
+    owner: crate::core::node::NodeId,
+    placements: &[crate::widgets::TerminalImagePlacement],
+    content: Rect,
+    clip: ratatui::layout::Rect,
+    paint: &mut ImagePaintState,
+) -> bool {
+    let Some(cell) = paint.host_cell() else {
+        return false;
+    };
+    for placement in placements {
+        let image = host_scene::terminal_image(placement, content, cell);
+        paint.record_host_image(f.buffer_mut(), owner, image, clip, true);
+    }
+    true
+}
+
 /// Upload a cell-aligned immutable file without decoding or allocating host shared memory.
 #[cfg(feature = "terminal-images")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_file_terminal_image(
     f: &mut ratatui::Frame<'_>,
     placement: &crate::widgets::TerminalImagePlacement,
@@ -3245,8 +3120,9 @@ pub(crate) fn draw_file_terminal_image(
     stream_key: u64,
     source_hash: u64,
     render: TerminalImageRender,
+    paint: &mut ImagePaintState,
 ) -> bool {
-    if capturing_images()
+    if paint.capturing_images()
         || image_support::image_rendering_suspended()
         || !shared_frame::host_reads_named_frames()
         || placement.source_crop.is_some()
@@ -3265,7 +3141,7 @@ pub(crate) fn draw_file_terminal_image(
     let resolved_protocol =
         protocol_type_to_public(image_support::picker_snapshot().protocol_type());
     if resolved_protocol != ImageProtocol::Kitty
-        || live_backdrop_mask(cells, resolved_protocol).is_some()
+        || paint.live_backdrop_mask(cells, resolved_protocol).is_some()
     {
         return false;
     }
@@ -3311,9 +3187,9 @@ pub(crate) fn draw_file_terminal_image(
     };
     if let EncodedProtocol::CompressedKitty(protocol) = &*protocol {
         if render.use_placements {
-            protocol.render_placed(f, origin, area);
+            protocol.render_placed(f, origin, area, paint);
         } else {
-            protocol.render_clipped(f, origin, area);
+            protocol.render_clipped(f, origin, area, paint);
         }
         true
     } else {
@@ -3327,11 +3203,12 @@ fn render_terminal_protocol(
     f: &mut ratatui::Frame<'_>,
     area: ratatui::layout::Rect,
     use_placements: bool,
+    paint: &mut ImagePaintState,
 ) {
     if use_placements && let EncodedProtocol::CompressedKitty(protocol) = protocol {
-        protocol.render_placed(f, (i32::from(area.x), i32::from(area.y)), area);
+        protocol.render_placed(f, (i32::from(area.x), i32::from(area.y)), area, paint);
     } else {
-        protocol.render(f, area);
+        protocol.render(f, area, paint);
     }
 }
 
@@ -3351,6 +3228,7 @@ fn render_terminal_protocol(
 /// frame remains visible until its replacement is ready, so a graphics-heavy terminal cannot blink
 /// between every producer frame. Returns whether the frame was given something to draw.
 #[cfg(feature = "terminal-images")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_encoded_image(
     f: &mut ratatui::Frame<'_>,
     area: ratatui::layout::Rect,
@@ -3358,6 +3236,7 @@ pub(crate) fn draw_encoded_image(
     source_hash: u64,
     z_index: i32,
     render: TerminalImageRender,
+    paint: &mut ImagePaintState,
     pixels: impl FnOnce() -> Arc<image::DynamicImage>,
 ) -> bool {
     if area.width == 0 || area.height == 0 {
@@ -3370,10 +3249,10 @@ pub(crate) fn draw_encoded_image(
         h: area.height,
     };
     #[cfg(feature = "terminal-images")]
-    if capturing_images() {
+    if paint.capturing_images() {
         // The capture paints its half-block stand-ins from these pixels after the backdrop has
         // run, so they are dimmed here whatever the host protocol would be.
-        let pixels = match backdrop_mask_for(cells) {
+        let pixels = match paint.backdrop_mask_for(cells) {
             Some(mask) => {
                 let font = image_support::picker_snapshot().font_size();
                 Arc::new(mask.apply(
@@ -3384,7 +3263,7 @@ pub(crate) fn draw_encoded_image(
             }
             None => pixels(),
         };
-        record_capture_image(f, area, pixels, z_index);
+        record_capture_image(f, area, pixels, z_index, paint);
         return true;
     }
     if image_support::image_rendering_suspended() {
@@ -3393,7 +3272,7 @@ pub(crate) fn draw_encoded_image(
 
     let resolved_protocol =
         protocol_type_to_public(image_support::picker_snapshot().protocol_type());
-    let backdrop = live_backdrop_mask(cells, resolved_protocol);
+    let backdrop = paint.live_backdrop_mask(cells, resolved_protocol);
     let key = RenderCacheKey {
         source_hash,
         frame_index: 0,
@@ -3410,7 +3289,7 @@ pub(crate) fn draw_encoded_image(
 
     let encoder = async_encoder();
     if let Some(protocol) = encoder.cache_get(&key) {
-        render_terminal_protocol(&protocol, f, area, render.use_placements);
+        render_terminal_protocol(&protocol, f, area, render.use_placements, paint);
         return true;
     }
 
@@ -3432,7 +3311,7 @@ pub(crate) fn draw_encoded_image(
     };
     match encoder.resolve_miss(request, wait) {
         ProtocolResolve::Ready(protocol) | ProtocolResolve::Stale(protocol) => {
-            render_terminal_protocol(&protocol, f, area, render.use_placements);
+            render_terminal_protocol(&protocol, f, area, render.use_placements, paint);
             true
         }
         ProtocolResolve::Pending | ProtocolResolve::Unavailable => false,
@@ -3462,12 +3341,13 @@ pub(crate) fn draw_encoded_region(
     z_index: i32,
     render: TerminalImageRender,
     region: PlacedRegion,
+    paint: &ImagePaintState,
     pixels: &Arc<image::DynamicImage>,
 ) -> Option<bool> {
     if !render.use_placements
         || area.width == 0
         || area.height == 0
-        || capturing_images()
+        || paint.capturing_images()
         || image_support::image_rendering_suspended()
     {
         return None;
@@ -3484,7 +3364,7 @@ pub(crate) fn draw_encoded_region(
         h: area.height,
     };
     // A backdrop dims the pixels under one area; a shared encode would carry it to every crop.
-    if live_backdrop_mask(cells, resolved_protocol).is_some() {
+    if paint.live_backdrop_mask(cells, resolved_protocol).is_some() {
         return None;
     }
     // The encode keeps the source's own pixels: a box at least that large stops any resampling.
@@ -3528,16 +3408,18 @@ pub(crate) fn draw_encoded_region(
     let EncodedProtocol::CompressedKitty(image) = &*protocol else {
         return None;
     };
-    image.render_placed_region(f, origin, area, region);
+    image.render_placed_region(f, origin, area, region, paint);
     Some(true)
 }
 
 pub(crate) fn render_image(
     f: &mut ratatui::Frame<'_>,
+    owner: crate::core::node::NodeId,
     node: &ImageNode,
     theme: &Theme,
     rect: Rect,
     clip_rect: Option<Rect>,
+    paint: &mut ImagePaintState,
 ) {
     if rect.w == 0 || rect.h == 0 {
         return;
@@ -3554,7 +3436,8 @@ pub(crate) fn render_image(
     // that the image keeps its natural size.  Using the clipped draw_rect
     // would shrink the image when it is partially scrolled out of a
     // ScrollView.
-    let image_rect = resolve_image_render_rect(node, rect);
+    let cell = paint.host_cell().unwrap_or_else(terminal_cell);
+    let image_rect = resolve_image_render_rect(node, rect, cell);
 
     // The clip rect cuts into the image when it is partly scrolled out of a ScrollView. Only the
     // visible cells are drawn, cut from the image laid out at its full size.
@@ -3574,7 +3457,7 @@ pub(crate) fn render_image(
         style.bg = Some(ratatui::style::Color::Rgb(r, g, b));
     }
 
-    if image_support::image_rendering_suspended() {
+    if paint.host_cell().is_none() && image_support::image_rendering_suspended() {
         clear_image_region(f, draw_rect, style);
         render_placeholder_frame_clipped(f, image_rect, draw_rect, style, None);
         return;
@@ -3592,6 +3475,17 @@ pub(crate) fn render_image(
         return;
     }
 
+    // Half blocks are cells, for a host that draws images too.
+    if node.protocol != ImageProtocol::Halfblocks
+        && paint.host_cell().is_some()
+        && let Some(picture) = node.current_image()
+    {
+        let image = host_scene::widget_image(node, picture, image_rect, cell);
+        let clip = to_ratatui_rect(visible_rect.unwrap_or(image_rect));
+        paint.record_host_image(f.buffer_mut(), owner, image, clip, false);
+        return;
+    }
+
     if image_clipped {
         let visible = visible_rect.unwrap_or(image_rect);
         if visible.is_empty() {
@@ -3605,13 +3499,14 @@ pub(crate) fn render_image(
             draw_rect,
             style,
             background_rgb,
+            paint,
         );
         return;
     }
 
-    match resolve_protocol_async(node, image_rect, background_rgb) {
+    match resolve_protocol_async(node, image_rect, background_rgb, paint) {
         ProtocolResolve::Ready(protocol) | ProtocolResolve::Stale(protocol) => {
-            protocol.render(f, to_ratatui_rect(image_rect));
+            protocol.render(f, to_ratatui_rect(image_rect), paint);
         }
         ProtocolResolve::Pending => {
             clear_image_region(f, draw_rect, style);
@@ -3636,6 +3531,7 @@ pub(crate) fn render_image(
 /// Kitty placeholders clip a full-size encode in place. Every other protocol draws one picture per
 /// escape, so the visible cells are cut from the pixels and encoded on their own - synchronously
 /// while that stays cheap, so scrolling a thumbnail does not blank it for a frame at every step.
+#[allow(clippy::too_many_arguments)]
 fn render_clipped_image(
     f: &mut ratatui::Frame<'_>,
     node: &ImageNode,
@@ -3644,19 +3540,20 @@ fn render_clipped_image(
     draw_rect: Rect,
     style: ratatui::style::Style,
     background_rgb: Option<(u8, u8, u8)>,
+    paint: &mut ImagePaintState,
 ) {
     /// Visible pixels up to which a crop is encoded inside the paint.
     const SYNC_CROP_MAX_PIXELS: u32 = 512 * 512;
 
     let encoder = async_encoder();
-    if let Some(full) = build_encode_request(node, image_rect, background_rgb)
+    if let Some(full) = build_encode_request(node, image_rect, background_rgb, paint)
         && let Some(protocol) = encoder.cache_get(&full.key)
-        && protocol.render_clipped(f, image_rect, visible)
+        && protocol.render_clipped(f, image_rect, visible, paint)
     {
         return;
     }
 
-    let Some(mut request) = build_encode_request(node, visible, background_rgb) else {
+    let Some(mut request) = build_encode_request(node, visible, background_rgb, paint) else {
         clear_image_region(f, draw_rect, style);
         return;
     };
@@ -3681,7 +3578,7 @@ fn render_clipped_image(
         }
     });
     match protocol {
-        Some(protocol) => protocol.render(f, to_ratatui_rect(visible)),
+        Some(protocol) => protocol.render(f, to_ratatui_rect(visible), paint),
         None => {
             clear_image_region(f, draw_rect, style);
             render_placeholder_frame_clipped(f, image_rect, draw_rect, style, None);
@@ -3707,7 +3604,7 @@ pub(crate) fn render_image_inline_fallback(
         return;
     }
 
-    let image_rect = resolve_image_render_rect(node, rect);
+    let image_rect = resolve_image_render_rect(node, rect, terminal_cell());
     let fallback_rect = image_rect.intersection(&draw_rect);
     let mut style = to_ratatui_style(resolve_base_style(theme, node.style));
     if style.bg.is_none()
@@ -3833,36 +3730,36 @@ mod tests {
             width: 6,
             height: 3,
         };
-        clear_image_occlusions();
+        let mut paint = ImagePaintState::default();
         assert!(
-            !image_area_fully_occluded(area),
+            !paint.area_fully_occluded(area),
             "nothing is covered when nothing occludes"
         );
 
-        set_image_occlusions(vec![ratatui::layout::Rect {
+        paint.set_occlusions(vec![ratatui::layout::Rect {
             x: 0,
             y: 0,
             width: 20,
             height: 4,
         }]);
         assert!(
-            !image_area_fully_occluded(area),
+            !paint.area_fully_occluded(area),
             "a placement whose last row shows is still worth drawing"
         );
 
-        set_image_occlusions(vec![ratatui::layout::Rect {
+        paint.set_occlusions(vec![ratatui::layout::Rect {
             x: 0,
             y: 0,
             width: 20,
             height: 20,
         }]);
         assert!(
-            image_area_fully_occluded(area),
+            paint.area_fully_occluded(area),
             "every row covered means the frame is decoded for nobody"
         );
 
         // Two overlays that only cover it between them still cover it.
-        set_image_occlusions(vec![
+        paint.set_occlusions(vec![
             ratatui::layout::Rect {
                 x: 0,
                 y: 0,
@@ -3877,57 +3774,51 @@ mod tests {
             },
         ]);
         assert!(
-            image_area_fully_occluded(area),
+            paint.area_fully_occluded(area),
             "adjacent overlays leave no gap to draw into"
         );
-        clear_image_occlusions();
     }
 
     #[cfg(feature = "terminal-images")]
     #[test]
     fn a_local_dialog_still_to_draw_is_a_hole_until_it_draws() {
-        use crate::backend::ratatui_backend::renderers::image_effects::{
-            PendingImageLayer, clear_pending_image_effects, image_effects_applied,
-            set_pending_image_effects,
-        };
+        use crate::backend::ratatui_backend::renderers::image_effects::PendingImageLayer;
 
         let area = ratatui::layout::Rect::new(2, 2, 6, 3);
         let dialog = crate::core::node::NodeId::new(7, 0);
-        clear_image_occlusions();
-        set_pending_image_effects(PendingImageLayer {
+        let mut paint = ImagePaintState::default();
+        paint.set_pending_effects(PendingImageLayer {
             occlusions: vec![(dialog, ratatui::layout::Rect::new(0, 0, 20, 20))],
             draws_images: true,
             ..PendingImageLayer::default()
         });
-        assert!(image_area_fully_occluded(area), "the dialog will cover it");
-        image_effects_applied(dialog);
+        assert!(paint.area_fully_occluded(area), "the dialog will cover it");
+        paint.image_effects_applied(dialog);
         assert!(
-            !image_area_fully_occluded(area),
+            !paint.area_fully_occluded(area),
             "an image drawn after the dialog is drawn over it"
         );
-        clear_pending_image_effects();
     }
 
     #[cfg(feature = "terminal-images")]
     #[test]
     fn scoped_terminal_layer_holes_restore_the_frame_wide_occlusions() {
         let area = ratatui::layout::Rect::new(0, 0, 2, 1);
-        set_image_occlusions(vec![ratatui::layout::Rect::new(0, 0, 1, 1)]);
-        assert!(!image_area_fully_occluded(area));
+        let mut paint = ImagePaintState::default();
+        paint.set_occlusions(vec![ratatui::layout::Rect::new(0, 0, 1, 1)]);
+        assert!(!paint.area_fully_occluded(area));
 
-        {
-            let _scope = push_image_occlusions([ratatui::layout::Rect::new(1, 0, 1, 1)]);
-            assert!(
-                image_area_fully_occluded(area),
-                "the lower terminal sees both the overlay and floating-pane holes"
-            );
-        }
+        let mark = paint.push_occlusions([ratatui::layout::Rect::new(1, 0, 1, 1)]);
+        assert!(
+            paint.area_fully_occluded(area),
+            "the lower terminal sees both the overlay and floating-pane holes"
+        );
+        paint.truncate_occlusions(mark);
 
         assert!(
-            !image_area_fully_occluded(area),
+            !paint.area_fully_occluded(area),
             "the upper terminal must not inherit the lower terminal's pane hole"
         );
-        clear_image_occlusions();
     }
 
     /// Overlay columns stay writable so later paint can put text there; uncovered cells stay Skip
@@ -3957,7 +3848,8 @@ mod tests {
                 height: 2,
             },
         };
-        set_image_occlusions(vec![ratatui::layout::Rect {
+        let mut paint = ImagePaintState::default();
+        paint.set_occlusions(vec![ratatui::layout::Rect {
             x: 4,
             y: 0,
             width: 3,
@@ -3975,6 +3867,7 @@ mod tests {
                         width: 10,
                         height: 2,
                     },
+                    &mut paint,
                 );
                 let buffer = f.buffer_mut();
                 std::assert_matches!(
@@ -4011,11 +3904,10 @@ mod tests {
             })
             .expect("draw");
         assert_eq!(
-            painted_image_occlusions(),
-            vec![ratatui::layout::Rect::new(4, 0, 3, 1)],
+            paint.painted_occlusions(),
+            &[ratatui::layout::Rect::new(4, 0, 3, 1)],
             "only holes touched by a real placeholder walk need forced repaint"
         );
-        clear_image_occlusions();
     }
 
     /// A picture the size of its box, or a little over, is the host's to scale; a picture many times
@@ -4126,9 +4018,15 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
                 .expect("terminal should init");
+        let mut paint = ImagePaintState::default();
         terminal
             .draw(|f| {
-                protocol.render_clipped(f, (1, -1), ratatui::layout::Rect::new(0, 0, 6, 1));
+                protocol.render_clipped(
+                    f,
+                    (1, -1),
+                    ratatui::layout::Rect::new(0, 0, 6, 1),
+                    &mut paint,
+                );
             })
             .expect("render should succeed");
         let buffer = terminal.backend().buffer();
@@ -4170,7 +4068,7 @@ mod tests {
                 w: 40,
                 h: 20,
             };
-            let rect = resolve_image_render_rect(&node, bounds);
+            let rect = resolve_image_render_rect(&node, bounds, terminal_cell());
             (rect.x, rect.y, rect.w, rect.h)
         };
         // 10x20 pixel cells: a 2:1 picture fills the width and half the height.
@@ -4351,17 +4249,10 @@ mod tests {
         Rect { x, y, w, h }
     }
 
-    /// Runs `body` with `backdrops` installed, and clears them even if it panics.
-    fn with_backdrops<R>(backdrops: Vec<ImageBackdrop>, body: impl FnOnce() -> R) -> R {
-        struct Clear;
-        impl Drop for Clear {
-            fn drop(&mut self) {
-                clear_image_backdrops();
-            }
-        }
-        let _clear = Clear;
-        set_image_backdrops(backdrops);
-        body()
+    fn paint_with_backdrops(backdrops: Vec<ImageBackdrop>) -> ImagePaintState {
+        let mut paint = ImagePaintState::default();
+        paint.set_backdrops(backdrops);
+        paint
     }
 
     /// A backdrop over the right half of an image dims the pixels of the cells it covers and
@@ -4373,13 +4264,13 @@ mod tests {
             20,
             image::Rgb([200, 100, 50]),
         ));
-        let mask = with_backdrops(
-            vec![ImageBackdrop {
-                rect: ratatui::layout::Rect::new(12, 0, 10, 10),
-                effect: dim_half(),
-            }],
-            || backdrop_mask_for(cells(10, 3, 4, 1)).expect("half the image is covered"),
-        );
+        let paint = paint_with_backdrops(vec![ImageBackdrop {
+            rect: ratatui::layout::Rect::new(12, 0, 10, 10),
+            effect: dim_half(),
+        }]);
+        let mask = paint
+            .backdrop_mask_for(cells(10, 3, 4, 1))
+            .expect("half the image is covered");
         assert_eq!(mask.layers[0].0, ratatui::layout::Rect::new(2, 0, 2, 1));
 
         let dimmed = mask.apply(&image, (10, 20), None).to_rgb8();
@@ -4434,14 +4325,16 @@ mod tests {
 
     #[test]
     fn nothing_is_masked_outside_a_backdrop_or_without_one() {
-        assert!(backdrop_mask_for(cells(0, 0, 4, 2)).is_none());
-        let mask = with_backdrops(
-            vec![ImageBackdrop {
-                rect: ratatui::layout::Rect::new(10, 10, 5, 5),
-                effect: dim_half(),
-            }],
-            || backdrop_mask_for(cells(0, 0, 4, 2)),
+        assert!(
+            ImagePaintState::default()
+                .backdrop_mask_for(cells(0, 0, 4, 2))
+                .is_none()
         );
+        let paint = paint_with_backdrops(vec![ImageBackdrop {
+            rect: ratatui::layout::Rect::new(10, 10, 5, 5),
+            effect: dim_half(),
+        }]);
+        let mask = paint.backdrop_mask_for(cells(0, 0, 4, 2));
         assert!(
             mask.is_none(),
             "a backdrop elsewhere does not touch the image"
@@ -4451,24 +4344,26 @@ mod tests {
     /// Half blocks are cells the backdrop dims itself, so their pixels must not be dimmed as well.
     #[test]
     fn half_blocks_are_left_for_the_backdrop_to_dim() {
-        let backdrops = vec![ImageBackdrop {
+        let paint = paint_with_backdrops(vec![ImageBackdrop {
             rect: ratatui::layout::Rect::new(0, 0, 20, 10),
             effect: dim_half(),
-        }];
-        with_backdrops(backdrops, || {
-            let area = cells(0, 0, 4, 2);
-            assert!(live_backdrop_mask(area, ImageProtocol::Halfblocks).is_none());
-            for protocol in [
-                ImageProtocol::Kitty,
-                ImageProtocol::Sixel,
-                ImageProtocol::Iterm2,
-            ] {
-                assert!(
-                    live_backdrop_mask(area, protocol).is_some(),
-                    "{protocol:?} pixels must be dimmed before encoding"
-                );
-            }
-        });
+        }]);
+        let area = cells(0, 0, 4, 2);
+        assert!(
+            paint
+                .live_backdrop_mask(area, ImageProtocol::Halfblocks)
+                .is_none()
+        );
+        for protocol in [
+            ImageProtocol::Kitty,
+            ImageProtocol::Sixel,
+            ImageProtocol::Iterm2,
+        ] {
+            assert!(
+                paint.live_backdrop_mask(area, protocol).is_some(),
+                "{protocol:?} pixels must be dimmed before encoding"
+            );
+        }
     }
 
     /// The dimmed encode is its own cache entry beside the undimmed one, so closing an overlay over
@@ -4528,32 +4423,29 @@ mod tests {
     /// dim under a backdrop too, except as half blocks.
     #[test]
     fn an_image_widget_under_a_backdrop_encodes_a_dimmed_variant() {
-        let request_for = |protocol: ImageProtocol| {
+        let request_for = |protocol: ImageProtocol, paint: &ImagePaintState| {
             let mut node = ImageNode::from(
                 crate::widgets::Image::from_bytes(Vec::new())
                     .fit(ImageFit::Scale)
                     .protocol(protocol),
             );
             node.decoded = Some(Arc::new(image::DynamicImage::new_rgba8(40, 40)));
-            build_encode_request(&node, cells(2, 1, 4, 2), None).expect("a decoded image")
+            build_encode_request(&node, cells(2, 1, 4, 2), None, paint).expect("a decoded image")
         };
-        let plain = request_for(ImageProtocol::Kitty);
+        let empty = ImagePaintState::default();
+        let plain = request_for(ImageProtocol::Kitty, &empty);
         assert_eq!(plain.key.backdrop, 0);
 
-        with_backdrops(
-            vec![ImageBackdrop {
-                rect: ratatui::layout::Rect::new(0, 0, 20, 10),
-                effect: dim_half(),
-            }],
-            || {
-                let dimmed = request_for(ImageProtocol::Kitty);
-                assert!(dimmed.backdrop.is_some());
-                assert_ne!(dimmed.key, plain.key, "the dimmed encode caches apart");
-                let half_blocks = request_for(ImageProtocol::Halfblocks);
-                assert!(half_blocks.backdrop.is_none());
-                assert_eq!(half_blocks.key.backdrop, 0);
-            },
-        );
+        let paint = paint_with_backdrops(vec![ImageBackdrop {
+            rect: ratatui::layout::Rect::new(0, 0, 20, 10),
+            effect: dim_half(),
+        }]);
+        let dimmed = request_for(ImageProtocol::Kitty, &paint);
+        assert!(dimmed.backdrop.is_some());
+        assert_ne!(dimmed.key, plain.key, "the dimmed encode caches apart");
+        let half_blocks = request_for(ImageProtocol::Halfblocks, &paint);
+        assert!(half_blocks.backdrop.is_none());
+        assert_eq!(half_blocks.key.backdrop, 0);
     }
 
     /// The encoder puts the pixels through the mask before encoding, whatever the protocol.
@@ -4577,8 +4469,9 @@ mod tests {
 
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).expect("terminal");
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|f| encoded.render(f, f.area()))
+            .draw(|f| encoded.render(f, f.area(), &mut paint))
             .expect("draw");
         let cell = terminal.backend().buffer()[(0, 0)].clone();
         assert!(
@@ -4673,8 +4566,9 @@ mod tests {
         if sent {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+            let mut paint = ImagePaintState::default();
             terminal
-                .draw(|frame| encoded.render(frame, frame.area()))
+                .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
                 .unwrap();
             let mut host =
                 crate::backend::ratatui_backend::native_terminal::HostBackend::new(Vec::new());
@@ -4765,8 +4659,9 @@ mod tests {
         .unwrap();
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| encoded.render(frame, frame.area()))
+            .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
             .unwrap();
         // Rendering into an offscreen/discarded buffer is not delivery to the host terminal.
         assert!(encoded.transmission_pending());
@@ -4781,7 +4676,7 @@ mod tests {
         ratatui::backend::Backend::flush(&mut host).unwrap();
         assert!(!encoded.transmission_pending());
         terminal
-            .draw(|frame| encoded.render(frame, frame.area()))
+            .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
             .unwrap();
         assert!(
             !terminal.backend().buffer()[(0, 0)]
@@ -4803,8 +4698,9 @@ mod tests {
         .unwrap();
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 3)).unwrap();
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| encoded.render(frame, frame.area()))
+            .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
             .unwrap();
         let mut output = Vec::new();
         {
@@ -4840,8 +4736,9 @@ mod tests {
         .unwrap();
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 2)).unwrap();
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| encoded.render(frame, frame.area()))
+            .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
             .unwrap();
         let buffer = terminal.backend().buffer();
         let PreparedKittyDraw { cells, uploads, .. } = HostKittyUploads::default()
@@ -4867,8 +4764,9 @@ mod tests {
         let upload = Arc::downgrade(&encoded.upload);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| encoded.render(frame, frame.area()))
+            .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
             .unwrap();
         drop(encoded);
         assert!(upload.upgrade().is_some());
@@ -4937,6 +4835,7 @@ mod tests {
             image_support::host_is_behind_tmux(),
         );
         begin_kitty_frame();
+        let mut paint = ImagePaintState::default();
         frame
             .draw(|f| {
                 for placement in &placements {
@@ -4966,6 +4865,7 @@ mod tests {
                             alive: placement.image.image_lifetime(),
                             use_placements
                         },
+                        &mut paint,
                         || {
                             let pixels = placement.image.pixels().unwrap();
                             crop.map_or_else(
@@ -5173,13 +5073,14 @@ mod tests {
         let patch =
             CompressedKitty::new(&image::DynamicImage::new_rgba8(10, 40), size, 8, 1).unwrap();
         let mut frame = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 2)).unwrap();
+        let paint = ImagePaintState::default();
         frame
             .draw(|f| {
                 f.buffer_mut()[(0, 0)]
                     .set_symbol("t")
                     .set_bg(ratatui::style::Color::Red);
-                base.render_placed(f, (0, 0), f.area());
-                patch.render_placed(f, (0, 0), f.area());
+                base.render_placed(f, (0, 0), f.area(), &paint);
+                patch.render_placed(f, (0, 0), f.area(), &paint);
             })
             .unwrap();
         let buffer = frame.backend().buffer();
@@ -5228,12 +5129,13 @@ mod tests {
         let output = GraphicsOutput::default();
         let mut host =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(output.clone());
+        let paint = ImagePaintState::default();
         for text in ["a", "b", "c"] {
             begin_kitty_frame();
             frame
                 .draw(|f| {
                     f.buffer_mut()[(0, 0)].set_symbol(text);
-                    image.render_placed(f, (0, 0), f.area());
+                    image.render_placed(f, (0, 0), f.area(), &paint);
                 })
                 .unwrap();
             let buffer = frame.backend().buffer();
@@ -5252,7 +5154,7 @@ mod tests {
         begin_kitty_frame();
         frame
             .draw(|f| {
-                image.render_placed(f, (0, 0), f.area());
+                image.render_placed(f, (0, 0), f.area(), &paint);
                 f.buffer_mut()[(0, 0)].set_symbol("overlay");
             })
             .unwrap();
@@ -5280,9 +5182,10 @@ mod tests {
         let output = GraphicsOutput::default();
         let mut host =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(output.clone());
+        let paint = ImagePaintState::default();
         begin_kitty_frame();
         frame
-            .draw(|f| image.render_placed(f, (0, 0), f.area()))
+            .draw(|f| image.render_placed(f, (0, 0), f.area(), &paint))
             .unwrap();
         let buffer = frame.backend().buffer();
         host.draw((0..3).map(|y| (0, y, &buffer[(0, y)]))).unwrap();
@@ -5293,7 +5196,9 @@ mod tests {
             begin_kitty_frame();
             begin_partial_image_scene(&[]);
             frame
-                .draw(|f| image.render_placed(f, (0, 0), ratatui::layout::Rect::new(0, row, 2, 1)))
+                .draw(|f| {
+                    image.render_placed(f, (0, 0), ratatui::layout::Rect::new(0, row, 2, 1), &paint)
+                })
                 .unwrap();
             let buffer = frame.backend().buffer();
             host.draw(std::iter::once((0, row, &buffer[(0, row)])))
@@ -5335,9 +5240,10 @@ mod tests {
         let output = GraphicsOutput::default();
         let mut host =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(output.clone());
+        let paint = ImagePaintState::default();
         begin_kitty_frame();
         frame
-            .draw(|f| image.render_placed(f, (0, 0), f.area()))
+            .draw(|f| image.render_placed(f, (0, 0), f.area(), &paint))
             .unwrap();
         let buffer = frame.backend().buffer();
         host.draw((0..2).map(|y| (0, y, &buffer[(0, y)]))).unwrap();
@@ -5395,6 +5301,7 @@ mod tests {
         let output = GraphicsOutput::default();
         let mut host =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(output.clone());
+        let paint = ImagePaintState::default();
         let image = CompressedKitty::new(
             &image::DynamicImage::new_rgb8(20, 60),
             ratatui::layout::Size::new(2, 3),
@@ -5404,7 +5311,7 @@ mod tests {
         .unwrap();
         begin_kitty_frame();
         frame
-            .draw(|f| image.render_placed(f, (0, 0), f.area()))
+            .draw(|f| image.render_placed(f, (0, 0), f.area(), &paint))
             .unwrap();
         let buffer = frame.backend().buffer();
         host.draw((0..3).map(|y| (0, y, &buffer[(0, y)]))).unwrap();
@@ -5426,7 +5333,9 @@ mod tests {
             h: 1,
         }]);
         frame
-            .draw(|f| replacement.render_placed(f, (0, 0), ratatui::layout::Rect::new(0, 1, 2, 1)))
+            .draw(|f| {
+                replacement.render_placed(f, (0, 0), ratatui::layout::Rect::new(0, 1, 2, 1), &paint)
+            })
             .unwrap();
         let buffer = frame.backend().buffer();
         host.draw(std::iter::once((0, 1, &buffer[(0, 1)]))).unwrap();
@@ -5458,8 +5367,9 @@ mod tests {
         )
         .unwrap();
         let mut frame = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let paint = ImagePaintState::default();
         frame
-            .draw(|f| encoded.render_placed(f, (0, 0), f.area()))
+            .draw(|f| encoded.render_placed(f, (0, 0), f.area(), &paint))
             .unwrap();
         let (mut host, _state) =
             crate::backend::ratatui_backend::native_terminal::buffered_test_output();
@@ -5495,7 +5405,10 @@ mod tests {
         )
         .unwrap();
         let mut frame = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
-        frame.draw(|f| encoded.render(f, f.area())).unwrap();
+        let mut paint = ImagePaintState::default();
+        frame
+            .draw(|f| encoded.render(f, f.area(), &mut paint))
+            .unwrap();
         let cell = &frame.backend().buffer()[(0, 0)];
         let (mut host, _state) =
             crate::backend::ratatui_backend::native_terminal::buffered_test_output();
@@ -5574,12 +5487,13 @@ mod tests {
 
         begin_kitty_frame();
         let mut frame = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let mut paint = ImagePaintState::default();
         frame
             .draw(|f| {
                 if encoded.z_index < 0 {
-                    encoded.render_placed(f, (0, 0), f.area());
+                    encoded.render_placed(f, (0, 0), f.area(), &paint);
                 } else {
-                    encoded.render(f, f.area());
+                    encoded.render(f, f.area(), &mut paint);
                 }
             })
             .unwrap();
@@ -5680,7 +5594,10 @@ mod tests {
         )
         .unwrap();
         let mut frame = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
-        frame.draw(|f| encoded.render(f, f.area())).unwrap();
+        let mut paint = ImagePaintState::default();
+        frame
+            .draw(|f| encoded.render(f, f.area(), &mut paint))
+            .unwrap();
         let mut host = crate::backend::ratatui_backend::native_terminal::HostBackend::new(
             std::io::BufWriter::with_capacity(64 * 1024, Reject),
         );
@@ -5714,8 +5631,9 @@ mod tests {
         .unwrap();
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| encoded.render(frame, frame.area()))
+            .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
             .unwrap();
         let mut host = crate::backend::ratatui_backend::native_terminal::HostBackend::new(Reject);
         assert!(
@@ -5748,11 +5666,12 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
         let mut new_frame =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let mut paint = ImagePaintState::default();
         old_frame
-            .draw(|frame| older.render(frame, frame.area()))
+            .draw(|frame| older.render(frame, frame.area(), &mut paint))
             .unwrap();
         new_frame
-            .draw(|frame| newer.render(frame, frame.area()))
+            .draw(|frame| newer.render(frame, frame.area(), &mut paint))
             .unwrap();
         let mut host =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(Vec::new());
@@ -6132,14 +6051,17 @@ mod tests {
     #[cfg(feature = "terminal-images")]
     #[test]
     fn rows_split_into_cells_only_under_uncertain_layers() {
-        let _layers = uncertain_layer_scope(vec![ratatui::layout::Rect::new(4, 1, 2, 1)]);
-        assert_eq!(terminal_image_cell_spans(vec![(0, 10)], 0), [(0, 10)]);
+        let layers = [ratatui::layout::Rect::new(4, 1, 2, 1)];
         assert_eq!(
-            terminal_image_cell_spans(vec![(0, 5), (8, 10)], 1),
+            terminal_image_cell_spans(vec![(0, 10)], 0, &layers),
+            [(0, 10)]
+        );
+        assert_eq!(
+            terminal_image_cell_spans(vec![(0, 5), (8, 10)], 1, &layers),
             [(0, 4), (4, 5), (8, 10)]
         );
         assert_eq!(
-            terminal_image_cell_spans(vec![(0, 10)], 1),
+            terminal_image_cell_spans(vec![(0, 10)], 1, &layers),
             [(0, 4), (4, 5), (5, 6), (6, 10)]
         );
     }
@@ -6290,8 +6212,9 @@ mod tests {
         let backend = ratatui::backend::TestBackend::new(1, 1);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| next.render(frame, frame.area()))
+            .draw(|frame| next.render(frame, frame.area(), &mut paint))
             .unwrap();
         let cell = terminal.backend().buffer().cell((0, 0)).unwrap();
         let symbol = cell.symbol();
@@ -6331,8 +6254,9 @@ mod tests {
             },
         )
         .unwrap();
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| protocol.render(frame, frame.area()))
+            .draw(|frame| protocol.render(frame, frame.area(), &mut paint))
             .unwrap();
 
         assert!(protocol.upload.transmit.lock().unwrap().is_none());
@@ -6348,8 +6272,9 @@ mod tests {
         let backend = ratatui::backend::TestBackend::new(1, 1);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
+        let mut paint = ImagePaintState::default();
         terminal
-            .draw(|frame| next.render(frame, frame.area()))
+            .draw(|frame| next.render(frame, frame.area(), &mut paint))
             .unwrap();
         let symbol = terminal.backend().buffer().cell((0, 0)).unwrap().symbol();
         let transmission = symbol.find("i=8").unwrap();

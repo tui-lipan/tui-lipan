@@ -183,6 +183,7 @@ export default defineConfig({
           { text: "Large App Shells", link: "/large-app-shells" },
           { text: "Performance", link: "/perf" },
           { text: "Web Backend", link: "/web-backend" },
+          { text: "Hosting", link: "/hosting" },
         ],
       },
       {

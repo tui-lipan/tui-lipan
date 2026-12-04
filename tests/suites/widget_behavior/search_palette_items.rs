@@ -48,10 +48,7 @@ fn backend(palette: SearchPalette<usize>) -> TestBackend<Palette> {
 
 fn key(backend: &mut TestBackend<Palette>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .unwrap();
     backend.render();
 }

@@ -40,6 +40,15 @@ struct StyledSegment<'a> {
     selectable: bool,
 }
 
+/// Overrides for painting a `DocumentView`'s inner content into an overscanned pixel-scroll
+/// surface (chrome-less, with shifted row/column offsets).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DocumentViewContentOverride {
+    pub scroll_offset: usize,
+    pub h_scroll_offset: usize,
+    pub skip_gutter: bool,
+}
+
 pub(crate) struct DocumentViewRenderCtx<'a> {
     pub rect: Rect,
     pub clip_bounds: Option<Rect>,
@@ -55,6 +64,7 @@ pub(crate) struct DocumentViewRenderCtx<'a> {
     pub copy_feedback_style: Option<Style>,
     #[cfg(feature = "diff-view")]
     pub hover_mouse_pos: Option<(u16, u16)>,
+    pub content_override: Option<DocumentViewContentOverride>,
 }
 
 /// Render a `DocumentView` node to the terminal frame.
@@ -75,6 +85,7 @@ pub(crate) fn render_document_view(
         copy_feedback_style,
         #[cfg(feature = "diff-view")]
         hover_mouse_pos,
+        content_override,
     } = ctx;
     if rect.w == 0 || rect.h == 0 {
         return;
@@ -143,7 +154,8 @@ pub(crate) fn render_document_view(
     }
 
     // ── Border rendering ────────────────────────────────────────────────
-    let border = node.border;
+    let content_only = content_override.is_some();
+    let border = !content_only && node.border;
     let border_style = node.border_style;
     if border {
         let mut border_type = border_style;
@@ -162,20 +174,29 @@ pub(crate) fn render_document_view(
     }
 
     // ── Inner rect (after border + padding) ─────────────────────────────
-    let inner = rect.inner(border, node.padding);
+    let inner = if content_only {
+        rect
+    } else {
+        rect.inner(border, node.padding)
+    };
     if inner.w == 0 || inner.h == 0 {
         return;
     }
 
-    let gutter_base = node.gutter_base_width();
-    let gutter = node.gutter_width();
+    let skip_gutter = content_override.is_some_and(|over| over.skip_gutter);
+    let gutter_base = if skip_gutter {
+        0
+    } else {
+        node.gutter_base_width()
+    };
+    let gutter = if skip_gutter { 0 } else { node.gutter_width() };
 
     // ── Scrollbar space calculation ─────────────────────────────────────
     // An integrated scrollbar draws on chrome that already exists: this widget's
     // own border, or the first ancestor `Frame` that exposes an edge for it.
     let is_v_integrated = matches!(node.scrollbar_variant, ScrollbarVariant::Integrated)
         && (border || parent_integrated_v.is_some());
-    let scrollbar_cols: u16 = if node.scrollbar && !is_v_integrated {
+    let scrollbar_cols: u16 = if !content_only && node.scrollbar && !is_v_integrated {
         1u16.saturating_add(node.scrollbar_gap)
     } else {
         0
@@ -185,8 +206,10 @@ pub(crate) fn render_document_view(
         .w
         .saturating_sub(gutter)
         .saturating_sub(scrollbar_cols);
-    let h_scrollbar_visible =
-        node.h_scrollbar && !node.wrap && (node.max_line_width as usize) > (content_w as usize);
+    let h_scrollbar_visible = !content_only
+        && node.h_scrollbar
+        && !node.wrap
+        && (node.max_line_width as usize) > (content_w as usize);
     let is_h_integrated = matches!(node.h_scrollbar_variant, ScrollbarVariant::Integrated)
         && (border || parent_integrated_h.is_some());
 
@@ -210,8 +233,8 @@ pub(crate) fn render_document_view(
         })
         .filter(|(s, e)| s != e);
 
-    let offset = node.scroll_offset;
-    let h_offset = node.h_scroll_offset;
+    let offset = content_override.map_or(node.scroll_offset, |over| over.scroll_offset);
+    let h_offset = content_override.map_or(node.h_scroll_offset, |over| over.h_scroll_offset);
     let vis_lines = &node.visual_cache.lines;
     let clip_rrect = to_ratatui_rect(clip);
 
@@ -444,7 +467,8 @@ pub(crate) fn render_document_view(
         scrollbar_thumb_style
     };
 
-    let v_scrollbar_needed = node.scrollbar && node.total_visual_lines > viewport_h;
+    let v_scrollbar_needed =
+        !content_only && node.scrollbar && node.total_visual_lines > viewport_h;
     if v_scrollbar_needed {
         let thumb = node.scrollbar_thumb.unwrap_or(DEFAULT_SCROLLBAR_THUMB);
         let thumb_style = resolve_scrollbar_thumb_style(

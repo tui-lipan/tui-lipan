@@ -207,6 +207,9 @@ DraggableTab::new("Working")
     .effect(VisualEffect::shimmer(Color::White, 0.12).background_only())
 ```
 
+Use `DraggableTab::semantic_description` for status conveyed by a tab's color or icon.
+Keep the description steady if the icon blinks.
+
 `DraggableTab::effect(...)`, `custom_effect(...)`, and `effects(...)` attach
 `VisualEffect`s directly to an individual tab's painted cell rect (clipped to
 the visible tab strip, so effects stay anchored to the tab while overflowing or

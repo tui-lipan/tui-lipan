@@ -9,10 +9,7 @@ const TARGETS: &[&str] = &[
 ];
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(code, KeyMods::default())
 }
 
 #[derive(Default)]

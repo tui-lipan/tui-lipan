@@ -1,4 +1,3 @@
-use crossterm::{cursor::MoveTo, execute, style::Print};
 #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
 use web_time::Instant;
 
@@ -10,18 +9,19 @@ use std::collections::HashSet;
 use tracing::trace_span;
 
 use crate::Result;
+use crate::backend::ratatui_backend::RenderContext;
 use crate::backend::ratatui_backend::common::caret_occluded;
+use crate::backend::ratatui_backend::image_target::ImageTarget;
+use crate::backend::ratatui_backend::render::render_then;
 #[cfg(feature = "terminal")]
 use crate::backend::ratatui_backend::renderers::terminal_cursor_position;
 use crate::backend::ratatui_backend::renderers::{
     input_cursor_position, text_area_cursor_position,
 };
-use crate::backend::ratatui_backend::{RenderContext, create_inline_terminal, render};
 use crate::core::component::Component;
 use crate::core::node::{NodeId, NodeKind};
-use crate::layout::drag_source_layout_hint::{
-    clear_drag_source_snapshot_collapse_key, set_drag_source_snapshot_collapse_key,
-};
+use crate::host::{PixelSize, PresentOutcome, PresentationFrame};
+use crate::layout::drag_source_layout_hint::DragSourceLayoutScope;
 use crate::layout::measure::min_size_constrained;
 use crate::style::{Rect, ThemeRole};
 use crate::widgets::DragPreview;
@@ -31,6 +31,7 @@ use crate::app::input::{focus, scrollbar};
 
 use super::{
     ActiveDrag, AppRunner, DirtyLevel, DirtyTracker,
+    messages::Intake,
     scroll_optimize::{capture_scroll_frames, replace_buffer_snapshot},
 };
 
@@ -40,10 +41,16 @@ mod terminal_damage_tests;
 
 #[cfg(feature = "devtools")]
 mod devtools;
+mod host_screen;
 mod incremental_scroll;
+#[cfg(not(target_arch = "wasm32"))]
 mod inline;
+mod screen;
+#[cfg(not(target_arch = "wasm32"))]
+mod terminal_screen;
 
-use inline::host_terminal_erase_scrollback_and_visible;
+pub(crate) use host_screen::HostScreen;
+pub(crate) use screen::Screen;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawMode {
@@ -85,7 +92,7 @@ impl<C: Component> AppRunner<C> {
         true
     }
 
-    pub(super) fn push_drag_layout_collapse_hint(&self) {
+    pub(super) fn drag_layout_collapse_scope(&self) -> DragSourceLayoutScope {
         let key = match &self.drag.active {
             ActiveDrag::DragDrop(d)
                 if d.preview.uses_source_slot() && self.core.tree.is_valid(d.source_id) =>
@@ -94,16 +101,20 @@ impl<C: Component> AppRunner<C> {
             }
             _ => None,
         };
-        set_drag_source_snapshot_collapse_key(key);
+        DragSourceLayoutScope::enter(key)
     }
 
-    pub(super) fn pop_drag_layout_collapse_hint(&self) {
-        clear_drag_source_snapshot_collapse_key();
-    }
-
-    fn drain_render_time_messages(&mut self) -> Result<DirtyLevel> {
+    /// Process what rendering sent, which was queued after `queued` messages. What other threads
+    /// sent waits for the next pass: the frame does not.
+    fn drain_render_time_messages(&mut self, queued: u64) -> Result<DirtyLevel> {
+        let sent = self.messages_queued_through();
+        let through = if sent > queued {
+            sent
+        } else {
+            self.messages_taken
+        };
         let mut dirty = DirtyTracker::default();
-        self.drain_messages_and_commands(&mut dirty)?;
+        self.process_messages_in_time(&mut dirty, Intake::Through(through))?;
         Ok(dirty.level())
     }
 
@@ -112,6 +123,7 @@ impl<C: Component> AppRunner<C> {
         let text_area_drag_snapshot = self.active_text_area_drag_snapshot();
         for _pass in 0..RENDER_STABILITY_MAX_PASSES {
             let scroll_generations = self.core.scroll.view_generations();
+            let queued = self.messages_queued_through();
             #[cfg(feature = "image")]
             let image_measure_epoch = crate::widgets::internal::image_measure_invalidation_epoch();
             self.core.render_element(
@@ -121,7 +133,7 @@ impl<C: Component> AppRunner<C> {
                 self.mouse.hovered,
             );
 
-            let render_time_dirty = self.drain_render_time_messages()?;
+            let render_time_dirty = self.drain_render_time_messages(queued)?;
             let needs_state_rerender =
                 matches!(render_time_dirty, DirtyLevel::LayoutOnly | DirtyLevel::Full);
             // A scroll-generation change only affects view output when some
@@ -182,7 +194,7 @@ impl<C: Component> AppRunner<C> {
         if anchor.is_empty() {
             return;
         }
-        let Some(prev) = self.last_frame_snapshot.as_ref() else {
+        let Some(prev) = self.presentation.frame.as_ref() else {
             return;
         };
         let src_rect = ratatui::layout::Rect::new(
@@ -202,9 +214,7 @@ impl<C: Component> AppRunner<C> {
                 let sx = src_rect.x + dx;
                 let sy = src_rect.y + dy;
                 let cell = if sx < area.width && sy < area.height {
-                    prev.cell(Position::new(sx, sy))
-                        .cloned()
-                        .unwrap_or_default()
+                    prev.detached_cell(sx, sy).unwrap_or_default()
                 } else {
                     Cell::default()
                 };
@@ -301,7 +311,35 @@ impl<C: Component> AppRunner<C> {
         (!caret_occluded(&self.core.tree, id, position)).then_some(position)
     }
 
+    /// Whether a blinking caret is in its lit phase. It is always lit while the window is not
+    /// focused, so the host can outline it, and while an input method composes at it.
+    pub(super) fn caret_blink_lit(&self) -> bool {
+        !self.focus.window_focused
+            || self.animation.blink_visible
+            || self.focused_preedit().is_some()
+    }
+
     /// The focused widget's caret shape and color, for the cursor trail.
+    /// The cell text is entered at, whether the caret shows just now or not.
+    pub(super) fn caret_area(&self) -> Option<Rect> {
+        let mut position = self
+            .focus
+            .window_focused
+            .then(|| self.incremental_cursor_position())
+            .flatten()?;
+        // While an input method composes, its candidates open at its own cursor.
+        if let Some(columns) = self.focused_preedit().and_then(|p| p.cursor_columns()) {
+            let right = self.core.ctx.viewport().w.saturating_sub(1);
+            position.x = position.x.saturating_add(columns).min(right);
+        }
+        Some(Rect {
+            x: i16::try_from(position.x).ok()?,
+            y: i16::try_from(position.y).ok()?,
+            w: 1,
+            h: 1,
+        })
+    }
+
     fn caret_look(&self) -> crate::app::cursor_trail::CaretLook {
         crate::app::caret::focused_caret(&self.core.tree, self.focus.focused, None)
             .map(|caret| crate::app::cursor_trail::CaretLook {
@@ -350,17 +388,28 @@ impl<C: Component> AppRunner<C> {
         let env = self.core.ctx.env();
         let (config, now) = (env.cursor_trail.get(), env.now());
         let look = self.caret_look();
-        self.cursor_trail.set_cell_size(host_cell_size());
+        self.cursor_trail.set_cell_size(self.known_cell_size());
         let owner = self.caret_owner();
         self.cursor_trail
             .observe(config, position, owner, look, now);
+    }
+
+    /// The host's cell size, where it is known.
+    fn known_cell_size(&self) -> Option<(u16, u16)> {
+        match self.core.ctx.env().host_cell.get() {
+            Some(cell) => Some((
+                u16::try_from(cell.width).ok()?,
+                u16::try_from(cell.height).ok()?,
+            )),
+            None => host_cell_size(),
+        }
     }
 
     /// Take the trail state out of the runner for the length of a draw, so the paint inside the
     /// frame can watch the caret the tree just placed and draw the trail over it in that frame.
     fn begin_trail_pass(&mut self) -> TrailPass {
         self.take_cursor_trail_skip();
-        self.cursor_trail.set_cell_size(host_cell_size());
+        self.cursor_trail.set_cell_size(self.known_cell_size());
         let env = self.core.ctx.env();
         TrailPass {
             config: env.cursor_trail.get(),
@@ -594,10 +643,7 @@ impl<C: Component> AppRunner<C> {
         self.mouse.pointer_driven_item_hover_selection.clear();
     }
 
-    pub(super) fn render(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = {
             let root = self.core.root_component_name();
@@ -608,10 +654,10 @@ impl<C: Component> AppRunner<C> {
         let total_start = Instant::now();
 
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return screen.draw_expanded_transcript(self);
         }
 
-        let size = terminal.size()?;
+        let size = screen.size()?;
 
         let mut bounds = self.content_bounds(size.width, size.height);
         let mut overlay_bounds = self.overlay_bounds(size.width, size.height);
@@ -632,9 +678,9 @@ impl<C: Component> AppRunner<C> {
         let reconcile_start = Instant::now();
         #[cfg(feature = "profiling-tracing")]
         let _reconcile_span = trace_span!("app.reconcile_full").entered();
-        self.push_drag_layout_collapse_hint();
+        let drag_scope = self.drag_layout_collapse_scope();
         let reconcile_result = self.render_element_until_scroll_stable(bounds);
-        self.pop_drag_layout_collapse_hint();
+        drop(drag_scope);
         reconcile_result?;
 
         // Auto-height inline viewports follow the content (and temporarily
@@ -643,15 +689,15 @@ impl<C: Component> AppRunner<C> {
         // changing its natural height in response to the viewport.
         for _ in 0..RENDER_STABILITY_MAX_PASSES {
             let Some((new_bounds, new_overlay_bounds)) =
-                self.sync_inline_auto_height(terminal, bounds, overlay_bounds)?
+                screen.sync_inline_height(self, bounds, overlay_bounds)?
             else {
                 break;
             };
             bounds = new_bounds;
             overlay_bounds = new_overlay_bounds;
-            self.push_drag_layout_collapse_hint();
+            let drag_scope = self.drag_layout_collapse_scope();
             let reconcile_result = self.render_element_until_scroll_stable(bounds);
-            self.pop_drag_layout_collapse_hint();
+            drop(drag_scope);
             reconcile_result?;
         }
 
@@ -661,7 +707,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "profiling-tracing")]
         drop(_reconcile_span);
 
-        let draw_duration = self.finalize_after_reconcile(terminal, DrawMode::Full)?;
+        let draw_duration = self.finalize_after_reconcile(screen, DrawMode::Full)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::Full,
@@ -674,12 +720,9 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    pub(super) fn render_layout_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_layout_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return screen.draw_expanded_transcript(self);
         }
 
         #[cfg(feature = "devtools")]
@@ -688,7 +731,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_layout_only").entered();
 
-        let size = terminal.size()?;
+        let size = screen.size()?;
 
         let bounds = self.content_bounds(size.width, size.height);
         let overlay_bounds = self.overlay_bounds(size.width, size.height);
@@ -715,16 +758,17 @@ impl<C: Component> AppRunner<C> {
                 "[tui-lipan] layout-only fallback: refresh_cached_scopes failed for {:?}",
                 scopes
             );
-            return self.render(terminal);
+            return self.render(screen);
         }
 
-        self.push_drag_layout_collapse_hint();
+        let drag_scope = self.drag_layout_collapse_scope();
         let text_area_drag_snapshot = self.active_text_area_drag_snapshot();
         #[cfg(feature = "devtools")]
         let reconcile_start = Instant::now();
         let needs_full_render = (|| -> Result<bool> {
             for pass in 0..RENDER_STABILITY_MAX_PASSES {
                 let scroll_generations = self.core.scroll.view_generations();
+                let queued = self.messages_queued_through();
                 #[cfg(feature = "image")]
                 let image_measure_epoch =
                     crate::widgets::internal::image_measure_invalidation_epoch();
@@ -747,7 +791,7 @@ impl<C: Component> AppRunner<C> {
                     return Ok(true);
                 }
 
-                let render_time_dirty = self.drain_render_time_messages()?;
+                let render_time_dirty = self.drain_render_time_messages(queued)?;
                 // Fall back to a full render only when a view() reads scroll
                 // data that actually moved (full TextArea metrics vs. rare
                 // scrollbar-visibility flips): cached views are stale then.
@@ -791,6 +835,9 @@ impl<C: Component> AppRunner<C> {
                     DirtyLevel::TerminalPaintOnly | DirtyLevel::TerminalGraphicsOnly => {
                         return Ok(false);
                     }
+                    #[cfg(feature = "image")]
+                    DirtyLevel::ImageFramesOnly => return Ok(false),
+                    DirtyLevel::SurfaceMotionOnly => return Ok(false),
                 }
 
                 if pass + 1 == RENDER_STABILITY_MAX_PASSES {
@@ -805,29 +852,29 @@ impl<C: Component> AppRunner<C> {
 
             Ok(true)
         })();
-        self.pop_drag_layout_collapse_hint();
+        drop(drag_scope);
         let needs_full_render = needs_full_render?;
         self.restore_active_text_area_drag_snapshot(text_area_drag_snapshot);
         if needs_full_render {
-            return self.render(terminal);
+            return self.render(screen);
         }
 
         // A layout-only frame can still change the content's natural height
         // (e.g. a list gaining rows). When the auto inline height moves, fall
         // back to a full render so the tree is reconciled at the new bounds.
-        if self
-            .sync_inline_auto_height(terminal, bounds, overlay_bounds)?
+        if screen
+            .sync_inline_height(self, bounds, overlay_bounds)?
             .is_some()
         {
             crate::debug::internal_log!(
                 "[tui-lipan] layout-only fallback: inline auto height moved"
             );
-            return self.render(terminal);
+            return self.render(screen);
         }
         #[cfg(feature = "devtools")]
         let reconcile_duration = reconcile_start.elapsed();
 
-        let draw_duration = self.finalize_after_reconcile(terminal, DrawMode::LayoutOnly)?;
+        let draw_duration = self.finalize_after_reconcile(screen, DrawMode::LayoutOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::LayoutOnly,
@@ -840,102 +887,26 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    fn render_expanded_transcript(
+    fn finalize_after_reconcile<S: Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
-        self.core.clear_pending_transcript_entries();
-
-        let (width, screen_height) = crossterm::terminal::size()?;
-        self.core.note_layout_host_size(width, screen_height);
-        let initial_bounds = self.content_bounds(width, screen_height);
-        self.core.set_inline_overlay_bounds(
-            Some(Rect {
-                h: initial_bounds.h.min(screen_height).max(1),
-                ..initial_bounds
-            }),
-            None,
-        );
-
-        self.push_drag_layout_collapse_hint();
-        let initial_result = self.render_element_until_scroll_stable(initial_bounds);
-        self.pop_drag_layout_collapse_hint();
-        initial_result?;
-
-        let natural_height = self
-            .core
-            .cached_expanded_element
-            .as_ref()
-            .map(|element| {
-                min_size_constrained(element, Some(initial_bounds.w), None)
-                    .1
-                    .max(1)
-            })
-            .unwrap_or(1);
-        let full_bounds = Rect {
-            x: 0,
-            y: 0,
-            w: initial_bounds.w,
-            h: natural_height,
-        };
-        if full_bounds != initial_bounds {
-            self.core.set_inline_overlay_bounds(
-                Some(Rect {
-                    h: full_bounds.h.min(screen_height).max(1),
-                    ..full_bounds
-                }),
-                None,
-            );
-            self.push_drag_layout_collapse_hint();
-            let full_result = self.render_element_until_scroll_stable(full_bounds);
-            self.pop_drag_layout_collapse_hint();
-            full_result?;
-        }
-
-        let document = self.core.transcript_replay_document(false);
-
-        // Erase through the old terminal's backend first (ensures no buffered
-        // output races with the raw escape sequences), then create the new
-        // terminal.  This order matters: if create_inline_terminal fails the
-        // erase has not yet run and the display is still intact.
-        host_terminal_erase_scrollback_and_visible(terminal)?;
-        *terminal = create_inline_terminal(natural_height)?;
-        // Seed last_terminal_size with the new terminal's size so that the
-        // size-change guard in draw_current_tree sees no change and skips the
-        // ephemeral-mode clear path on the very next draw.
-        if let Ok(size) = terminal.size() {
-            self.surface.inline.last_terminal_size = (size.width, size.height);
-        }
-        self.last_frame_snapshot = None;
-        self.scroll_diff_snapshot = None;
-        self.last_scroll_frames.clear();
-        self.clear_dirty_scopes();
-
-        self.flush_transcript_document_entries(terminal, document)?;
-        self.finalize_after_reconcile(terminal, DrawMode::Full)?;
-        self.surface.inline.transcript_reset_pending = false;
-        Ok(())
-    }
-
-    fn finalize_after_reconcile(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
         draw_mode: DrawMode,
     ) -> Result<std::time::Duration> {
-        self.settle_after_reconcile()?;
+        self.settle_after_reconcile();
+        self.core.commit_checked(self.core.ctx.viewport())?;
         let draw_duration = if self.skip_draw {
             std::time::Duration::ZERO
         } else {
-            self.draw_current_tree(terminal, draw_mode)?
+            self.draw_current_tree(screen, draw_mode)?
         };
-        self.sync_mouse_motion_capture(terminal)?;
+        screen.sync_mouse_motion(self)?;
         self.core.finish_layout_frame();
         Ok(draw_duration)
     }
 
     /// Bring focus, hover, drags and the caches that follow the tree up to date with a tree just
     /// reconciled, before it is drawn.
-    fn settle_after_reconcile(&mut self) -> Result<()> {
+    pub(super) fn settle_after_reconcile(&mut self) {
         self.sync_runtime_keymap_config();
         #[cfg(feature = "image")]
         self.refresh_image_layout_suspension();
@@ -983,7 +954,6 @@ impl<C: Component> AppRunner<C> {
         self.refresh_active_selection_drag_from_last_pointer();
         self.refresh_hover_from_last_mouse();
         self.prune_widget_caches_if_needed();
-        self.core.commit_checked(self.core.ctx.viewport())?;
 
         // Tree structure changed - rebuild the JoinIndex for frame adjacency lookups.
         self.cached_join_index =
@@ -996,7 +966,6 @@ impl<C: Component> AppRunner<C> {
         if self.core.tree.has_spinners() {
             self.update_spinner_frames();
         }
-        Ok(())
     }
 
     /// Paint-only fast path: skip the full component-view → expand →
@@ -1015,108 +984,26 @@ impl<C: Component> AppRunner<C> {
     /// how to draw. Anything it cannot handle falls through to the ordinary paint over the tree it
     /// already refreshed.
     #[cfg(feature = "terminal")]
-    pub(super) fn render_terminal_graphics_only(
+    pub(super) fn render_terminal_graphics_only<S: Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
     ) -> Result<()> {
-        self.render_terminal_paint_only(terminal)
-    }
-
-    #[cfg(feature = "terminal-images")]
-    fn try_present_terminal_graphics(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-        refresh: &crate::core::node::LiveTerminalRefresh,
-    ) -> Result<bool> {
-        if !refresh.text_damage.is_empty()
-            || refresh.graphics_only.len() != refresh.damage.len()
-            || self.surface.is_inline()
-            || self.graphics_plan_epoch
-                != Some(self.graphics_presentation_epochs(terminal.get_frame().area()))
-        {
-            return Ok(false);
-        }
-        let updates =
-            refresh
-                .graphics_only
-                .iter()
-                .filter_map(|id| match &self.core.tree.node(*id).kind {
-                    crate::core::node::NodeKind::Terminal(node) => {
-                        Some((*id, node.images.as_ref()))
-                    }
-                    _ => None,
-                });
-        match terminal.backend_mut().present_graphics(updates) {
-            Ok(presentation) => {
-                use crate::backend::ratatui_backend::GraphicsPresentation;
-                match presentation {
-                    GraphicsPresentation::Unavailable => Ok(false),
-                    GraphicsPresentation::Unchanged => Ok(true),
-                    GraphicsPresentation::Discarded => {
-                        self.frame_rendered = true;
-                        Ok(true)
-                    }
-                    GraphicsPresentation::Written => {
-                        self.frame_rendered = true;
-                        self.host_frame_presented = true;
-                        let reports =
-                            self.presented_graphics_tokens(terminal, &refresh.graphics_only);
-                        self.core
-                            .ctx
-                            .env()
-                            .terminal_presentation_observers
-                            .deliver(reports);
-                        Ok(true)
-                    }
-                }
-            }
-            Err(error)
-                if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(
-                    &error,
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    #[cfg(feature = "terminal-images")]
-    fn presented_graphics_tokens(
-        &self,
-        terminal: &crate::backend::ratatui_backend::Terminal,
-        owners: &[NodeId],
-    ) -> Vec<crate::widgets::PresentedTerminal> {
-        owners
-            .iter()
-            .filter_map(|id| {
-                if !terminal.backend().terminal_graphics_visible(*id) {
-                    return None;
-                }
-                match &self.core.tree.node(*id).kind {
-                    NodeKind::Terminal(node) => node.presentation,
-                    _ => None,
-                }
-            })
-            .collect()
+        self.render_terminal_paint_only(screen)
     }
 
     #[cfg(feature = "terminal")]
-    pub(super) fn render_terminal_paint_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_terminal_paint_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_terminal_paint_only").entered();
 
         #[cfg(debug_assertions)]
-        self.debug_paint_verify_root_view_claim(terminal);
+        self.debug_paint_verify_root_view_claim(screen);
 
         #[cfg(feature = "devtools")]
         let total_start = Instant::now();
 
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return screen.draw_expanded_transcript(self);
         }
 
         let refresh = self.core.tree.refresh_live_terminals_detailed();
@@ -1124,12 +1011,11 @@ impl<C: Component> AppRunner<C> {
         if !refresh.visual_changed {
             return Ok(());
         }
-        #[cfg(feature = "terminal-images")]
-        if self.try_present_terminal_graphics(terminal, &refresh)? {
+        if screen.draw_graphics(self, &refresh)? {
             return Ok(());
         }
         let graphics_only = !refresh.graphics_only.is_empty() && refresh.text_damage.is_empty();
-        let frame_area = terminal.get_frame().area();
+        let frame_area = screen.area();
         let damage_plan = if self.cursor_trail_requires_full_draw() {
             None
         } else {
@@ -1143,7 +1029,7 @@ impl<C: Component> AppRunner<C> {
             }
             #[cfg(feature = "devtools")]
             let draw_start = Instant::now();
-            self.draw_row_damage(terminal, &plan)?;
+            screen.draw_rows(self, &plan)?;
             #[cfg(feature = "devtools")]
             self.record_devtools_frame_metrics(
                 DrawMode::PaintOnly,
@@ -1157,8 +1043,7 @@ impl<C: Component> AppRunner<C> {
         if graphics_only {
             crate::core::terminal_metrics::update(|metrics| metrics.graphics_widened_normal += 1);
         }
-        let draw_duration =
-            self.draw_current_tree_after_live_refresh(terminal, DrawMode::PaintOnly)?;
+        let draw_duration = screen.draw_tree(self, DrawMode::PaintOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::PaintOnly,
@@ -1174,20 +1059,17 @@ impl<C: Component> AppRunner<C> {
     /// Runtime-owned damage carries positive provenance: only these spinner nodes, the areas
     /// these render-resolved animations paint, and live content changed. A generic paint in the
     /// same frame widens the dirty level and never enters here.
-    pub(super) fn render_damage_paint_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_damage_paint_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_damage_paint_only").entered();
         if self.surface.is_inline() || self.cursor_trail_requires_full_draw() {
-            return self.render_paint_only(terminal);
+            return self.render_paint_only(screen);
         }
         #[cfg(feature = "devtools")]
         let total_start = Instant::now();
-        terminal.autoresize()?;
+        screen.fit()?;
         let damage = std::mem::take(&mut self.animation.paint_damage);
-        let frame_area = terminal.get_frame().area();
+        let frame_area = screen.area();
         #[cfg(feature = "terminal")]
         let plan = {
             let refresh = self.core.tree.refresh_live_terminals_detailed();
@@ -1201,11 +1083,11 @@ impl<C: Component> AppRunner<C> {
             self.plan_node_damage(&damage, frame_area)
         };
         match plan {
-            Ok(plan) => self.draw_row_damage(terminal, &plan),
+            Ok(plan) => screen.draw_rows(self, &plan),
             Err(row_damage::DamageRejection::NothingVisible) => Ok(()),
             Err(reason) => {
                 crate::debug::internal_log!("[tui-lipan] paint damage fallback: {reason:?}");
-                self.draw_current_tree_after_live_refresh(terminal, DrawMode::PaintOnly)?;
+                screen.draw_tree(self, DrawMode::PaintOnly)?;
                 Ok(())
             }
         }?;
@@ -1219,24 +1101,21 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    pub(super) fn render_paint_only(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) -> Result<()> {
+    pub(super) fn render_paint_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_paint_only").entered();
 
         #[cfg(debug_assertions)]
-        self.debug_paint_verify_root_view_claim(terminal);
+        self.debug_paint_verify_root_view_claim(screen);
 
         #[cfg(feature = "devtools")]
         let total_start = Instant::now();
 
         if self.surface.is_transcript() && self.surface.inline.transcript_reset_pending {
-            return self.render_expanded_transcript(terminal);
+            return screen.draw_expanded_transcript(self);
         }
 
-        let draw_duration = self.draw_current_tree(terminal, DrawMode::PaintOnly)?;
+        let draw_duration = self.draw_current_tree(screen, DrawMode::PaintOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::PaintOnly,
@@ -1252,10 +1131,7 @@ impl<C: Component> AppRunner<C> {
     #[cfg(debug_assertions)]
     /// Root `Update::paint()` only: compares last committed root `view()` snapshot to a fresh `view()`.
     /// Nested scopes returning `Update::paint()` are not checked (would need per-scope snapshots).
-    fn debug_paint_verify_root_view_claim(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-    ) {
+    fn debug_paint_verify_root_view_claim<S: Screen>(&mut self, screen: &mut S) {
         if !self.debug_paint_claim_root {
             return;
         }
@@ -1263,7 +1139,7 @@ impl<C: Component> AppRunner<C> {
         let Some(prev) = self.core.debug_last_root_view_before_expand.clone() else {
             return;
         };
-        let Ok(size) = terminal.size() else {
+        let Ok(size) = screen.size() else {
             return;
         };
         let bounds = self.content_bounds(size.width, size.height);
@@ -1278,9 +1154,9 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    fn draw_current_tree(
+    fn draw_current_tree<S: Screen>(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        screen: &mut S,
         draw_mode: DrawMode,
     ) -> Result<std::time::Duration> {
         // Every render path funnels through here, so this is the one place a live terminal screen
@@ -1293,232 +1169,92 @@ impl<C: Component> AppRunner<C> {
         self.emit_terminal_focus_change();
         #[cfg(not(feature = "terminal"))]
         self.core.tree.refresh_live_texts();
-        self.draw_current_tree_after_live_refresh(terminal, draw_mode)
+        screen.draw_tree(self, draw_mode)
     }
 
-    /// Draw the tree as it stands, with live terminals already refreshed.
+    /// Check that a partial paint left the retained frame as a full one would have.
     ///
-    /// Split from [`Self::draw_current_tree`] so a mode that needs the refresh's damage *before*
-    /// choosing how to draw can look at it and still fall back to exactly this. Fallback then
-    /// means "do the ordinary paint from the tree that was already refreshed", with no second
-    /// refresh and no terminal-specific branch inside the generic path.
-    fn draw_current_tree_after_live_refresh(
-        &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
-        draw_mode: DrawMode,
-    ) -> Result<std::time::Duration> {
-        self.animation.paint_damage.clear();
-        #[cfg(feature = "profiling-tracing")]
-        let _draw_span = trace_span!("app.draw_current_tree").entered();
-
-        // Same reasoning for late-bound paints: the styles in the tree name their transitions, and
-        // this is where those names are resolved. Dropped at the end of the draw.
-        let _animations = crate::animation::registry::set_render_registry(
-            std::rc::Rc::clone(&self.core.ctx.env().animations),
-            self.core.ctx.env().clock.elapsed(),
-            // Full or not is only known below: an incremental scroll repaints exposed rows alone.
-            crate::animation::registry::PaintExtent::Partial,
-        );
-
-        // Before anything is drawn, inline inserts included. Every cell has to be resent after a
-        // change, since ratatui would skip the ones whose buffer contents did not change.
-        if terminal
-            .backend_mut()
-            .set_default_background(self.core.ctx.host_default_background())
-        {
-            super::invalidate_previous_frame(terminal);
-            self.last_frame_snapshot = None;
-            self.scroll_diff_snapshot = None;
-            self.host_patched_rows.clear();
-        }
-
-        self.flush_inline_inserts(terminal)?;
-        if !(draw_mode == DrawMode::PaintOnly && self.surface.is_inline()) {
-            terminal.autoresize()?;
-        }
-
-        if self.surface.is_inline() {
-            let size = terminal.size()?;
-            let current_size = (size.width, size.height);
-            let size_changed = current_size != self.surface.inline.last_terminal_size
-                && self.surface.inline.last_terminal_size != (0, 0);
-            // For InlineEphemeral, `is_transcript()` is false, so this branch
-            // runs on resize.  `has_transcript_history()` is always false for
-            // non-transcript modes (transcript APIs are no-ops outside
-            // InlineTranscript) but is kept as a defensive guard.
-            if size_changed && !self.surface.is_transcript() && !self.core.has_transcript_history()
-            {
-                let new_y = terminal.get_frame().area().y;
-                let old_y = self.surface.inline.viewport_metrics.y;
-                let clear_from = old_y.min(new_y);
-                let _ = execute!(
-                    terminal.backend_mut(),
-                    MoveTo(0, clear_from),
-                    Print("\x1b[J")
-                );
-                terminal.clear()?;
-            }
-            self.surface.inline.last_terminal_size = current_size;
-        }
-
-        self.sync_pointer_item_hover_suppression();
-
-        let frame_area = {
-            let frame = terminal.get_frame();
-            frame.area()
-        };
-        #[cfg(feature = "terminal")]
-        let presentations = crate::widgets::presentation::PresentationScope::begin();
-        let output_frame = terminal.backend().begin_output_frame()?;
-        let output_epoch = terminal.backend().output_epoch();
-        // `init()` and render-time updates run after the event loop's own drain; adopt their
-        // request here so this frame carries it instead of the next.
-        self.apply_pending_title_request();
-        if let Some(title) = &self.title {
-            terminal.backend_mut().set_title(title)?;
-        }
-        execute!(terminal.backend_mut(), Print("\x1b[?2026h"))?;
-        #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
-        let draw_start = Instant::now();
-        let current_scroll_frames = capture_scroll_frames(&self.core.tree);
-        let scroll_plan =
-            self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames);
-        let cursor_position = StdCell::new(None);
-        self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
-        if scroll_plan.is_some() && self.focused_node_requests_cursor() {
-            cursor_position.set(self.incremental_cursor_position());
-        }
-
-        // The render context borrows `self`, and both draws below need to *write* the retained
-        // frame. Moving the two buffers out for the length of the draw keeps that a disjoint
-        // local rather than a second borrow of the runner.
-        let mut last_snapshot = self.last_frame_snapshot.take();
-        let mut diff_snapshot = self.scroll_diff_snapshot.take();
-        // Rows a terminal-damage repaint wrote straight to the host, as the host holds them. The
-        // ordinary draw below diffs against Ratatui's previous buffer, which never saw them.
-        let host_patched_rows =
-            row_damage::take_host_patched_rows(&mut self.host_patched_rows, last_snapshot.as_ref());
-        // The fast scroll path never paints a trail; `prepare_incremental_scroll_plan` declines
-        // whenever one is on screen, so only the full draw below needs it.
-        let mut trail = self.begin_trail_pass();
-        let draw_result = self.with_render_context(&cursor_position, |ctx| {
-            if let Some(plan) = scroll_plan.as_ref() {
-                let previous_snapshot = last_snapshot.as_ref().expect("snapshot exists");
-                replace_buffer_snapshot(&mut diff_snapshot, previous_snapshot);
-
-                let cursor_requested = self.focused_node_requests_cursor();
-                if cursor_requested && cursor_position.get().is_none() {
-                    cursor_position.set(self.incremental_cursor_position());
-                }
-                let last_snapshot = last_snapshot.as_mut().expect("snapshot exists");
-                let diff_snapshot = diff_snapshot.as_mut().expect("diff snapshot exists");
-                // The scroll shifts painted rows on the host without repainting them, so what was
-                // recorded about where animations paint no longer holds until a full paint.
-                self.core.ctx.env().animations.invalidate_read_areas();
-                Self::draw_incremental_scroll(
-                    terminal,
-                    ctx,
-                    plan,
-                    last_snapshot,
-                    diff_snapshot,
-                    cursor_requested,
-                )
-            } else {
-                {
-                    // The whole tree paints: every slot with a reader on screen is read now.
-                    self.core.ctx.env().animations.begin_paint();
-                    match terminal.draw(|f| {
-                        trail.draw(f, ctx, &cursor_position);
-                    }) {
-                        Ok(completed) => replace_buffer_snapshot(&mut last_snapshot, completed.buffer),
-                        #[cfg(feature = "terminal-images")]
-                        Err(error) if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(&error) => {
-                            // Preparation failed before any native commands were written. Retry
-                            // the retained scene through composition for this whole frame.
-                            let _native_scope = crate::backend::ratatui_backend::renderers::image::native_layer_scope(false);
-                            let completed = terminal.draw(|f| {
-                                trail.draw(f, ctx, &cursor_position);
-                            })?;
-                            replace_buffer_snapshot(&mut last_snapshot, completed.buffer);
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                if let Some(frame) = last_snapshot.as_ref() {
-                    // The draw above has already placed the caret, and the resync sends cells,
-                    // which moves it. It puts the caret back, from the same sink the renderers
-                    // filled while that frame was painted.
-                    row_damage::resync_host_patched_rows(
-                        terminal,
-                        &host_patched_rows,
-                        frame,
-                        cursor_position.get().filter(|_| !trail.hides_caret()),
-                    )?;
-                }
-                Ok(())
-            }
+    /// Every partial paint of every test ends here. Image protocols keep state a second paint
+    /// would disturb, so a tree with images is left out.
+    #[cfg(test)]
+    fn assert_frame_is_a_full_paint(&self) {
+        let has_images = self.core.tree.iter().any(|node| match &node.kind {
+            #[cfg(feature = "terminal-images")]
+            NodeKind::Terminal(terminal) => !terminal.images.is_empty(),
+            #[cfg(feature = "image")]
+            NodeKind::Image(_) => true,
+            _ => false,
         });
-        self.last_frame_snapshot = last_snapshot;
-        self.scroll_diff_snapshot = diff_snapshot;
-        draw_result?;
-        self.frame_rendered = true;
-        self.recorded_caret = cursor_position.get();
-        self.finish_trail_pass(trail, cursor_position.get());
-
-        #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
-        let draw_duration = draw_start.elapsed();
-        #[cfg(feature = "profiling-tracing")]
-        tracing::trace!(
-            target: "tui_lipan::perf",
-            draw_ms = draw_duration.as_secs_f64() * 1000.0
-        );
-        execute!(terminal.backend_mut(), Print("\x1b[?2026l"))?;
-
-        self.last_scroll_frames = current_scroll_frames;
-
-        self.set_viewport_metrics(frame_area);
-        self.capture_inline_cursor_offset(frame_area, cursor_position.get());
-        self.stabilize_inline_resize_anchor(terminal)?;
-
-        self.update_mouse_pointer(terminal.backend_mut())?;
-        let static_caret = self.preserved_caret_node();
-        self.terminal.update_cursor_with_static(
-            terminal.backend_mut(),
-            &self.core.tree,
-            self.focus.focused,
-            static_caret,
-            self.core.ctx.host_cursor_style(),
-            &self.widgets.text_area_vim_state,
-        )?;
-        terminal.backend_mut().finish_output_frame(output_frame)?;
-        self.host_frame_presented = terminal.backend().output_epoch() == output_epoch;
-        #[cfg(feature = "terminal")]
-        if terminal.backend().output_epoch() == output_epoch {
-            self.core
-                .ctx
-                .env()
-                .terminal_presentation_observers
-                .deliver(presentations.take());
-            #[cfg(feature = "terminal-images")]
-            {
-                self.graphics_plan_epoch = Some(self.graphics_presentation_epochs(frame_area));
-                self.native_terminal_plans = terminal.backend().native_plan_owners();
+        let Some(frame) = self.presentation.frame.as_ref().filter(|_| !has_images) else {
+            return;
+        };
+        let full = self.with_render_context(&StdCell::new(None), |ctx| {
+            crate::backend::ratatui_backend::capture_render::paint_offscreen(frame.area, ctx)
+        });
+        let full = crate::app::presentation::RetainedFrame::new(full.buffer, full.extras);
+        if self.presentation.has_overlays() {
+            let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
+            let cell_size = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
+                width: u32::from(width),
+                height: u32::from(height),
+            });
+            if !self.presentation.overlays_at_rest(cell_size) {
+                return;
             }
+            let _host_palette = crate::backend::ratatui_backend::common::push_render_host_palette(
+                self.core.ctx.host_terminal_colors(),
+            );
+            let flattened = self
+                .presentation
+                .flattened_for_test(cell_size, self.terminal_bg)
+                .expect("base frame present");
+            assert_eq!(flattened, full, "a partial paint differs from a full one");
         } else {
-            #[cfg(feature = "terminal-images")]
-            {
-                self.graphics_plan_epoch = None;
-            }
+            assert_eq!(*frame, full, "a partial paint differs from a full one");
         }
+    }
 
-        #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
-        {
-            Ok(draw_duration)
-        }
-        #[cfg(not(any(feature = "devtools", feature = "profiling-tracing")))]
-        {
-            Ok(std::time::Duration::ZERO)
-        }
+    /// What the host has yet to show, or `None` when it shows everything.
+    pub(crate) fn presentation_frame(&mut self) -> Option<PresentationFrame<'_>> {
+        let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
+        let cell_size = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
+            width: u32::from(width),
+            height: u32::from(height),
+        });
+        let background = self.resolved_screen_background().and_then(|style| style.bg);
+        self.presentation.frame(
+            cell_size,
+            background.map(crate::backend::ratatui_backend::common::from_ratatui_color),
+        )
+    }
+
+    /// Put the caret a draw placed into the frame, in the frame's own coordinates.
+    fn set_presented_cursor(&mut self, frame_area: ratatui::layout::Rect, caret: Option<Position>) {
+        self.set_presented_cursor_on(crate::host::SurfaceId::FRAME, frame_area, caret);
+    }
+
+    /// Put the caret a draw placed into `surface`, in `surface`'s own coordinates.
+    fn set_presented_cursor_on(
+        &mut self,
+        surface: crate::host::SurfaceId,
+        surface_area: ratatui::layout::Rect,
+        caret: Option<Position>,
+    ) {
+        let cursor = caret.and_then(|caret| {
+            let column = caret.x.checked_sub(surface_area.x)?;
+            let row = caret.y.checked_sub(surface_area.y)?;
+            let interaction = self.capture_interaction();
+            let mut cursor = crate::backend::ratatui_backend::capture_render::frame_cursor(
+                &self.core.tree,
+                interaction.focused,
+                interaction.static_caret_node,
+                interaction.vim_mode,
+                Position::new(column, row),
+            );
+            cursor.surface = surface;
+            Some(cursor)
+        });
+        self.presentation.set_cursor(cursor);
     }
 
     /// The frame just painted, drawn again off-screen from the production render context so it
@@ -1529,7 +1265,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Full,
         );
-        let vim_mode = self.headless_interaction().vim_mode;
+        let vim_mode = self.capture_interaction().vim_mode;
         let cursor_position = StdCell::new(None);
         let trail = self.cursor_trail.painted().cloned();
         let host_colors = self.cursor_trail_host_colors();
@@ -1538,16 +1274,33 @@ impl<C: Component> AppRunner<C> {
                 self.core.ctx.viewport(),
                 ctx,
                 vim_mode,
-                |rendered| {
-                    if let Some(trail) = trail.as_ref() {
-                        trail.paint(&mut rendered.buffer, host_colors);
-                        if trail.hides_caret() {
-                            rendered.cursor = None;
-                        }
-                    }
+                |buffer| {
+                    trail.as_ref().is_some_and(|trail| {
+                        trail.paint(buffer, host_colors);
+                        trail.hides_caret()
+                    })
                 },
             )
         })
+    }
+
+    /// Where the images of a draw go, with every terminal that still exists.
+    fn frame_images(&self) -> ImageTarget {
+        #[cfg(feature = "terminal-images")]
+        {
+            let panes = self
+                .core
+                .tree
+                .iter()
+                .filter(|node| matches!(node.kind, NodeKind::Terminal(_)));
+            self.images
+                .clone()
+                .with_alive_owners(panes.map(|node| node.id).collect())
+        }
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            self.images.clone()
+        }
     }
 
     /// Build the production [`RenderContext`] and run `f` inside it.
@@ -1567,15 +1320,8 @@ impl<C: Component> AppRunner<C> {
         cursor_position: &StdCell<Option<Position>>,
         f: impl FnOnce(&RenderContext<'_>) -> R,
     ) -> R {
-        #[cfg(feature = "terminal-images")]
-        let _native_owners = crate::backend::ratatui_backend::renderers::image::native_owners_scope(
-            self.core
-                .tree
-                .iter()
-                .filter_map(|node| {
-                    matches!(node.kind, crate::core::node::NodeKind::Terminal(_)).then_some(node.id)
-                })
-                .collect(),
+        let _preedit = crate::backend::ratatui_backend::render::preedit::PreeditScope::install(
+            self.focused_preedit().cloned(),
         );
         let tab_drag_preview_label: Option<std::sync::Arc<str>> = match &self.drag.active {
             // Suppress text label when a snapshot preview is available.
@@ -1708,7 +1454,7 @@ impl<C: Component> AppRunner<C> {
             hovered: self.mouse.hovered,
             mouse_pos: self.mouse.last_mouse.get(),
             suppress_pointer_item_hover_nodes: Some(&self.mouse.suppress_pointer_item_hover_nodes),
-            blink_visible: !self.focus.window_focused || self.animation.blink_visible,
+            blink_visible: self.caret_blink_lit(),
             effect_phase: self.animation.effect_phase_tick,
             images_enabled: !self.surface.is_inline(),
             contrast_policy: self.contrast_policy,
@@ -1732,6 +1478,8 @@ impl<C: Component> AppRunner<C> {
             paint_glyph_caches: Some(self.paint_glyph_caches.clone()),
             copy_feedback: Some(&self.copy_feedback),
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
+            extras: Default::default(),
+            images: self.frame_images(),
         };
 
         self.paint_glyph_caches.borrow_mut().clear();
@@ -1792,7 +1540,7 @@ impl<C: Component> AppRunner<C> {
             // render its native unfocused glyph (outlined block). Hiding the
             // cursor during the blink-off half-cycle would leave nothing for
             // the emulator to outline.
-            let blink_on = !self.focus.window_focused || self.animation.blink_visible;
+            let blink_on = self.caret_blink_lit();
             if !crate::app::caret::caret_is_lit(&self.core.tree, id, blink_on) {
                 return false;
             }
@@ -1823,6 +1571,9 @@ impl<C: Component> AppRunner<C> {
         self.preserved_caret_node().is_some()
     }
 }
+
+/// The cell size pixel measures are given in where the host has not told its own.
+const ASSUMED_CELL_SIZE: (u16, u16) = (8, 16);
 
 /// The host's cell size in pixels, where the input layer has learned it, for the cursor trail to
 /// measure on screen. Elsewhere the trail assumes typical cell proportions.
@@ -1876,9 +1627,8 @@ impl TrailPass {
     ) {
         {
             let _deferred = crate::backend::ratatui_backend::common::defer_host_caret();
-            render(f, ctx);
+            render_then(f, ctx, |f| self.paint(f, cursor_position.get()));
         }
-        self.paint(f, cursor_position.get());
         if let Some(position) = cursor_position.get()
             && !self.hides_caret()
         {
@@ -2429,7 +2179,7 @@ mod tests {
                             .env()
                             .advance_clock(std::time::Duration::from_millis(100));
                         let mut dirty = DirtyTracker::default();
-                        runner.update_animation_cycle(&mut dirty);
+                        runner.advance_timers(&mut dirty);
                         assert_eq!(
                             dirty.level() == DirtyLevel::PaintOnly,
                             software_blinks && frame % 5 == 0,
@@ -2679,9 +2429,8 @@ mod tests {
             scroll_offset: current[0].scroll_offset + 1,
             ..current[0].clone()
         }];
-        runner.last_frame_snapshot = Some(Buffer::empty(ratatui::layout::Rect::new(
-            0, 0, viewport.w, viewport.h,
-        )));
+        runner.presentation.frame =
+            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
 
         let plan = runner
             .prepare_incremental_scroll_plan(
@@ -2733,9 +2482,8 @@ mod tests {
         };
 
         runner.last_scroll_frames = vec![previous.clone()];
-        runner.last_frame_snapshot = Some(Buffer::empty(ratatui::layout::Rect::new(
-            0, 0, viewport.w, viewport.h,
-        )));
+        runner.presentation.frame =
+            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
 
         assert!(
             runner
@@ -2932,9 +2680,8 @@ mod tests {
         };
 
         runner.last_scroll_frames = vec![previous];
-        runner.last_frame_snapshot = Some(Buffer::empty(ratatui::layout::Rect::new(
-            0, 0, viewport.w, viewport.h,
-        )));
+        runner.presentation.frame =
+            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
         runner
             .mouse
             .last_mouse
@@ -3165,10 +2912,7 @@ mod tests {
             .core
             .ctx
             .set_devtools_metrics(|| [crate::DevToolsMetric::new("Age", "from update")]);
-        assert_eq!(
-            runner.devtools_panel_refresh_wait(Instant::now()),
-            Some(Duration::ZERO)
-        );
+        assert_eq!(panel_wait(&mut runner), Some(Duration::ZERO));
         runner
             .render_devtools_panel_refresh(&mut terminal)
             .expect("panel refresh");
@@ -3189,10 +2933,10 @@ mod tests {
                 .buffer
                 .clone()
         });
-        assert_eq!(runner.last_frame_snapshot.as_ref(), Some(&expected));
+        assert_eq!(runner.presentation.frame.as_deref(), Some(&expected));
 
         // Nothing new to show: nothing to wake for.
-        assert_eq!(runner.devtools_panel_refresh_wait(Instant::now()), None);
+        assert_eq!(panel_wait(&mut runner), None);
 
         // On Stats, a new app frame waits out the refresh interval instead of refreshing at once.
         runner.devtools_state.borrow_mut().set_active_tab(0);
@@ -3202,10 +2946,18 @@ mod tests {
             Duration::ZERO,
             Duration::ZERO,
         );
-        let wait = runner
-            .devtools_panel_refresh_wait(Instant::now())
-            .expect("a recorded frame makes the panel stale");
+        let wait = panel_wait(&mut runner).expect("a recorded frame makes the panel stale");
         assert!(wait > Duration::ZERO && wait <= Duration::from_millis(250));
+    }
+
+    /// How long until the panel is rebuilt on its own, as the loop sees it.
+    #[cfg(feature = "devtools")]
+    fn panel_wait<C: Component>(runner: &mut AppRunner<C>) -> Option<Duration> {
+        let now = runner.clock_now();
+        runner.note_devtools_staleness(now);
+        runner
+            .devtools_panel_due(now)
+            .map(|due| due.saturating_duration_since(now))
     }
 
     /// Using the panel is DevTools' business, not the app's: a panel message rebuilds only the
@@ -3252,7 +3004,7 @@ mod tests {
             "no app frame for a tab switch"
         );
         assert_eq!(
-            runner.devtools_panel_refresh_wait(Instant::now()),
+            panel_wait(&mut runner),
             Some(Duration::ZERO),
             "a tab switch is shown at once, not after the refresh interval"
         );
@@ -3279,7 +3031,7 @@ mod tests {
                 .buffer
                 .clone()
         });
-        assert_eq!(runner.last_frame_snapshot.as_ref(), Some(&expected));
+        assert_eq!(runner.presentation.frame.as_deref(), Some(&expected));
 
         // A component inside the panel, such as the Logs tab's log view, is the panel's too.
         let log_view = (2..4096)
@@ -3303,10 +3055,7 @@ mod tests {
             DirtyLevel::None,
             "no app frame for the log view"
         );
-        assert_eq!(
-            runner.devtools_panel_refresh_wait(Instant::now()),
-            Some(Duration::ZERO)
-        );
+        assert_eq!(panel_wait(&mut runner), Some(Duration::ZERO));
         runner
             .render_devtools_panel_refresh(&mut terminal)
             .expect("panel refresh");
@@ -3318,14 +3067,16 @@ mod tests {
             Duration::ZERO,
             Duration::ZERO,
         );
-        assert_eq!(runner.devtools_panel_refresh_wait(Instant::now()), None);
+        assert_eq!(panel_wait(&mut runner), None);
 
         // Every input event the panel receives dirties only DevTools' frame, whatever the branch
         // handling it marks; the same event elsewhere, or app work joining it in either order,
         // makes the frame the app's.
+        use crate::app::input::convert::crossterm_events;
+        use crate::host::HostEvent;
         use crossterm::event::{
-            Event as CEvent, KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers,
-            MouseButton as CMouseButton, MouseEvent as CMouseEvent, MouseEventKind,
+            KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers, MouseButton as CMouseButton,
+            MouseEvent as CMouseEvent, MouseEventKind,
         };
         let filter = runner
             .core
@@ -3343,15 +3094,18 @@ mod tests {
             u16::try_from(panel.y).expect("y") + 1,
         );
         let mouse = |kind, (column, row)| {
-            CEvent::Mouse(CMouseEvent {
+            HostEvent::Pointer(crossterm_events::pointer(CMouseEvent {
                 kind,
                 column,
                 row,
                 modifiers: KeyModifiers::NONE,
-            })
+            }))
         };
-        let key = CEvent::Key(CKeyEvent::new(CKeyCode::Char('x'), KeyModifiers::NONE));
-        let paste = CEvent::Paste("pasted".into());
+        let key = HostEvent::Key(crossterm_events::key(CKeyEvent::new(
+            CKeyCode::Char('x'),
+            KeyModifiers::NONE,
+        )));
+        let paste = HostEvent::Paste("pasted".into());
         let scroll = MouseEventKind::ScrollDown;
         let drag = MouseEventKind::Drag(CMouseButton::Left);
         // (case, event, focus in the filter, pointer, DevTools' alone)
@@ -3499,10 +3253,8 @@ mod tests {
         // The event loop's per-key steps while more keys are queued: dispatch, drain the update,
         // reconcile without drawing.
         for ch in "fallback".chars() {
-            let result = runner.dispatch_layered_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            });
+            let result =
+                runner.dispatch_layered_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE));
             let mut dirty = DirtyTracker::default();
             runner
                 .drain_messages_and_commands(&mut dirty)

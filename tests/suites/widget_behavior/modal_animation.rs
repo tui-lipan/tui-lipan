@@ -195,19 +195,13 @@ fn closing_modal_content_is_inert_and_zero_duration_removal_is_immediate() {
     );
     assert!(backend.focus_key(&Key::from("action")));
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .expect("key");
     backend.pump().expect("click pumps");
     assert_eq!(backend.state().clicks, 1, "live content handles input");
     backend.dispatch(Msg::Close).expect("close");
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .expect("key");
     backend.pump().expect("closing input pumps");
     assert_eq!(

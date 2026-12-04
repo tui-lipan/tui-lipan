@@ -57,6 +57,7 @@ pub(crate) fn reconcile_animated(
         next.opacity_fg_only = animated.opacity_fg_only;
         next.opacity_target = animated.opacity_target;
         next.position_transition = animated.position_transition;
+        next.size_transition = animated.size_transition;
         next.auto_exit = animated.auto_exit;
 
         retarget_height(&mut next, animated, rect, overlay_state);
@@ -71,8 +72,10 @@ pub(crate) fn reconcile_animated(
             let was_position_animating =
                 next.x_position_anim.is_some() || next.y_position_anim.is_some();
             settle_position(&mut next, was_position_animating);
+            clear_size_transition(&mut next);
         } else {
             retarget_position(&mut next, animated, was_animated, old_rect, rect);
+            retarget_size(&mut next, animated, was_animated, old_rect, rect);
         }
 
         let raw_visible = next.current_visible_height(rect.h);
@@ -81,7 +84,10 @@ pub(crate) fn reconcile_animated(
         } else {
             raw_visible.min(rect.h)
         };
-        child_rect.h = visible_h;
+        child_rect.w = next
+            .size_layout_w
+            .map_or(child_rect.w, |w| child_rect.w.max(w));
+        child_rect.h = next.size_layout_h.map_or(visible_h, |h| visible_h.max(h));
         let height_animating = next.height_anim.is_some();
 
         node.kind = NodeKind::Animated(next);
@@ -264,39 +270,101 @@ fn retarget_position(
     rect: Rect,
 ) {
     let position_changed = old_rect.x != rect.x || old_rect.y != rect.y;
-    if was_animated && animated.position_transition && position_changed {
+    if !animated.position_transition {
+        settle_position(next, false);
+    } else if animated.transition.duration.is_zero() {
+        settle_position(
+            next,
+            was_animated && (position_changed || next.position_is_animating()),
+        );
+    } else if was_animated && position_changed {
         let current_visual_x = old_rect.x as f32 + next.current_x_offset;
         let current_visual_y = old_rect.y as f32 + next.current_y_offset;
         let start_x_offset = current_visual_x - rect.x as f32;
         let start_y_offset = current_visual_y - rect.y as f32;
 
         if start_x_offset.abs() > 0.001 || start_y_offset.abs() > 0.001 {
-            if animated.transition.duration.is_zero() {
-                settle_position(next, true);
-            } else {
-                next.current_x_offset = start_x_offset;
-                next.current_y_offset = start_y_offset;
-                next.x_position_anim = Some(Transition::new(
-                    start_x_offset,
-                    0.0,
-                    animated.transition.duration,
-                    animated.transition.easing,
-                ));
-                next.y_position_anim = Some(Transition::new(
-                    start_y_offset,
-                    0.0,
-                    animated.transition.duration,
-                    animated.transition.easing,
-                ));
-            }
+            next.current_x_offset = start_x_offset;
+            next.current_y_offset = start_y_offset;
+            next.x_position_anim = Some(Transition::new(
+                start_x_offset,
+                0.0,
+                animated.transition.duration,
+                animated.transition.easing,
+            ));
+            next.y_position_anim = Some(Transition::new(
+                start_y_offset,
+                0.0,
+                animated.transition.duration,
+                animated.transition.easing,
+            ));
         } else {
             let was_position_animating =
                 next.x_position_anim.is_some() || next.y_position_anim.is_some();
             settle_position(next, was_position_animating);
         }
-    } else if !animated.position_transition {
-        settle_position(next, false);
     }
+}
+
+fn retarget_size(
+    next: &mut AnimatedNode,
+    animated: &Animated,
+    was_animated: bool,
+    old_rect: Rect,
+    rect: Rect,
+) {
+    let size_changed = old_rect.w != rect.w || old_rect.h != rect.h;
+    if !animated.size_transition || animated.transition.duration.is_zero() {
+        clear_size_transition(next);
+    } else if was_animated && size_changed {
+        let start_w = next.current_size_w.unwrap_or(f32::from(old_rect.w));
+        let start_h = next.current_size_h.unwrap_or(f32::from(old_rect.h));
+        let dw = (start_w - f32::from(rect.w)).abs();
+        let dh = (start_h - f32::from(rect.h)).abs();
+        if dw <= 0.001 && dh <= 0.001 {
+            clear_size_transition(next);
+        } else {
+            if dw > 0.001 {
+                next.current_size_w = Some(start_w);
+                next.size_w_anim = Some(Transition::new(
+                    start_w,
+                    f32::from(rect.w),
+                    animated.transition.duration,
+                    animated.transition.easing,
+                ));
+                let start_w_cells = start_w.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+                next.size_layout_w = Some(rect.w.max(start_w_cells));
+            } else {
+                next.current_size_w = None;
+                next.size_w_anim = None;
+                next.size_layout_w = None;
+            }
+            if dh > 0.001 {
+                next.current_size_h = Some(start_h);
+                next.size_h_anim = Some(Transition::new(
+                    start_h,
+                    f32::from(rect.h),
+                    animated.transition.duration,
+                    animated.transition.easing,
+                ));
+                let start_h_cells = start_h.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+                next.size_layout_h = Some(rect.h.max(start_h_cells));
+            } else {
+                next.current_size_h = None;
+                next.size_h_anim = None;
+                next.size_layout_h = None;
+            }
+        }
+    }
+}
+
+fn clear_size_transition(next: &mut AnimatedNode) {
+    next.current_size_w = None;
+    next.current_size_h = None;
+    next.size_w_anim = None;
+    next.size_h_anim = None;
+    next.size_layout_w = None;
+    next.size_layout_h = None;
 }
 
 fn reconcile_visibility_content(

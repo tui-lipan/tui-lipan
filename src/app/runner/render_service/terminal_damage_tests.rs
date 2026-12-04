@@ -18,6 +18,7 @@
 //! Rejected cases assert the typed reason instead. There is nothing to compare when no patch was
 //! ever going to happen, and a reason is a stronger statement than a `None`.
 
+use crate::app::presentation::RetainedFrame;
 use std::cell::{Cell as StdCell, RefCell};
 use std::rc::Rc;
 
@@ -384,6 +385,7 @@ impl Component for Pane {
                 dismiss_policy: DismissPolicy::None,
                 on_close: None,
                 backdrop: (self.cfg.toast == 2).then(|| Style::default().bg(Color::Black)),
+                chrome: None,
                 captures_focus: false,
                 auto_focus: false,
                 captures_pointer: PointerCapture::None,
@@ -424,6 +426,7 @@ impl Component for Pane {
                 dismiss_policy: DismissPolicy::None,
                 on_close: None,
                 backdrop: None,
+                chrome: None,
                 captures_focus: false,
                 auto_focus: false,
                 captures_pointer: PointerCapture::None,
@@ -712,7 +715,7 @@ fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
     let mut term =
         Terminal::new(HostBackend::new(COLS, ROWS)).expect("test terminal should initialize");
     let (retained, caret) = full_paint(&runner, &mut term);
-    runner.last_frame_snapshot = Some(retained.clone());
+    runner.presentation.frame = Some(retained.clone().into());
     runner.recorded_caret = caret;
 
     Harness {
@@ -799,7 +802,7 @@ fn assert_patch_matches_full_paint(cfg: PaneCfg, setup: &[u8], mutation: &[u8]) 
 fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePlan {
     let plan = plan_for(harness).expect("this case is meant to be eligible");
 
-    let mut patched = harness.retained.clone();
+    let mut patched: RetainedFrame = harness.retained.clone().into();
     let cursor_position = StdCell::new(None);
     let runner = &harness.runner;
     let term = &mut harness.term;
@@ -813,7 +816,7 @@ fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePl
                 "no glyph straddles {area:?} in these cases"
             );
         }
-        // As `draw_row_damage` does: a plan that keeps the caret re-places the recorded one.
+        // As `draw_rows_to_terminal` does: a plan that keeps the caret re-places the recorded one.
         if plan.keeps_caret && cursor_position.get().is_none() {
             cursor_position.set(runner.recorded_caret);
         }
@@ -858,8 +861,8 @@ fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePl
             "the host caret is not where the patch asked for it"
         );
     }
-    harness.retained = patched;
-    harness.runner.last_frame_snapshot = Some(harness.retained.clone());
+    harness.retained = patched.into_cells();
+    harness.runner.presentation.frame = Some(harness.retained.clone().into());
     harness.runner.recorded_caret = cursor_position.get();
     plan
 }
@@ -938,7 +941,7 @@ fn a_pulse_repaints_only_where_it_is_painted_and_matches_full_paints() {
         harness.runner.recorded_caret.is_some(),
         "the focused pane shows a caret"
     );
-    harness.runner.last_frame_snapshot = Some(harness.retained.clone());
+    harness.runner.presentation.frame = Some(harness.retained.clone().into());
     let pulse = harness
         .runner
         .core
@@ -1020,7 +1023,7 @@ fn a_breathing_scrollbar_on_an_ancestor_frame_border_matches_full_paints() {
             let _paint = set_render_registry(Rc::clone(&animations), now, PaintExtent::Full);
             harness.retained = full_paint(&harness.runner, &mut harness.term).0;
         }
-        harness.runner.last_frame_snapshot = Some(harness.retained.clone());
+        harness.runner.presentation.frame = Some(harness.retained.clone().into());
 
         let mut border_moved = false;
         for step in 1..=8u16 {
@@ -1264,7 +1267,7 @@ fn a_change_and_its_restore_match_a_full_paint() {
     for mutation in [b"\x1b[1;1HXXXXX".as_slice(), b"\x1b[1;1Hfirst".as_slice()] {
         harness.screen.borrow_mut().process_bytes(mutation);
         let plan = plan_for(&mut harness).expect("both writes are eligible");
-        let mut patched = harness.retained.clone();
+        let mut patched: RetainedFrame = harness.retained.clone().into();
         let cursor_position = StdCell::new(None);
         {
             let runner = &harness.runner;
@@ -1276,8 +1279,8 @@ fn a_change_and_its_restore_match_a_full_paint() {
                 }
             });
         }
-        harness.retained = patched;
-        harness.runner.last_frame_snapshot = Some(harness.retained.clone());
+        harness.retained = patched.into_cells();
+        harness.runner.presentation.frame = Some(harness.retained.clone().into());
     }
 
     // Back where it started, and the host has to agree - this is the case a stale diff baseline
@@ -1620,8 +1623,8 @@ fn dense_row_damage_uses_an_ordinary_paint() {
 #[test]
 fn a_retained_frame_of_the_wrong_size_is_rejected() {
     let mut harness = build(PaneCfg::new(), SETUP);
-    harness.runner.last_frame_snapshot =
-        Some(Buffer::empty(RatatuiRect::new(0, 0, COLS, ROWS - 1)));
+    harness.runner.presentation.frame =
+        Some(Buffer::empty(RatatuiRect::new(0, 0, COLS, ROWS - 1)).into());
     harness.screen.borrow_mut().process_bytes(b"\rX");
     assert_eq!(
         plan_for(&mut harness),
@@ -1632,7 +1635,7 @@ fn a_retained_frame_of_the_wrong_size_is_rejected() {
 #[test]
 fn no_retained_frame_at_all_is_rejected() {
     let mut harness = build(PaneCfg::new(), SETUP);
-    harness.runner.last_frame_snapshot = None;
+    harness.runner.presentation.frame = None;
     harness.screen.borrow_mut().process_bytes(b"\rX");
     assert_eq!(
         plan_for(&mut harness),
@@ -1724,7 +1727,7 @@ fn move_notice_up(harness: &mut Harness, rows: u16) -> u16 {
     };
     animated.current_y_offset = -f32::from(rows);
     let (retained, _) = full_paint(&harness.runner, &mut harness.term);
-    harness.runner.last_frame_snapshot = Some(retained.clone());
+    harness.runner.presentation.frame = Some(retained.clone().into());
     harness.retained = retained;
     rest
 }
@@ -1820,7 +1823,7 @@ fn a_patched_row_survives_the_next_ordinary_draw() {
 
     harness.screen.borrow_mut().process_bytes(b"\rXXXXX");
     let plan = plan_for(&mut harness).expect("eligible");
-    let mut patched = harness.retained.clone();
+    let mut patched: RetainedFrame = harness.retained.clone().into();
     let cursor_position = StdCell::new(None);
     {
         let runner = &harness.runner;
@@ -1843,7 +1846,7 @@ fn a_patched_row_survives_the_next_ordinary_draw() {
             buffer
         })
         .collect();
-    harness.retained = patched;
+    harness.retained = patched.into_cells();
 
     // Restore the original text, so the next full frame equals what Ratatui's previous buffer
     // still holds and its own diff has nothing to say about the row.
@@ -1887,7 +1890,7 @@ fn the_resync_puts_the_caret_back_after_re_sending_a_row() {
 
     harness.screen.borrow_mut().process_bytes(b"\rXXXXX");
     let plan = plan_for(&mut harness).expect("eligible");
-    let mut patched = harness.retained.clone();
+    let mut patched: RetainedFrame = harness.retained.clone().into();
     {
         let cursor_position = StdCell::new(None);
         let runner = &harness.runner;
@@ -1911,7 +1914,7 @@ fn the_resync_puts_the_caret_back_after_re_sending_a_row() {
             buffer
         })
         .collect();
-    harness.retained = patched;
+    harness.retained = patched.into_cells();
 
     // Rewrite the row long, then send the cursor home. The resync now has cells to re-send well to
     // the right of where the caret belongs, which is the arrangement that tells the two apart: a
@@ -2009,8 +2012,12 @@ fn an_unchanged_image_pane_survives_an_unrelated_terminal_update() {
         .runner
         .plan_live_damage(&refresh, &PaintDamage::default(), frame_area());
     match &plan {
-        Ok(plan) => harness.runner.draw_row_damage(&mut terminal, plan).unwrap(),
+        Ok(plan) => harness
+            .runner
+            .draw_rows_to_terminal(&mut terminal, plan)
+            .unwrap(),
         Err(_) => {
+            harness.runner.images = terminal.backend().image_target();
             harness
                 .runner
                 .with_render_context(&cursor, |ctx| terminal.draw(|f| render(f, ctx)).unwrap());
@@ -2048,7 +2055,7 @@ fn incremental_host_scroll_with_terminal_images_requires_a_full_paint() {
         ..previous.clone()
     };
     harness.runner.last_scroll_frames = vec![previous];
-    harness.runner.last_frame_snapshot = Some(Buffer::empty(frame_area()));
+    harness.runner.presentation.frame = Some(Buffer::empty(frame_area()).into());
     let plan = |harness: &Harness| {
         harness.runner.prepare_incremental_scroll_plan(
             super::DrawMode::LayoutOnly,
@@ -2104,9 +2111,10 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
         .expect("a text-only scroll takes the fast path");
 
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
-    let mut last = Buffer::empty(frame_area());
+    let mut last: RetainedFrame = Buffer::empty(frame_area()).into();
     let mut diff = Buffer::empty(frame_area());
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
         AppRunner::<Pane>::draw_incremental_scroll(
             &mut terminal,
@@ -2180,8 +2188,8 @@ fn composed_terminal_images_reach_the_host_in_partial_frames() {
     upload(2u8);
     harness.runner.core.tree.refresh_live_terminals_detailed();
     let cursor = StdCell::new(None);
-    let _plans = terminal.backend().native_plan_scope();
-    let mut snapshot = harness.runner.last_frame_snapshot.clone().unwrap();
+    harness.runner.images = terminal.backend().partial_image_target();
+    let mut snapshot = harness.runner.presentation.frame.clone().unwrap();
     harness.runner.with_render_context(&cursor, |ctx| {
         patch_rows(&mut terminal, ctx, &mut snapshot, frame_area(), 1..2).unwrap();
     });
@@ -2425,14 +2433,17 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             "the declarative order must oppose the real portal paint order"
         );
         let area = ratatui::layout::Rect::new(0, 0, COLS, ROWS);
-        assert!(
-            crate::backend::ratatui_backend::render::terminal_uncertain_layers(
-                tree, owner.id, area
-            )
-            .is_empty()
-        );
         let holes = crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
             tree, owner.id, area,
+        );
+        let mut paint =
+            crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
+        paint.set_occlusions(holes.clone());
+        assert!(
+            crate::backend::ratatui_backend::render::terminal_uncertain_layers(
+                tree, owner.id, area, &paint,
+            )
+            .is_empty()
         );
         let expected = if image_overlay == 19 {
             vec![
@@ -2452,6 +2463,7 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
     }
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     let rendered = harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
     });
@@ -2571,6 +2583,7 @@ fn an_opaque_modal_leaves_the_picture_around_it_native() {
     );
     assert!(!cells.is_empty());
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    harness.runner.images = terminal.backend().image_target();
     let cursor = StdCell::new(None);
     harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap();
@@ -2617,6 +2630,7 @@ fn moved_overlay_text_is_uncertain_where_it_paints() {
         tree,
         owner,
         frame_area(),
+        &crate::backend::ratatui_backend::renderers::image::ImagePaintState::default(),
     );
     for x in 7..12 {
         assert!(
@@ -2690,6 +2704,7 @@ fn assert_transparent_modal_text_above_positive_z_images(translated: bool) {
         let mut terminal =
             crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
         let cursor = StdCell::new(None);
+        harness.runner.images = terminal.backend().image_target();
         let rendered = harness.runner.with_render_context(&cursor, |ctx| {
             terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
         });
@@ -2743,6 +2758,7 @@ fn terminal_inside_declarative_portal_emits_native_placements() {
     assert_eq!(harness.runner.core.tree.overlay_roots().len(), 1);
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap();
     });
@@ -2763,6 +2779,7 @@ fn parser_queries_do_not_write_a_terminal_paint_frame() {
     let mut harness = build(PaneCfg::new(), b"stable");
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
+    harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap();
     });
@@ -2788,7 +2805,7 @@ fn graphics_only_updates_use_committed_plan_without_repainting_cells() {
         .set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
-    let retained = harness.runner.last_frame_snapshot.clone();
+    let retained = harness.runner.presentation.frame.clone();
     for command in [
         b"\x1b_Ga=T,f=32,s=1,v=1,i=919,C=1,q=2;/////w==\x1b\\".as_slice(),
         b"\x1b_Ga=T,f=32,s=1,v=1,i=919,C=1,q=2;AAAA/w==\x1b\\".as_slice(),
@@ -2805,7 +2822,7 @@ fn graphics_only_updates_use_committed_plan_without_repainting_cells() {
                 .try_present_terminal_graphics(&mut terminal, &refresh)
                 .unwrap()
         );
-        assert_eq!(harness.runner.last_frame_snapshot, retained);
+        assert_eq!(harness.runner.presentation.frame, retained);
         let output = terminal.backend().test_output();
         let update = String::from_utf8_lossy(&output[start..]);
         assert!(update.contains("\x1b_G"), "{update:?}");
@@ -3038,6 +3055,7 @@ fn paint_dimmed_terminal(setup: String) -> (Buffer, String) {
     runner.core.render_element(bounds, None, None, None);
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 20).unwrap();
     let cursor = StdCell::new(None);
+    runner.images = terminal.backend().image_target();
     let rendered = runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
     });
@@ -3180,7 +3198,7 @@ fn a_cell_effect_removes_native_picture_fragments_on_paint_only_frames() {
     let mut offset = 0;
     for visible in [12, 6, 0] {
         columns.store(visible, Ordering::Relaxed);
-        let _plans = terminal.backend().native_plan_scope();
+        runner.images = terminal.backend().partial_image_target();
         let buffer = runner.with_render_context(&cursor, |ctx| {
             terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone()
         });
@@ -3320,7 +3338,7 @@ fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(12, 6).unwrap();
     let cursor = StdCell::new(None);
     {
-        let _plans = terminal.backend().native_plan_scope();
+        runner.images = terminal.backend().partial_image_target();
         runner.with_render_context(&cursor, |ctx| {
             terminal.draw(|f| render(f, ctx)).unwrap();
         });
@@ -3340,7 +3358,7 @@ fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
         h: 2,
     };
     {
-        let _plans = terminal.backend().native_plan_scope();
+        runner.images = terminal.backend().partial_image_target();
         runner.with_render_context(&cursor, |ctx| {
             terminal
                 .draw(|f| crate::backend::ratatui_backend::render_regions(f, ctx, &[damage]))
@@ -3389,7 +3407,7 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
             crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
         let dirty_level = |runner: &mut AppRunner<Pane>| {
             let mut dirty = DirtyTracker::default();
-            runner.update_animation_cycle(&mut dirty);
+            runner.advance_timers(&mut dirty);
             dirty.level()
         };
 
@@ -3420,7 +3438,8 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
                 String::from_utf8_lossy(&terminal.backend().test_output()[before..]).into_owned();
             let painted = harness
                 .runner
-                .last_frame_snapshot
+                .presentation
+                .frame
                 .clone()
                 .expect("retained frame");
             let trailed: Vec<u16> = (0..ROWS)
@@ -3504,7 +3523,7 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
         }
         let (clean, _) = full_paint(&harness.runner, &mut harness.term);
         assert_eq!(
-            harness.runner.last_frame_snapshot.as_ref(),
+            harness.runner.presentation.frame.as_deref(),
             Some(&clean),
             "{fill:?}: the cleared frame matches a paint with no trail"
         );
@@ -3578,7 +3597,7 @@ fn a_skipped_cursor_trail_draws_nothing_for_the_next_move_only() {
     );
     let (clean, _) = full_paint(&harness.runner, &mut harness.term);
     assert_eq!(
-        harness.runner.last_frame_snapshot.as_ref(),
+        harness.runner.presentation.frame.as_deref(),
         Some(&clean),
         "the stopped trail's cells are cleared"
     );
@@ -3657,7 +3676,7 @@ fn a_new_video_frame_presents_natively_without_a_repaint() {
     harness.runner.core.tree.refresh_live_terminals_detailed();
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
-    let retained = harness.runner.last_frame_snapshot.clone();
+    let retained = harness.runner.presentation.frame.clone();
 
     for shade in 5..8u8 {
         let start = terminal.backend().test_output().len();
@@ -3675,7 +3694,7 @@ fn a_new_video_frame_presents_natively_without_a_repaint() {
                 .unwrap(),
             "the graphics-only path takes the frame"
         );
-        assert_eq!(harness.runner.last_frame_snapshot, retained);
+        assert_eq!(harness.runner.presentation.frame, retained);
         let output = terminal.backend().test_output();
         let update = String::from_utf8_lossy(&output[start..]).into_owned();
         assert!(!update.contains("stable"), "no cell repaint: {update:?}");
@@ -3850,7 +3869,10 @@ fn mouse_dispatch_quiets_the_focused_caret_s_jump_only_for_input_inside_it() {
     );
     assert!(
         !jump_trails(&mut runner, &|runner| {
-            runner.dispatch_mouse_scroll_level(mouse(20, MouseKind::ScrollDown), 1);
+            runner.dispatch_wheel(
+                mouse(20, MouseKind::ScrollDown),
+                crate::app::input::mouse::Wheel::notches(1),
+            );
         }),
         "a scroll in the input"
     );
@@ -3860,4 +3882,231 @@ fn mouse_dispatch_quiets_the_focused_caret_s_jump_only_for_input_inside_it() {
         }),
         "a press in the sidebar beside it"
     );
+}
+
+/// Underlines and links a terminal is not sent follow the rows they are on, through every kind of
+/// partial paint. Each is held to a full one where it is drawn.
+#[test]
+fn partial_paints_keep_what_a_terminal_is_not_sent() {
+    let row = |frame: &RetainedFrame, y: u16| frame.extras().row(y).to_vec();
+    let decorated = b"\x1b[?25l\x1b[H\x1b[4:3;58;5;1mcurly\x1b[0m\r\n\
+        \x1b]8;;https://e.com\x1b\\link\x1b]8;;\x1b\\\r\nplain";
+    let mut harness = build(PaneCfg::new(), decorated);
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    harness.runner.render_paint_only(&mut terminal).unwrap();
+    let painted = harness.runner.presentation.frame.clone().unwrap();
+    assert!(!row(&painted, 0).is_empty() && !row(&painted, 1).is_empty());
+
+    for (change, rows) in [
+        // The shape alone, which is all a terminal would not notice.
+        (
+            b"\x1b[1;2H\x1b[4:5;58;5;1murl\x1b[0m".as_slice(),
+            [0].as_slice(),
+        ),
+        (
+            b"\x1b[2;3H\x1b]8;;https://f.com\x1b\\nk\x1b]8;;\x1b\\",
+            &[1],
+        ),
+        (
+            b"\x1b[1;1H\x1b[4:2mdo\x1b[0muble\x1b[3;1H\x1b[4:4mdots",
+            &[0, 2],
+        ),
+    ] {
+        let before = harness.runner.presentation.frame.clone().unwrap();
+        harness.screen.borrow_mut().process_bytes(change);
+        harness
+            .runner
+            .render_terminal_paint_only(&mut terminal)
+            .unwrap();
+        assert!(
+            !harness.runner.host_patched_rows.is_empty(),
+            "only a partial paint proves anything here"
+        );
+        let after = harness.runner.presentation.frame.clone().unwrap();
+        for y in 0..3 {
+            let changed = row(&after, y) != row(&before, y);
+            assert_eq!(changed, rows.contains(&y), "row {y} of {rows:?}");
+        }
+    }
+}
+
+#[cfg(feature = "terminal-images")]
+#[test]
+fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
+    let mut harness = build(
+        PaneCfg::new(),
+        b"\x1b[?25l\x1b[H\r\n\x1b[4:3;58;5;1mcurly\x1b[0m\r\n\
+        \x1b]8;;https://e.com\x1b\\link\x1b]8;;\x1b\\",
+    );
+    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    harness.runner.render_paint_only(&mut terminal).unwrap();
+    let painted = harness.runner.presentation.frame.clone().unwrap();
+    let mut scrolled = painted.clone();
+    let mut diff = Buffer::empty(frame_area());
+    let plan = crate::app::runner::scroll_optimize::IncrementalScrollPlan {
+        scroll_rows: 0..ROWS,
+        delta_rows: 1,
+        repaint_regions: vec![Rect {
+            x: 0,
+            y: ROWS as i16 - 1,
+            w: COLS,
+            h: 1,
+        }],
+    };
+    harness.runner.images = terminal.backend().image_target();
+    harness
+        .runner
+        .with_render_context(&StdCell::new(None), |ctx| {
+            AppRunner::<Pane>::draw_incremental_scroll(
+                &mut terminal,
+                ctx,
+                &plan,
+                &mut scrolled,
+                &mut diff,
+                false,
+            )
+            .unwrap();
+        });
+    for y in 1..ROWS - 1 {
+        assert_eq!(scrolled.extras().row(y - 1), painted.extras().row(y));
+    }
+    assert!(painted.extras().row(1).len() == 5 && painted.extras().row(2).len() == 4);
+}
+
+/// Until a host says a frame shows, its changes and its terminals' tokens are part of the next.
+#[test]
+fn a_frame_waits_for_the_host_to_show_it() {
+    use crate::host::{Damage, PresentOutcome};
+
+    let mut harness = build(PaneCfg::new(), b"\x1b[?25l\x1b[H");
+    let runner = &mut harness.runner;
+    let paint = |runner: &mut AppRunner<Pane>, token| {
+        runner.core.tree.refresh_live_terminals_detailed();
+        let painted = runner.with_render_context(&StdCell::new(None), |ctx| {
+            crate::backend::ratatui_backend::capture_render::paint_offscreen(frame_area(), ctx)
+        });
+        runner.presentation.painted(&painted.buffer, painted.extras);
+        runner
+            .presentation
+            .hold_tokens(vec![crate::widgets::PresentedTerminal {
+                stable_terminal_id: 1,
+                token,
+            }]);
+    };
+    /// The generation and the damaged rows, or `None` for all of them.
+    fn next(runner: &mut AppRunner<Pane>) -> Option<(u64, Option<Vec<u16>>)> {
+        let frame = runner.presentation_frame()?;
+        let rows = match frame.surfaces[0].damage {
+            Damage::Full => None,
+            Damage::Rows(rows) => Some(rows.iter().map(|row| row.row).collect()),
+        };
+        Some((frame.generation, rows))
+    }
+    let released = |runner: &mut AppRunner<Pane>, generation, outcome| {
+        let released = runner
+            .presentation
+            .presented(generation, outcome)
+            .unwrap_or_default();
+        released
+            .tokens
+            .iter()
+            .map(|token| token.token)
+            .collect::<Vec<_>>()
+    };
+
+    paint(runner, 1);
+    assert_eq!(next(runner), Some((1, None)));
+    assert_eq!(released(runner, 1, PresentOutcome::Presented), [1]);
+    assert_eq!(next(runner), None, "the host shows everything");
+
+    harness.screen.borrow_mut().process_bytes(b"\x1b[2;1Hone");
+    paint(runner, 2);
+    assert_eq!(next(runner), Some((2, Some(vec![1]))));
+    assert_eq!(released(runner, 2, PresentOutcome::NotPresented), [0u64; 0]);
+    harness.screen.borrow_mut().process_bytes(b"\x1b[4;1Htwo");
+    paint(runner, 3);
+    assert_eq!(next(runner), Some((3, Some(vec![1, 3]))));
+    // Never answered for: handed out again, and an answer for it comes too late.
+    assert_eq!(next(runner), Some((4, Some(vec![1, 3]))));
+    assert_eq!(released(runner, 3, PresentOutcome::Presented), [0u64; 0]);
+    assert_eq!(released(runner, 4, PresentOutcome::Lost), [0u64; 0]);
+    assert_eq!(next(runner), Some((5, None)));
+    assert_eq!(released(runner, 5, PresentOutcome::Presented), [3]);
+    assert_eq!(next(runner), None);
+}
+
+/// A partial paint for a host that draws images leaves the scene a complete one would, or asks for
+/// one when it cannot.
+#[cfg(feature = "terminal-images")]
+#[test]
+fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
+    use crate::backend::ratatui_backend::image_target::ImageTarget;
+    use crate::host::PixelSize;
+    use base64::Engine as _;
+
+    let cell = PixelSize {
+        width: 10,
+        height: 20,
+    };
+    let mut harness = build(PaneCfg::new(), b"\x1b[?25l\x1b[H");
+    let upload = |harness: &mut Harness, at: &str, shade: u8| {
+        let payload =
+            base64::engine::general_purpose::STANDARD.encode([shade, 0, 0].repeat(50 * 60));
+        let mut screen = harness.screen.borrow_mut();
+        screen.set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
+        screen.process_bytes(
+            format!("\x1b[{at}H\x1b_Ga=T,i=7,p=9,f=24,s=50,v=60,z=1,q=2,C=1;{payload}\x1b\\")
+                .as_bytes(),
+        );
+    };
+    let paint = |harness: &mut Harness, rows: Option<std::ops::Range<u16>>| {
+        harness.runner.core.tree.refresh_live_terminals_detailed();
+        let mut terminal = Terminal::new(HostBackend::new(COLS, ROWS)).unwrap();
+        let mut frame = harness.runner.presentation.frame.take();
+        let painted = harness
+            .runner
+            .with_render_context(&StdCell::new(None), |ctx| match rows {
+                Some(rows) => {
+                    let frame = frame.as_mut().expect("a retained frame");
+                    patch_rows(&mut terminal, ctx, frame, frame_area(), rows).unwrap();
+                    None
+                }
+                None => {
+                    let buffer = terminal.draw(|f| render(f, ctx)).unwrap().buffer.clone();
+                    Some((buffer, ctx.extras.take()))
+                }
+            });
+        harness.runner.presentation.frame = frame;
+        if let Some((buffer, extras)) = painted {
+            harness.runner.presentation.painted(&buffer, extras);
+        }
+        let images = harness.runner.images.clone();
+        harness.runner.presentation.take_images(&images);
+    };
+    harness.runner.images = ImageTarget::host(cell);
+    upload(&mut harness, "2;3", 1);
+    paint(&mut harness, None);
+    let (first, shown) = harness.runner.presentation.scene_for_test();
+    assert_eq!(first.len(), 1);
+    assert!(!shown[0].is_empty());
+
+    // New pixels, painted at one row only, and nothing at all at another.
+    upload(&mut harness, "2;3", 2);
+    for rows in [2..3, 0..1] {
+        paint(&mut harness, Some(rows));
+        let (next, regions) = harness.runner.presentation.scene_for_test();
+        assert_eq!(regions, shown);
+        assert_eq!(next[0].source, first[0].source);
+        assert!(!harness.runner.images.take_deferred());
+    }
+    let (partial, _) = harness.runner.presentation.scene_for_test();
+    assert_ne!(partial[0].revision, first[0].revision);
+    paint(&mut harness, None);
+    assert_eq!(harness.runner.presentation.scene_for_test().0, partial);
+
+    // An image that moved is not described by the rows one paint sees of it.
+    upload(&mut harness, "3;3", 3);
+    paint(&mut harness, Some(2..3));
+    assert!(harness.runner.images.take_deferred());
+    assert_eq!(harness.runner.presentation.scene_for_test().0, partial);
 }

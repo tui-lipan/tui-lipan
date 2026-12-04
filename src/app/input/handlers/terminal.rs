@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use crate::callback::KeyHandler;
-use crate::clipboard::{ClipboardConfig, ClipboardPasteContent, ClipboardService, write_osc52};
+use crate::clipboard::asking::Wanted;
+use crate::clipboard::{ClipboardConfig, ClipboardPasteContent, ClipboardService};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::utils::hints::{HintKind, HintScan, HintSpan};
@@ -208,6 +208,20 @@ pub(crate) fn handle_key(
     forward.handled
 }
 
+/// Paste with a key that waited for the clipboard, or pass it on when that has nothing for it.
+pub(crate) fn handle_late_key(
+    tree: &mut NodeTree,
+    id: NodeId,
+    key: KeyEvent,
+    ctx: &super::KeyCtx<'_>,
+) {
+    if preflight_key(tree, id, key, ctx.clipboard, ctx.clipboard_config)
+        == TerminalPreflightResult::Forward
+    {
+        forward_key(tree, id, key);
+    }
+}
+
 /// Performable terminal-local clipboard/paste handling before app commands.
 pub(crate) fn preflight_key(
     tree: &mut NodeTree,
@@ -237,12 +251,16 @@ pub(crate) fn preflight_key(
             && !key.mods.super_key
             && matches!(key.code, KeyCode::Char('V') | KeyCode::Char('v'));
     if is_clipboard_paste && let Some(callback) = node.on_paste.as_ref() {
-        return paste_clipboard_content(
+        let result = paste_clipboard_content(
             callback,
             clipboard,
             clipboard_config,
             crate::PasteOrigin::Clipboard,
         );
+        if clipboard.paste_later(Wanted::Pane(key)) {
+            return TerminalPreflightResult::Consumed;
+        }
+        return result;
     }
 
     if is_plain_ctrl_v && node.paste_shortcut_behavior == TerminalPasteShortcutBehavior::Performable
@@ -250,7 +268,11 @@ pub(crate) fn preflight_key(
         let Some(on_input) = node.on_input.as_ref() else {
             return TerminalPreflightResult::Forward;
         };
-        match clipboard.read_terminal_paste() {
+        let read = clipboard.paste(|clipboard| clipboard.read_terminal_paste());
+        if clipboard.paste_later(Wanted::Pane(key)) {
+            return TerminalPreflightResult::Consumed;
+        }
+        match read {
             Ok(ClipboardPasteContent::Text(text)) => {
                 let text = truncate_paste(&text, clipboard_config.paste_max_bytes);
                 let bytes = encode_paste(&text, node.input_key_modes());
@@ -281,7 +303,7 @@ pub(crate) fn preflight_key(
                     clipboard.report_error(err);
                 }
                 if clipboard_config.enable_osc52 {
-                    write_osc52(&text);
+                    clipboard.relay_osc52(&text);
                 }
                 if clipboard_config.enable_primary_selection
                     && clipboard.supports_primary_selection()
@@ -303,7 +325,11 @@ pub(crate) fn preflight_key(
             return TerminalPreflightResult::NotApplicable;
         };
         if let Some(on_input) = node.on_input.as_ref() {
-            match clipboard.read_clipboard_text() {
+            let read = clipboard.paste(|clipboard| clipboard.read_clipboard_text());
+            if clipboard.paste_later(Wanted::Pane(key)) {
+                return TerminalPreflightResult::Consumed;
+            }
+            match read {
                 Ok(text) => {
                     let text = truncate_paste(&text, clipboard_config.paste_max_bytes);
                     let bytes = encode_paste(&text, node.input_key_modes());
@@ -333,7 +359,8 @@ fn paste_clipboard_content(
     config: &ClipboardConfig,
     origin: crate::PasteOrigin,
 ) -> TerminalPreflightResult {
-    let content = match clipboard.read_content(config) {
+    let read = clipboard.paste(|clipboard| clipboard.read_content(config));
+    let content = match read {
         Ok(Some(crate::ClipboardContent::Text(text))) => {
             crate::ClipboardContent::Text(truncate_paste(&text, config.paste_max_bytes))
         }
@@ -377,30 +404,63 @@ pub(crate) fn forward_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) -> Ter
         return TerminalKeyForward::default();
     };
 
-    let handle_key = |handler: &KeyHandler| -> bool { handler.handle(key) };
-    let has_selection = node.selection.as_ref().is_some_and(|sel| !sel.is_empty());
     let on_key_cb = node.on_key.clone();
-    let on_selection_cb = node.on_selection.clone();
-
-    let mut mutated = false;
-    if has_selection && on_key_cb.is_some() {
-        if let NodeKind::Terminal(term) = &mut tree.node_mut(id).kind {
-            term.selection = None;
-        }
-        mutated = true;
-        if let Some(cb) = on_selection_cb {
-            cb.emit(crate::widgets::TerminalSelectionEvent {
-                selection: None,
-                text: None,
-                pointer: None,
-            });
-        }
-    }
+    let mutated = on_key_cb.is_some() && drop_selection(tree, id);
 
     TerminalKeyForward {
-        handled: on_key_cb.as_ref().map(handle_key).unwrap_or(false),
+        handled: on_key_cb.is_some_and(|handler| handler.handle(key)),
         mutated,
     }
+}
+
+/// Give a key focus and shortcuts do not see, such as a release or a modifier on its own, to a
+/// terminal whose key handler asked for every key event. Returns whether it took the key. A
+/// selection stays: the key types nothing.
+pub(crate) fn forward_every_key_event(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
+    let NodeKind::Terminal(node) = &tree.node(id).kind else {
+        return false;
+    };
+    node.on_key
+        .as_ref()
+        .filter(|handler| handler.wants_every_key_event())
+        .is_some_and(|handler| handler.handle(key))
+}
+
+/// Drop the selection, as input does. Returns whether there was one.
+fn drop_selection(tree: &mut NodeTree, id: NodeId) -> bool {
+    let NodeKind::Terminal(node) = &mut tree.node_mut(id).kind else {
+        return false;
+    };
+    if node.selection.as_ref().is_none_or(|sel| sel.is_empty()) {
+        return false;
+    }
+    node.selection = None;
+    if let Some(cb) = node.on_selection.clone() {
+        cb.emit(crate::widgets::TerminalSelectionEvent {
+            selection: None,
+            text: None,
+            pointer: None,
+            host_focus: None,
+        });
+    }
+    true
+}
+
+/// Pass text on to the program as it is. Returns whether that dropped a selection.
+pub(crate) fn handle_text(tree: &mut NodeTree, id: NodeId, text: &str) -> bool {
+    let NodeKind::Terminal(node) = &tree.node(id).kind else {
+        return false;
+    };
+    let Some(on_input) = node.on_input.clone() else {
+        return false;
+    };
+    let dropped = drop_selection(tree, id);
+    on_input.emit(crate::widgets::TerminalInputEvent {
+        kind: TerminalInputKind::Text,
+        key: None,
+        bytes: text.as_bytes().into(),
+    });
+    dropped
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -433,6 +493,7 @@ pub(crate) fn handle_paste(
         // Some host terminals signal an image paste with an empty bracketed paste.
         if text.is_empty() && origin == crate::PasteOrigin::Terminal {
             paste_clipboard_content(callback, ctx.clipboard, ctx.clipboard_config, origin);
+            ctx.clipboard.paste_later(Wanted::Content(origin));
             return true;
         }
         callback.emit(crate::widgets::TerminalPasteEvent {

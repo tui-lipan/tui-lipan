@@ -4,20 +4,17 @@ use tui_lipan::TestBackend;
 use tui_lipan::prelude::*;
 
 fn plain(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(code, KeyMods::default())
 }
 
 fn shift_enter() -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Enter,
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Enter,
+        KeyMods {
             shift: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 enum Msg {
