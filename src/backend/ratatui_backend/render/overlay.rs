@@ -117,6 +117,15 @@ pub(crate) fn restore_kitty_placeholder_foregrounds(
     }
 }
 
+pub(super) fn overlay_backdrop_background(
+    style: Style,
+    terminal_bg: Option<RColor>,
+) -> Option<RColor> {
+    style
+        .bg
+        .and_then(|bg| paint_to_ratatui_bg(bg, terminal_bg.map(from_ratatui_color)))
+}
+
 fn paint_overlay_backdrop(
     state: &mut RenderState<'_, '_, '_>,
     content_rect: Rect,
@@ -124,9 +133,7 @@ fn paint_overlay_backdrop(
     overlay_opacity: f32,
 ) {
     if overlay_opacity >= 1.0 {
-        if let Some(bg) = style.bg
-            && let Some(bg) = paint_to_ratatui_bg(bg, state.ctx.terminal_bg.map(from_ratatui_color))
-        {
+        if let Some(bg) = overlay_backdrop_background(style, state.ctx.terminal_bg) {
             let block = Block::default().style(ratatui::style::Style::default().bg(bg));
             state.f.render_widget(block, state.content);
         }

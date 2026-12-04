@@ -286,11 +286,8 @@ pub(crate) fn render(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
         let animation = overlay_animation_frame(tree, overlay);
         let overlay_opacity = overlay_visibility(tree, overlay);
         let custom_effect = animation.and_then(|(recipe, context)| recipe.effect_at(context));
-        let content_opacity = if animation.is_some_and(|(recipe, _)| recipe.paints_effect()) {
-            1.0
-        } else {
-            overlay_opacity
-        };
+        let content_opacity =
+            overlay_content_opacity(overlay_opacity, animation.map(|(recipe, _)| recipe));
         let surface_node = overlay_surface_node(tree, overlay.id);
         let restore_mode = overlay_clear_restore_mode(surface_node);
         let surface_alpha = overlay_surface_alpha(surface_node);
@@ -770,6 +767,17 @@ fn overlay_visibility(tree: &NodeTree, overlay: &crate::core::node::OverlayRoot)
     overlay_animation_frame(tree, overlay)
         .map_or(overlay.opacity, |(_, context)| context.progress)
         .clamp(0.0, 1.0)
+}
+
+fn overlay_content_opacity(
+    visibility: f32,
+    recipe: Option<&crate::animation::VisibilityAnimation>,
+) -> f32 {
+    if recipe.is_some_and(|recipe| recipe.paints_effect()) {
+        1.0
+    } else {
+        visibility
+    }
 }
 
 fn collect_overlay_nodes(tree: &NodeTree) -> HashSet<NodeId> {
@@ -3160,6 +3168,7 @@ pub(crate) fn solid_background_mask(
     content: ratatui::layout::Rect,
     host_bg: crate::style::Color,
     host_colors: Option<crate::style::HostTerminalColors>,
+    terminal_bg: Option<RColor>,
     animations: &crate::animation::registry::AnimationRegistry,
 ) -> crate::backend::ratatui_backend::SolidBackgroundMask {
     use crate::backend::ratatui_backend::SolidBackgroundMask;
@@ -3200,17 +3209,20 @@ pub(crate) fn solid_background_mask(
         let surface_node = overlay_surface_node(tree, overlay.id);
         let restore_mode = overlay_clear_restore_mode(surface_node);
         let overlay_opacity = overlay_visibility(tree, overlay);
-        if overlay
-            .backdrop
-            .as_ref()
-            .is_some_and(|style| style.bg.is_some())
-            && overlay_opacity >= 1.0
+        if overlay_opacity >= 1.0
+            && overlay
+                .backdrop
+                .and_then(|style| overlay_backdrop_background(style, terminal_bg))
+                .is_some()
         {
             mask.clear_rect(content);
         }
+        let recipe = overlay_animation_frame(tree, overlay).map(|(recipe, _)| recipe);
+        let content_opacity = overlay_content_opacity(overlay_opacity, recipe);
         let overlay_rect =
             overlay_paint_offset(tree, overlay).apply_to_rect(tree.node(overlay.id).rect);
         let clear_rect = clip_overlay_clear_rect(content_rect, overlay_rect);
+        let underlay = (content_opacity < 1.0 && !clear_rect.is_empty()).then(|| mask.clone());
         if restore_mode == OverlayClearRestoreMode::Opaque {
             mask.clear_rect(clear_rect);
         }
@@ -3249,6 +3261,14 @@ pub(crate) fn solid_background_mask(
                 );
             }
             parent = node.parent;
+        }
+
+        // The opacity pass blends with the post-backdrop underlay inside this rectangle.
+        if let Some(underlay) = underlay {
+            if content_opacity <= f32::EPSILON {
+                mask.clear_rect(clear_rect);
+            }
+            mask.include_rect_from(&underlay, clear_rect);
         }
     }
 

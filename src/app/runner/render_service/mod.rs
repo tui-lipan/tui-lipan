@@ -1373,6 +1373,8 @@ impl<C: Component> AppRunner<C> {
                 frame_area,
                 host_bg,
                 self.core.ctx.host_terminal_colors(),
+                self.terminal_bg
+                    .map(crate::backend::ratatui_backend::common::to_ratatui_color),
                 &self.core.ctx.env().animations,
             ),
             None => crate::backend::ratatui_backend::SolidBackgroundMask::default(),
@@ -3983,6 +3985,90 @@ mod tests {
                 output.contains("48;2;10;11;12"),
                 expected.contains(&true),
                 "{cover:?}: {output:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn pulsing_background_survives_overlay_compositing_at_trough() {
+        use crate::prelude::*;
+        use crate::style::EffectPulse;
+
+        const HOST_BG: Color = Color::Rgb(10, 11, 12);
+
+        struct CoveredPulse {
+            surface: Color,
+            backdrop: Color,
+        }
+
+        impl Component for CoveredPulse {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _: &()) {}
+
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let pulse = ctx.pulsing_amount("tint", EffectPulse::new(0.0, 0.25));
+                ZStack::new()
+                    .child(
+                        EffectScope::new()
+                            .tint_by(Color::Red, pulse)
+                            .child(VStack::new().style(Style::new().bg(HOST_BG))),
+                    )
+                    .child(
+                        Modal::new()
+                            .width(Length::Px(4))
+                            .height(Length::Px(1))
+                            .border(false)
+                            .padding(0)
+                            .frame_style(Style::new().bg(self.surface))
+                            .backdrop_style(Style::new().bg(self.backdrop))
+                            .child(Text::new("OVER")),
+                    )
+                    .into()
+            }
+        }
+
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 1,
+        };
+        for (opacity, surface, backdrop, expected_rgb) in [
+            (0.5, HOST_BG, Color::Transparent, true),
+            (1.0, Color::Transparent, Color::Transparent, true),
+            (1.0, HOST_BG, Color::Transparent, false),
+            (1.0, Color::Transparent, HOST_BG, false),
+        ] {
+            let component = CoveredPulse { surface, backdrop };
+            let mut runner = AppRunner::new(App::new().mouse(false), component, ());
+            let mut terminal =
+                crate::backend::ratatui_backend::create_test_terminal(bounds.w, bounds.h).unwrap();
+            runner.core.init();
+            runner.core.ctx.set_host_default_background(Some(HOST_BG));
+            runner.core.render_element(bounds, None, None, None);
+
+            let mut overlays = runner.core.tree.overlay_roots().to_vec();
+            assert_eq!(overlays.len(), 1);
+            // Set the compositor's visibility directly, keeping the pulse on its first frame.
+            overlays[0].opacity = opacity;
+            runner.core.tree.set_overlay_roots(overlays);
+            runner.render_paint_only(&mut terminal).unwrap();
+
+            let output = terminal.backend().test_output();
+            let output = String::from_utf8_lossy(&output);
+            let overlay = output.find("OVER").expect("overlay text drawn");
+            assert_eq!(
+                output[..overlay].contains("48;2;10;11;12"),
+                expected_rgb,
+                "opacity={opacity} surface={surface:?} backdrop={backdrop:?}: {output:?}"
             );
         }
     }

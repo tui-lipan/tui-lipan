@@ -369,6 +369,17 @@ impl SolidBackgroundMask {
         }
     }
 
+    pub(crate) fn include_rect_from(&mut self, underlay: &Self, rect: ratatui::layout::Rect) {
+        let clipped = rect.intersection(underlay.area);
+        for y in clipped.top()..clipped.bottom() {
+            for x in clipped.left()..clipped.right() {
+                if underlay.contains(x, y) {
+                    self.set_rect(underlay.area, ratatui::layout::Rect::new(x, y, 1, 1));
+                }
+            }
+        }
+    }
+
     pub(crate) fn canonicalize(&mut self) {
         if !self.bits.is_empty() && self.bits.iter().all(|&word| word == 0) {
             self.bits.clear();
