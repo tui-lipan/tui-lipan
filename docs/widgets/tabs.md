@@ -167,8 +167,16 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `on_context_menu` | `Callback<(Option<usize>, MouseEvent)>` | Right-button press with hit tab index and content coordinates; empty space, border/padding and overflow report `None`. Does not change the active tab |
 | `on_reorder` | `Callback<DraggableTabReorderEvent>` | Tab dragged to new position |
 | `on_transfer` | `Callback<DraggableTabTransferEvent>` | Tab transferred to another bar |
-| `on_drag_start` | `Callback<DraggableTabDragStartEvent>` | Tab drag crossed its threshold and began |
-| `on_drag_end` | `Callback<DraggableTabDragEndEvent>` | Active tab drag ended (after any drop or cancel) |
+| `on_drag_start` | `Callback<DraggableTabDragStartEvent>` | Tab drag crossed its threshold and began. This bar keeps the lifecycle for the whole gesture |
+| `on_drag_end` | `Callback<DraggableTabDragEndEvent>` | That same bar is told when the drag ends, after any drop or cancel. `Esc` cancels |
+
+`on_drag_start` and `on_drag_end` stay on the bar that began the drag, including
+after a live transfer. The event's `bar_id` and `index` report where the tab is
+then. The index moves only when `on_reorder` or `on_transfer` runs, so crossing
+another tab without a reorder callback leaves the payload on the tab the
+application still has. A release hits a `DropTarget` only when that target is
+still under the pointer and still accepts the payload. `Esc` cancels the drag
+in the terminal and through `TestBackend::send_key`.
 | `on_click` | `Callback<MouseEvent>` | Raw tab bar click |
 | `on_key` | `KeyHandler` | Key handler |
 

@@ -910,3 +910,426 @@ fn tab_drag_ignores_drop_target_with_mismatched_group() {
 
     assert_eq!(b.state().events, vec!["start:top:0", "end:top:0:false"]);
 }
+
+/// Lifecycle callbacks and a drop zone, with no reorder handler.
+struct NoReorderDrag {
+    mode: DragReorderMode,
+}
+
+#[derive(Default)]
+struct NoReorderState {
+    tabs: Vec<String>,
+    events: Vec<String>,
+}
+
+enum NoReorderMsg {
+    Start(usize),
+    End(usize, bool),
+    Drop(usize),
+    Leave,
+}
+
+impl Component for NoReorderDrag {
+    type State = NoReorderState;
+    type Message = NoReorderMsg;
+    type Properties = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {
+        NoReorderState {
+            tabs: vec!["A".to_string(), "B".to_string()],
+            events: Vec::new(),
+        }
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        let events = &mut ctx.state.events;
+        match msg {
+            NoReorderMsg::Start(index) => events.push(format!("start:{index}")),
+            NoReorderMsg::End(index, cancelled) => {
+                events.push(format!("end:{index}:{cancelled}"));
+            }
+            NoReorderMsg::Drop(index) => events.push(format!("drop:{index}")),
+            NoReorderMsg::Leave => events.push("leave".to_string()),
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let mode = self.mode;
+        VStack::new()
+            .child(
+                DraggableTabBar::new()
+                    .tabs(
+                        ctx.state
+                            .tabs
+                            .iter()
+                            .map(|tab| DraggableTab::new(tab.as_str())),
+                    )
+                    .bar_id("strip")
+                    .drag_group("tabs")
+                    .reorder_mode(mode)
+                    .height(Length::Px(1))
+                    .on_drag_start(ctx.link().callback(|event: DraggableTabDragStartEvent| {
+                        NoReorderMsg::Start(event.index)
+                    }))
+                    .on_drag_end(ctx.link().callback(|event: DraggableTabDragEndEvent| {
+                        NoReorderMsg::End(event.index, event.cancelled)
+                    }))
+                    .key("strip"),
+            )
+            .child(
+                DropTarget::new()
+                    .accept_group("tabs")
+                    .on_drop(ctx.link().callback(|event: DropEvent| {
+                        let index = event
+                            .payload
+                            .downcast_ref::<DraggableTabDragPayload>()
+                            .expect("tab drag payload")
+                            .index;
+                        NoReorderMsg::Drop(index)
+                    }))
+                    .on_drag_leave(ctx.link().callback(|_| NoReorderMsg::Leave))
+                    .child(Text::new("Drop").height(Length::Px(3)))
+                    .key("zone"),
+            )
+            .into()
+    }
+}
+
+fn no_reorder_backend(mode: DragReorderMode) -> TestBackend<NoReorderDrag> {
+    let mut backend = TestBackend::new(NoReorderDrag { mode });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 6,
+    });
+    backend.render();
+    backend
+}
+
+#[test]
+fn tab_drag_without_reorder_keeps_the_payload_index() {
+    // "A" is three cells wide, then a divider. x=6 is past the midpoint of "B".
+    let mut live = no_reorder_backend(DragReorderMode::Live);
+    live.send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    live.send_mouse(mouse(6, 0, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    live.send_mouse(mouse(2, 2, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    live.send_mouse(mouse(2, 2, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    assert_eq!(
+        live.state().events,
+        vec!["start:0", "drop:0", "leave", "end:0:false"],
+        "crossing B must not change the live payload index"
+    );
+    assert_eq!(live.state().tabs, ["A".to_string(), "B".to_string()]);
+
+    let mut on_drop = no_reorder_backend(DragReorderMode::OnDrop);
+    on_drop
+        .send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    on_drop
+        .send_mouse(mouse(6, 0, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    on_drop
+        .send_mouse(mouse(6, 0, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    assert_eq!(
+        on_drop.state().events,
+        vec!["start:0", "end:0:false"],
+        "OnDrop must not report a reorder that no callback committed"
+    );
+    assert_eq!(on_drop.state().tabs, ["A".to_string(), "B".to_string()]);
+}
+
+struct SplitOwners;
+
+#[derive(Default)]
+struct SplitOwnersState {
+    top: Vec<String>,
+    bottom: Vec<String>,
+    events: Vec<String>,
+}
+
+enum SplitOwnersMsg {
+    Start(DraggableTabDragStartEvent),
+    End(&'static str, DraggableTabDragEndEvent),
+    Transfer(DraggableTabTransferEvent),
+}
+
+impl Component for SplitOwners {
+    type State = SplitOwnersState;
+    type Message = SplitOwnersMsg;
+    type Properties = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {
+        SplitOwnersState {
+            top: vec!["A".to_string(), "B".to_string()],
+            bottom: vec!["C".to_string()],
+            events: Vec::new(),
+        }
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            SplitOwnersMsg::Start(event) => {
+                ctx.state.events.push(format!(
+                    "start:{}:{}",
+                    event.bar_id.as_deref().unwrap_or(""),
+                    event.index
+                ));
+            }
+            SplitOwnersMsg::End(owner, event) => {
+                ctx.state.events.push(format!(
+                    "end:{owner}:{}:{}:{}",
+                    event.bar_id.as_deref().unwrap_or(""),
+                    event.index,
+                    event.cancelled
+                ));
+            }
+            SplitOwnersMsg::Transfer(event) => {
+                let (from, to) = if event.from_bar.as_ref() == "top" {
+                    (&mut ctx.state.top, &mut ctx.state.bottom)
+                } else {
+                    (&mut ctx.state.bottom, &mut ctx.state.top)
+                };
+                let tab = from.remove(event.from);
+                to.insert(event.to, tab);
+                ctx.state.events.push(format!(
+                    "transfer:{}:{}->{}:{}",
+                    event.from_bar, event.from, event.to_bar, event.to
+                ));
+            }
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let bar = |id: &'static str, tabs: &[String]| {
+            DraggableTabBar::new()
+                .tabs(tabs.iter().map(|tab| DraggableTab::new(tab.as_str())))
+                .bar_id(id)
+                .drag_group("sidebar")
+                .height(Length::Px(1))
+                .on_transfer(ctx.link().callback(SplitOwnersMsg::Transfer))
+                .on_drag_start(ctx.link().callback(SplitOwnersMsg::Start))
+                .on_drag_end(
+                    ctx.link()
+                        .callback(move |event| SplitOwnersMsg::End(id, event)),
+                )
+                .key(id)
+        };
+        VStack::new()
+            .child(bar("top", &ctx.state.top))
+            .child(bar("bottom", &ctx.state.bottom))
+            .into()
+    }
+}
+
+#[test]
+fn tab_drag_end_stays_with_the_bar_that_started_it() {
+    let mut backend = TestBackend::new(SplitOwners);
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 4,
+    });
+    backend.render();
+
+    backend
+        .send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    backend
+        .send_mouse(mouse(1, 1, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    backend
+        .send_mouse(mouse(1, 1, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+
+    let events = backend.state().events.clone();
+    assert_eq!(events.first().map(String::as_str), Some("start:top:0"));
+    let transfer = events
+        .iter()
+        .find(|event| event.starts_with("transfer:"))
+        .expect("live transfer");
+    let to = transfer.rsplit(':').next().expect("transfer index");
+    let expected = format!("end:top:bottom:{to}:false");
+    assert_eq!(events.last().map(String::as_str), Some(expected.as_str()));
+    assert!(
+        !events.iter().any(|event| event.starts_with("end:bottom:")),
+        "the destination bar must not receive on_drag_end: {events:?}"
+    );
+}
+
+struct RejectingZone;
+
+#[derive(Default)]
+struct RejectingZoneState {
+    accept: bool,
+    events: Vec<String>,
+}
+
+enum RejectingZoneMsg {
+    Start,
+    End(bool),
+    Over,
+    Leave,
+    Drop,
+}
+
+impl Component for RejectingZone {
+    type State = RejectingZoneState;
+    type Message = RejectingZoneMsg;
+    type Properties = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {
+        RejectingZoneState {
+            accept: true,
+            events: Vec::new(),
+        }
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            RejectingZoneMsg::Start => ctx.state.events.push("start".to_string()),
+            RejectingZoneMsg::End(cancelled) => {
+                ctx.state.events.push(format!("end:{cancelled}"));
+            }
+            RejectingZoneMsg::Over => {
+                ctx.state.accept = false;
+                ctx.state.events.push("over".to_string());
+            }
+            RejectingZoneMsg::Leave => ctx.state.events.push("leave".to_string()),
+            RejectingZoneMsg::Drop => ctx.state.events.push("drop".to_string()),
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        VStack::new()
+            .child(
+                DraggableTabBar::new()
+                    .tabs([DraggableTab::new("A"), DraggableTab::new("B")])
+                    .bar_id("strip")
+                    .drag_group("tabs")
+                    .height(Length::Px(1))
+                    .on_drag_start(ctx.link().callback(|_| RejectingZoneMsg::Start))
+                    .on_drag_end(ctx.link().callback(|event: DraggableTabDragEndEvent| {
+                        RejectingZoneMsg::End(event.cancelled)
+                    }))
+                    .key("strip"),
+            )
+            .child(
+                DropTarget::new()
+                    .accept_group("tabs")
+                    .disabled(!ctx.state.accept)
+                    .on_drag_over(ctx.link().callback(|_| RejectingZoneMsg::Over))
+                    .on_drag_leave(ctx.link().callback(|_| RejectingZoneMsg::Leave))
+                    .on_drop(ctx.link().callback(|_| RejectingZoneMsg::Drop))
+                    .child(Text::new("Drop").height(Length::Px(3)))
+                    .key("zone"),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn tab_drag_release_rechecks_the_drop_target() {
+    let mut mounted = TestBackend::new(TabDropZoneApp {
+        accept_group: "sidebar",
+    });
+    mounted.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 8,
+    });
+    mounted.render();
+    mounted
+        .send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    mounted
+        .send_mouse(mouse(2, 0, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    mounted.render();
+    assert!(mounted.state().dragging, "on_drag_start mounts the zone");
+    // Release on the zone without another drag move.
+    mounted
+        .send_mouse(mouse(5, 6, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    assert_eq!(
+        mounted.state().events,
+        vec!["start:top:0", "drop:top:0", "leave", "end:top:0:false"]
+    );
+
+    let mut rejecting = TestBackend::new(RejectingZone);
+    rejecting.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 6,
+    });
+    rejecting.render();
+    rejecting
+        .send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    rejecting
+        .send_mouse(mouse(2, 0, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    rejecting
+        .send_mouse(mouse(2, 2, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    rejecting.render();
+    assert!(!rejecting.state().accept, "hover retires the target");
+    rejecting
+        .send_mouse(mouse(2, 2, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    assert_eq!(
+        rejecting.state().events,
+        vec!["start", "over", "leave", "end:false"]
+    );
+}
+
+#[test]
+fn escape_cancels_a_tab_drag_through_send_key() {
+    let mut backend = TestBackend::new(TabDropZoneApp {
+        accept_group: "sidebar",
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 8,
+    });
+    backend.render();
+    backend
+        .send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    backend
+        .send_mouse(mouse(2, 0, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    backend.render();
+    backend
+        .send_mouse(mouse(5, 6, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    assert!(backend.state().hovered_zone);
+
+    assert!(
+        backend
+            .send_key(KeyEvent {
+                code: KeyCode::Esc,
+                mods: KeyMods::NONE,
+            })
+            .unwrap()
+    );
+
+    assert!(!backend.state().dragging);
+    assert_eq!(
+        backend.state().events,
+        vec!["start:top:0", "over:top:0", "leave", "end:top:0:true"]
+    );
+}

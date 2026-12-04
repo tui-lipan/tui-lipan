@@ -153,12 +153,16 @@ pub struct DraggableTabDragStartEvent {
 }
 
 /// Event emitted when an active tab drag ends (on drop or cancel).
+///
+/// The callback belongs to the bar that started the drag, including after a live
+/// transfer. `bar_id` and `index` report where the tab is at the end. `index`
+/// changes only when `on_reorder` or `on_transfer` runs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct DraggableTabDragEndEvent {
-    /// Bar identifier holding the dragged tab when the drag ended.
+    /// Bar that holds the dragged tab when the drag ends.
     pub bar_id: Option<Arc<str>>,
-    /// Index of the dragged tab when the drag ended.
+    /// Index of the dragged tab when the drag ends.
     pub index: usize,
     /// Whether the drag was cancelled (for example via Escape) instead of released normally.
     pub cancelled: bool,
@@ -167,8 +171,8 @@ pub struct DraggableTabDragEndEvent {
 /// Typed drag payload delivered to compatible [`DropTarget`](crate::widgets::DropTarget) widgets
 /// while dragging a tab from a [`DraggableTabBar`].
 ///
-/// The `bar_id` and `index` reflect the tab's current location, including across live reorders
-/// and cross-bar transfers.
+/// `bar_id` and `index` reflect the tab's committed location. `index` advances when a reorder
+/// or transfer callback runs, not when the pointer merely crosses another tab.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct DraggableTabDragPayload {
@@ -1219,6 +1223,8 @@ impl DraggableTabBar {
     }
 
     /// Callback fired when an active tab drag ends (after any drop or cancel).
+    ///
+    /// Stays on the bar that started the drag. The event reports the tab's current bar and index.
     pub fn on_drag_end(mut self, cb: Callback<DraggableTabDragEndEvent>) -> Self {
         self.on_drag_end = Some(cb);
         self

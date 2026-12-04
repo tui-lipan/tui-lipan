@@ -956,10 +956,17 @@ pub struct DraggableTabDragEndEvent {
 }
 ```
 
+Delivered to the bar that started the drag, including after a live transfer.
+`bar_id` and `index` are the tab's location at the end, and `index` changes only
+when `on_reorder` or `on_transfer` runs. `cancelled` is set for Escape or a host
+drag handoff.
+
 ### `DraggableTabDragPayload`
 
 Delivered as the `DragPayload` inside `DragOverEvent`, `DragLeaveEvent`, and `DropEvent` on any
 compatible `DropTarget` (matching `accept_group`) while dragging a tab from a `DraggableTabBar`.
+`index` advances only when a reorder or transfer callback runs. A release accepts the target
+under the pointer only when that target is still compatible.
 
 ```rust
 pub struct DraggableTabDragPayload {
@@ -1118,7 +1125,7 @@ Quick lookup - which callbacks does each widget support?
 | `on_reorder` | `DraggableTabReorderEvent` | Tab dragged to new position |
 | `on_transfer` | `DraggableTabTransferEvent` | Tab transferred to another bar; destination `on_select` follows |
 | `on_drag_start` | `DraggableTabDragStartEvent` | Tab drag crossed its threshold and began |
-| `on_drag_end` | `DraggableTabDragEndEvent` | Active tab drag ended (after any drop or cancel) |
+| `on_drag_end` | `DraggableTabDragEndEvent` | Drag ended on the bar that started it (after any drop or cancel) |
 | `on_context_menu` | `(Option<usize>, MouseEvent)` | Right-button press and hit tab index without switching tabs; empty space, border/padding and overflow controls report `None` |
 | `on_click` | `MouseEvent` | Raw mouse click on tab bar |
 

@@ -640,6 +640,23 @@ where
         self.dispatch_key_event(key, true)
     }
 
+    /// Cancel a tab drag that has crossed its threshold. A press that has not
+    /// started yet stays in place so Escape can still reach the focused widget.
+    fn cancel_started_draggable_tab_bar_drag(&mut self) -> bool {
+        let crate::app::interaction_state::ActiveDrag::DraggableTabBar(drag) =
+            self.drag.active.clone()
+        else {
+            return false;
+        };
+        if !drag.started {
+            return false;
+        }
+        let handled =
+            crate::app::input::drag::cancel_draggable_tab_bar_drag(&mut self.core.tree, drag);
+        self.drag.clear();
+        handled
+    }
+
     fn dispatch_key_event(&mut self, key: KeyEvent, repeat: bool) -> Result<bool> {
         self.sync_runtime_keymap_config();
         let clipboard = Rc::clone(&self.core.ctx.env().clipboard);
@@ -647,6 +664,16 @@ where
         self.framework_effects.clear();
 
         self.key_dispatch_state.release_stale_hold(key, repeat);
+
+        // Mirrors the `AppRunner` event loop: Escape cancels an active tab drag before any
+        // widget sees the key.
+        if matches!(key.code, KeyCode::Esc) && self.cancel_started_draggable_tab_bar_drag() {
+            let pump_dirty = self.pump()?;
+            if !pump_dirty {
+                self.render();
+            }
+            return Ok(true);
+        }
 
         // Mirrors `AppRunner::dispatch_layered_key`: a focused KeyCapture sees the key first.
         if crate::app::input::handlers::key_capture::preflight(&self.core.tree, self.focused, key) {

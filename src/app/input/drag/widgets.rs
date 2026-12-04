@@ -93,17 +93,35 @@ fn draggable_tab_drag_payload(drag: &DraggableTabBarDrag) -> Arc<dyn DragPayload
     })
 }
 
+/// Lifecycle callbacks stay with the bar that started the drag.
+///
+/// A live transfer updates the payload's bar and index, but `on_drag_end` must
+/// still reach the component that received `on_drag_start`. The source bar's
+/// latest view wins when it still exists, so a re-render refreshes the closure.
 fn latest_on_drag_end(
     tree: &NodeTree,
     drag: &DraggableTabBarDrag,
 ) -> Option<Callback<DraggableTabDragEndEvent>> {
-    if tree.is_valid(drag.id)
-        && let NodeKind::DraggableTabBar(bar) = &tree.node(drag.id).kind
+    if tree.is_valid(drag.source_id)
+        && let NodeKind::DraggableTabBar(bar) = &tree.node(drag.source_id).kind
         && let Some(cb) = &bar.on_drag_end
     {
         return Some(cb.clone());
     }
     drag.on_drag_end.clone()
+}
+
+fn refresh_source_drag_lifecycle(tree: &NodeTree, drag: &mut DraggableTabBarDrag) {
+    if tree.is_valid(drag.source_id)
+        && let NodeKind::DraggableTabBar(bar) = &tree.node(drag.source_id).kind
+    {
+        if let Some(cb) = &bar.on_drag_start {
+            drag.on_drag_start = Some(cb.clone());
+        }
+        if let Some(cb) = &bar.on_drag_end {
+            drag.on_drag_end = Some(cb.clone());
+        }
+    }
 }
 
 fn resolve_draggable_tab_drop_target(
@@ -132,14 +150,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
         return None;
     }
 
-    let (
-        disabled,
-        tabs_empty,
-        reorderable,
-        latest_on_transfer,
-        latest_on_drag_start,
-        latest_on_drag_end,
-    ) = {
+    let (disabled, tabs_empty, reorderable, latest_on_transfer) = {
         let node = tree.node(drag.id);
         let NodeKind::DraggableTabBar(bar) = &node.kind else {
             return None;
@@ -151,8 +162,6 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                 .get(drag.current_index)
                 .is_some_and(crate::widgets::draggable_tab_bar::is_reorderable_tab),
             bar.on_transfer.clone(),
-            bar.on_drag_start.clone(),
-            bar.on_drag_end.clone(),
         )
     };
 
@@ -164,10 +173,10 @@ pub(crate) fn handle_draggable_tab_bar_drag(
         });
     }
 
-    // Callbacks belong to the latest controlled view, not the frame where dragging began.
+    // Transfer follows the bar that currently holds the tab. Lifecycle callbacks
+    // stay with the bar that started the drag, refreshed from its latest view.
     drag.on_transfer = latest_on_transfer.or(drag.on_transfer);
-    drag.on_drag_start = latest_on_drag_start.or(drag.on_drag_start);
-    drag.on_drag_end = latest_on_drag_end.or(drag.on_drag_end);
+    refresh_source_drag_lifecycle(tree, &mut drag);
 
     let distance = x.abs_diff(drag.start_x).max(y.abs_diff(drag.start_y));
     if !drag.started && distance < drag.threshold {
@@ -368,7 +377,6 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                 drag.pending_index = to_index;
                 drag.pending_on_change = target_bar.on_select.clone();
                 drag.on_transfer = target_bar.on_transfer.clone().or(drag.on_transfer);
-                drag.on_drag_end = target_bar.on_drag_end.clone().or(drag.on_drag_end);
 
                 Some(DraggableTabBarDragStep {
                     drag,
@@ -395,6 +403,15 @@ pub(crate) fn handle_draggable_tab_bar_drag(
     } else if target_id == drag.id {
         match drag.reorder_mode {
             DragReorderMode::Live => {
+                // Without `on_reorder` the application never moves the tab, so the
+                // payload index has to stay on the tab the application still has.
+                if bar.on_reorder.is_none() {
+                    return Some(DraggableTabBarDragStep {
+                        drag,
+                        event: None,
+                        dirty,
+                    });
+                }
                 let bar_disp_opts = bar.display_options();
                 let bar_vp_opts = bar.viewport_options(target_inner.w as usize);
                 let target = DraggableTabBar::adjacent_reorder_target_at_view_col(
@@ -431,14 +448,15 @@ pub(crate) fn handle_draggable_tab_bar_drag(
             DragReorderMode::OnDrop => {
                 let bar_disp_opts_ondrop = bar.display_options();
                 let bar_vp_opts_ondrop = bar.viewport_options(target_inner.w as usize);
-                if let Some(target) =
-                    crate::widgets::draggable_tab_bar::reorder_target_at_view_col_with_options(
-                        &bar.tabs,
-                        &bar_disp_opts_ondrop,
-                        &bar_vp_opts_ondrop,
-                        view_col,
-                        drag.current_index,
-                    )
+                if bar.on_reorder.is_some()
+                    && let Some(target) =
+                        crate::widgets::draggable_tab_bar::reorder_target_at_view_col_with_options(
+                            &bar.tabs,
+                            &bar_disp_opts_ondrop,
+                            &bar_vp_opts_ondrop,
+                            view_col,
+                            drag.current_index,
+                        )
                 {
                     drag.pending_id = drag.id;
                     drag.pending_bar_id = drag.bar_id.clone();
@@ -582,6 +600,45 @@ pub(crate) fn finish_draggable_tab_bar_drag(
     }
 }
 
+/// Deliver a drop to a target resolved at the release coordinates.
+///
+/// Returns false when nothing compatible is under the pointer.
+fn deliver_resolved_tab_drop(
+    tree: &mut NodeTree,
+    target_id: Option<NodeId>,
+    x: u16,
+    y: u16,
+    payload: Arc<dyn DragPayload>,
+) -> bool {
+    let Some(target_id) = target_id else {
+        return false;
+    };
+    if !tree.is_valid(target_id) {
+        return false;
+    }
+    let rect = tree.node(target_id).rect;
+    let (local_x, local_y) = rect.local_point(x, y);
+    let NodeKind::DropTarget(target) = &mut tree.node_mut(target_id).kind else {
+        return false;
+    };
+    target.dnd_highlighted = false;
+    if let Some(cb) = &target.on_drop {
+        cb.emit(DropEvent {
+            x,
+            y,
+            local_x,
+            local_y,
+            local_width: rect.w,
+            local_height: rect.h,
+            payload: payload.clone(),
+        });
+    }
+    if let Some(cb) = &target.on_drag_leave {
+        cb.emit(DragLeaveEvent { payload });
+    }
+    true
+}
+
 /// Complete a [`DraggableTabBar`] drag on mouse release, delivering either a [`DropTarget`]
 /// drop or a deferred `OnDrop` reorder/transfer, followed by `on_drag_end`.
 pub(crate) fn release_draggable_tab_bar_drag(
@@ -597,40 +654,32 @@ pub(crate) fn release_draggable_tab_bar_drag(
     let mut end_index = drag.current_index;
     let mut handled = false;
 
-    if was_started
-        && let Some(target_id) = drag.hovered_drop_target
-        && tree.is_valid(target_id)
-        && matches!(tree.node(target_id).kind, NodeKind::DropTarget(_))
+    // Resolve again at the release coordinates. The hover recorded on the last
+    // move can be disabled, covered, moved, or no longer compatible, and a zone
+    // mounted by `on_drag_start` is not visible until a later frame.
+    let payload = draggable_tab_drag_payload(&drag);
+    let resolved = if was_started {
+        resolve_draggable_tab_drop_target(tree, x, y, drag.drag_group.as_ref(), payload.as_ref())
+    } else {
+        None
+    };
+    if drag.hovered_drop_target != resolved
+        && let Some(old) = drag.hovered_drop_target
     {
-        let payload = draggable_tab_drag_payload(&drag);
-        let rect = tree.node(target_id).rect;
-        let (local_x, local_y) = rect.local_point(x, y);
-        if let NodeKind::DropTarget(target) = &mut tree.node_mut(target_id).kind {
-            target.dnd_highlighted = false;
-            if let Some(cb) = &target.on_drop {
-                cb.emit(DropEvent {
-                    x,
-                    y,
-                    local_x,
-                    local_y,
-                    local_width: rect.w,
-                    local_height: rect.h,
-                    payload: payload.clone(),
-                });
-            }
-            if let Some(cb) = &target.on_drag_leave {
-                cb.emit(DragLeaveEvent { payload });
-            }
-        }
+        set_drop_target_highlighted(tree, old, false);
+        emit_drop_target_leave(tree, old, &payload);
+    }
+
+    if deliver_resolved_tab_drop(tree, resolved, x, y, payload) {
         handled = true;
     } else if let Some(event) = finish_draggable_tab_bar_drag(drag.clone()) {
         match event {
             DraggableTabDragEvent::Reorder(event) => {
-                end_index = event.to;
                 if tree.is_valid(drag.source_id)
                     && let NodeKind::DraggableTabBar(node) = &tree.node(drag.source_id).kind
                     && let Some(cb) = &node.on_reorder
                 {
+                    end_index = event.to;
                     cb.emit(event);
                     handled = true;
                 }
