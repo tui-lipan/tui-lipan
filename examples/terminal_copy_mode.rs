@@ -280,10 +280,7 @@ mod tests {
     fn visual_selection_includes_the_cursor_cell_after_normalization() {
         let mut mode = TerminalCopyMode::new(3, 7, 0);
         mode.handle_key(
-            KeyEvent {
-                code: KeyCode::Char('v'),
-                mods: KeyMods::NONE,
-            },
+            KeyEvent::new(KeyCode::Char('v'), KeyMods::NONE),
             CopyModeGrid {
                 rows: 4,
                 cols: TERMINAL_COLS as usize,
@@ -315,10 +312,7 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Left,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Left, KeyMods::NONE))
                 .expect("left key should dispatch")
         );
         backend.render();
@@ -347,10 +341,7 @@ mod tests {
         for code in [KeyCode::Left, KeyCode::Char('q'), KeyCode::Char('c')] {
             assert!(
                 backend
-                    .send_key(KeyEvent {
-                        code,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(code, KeyMods::NONE))
                     .expect("copy-mode key should dispatch")
             );
         }

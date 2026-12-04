@@ -293,24 +293,37 @@ impl TerminalCopyMode {
         let Some(pointer) = event.pointer else {
             return CopyModeAction::Ignored;
         };
+        let pointer = selection_boundary(pointer, viewport.cols.max(1));
+        self.apply_selection(event.selection, pointer, viewport)
+    }
+
+    /// Adopt a host text selection or caret move reported by the terminal widget.
+    ///
+    /// Also handles mouse selections as in [Self::handle_pointer]. A key clearing the widget's
+    /// selection leaves copy mode alone.
+    pub fn handle_selection(
+        &mut self,
+        event: &TerminalSelectionEvent,
+        viewport: CopyModeViewport,
+    ) -> CopyModeAction {
+        if let Some(focus) = event.host_focus {
+            self.apply_selection(event.selection, focus, viewport)
+        } else {
+            self.handle_pointer(event, viewport)
+        }
+    }
+
+    fn apply_selection(
+        &mut self,
+        selection: Option<TerminalSelection>,
+        focus: TerminalPos,
+        viewport: CopyModeViewport,
+    ) -> CopyModeAction {
         let cols = viewport.cols.max(1);
-        // Selection endpoints are boundaries between cells. Below the last row the widget reports
-        // one column past the right edge, which is the boundary at the start of the next row.
-        let boundary = |pos: TerminalPos| {
-            if pos.col >= cols {
-                TerminalPos {
-                    line: pos.line.saturating_add(1),
-                    col: 0,
-                }
-            } else {
-                pos
-            }
-        };
-        let selection = event
-            .selection
+        let selection = selection
             .map(|sel| TerminalSelection {
-                anchor: boundary(sel.anchor),
-                cursor: boundary(sel.cursor),
+                anchor: selection_boundary(sel.anchor, cols),
+                cursor: selection_boundary(sel.cursor, cols),
             })
             .filter(|sel| !sel.is_empty());
         let (anchor, cursor) = match selection {
@@ -337,7 +350,7 @@ impl TerminalCopyMode {
                     (Some(start), last)
                 }
             }
-            None => (None, boundary(pointer)),
+            None => (None, focus),
         };
 
         let before = self.clone();
@@ -461,6 +474,18 @@ fn move_down(mode: &mut TerminalCopyMode, steps: usize, rows: usize) {
     }
 }
 
+// A boundary past the right edge is the start of the next row.
+fn selection_boundary(pos: TerminalPos, cols: usize) -> TerminalPos {
+    if pos.col >= cols {
+        TerminalPos {
+            line: pos.line.saturating_add(1),
+            col: 0,
+        }
+    } else {
+        pos
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,10 +499,7 @@ mod tests {
     };
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: Default::default(),
-        }
+        KeyEvent::new(code, Default::default())
     }
 
     #[test]
@@ -558,10 +580,7 @@ mod tests {
     #[test]
     fn ctrl_page_motions_and_g_commands_use_copy_mode_bounds() {
         let mut mode = TerminalCopyMode::new(2, 0, 0);
-        let ctrl_u = KeyEvent {
-            code: KeyCode::Char('u'),
-            mods: crate::core::event::KeyMods::CTRL,
-        };
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), crate::core::event::KeyMods::CTRL);
         assert_eq!(mode.handle_key(ctrl_u, GRID), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (0, 0));
 
@@ -672,42 +691,30 @@ mod tests {
                 ..KeyMods::NONE
             },
         ] {
-            let key = KeyEvent {
-                code: KeyCode::Char('h'),
-                mods,
-            };
+            let key = KeyEvent::new(KeyCode::Char('h'), mods);
             assert_eq!(mode.handle_key(key, grid), CopyModeAction::Ignored);
             assert_eq!(mode.cursor(), (1, 2));
         }
 
-        let ctrl_shift_u = KeyEvent {
-            code: KeyCode::Char('u'),
-            mods: KeyMods {
+        let ctrl_shift_u = KeyEvent::new(
+            KeyCode::Char('u'),
+            KeyMods {
                 ctrl: true,
                 shift: true,
                 ..KeyMods::NONE
             },
-        };
+        );
         assert_eq!(mode.handle_key(ctrl_shift_u, grid), CopyModeAction::Ignored);
 
-        let ctrl_u = KeyEvent {
-            code: KeyCode::Char('u'),
-            mods: KeyMods::CTRL,
-        };
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyMods::CTRL);
         assert_eq!(mode.handle_key(ctrl_u, grid), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (0, 2));
 
-        let ctrl_d = KeyEvent {
-            code: KeyCode::Char('d'),
-            mods: KeyMods::CTRL,
-        };
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyMods::CTRL);
         assert_eq!(mode.handle_key(ctrl_d, grid), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (2, 2));
 
-        let shifted_g = KeyEvent {
-            code: KeyCode::Char('G'),
-            mods: KeyMods::SHIFT,
-        };
+        let shifted_g = KeyEvent::new(KeyCode::Char('G'), KeyMods::SHIFT);
         assert_eq!(mode.handle_key(shifted_g, grid), CopyModeAction::Moved);
         assert_eq!(mode.cursor(), (3, 2));
     }
@@ -777,6 +784,7 @@ mod tests {
             selection,
             text: None,
             pointer: Some(pointer),
+            host_focus: None,
         }
     }
 
@@ -905,6 +913,7 @@ mod tests {
             selection: None,
             text: None,
             pointer: None,
+            host_focus: None,
         };
         assert_eq!(
             mode.handle_pointer(&cleared, viewport(0)),

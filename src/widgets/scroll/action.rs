@@ -349,7 +349,7 @@ mod tests {
     use crate::core::event::KeyMods;
 
     fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-        KeyEvent { code, mods }
+        KeyEvent::new(code, mods)
     }
 
     #[test]

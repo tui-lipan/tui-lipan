@@ -6,18 +6,20 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::copy_feedback::{CopyFeedbackRange, FeedbackFrame};
+use crate::backend::ratatui_backend::cell_extras::PaintExtras;
 use crate::backend::ratatui_backend::common::{
     CursorPlacement, DEFAULT_SCROLLBAR_THUMB, IntegratedScrollbarAppearance, ScrollbarAppearance,
     ScrollbarScrollState, calculate_visible_borders, integrated_vscrollbar_track_char,
     is_cursor_visible, render_integrated_scrollbar, render_vscrollbar,
     resolve_scrollbar_thumb_style, style_paints_bg, to_ratatui_border_set, to_ratatui_border_type,
-    to_ratatui_rect, to_ratatui_span, to_ratatui_style,
+    to_ratatui_color, to_ratatui_rect, to_ratatui_span, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::{
     FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack,
     apply_copy_feedback_to_selection_style,
 };
 use crate::core::node::NodeId;
+use crate::host::Hyperlink;
 use crate::style::resolve::{
     resolve_base_style, resolve_focus_style_defaults, resolve_scrollbar_theme,
 };
@@ -80,17 +82,29 @@ fn clip_spans_no_ellipsis<'a>(
 #[cfg(feature = "terminal-images")]
 fn render_terminal_images(
     f: &mut ratatui::Frame<'_>,
+    owner: NodeId,
     node: &crate::widgets::internal::TerminalNode,
     content_rect: Rect,
     effective: ratatui::layout::Rect,
+    paint: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 ) {
     // Streamed video stacks each frame over the last; only the newest reaches the host.
     let placements = crate::widgets::unoccluded_terminal_images(&node.images);
-    if crate::backend::ratatui_backend::renderers::image::render_native_terminal_images(
+    if crate::backend::ratatui_backend::renderers::image::record_terminal_images(
         f,
+        owner,
         &placements,
         content_rect,
         effective,
+        paint,
+    ) {
+        return;
+    }
+    if crate::backend::ratatui_backend::renderers::image::render_native_terminal_images(
+        &placements,
+        content_rect,
+        effective,
+        paint,
     ) {
         return;
     }
@@ -126,7 +140,7 @@ fn render_terminal_images(
         let shared = crops
             .get(&crop_source_key(placement))
             .is_some_and(|count| *count > 1);
-        draw_composed_terminal_image(f, placement, origin, area, render.clone(), shared);
+        draw_composed_terminal_image(f, placement, origin, area, render.clone(), shared, paint);
     }
 }
 
@@ -199,13 +213,14 @@ fn draw_composed_terminal_image(
     area: ratatui::layout::Rect,
     render: crate::backend::ratatui_backend::renderers::image::TerminalImageRender,
     shared_with_other_crops: bool,
+    paint: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 ) {
     use crate::backend::ratatui_backend::renderers::image::draw_encoded_image;
     use crate::widgets::crop_for_visible_cells;
     use std::sync::Arc;
     // Asked before the decode, because everything below it - decode, encode, the copy into
     // shared memory - is work for a picture a later layer is going to cover completely.
-    if crate::backend::ratatui_backend::renderers::image::image_area_fully_occluded(area) {
+    if paint.area_fully_occluded(area) {
         return;
     }
 
@@ -234,6 +249,7 @@ fn draw_composed_terminal_image(
             full_crop,
         ),
         render.clone(),
+        paint,
     ) {
         return;
     }
@@ -272,6 +288,7 @@ fn draw_composed_terminal_image(
                 crop: source,
                 cells: (placement.cols, placement.rows),
             },
+            paint,
             pixels,
         )
         .is_some()
@@ -314,6 +331,7 @@ fn draw_composed_terminal_image(
         ),
         placement.z,
         render,
+        paint,
         || {
             if whole {
                 Arc::clone(pixels)
@@ -393,6 +411,11 @@ pub(crate) struct TerminalRenderCtx<'a> {
     /// A positional copy effect, styled cell by cell over the selection. `selection_style` is the
     /// plain selection while it runs.
     pub scan: Option<FeedbackFrame>,
+    /// The terminal's own node, which its links belong to.
+    pub pane: NodeId,
+    pub extras: &'a PaintExtras,
+    #[cfg(feature = "terminal-images")]
+    pub images: &'a mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 }
 
 /// Everything one terminal row needs in order to be painted, so the full and partial paths share
@@ -406,6 +429,8 @@ struct TerminalRowPaint<'a> {
     selection_style: Style,
     content_style: Style,
     content_w: u16,
+    pane: NodeId,
+    extras: &'a PaintExtras,
 }
 
 /// Paint `rows` of terminal content into `area`, which is the region those rows occupy.
@@ -433,6 +458,7 @@ fn paint_terminal_rows(
         selection_style,
         content_style,
         content_w,
+        ..
     } = *paint;
     // `Paragraph` clips its area to the buffer before placing anything, which moves where a row
     // starts when the area hangs off the buffer's left or top. Rows are placed the same way here.
@@ -461,6 +487,7 @@ fn paint_terminal_rows(
             .and_then(|screen| screen.render_cell_row(row, &node.decorations))
         {
             paint_terminal_cell_row(buf, paint, row, row_area, dx, cells);
+            paint_row_extras(buf, paint, row, row_area, dx);
             continue;
         }
         let spans = {
@@ -510,6 +537,50 @@ fn paint_terminal_rows(
             }
         };
         paint_terminal_row(buf, spans, row_area, content_w, dx);
+        if flash_snapshot.is_none() {
+            paint_row_extras(buf, paint, row, row_area, dx);
+        }
+    }
+}
+
+/// Give the cells of one painted row what the program asked of them and a style cannot say: the
+/// underline's shape and color, and the link they belong to.
+fn paint_row_extras(
+    buf: &mut ratatui::buffer::Buffer,
+    paint: &TerminalRowPaint<'_>,
+    row: usize,
+    area: ratatui::layout::Rect,
+    dx: u16,
+) {
+    let columns = |start: usize, end: usize| {
+        let right = usize::from(dx.saturating_add(area.width).min(paint.content_w));
+        let start = start.max(usize::from(dx)).min(right);
+        let end = end.max(start).min(right);
+        let x = |column: usize| area.x + (column - usize::from(dx)) as u16;
+        if start < end { x(start)..x(end) } else { 0..0 }
+    };
+    let underlines = &paint.node.underlines;
+    for underline in underlines
+        .iter()
+        .skip(underlines.partition_point(|underline| underline.row < row))
+        .take_while(|underline| underline.row == row)
+    {
+        paint.extras.underline(
+            buf,
+            area.y,
+            columns(underline.start_col, underline.end_col),
+            underline.style,
+            underline.color.map(to_ratatui_color),
+        );
+    }
+    let links = &paint.node.hyperlinks;
+    for link in links.iter().filter(|link| link.row == row) {
+        paint.extras.link(
+            buf,
+            area.y,
+            columns(link.start_col, link.end_col),
+            &Hyperlink::new(paint.pane, link.uri.clone()),
+        );
     }
 }
 
@@ -665,6 +736,10 @@ pub(crate) fn render_terminal(
         selection_style,
         flash_range,
         scan,
+        pane,
+        extras,
+        #[cfg(feature = "terminal-images")]
+        images,
     } = ctx;
     let theme = node_theme;
     let style = resolve_base_style(theme, node.style);
@@ -757,10 +832,7 @@ pub(crate) fn render_terminal(
     let mut rendered_content = false;
     if content_rect.w > 0 && content_rect.h > 0 && effective.width > 0 && effective.height > 0 {
         #[cfg(feature = "terminal-images")]
-        let presentation_visible =
-            !crate::backend::ratatui_backend::renderers::image::image_area_fully_occluded(
-                effective,
-            );
+        let presentation_visible = !images.area_fully_occluded(effective);
         #[cfg(not(feature = "terminal-images"))]
         let presentation_visible = true;
         if presentation_visible {
@@ -789,6 +861,8 @@ pub(crate) fn render_terminal(
             selection_style,
             content_style,
             content_w,
+            pane,
+            extras,
         };
         // Only the rows `effective` can actually show: `Paragraph` used to be handed every content
         // row and told to skip `dy` of them, which built lines nothing would draw. `effective`
@@ -799,7 +873,7 @@ pub(crate) fn render_terminal(
         rendered_content = true;
 
         #[cfg(feature = "terminal-images")]
-        render_terminal_images(f, node, content_rect, effective);
+        render_terminal_images(f, pane, node, content_rect, effective, images);
     }
 
     // Render vertical scrollbar when scrollback is available.
@@ -1142,9 +1216,6 @@ pub(crate) fn render_terminal_node(
     rrect: ratatui::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
-    #[cfg(feature = "terminal-images")]
-    let _native_scene_scope =
-        crate::backend::ratatui_backend::renderers::image::native_scene_owner_scope(node_id);
     let is_focused = Some(node_id) == state.ctx.focused;
     let is_hovered = Some(node_id) == state.ctx.hovered;
 
@@ -1178,26 +1249,25 @@ pub(crate) fn render_terminal_node(
         .copy_feedback
         .and_then(|feedback| feedback.active_range(node_id));
     #[cfg(feature = "terminal-images")]
-    let _image_occlusion_scope = {
-        crate::backend::ratatui_backend::renderers::image::push_image_occlusions(
-            crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
-                state.ctx.tree,
-                node_id,
-                state.content,
-            ),
-        )
-    };
-    // After the occlusions: a layer inside one of them cannot paint over a visible image.
+    let image_occlusions_mark = state.images.push_occlusions(
+        crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
+            state.ctx.tree,
+            node_id,
+            state.content,
+        ),
+    );
+    // A layer inside an occlusion cannot paint over a visible image.
     #[cfg(feature = "terminal-images")]
-    let _uncertain_layer_scope = {
-        crate::backend::ratatui_backend::renderers::image::uncertain_layer_scope(
-            crate::backend::ratatui_backend::render::terminal_uncertain_layers(
-                state.ctx.tree,
-                node_id,
-                rrect.intersection(state.content),
-            ),
-        )
-    };
+    {
+        let uncertain = crate::backend::ratatui_backend::render::terminal_uncertain_layers(
+            state.ctx.tree,
+            node_id,
+            rrect.intersection(state.content),
+            &state.images,
+        );
+        state.images.begin_owner(node_id, uncertain.is_empty());
+        state.images.set_uncertain_layers(uncertain);
+    }
     let f = &mut *state.f;
     render_terminal(
         f,
@@ -1216,8 +1286,250 @@ pub(crate) fn render_terminal_node(
             selection_style,
             flash_range,
             scan,
+            pane: node_id,
+            extras: &state.ctx.extras,
+            #[cfg(feature = "terminal-images")]
+            images: &mut state.images,
         },
     );
+    #[cfg(feature = "terminal-images")]
+    {
+        state.images.truncate_occlusions(image_occlusions_mark);
+        state.images.end_owner();
+    }
+}
+
+/// Paint only a live terminal's inner content grid plus any 1-row pixel-scroll overscan edge into
+/// a dedicated scroll surface buffer (leaving borders and scrollbar stationary on surface 0).
+#[cfg(feature = "terminal")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_terminal_content_only(
+    state: &mut RenderState<'_, '_, '_>,
+    node_id: NodeId,
+    node: &crate::core::node::Node,
+    term: &crate::widgets::internal::TerminalNode,
+    local_bounds: Rect,
+    local_area: ratatui::layout::Rect,
+    extra_top: u16,
+    extra_bottom: u16,
+) {
+    let is_focused = Some(node_id) == state.ctx.focused;
+    let is_hovered = Some(node_id) == state.ctx.hovered;
+    let theme = node.active_theme();
+
+    let style = resolve_base_style(theme, term.style);
+    let hover_style = resolve_slot(theme, ThemeRole::Hover, &term.hover_style);
+    let link_hover_style = resolve_slot(theme, ThemeRole::Hover, &term.link_hover_style);
+    let focus_content_style =
+        resolve_focus_style_defaults(theme, term.focus_content_style, theme.terminal.focus);
+    let mut content_style = style;
+    if is_hovered {
+        content_style = content_style.patch(hover_style);
+    }
+    if is_focused {
+        content_style = content_style.patch(focus_content_style);
+    }
+    if style_paints_bg(content_style) {
+        let bg = to_ratatui_style(content_style);
+        for cell in &mut state.f.buffer_mut().content {
+            cell.set_style(bg);
+        }
+    }
+
+    let vp_h = local_bounds
+        .h
+        .saturating_sub(extra_top)
+        .saturating_sub(extra_bottom);
+    if local_area.width == 0 || vp_h == 0 {
+        return;
+    }
+
+    let plain_selection_style =
+        resolve_slot(theme, ThemeRole::TextSelection, &term.selection_style);
+    let scan = state
+        .ctx
+        .copy_feedback
+        .and_then(|feedback| feedback.frame(node_id))
+        .filter(|frame| frame.is_positional());
+    let selection_style = if scan.is_some() {
+        plain_selection_style
+    } else {
+        apply_copy_feedback_to_selection_style(state.ctx, node_id, plain_selection_style)
+    };
+    let flash_range = state
+        .ctx
+        .copy_feedback
+        .and_then(|feedback| feedback.active_range(node_id));
+
+    let projected_main = term.selection.as_ref().and_then(|sel| {
+        crate::widgets::to_viewport(
+            sel,
+            term.scrollback_offset,
+            term.total_scrollback_rows,
+            usize::from(vp_h),
+        )
+    });
+    let flash_selection = flash_range.as_ref().map(|range| range.selection.clone());
+    let paint_selection = match &flash_selection {
+        Some(_) => &flash_selection,
+        None => &projected_main,
+    };
+
+    crate::widgets::presentation::stage(term.presentation);
+
+    let main_effective = ratatui::layout::Rect::new(0, extra_top, local_area.width, vp_h);
+    let paint = TerminalRowPaint {
+        node: term,
+        flash_range: &flash_range,
+        scan,
+        paint_selection,
+        link_hover_style,
+        selection_style,
+        content_style,
+        content_w: local_bounds.w,
+        pane: node_id,
+        extras: &state.ctx.extras,
+    };
+    paint_terminal_rows(
+        state.f.buffer_mut(),
+        &paint,
+        0..usize::from(vp_h),
+        main_effective,
+        0,
+    );
+
+    if let Some(screen) = term.screen.as_ref() {
+        let projected_overscan = term.selection.as_ref().and_then(|sel| {
+            crate::widgets::to_viewport(
+                sel,
+                term.scrollback_offset
+                    .saturating_add(usize::from(extra_top)),
+                term.total_scrollback_rows,
+                usize::from(local_bounds.h),
+            )
+        });
+        let overscan_paint = TerminalRowPaint {
+            paint_selection: &projected_overscan,
+            ..paint
+        };
+        if extra_top > 0
+            && term.snapshot_scrollback_offset < term.total_scrollback_rows
+            && let Some(overscan) =
+                screen.snapshot_overscan_row(term.snapshot_scrollback_offset.saturating_add(1), 0)
+        {
+            paint_terminal_overscan_row(
+                state.f.buffer_mut(),
+                &overscan_paint,
+                &overscan,
+                0,
+                ratatui::layout::Rect::new(0, 0, local_area.width, 1),
+            );
+        }
+        if extra_bottom > 0
+            && term.snapshot_scrollback_offset > 0
+            && let Some(overscan) = screen.snapshot_overscan_row(
+                term.snapshot_scrollback_offset.saturating_sub(1),
+                usize::from(vp_h.saturating_sub(1)),
+            )
+        {
+            let bottom_y = extra_top.saturating_add(vp_h);
+            if bottom_y < local_area.height {
+                paint_terminal_overscan_row(
+                    state.f.buffer_mut(),
+                    &overscan_paint,
+                    &overscan,
+                    usize::from(bottom_y),
+                    ratatui::layout::Rect::new(0, bottom_y, local_area.width, 1),
+                );
+            }
+        }
+
+        #[cfg(feature = "terminal-images")]
+        {
+            let raw = screen.visible_images_overscan(
+                term.snapshot_scrollback_offset,
+                extra_top,
+                extra_bottom,
+            );
+            let placements = crate::widgets::unoccluded_terminal_images(&raw);
+            state.images.begin_owner(node_id, true);
+            let _ = crate::backend::ratatui_backend::renderers::image::record_terminal_images(
+                state.f,
+                node_id,
+                &placements,
+                local_bounds,
+                local_area,
+                &mut state.images,
+            );
+            state.images.end_owner();
+        }
+    }
+
+    let has_selection = projected_main.as_ref().is_some_and(|sel| !sel.is_empty());
+    let cursor_lit = !term.cursor_blinking || state.ctx.blink_visible;
+    let app_placed = term.cursor_position_override.is_some();
+    if is_focused
+        && term.cursor_visible
+        && cursor_lit
+        && (app_placed
+            || (term.scrollback_offset == term.snapshot_scrollback_offset && !has_selection))
+    {
+        let cursor_x = term.cursor_col;
+        let cursor_y = extra_top.saturating_add(term.cursor_row);
+        if cursor_x < local_bounds.w && cursor_y < local_bounds.h {
+            let caret =
+                CursorPlacement::tracked(state.ctx.cursor_position, state.ctx.tree, node_id);
+            caret.place(state.f, ratatui::layout::Position::new(cursor_x, cursor_y));
+        }
+    }
+}
+
+#[cfg(feature = "terminal")]
+fn paint_terminal_overscan_row(
+    buf: &mut ratatui::buffer::Buffer,
+    paint: &TerminalRowPaint<'_>,
+    overscan: &crate::widgets::internal::TerminalOverscanRow,
+    selection_row: usize,
+    row_area: ratatui::layout::Rect,
+) {
+    if let Some(cells) = overscan.cell_layout.clone() {
+        paint_terminal_cell_row(buf, paint, selection_row, row_area, 0, cells);
+    } else {
+        let spans = apply_selection_to_row(
+            &overscan.spans,
+            selection_row,
+            paint.paint_selection,
+            paint.selection_style,
+            paint.content_style,
+        );
+        paint_terminal_row(buf, spans, row_area, paint.content_w, 0);
+    }
+    let limit = usize::from(row_area.width.min(paint.content_w));
+    for underline in &overscan.underlines {
+        let start = underline.start_col.min(limit);
+        let end = underline.end_col.max(start).min(limit);
+        if start < end {
+            paint.extras.underline(
+                buf,
+                row_area.y,
+                (row_area.x + start as u16)..(row_area.x + end as u16),
+                underline.style,
+                underline.color.map(to_ratatui_color),
+            );
+        }
+    }
+    for link in &overscan.hyperlinks {
+        let start = link.start_col.min(limit);
+        let end = link.end_col.max(start).min(limit);
+        if start < end {
+            paint.extras.link(
+                buf,
+                row_area.y,
+                (row_area.x + start as u16)..(row_area.x + end as u16),
+                &Hyperlink::new(paint.pane, link.uri.clone()),
+            );
+        }
+    }
 }
 
 pub(crate) fn terminal_cursor_position(

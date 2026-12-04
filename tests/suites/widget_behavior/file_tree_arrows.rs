@@ -157,10 +157,7 @@ fn custom_arrows_survive_directory_icon_overrides_and_expand_without_icons() {
         backend.focus_next();
         for code in [KeyCode::Down, KeyCode::Right] {
             backend
-                .send_key(KeyEvent {
-                    code,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(code, KeyMods::NONE))
                 .unwrap();
         }
         backend.render();
@@ -180,10 +177,7 @@ fn custom_arrows_survive_directory_icon_overrides_and_expand_without_icons() {
             label_column(&expanded, "directory")
         );
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Left,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Left, KeyMods::NONE))
             .unwrap();
         backend.render();
         assert!(!backend.capture_frame().plain_text().contains("nested.txt"));

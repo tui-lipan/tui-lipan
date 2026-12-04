@@ -7,7 +7,9 @@ use crate::core::event::MouseRegionEvent;
 use crate::overlay::{
     DismissPolicy, OverlayLayer, OverlayPlacement, OverlayScope, PointerCapture, Portal,
 };
-use crate::style::{Align, BorderStyle, Color, Length, Padding, RichText, Size, Style, StyleSlot};
+use crate::style::{
+    Align, BorderStyle, Color, Length, OverlayChrome, Padding, RichText, Size, Style, StyleSlot,
+};
 use crate::widgets::{
     BorderLabels, BorderMergeMode, Center, Frame, FrameLabel, MouseRegion, Spacer, ZStack,
 };
@@ -34,6 +36,7 @@ pub struct Modal {
     title_alignment: Align,
     dismiss_on_escape: bool,
     animation: Option<VisibilityAnimation>,
+    chrome: Option<OverlayChrome>,
 }
 
 impl Modal {
@@ -59,6 +62,7 @@ impl Modal {
             title_alignment: Align::Start,
             dismiss_on_escape: true,
             animation: None,
+            chrome: None,
         }
     }
 
@@ -80,6 +84,16 @@ impl Modal {
     /// Local modals do not use root-overlay lifecycle animation.
     pub fn animation(mut self, animation: impl Into<Option<VisibilityAnimation>>) -> Self {
         self.animation = animation.into();
+        self
+    }
+
+    /// Opt in to host-drawn rounded corners and/or a soft drop shadow for this modal.
+    ///
+    /// Defaults to `None` (inherit `Theme::overlay_chrome.modal`, which itself defaults to
+    /// `None`). Pass `Some(OverlayChrome::NONE)` to force square corners and no shadow even when
+    /// the theme opts in. Ignored by terminal frontends.
+    pub fn chrome(mut self, chrome: impl Into<Option<OverlayChrome>>) -> Self {
+        self.chrome = chrome.into();
         self
     }
 
@@ -320,6 +334,7 @@ impl From<Modal> for Element {
                     dismiss_policy,
                     on_close: modal.on_close,
                     backdrop: Some(modal.backdrop_style),
+                    chrome: modal.chrome,
                     captures_focus: true,
                     auto_focus: modal.auto_focus,
                     captures_pointer: PointerCapture::BackdropFullScreen,

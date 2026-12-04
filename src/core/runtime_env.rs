@@ -23,6 +23,7 @@ use crate::core::component::{FocusContext, HoverContext, ScrollContext};
 use crate::core::element::Element;
 use crate::core::element::Key;
 use crate::core::node::NodeId;
+use crate::host::PixelSize;
 use crate::runtime::FocusRequest;
 use crate::style::{HostTerminalColors, Rect, RichText, TerminalCursorStyle, Theme};
 use crate::utils::GridSelection;
@@ -96,6 +97,7 @@ pub(crate) struct MemoDependencies {
     pub(crate) viewport: bool,
     pub(crate) transition: bool,
     pub(crate) host_terminal_colors: bool,
+    pub(crate) host_cell: bool,
     pub(crate) contexts: SmallVec<[(TypeId, &'static str); 2]>,
 }
 
@@ -119,6 +121,7 @@ impl MemoDependencies {
             MemoDependency::Viewport => self.viewport = true,
             MemoDependency::Transition => self.transition = true,
             MemoDependency::HostTerminalColors => self.host_terminal_colors = true,
+            MemoDependency::HostCell => self.host_cell = true,
         }
     }
 }
@@ -133,6 +136,7 @@ pub(crate) struct MemoDependencySnapshot {
     pub(crate) mouse_capture_generation: u64,
     pub(crate) transition_generation: u64,
     pub(crate) host_terminal_color_generation: u64,
+    pub(crate) host_cell: Option<PixelSize>,
     pub(crate) viewport: Rect,
     pub(crate) context_generations: SmallVec<[(TypeId, &'static str, u64); 2]>,
 }
@@ -156,6 +160,7 @@ impl MemoDependencySnapshot {
                 || self.transition_generation == env.animations.generation())
             && (!self.dependencies.host_terminal_colors
                 || self.host_terminal_color_generation == env.host_terminal_color_generation.get())
+            && (!self.dependencies.host_cell || self.host_cell == env.host_cell.get())
             && self
                 .context_generations
                 .iter()
@@ -208,6 +213,9 @@ impl MemoDependencySnapshot {
         {
             return Some(MemoDependencyKind::HostTerminalColors);
         }
+        if self.dependencies.host_cell && self.host_cell != env.host_cell.get() {
+            return Some(MemoDependencyKind::HostCell);
+        }
         let context_generations = env.context_generations.borrow();
         for &(type_id, name, generation) in &self.context_generations {
             if context_generations.get(&type_id).copied().unwrap_or(0) != generation {
@@ -229,6 +237,7 @@ pub(crate) enum MemoDependency {
     Viewport,
     Transition,
     HostTerminalColors,
+    HostCell,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -409,6 +418,10 @@ pub(crate) struct RuntimeEnv {
     /// [`crate::Context::set_host_default_background`].
     pub host_default_background: Rc<Cell<Option<crate::style::Color>>>,
     /// Drag-and-drop commands queued for the host terminal; see [`crate::dnd::HostDragAndDrop`].
+    pub host: Rc<crate::host::HostGate>,
+    /// The host's cell size, when it has told.
+    pub host_cell: Rc<Cell<Option<PixelSize>>>,
+    pub host_surface_limit: Rc<Cell<usize>>,
     pub host_drag_and_drop: Rc<crate::dnd::host::HostChannel>,
     /// Host-application metric rows shown by the DevTools App tab.
     #[cfg(feature = "devtools")]
@@ -563,6 +576,7 @@ impl RuntimeEnv {
             mouse_capture_generation: self.mouse_capture_generation.get(),
             transition_generation: self.animations.generation(),
             host_terminal_color_generation: self.host_terminal_color_generation.get(),
+            host_cell: self.host_cell.get(),
             viewport,
             context_generations,
         }
@@ -571,6 +585,19 @@ impl RuntimeEnv {
     pub(crate) fn host_terminal_colors(&self) -> Option<HostTerminalColors> {
         self.note_memo_dependency(MemoDependency::HostTerminalColors);
         self.host_terminal_colors.get()
+    }
+
+    /// Whether something was asked for that the next frame carries.
+    pub(crate) fn asks_for_a_frame(&self) -> bool {
+        self.full_repaint.get()
+            || self.title_request.borrow().is_some()
+            || self.focus_request.borrow().is_some()
+            || self.devtools_request.borrow().is_some()
+    }
+
+    pub(crate) fn host_cell(&self) -> Option<PixelSize> {
+        self.note_memo_dependency(MemoDependency::HostCell);
+        self.host_cell.get()
     }
 
     pub(crate) fn host_cursor_style(&self) -> Option<TerminalCursorStyle> {

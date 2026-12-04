@@ -65,6 +65,7 @@ pub(crate) struct ScrollVisibleCollectCtx {
     pub bottom_indicator: bool,
     pub effective_offset: usize,
     pub h_offset: usize,
+    pub overscan_rows: u16,
 }
 
 pub(crate) fn collect_visible_scroll_children(
@@ -80,6 +81,7 @@ pub(crate) fn collect_visible_scroll_children(
         bottom_indicator,
         effective_offset,
         h_offset,
+        overscan_rows,
     } = ctx;
     let mut visible_viewport = Rect {
         w: viewport_w,
@@ -95,6 +97,8 @@ pub(crate) fn collect_visible_scroll_children(
 
     let range_start = effective_offset as u16;
     let range_end = range_start.saturating_add(visible_viewport.h);
+    let mount_start = range_start.saturating_sub(overscan_rows);
+    let mount_end = range_end.saturating_add(overscan_rows);
     let mut visible_indices = Vec::new();
     let mut visible_rects = Vec::with_capacity(children.len());
 
@@ -115,7 +119,7 @@ pub(crate) fn collect_visible_scroll_children(
         }
 
         let child_bottom = r.y.saturating_add(r.h as i16);
-        if !virtualize || (child_bottom > range_start as i16 && r.y < range_end as i16) {
+        if !virtualize || (child_bottom > mount_start as i16 && r.y < mount_end as i16) {
             visible_indices.push(i);
 
             let x = inner.x.saturating_add(r.x).saturating_sub(h_offset as i16);

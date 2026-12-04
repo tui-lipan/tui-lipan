@@ -404,10 +404,14 @@ mod backend {
     /// It only ever invalidates Git status. Updated from a background command, since a repository
     /// can need thousands of watches and some backends restart their stream on every one.
     pub(crate) struct RepositoryWatch {
-        watcher: Mutex<notify::RecommendedWatcher>,
+        state: Mutex<Option<RepositoryWatchState>>,
         /// Shared with the event handler, which needs it to tell metadata changes apart.
         metadata: Arc<Mutex<HashSet<Arc<str>>>>,
-        watched: Mutex<HashSet<Arc<str>>>,
+    }
+
+    struct RepositoryWatchState {
+        watcher: notify::RecommendedWatcher,
+        watched: HashSet<Arc<str>>,
     }
 
     impl std::fmt::Debug for RepositoryWatch {
@@ -468,40 +472,57 @@ mod backend {
                 })
                 .map_err(|err| err.to_string())?;
             Ok(Self {
-                watcher: Mutex::new(watcher),
+                state: Mutex::new(Some(RepositoryWatchState {
+                    watcher,
+                    watched: HashSet::new(),
+                })),
                 metadata,
-                watched: Mutex::default(),
             })
         }
 
-        /// Bring the watch set to `dirs`. Returns whether every directory is watched.
-        pub(crate) fn update(&self, dirs: RepositoryWatchDirs) -> bool {
-            let (Ok(mut watcher), Ok(mut watched), Ok(mut metadata)) = (
-                self.watcher.lock(),
-                self.watched.lock(),
-                self.metadata.lock(),
-            ) else {
-                return false;
-            };
+        /// Bring the watch set to `dirs`. Returns whether every directory is watched, or
+        /// `None` if the watcher must be replaced before retrying.
+        pub(crate) fn update(&self, dirs: RepositoryWatchDirs) -> Option<bool> {
+            self.update_with_commit(dirs, |paths| paths.commit())
+        }
+
+        fn update_with_commit(
+            &self,
+            dirs: RepositoryWatchDirs,
+            commit: impl FnOnce(Box<dyn notify::PathsMut + '_>) -> notify::Result<()>,
+        ) -> Option<bool> {
+            let mut state = self.state.lock().ok()?;
+            let RepositoryWatchState { watcher, watched } = state.as_mut()?;
+            let mut metadata = self.metadata.lock().ok()?;
             let mut desired = dirs.worktree;
             desired.extend(dirs.metadata.iter().cloned());
             *metadata = dirs.metadata;
             drop(metadata);
 
-            watched.retain(|path| {
-                let keep = desired.contains(path);
-                if !keep {
-                    let _ = watcher.unwatch(Path::new(path.as_ref()));
-                }
-                keep
-            });
+            let to_remove: Vec<Arc<str>> = watched
+                .iter()
+                .filter(|path| !desired.contains(*path))
+                .cloned()
+                .collect();
+            let to_add: Vec<Arc<str>> = desired
+                .into_iter()
+                .filter(|path| !watched.contains(path))
+                .collect();
             let mut complete = dirs.complete;
-            for path in desired {
-                if watched.contains(&path) {
-                    continue;
-                }
-                if watcher
-                    .watch(Path::new(path.as_ref()), RecursiveMode::NonRecursive)
+            if to_remove.is_empty() && to_add.is_empty() {
+                return Some(complete);
+            }
+
+            // Batch removals and additions into one commit so backends like macOS FSEvents stop
+            // and restart their stream once per update rather than once per directory.
+            let mut paths = watcher.paths_mut();
+            for path in to_remove {
+                let _ = paths.remove(Path::new(path.as_ref()));
+                watched.remove(&path);
+            }
+            for path in to_add {
+                if paths
+                    .add(Path::new(path.as_ref()), RecursiveMode::NonRecursive)
                     .is_ok()
                 {
                     watched.insert(path);
@@ -509,7 +530,13 @@ mod backend {
                     complete = false;
                 }
             }
-            complete
+            if commit(paths).is_err() {
+                // A failed commit can leave the entire stream stopped, including old paths.
+                // Discard the backend and its bookkeeping together before the next retry.
+                *state = None;
+                return None;
+            }
+            Some(complete)
         }
     }
 
@@ -702,7 +729,6 @@ mod backend {
         #[test]
         fn editing_ignore_rules_in_a_watched_directory_is_flagged() {
             let dir = unique_dir("ignore-rules");
-            std::fs::write(dir.join(".ignore"), "").unwrap();
             let dir_key: Arc<str> = Arc::from(dir.to_string_lossy().as_ref());
             let pending = SharedPending::default();
             let (tx, rx) = std::sync::mpsc::channel();
@@ -717,6 +743,8 @@ mod backend {
                 !batch.ignore_rules_changed && batch.dirs.contains_key(&dir_key)
             });
 
+            std::fs::write(dir.join(".ignore"), "").unwrap();
+            wait_for_batch(&pending, &rx, |batch| batch.ignore_rules_changed);
             settle(&pending);
             std::fs::write(dir.join(".ignore"), "*.log\n").unwrap();
             wait_for_batch(&pending, &rx, |batch| batch.ignore_rules_changed);
@@ -763,6 +791,35 @@ mod backend {
         }
 
         #[test]
+        fn a_failed_repository_watch_commit_retires_the_watcher() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let child = root.join("child");
+            std::fs::create_dir(&child).unwrap();
+            let dirs = |paths: &[&Path]| RepositoryWatchDirs {
+                worktree: paths
+                    .iter()
+                    .map(|path| Arc::from(path.to_string_lossy().as_ref()))
+                    .collect(),
+                complete: true,
+                ..RepositoryWatchDirs::default()
+            };
+            let watcher = RepositoryWatch::start(SharedPending::default(), || {}).unwrap();
+            assert_eq!(watcher.update(dirs(&[root])), Some(true));
+
+            let failed = watcher.update_with_commit(dirs(&[root, &child]), |paths| {
+                // Model a backend that accepted the path edits but could not commit the batch.
+                paths.commit()?;
+                Err(notify::Error::generic("injected commit failure"))
+            });
+            assert_eq!(failed, None);
+            assert_eq!(watcher.update(dirs(&[root, &child])), None);
+
+            let replacement = RepositoryWatch::start(SharedPending::default(), || {}).unwrap();
+            assert_eq!(replacement.update(dirs(&[root, &child])), Some(true));
+        }
+
+        #[test]
         fn a_repository_watch_sees_changes_in_directories_nobody_opened() {
             let dir = unique_dir("repository");
             let collapsed = dir.join("src");
@@ -770,7 +827,6 @@ mod backend {
             std::fs::create_dir_all(&collapsed).unwrap();
             std::fs::create_dir_all(&metadata).unwrap();
             std::fs::write(collapsed.join("main.rs"), "").unwrap();
-            std::fs::write(dir.join(".gitignore"), "scratch/\n").unwrap();
             let key = |path: &std::path::Path| Arc::<str>::from(path.to_string_lossy().as_ref());
             let pending = SharedPending::default();
             let (tx, rx) = std::sync::mpsc::channel();
@@ -778,19 +834,22 @@ mod backend {
                 let _ = tx.send(());
             })
             .unwrap();
-            assert!(repository.update(RepositoryWatchDirs {
-                metadata: HashSet::from([key(&metadata)]),
-                worktree: HashSet::from([key(&dir), key(&collapsed)]),
-                complete: true,
-            }));
+            assert_eq!(
+                repository.update(RepositoryWatchDirs {
+                    metadata: HashSet::from([key(&metadata)]),
+                    worktree: HashSet::from([key(&dir), key(&collapsed)]),
+                    complete: true,
+                }),
+                Some(true)
+            );
 
-            // Editing a tracked file in a collapsed directory only invalidates Git status.
+            // A tracked file edit invalidates Git status without any file-listing watch.
             std::fs::write(collapsed.join("main.rs"), "fn main() {}\n").unwrap();
             let edit = wait_for_batch(&pending, &rx, |batch| batch.git);
             settle(&pending);
             assert!(
-                !edit.repository_changed && !edit.ignore_rules_changed && edit.dirs.is_empty(),
-                "a content edit changed more than Git status: {edit:?}"
+                !edit.ignore_rules_changed && edit.dirs.is_empty(),
+                "a content edit invalidated file listings or ignore rules: {edit:?}"
             );
 
             std::fs::write(metadata.join("index"), "").unwrap();
@@ -800,6 +859,10 @@ mod backend {
             // A new directory may need covering itself, such as an untracked one.
             std::fs::create_dir_all(dir.join("scratch")).unwrap();
             wait_for_batch(&pending, &rx, |batch| batch.git && batch.repository_changed);
+            settle(&pending);
+
+            std::fs::write(dir.join(".gitignore"), "scratch/\n").unwrap();
+            wait_for_batch(&pending, &rx, |batch| batch.ignore_rules_changed);
             settle(&pending);
 
             // Editing ignore rules in place is only a content change, yet it decides what is
@@ -853,7 +916,7 @@ mod disabled {
             Err("the file-tree-watch feature is disabled".to_string())
         }
 
-        pub(crate) fn update(&self, _dirs: RepositoryWatchDirs) -> bool {
+        pub(crate) fn update(&self, _dirs: RepositoryWatchDirs) -> Option<bool> {
             match *self {}
         }
     }

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::app::context::SurfaceMode;
+use crate::host::PresentOutcome;
 use crate::style::{
     drain_pending_terminal_responses, flush_pending_terminal_responses_on_exit, host_renders_utf8,
     query_host_capabilities_with,
@@ -13,6 +14,7 @@ use crossterm::style::Print;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::{TerminalOptions, Viewport};
 
+use super::image_target::ImageTarget;
 use super::terminal_handoff::reset_handoff_state_for_terminal_restore;
 #[cfg(unix)]
 use super::terminal_transition::theme_notification_plan;
@@ -303,6 +305,8 @@ pub(crate) struct HostBackend<W: io::Write> {
     test_output: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
     dropped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(feature = "terminal-images")]
+    images: super::image_target::TerminalTarget,
+    #[cfg(feature = "terminal-images")]
     composed_scene: super::renderers::image::HostComposedScene,
     #[cfg(feature = "terminal-images")]
     kitty_uploads: super::renderers::image::HostKittyUploads,
@@ -338,6 +342,8 @@ impl<W: io::Write> HostBackend<W> {
             dropped: Default::default(),
             #[cfg(feature = "terminal-images")]
             uploads: Vec::new(),
+            #[cfg(feature = "terminal-images")]
+            images: Default::default(),
             #[cfg(feature = "terminal-images")]
             composed_scene: Default::default(),
             #[cfg(feature = "terminal-images")]
@@ -433,7 +439,11 @@ impl<W: io::Write> HostBackend<W> {
         })
     }
 
-    pub(crate) fn finish_output_frame(&mut self, mut frame: HostFrame) -> io::Result<()> {
+    /// Flush what the frame wrote. Only then is it known whether the terminal took all of it.
+    pub(crate) fn finish_output_frame(
+        &mut self,
+        mut frame: HostFrame,
+    ) -> io::Result<PresentOutcome> {
         frame.active.set(false);
         self.flush_frame()?;
         frame.committed = frame.epoch == self.output_epoch();
@@ -449,8 +459,9 @@ impl<W: io::Write> HostBackend<W> {
                         .min(u128::from(u64::MAX)) as u64
                 });
             }
+            return Ok(PresentOutcome::Presented);
         }
-        Ok(())
+        Ok(PresentOutcome::Lost)
     }
 
     #[cfg(feature = "terminal-images")]
@@ -467,9 +478,28 @@ impl<W: io::Write> HostBackend<W> {
         self.graphics_scene.prepare(desired, None)
     }
 
-    #[cfg(feature = "terminal-images")]
-    pub(crate) fn native_plan_scope(&self) -> super::renderers::image::NativePlanScope {
-        self.graphics_scene.native_plan_scope()
+    /// Where a paint of a whole frame leaves its images for this terminal.
+    pub(crate) fn image_target(&self) -> ImageTarget {
+        #[cfg(feature = "terminal-images")]
+        {
+            ImageTarget::terminal(self.images.for_draw())
+        }
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            ImageTarget::default()
+        }
+    }
+
+    /// [`Self::image_target`] for a paint of part of the frame the terminal shows.
+    pub(crate) fn partial_image_target(&self) -> ImageTarget {
+        #[cfg(feature = "terminal-images")]
+        {
+            ImageTarget::terminal(self.images.over(self.graphics_scene.committed_plans()))
+        }
+        #[cfg(not(feature = "terminal-images"))]
+        {
+            ImageTarget::default()
+        }
     }
 
     #[cfg(feature = "terminal-images")]
@@ -515,8 +545,8 @@ impl<W: io::Write> HostBackend<W> {
         if let Some((_, _, ready)) = self.pending_scene.as_mut() {
             *ready = true;
         }
-        self.finish_output_frame(output_frame)?;
-        Ok(if epoch == self.dropped.load(Ordering::Relaxed) {
+        let outcome = self.finish_output_frame(output_frame)?;
+        Ok(if outcome == PresentOutcome::Presented {
             crate::core::terminal_metrics::update(|metrics| metrics.graphics_direct += 1);
             GraphicsPresentation::Written
         } else {
@@ -672,7 +702,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
         #[cfg(feature = "terminal-images")]
         {
             let epoch = self.dropped.load(Ordering::Relaxed);
-            if let Some(desired) = super::renderers::image::take_desired() {
+            if let Some(desired) = self.images.take_scene() {
                 let transition = self.prepare_scene(desired)?;
                 self.pending_scene = Some((transition, epoch, false));
                 if let Some((transition, _, _)) = &self.pending_scene {
@@ -1061,6 +1091,7 @@ pub(crate) struct TerminalGuard {
     policy: SurfaceTerminalPolicy,
     keyboard_enhancement: bool,
     modifier_key_reporting: bool,
+    #[cfg(unix)]
     theme_notifications: bool,
 }
 
@@ -1206,6 +1237,7 @@ impl TerminalGuard {
             policy,
             keyboard_enhancement,
             modifier_key_reporting: false,
+            #[cfg(unix)]
             theme_notifications: false,
         };
         #[cfg(unix)]
@@ -1379,10 +1411,11 @@ mod mouse_motion_tests {
 mod tests {
     use super::*;
     use crate::backend::ratatui_backend::host_input::{
-        HostEvent, InlineHostReader,
+        HostRead, InlineHostReader,
         pty_test::{child_report, run_with_text},
     };
-    use crossterm::event::{Event, KeyCode};
+    use crate::core::event::KeyCode;
+    use crate::host::HostEvent;
 
     #[test]
     fn inline_modifier_request_preserves_shifted_and_composed_text() {
@@ -1417,7 +1450,7 @@ mod tests {
             let mut text = String::new();
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
             while text.chars().count() < 2 && std::time::Instant::now() < deadline {
-                if let HostEvent::Input(Event::Key(key)) =
+                if let HostRead::Input(HostEvent::Key(key)) =
                     reader.read(Duration::from_millis(50)).expect("inline key")
                     && let KeyCode::Char(ch) = key.code
                 {

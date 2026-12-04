@@ -5759,10 +5759,7 @@ fn nonvirtual_scroll_keeps_offscreen_controls_in_focus_ring_and_clips_paint() {
     backend.render();
     assert!(backend.focus_key(&Key::from("field-0")));
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::BackTab,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::BackTab, KeyMods::NONE))
         .unwrap();
     assert_eq!(backend.focused_key(), Some(&Key::from("field-19")));
     assert!(!backend.capture_frame().plain_text().contains("Row 19"));

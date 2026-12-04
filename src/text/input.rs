@@ -300,51 +300,48 @@ mod tests {
     use crate::widgets::InputEvent;
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn shift(code: KeyCode) -> KeyEvent {
-        KeyEvent {
+        KeyEvent::new(
             code,
-            mods: KeyMods {
+            KeyMods {
                 shift: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn alt(code: KeyCode) -> KeyEvent {
-        KeyEvent {
+        KeyEvent::new(
             code,
-            mods: KeyMods {
+            KeyMods {
                 alt: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn ctrl(code: KeyCode) -> KeyEvent {
-        KeyEvent {
+        KeyEvent::new(
             code,
-            mods: KeyMods {
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     fn shift_alt(code: KeyCode) -> KeyEvent {
-        KeyEvent {
+        KeyEvent::new(
             code,
-            mods: KeyMods {
+            KeyMods {
                 shift: true,
                 alt: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     #[test]
@@ -538,13 +535,13 @@ mod tests {
         let mut input = TextInput::new("hello");
         input.set_cursor(2);
 
-        input.handle_key(KeyEvent {
-            code: KeyCode::Char('a'),
-            mods: KeyMods {
+        input.handle_key(KeyEvent::new(
+            KeyCode::Char('a'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        });
+        ));
         assert_eq!(input.selection(), Some((0, 5)));
         assert_eq!(input.selected_text(), Some("hello"));
     }
@@ -724,10 +721,7 @@ mod tests {
     #[test]
     fn toggle_devtools_action_is_non_editing() {
         let mut input = TextInput::new("hello");
-        let changed = input.handle_key(KeyEvent {
-            code: KeyCode::F(12),
-            mods: KeyMods::default(),
-        });
+        let changed = input.handle_key(KeyEvent::new(KeyCode::F(12), KeyMods::default()));
 
         assert!(!changed);
         assert_eq!(input.text(), "hello");

@@ -513,10 +513,7 @@ fn parse_binding(raw: &str) -> Result<KeyBinding, KeyBindingParseError> {
 }
 
 fn is_plain_ctrl_c(combination: &KeyBinding) -> bool {
-    const PLAIN_CTRL_C: [KeyEvent; 1] = [KeyEvent {
-        code: KeyCode::Char('c'),
-        mods: KeyMods::CTRL,
-    }];
+    const PLAIN_CTRL_C: [KeyEvent; 1] = [KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL)];
     combination.matches_sequence(&PLAIN_CTRL_C)
 }
 
@@ -1005,20 +1002,17 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn plain_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Char(c), KeyMods::default())
     }
 
     fn ctrl_key(c: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(c),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(c),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     #[test]
@@ -1030,10 +1024,7 @@ mod tests {
 
     #[test]
     fn normalizes_raw_ctrl_char() {
-        let key = KeyEvent {
-            code: KeyCode::Char('\x03'),
-            mods: KeyMods::default(),
-        };
+        let key = KeyEvent::new(KeyCode::Char('\x03'), KeyMods::default());
         let normalized = crate::input::normalize_ctrl_char(key);
         assert!(normalized.mods.ctrl);
         assert_eq!(normalized.code, KeyCode::Char('c'));
@@ -1118,13 +1109,13 @@ mod tests {
         });
 
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::Char('c'),
-                mods: KeyMods {
+            keymap.resolve_action(KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyMods {
                     alt: true,
                     ..KeyMods::default()
-                },
-            }),
+                }
+            )),
             Action::Copy
         );
         assert_eq!(keymap.resolve_action(ctrl_key('c')), Action::None);
@@ -1248,10 +1239,8 @@ mod tests {
         let keymap = default_keymap();
 
         // Case 1: Raw control char (legacy terminal)
-        let key_raw = KeyEvent {
-            code: KeyCode::Char('\x16'), // Ctrl+V is ASCII 22
-            mods: KeyMods::default(),
-        };
+        // Ctrl+V is ASCII 22
+        let key_raw = KeyEvent::new(KeyCode::Char('\x16'), KeyMods::NONE);
         assert_eq!(
             keymap.resolve_action(key_raw),
             Action::Paste,
@@ -1259,13 +1248,13 @@ mod tests {
         );
 
         // Case 2: Discrete event with lowercase 'v' (enhanced terminal)
-        let key_lower = KeyEvent {
-            code: KeyCode::Char('v'),
-            mods: KeyMods {
+        let key_lower = KeyEvent::new(
+            KeyCode::Char('v'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        };
+        );
         assert_eq!(
             keymap.resolve_action(key_lower),
             Action::Paste,
@@ -1273,13 +1262,13 @@ mod tests {
         );
 
         // Case 3: Discrete event with uppercase 'V' (some terminals report this)
-        let key_upper = KeyEvent {
-            code: KeyCode::Char('V'),
-            mods: KeyMods {
+        let key_upper = KeyEvent::new(
+            KeyCode::Char('V'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        };
+        );
         assert_eq!(
             keymap.resolve_action(key_upper),
             Action::Paste,
@@ -1290,17 +1279,13 @@ mod tests {
     #[test]
     fn alt_letters_are_shortcuts_not_text() {
         let keymap = default_keymap();
-        let key = |mods| KeyEvent {
-            code: KeyCode::Char('d'),
-            mods,
-        };
+        let key = |mods| KeyEvent::new(KeyCode::Char('d'), mods);
 
         assert_eq!(keymap.resolve_action(key(KeyMods::ALT)), Action::None);
         assert_eq!(
-            keymap.resolve_action(key(KeyMods {
-                alt: true,
-                alt_side: crate::AltSide::Left,
-                ..KeyMods::NONE
+            keymap.resolve_action(key(KeyMods::ALT).with_sides(crate::ModifierSides {
+                alt: crate::ModifierSide::Left,
+                ..crate::ModifierSides::UNKNOWN
             })),
             Action::None
         );
@@ -1310,10 +1295,7 @@ mod tests {
         );
         // Composed Option / AltGr text arrives without Alt (including from KittyText).
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::Char('ł'),
-                mods: KeyMods::NONE,
-            }),
+            keymap.resolve_action(KeyEvent::new(KeyCode::Char('ł'), KeyMods::NONE)),
             Action::InsertChar('ł')
         );
     }
@@ -1323,17 +1305,11 @@ mod tests {
         let keymap = default_keymap();
 
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::Tab,
-                mods: KeyMods::default(),
-            }),
+            keymap.resolve_action(KeyEvent::new(KeyCode::Tab, KeyMods::default())),
             Action::FocusNext
         );
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::BackTab,
-                mods: KeyMods::default(),
-            }),
+            keymap.resolve_action(KeyEvent::new(KeyCode::BackTab, KeyMods::default())),
             Action::FocusPrev
         );
     }
@@ -1343,10 +1319,7 @@ mod tests {
         let keymap = default_keymap();
 
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::F(12),
-                mods: KeyMods::default(),
-            }),
+            keymap.resolve_action(KeyEvent::new(KeyCode::F(12), KeyMods::default())),
             Action::ToggleDevTools
         );
     }
@@ -1429,13 +1402,13 @@ mod tests {
 
         assert_eq!(keymap.resolve_action(ctrl_key('w')), Action::DeleteWordLeft);
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::Backspace,
-                mods: KeyMods {
+            keymap.resolve_action(KeyEvent::new(
+                KeyCode::Backspace,
+                KeyMods {
                     alt: true,
                     ..KeyMods::default()
-                },
-            }),
+                }
+            )),
             Action::None
         );
     }
@@ -1468,10 +1441,7 @@ mod tests {
     }
 
     fn esc_key() -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(KeyCode::Esc, KeyMods::default())
     }
 
     fn rust_keymap(overrides: FrameworkKeymap) -> Keymap {
@@ -1575,13 +1545,13 @@ mod tests {
                 KeyBindings::from_str("alt-c").unwrap(),
             ));
         let keymap = Keymap::new(config);
-        let alt_c = KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let alt_c = KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 alt: true,
                 ..KeyMods::default()
             },
-        };
+        );
 
         assert_eq!(
             keymap.matches(alt_c),
@@ -1678,13 +1648,13 @@ mod tests {
     #[test]
     fn default_keymap_binds_ctrl_c_to_copy_and_fallback_quit() {
         let keymap = default_keymap();
-        let matches = keymap.matches(KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let matches = keymap.matches(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        });
+        ));
 
         assert!(matches.iter().any(|binding| {
             binding.action == Action::Copy && binding.mode == BindingMode::Performable
@@ -1861,27 +1831,21 @@ mod tests {
         let _ = fs::remove_file(&path);
 
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::Tab,
-                mods: KeyMods::default(),
-            }),
+            keymap.resolve_action(KeyEvent::new(KeyCode::Tab, KeyMods::default())),
             Action::None,
         );
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::BackTab,
-                mods: KeyMods::default(),
-            }),
+            keymap.resolve_action(KeyEvent::new(KeyCode::BackTab, KeyMods::default())),
             Action::None,
         );
         assert_eq!(
-            keymap.resolve_action(KeyEvent {
-                code: KeyCode::Char('j'),
-                mods: KeyMods {
+            keymap.resolve_action(KeyEvent::new(
+                KeyCode::Char('j'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::default()
-                },
-            }),
+                }
+            )),
             Action::FocusNext,
         );
     }
@@ -1896,13 +1860,13 @@ mod tests {
 
         let _ = fs::remove_file(&path);
 
-        let ctrl_c = KeyEvent {
-            code: KeyCode::Char('c'),
-            mods: KeyMods {
+        let ctrl_c = KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        };
+        );
         assert_eq!(keymap.resolve_action(ctrl_c), Action::Clear);
         let matches = keymap.matches(ctrl_c);
         assert!(

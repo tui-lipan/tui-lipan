@@ -64,7 +64,8 @@ pub(crate) use super::heatmap::{HeatmapNode, measure_heatmap, reconcile_heatmap_
 pub(crate) use super::hex_area::{HexAreaNode, measure_hex_area, reconcile_hex_area};
 #[cfg(feature = "image")]
 pub(crate) use super::image::{
-    ImageNode, image_measure_invalidation_epoch, measure_image_constrained, reconcile_image,
+    ImageNode, image_measure_invalidation_epoch, layout_on_cells, measure_image_constrained,
+    reconcile_image,
 };
 pub(crate) use super::input::{InputGeometry, InputNode, measure_input, reconcile_input};
 pub(crate) use super::key_capture::{KeyCaptureNode, measure_key_capture, reconcile_key_capture};
@@ -110,9 +111,10 @@ pub(crate) use super::table::{TableNode, measure_table, reconcile_table};
 pub(crate) use super::tabs::{TabsNode, measure_tabs, reconcile_tabs};
 #[cfg(feature = "terminal")]
 pub(crate) use super::terminal::{
-    TerminalLinkHover, TerminalMouseCallback, TerminalNode, apply_terminal_selection_input,
-    measure_terminal, rebase_selection, reconcile_terminal, terminal_content_layout,
-    terminal_mouse_content_rect, terminal_node_copy_text, terminal_node_selection_text,
+    TerminalLinkHover, TerminalMouseCallback, TerminalNode, TerminalOverscanRow,
+    apply_terminal_selection_input, measure_terminal, rebase_selection, reconcile_terminal,
+    terminal_content_layout, terminal_mouse_content_rect, terminal_node_copy_text,
+    terminal_node_selection_text,
 };
 pub(crate) use super::text::{
     TextNode, measure_text_constrained, reconcile_text, split_spans_on_newlines,

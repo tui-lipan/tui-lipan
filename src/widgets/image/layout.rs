@@ -5,6 +5,7 @@ use rustc_hash::FxHashSet;
 use unicode_width::UnicodeWidthStr;
 
 use super::{Image, ImageFit, ImageSource};
+use crate::host::PixelSize;
 use crate::style::Length;
 
 #[derive(Default)]
@@ -57,9 +58,33 @@ fn measure_cache() -> &'static Mutex<ImageMeasureCache> {
     CACHE.get_or_init(|| Mutex::new(ImageMeasureCache::default()))
 }
 
-/// The cell size in pixels images are encoded at, so layout reserves exactly the cells the renderer
+thread_local! {
+    static HOST_CELL: std::cell::Cell<Option<PixelSize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Lay images out on a host's cells until the result is dropped. `None` leaves them to the terminal.
+#[must_use]
+pub(crate) fn layout_on_cells(cell: Option<PixelSize>) -> impl Drop {
+    struct Restore(Option<PixelSize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HOST_CELL.set(self.0);
+        }
+    }
+    Restore(HOST_CELL.replace(cell))
+}
+
+/// The cells of the host images are laid out for, unless that is a terminal.
+pub(crate) fn host_cell() -> Option<PixelSize> {
+    HOST_CELL.get()
+}
+
+/// The cell size in pixels images are drawn at, so layout reserves exactly the cells the renderer
 /// draws.
 fn cell_size_px() -> (u32, u32) {
+    if let Some(cell) = HOST_CELL.get() {
+        return (cell.width.max(1), cell.height.max(1));
+    }
     let size = crate::backend::ratatui_backend::image_support::picker_snapshot().font_size();
     (u32::from(size.width.max(1)), u32::from(size.height.max(1)))
 }
@@ -137,8 +162,13 @@ thread_local! {
     static IMAGE_MEASURE_INVALIDATION_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// What an image's measured size depends on besides the image: a size measured under another is
+/// stale.
 pub(crate) fn image_measure_invalidation_epoch() -> u64 {
-    IMAGE_MEASURE_INVALIDATION_EPOCH.with(std::cell::Cell::get)
+    let cell = HOST_CELL.get().map_or(0, |cell| {
+        (u64::from(cell.width) << 48) ^ (u64::from(cell.height) << 32)
+    });
+    IMAGE_MEASURE_INVALIDATION_EPOCH.get() ^ cell
 }
 
 /// Whether `key` is already known to have failed a full pixel decode.

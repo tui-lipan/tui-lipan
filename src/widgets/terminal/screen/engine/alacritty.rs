@@ -46,7 +46,7 @@ use super::{
 
 mod ledger;
 
-use super::semantic::{self, MouseTracking};
+use super::semantic::{self, ProgramModes};
 
 use ledger::{
     CursorStyleOverrides, HostModes, LedgerTerm, PointerEncodings, ledger_capacity, settle_history,
@@ -198,7 +198,7 @@ pub(in super::super) struct AlacrittyEngine {
     /// Reads raw bytes ahead of `processor` for the sequences the observer interprets; see
     /// [`semantic`](super::semantic).
     semantic_parser: SemanticVteParser,
-    mouse_tracking: MouseTracking,
+    program_modes: ProgramModes,
     default_cursor_style: TermCursorStyle,
     cursor_overrides: CursorStyleOverrides,
     /// Scrollback depth exposed to callers.
@@ -525,7 +525,7 @@ impl TerminalEngine for AlacrittyEngine {
             term,
             listener,
             semantic_parser: SemanticVteParser::new(),
-            mouse_tracking: MouseTracking::default(),
+            program_modes: ProgramModes::default(),
             default_cursor_style,
             cursor_overrides: CursorStyleOverrides::default(),
             scrollback_len: config.scrollback,
@@ -553,7 +553,7 @@ impl TerminalEngine for AlacrittyEngine {
         self.processor = VteProcessor::new();
         // Drop any in-flight partial OSC/CSI sequence.
         self.semantic_parser = SemanticVteParser::new();
-        self.mouse_tracking = MouseTracking::default();
+        self.program_modes = ProgramModes::default();
         self.pointer = PointerEncodings::default();
     }
 
@@ -594,7 +594,7 @@ impl TerminalEngine for AlacrittyEngine {
                 &mut self.semantic_parser,
                 observer,
                 None,
-                &mut self.mouse_tracking,
+                &mut self.program_modes,
                 &bytes[processed..],
             );
             if consumed == 0 {
@@ -769,15 +769,19 @@ impl TerminalEngine for AlacrittyEngine {
         }
         flags.set(ModeFlags::SGR_PIXELS_MOUSE, self.pointer.pixels);
         flags.set(ModeFlags::URXVT_MOUSE, self.pointer.urxvt);
-        flags.set(self.mouse_tracking.flags(), true);
+        flags.set(self.program_modes.flags(), true);
         flags
+    }
+
+    fn modify_other_keys(&self) -> crate::widgets::terminal::ModifyOtherKeys {
+        self.program_modes.modify_other_keys()
     }
 
     fn mode_fingerprint(&self) -> u64 {
         u64::from(self.term.mode().bits())
             | u64::from(self.pointer.pixels) << 40
             | u64::from(self.pointer.urxvt) << 41
-            | self.mouse_tracking.fingerprint() << 48
+            | self.program_modes.fingerprint() << 48
     }
 
     fn cursor(&self) -> GridPoint {

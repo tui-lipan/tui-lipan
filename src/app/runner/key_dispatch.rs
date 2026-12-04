@@ -19,7 +19,7 @@ use crate::app::input::runtime_dispatch::{
 use crate::app::interaction_state::DirtyLevel;
 use crate::core::component::Component;
 use crate::core::element::Key;
-use crate::core::event::{KeyCode, KeyEvent};
+use crate::core::event::{KeyCode, KeyEvent, KeyEventKind};
 use crate::core::node::{NodeId, OverlayRoot};
 use crate::layout::tag::Tag;
 
@@ -46,21 +46,18 @@ impl<C: Component> AppRunner<C> {
             .is_some()
     }
 
+    #[cfg(test)]
     pub(crate) fn dispatch_layered_key(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
-        self.dispatch_layered_key_event(key, false)
+        self.dispatch_layered_key_event(key)
     }
 
-    /// Dispatch a key press, or with `repeat` the terminal's auto-repeat of a held key.
-    pub(crate) fn dispatch_layered_key_event(
-        &mut self,
-        key: KeyEvent,
-        repeat: bool,
-    ) -> LayeredKeyEventResult {
+    /// Dispatch a key press, or the host's auto-repeat of a held key.
+    pub(crate) fn dispatch_layered_key_event(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
 
         // A fresh press ends the previous shortcut's ownership even when a KeyCapture takes it.
-        self.key_dispatch_state.release_stale_hold(key, repeat);
+        self.key_dispatch_state.release_stale_hold(key);
 
         if key_capture::preflight(&self.core.tree, self.focus.focused, key) {
             self.keymap_runtime.reset();
@@ -89,7 +86,7 @@ impl<C: Component> AppRunner<C> {
         );
         if self
             .key_dispatch_state
-            .dispatch_held_repeat(key, repeat, commands_allowed, &registry)
+            .dispatch_held_repeat(key, commands_allowed, &registry)
         {
             return LayeredKeyEventResult {
                 consumed: true,
@@ -293,7 +290,6 @@ impl<C: Component> AppRunner<C> {
             key_dispatch_config,
             framework_effects,
             command_registry,
-            repeat,
             key_ctx: &mut key_ctx,
             #[cfg(feature = "terminal")]
             clipboard,
@@ -359,7 +355,6 @@ struct RunnerDispatchOps<'a, 'b, C: Component> {
     key_dispatch_config: RuntimeKeyDispatchConfig,
     framework_effects: &'a mut Vec<FrameworkSideEffect>,
     command_registry: CommandRegistry,
-    repeat: bool,
     key_ctx: &'a mut KeyCtx<'b>,
     #[cfg(feature = "terminal")]
     clipboard: &'a crate::clipboard::ClipboardService,
@@ -528,9 +523,11 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             }
             CommandShortcutResult::Matched(id) => {
                 self.key_dispatch_state.pending_command_prefix = None;
-                self.key_dispatch_state.held_shortcut =
-                    self.command_registry
-                        .run_shortcut(id.clone(), key, self.repeat);
+                self.key_dispatch_state.held_shortcut = self.command_registry.run_shortcut(
+                    id.clone(),
+                    key,
+                    key.kind == KeyEventKind::Repeat,
+                );
                 CommandDispatchState::Matched(id.as_str().into())
             }
             CommandShortcutResult::Mismatch => {
@@ -587,7 +584,8 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
         if let Some(id) = matches.into_iter().next() {
             self.key_dispatch_state.held_shortcut =
-                self.command_registry.run_shortcut(id, key, self.repeat);
+                self.command_registry
+                    .run_shortcut(id, key, key.kind == KeyEventKind::Repeat);
             return true;
         }
         false

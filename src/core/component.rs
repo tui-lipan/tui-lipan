@@ -708,7 +708,7 @@ pub trait Component: Sized + 'static {
         Update::none()
     }
 
-    /// **Root only.** Called for every drag-and-drop event the host terminal sends.
+    /// **Root only.** Called for every drag-and-drop event the host sends.
     ///
     /// Hosts that speak the protocol (see [`crate::dnd`]) report drags over the window, drops, the
     /// data the app asked for, and the progress of drags the app started. Answer through
@@ -718,6 +718,25 @@ pub trait Component: Sized + 'static {
         _event: crate::dnd::HostEvent,
         _ctx: &mut Context<Self>,
     ) -> Update {
+        Update::none()
+    }
+
+    /// **Root only.** Called when files are dropped on a host that does not say where, as most windows
+    /// do not. One that does sends [`Self::on_host_drag_and_drop`] instead.
+    fn on_files_dropped(
+        &mut self,
+        _paths: &[std::path::PathBuf],
+        _ctx: &mut Context<Self>,
+    ) -> Update {
+        Update::none()
+    }
+
+    /// **Root only.** Called when the host is asked to close, as by a window's close button.
+    ///
+    /// Quits by default. An app that has something to ask or save first implements this without
+    /// quitting, and calls [`Context::quit`] once it is done. A terminal has no such request.
+    fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {
+        ctx.quit();
         Update::none()
     }
 
@@ -1306,6 +1325,15 @@ impl<C: Component> Context<C> {
         crate::dnd::HostDragAndDrop::new(std::rc::Rc::clone(&self.env.host_drag_and_drop))
     }
 
+    /// Ask the host the app runs on for things, such as to open a URL.
+    pub fn host(&self) -> crate::host::HostHandle {
+        crate::host::HostHandle::new(
+            self.env.host.clone(),
+            self.clipboard(),
+            self.env.title_request.clone(),
+        )
+    }
+
     /// Access the clipboard API.
     pub fn clipboard(&self) -> crate::clipboard::ClipboardHandle {
         crate::clipboard::ClipboardHandle::new(
@@ -1559,6 +1587,20 @@ impl<C: Component> Context<C> {
     /// preference from the first byte.
     pub fn host_cursor_style(&self) -> Option<crate::style::TerminalCursorStyle> {
         self.env.host_cursor_style()
+    }
+
+    /// The host's cell size in pixels, for a host that draws pixels itself.
+    ///
+    /// `None` in a terminal: see [`host_cell_size`](crate::host_cell_size) there. It can change while
+    /// the app runs, as when the user zooms.
+    pub fn cell_size(&self) -> Option<crate::host::PixelSize> {
+        self.env.host_cell()
+    }
+
+    /// Maximum number of presentation surfaces supported by the host, including the base
+    /// surface. This is fixed at mount and returns one in a terminal.
+    pub fn host_surface_limit(&self) -> usize {
+        self.env.host_surface_limit.get().max(1)
     }
 
     /// Return the generation for the cached host terminal colors.
@@ -2252,6 +2294,7 @@ impl<C: Component> Context<C> {
     ///
     /// [`Self::quit`] is the app-facing form; the runner holds its context
     /// shared and needs the same effect from `&self`.
+    #[cfg(any(unix, all(test, not(target_arch = "wasm32"))))]
     pub(crate) fn request_quit(&self) {
         self.env.quit.set(true);
     }

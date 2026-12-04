@@ -1,0 +1,41 @@
+use crate::automation::ClockMode;
+use crate::style::{ColorScheme, HostTerminalColors};
+
+use super::PixelSize;
+
+/// What an app needs to know of a host before it starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct HostProfile {
+    /// Columns.
+    pub columns: u16,
+    /// Rows.
+    pub rows: u16,
+    /// How many pixels a cell covers.
+    pub cell_size: PixelSize,
+    /// Whether time passes by itself, or only by
+    /// [`HostedApp::advance_clock`](super::HostedApp::advance_clock).
+    pub clock: ClockMode,
+    /// Whether the host is light or dark, when it knows.
+    pub color_scheme: Option<ColorScheme>,
+    /// The colors the host draws symbolic ones with, when it can tell.
+    pub palette: Option<HostTerminalColors>,
+    /// Maximum number of surfaces a frame may contain, including the base surface. Values below
+    /// `1` are treated as `1`.
+    pub max_surfaces: usize,
+}
+
+impl HostProfile {
+    /// A host of `columns` by `rows` cells, each `cell_size` pixels large.
+    pub const fn new(columns: u16, rows: u16, cell_size: PixelSize) -> Self {
+        Self {
+            columns,
+            rows,
+            cell_size,
+            clock: ClockMode::Realtime,
+            color_scheme: None,
+            palette: None,
+            max_surfaces: 1,
+        }
+    }
+}

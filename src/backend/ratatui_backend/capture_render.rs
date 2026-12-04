@@ -3,32 +3,18 @@ use std::cell::{Cell, RefCell};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Position;
-use ratatui::style::Modifier;
 
 use crate::app::ContrastPolicy;
 use crate::app::caret::active_caret;
-use crate::capture::{
-    CapturedCell, CapturedFrame, CellModifiers, CursorShape, CursorState, UnderlineStyle,
-};
+use crate::capture::{CapturedCell, CapturedFrame, CursorShape, CursorState};
 use crate::core::node::{NodeId, NodeTree};
+use crate::host::{CellGrid, Cursor};
 use crate::style::{CaretShape, Rect, Style};
 use crate::widgets::TextAreaVimMode;
 
-use super::common::from_ratatui_color;
-use super::render::{RenderContext, build_join_index, render};
-
-fn convert_modifiers(modifier: Modifier) -> CellModifiers {
-    CellModifiers {
-        bold: modifier.contains(Modifier::BOLD),
-        dim: modifier.contains(Modifier::DIM),
-        italic: modifier.contains(Modifier::ITALIC),
-        underline: modifier
-            .contains(Modifier::UNDERLINED)
-            .then_some(UnderlineStyle::Single),
-        reverse: modifier.contains(Modifier::REVERSED),
-        strikethrough: modifier.contains(Modifier::CROSSED_OUT),
-    }
-}
+use super::cell_extras::CellExtras;
+use super::image_target::ImageTarget;
+use super::render::{RenderContext, build_join_index, render_then};
 
 /// Focus and pointer state for a headless capture.
 #[derive(Clone, Copy, Default)]
@@ -55,10 +41,18 @@ pub(crate) struct CaptureInteraction<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct RenderedBuffer {
     pub buffer: ratatui::buffer::Buffer,
+    pub extras: CellExtras,
     pub cursor: Option<Position>,
 }
 
+impl RenderedBuffer {
+    fn grid(&self) -> CellGrid<'_> {
+        CellGrid::new(&self.buffer, &self.extras)
+    }
+}
+
 /// Render `tree` headlessly and hand back the raw buffer.
+#[cfg(all(test, feature = "terminal"))]
 pub(crate) fn render_to_buffer_with_interaction(
     tree: &NodeTree,
     viewport: Rect,
@@ -72,9 +66,18 @@ pub(crate) fn render_to_buffer_with_interaction(
         interaction,
         effect_phase,
         screen_background,
-        None,
-        None,
+        HeadlessPaint::default(),
     )
+}
+
+/// What a headless paint covers, and where its images go.
+#[derive(Default)]
+struct HeadlessPaint<'a> {
+    regions: Option<&'a [Rect]>,
+    /// Prepares the destination before rendering, for a caller reproducing the incremental path's
+    /// scratch-buffer seeding. `None` everywhere but its tests.
+    seed: Option<&'a dyn Fn(&mut ratatui::buffer::Buffer)>,
+    images: ImageTarget,
 }
 
 fn render_headless(
@@ -83,10 +86,7 @@ fn render_headless(
     interaction: CaptureInteraction,
     effect_phase: u64,
     screen_background: Option<ratatui::style::Style>,
-    regions: Option<&[Rect]>,
-    // Prepares the destination before rendering, for a caller reproducing the incremental path's
-    // scratch-buffer seeding. `None` everywhere but its tests.
-    seed: Option<&dyn Fn(&mut ratatui::buffer::Buffer)>,
+    paint: HeadlessPaint<'_>,
 ) -> RenderedBuffer {
     let CaptureInteraction {
         focused,
@@ -133,24 +133,27 @@ fn render_headless(
         paint_glyph_caches: None,
         copy_feedback,
         copy_feedback_style: Style::default(),
+        extras: Default::default(),
+        images: paint.images.clone(),
     };
 
     let _screen_bg_scope =
         crate::backend::ratatui_backend::common::push_render_screen_background(screen_background);
 
-    draw_offscreen(viewport, &ctx, regions, seed)
+    draw_offscreen(viewport, &ctx, paint.regions, paint.seed, |_| {})
 }
 
 /// Draw `ctx` into an off-screen buffer of `viewport`'s size.
 ///
 /// Ambient render scopes (screen background, host palette, highlight, animation registry) are the
 /// caller's: the live runner installs its own around a draw, and a capture of that draw has to
-/// see the same ones.
+/// see the same ones. `over` draws on top of a whole frame.
 fn draw_offscreen(
     viewport: Rect,
     ctx: &RenderContext<'_>,
     regions: Option<&[Rect]>,
     seed: Option<&dyn Fn(&mut ratatui::buffer::Buffer)>,
+    over: impl FnOnce(&mut ratatui::buffer::Buffer),
 ) -> RenderedBuffer {
     #[cfg(feature = "terminal")]
     let _presentation = crate::widgets::presentation::PresentationScope::suspend();
@@ -164,15 +167,37 @@ fn draw_offscreen(
             }
             match regions {
                 Some(regions) => super::render::render_regions(frame, ctx, regions),
-                None => render(frame, ctx),
+                None => render_then(frame, ctx, |frame| over(frame.buffer_mut())),
             }
         })
         .expect("capture render should succeed");
 
     RenderedBuffer {
         buffer: terminal.backend().buffer().clone(),
+        extras: ctx.extras.take(),
         cursor: ctx.cursor_position.get(),
     }
+}
+
+/// The whole frame `ctx` paints, to hold a partial paint to.
+#[cfg(test)]
+pub(crate) fn paint_offscreen(
+    area: ratatui::layout::Rect,
+    ctx: &RenderContext<'_>,
+) -> RenderedBuffer {
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: area.width,
+        h: area.height,
+    };
+    let ctx = RenderContext {
+        paint_glyph_caches: ctx.paint_glyph_caches.clone(),
+        extras: Default::default(),
+        images: Default::default(),
+        ..*ctx
+    };
+    draw_offscreen(viewport, &ctx, None, None, |_| {})
 }
 
 /// Capture what the live runner draws with `ctx`, as a [`CapturedFrame`].
@@ -186,11 +211,14 @@ pub(crate) fn capture_live_frame(
     viewport: Rect,
     ctx: &RenderContext<'_>,
     vim_mode: Option<TextAreaVimMode>,
-    overlay: impl FnOnce(&mut RenderedBuffer),
+    overlay: impl FnOnce(&mut ratatui::buffer::Buffer) -> bool,
 ) -> CapturedFrame {
+    let images = ImageTarget::capture();
     let ctx = RenderContext {
         images_enabled: false,
         paint_glyph_caches: ctx.paint_glyph_caches.clone(),
+        extras: Default::default(),
+        images: images.clone(),
         ..*ctx
     };
     captured_frame(
@@ -199,9 +227,15 @@ pub(crate) fn capture_live_frame(
         ctx.focused,
         ctx.static_caret_node,
         vim_mode,
+        &images,
         || {
-            let mut rendered = draw_offscreen(viewport, &ctx, None, None);
-            overlay(&mut rendered);
+            let mut hides_caret = false;
+            let mut rendered = draw_offscreen(viewport, &ctx, None, None, |buffer| {
+                hides_caret = overlay(buffer);
+            });
+            if hides_caret {
+                rendered.cursor = None;
+            }
             rendered
         },
     )
@@ -227,8 +261,10 @@ pub(crate) fn render_regions_to_buffer_with_interaction(
         interaction,
         effect_phase,
         screen_background,
-        Some(regions),
-        None,
+        HeadlessPaint {
+            regions: Some(regions),
+            ..HeadlessPaint::default()
+        },
     )
 }
 
@@ -252,8 +288,11 @@ pub(crate) fn render_regions_over_seeded_buffer(
         interaction,
         0,
         None,
-        Some(regions),
-        Some(seed),
+        HeadlessPaint {
+            regions: Some(regions),
+            seed: Some(seed),
+            ..HeadlessPaint::default()
+        },
     )
 }
 
@@ -264,19 +303,25 @@ pub(crate) fn render_to_captured_frame_with_interaction(
     effect_phase: u64,
     screen_background: Option<ratatui::style::Style>,
 ) -> CapturedFrame {
+    let images = ImageTarget::capture();
     captured_frame(
         tree,
         viewport,
         interaction.focused,
         interaction.static_caret_node,
         interaction.vim_mode,
+        &images,
         || {
-            render_to_buffer_with_interaction(
+            render_headless(
                 tree,
                 viewport,
                 interaction,
                 effect_phase,
                 screen_background,
+                HeadlessPaint {
+                    images: images.clone(),
+                    ..HeadlessPaint::default()
+                },
             )
         },
     )
@@ -289,53 +334,46 @@ fn captured_frame(
     focused: Option<NodeId>,
     static_caret_node: Option<NodeId>,
     vim_mode: Option<TextAreaVimMode>,
+    target: &ImageTarget,
     render: impl FnOnce() -> RenderedBuffer,
 ) -> CapturedFrame {
-    #[cfg(feature = "terminal-images")]
-    let (rendered, drawn_images) = super::renderers::image::record_capture_images(render);
-    #[cfg(not(feature = "terminal-images"))]
     let rendered = render();
     let area = *rendered.buffer.area();
     let mut cells = Vec::with_capacity(usize::from(area.width) * usize::from(area.height));
 
-    for y in 0..area.height {
-        for x in 0..area.width {
-            let cell = &rendered.buffer[(x, y)];
+    for row in rendered.grid().rows() {
+        for cell in row {
+            let modifiers = cell.modifiers();
             cells.push(CapturedCell {
-                symbol: cell.symbol().to_owned(),
-                fg: from_ratatui_color(cell.fg),
-                bg: from_ratatui_color(cell.bg),
-                underline_color: from_ratatui_color(cell.underline_color),
-                modifiers: convert_modifiers(cell.modifier),
+                // A wide glyph's second cell holds a space, as Ratatui leaves it.
+                symbol: if cell.is_continuation() || modifiers.hidden {
+                    " ".to_owned()
+                } else {
+                    cell.symbol().to_owned()
+                },
+                fg: cell.fg(),
+                bg: cell.bg(),
+                underline_color: cell.underline_color(),
+                modifiers,
             });
         }
     }
 
     #[cfg(feature = "terminal-images")]
-    let images = captured_images(&mut cells, area.width, drawn_images);
+    let images = captured_images(&mut cells, area.width, target.captured());
     #[cfg(not(feature = "terminal-images"))]
-    let images = Vec::new();
+    let images = {
+        let _ = target;
+        Vec::new()
+    };
 
-    let caret = active_caret(tree, focused, static_caret_node, vim_mode);
-    let cursor = rendered.cursor.map(|pos| {
-        let cursor = CursorState::new(pos.x, pos.y);
-        match caret {
-            // `TerminalDefault` defers to a terminal the capture does not have, so it keeps the
-            // default steady block (or steady bar when preserved statically).
-            Some((caret, is_static)) if !caret.shape.is_terminal_default() => cursor
-                .shape(match caret.shape {
-                    CaretShape::Bar => CursorShape::Bar,
-                    CaretShape::Underline => CursorShape::Underline,
-                    CaretShape::Block | CaretShape::TerminalDefault => CursorShape::Block,
-                })
-                .blinking(caret.blinking && !is_static)
-                .color(caret.color),
-            Some((caret, true)) => cursor
-                .shape(CursorShape::Bar)
-                .blinking(false)
-                .color(caret.color),
-            Some((caret, false)) => cursor.color(caret.color),
-            None => cursor,
+    let cursor = rendered.cursor.map(|position| {
+        let cursor = frame_cursor(tree, focused, static_caret_node, vim_mode, position);
+        // A shape left to the host is a steady block in a capture, which has no host.
+        let state = CursorState::new(cursor.column, cursor.row).color(cursor.color);
+        match cursor.shape {
+            Some(shape) => state.shape(shape).blinking(cursor.blinking),
+            None => state,
         }
     });
 
@@ -347,6 +385,28 @@ fn captured_frame(
         cursor,
         images,
     }
+}
+
+/// The cursor a frame shows at `position`, with the look of the caret that asked for it.
+pub(crate) fn frame_cursor(
+    tree: &NodeTree,
+    focused: Option<NodeId>,
+    static_caret_node: Option<NodeId>,
+    vim_mode: Option<TextAreaVimMode>,
+    position: Position,
+) -> Cursor {
+    let mut cursor = Cursor::new(position.x, position.y);
+    if let Some((caret, is_static)) = active_caret(tree, focused, static_caret_node, vim_mode) {
+        cursor.shape = match caret.shape {
+            CaretShape::Bar => Some(CursorShape::Bar),
+            CaretShape::Underline => Some(CursorShape::Underline),
+            CaretShape::Block => Some(CursorShape::Block),
+            CaretShape::TerminalDefault => is_static.then_some(CursorShape::Bar),
+        };
+        cursor.blinking = caret.blinking && !is_static;
+        cursor.color = caret.color;
+    }
+    cursor
 }
 
 /// Turn the images drawn during a capture into the frame's image layer.

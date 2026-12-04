@@ -88,13 +88,7 @@ fn execute_keyboard(
         AutomationStepKind::Type(text) => {
             for ch in text.chars() {
                 ensure_operation_active(host)?;
-                send_key_and_settle(
-                    host,
-                    KeyEvent {
-                        code: KeyCode::Char(ch),
-                        mods: KeyMods::NONE,
-                    },
-                )?;
+                send_key_and_settle(host, KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))?;
             }
         }
         _ => unreachable!("keyboard dispatcher received a non-keyboard operation"),

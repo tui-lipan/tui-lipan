@@ -41,9 +41,19 @@ fn picker_state() -> &'static RwLock<Picker> {
     PICKER.get_or_init(|| RwLock::new(Picker::halfblocks()))
 }
 
+#[cfg(not(test))]
 fn render_suspend_until() -> &'static RwLock<Option<Instant>> {
     static SUSPEND_UNTIL: OnceLock<RwLock<Option<Instant>>> = OnceLock::new();
     SUSPEND_UNTIL.get_or_init(|| RwLock::new(None))
+}
+
+/// A test's own: what one test suspends must not reach another.
+#[cfg(test)]
+fn render_suspend_until() -> &'static RwLock<Option<Instant>> {
+    thread_local! {
+        static UNTIL: &'static RwLock<Option<Instant>> = Box::leak(Box::default());
+    }
+    UNTIL.with(|until| *until)
 }
 
 /// Whether [`init_image_picker`] got its font size from the host rather than guessing.
@@ -190,6 +200,7 @@ fn query_picker() -> (Picker, bool) {
 }
 
 /// Forget the previous run's answer until this run's query replaces it.
+#[cfg(unix)]
 pub(crate) fn forget_queried_cell_size() {
     CELL_SIZE_QUERIED.store(false, std::sync::atomic::Ordering::Release);
 }

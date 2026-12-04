@@ -70,7 +70,7 @@ impl CellRun {
 }
 
 /// Boolean modifier flags extracted from a rendered terminal cell.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CellModifiers {
     /// Bold text.
     pub bold: bool,
@@ -84,11 +84,13 @@ pub struct CellModifiers {
     pub reverse: bool,
     /// Strikethrough text.
     pub strikethrough: bool,
+    /// Text that is not to be shown. A capture reports its cells as spaces.
+    pub hidden: bool,
 }
 
 /// Shape of an underline, as `SGR 4:n` selects it.
 ///
-/// UI renders only produce [`Self::Single`]; terminal captures keep what the program asked for.
+/// Widgets draw [`Self::Single`]; a terminal pane keeps what its program asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnderlineStyle {
     /// One straight line (`SGR 4`).
@@ -585,7 +587,7 @@ impl CapturedFrame {
                     fg: cell.fg,
                     bg: cell.bg,
                     underline_color: cell.underline_color,
-                    modifiers: cell.modifiers.clone(),
+                    modifiers: cell.modifiers,
                 }),
             }
             x += span;

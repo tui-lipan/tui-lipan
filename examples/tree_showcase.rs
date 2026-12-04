@@ -919,10 +919,7 @@ mod tests {
         backend.render();
         assert!(backend.focus_key(&"showcase-tree".into()));
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
             .unwrap();
         backend.render();
         assert_eq!(backend.state().last_path.as_deref(), Some("/demo/project"));

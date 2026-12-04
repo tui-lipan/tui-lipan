@@ -9,7 +9,17 @@ pub(super) fn render_row<E: TerminalEngine>(
     palette: &TerminalColorPalette,
     decorations: &[TerminalDecoration],
 ) -> Option<Vec<(u16, u16, Span)>> {
-    let absolute = viewport_row_line(engine, engine.display_offset(), row)?;
+    render_row_at(engine, engine.display_offset(), row, palette, decorations)
+}
+
+pub(super) fn render_row_at<E: TerminalEngine>(
+    engine: &E,
+    display_offset: usize,
+    row: usize,
+    palette: &TerminalColorPalette,
+    decorations: &[TerminalDecoration],
+) -> Option<Vec<(u16, u16, Span)>> {
+    let absolute = viewport_row_line(engine, display_offset, row)?;
     let grid = engine.row(absolute);
     let mut cells = grid
         .cells()

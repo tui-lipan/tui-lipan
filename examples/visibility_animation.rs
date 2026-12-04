@@ -469,10 +469,7 @@ mod tests {
     use tui_lipan::TestBackend;
     fn key(backend: &mut TestBackend<Studio>, character: char) {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(character),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(character), KeyMods::NONE))
             .unwrap();
         backend.pump().unwrap();
     }

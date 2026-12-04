@@ -285,10 +285,7 @@ mod tests {
     use super::handle_key;
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn reconcile_graph(graph: Graph) -> NodeTree {

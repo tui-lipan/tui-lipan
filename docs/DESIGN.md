@@ -68,6 +68,7 @@ Primary runtime modules:
 | Overlay state and routing | `src/overlay.rs`, app runner overlay handlers |
 | Internal terminal backend | `src/backend/ratatui_backend/` |
 | Headless test runtime | `src/test_backend.rs` |
+| Host API | `src/host/` |
 | Widgets | `src/widgets/` |
 | Styling and themes | `src/style/` |
 
@@ -154,6 +155,12 @@ Keyboard flow:
 - Keys and pastes already queued behind one being handled (an unbracketed paste, key
   repeat, scripted input) each run their update and reconcile the tree, but the draw waits
   for the last of them, within a few milliseconds, so a burst presents one frame.
+- Messages are processed within a time budget per pass. When some are left, the pass goes on to
+  input and drawing, its frame is paced, and messages of other threads stay in their channel.
+- Input does not wait for that budget. It is handled before more messages are taken, after those
+  the last input sent. The messages it sends, and those they send, are then taken whatever the
+  budget, and the frame that answers it is drawn before any more are. Drawing takes only the
+  messages rendering sent.
 
 Mouse flow:
 
@@ -255,6 +262,68 @@ Render invalidation has three broad levels:
 Renderer responsibilities include clipping, overlay clears, chrome frames,
 scrollbars, and widget-specific painting.
 
+### Frame contract
+
+A draw paints into Ratatui's buffer, and the paint goes into the runner's `Presentation`
+(`src/app/presentation.rs`): the retained frame, what of it the host has not shown, and the
+presentation tokens that wait for that. Frames are handed out under a generation
+([`host::PresentationFrame`](hosting.md)). The terminal answers `Presented` only when the flush
+succeeded and nothing of the frame was discarded, and `Lost` otherwise. Image uploads and retired
+placements wait for the same flush.
+
+`host::CellGrid` reads Ratatui's buffer in place. On a full 400x120 frame, reading every cell
+takes about 0.25 ms and copying it into a buffer of our own about 0.4 ms, so there is no second
+buffer.
+
+Underline shapes, a pane's underline colors and OSC 8 links do not fit a Ratatui cell, and no
+terminal is sent them. `cell_extras.rs` keeps them:
+
+- While painting, they travel inside the cell in unused modifier bits, so whatever moves, blends,
+  copies or overwrites a cell takes them along. A link is kept by position and holds only while
+  the cell keeps its mark and its glyph.
+- `render` and `render_regions` settle them into a sparse table and clear the bits before
+  anything diffs the buffer.
+- `RetainedFrame` owns cells and table after that. Scrolls and partial paints go through it, and
+  it records damage by comparing.
+
+#### Images
+
+A paint is told where its images go (`image_target.rs`), and leaves them there when it ends:
+
+- A terminal backend gets the native graphics scene of the terminal panes that qualify for Kitty
+  placements: exact pixel geometry, a measured cell size, no overlap within a z plane, at most 512
+  regions. Everything else is composed into cells. The scene is committed when the flush succeeds.
+- A host that draws images itself gets all of them, with none of those rules. The paint marks the
+  cells an image covers, so that what is painted later over a cell hides the image there, and
+  restores their text at the end (`renderers/image/host_scene.rs`). `HostImages` keeps the scene
+  across partial paints and names its sources. A partial paint that cannot tell where an image shows
+  asks for a complete one.
+- A capture gets the pictures.
+
+In tests, every partial paint is compared with a full one, and every frame's damage is applied to
+what the previous frame showed.
+
+### Hosted runtime state
+
+Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,
+keymap state, clocks, animation registries, clipboard replies, host services, window and drag
+requests, image scenes, presentation generations, and wakeups per app. Host callbacks can drive
+another app on that thread.
+
+| Shared state | Behavior with multiple hosted apps |
+| --- | --- |
+| `HOSTED` in terminal handoff | Counts live hosted apps on the thread. Construction acquires a guard before component code runs. Teardown releases it after unmount and destructors. |
+| DevTools log context and suppression | Scoped to the active runtime and restored on return. Commands carry a weak subscription on workers. A disabled or dropped window has no active sink. The single terminal runner owns the fallback subscription. Debug file and stderr output are process-wide. |
+| DevTools memo and view diagnostics | Scoped to the active app. A batch that reconciles ahead of a paint keeps its diagnostics until that app draws. |
+| Terminal input, handoff and console modes | The input coordinator and its handoff slot, startup response buffer, terminal palette and capability probes, keyboard and pixel-mouse modes, panic restoration, job control, and terminal drag registrations belong to the attached TTY. Hosted input and services bypass them. |
+| Terminal graphics picker, protocol encoder and presentation staging | The picker and pause state, protocol-ready wake and epoch, native IDs and retirements, and Kitty upload, placement and composition scratch serve terminal output. Hosted draws use the runner's own image target and cell size. |
+| Draw and layout scratch | Render palettes, backgrounds, highlights, caret placement, preedit and its text line, animation registry and paint areas, terminal presentation token collector, glyph memo, layout context, image cell size, and drag collapse hint are scoped to a paint or reconcile. An inner scope restores its caller's state. |
+| Layout, source, syntax, font and widget caches | Shared by input key or used as scratch for one operation. This includes document and diff data, image dimensions and decode invalidation, glyphs, sparkline geometry, syntax sets, effect replay buffers, and the default theme and keymap. Cache eviction can change reuse. |
+| Native and Web task executors and timers | Shared workers carry each command's runtime and scope. Keyed cancellation and controlled-clock timers use runtime identity. |
+| Shared-memory and file snapshot staging | Pools, budgets, deferred deletion and unique filenames manage shared process resources. Each image retains its own lease. |
+| Identity counters and deferred callbacks | Runtime, terminal stream, file and text sentinel counters assign unique IDs. Deferred text metadata callbacks are looked up by their operation's token. |
+| Diagnostic counters | Mouse, terminal graphics, allocation and cache counters are deliberate aggregates at process or thread level. The runner does not use them to schedule a window. |
+
 ## Overlays
 
 Overlay primitives are implemented as portal-style roots plus centralized overlay
@@ -275,9 +344,13 @@ generations around that core:
 RuntimeCore<C>
       |
 SessionEngine<C>
-      +-- AppRunner
-      +-- TestBackend / WebTerminal
-      +-- AutomationSession
+      |
+AppRunner<C>
+      +-- the terminal's loop
+      +-- HostedApp
+      +-- TestBackend
+            +-- AutomationSession
+            +-- WebTerminal
 ```
 
 Typed `AutomationStep` values are the operation boundary. Scripts, recordings,
@@ -293,9 +366,9 @@ runtime timer deadlines, and command output on the same UI thread.
 
 ## Testing
 
-`TestBackend` provides a headless runtime that exercises the same message queue,
-scoped routing, nested expansion, reconciliation, and command-drain behavior used
-by real apps. Prefer it for deterministic component tests that should not enter
+`TestBackend` drives the `AppRunner` a real app runs on, one call at a time: input
+goes through its dispatch, and frames through its reconciliation. It differs in that
+nothing happens between calls, and that every frame rebuilds the view. Prefer it for deterministic component tests that should not enter
 terminal raw mode.
 
 ## Architectural Invariants

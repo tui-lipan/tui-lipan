@@ -135,6 +135,12 @@ pub(crate) fn take_background_stop() -> bool {
     STOPPED_IN_BACKGROUND.swap(false, Ordering::SeqCst)
 }
 
+/// Whether the runner has a request to take at its next frame boundary, such as one it failed to
+/// carry out.
+pub(crate) fn request_pending() -> bool {
+    SUSPEND_REQUESTED.load(Ordering::SeqCst) || STOPPED_IN_BACKGROUND.load(Ordering::SeqCst)
+}
+
 /// Whether a background stop has released the terminal and the runner has not
 /// taken it back yet. Frame output must not reach the terminal meanwhile.
 pub(crate) fn terminal_released() -> bool {
@@ -220,6 +226,14 @@ pub(crate) struct StopSignalGuard {
 }
 
 impl StopSignalGuard {
+    /// Whether a request wakes the runner, which may stop being so. It has to be looked for otherwise.
+    pub(crate) fn wakes(&self) -> bool {
+        cfg_select! {
+            all(unix, not(target_arch = "wasm32")) => request_wake::works(),
+            _ => true,
+        }
+    }
+
     #[cfg(test)]
     fn installed(&self) -> bool {
         cfg_select! {
@@ -235,6 +249,8 @@ impl Drop for StopSignalGuard {
         if let Some(previous) = &self.previous {
             restore_dispositions(STOP_SIGNALS, previous, STOP_SIGNALS.len());
         }
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        request_wake::set(None);
         RUNNER_TERMIOS_SAVED.store(false, Ordering::SeqCst);
         SUSPEND_REQUESTED.store(false, Ordering::SeqCst);
         STOPPED_IN_BACKGROUND.store(false, Ordering::SeqCst);
@@ -246,7 +262,13 @@ impl Drop for StopSignalGuard {
 ///
 /// `uses_alternate_screen` must match the running surface: a background stop
 /// leaves the alternate screen only when the app entered it.
-pub(crate) fn install_stop_handler(uses_alternate_screen: bool) -> StopSignalGuard {
+///
+/// `wake` is told of each request, unless the guard says it
+/// [cannot be](StopSignalGuard::wakes).
+pub(crate) fn install_stop_handler(
+    uses_alternate_screen: bool,
+    wake: &crate::callback::CommandWake,
+) -> StopSignalGuard {
     USES_ALTERNATE_SCREEN.store(uses_alternate_screen, Ordering::SeqCst);
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     {
@@ -261,12 +283,14 @@ pub(crate) fn install_stop_handler(uses_alternate_screen: bool) -> StopSignalGua
                 && libc::tcgetattr(libc::STDIN_FILENO, (*RUNNER_TERMIOS.0.get()).as_mut_ptr()) == 0
         };
         RUNNER_TERMIOS_SAVED.store(saved, Ordering::SeqCst);
+        request_wake::set(Some(wake.clone()));
         StopSignalGuard {
             previous: install_runner_dispositions(STOP_SIGNALS),
         }
     }
     #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
     {
+        let _ = wake;
         StopSignalGuard {}
     }
 }
@@ -282,22 +306,153 @@ pub(crate) fn stop_until_continued() {
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     {
         set_stop_dispositions(StopDispositions::Default);
-        // SAFETY: `killpg(0, …)` targets the caller's own process group and
-        // takes no pointers. It returns once we are continued (`SIGCONT`).
+        // SAFETY: `killpg(0, …)` targets the caller's own process group, `pthread_kill` this
+        // thread, and neither takes pointers.
         #[allow(unsafe_code)]
         unsafe {
-            libc::killpg(0, libc::SIGTSTP)
+            // Any thread of ours may get it, at any time after this returns, and the runner's
+            // handler would take it for another request once that is back in place.
+            libc::killpg(0, libc::SIGTSTP);
+            // This thread gets this one before the call returns, which it does once we are
+            // continued (`SIGCONT`). That discards the other if nobody has taken it yet; when there
+            // is nothing to stop for, as in an orphaned process group, this thread takes both.
+            libc::pthread_kill(libc::pthread_self(), libc::SIGTSTP);
         };
         set_stop_dispositions(StopDispositions::Runner);
     }
 }
 
-/// `SIGTSTP` handler: an atomic store is all it does, because that is one of
-/// the few things a signal handler may safely do. The terminal work happens
-/// later, on the runner's own thread.
+/// `SIGTSTP` handler: it stores an atomic and wakes the runner, which is about all a signal handler
+/// may safely do. The terminal work happens later, on the runner's own thread.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 extern "C" fn note_stop_request(_signal: libc::c_int) {
     SUSPEND_REQUESTED.store(true, Ordering::SeqCst);
+    preserving_errno(request_wake::from_handler);
+}
+
+/// Wakes the runner for a request a signal handler made.
+///
+/// A handler may write to a pipe but not take a lock or send on a channel. A thread that lives as
+/// long as the process reads the other end and does the rest, and the pipe is never closed, so a
+/// handler cannot write to a descriptor that has become something else.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+mod request_wake {
+    use std::io::{self, Read};
+    use std::os::fd::IntoRawFd as _;
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::{Mutex, Once};
+
+    use crate::callback::CommandWake;
+
+    static PIPE: AtomicI32 = AtomicI32::new(-1);
+    static WAKE: Mutex<Option<CommandWake>> = Mutex::new(None);
+
+    /// Wake `wake` from here on, as long as that [works](works).
+    pub(super) fn set(wake: Option<CommandWake>) {
+        static STARTED: Once = Once::new();
+        STARTED.call_once(|| {
+            if super::errno::KNOWN {
+                let _ = start();
+            }
+        });
+        *slot() = wake;
+    }
+
+    /// Whether a request wakes anyone.
+    pub(super) fn works() -> bool {
+        PIPE.load(Ordering::SeqCst) >= 0
+    }
+
+    fn slot() -> std::sync::MutexGuard<'static, Option<CommandWake>> {
+        WAKE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn start() -> io::Result<()> {
+        let (reader, writer) = UnixStream::pair()?;
+        writer.set_nonblocking(true)?;
+        // Before there is a reader, which takes it back when it ends.
+        PIPE.store(writer.into_raw_fd(), Ordering::SeqCst);
+        let reading = std::thread::Builder::new()
+            .name("tui-lipan-signals".into())
+            .spawn(move || {
+                relay(reader, notify);
+                // Nobody is woken any more. Whoever waits to be looks for requests instead.
+                PIPE.store(-1, Ordering::SeqCst);
+                notify();
+            });
+        if reading.is_err() {
+            PIPE.store(-1, Ordering::SeqCst);
+        }
+        reading.map(|_| ())
+    }
+
+    /// Call `notify` for what `reader` has, until it can have no more. A signal ends a read, and
+    /// signals are what this is about.
+    fn relay(mut reader: impl Read, notify: impl Fn()) {
+        let mut buffer = [0; 16];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => return,
+                Ok(_) => notify(),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    fn notify() {
+        let wake = slot().clone();
+        if let Some(wake) = wake {
+            wake.notify();
+        }
+    }
+
+    /// Async-signal-safe. Full means a wake is under way already.
+    pub(super) fn from_handler() {
+        let pipe = PIPE.load(Ordering::SeqCst);
+        if pipe >= 0 {
+            // SAFETY: the descriptor is never closed, and the buffer is one byte long.
+            #[allow(unsafe_code)]
+            unsafe {
+                libc::write(pipe, [0u8].as_ptr().cast(), 1)
+            };
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::cell::Cell;
+        use std::collections::VecDeque;
+
+        use super::*;
+
+        struct Reads(VecDeque<io::Result<usize>>);
+
+        impl Read for Reads {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.0.pop_front().unwrap_or(Ok(0))
+            }
+        }
+
+        #[test]
+        fn an_interrupted_read_is_no_end_to_waking() {
+            let interrupted = || Err(io::ErrorKind::Interrupted.into());
+            let reads = [
+                interrupted(),
+                Ok(1),
+                interrupted(),
+                interrupted(),
+                Ok(3),
+                Err(io::ErrorKind::BrokenPipe.into()),
+                Ok(1),
+            ];
+            let woken = Cell::new(0);
+            relay(Reads(reads.into()), || woken.set(woken.get() + 1));
+            assert_eq!(woken.get(), 2);
+        }
+    }
 }
 
 /// `SIGTTIN`/`SIGTTOU` handler: we have lost the terminal while its modes are
@@ -482,6 +637,7 @@ fn release_and_stop_body() {
     }
     STOPPED_IN_BACKGROUND.store(true, Ordering::SeqCst);
     RELEASE_IN_PROGRESS.store(false, Ordering::SeqCst);
+    request_wake::from_handler();
 }
 
 /// Whether our process group owns the terminal. A stdout that is not a
@@ -683,7 +839,7 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert!(!take_suspend_request(), "no request is pending initially");
 
-        let guard = install_stop_handler(true);
+        let guard = install_stop_handler(true, &Default::default());
         assert_eq!(
             guard.installed(),
             SUPPORTED,
@@ -747,7 +903,7 @@ mod tests {
         );
         assert_eq!([libc::SIGTSTP, libc::SIGTTIN].map(disposition), before);
 
-        let guard = install_stop_handler(true);
+        let guard = install_stop_handler(true, &Default::default());
         assert!(guard.installed());
         assert_eq!(disposition(libc::SIGTTIN), runner);
         assert_eq!(disposition(libc::SIGTTOU), runner);

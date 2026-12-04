@@ -3840,13 +3840,13 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(' '),
-                    mods: KeyMods {
+                .send_key(KeyEvent::new(
+                    KeyCode::Char(' '),
+                    KeyMods {
                         alt: true,
                         ..KeyMods::NONE
-                    },
-                })
+                    }
+                ))
                 .expect("Alt+Space should dispatch"),
             "Alt+Space should be handled by the WM"
         );
@@ -3867,13 +3867,13 @@ mod tests {
 
     #[test]
     fn shifted_workspace_symbols_request_move_semantics() {
-        let key = KeyEvent {
-            code: KeyCode::Char('!'),
-            mods: KeyMods {
+        let key = KeyEvent::new(
+            KeyCode::Char('!'),
+            KeyMods {
                 alt: true,
                 ..KeyMods::NONE
             },
-        };
+        );
 
         assert_eq!(workspace_key(key), Some((0, true)));
     }
@@ -3960,13 +3960,13 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('t'),
-                    mods: KeyMods {
+                .send_key(KeyEvent::new(
+                    KeyCode::Char('t'),
+                    KeyMods {
                         alt: true,
                         ..KeyMods::NONE
-                    },
-                })
+                    }
+                ))
                 .expect("Alt+T should dispatch"),
             "Alt+T should be handled by the WM"
         );
@@ -3993,13 +3993,13 @@ mod tests {
 
         assert!(
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('f'),
-                    mods: KeyMods {
+                .send_key(KeyEvent::new(
+                    KeyCode::Char('f'),
+                    KeyMods {
                         alt: true,
                         ..KeyMods::NONE
-                    },
-                })
+                    }
+                ))
                 .expect("Alt+F should dispatch"),
             "Alt+F should be handled by the WM"
         );

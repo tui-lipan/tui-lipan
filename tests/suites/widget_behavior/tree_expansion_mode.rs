@@ -111,10 +111,7 @@ fn backend(composed: bool, controlled: bool) -> TestBackend<ExpansionTree> {
 }
 fn key(backend: &mut TestBackend<ExpansionTree>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .unwrap();
     backend.render();
 }

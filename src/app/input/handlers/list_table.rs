@@ -344,14 +344,11 @@ mod tests {
     use crate::widgets::{List, ListEvent, ListItem, Table, TableEvent, TableRow};
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            mods: KeyMods::default(),
-        }
+        KeyEvent::new(code, KeyMods::default())
     }
 
     fn chord(code: KeyCode, mods: KeyMods) -> KeyEvent {
-        KeyEvent { code, mods }
+        KeyEvent::new(code, mods)
     }
 
     fn reconcile_list(list: List) -> (NodeTree, crate::core::node::NodeId) {
@@ -621,7 +618,7 @@ mod tests {
             },
             (),
         );
-        backend.core.ctx.command_registry().register(
+        backend.runner.core.ctx.command_registry().register(
             CommandEntry::builder("app.next_tab")
                 .shortcut(KeyBinding::from_str("ctrl-pagedown").expect("binding"))
                 .handler(Callback::new({
@@ -631,6 +628,7 @@ mod tests {
                 .build(),
         );
         let list_id = backend
+            .runner
             .core
             .tree
             .iter()

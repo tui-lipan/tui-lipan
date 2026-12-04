@@ -48,6 +48,7 @@ pub mod debug;
 #[cfg(feature = "devtools")]
 pub(crate) mod devtools;
 pub mod dnd;
+pub mod host;
 pub mod input;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
@@ -208,8 +209,9 @@ pub use crate::automation::{
     AutomationSession, AutomationSnapshot, AutomationStep, AutomationStepResult, Checkpoint,
     CheckpointArtifact, CheckpointBaseline, CheckpointFormat, CheckpointSink, ClockMode,
     FocusDirection as AutomationFocusDirection, IdleReport, Selector, SelectorMatch,
-    SemanticAction, SemanticChecked, SemanticNode, SemanticRole, SemanticTree, SemanticValue,
-    ValueSensitivity, WaitCondition,
+    SemanticAction, SemanticChecked, SemanticLive, SemanticNode, SemanticNodeId, SemanticRange,
+    SemanticRole, SemanticText, SemanticTextLine, SemanticTextPosition, SemanticTree,
+    SemanticValue, ValueSensitivity, WaitCondition,
 };
 pub use crate::callback::{BusyGuard, Callback, CancellationToken, CommandLink, KeyHandler, Link};
 pub use crate::capture::{
@@ -231,8 +233,9 @@ pub use crate::core::component::{
 pub use crate::core::context_value::ContextValue;
 pub use crate::core::element::{Element, IntoElement, Key};
 pub use crate::core::event::{
-    AltSide, KeyCode, KeyEvent, KeyMods, MouseDragEvent, MouseEvent, MouseMoveEvent,
-    MouseRegionEvent,
+    KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, KeyText, MediaKey, ModifierKey,
+    ModifierSide, ModifierSides, MouseDragEvent, MouseEvent, MouseMoveEvent, MouseRegionEvent,
+    PhysicalKey,
 };
 pub use crate::core::mask::CellMask;
 pub use crate::core::memo::Memo;
@@ -376,22 +379,23 @@ pub use crate::widgets::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, DamagedRow,
     ForwardedMouseEvent, GraphicsDamage, HistoryRead, HistoryReadError, HistoryReadFrame,
     HistoryReadRow, HistoryReadStep, KittyKeyboardFlags, ManagedTerminal, ManagedTerminalProps,
-    ManagedTerminalStatus, MouseEncoding, MouseMode, MouseModeState, MouseReportError,
-    MouseReportGeometry, PresentedTerminal, ProgramStatusCause, ProgramStatusEvent,
-    ProgramStatusRecord, ProgramStatusSnapshot, ProgramStatusState, ScrollbackLineage,
-    SemanticMark, SemanticMarkKind, Terminal, TerminalBuffer, TerminalCellSize,
+    ManagedTerminalStatus, ModifyOtherKeys, MouseEncoding, MouseMode, MouseModeState,
+    MouseReportError, MouseReportGeometry, PresentedTerminal, ProgramStatusCause,
+    ProgramStatusEvent, ProgramStatusRecord, ProgramStatusSnapshot, ProgramStatusState,
+    ScrollbackLineage, SemanticMark, SemanticMarkKind, Terminal, TerminalBuffer, TerminalCellSize,
     TerminalClipboardEvent, TerminalClipboardTarget, TerminalColorPalette, TerminalCommandPhase,
     TerminalContextMenuPolicy, TerminalCopyMode, TerminalDamage, TerminalDecoration,
-    TerminalHyperlink, TerminalInputEvent, TerminalInputKind, TerminalKeyModes, TerminalLinkEvent,
-    TerminalLinkKind, TerminalLogicalLine, TerminalMutation, TerminalPasteEvent,
+    TerminalHyperlink, TerminalInputEvent, TerminalInputKind, TerminalKeyEncoder, TerminalKeyModes,
+    TerminalLinkEvent, TerminalLinkKind, TerminalLogicalLine, TerminalMutation, TerminalPasteEvent,
     TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalPos,
     TerminalPresentationSubscription, TerminalPty, TerminalPtyConfig, TerminalPtyError,
     TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats, TerminalRenderSnapshot,
     TerminalScreen, TerminalScreenHandle, TerminalSelection, TerminalSelectionEvent,
-    TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition, TerminalViewport,
-    TerminalWorkingDirectory, TerminalWorkingDirectorySource, absolute_line, encode_mouse_event,
-    encode_paste, focus_sequences, from_viewport, key_event_to_bytes, mouse_event_to_bytes,
-    paste_sequences, rebase_selection, terminal_selection_text, to_viewport, viewport_row,
+    TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition, TerminalUnderline,
+    TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource, absolute_line,
+    encode_mouse_event, encode_paste, focus_sequences, from_viewport, key_event_to_bytes,
+    mouse_event_to_bytes, paste_sequences, rebase_selection, terminal_selection_text, to_viewport,
+    viewport_row,
 };
 #[cfg(feature = "big-text")]
 pub use crate::widgets::{BigFont, BigText, GlyphLayout, Shadow};

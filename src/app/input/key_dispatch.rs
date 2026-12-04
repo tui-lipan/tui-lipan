@@ -461,13 +461,13 @@ mod tests {
     }
 
     fn ctrl(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::default()
             },
-        }
+        )
     }
 
     struct Case {

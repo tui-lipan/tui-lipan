@@ -61,8 +61,8 @@ terminal passthrough (`examples/terminal_copy_mode.rs`).
 
 Event structs the framework passes to your callbacks are `#[non_exhaustive]`: read their fields,
 and add `..` to struct patterns (`|DropEvent { local_y, .. }|`). New fields can then be added
-without a source-breaking release. `KeyEvent` and `MouseEvent` are the exception: apps build them
-to drive `TestBackend` and custom backends, so they stay constructible.
+without a source-breaking release. Build a `KeyEvent` with `KeyEvent::new`. `MouseEvent` is the
+exception: apps build it to drive `TestBackend` and custom backends, so it stays constructible.
 
 ### `ListEvent`
 
@@ -654,30 +654,40 @@ Emitted by: `Component::on_key`, `KeyHandler`
 
 ```rust
 pub struct KeyEvent {
-    pub code: KeyCode,  // Char('a'), Enter, Esc, Tab, F(1), Up, Down, ...
-    pub mods: KeyMods,  // Modifier flags
-}
-
-pub struct KeyMods {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub alt_side: AltSide, // Unknown, Left, Right, Both
-    pub shift: bool,
-    pub super_key: bool,
+    pub code: KeyCode,                  // Char('a'), Enter, Esc, Tab, F(1), Up, CapsLock, Modifier(..), ...
+    pub mods: KeyMods,                  // ctrl, alt, shift, super_key, hyper, meta
+    pub kind: KeyEventKind,             // Press, Repeat, Release
+    pub physical: Option<PhysicalKey>,  // where the key is, whatever the layout (KeyA, Numpad5, ...)
+    pub unshifted: Option<char>,        // what it types without Shift, when that differs from `code`
+    pub text: KeyText,                  // what it typed, Shift and dead keys applied; empty for shortcuts
+    pub sides: ModifierSides,           // which side of each held modifier, when known
+    pub locks: KeyLocks,                // caps_lock, num_lock
 }
 ```
 
-`AltSide` is exported from the crate root (`tui_lipan::AltSide`). Enable
-`ctx.set_modifier_key_reporting(true)` while an overlay needs physical Alt identity, then disable
-it on close. Supported terminals supply standalone modifier reports; otherwise `alt_side` stays
-`Unknown`. Unix inline surfaces ignore the request until their reader supports associated text.
-Focus loss and reporting-mode changes clear the tracked sides. Reporting can pause while
-Shift is held so the host's Shift+drag selection survives; see [Components](components.md). Right
-Alt/AltGr is separate from left Alt. `key.left_alt_arrow()` maps left Alt+h/j/k/l to arrow codes,
-with no other modifiers. Generic `KeyBinding` strings such as `alt-j` continue to match either side.
+Build one with `KeyEvent::new(code, mods)` (a press with nothing else known) and the `with_*`
+methods. `code` is what the key means in the active layout with Shift applied, so `Shift+1` on a US
+layout is `Char('!')`; a keypad key has the code of what it types or does, and its `physical` key
+tells it came from the keypad. Use `physical` for shortcuts that depend on where a key is (`WASD`),
+not on what it types.
 
-Migration: explicit `KeyMods` literals must add `alt_side: AltSide::Unknown` or use
-`..KeyMods::NONE`. `KeyMods::ALT` represents Alt with an unknown physical side.
+Focus, key handlers and shortcuts see presses and repeats of text, editing, navigation and function
+keys (`KeyEvent::is_dispatched`). Releases, modifiers and lock keys on their own, and system and media
+keys reach only a focused terminal pane, whose program gets them when it asked for them, and a
+`Terminal::on_key` handler made with `KeyHandler::every_key_event`. A release of a key whose press
+ran a shortcut stays with the shortcut. A key that typed text no key code names, such as a composed
+`e` with an accent, is typed like `HostEvent::Text`. Sides and locks never change what a shortcut matches: `is_with` compares
+`code` and `mods` only.
+
+What a host fills in depends on it. A desktop window reports everything. A terminal reports kinds,
+lock states and keypad keys when it speaks the Kitty keyboard protocol, and never the physical key
+otherwise, nor sides except while modifier reporting is on: enable
+`ctx.set_modifier_key_reporting(true)` while an overlay needs physical modifier identity, then
+disable it on close. Unix inline surfaces ignore the request until their reader supports associated
+text. Focus loss and reporting-mode changes clear the tracked sides. Reporting can pause while Shift
+is held so the host's Shift+drag selection survives; see [Components](components.md).
+`key.left_alt_arrow()` maps left Alt+h/j/k/l to arrow codes, with no other modifiers. Generic
+`KeyBinding` strings such as `alt-j` match either side.
 
 Common pitfall: matching only `key.code` ignores modifiers. For example, `Ctrl+S` and `S`
 share the same `code`, so prefer key helpers that check both code and modifier state.

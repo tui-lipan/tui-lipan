@@ -1,56 +1,123 @@
 use std::time::Duration;
 
-use crate::core::node::{NodeKind, NodeTree};
+use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::widgets::{ScrollEvent, ScrollMetrics, ScrollWheelBehavior, calc_scroll_view_window};
 
-pub(crate) fn tick_tree_animations(tree: &mut NodeTree, dt: Duration) -> (bool, bool, bool) {
-    let (changed, needs_paint, needs_layout) = tick_animated_widgets(tree, dt);
-    let (scroll_changed, scroll_needs_paint, scroll_needs_layout) = tick_smooth_scrolls(tree, dt);
-    (
-        changed || scroll_changed,
-        needs_paint || scroll_needs_paint,
-        needs_layout || scroll_needs_layout,
-    )
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AnimationTickOutcome {
+    pub(crate) changed: bool,
+    pub(crate) surface_motion_only: bool,
+    pub(crate) needs_paint: bool,
+    pub(crate) needs_layout: bool,
 }
 
-pub(crate) fn tick_animated_widgets(tree: &mut NodeTree, dt: Duration) -> (bool, bool, bool) {
+pub(crate) fn tick_tree_animations(
+    tree: &mut NodeTree,
+    dt: Duration,
+    motion_only_nodes: &mut Vec<NodeId>,
+) -> AnimationTickOutcome {
+    let widgets = tick_animated_widgets(tree, dt, motion_only_nodes);
+    let (scroll_changed, scroll_needs_paint, scroll_needs_layout) = tick_smooth_scrolls(tree, dt);
+    let needs_paint = widgets.needs_paint || scroll_needs_paint;
+    let needs_layout = widgets.needs_layout || scroll_needs_layout;
+    AnimationTickOutcome {
+        changed: widgets.changed || scroll_changed,
+        surface_motion_only: widgets.surface_motion_only && !needs_paint && !needs_layout,
+        needs_paint,
+        needs_layout,
+    }
+}
+
+pub(crate) fn tick_animated_widgets(
+    tree: &mut NodeTree,
+    dt: Duration,
+    motion_only_nodes: &mut Vec<NodeId>,
+) -> AnimationTickOutcome {
     let animated_ids = tree.animated_widget_ids().to_vec();
 
     let mut changed = false;
+    let mut surface_motion_only = false;
     let mut needs_paint = false;
     let mut needs_layout = false;
+    #[cfg(feature = "terminal")]
+    let mut completed_motion_nodes = Vec::new();
 
     for id in animated_ids {
         match &mut tree.node_mut(id).kind {
             NodeKind::Animated(node) => {
                 let result = node.tick(dt);
                 changed |= result.changed;
-                needs_paint |= result.paint_dirty;
+                if result.motion_only {
+                    surface_motion_only = true;
+                    motion_only_nodes.push(id);
+                } else {
+                    needs_paint |= result.paint_dirty;
+                }
                 needs_layout |= result.layout_dirty;
+                #[cfg(feature = "terminal")]
+                if result.motion_completed {
+                    completed_motion_nodes.push(id);
+                }
             }
             NodeKind::Popover(popover) => {
                 if let Some(animation) = &mut popover.animation {
                     let ticked = animation.tick(dt);
                     changed |= ticked;
-                    needs_paint |= ticked;
-                    needs_layout |= ticked && animation.exit_finished();
+                    if ticked {
+                        let exit_done = animation.exit_finished();
+                        needs_layout |= exit_done;
+                        if !exit_done
+                            && !animation.recipe.paints_effect()
+                            && animation.progress() > f32::EPSILON
+                        {
+                            surface_motion_only = true;
+                            motion_only_nodes.push(id);
+                        } else {
+                            needs_paint = true;
+                        }
+                    }
                 }
             }
             NodeKind::Portal(portal) => {
                 if let Some(animation) = &mut portal.animation {
                     let ticked = animation.tick(dt);
                     changed |= ticked;
-                    needs_paint |= ticked;
-                    needs_layout |= ticked && animation.exit_finished();
+                    if ticked {
+                        let exit_done = animation.exit_finished();
+                        needs_layout |= exit_done;
+                        if !exit_done
+                            && !animation.recipe.paints_effect()
+                            && animation.progress() > f32::EPSILON
+                        {
+                            surface_motion_only = true;
+                            motion_only_nodes.push(id);
+                        } else {
+                            needs_paint = true;
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
 
+    #[cfg(feature = "terminal")]
+    if !needs_layout
+        && completed_motion_nodes
+            .into_iter()
+            .any(|id| tree.subtree_has_deferred_terminal_resize(id))
+    {
+        needs_layout = true;
+    }
+
     tree.refresh_animated_widget_activity();
 
-    (changed, needs_paint, needs_layout)
+    AnimationTickOutcome {
+        changed,
+        surface_motion_only: surface_motion_only && !needs_paint && !needs_layout,
+        needs_paint,
+        needs_layout,
+    }
 }
 
 pub(crate) fn tick_smooth_scrolls(tree: &mut NodeTree, dt: Duration) -> (bool, bool, bool) {

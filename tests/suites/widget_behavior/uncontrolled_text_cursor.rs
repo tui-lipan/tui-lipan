@@ -5,20 +5,17 @@ use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 
 fn plain(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::default(),
-    }
+    KeyEvent::new(code, KeyMods::default())
 }
 
 fn shift(code: KeyCode) -> KeyEvent {
-    KeyEvent {
+    KeyEvent::new(
         code,
-        mods: KeyMods {
+        KeyMods {
             shift: true,
             ..KeyMods::default()
         },
-    }
+    )
 }
 
 // ── Uncontrolled Input ──────────────────────────────────────────────────────

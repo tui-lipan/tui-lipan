@@ -8,6 +8,25 @@ use crate::core::node::{NodeId, NodeTree};
 
 thread_local! {
     static DEFERRED: StdCell<bool> = const { StdCell::new(false) };
+    static SURFACE_ORIGIN: StdCell<Option<(i32, i32)>> = const { StdCell::new(None) };
+}
+
+/// While alive, [`CursorPlacement::place`] translates surface-local cell coordinates by `(dx, dy)`
+/// back into layout screen coordinates before running [`caret_occluded`].
+pub(crate) struct SurfaceCaretOrigin {
+    previous: Option<(i32, i32)>,
+}
+
+pub(crate) fn push_surface_caret_origin(dx: i32, dy: i32) -> SurfaceCaretOrigin {
+    SurfaceCaretOrigin {
+        previous: SURFACE_ORIGIN.replace(Some((dx, dy))),
+    }
+}
+
+impl Drop for SurfaceCaretOrigin {
+    fn drop(&mut self) {
+        SURFACE_ORIGIN.set(self.previous);
+    }
 }
 
 /// While alive, placements only record where the caret goes and leave the frame's cursor unset,
@@ -80,8 +99,19 @@ impl<'a> CursorPlacement<'a> {
 
     /// Whether the cell at `position` is drawn over by something outside the owner's own chain.
     fn occluded(&self, position: Position) -> bool {
+        let check_pos = match SURFACE_ORIGIN.get() {
+            Some((dx, dy)) => {
+                let sx = i32::from(position.x).saturating_add(dx);
+                let sy = i32::from(position.y).saturating_add(dy);
+                if sx < 0 || sy < 0 || sx > i32::from(u16::MAX) || sy > i32::from(u16::MAX) {
+                    return false;
+                }
+                Position::new(sx as u16, sy as u16)
+            }
+            None => position,
+        };
         self.owner
-            .is_some_and(|(tree, owner)| caret_occluded(tree, owner, position))
+            .is_some_and(|(tree, owner)| caret_occluded(tree, owner, check_pos))
     }
 }
 

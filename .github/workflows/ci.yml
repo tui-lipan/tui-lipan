@@ -257,11 +257,11 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Check web hello example
-        run: cargo check --manifest-path examples/web/hello/Cargo.toml --target wasm32-unknown-unknown
+      - name: Build web hello example
+        run: cargo build --manifest-path examples/web/hello/Cargo.toml --target wasm32-unknown-unknown
 
-      - name: Check web search palette example
-        run: cargo check --manifest-path examples/web/search_palette/Cargo.toml --target wasm32-unknown-unknown
+      - name: Build web search palette example
+        run: cargo build --manifest-path examples/web/search_palette/Cargo.toml --target wasm32-unknown-unknown
 
       - name: Check lib on wasm with syntect
         run: cargo check --lib --target wasm32-unknown-unknown --no-default-features --features "web,syntax-syntect"

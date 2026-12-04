@@ -19,6 +19,7 @@ use crate::core::event::{
 };
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, ScrollbarTarget};
 use crate::style::{Align, Color, Length, PointerMode, PointerShape, Rect, Span};
+use crate::test_backend::TestBackend;
 use crate::widgets::document_view::FormattedLink;
 use crate::widgets::{
     Animated, AsciiCanvas, Button, CenterPin, ContentFormatter, DocumentClickEvent, DocumentView,
@@ -121,6 +122,7 @@ fn mouse_clipboard_backend(
 
 fn text_area_id(backend: &TestBackend<ClipboardEditor>) -> NodeId {
     backend
+        .runner
         .core
         .tree
         .iter()
@@ -209,13 +211,14 @@ fn paired_editors_backend(
 /// The left and right editors, in that order.
 fn paired_editor_ids(backend: &TestBackend<PairedEditors>) -> [NodeId; 2] {
     let mut ids: Vec<NodeId> = backend
+        .runner
         .core
         .tree
         .iter()
         .filter(|node| matches!(node.kind, NodeKind::TextArea(_)))
         .map(|node| node.id)
         .collect();
-    ids.sort_by_key(|id| backend.core.tree.node(*id).rect.x);
+    ids.sort_by_key(|id| backend.runner.core.tree.node(*id).rect.x);
     ids.try_into().expect("expected two TextAreas")
 }
 
@@ -231,13 +234,13 @@ fn press<C: Component>(backend: &mut TestBackend<C>, button: MouseButton, x: u16
 }
 
 fn node_origin<C: Component>(backend: &TestBackend<C>, id: NodeId) -> (u16, u16) {
-    let rect = backend.core.tree.node(id).rect;
+    let rect = backend.runner.core.tree.node(id).rect;
     (rect.x.max(0) as u16, rect.y.max(0) as u16)
 }
 
 /// Drag-select the first five cells of the editor, then press the right button.
 fn select_then_right_click(backend: &mut TestBackend<ClipboardEditor>) {
-    let rect = backend.core.tree.node(text_area_id(backend)).rect;
+    let rect = backend.runner.core.tree.node(text_area_id(backend)).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
     for (event_x, kind) in [
@@ -583,18 +586,19 @@ fn drag_threshold_prevents_button_click() {
     });
 
     let button_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Button(_)))
         .map(|node| node.id)
         .expect("expected a button node");
-    let rect = backend.core.tree.node(button_id).rect;
+    let rect = backend.runner.core.tree.node(button_id).rect;
     let x = rect.x as u16;
     let y = rect.y as u16;
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -603,8 +607,8 @@ fn drag_threshold_prevents_button_click() {
         },
     );
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: x + 5,
             y,
@@ -613,10 +617,10 @@ fn drag_threshold_prevents_button_click() {
         },
     );
 
-    assert!(backend.mouse.drag_threshold_exceeded);
+    assert!(backend.runner.mouse.drag_threshold_exceeded);
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: x + 5,
             y,
@@ -668,18 +672,19 @@ fn modifier_gated_ancestor_mouse_region_drag_starts_over_child() {
     });
 
     let button_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Button(_)))
         .map(|node| node.id)
         .expect("expected a button node");
-    let rect = backend.core.tree.node(button_id).rect;
+    let rect = backend.runner.core.tree.node(button_id).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -687,8 +692,8 @@ fn modifier_gated_ancestor_mouse_region_drag_starts_over_child() {
             mods: KeyMods::NONE,
         },
     );
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: x + 5,
             y,
@@ -696,8 +701,8 @@ fn modifier_gated_ancestor_mouse_region_drag_starts_over_child() {
             mods: KeyMods::NONE,
         },
     );
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: x + 5,
             y,
@@ -711,8 +716,8 @@ fn modifier_gated_ancestor_mouse_region_drag_starts_over_child() {
         "plain child drag should stay with the child"
     );
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -720,8 +725,8 @@ fn modifier_gated_ancestor_mouse_region_drag_starts_over_child() {
             mods: KeyMods::ALT,
         },
     );
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: x + 5,
             y,
@@ -782,18 +787,19 @@ fn bubbling_mouse_down_does_not_steal_child_click() {
     });
 
     let button_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Button(_)))
         .map(|node| node.id)
         .expect("expected a button node");
-    let rect = backend.core.tree.node(button_id).rect;
+    let rect = backend.runner.core.tree.node(button_id).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -801,8 +807,8 @@ fn bubbling_mouse_down_does_not_steal_child_click() {
             mods: KeyMods::NONE,
         },
     );
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -844,19 +850,20 @@ fn mouse_drag_event_keeps_captured_local_origin_after_rect_shift() {
 
     let backend = TestBackend::new(RegionRoot);
     let region_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::MouseRegion(_)))
         .map(|node| node.id)
         .expect("expected a MouseRegion node");
-    let rect = backend.core.tree.node(region_id).rect;
+    let rect = backend.runner.core.tree.node(region_id).rect;
     let origin = (
         rect.x.saturating_add(2).max(0) as u16,
         rect.y.saturating_add(1).max(0) as u16,
     );
     let mut state = pending_mouse_region_drag(
-        &backend.core.tree,
+        &backend.runner.core.tree,
         region_id,
         MouseButton::Left,
         origin.0,
@@ -959,6 +966,7 @@ fn region_mouse(backend: &mut TestBackend<RemovableRegionRoot>, kind: MouseKind,
 
 fn mouse_regions(backend: &TestBackend<RemovableRegionRoot>) -> impl Iterator<Item = &Node> {
     backend
+        .runner
         .core
         .tree
         .iter()
@@ -1195,30 +1203,32 @@ fn mouse_region_wrapping_frame_receives_border_clicks() {
     });
 
     let frame_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Frame(_)))
         .map(|node| node.id)
         .expect("expected a frame node");
-    let rect = backend.core.tree.node(frame_id).rect;
+    let rect = backend.runner.core.tree.node(frame_id).rect;
     let x = rect.x.saturating_add(1).max(0) as u16;
     let y = rect.y.max(0) as u16;
 
-    let hit = backend.core.tree.hit_test(x as i16, y as i16);
+    let hit = backend.runner.core.tree.hit_test(x as i16, y as i16);
     assert!(hit.is_some(), "border point should hit MouseRegion subtree");
     let hit = hit.unwrap();
-    let target = mouse::resolve_left_click_target(&backend.core.tree, hit, x, y, KeyMods::NONE);
+    let target =
+        mouse::resolve_left_click_target(&backend.runner.core.tree, hit, x, y, KeyMods::NONE);
     assert!(
         matches!(
-            backend.core.tree.node(target).kind,
+            backend.runner.core.tree.node(target).kind,
             NodeKind::MouseRegion(_)
         ),
         "border point should resolve to wrapping MouseRegion"
     );
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -1226,14 +1236,14 @@ fn mouse_region_wrapping_frame_receives_border_clicks() {
             mods: Default::default(),
         },
     );
-    assert_eq!(backend.mouse.left_down_node, Some(target));
+    assert_eq!(backend.runner.mouse.left_down_node, Some(target));
     assert!(
-        mouse::gather_hit_actions(&backend.core.tree, target, x, y, KeyMods::NONE)
+        mouse::gather_hit_actions(&backend.runner.core.tree, target, x, y, KeyMods::NONE)
             .on_click
             .is_some()
     );
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -1292,18 +1302,19 @@ fn mouse_region_wrapping_frame_receives_border_mouse_down() {
     });
 
     let frame_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Frame(_)))
         .map(|node| node.id)
         .expect("expected a frame node");
-    let rect = backend.core.tree.node(frame_id).rect;
+    let rect = backend.runner.core.tree.node(frame_id).rect;
     let x = rect.x.saturating_add(1).max(0) as u16;
     let y = rect.y.max(0) as u16;
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -1362,18 +1373,19 @@ fn mouse_region_with_only_mouse_down_receives_inner_content_press() {
     });
 
     let frame_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::Frame(_)))
         .map(|node| node.id)
         .expect("expected a frame node");
-    let rect = backend.core.tree.node(frame_id).rect;
+    let rect = backend.runner.core.tree.node(frame_id).rect;
     let x = rect.x.saturating_add(2).max(0) as u16;
     let y = rect.y.saturating_add(2).max(0) as u16;
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -1434,18 +1446,19 @@ fn mouse_region_mouse_up_fires_after_drag_threshold() {
     });
 
     let region_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::MouseRegion(_)))
         .map(|node| node.id)
         .expect("expected a MouseRegion node");
-    let rect = backend.core.tree.node(region_id).rect;
+    let rect = backend.runner.core.tree.node(region_id).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -1453,8 +1466,8 @@ fn mouse_region_mouse_up_fires_after_drag_threshold() {
             mods: Default::default(),
         },
     );
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: x + 5,
             y,
@@ -1462,10 +1475,10 @@ fn mouse_region_mouse_up_fires_after_drag_threshold() {
             mods: Default::default(),
         },
     );
-    assert!(backend.mouse.drag_threshold_exceeded);
+    assert!(backend.runner.mouse.drag_threshold_exceeded);
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: x + 5,
             y,
@@ -1633,13 +1646,14 @@ fn center_pin_slots_preserve_nested_component_state_across_mouse_rerender() {
     let mut backend = TestBackend::new(CenteredHomeShape { props });
 
     let region_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::MouseRegion(_)))
         .map(|node| node.id)
         .expect("expected logo MouseRegion");
-    let rect = backend.core.tree.node(region_id).rect;
+    let rect = backend.runner.core.tree.node(region_id).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
 
@@ -1709,13 +1723,14 @@ fn mouse_move_callback_with_no_update_does_not_report_dirty() {
         moves: Rc::clone(&moves),
     });
     let region_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::MouseRegion(_)))
         .map(|node| node.id)
         .expect("expected MouseRegion");
-    let rect = backend.core.tree.node(region_id).rect;
+    let rect = backend.runner.core.tree.node(region_id).rect;
 
     let dirty = backend
         .send_mouse(MouseEvent {
@@ -1769,13 +1784,14 @@ fn test_backend_textarea_drag_syncs_controlled_state() {
 
     let mut backend = TestBackend::new(EditorRoot);
     let text_area_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::TextArea(_)))
         .map(|node| node.id)
         .expect("expected a textarea node");
-    let rect = backend.core.tree.node(text_area_id).rect;
+    let rect = backend.runner.core.tree.node(text_area_id).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
 
@@ -1796,7 +1812,7 @@ fn test_backend_textarea_drag_syncs_controlled_state() {
         })
         .unwrap();
 
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id).kind else {
         panic!("expected a textarea node");
     };
     assert_eq!(node.cursor, 4);
@@ -1872,17 +1888,18 @@ fn textarea_click_drag_rebases_anchor_after_selection_scrolls_out_of_view() {
     });
     backend.render();
     let text_area_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::TextArea(_)))
         .map(|node| node.id)
         .expect("expected a textarea node");
-    let rect = backend.core.tree.node(text_area_id).rect;
+    let rect = backend.runner.core.tree.node(text_area_id).rect;
     let x = rect.x.saturating_add(1).max(0) as u16;
     let y = rect.y.max(0) as u16;
     let expected_click_cursor = "row0\nrow1\nrow2\nrow3\nrow4\nrow5\nrow6\nrow7\n".len() + 1;
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id).kind else {
         panic!("expected a textarea node");
     };
     assert_eq!(rect.h, 3);
@@ -1898,7 +1915,7 @@ fn textarea_click_drag_rebases_anchor_after_selection_scrolls_out_of_view() {
         })
         .unwrap();
 
-    match &backend.drag.active {
+    match &backend.runner.drag.active {
         ActiveDrag::TextArea(drag) => assert_eq!(drag.anchor, expected_click_cursor),
         other => panic!("expected textarea drag, got {other:?}"),
     }
@@ -1912,7 +1929,7 @@ fn textarea_click_drag_rebases_anchor_after_selection_scrolls_out_of_view() {
         })
         .unwrap();
 
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id).kind else {
         panic!("expected a textarea node");
     };
     assert_eq!(node.anchor, Some(expected_click_cursor));
@@ -1975,6 +1992,7 @@ fn textarea_vim_double_click_selection_enters_visual_mode() {
     });
     backend.render();
     let text_area_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -1998,6 +2016,7 @@ fn textarea_vim_double_click_selection_enters_visual_mode() {
     assert_eq!(backend.state().editor.cursor(), 5);
     assert_eq!(backend.state().modes.as_slice(), [TextAreaVimMode::Visual]);
     let state = backend
+        .runner
         .widgets
         .text_area_vim_state
         .get(&text_area_id)
@@ -2053,10 +2072,7 @@ fn textarea_vim_mouse_selection_clears_pending_search_feedback() {
         }
     }
 
-    let char_key = |ch| KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: Default::default(),
-    };
+    let char_key = |ch| KeyEvent::new(KeyCode::Char(ch), Default::default());
     let mut backend = TestBackend::new(EditorRoot);
     backend.set_viewport(Rect {
         x: 0,
@@ -2066,6 +2082,7 @@ fn textarea_vim_mouse_selection_clears_pending_search_feedback() {
     });
     backend.render();
     let text_area_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -2078,7 +2095,7 @@ fn textarea_vim_mouse_selection_clears_pending_search_feedback() {
         .send_key(char_key('/'))
         .expect("search key succeeds");
     backend.send_key(char_key('a')).expect("query key succeeds");
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id).kind else {
         panic!("expected a textarea node");
     };
     assert!(
@@ -2102,13 +2119,14 @@ fn textarea_vim_mouse_selection_clears_pending_search_feedback() {
     assert_eq!(backend.state().editor.cursor(), 5);
     assert_eq!(backend.state().modes.as_slice(), [TextAreaVimMode::Visual]);
     let state = backend
+        .runner
         .widgets
         .text_area_vim_state
         .get(&text_area_id)
         .unwrap();
     assert_eq!(state.mode, TextAreaVimMode::Visual);
     assert_eq!(state.pending, None);
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id).kind else {
         panic!("expected a textarea node");
     };
     assert_eq!(node.vim_mode, TextAreaVimMode::Visual);
@@ -2181,13 +2199,14 @@ fn textarea_click_hold_rebases_after_selection_then_wheel_scroll() {
 
     fn textarea_hit_point(backend: &TestBackend<EditorRoot>) -> (NodeId, u16, u16, u16) {
         let text_area_id = backend
+            .runner
             .core
             .tree
             .iter()
             .find(|node| matches!(node.kind, NodeKind::TextArea(_)))
             .map(|node| node.id)
             .expect("expected a textarea node");
-        let node = backend.core.tree.node(text_area_id);
+        let node = backend.runner.core.tree.node(text_area_id);
         let NodeKind::TextArea(text_area) = &node.kind else {
             unreachable!()
         };
@@ -2253,11 +2272,13 @@ fn textarea_click_hold_rebases_after_selection_then_wheel_scroll() {
             })
             .unwrap();
     }
-    assert_eq!(backend.drag.last_pointer_pos, None);
-    backend.drag.last_pointer_pos = Some((x, lower_y));
-    backend.drag.autoscroll_layout_dirty = true;
+    assert_eq!(backend.runner.drag.last_pointer_pos, None);
+    backend.runner.drag.last_pointer_pos = Some((x, lower_y));
+    backend.runner.drag.autoscroll_layout_dirty = true;
 
     let (_, x, top_y, _) = textarea_hit_point(&backend);
+    // Off the edge, where a drag scrolls, and off the first press, which this would double.
+    let top_y = top_y + 2;
     backend
         .send_mouse(MouseEvent {
             x,
@@ -2267,15 +2288,15 @@ fn textarea_click_hold_rebases_after_selection_then_wheel_scroll() {
         })
         .unwrap();
 
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id).kind else {
         panic!("expected a textarea node");
     };
     let clicked_cursor = node.cursor;
     assert_ne!(clicked_cursor, old_cursor);
     assert_eq!(node.anchor, None);
-    assert_eq!(backend.drag.last_pointer_pos, None);
-    assert!(!backend.drag.autoscroll_layout_dirty);
-    match &backend.drag.active {
+    assert_eq!(backend.runner.drag.last_pointer_pos, None);
+    assert!(!backend.runner.drag.autoscroll_layout_dirty);
+    match &backend.runner.drag.active {
         ActiveDrag::TextArea(drag) => assert_eq!(drag.anchor, clicked_cursor),
         other => panic!("expected textarea drag, got {other:?}"),
     }
@@ -2289,7 +2310,7 @@ fn textarea_click_hold_rebases_after_selection_then_wheel_scroll() {
         })
         .unwrap();
 
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id).kind else {
         panic!("expected a textarea node");
     };
     assert_eq!(node.cursor, clicked_cursor);
@@ -2358,6 +2379,7 @@ fn scroll_wheel_survives_keyed_scroll_view_remount() {
 
     let scroll_key = Key::from("timeline-scroll");
     let rect = backend
+        .runner
         .core
         .tree
         .iter()
@@ -2448,6 +2470,7 @@ fn document_view_scroll_wheel_false_bubbles_to_parent_scroll_view() {
 
     let doc_key = Key::from("inner-doc");
     let rect = backend
+        .runner
         .core
         .tree
         .iter()
@@ -2510,13 +2533,14 @@ fn unfocusable_unscrollable_document_view_selects_text_in_scroll_view() {
 
     let doc_key = Key::from("doc");
     let doc_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| node.key.as_ref() == Some(&doc_key))
         .map(|node| node.id)
         .expect("expected document view");
-    let rect = backend.core.tree.node(doc_id).rect;
+    let rect = backend.runner.core.tree.node(doc_id).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
 
@@ -2537,7 +2561,7 @@ fn unfocusable_unscrollable_document_view_selects_text_in_scroll_view() {
         })
         .unwrap();
 
-    let NodeKind::DocumentView(doc) = &backend.core.tree.node(doc_id).kind else {
+    let NodeKind::DocumentView(doc) = &backend.runner.core.tree.node(doc_id).kind else {
         panic!("expected document view");
     };
     assert_eq!(doc.selection_anchor, Some(0));
@@ -2666,6 +2690,7 @@ fn document_view_passthrough_with_on_click_keeps_links_and_bubbles_plain_clicks(
 
     let doc_key = Key::from("doc");
     let rect = backend
+        .runner
         .core
         .tree
         .iter()
@@ -2754,6 +2779,7 @@ fn unscrollable_document_view_wheel_bubbles_to_parent_scroll_view() {
 
     let doc_key = Key::from("doc");
     let rect = backend
+        .runner
         .core
         .tree
         .iter()
@@ -2819,14 +2845,16 @@ fn unfocusable_document_backend_diff_view_selects_text_in_scroll_view() {
     backend.render();
 
     let doc_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| matches!(node.kind, NodeKind::DocumentView(_)))
         .map(|node| node.id)
         .expect("expected diff document pane");
-    let rect = backend.core.tree.node(doc_id).rect;
-    let x = rect.x.max(0) as u16;
+    let rect = backend.runner.core.tree.node(doc_id).rect;
+    // Past the column the signs are in.
+    let x = rect.x.max(0) as u16 + 2;
     let y = rect.y.max(0) as u16;
 
     backend
@@ -2846,7 +2874,7 @@ fn unfocusable_document_backend_diff_view_selects_text_in_scroll_view() {
         })
         .unwrap();
 
-    let NodeKind::DocumentView(doc) = &backend.core.tree.node(doc_id).kind else {
+    let NodeKind::DocumentView(doc) = &backend.runner.core.tree.node(doc_id).kind else {
         panic!("expected document view");
     };
     assert_eq!(doc.selection_anchor, Some(0));
@@ -2900,7 +2928,7 @@ fn split_document_backend_diff_view_drag_selects_across_panes() {
 
     let mut left_id = None;
     let mut right_id = None;
-    for node in backend.core.tree.iter() {
+    for node in backend.runner.core.tree.iter() {
         let NodeKind::DocumentView(doc) = &node.kind else {
             continue;
         };
@@ -2912,8 +2940,8 @@ fn split_document_backend_diff_view_drag_selects_across_panes() {
     }
     let left_id = left_id.expect("left diff pane exists");
     let right_id = right_id.expect("right diff pane exists");
-    let left_rect = backend.core.tree.node(left_id).rect;
-    let right_rect = backend.core.tree.node(right_id).rect;
+    let left_rect = backend.runner.core.tree.node(left_id).rect;
+    let right_rect = backend.runner.core.tree.node(right_id).rect;
     let y = right_rect.y.max(0) as u16;
 
     backend
@@ -2924,9 +2952,9 @@ fn split_document_backend_diff_view_drag_selects_across_panes() {
             mods: Default::default(),
         })
         .unwrap();
-    match &backend.drag.active {
+    match &backend.runner.drag.active {
         ActiveDrag::DocumentView(drag) => {
-            assert!(backend.core.tree.is_valid(drag.id));
+            assert!(backend.runner.core.tree.is_valid(drag.id));
         }
         other => panic!("expected document view drag, got {other:?}"),
     }
@@ -2939,10 +2967,10 @@ fn split_document_backend_diff_view_drag_selects_across_panes() {
         })
         .unwrap();
 
-    let NodeKind::DocumentView(left) = &backend.core.tree.node(left_id).kind else {
+    let NodeKind::DocumentView(left) = &backend.runner.core.tree.node(left_id).kind else {
         panic!("expected left document view");
     };
-    let NodeKind::DocumentView(right) = &backend.core.tree.node(right_id).kind else {
+    let NodeKind::DocumentView(right) = &backend.runner.core.tree.node(right_id).kind else {
         panic!("expected right document view");
     };
     assert!(left.selection_anchor.is_some());
@@ -3012,6 +3040,7 @@ fn shared_document_drag_enters_split_diff_view_pane() {
 
     let above_key = Key::from("doc-above");
     let above_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -3020,7 +3049,7 @@ fn shared_document_drag_enters_split_diff_view_pane() {
         .expect("shared document above diff exists");
 
     let mut left_id = None;
-    for node in backend.core.tree.iter() {
+    for node in backend.runner.core.tree.iter() {
         let NodeKind::DocumentView(doc) = &node.kind else {
             continue;
         };
@@ -3031,8 +3060,8 @@ fn shared_document_drag_enters_split_diff_view_pane() {
     }
     let left_id = left_id.expect("left diff pane exists");
 
-    let above_rect = backend.core.tree.node(above_id).rect;
-    let left_rect = backend.core.tree.node(left_id).rect;
+    let above_rect = backend.runner.core.tree.node(above_id).rect;
+    let left_rect = backend.runner.core.tree.node(left_id).rect;
     let y_above = above_rect.y.max(0) as u16;
     let x_left = left_rect.x.saturating_add((left_rect.w / 2) as i16).max(0) as u16;
     let y_left = left_rect
@@ -3058,6 +3087,7 @@ fn shared_document_drag_enters_split_diff_view_pane() {
         .unwrap();
 
     let left_id_after = backend
+        .runner
         .core
         .tree
         .iter()
@@ -3068,7 +3098,7 @@ fn shared_document_drag_enters_split_diff_view_pane() {
             matches!(doc.diff_split_pane, Some(crate::widgets::DiffPane::Left)).then_some(node.id)
         })
         .expect("left diff pane exists after drag");
-    let NodeKind::DocumentView(left) = &backend.core.tree.node(left_id_after).kind else {
+    let NodeKind::DocumentView(left) = &backend.runner.core.tree.node(left_id_after).kind else {
         panic!("expected left document view");
     };
     assert!(
@@ -3139,18 +3169,21 @@ fn scrollbar_drag_survives_keyed_scroll_view_remount() {
 
     let scroll_key = Key::from("timeline-scroll");
     let scroll_id = backend
+        .runner
         .core
         .tree
         .iter()
         .find(|node| node.key.as_ref() == Some(&scroll_key))
         .map(|node| node.id)
         .expect("expected keyed scroll view");
-    let zone =
-        crate::core::node::scrollbar_zones(&backend.core.tree, backend.core.tree.node(scroll_id))
-            .into_iter()
-            .next()
-            .expect("expected scrollbar zone")
-            .rect;
+    let zone = crate::core::node::scrollbar_zones(
+        &backend.runner.core.tree,
+        backend.runner.core.tree.node(scroll_id),
+    )
+    .into_iter()
+    .next()
+    .expect("expected scrollbar zone")
+    .rect;
 
     backend
         .send_mouse(MouseEvent {
@@ -3161,7 +3194,7 @@ fn scrollbar_drag_survives_keyed_scroll_view_remount() {
         })
         .unwrap();
     assert!(
-        !backend.core.tree.is_valid(scroll_id),
+        !backend.runner.core.tree.is_valid(scroll_id),
         "test setup should remount the original scroll node"
     );
 
@@ -3214,6 +3247,7 @@ fn document_view_shared_selection_cleared_on_click() {
     let mut backend = TestBackend::new(SharedDocRoot);
 
     let doc_ids: Vec<_> = backend
+        .runner
         .core
         .tree
         .iter()
@@ -3226,18 +3260,18 @@ fn document_view_shared_selection_cleared_on_click() {
     let second = doc_ids[1];
 
     // Set selection on the first document view.
-    if let NodeKind::DocumentView(doc) = &mut backend.core.tree.node_mut(first).kind {
+    if let NodeKind::DocumentView(doc) = &mut backend.runner.core.tree.node_mut(first).kind {
         doc.selection_cursor = doc.visual_cache.flat_text.len();
         doc.selection_anchor = Some(0);
     }
 
     // Click inside the second document view.
-    let rect = backend.core.tree.node(second).rect;
+    let rect = backend.runner.core.tree.node(second).rect;
     let x = rect.x as u16;
     let y = rect.y as u16;
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x,
             y,
@@ -3247,7 +3281,7 @@ fn document_view_shared_selection_cleared_on_click() {
     );
 
     // The first document view's selection should have been cleared.
-    if let NodeKind::DocumentView(doc) = &backend.core.tree.node(first).kind {
+    if let NodeKind::DocumentView(doc) = &backend.runner.core.tree.node(first).kind {
         assert!(
             doc.selection_anchor.is_none(),
             "shared selection anchor should be cleared"
@@ -3312,16 +3346,20 @@ fn list_activation_without_selection_keeps_wrapper_hover() {
         hover_changes: Rc::clone(&hover_changes),
     });
 
-    assert!(update_hover_test_backend(&mut backend, 0, 0, false));
-    let hovered = backend.mouse.hovered.expect("wrapper should be hovered");
+    backend.runner.update_hover(0, 0);
+    let hovered = backend
+        .runner
+        .mouse
+        .hovered
+        .expect("wrapper should be hovered");
     assert!(matches!(
-        backend.core.tree.node(hovered).kind,
+        backend.runner.core.tree.node(hovered).kind,
         NodeKind::MouseRegion(_)
     ));
     assert_eq!(&*hover_changes.borrow(), &[true]);
 
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: 0,
             y: 0,
@@ -3329,8 +3367,8 @@ fn list_activation_without_selection_keeps_wrapper_hover() {
             mods: KeyMods::NONE,
         },
     );
-    dispatch_mouse_test_backend(
-        &mut backend,
+    dispatch_mouse_runner(
+        &mut backend.runner,
         MouseEvent {
             x: 0,
             y: 0,
@@ -3341,7 +3379,7 @@ fn list_activation_without_selection_keeps_wrapper_hover() {
 
     assert_eq!(&*activated.borrow(), &[0]);
     assert_eq!(&*item_clicked.borrow(), &[0]);
-    assert_eq!(backend.mouse.hovered, Some(hovered));
+    assert_eq!(backend.runner.mouse.hovered, Some(hovered));
     assert_eq!(&*hover_changes.borrow(), &[true]);
 }
 
@@ -3379,8 +3417,8 @@ fn table_activation_does_not_need_selection_callback() {
         activated: Rc::clone(&activated),
     });
     for _ in 0..2 {
-        dispatch_mouse_test_backend(
-            &mut backend,
+        dispatch_mouse_runner(
+            &mut backend.runner,
             MouseEvent {
                 x: 0,
                 y: 0,
@@ -3388,8 +3426,8 @@ fn table_activation_does_not_need_selection_callback() {
                 mods: KeyMods::NONE,
             },
         );
-        dispatch_mouse_test_backend(
-            &mut backend,
+        dispatch_mouse_runner(
+            &mut backend.runner,
             MouseEvent {
                 x: 0,
                 y: 0,
@@ -3439,17 +3477,26 @@ fn mouse_region_hover_includes_interactive_descendants() {
         hover_changes: Rc::clone(&hover_changes),
     });
 
-    assert!(update_hover_test_backend(&mut backend, 0, 0, false));
-    let hovered = backend.mouse.hovered.expect("button should be hovered");
+    assert!(backend.runner.update_hover(0, 0));
+    let hovered = backend
+        .runner
+        .mouse
+        .hovered
+        .expect("button should be hovered");
     assert!(matches!(
-        backend.core.tree.node(hovered).kind,
+        backend.runner.core.tree.node(hovered).kind,
         NodeKind::Button(_)
     ));
     assert_eq!(&*hover_changes.borrow(), &[true]);
 
-    let region_rect = backend.core.tree.node(backend.core.tree.root).rect;
+    let region_rect = backend
+        .runner
+        .core
+        .tree
+        .node(backend.runner.core.tree.root)
+        .rect;
     let outside_x = region_rect.x.saturating_add(region_rect.w as i16).max(0) as u16;
-    assert!(update_hover_test_backend(&mut backend, outside_x, 0, false));
+    assert!(backend.runner.update_hover(outside_x, 0));
     assert_eq!(&*hover_changes.borrow(), &[true, false]);
 }
 
@@ -3467,7 +3514,7 @@ fn completed_mouse_selection_updates_primary_without_overwriting_clipboard() {
     };
     let mut backend = mouse_clipboard_backend("alpha beta", Rc::clone(&clipboard), config);
     let id = text_area_id(&backend);
-    let rect = backend.core.tree.node(id).rect;
+    let rect = backend.runner.core.tree.node(id).rect;
     let x = rect.x.max(0) as u16;
     let y = rect.y.max(0) as u16;
 
@@ -3506,7 +3553,7 @@ fn double_click_word_selection_updates_primary() {
         ..ClipboardConfig::default()
     };
     let mut backend = mouse_clipboard_backend("alpha beta", Rc::clone(&clipboard), config);
-    let rect = backend.core.tree.node(text_area_id(&backend)).rect;
+    let rect = backend.runner.core.tree.node(text_area_id(&backend)).rect;
     let x = rect.x.max(0) as u16 + 1;
     let y = rect.y.max(0) as u16;
 
@@ -3526,7 +3573,7 @@ fn triple_click_line_selection_updates_primary() {
         ..ClipboardConfig::default()
     };
     let mut backend = mouse_clipboard_backend("alpha beta", Rc::clone(&clipboard), config);
-    let rect = backend.core.tree.node(text_area_id(&backend)).rect;
+    let rect = backend.runner.core.tree.node(text_area_id(&backend)).rect;
     let x = rect.x.max(0) as u16 + 1;
     let y = rect.y.max(0) as u16;
 
@@ -3552,7 +3599,7 @@ fn middle_click_pastes_primary_selection_into_focused_editor() {
     let mut backend = mouse_clipboard_backend("", clipboard, config);
     let id = text_area_id(&backend);
     backend.set_focused(id);
-    let rect = backend.core.tree.node(id).rect;
+    let rect = backend.runner.core.tree.node(id).rect;
 
     backend
         .send_mouse(MouseEvent {
@@ -3644,6 +3691,7 @@ fn scrolled_documents_backend(
 fn document_row(backend: &TestBackend<ScrolledDocuments>, row: &str) -> Option<NodeId> {
     let key = Key::from(row.to_string());
     backend
+        .runner
         .core
         .tree
         .iter()
@@ -3655,22 +3703,19 @@ fn document_row(backend: &TestBackend<ScrolledDocuments>, row: &str) -> Option<N
 
 /// Select all of document `id` and copy it with the keyboard.
 fn select_and_copy_document(backend: &mut TestBackend<ScrolledDocuments>, id: NodeId) {
-    if let NodeKind::DocumentView(doc) = &mut backend.core.tree.node_mut(id).kind {
+    if let NodeKind::DocumentView(doc) = &mut backend.runner.core.tree.node_mut(id).kind {
         doc.selection_cursor = doc.visual_cache.flat_text.len();
         doc.selection_anchor = Some(0);
     }
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     // The first frame arms the flash and records what was copied.
     backend.advance_frame(Duration::from_millis(1));
 }
 
 fn document_selection(backend: &TestBackend<ScrolledDocuments>, id: NodeId) -> Option<usize> {
-    match &backend.core.tree.node(id).kind {
+    match &backend.runner.core.tree.node(id).kind {
         NodeKind::DocumentView(doc) => doc.selection_anchor,
         _ => unreachable!("expected a DocumentView"),
     }
@@ -3784,6 +3829,7 @@ fn a_different_table_rectangle_made_after_the_copy_is_not_cleared() {
     });
     backend.render();
     let row = backend
+        .runner
         .core
         .tree
         .iter()
@@ -3791,17 +3837,14 @@ fn a_different_table_rectangle_made_after_the_copy_is_not_cleared() {
         .map(|node| node.id)
         .expect("expected a DocumentView");
     let set_rectangle = |backend: &mut TestBackend<TableDocument>, rect| {
-        if let NodeKind::DocumentView(doc) = &mut backend.core.tree.node_mut(row).kind {
+        if let NodeKind::DocumentView(doc) = &mut backend.runner.core.tree.node_mut(row).kind {
             doc.table_rect_selection = Some(rect);
         }
     };
 
     set_rectangle(&mut backend, rectangle(1));
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     assert_eq!(clipboard.borrow().clipboard, "a\tb");
     backend.advance_frame(Duration::from_millis(1));
@@ -3810,7 +3853,7 @@ fn a_different_table_rectangle_made_after_the_copy_is_not_cleared() {
     set_rectangle(&mut backend, rectangle(2));
     backend.advance(Duration::from_secs(1));
 
-    let NodeKind::DocumentView(doc) = &backend.core.tree.node(row).kind else {
+    let NodeKind::DocumentView(doc) = &backend.runner.core.tree.node(row).kind else {
         unreachable!("expected a DocumentView")
     };
     assert_eq!(doc.table_rect_selection, Some(rectangle(2)));
@@ -3871,6 +3914,7 @@ fn scan_feedback_sweeps_a_copied_terminal_selection() {
     });
     backend.render();
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -3879,10 +3923,7 @@ fn scan_feedback_sweeps_a_copied_terminal_selection() {
         .expect("expected Terminal");
     backend.set_focused(terminal_id);
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     assert!(
         clipboard
@@ -3979,6 +4020,7 @@ fn scan_feedback_crosses_a_short_selection_at_the_terminal_speed() {
     });
     backend.render();
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -3987,10 +4029,7 @@ fn scan_feedback_crosses_a_short_selection_at_the_terminal_speed() {
         .expect("expected Terminal");
     backend.set_focused(terminal_id);
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Insert,
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
         .unwrap();
     assert_eq!(clipboard.borrow().clipboard, "abc");
 
@@ -4072,6 +4111,7 @@ fn tracked_terminal_middle_click_is_forwarded_instead_of_locally_pasted() {
     });
     backend.render();
     let terminal_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -4079,7 +4119,7 @@ fn tracked_terminal_middle_click_is_forwarded_instead_of_locally_pasted() {
         .map(|node| node.id)
         .expect("expected Terminal");
     backend.set_focused(terminal_id);
-    let rect = backend.core.tree.node(terminal_id).rect;
+    let rect = backend.runner.core.tree.node(terminal_id).rect;
 
     backend
         .send_mouse(MouseEvent {
@@ -4108,7 +4148,7 @@ fn opt_in_right_click_pastes_regular_clipboard() {
     let mut backend = mouse_clipboard_backend("", clipboard, config);
     let id = text_area_id(&backend);
     backend.set_focused(id);
-    let rect = backend.core.tree.node(id).rect;
+    let rect = backend.runner.core.tree.node(id).rect;
 
     backend
         .send_mouse(MouseEvent {
@@ -4137,7 +4177,7 @@ fn right_click_copy_flashes_like_a_copy_shortcut() {
     select_then_right_click(&mut backend);
 
     assert_eq!(clipboard.borrow().clipboard, "alpha");
-    assert!(backend.copy_feedback.is_active(id));
+    assert!(backend.runner.copy_feedback.is_active(id));
 }
 
 /// Drag-select editor columns `from..to`, releasing the button at the end.
@@ -4160,7 +4200,8 @@ fn drag_select(backend: &mut TestBackend<ClipboardEditor>, from: u16, to: u16) {
 }
 
 fn editor_selection(backend: &TestBackend<ClipboardEditor>) -> Option<(usize, usize)> {
-    let NodeKind::TextArea(node) = &backend.core.tree.node(text_area_id(backend)).kind else {
+    let NodeKind::TextArea(node) = &backend.runner.core.tree.node(text_area_id(backend)).kind
+    else {
         unreachable!("text_area_id names a TextArea")
     };
     node.anchor
@@ -4187,7 +4228,7 @@ fn copy_on_select_stays_silent() {
     drag_select(&mut backend, 0, 5);
 
     assert_eq!(clipboard.borrow().clipboard, "alpha");
-    assert!(!backend.copy_feedback.is_active(id));
+    assert!(!backend.runner.copy_feedback.is_active(id));
 }
 
 #[test]
@@ -4203,10 +4244,10 @@ fn copy_on_select_highlights_when_asked() {
     drag_select(&mut backend, 0, 5);
 
     assert_eq!(clipboard.borrow().clipboard, "alpha");
-    assert!(backend.copy_feedback.is_active(id));
+    assert!(backend.runner.copy_feedback.is_active(id));
     assert_eq!(editor_selection(&backend), Some((0, 5)), "kept by default");
     backend.advance(Duration::from_secs(1));
-    assert!(!backend.copy_feedback.is_active(id));
+    assert!(!backend.runner.copy_feedback.is_active(id));
     assert_eq!(editor_selection(&backend), Some((0, 5)));
 }
 
@@ -4225,7 +4266,7 @@ fn a_copied_selection_clears_once_its_highlight_ends() {
 
     select_then_right_click(&mut backend);
     assert_eq!(clipboard.borrow().clipboard, "alpha");
-    assert!(backend.copy_feedback.is_active(id));
+    assert!(backend.runner.copy_feedback.is_active(id));
     assert_eq!(
         editor_selection(&backend),
         Some((0, 5)),
@@ -4247,7 +4288,10 @@ fn copy_on_select_clears_without_a_highlight() {
 
     drag_select(&mut backend, 0, 5);
     assert_eq!(clipboard.borrow().clipboard, "alpha");
-    assert!(!backend.copy_feedback.is_active(id), "on_select is off");
+    assert!(
+        !backend.runner.copy_feedback.is_active(id),
+        "on_select is off"
+    );
 
     backend.advance(Duration::from_millis(50));
     assert_eq!(editor_selection(&backend), None);
@@ -4303,7 +4347,7 @@ fn failed_right_click_copy_does_not_flash_or_paste() {
 
     select_then_right_click(&mut backend);
 
-    assert!(!backend.copy_feedback.is_active(id));
+    assert!(!backend.runner.copy_feedback.is_active(id));
     assert_eq!(backend.state().text(), "alpha beta");
     assert_eq!(clipboard.borrow().clipboard_reads, 0);
 }
@@ -4327,7 +4371,7 @@ fn right_click_pastes_into_the_editor_under_the_pointer() {
 
     assert_eq!(backend.state()[0].text(), "");
     assert_eq!(backend.state()[1].text(), "regular");
-    assert_eq!(backend.focused, Some(right));
+    assert_eq!(backend.runner.focus.focused, Some(right));
 }
 
 #[test]
@@ -4344,12 +4388,13 @@ fn right_click_outside_an_editor_does_not_paste() {
     let [left, _] = paired_editor_ids(&backend);
     backend.set_focused(left);
     let chrome = backend
+        .runner
         .core
         .tree
         .hit_test(0, 0)
         .expect("chrome should be hit-testable");
     assert!(matches!(
-        backend.core.tree.node(chrome).kind,
+        backend.runner.core.tree.node(chrome).kind,
         NodeKind::MouseRegion(_)
     ));
 
@@ -4357,7 +4402,7 @@ fn right_click_outside_an_editor_does_not_paste() {
 
     assert_eq!(backend.state()[0].text(), "");
     assert_eq!(backend.state()[1].text(), "");
-    assert_eq!(backend.focused, Some(left));
+    assert_eq!(backend.runner.focus.focused, Some(left));
     assert_eq!(clipboard.borrow().clipboard_reads, 0);
 }
 
@@ -4384,7 +4429,7 @@ fn middle_click_pastes_into_the_editor_under_the_pointer() {
 
     assert_eq!(backend.state()[0].text(), "");
     assert_eq!(backend.state()[1].text(), "unix");
-    assert_eq!(backend.focused, Some(right));
+    assert_eq!(backend.runner.focus.focused, Some(right));
 }
 
 #[test]
@@ -4421,7 +4466,7 @@ fn right_click_copy_ignores_a_selection_the_pointer_is_not_on() {
     press(&mut backend, MouseButton::Right, x, y);
 
     assert_eq!(clipboard.borrow().clipboard, "regular");
-    assert!(!backend.copy_feedback.is_active(left));
+    assert!(!backend.runner.copy_feedback.is_active(left));
     assert_eq!(backend.state()[0].text(), "alpha beta");
     assert_eq!(backend.state()[1].text(), "regular");
 }
@@ -4446,7 +4491,7 @@ fn right_click_copy_only_copies_the_selection() {
     assert_eq!(clipboard.borrow().clipboard, "alpha");
     assert_eq!(clipboard.borrow().clipboard_reads, 0);
     assert_eq!(backend.state().text(), "alpha beta");
-    assert!(backend.copy_feedback.is_active(id));
+    assert!(backend.runner.copy_feedback.is_active(id));
 }
 
 #[test]
@@ -4470,8 +4515,8 @@ fn right_click_copy_only_does_nothing_without_a_selection() {
     assert_eq!(backend.state().text(), "");
     assert_eq!(clipboard.borrow().clipboard, "regular");
     assert_eq!(clipboard.borrow().clipboard_reads, 0);
-    assert!(!backend.copy_feedback.is_active(id));
-    assert_eq!(backend.focused, Some(id));
+    assert!(!backend.runner.copy_feedback.is_active(id));
+    assert_eq!(backend.runner.focus.focused, Some(id));
 }
 
 #[test]
@@ -4509,10 +4554,10 @@ fn right_click_copy_only_leaves_another_editors_selection_alone() {
 
     assert_eq!(clipboard.borrow().clipboard, "regular");
     assert_eq!(clipboard.borrow().clipboard_reads, 0);
-    assert!(!backend.copy_feedback.is_active(left));
+    assert!(!backend.runner.copy_feedback.is_active(left));
     assert_eq!(backend.state()[0].text(), "alpha beta");
     assert_eq!(backend.state()[1].text(), "");
-    assert_ne!(backend.focused, Some(right));
+    assert_ne!(backend.runner.focus.focused, Some(right));
 }
 
 #[test]
@@ -4533,7 +4578,7 @@ fn failed_right_click_copy_only_does_not_paste() {
 
     select_then_right_click(&mut backend);
 
-    assert!(!backend.copy_feedback.is_active(id));
+    assert!(!backend.runner.copy_feedback.is_active(id));
     assert_eq!(backend.state().text(), "alpha beta");
     assert_eq!(clipboard.borrow().clipboard, "stale");
     assert_eq!(clipboard.borrow().clipboard_reads, 0);
@@ -4600,13 +4645,14 @@ fn right_click_pastes_into_the_terminal_under_the_pointer() {
     });
     backend.render();
     let mut terminals: Vec<NodeId> = backend
+        .runner
         .core
         .tree
         .iter()
         .filter(|node| matches!(node.kind, NodeKind::Terminal(_)))
         .map(|node| node.id)
         .collect();
-    terminals.sort_by_key(|id| backend.core.tree.node(*id).rect.x);
+    terminals.sort_by_key(|id| backend.runner.core.tree.node(*id).rect.x);
     let [left, right] = terminals.try_into().expect("expected two Terminals");
     backend.set_focused(left);
 
@@ -4614,7 +4660,7 @@ fn right_click_pastes_into_the_terminal_under_the_pointer() {
     press(&mut backend, MouseButton::Right, x, y);
 
     assert_eq!(&*pastes.borrow(), &[1]);
-    assert_eq!(backend.focused, Some(right));
+    assert_eq!(backend.runner.focus.focused, Some(right));
 }
 
 #[test]
@@ -4650,16 +4696,20 @@ fn clicking_hover_only_mouse_region_preserves_hover_state() {
         hover_changes: Rc::clone(&hover_changes),
     });
 
-    assert!(update_hover_test_backend(&mut backend, 0, 0, false));
-    let hovered = backend.mouse.hovered.expect("region should be hovered");
+    backend.runner.update_hover(0, 0);
+    let hovered = backend
+        .runner
+        .mouse
+        .hovered
+        .expect("region should be hovered");
     assert_eq!(&*hover_changes.borrow(), &[true]);
 
     for kind in [
         MouseKind::Down(MouseButton::Left),
         MouseKind::Up(MouseButton::Left),
     ] {
-        dispatch_mouse_test_backend(
-            &mut backend,
+        dispatch_mouse_runner(
+            &mut backend.runner,
             MouseEvent {
                 x: 0,
                 y: 0,
@@ -4667,7 +4717,7 @@ fn clicking_hover_only_mouse_region_preserves_hover_state() {
                 mods: KeyMods::NONE,
             },
         );
-        assert_eq!(backend.mouse.hovered, Some(hovered));
+        assert_eq!(backend.runner.mouse.hovered, Some(hovered));
         assert_eq!(
             &*hover_changes.borrow(),
             &[true],
@@ -4675,9 +4725,14 @@ fn clicking_hover_only_mouse_region_preserves_hover_state() {
         );
     }
 
-    let region_rect = backend.core.tree.node(backend.core.tree.root).rect;
+    let region_rect = backend
+        .runner
+        .core
+        .tree
+        .node(backend.runner.core.tree.root)
+        .rect;
     let outside_x = region_rect.x.saturating_add(region_rect.w as i16).max(0) as u16;
-    assert!(update_hover_test_backend(&mut backend, outside_x, 0, false));
+    backend.runner.update_hover(outside_x, 0);
     assert_eq!(&*hover_changes.borrow(), &[true, false]);
 }
 
@@ -4725,7 +4780,7 @@ fn only_a_forwarding_sgr_pixels_terminal_wants_pixel_reports() {
             forwards,
         });
         backend.render();
-        backend.core.tree.has_terminal_pixel_mouse()
+        backend.runner.core.tree.has_terminal_pixel_mouse()
     };
 
     assert!(wants_pixels(
@@ -4809,6 +4864,7 @@ fn middle_clicking_closeable_tab_closes_without_activating_or_closing_non_closea
     });
 
     let bar_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -4816,7 +4872,7 @@ fn middle_clicking_closeable_tab_closes_without_activating_or_closing_non_closea
         .map(|node| node.id)
         .expect("expected a DraggableTabBar node");
     let (inner, layout) = {
-        let node = backend.core.tree.node(bar_id);
+        let node = backend.runner.core.tree.node(bar_id);
         let NodeKind::DraggableTabBar(bar) = &node.kind else {
             unreachable!();
         };
@@ -4847,7 +4903,7 @@ fn middle_clicking_closeable_tab_closes_without_activating_or_closing_non_closea
     assert_eq!(&*closed.borrow(), &[1]);
     assert!(changed.borrow().is_empty());
     assert!(actions.borrow().is_empty());
-    assert!(!backend.drag_is_active());
+    assert!(!backend.runner.drag.is_active());
 
     // Middle-click close button of tab 0: also closes tab 0.
     press(&mut backend, MouseButton::Middle, tab0_close_x, y);
@@ -4931,6 +4987,7 @@ fn middle_clicking_closeable_tab_locks_width_for_rapid_repeated_closing() {
 
     let mut backend = TestBackend::new(StatefulTabs);
     let bar_id = backend
+        .runner
         .core
         .tree
         .iter()
@@ -4940,7 +4997,7 @@ fn middle_clicking_closeable_tab_locks_width_for_rapid_repeated_closing() {
 
     // Click near the right end of "very-long-first-tab" (well past the natural width of "b").
     let click_x = {
-        let node = backend.core.tree.node(bar_id);
+        let node = backend.runner.core.tree.node(bar_id);
         let NodeKind::DraggableTabBar(bar) = &node.kind else {
             unreachable!();
         };
@@ -4956,7 +5013,7 @@ fn middle_clicking_closeable_tab_locks_width_for_rapid_repeated_closing() {
     press(&mut backend, MouseButton::Middle, click_x, 0);
     assert_eq!(backend.state().tabs, vec!["b", "c"]);
     {
-        let NodeKind::DraggableTabBar(bar) = &backend.core.tree.node(bar_id).kind else {
+        let NodeKind::DraggableTabBar(bar) = &backend.runner.core.tree.node(bar_id).kind else {
             unreachable!();
         };
         assert!(
@@ -5043,6 +5100,7 @@ fn context_menu_tab_border_and_padding_do_not_report_a_tab() {
     });
     backend.render();
     let node = backend
+        .runner
         .core
         .tree
         .iter()
@@ -5128,6 +5186,7 @@ fn context_menu_consumes_the_entire_terminal_right_button_gesture() {
         });
         backend.render();
         let id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -5270,9 +5329,9 @@ fn fixed_tab_selects_without_arming_a_drag() {
         })
         .unwrap();
     assert!(
-        matches!(backend.drag.active, ActiveDrag::None),
+        matches!(backend.runner.drag.active, ActiveDrag::None),
         "clicking a fixed tab armed {:?}",
-        backend.drag.active
+        backend.runner.drag.active
     );
 
     backend
@@ -5284,9 +5343,9 @@ fn fixed_tab_selects_without_arming_a_drag() {
         })
         .unwrap();
     assert!(
-        matches!(backend.drag.active, ActiveDrag::DraggableTabBar(_)),
+        matches!(backend.runner.drag.active, ActiveDrag::DraggableTabBar(_)),
         "clicking a normal tab should arm a drag, got {:?}",
-        backend.drag.active
+        backend.runner.drag.active
     );
 }
 
@@ -5340,6 +5399,7 @@ fn middle_click_consumes_the_entire_terminal_gesture() {
         });
         backend.render();
         let id = backend
+            .runner
             .core
             .tree
             .iter()
@@ -5701,6 +5761,7 @@ fn list_context_menu_ignores_borders_headers_and_blank_space() {
     });
     backend.render();
     let rect = backend
+        .runner
         .core
         .tree
         .iter()
@@ -5729,6 +5790,7 @@ fn list_context_menu_uses_scroll_offset_and_ignores_scrollbar() {
     });
     backend.render();
     let (offset, scrollbar) = backend
+        .runner
         .core
         .tree
         .iter()

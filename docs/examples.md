@@ -61,6 +61,7 @@ cargo run --example markdown_editor_sync --features markdown,syntax-syntect
 | `powerline_bar` | Badge cap styles and neighbor-background threading for compact segment chains |
 | `flow_badges` | `Flow` chip/badge wrapping |
 | `context_provider` | `ContextProvider` DI example |
+| `multi_window` | Multiple OS windows sharing state via `HostServices::open_window` / `focus_window` / `close_window` (graceful fallback in terminals) |
 
 ---
 
@@ -197,6 +198,7 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `widget_gallery` | Built-in widgets: checkboxes, progress bars, spinners, sliders |
 | `widgets` | Filterable demo: tabs, list, table, scroll, border toggles |
 | `auto_height_test` | `TextArea` + `DocumentView` with `Length::Auto` height behavior |
+| `hosted` | A [host](hosting.md) without a window: its own event loop, frames drawn from their damage, and services |
 | `ansi_passthrough` | Render styled text from raw ANSI escape strings |
 | `ascii_canvas_exporter` | Materialize `AsciiCanvas` art + effects into `FrameSequence` JSON |
 | `paint` | Braille paint canvas demo |
@@ -305,12 +307,14 @@ demonstrate the extended grammar set.
 | `terminal_search_highlight` | Display-column search highlighting through snapshot decorations |
 | `terminal_copy_mode` | Vim-style copy-mode navigation, selection copying, and copy feedback |
 | `terminal_hints` | URL/OSC 8 link/path/Git/custom hint mode with end labels, immediate lowercase-copy/uppercase-open activation, and copy flash |
+| `animated_panes` | Moving and resizing terminal panes via `Animated` (`position_transition` + `size_transition`) with surface motion and deferred PTY resize |
 
 ```bash
 cargo run --example terminal_filetree_devtools --features terminal
 cargo run --example terminal_search_highlight --features terminal
 cargo run --example terminal_copy_mode --features terminal
 cargo run --example terminal_hints --features terminal
+cargo run --example animated_panes --features terminal
 ```
 
 ### `terminal-images`
