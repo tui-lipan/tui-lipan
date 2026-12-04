@@ -968,15 +968,16 @@ pub struct DraggableTabDragEndEvent {
 
 Delivered to the bar that started the drag, including after a live transfer.
 `bar_id` and `index` are the tab's location at the end, and `index` changes only
-when `on_reorder` or `on_transfer` runs. `cancelled` is set for Escape or a host
-drag handoff.
+when `on_reorder` or `on_transfer` runs. `cancelled` is set for Escape, a host
+drag handoff, or a release after the holding bar or tab disappeared.
 
 ### `DraggableTabDragPayload`
 
 Delivered as the `DragPayload` inside `DragOverEvent`, `DragLeaveEvent`, and `DropEvent` on any
 compatible `DropTarget` (matching `accept_group`) while dragging a tab from a `DraggableTabBar`.
 `index` advances only when a reorder or transfer callback runs. A release accepts the target
-under the pointer only when that target is still compatible.
+under the pointer only when the bar still holds that reorderable tab and the target is still
+compatible. Otherwise the release cancels.
 
 ```rust
 pub struct DraggableTabDragPayload {

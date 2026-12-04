@@ -164,7 +164,10 @@ pub struct DraggableTabDragEndEvent {
     pub bar_id: Option<Arc<str>>,
     /// Index of the dragged tab when the drag ends.
     pub index: usize,
-    /// Whether the drag was cancelled (for example via Escape) instead of released normally.
+    /// Whether the drag was cancelled instead of released normally.
+    ///
+    /// Escape, a host drag handoff, or a release after the holding bar or tab
+    /// disappeared all set this.
     pub cancelled: bool,
 }
 

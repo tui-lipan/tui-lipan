@@ -639,14 +639,39 @@ fn deliver_resolved_tab_drop(
     true
 }
 
+/// The bar currently holding the dragged tab, when that tab can still be dropped.
+///
+/// Same predicates as [`handle_draggable_tab_bar_drag`]: the node is still that bar, it is
+/// enabled, and `current_index` still names a reorderable tab.
+fn dragged_tab_can_be_released(tree: &NodeTree, drag: &DraggableTabBarDrag) -> bool {
+    if !tree.is_valid(drag.id) {
+        return false;
+    }
+    let NodeKind::DraggableTabBar(bar) = &tree.node(drag.id).kind else {
+        return false;
+    };
+    !bar.disabled
+        && bar
+            .tabs
+            .get(drag.current_index)
+            .is_some_and(crate::widgets::draggable_tab_bar::is_reorderable_tab)
+}
+
 /// Complete a [`DraggableTabBar`] drag on mouse release, delivering either a [`DropTarget`]
 /// drop or a deferred `OnDrop` reorder/transfer, followed by `on_drag_end`.
+///
+/// A reconcile can remove the holding bar or the dragged tab before this release, with no
+/// further pointer move. That release cancels instead of delivering a stale payload.
 pub(crate) fn release_draggable_tab_bar_drag(
     tree: &mut NodeTree,
     drag: DraggableTabBarDrag,
     x: u16,
     y: u16,
 ) -> bool {
+    if !dragged_tab_can_be_released(tree, &drag) {
+        return cancel_draggable_tab_bar_drag(tree, drag);
+    }
+
     let was_started = drag.started;
     let swap_cleared = clear_draggable_tab_bar_pending_swap(tree, drag.source_id);
     let on_drag_end = latest_on_drag_end(tree, &drag);

@@ -2,7 +2,7 @@
 use super::input_queue::{EventSource, InputQueue};
 use super::pointer_burst::{BurstEnd, CoalescedPointer, PointerBurst};
 use super::{
-    ActiveDrag, AppRunner, DirtyLevel, DirtyTracker, active_drag_dirty_level, apply_dirty_level,
+    AppRunner, DirtyLevel, DirtyTracker, active_drag_dirty_level, apply_dirty_level,
     effective_active_drag_dirty_level, mouse_dispatch_dirty_level,
 };
 use crate::Result;
@@ -93,8 +93,7 @@ impl<C: Component> AppRunner<C> {
             return self.deliver_undispatched_key(key, dirty);
         }
         if matches!(key.code, KeyCode::Esc)
-            && matches!(self.drag.active, ActiveDrag::DragDrop(_))
-            && self.cancel_drag_drop()
+            && (self.cancel_drag_drop() || self.cancel_draggable_tab_bar_drag())
         {
             self.animation.reset_blink();
             dirty.mark_full();

@@ -1320,10 +1320,7 @@ fn escape_cancels_a_tab_drag_through_send_key() {
 
     assert!(
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
             .unwrap()
     );
 
@@ -1332,4 +1329,147 @@ fn escape_cancels_a_tab_drag_through_send_key() {
         backend.state().events,
         vec!["start:top:0", "over:top:0", "leave", "end:top:0:true"]
     );
+}
+
+/// What reconciliation does to the bar between the last drag move and mouse-up.
+#[derive(Clone, Copy, Debug)]
+enum HoldFate {
+    /// The bar node is unmounted.
+    RemoveBar,
+    /// The bar stays, with no tabs left.
+    EmptyTabs,
+    /// The dragged index is still present, but no longer reorderable.
+    FixedTab,
+    /// The bar stays, but the whole strip is disabled.
+    DisableBar,
+}
+
+struct DisappearingHold {
+    fate: HoldFate,
+}
+
+#[derive(Default)]
+struct DisappearingHoldState {
+    gone: bool,
+    events: Vec<String>,
+}
+
+enum DisappearingHoldMsg {
+    Start,
+    End(bool),
+    Over,
+    Leave,
+    Drop,
+}
+
+impl Component for DisappearingHold {
+    type State = DisappearingHoldState;
+    type Message = DisappearingHoldMsg;
+    type Properties = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {
+        DisappearingHoldState::default()
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            DisappearingHoldMsg::Start => ctx.state.events.push("start".to_string()),
+            DisappearingHoldMsg::End(cancelled) => {
+                ctx.state.events.push(format!("end:{cancelled}"));
+            }
+            DisappearingHoldMsg::Over => {
+                ctx.state.gone = true;
+                ctx.state.events.push("over".to_string());
+            }
+            DisappearingHoldMsg::Leave => ctx.state.events.push("leave".to_string()),
+            DisappearingHoldMsg::Drop => ctx.state.events.push("drop".to_string()),
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let gone = ctx.state.gone;
+        let tabs: Vec<DraggableTab> = if gone && matches!(self.fate, HoldFate::EmptyTabs) {
+            Vec::new()
+        } else if gone && matches!(self.fate, HoldFate::FixedTab) {
+            vec![
+                DraggableTab::new("A").reorderable(false),
+                DraggableTab::new("B"),
+            ]
+        } else {
+            vec![DraggableTab::new("A"), DraggableTab::new("B")]
+        };
+        let mut stack = VStack::new();
+        if !(gone && matches!(self.fate, HoldFate::RemoveBar)) {
+            stack = stack.child(
+                DraggableTabBar::new()
+                    .tabs(tabs)
+                    .bar_id("strip")
+                    .drag_group("tabs")
+                    .height(Length::Px(1))
+                    .disabled(gone && matches!(self.fate, HoldFate::DisableBar))
+                    .on_drag_start(ctx.link().callback(|_| DisappearingHoldMsg::Start))
+                    .on_drag_end(ctx.link().callback(|event: DraggableTabDragEndEvent| {
+                        DisappearingHoldMsg::End(event.cancelled)
+                    }))
+                    .key("strip"),
+            );
+        }
+        stack
+            .child(
+                DropTarget::new()
+                    .accept_group("tabs")
+                    .on_drag_over(ctx.link().callback(|_| DisappearingHoldMsg::Over))
+                    .on_drag_leave(ctx.link().callback(|_| DisappearingHoldMsg::Leave))
+                    .on_drop(ctx.link().callback(|_| DisappearingHoldMsg::Drop))
+                    .child(Text::new("Drop").height(Length::Px(3)))
+                    .key("zone"),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn tab_drag_release_cancels_when_the_holding_tab_is_gone() {
+    for fate in [
+        HoldFate::RemoveBar,
+        HoldFate::EmptyTabs,
+        HoldFate::FixedTab,
+        HoldFate::DisableBar,
+    ] {
+        let mut backend = TestBackend::new(DisappearingHold { fate });
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 6,
+        });
+        backend.render();
+        backend
+            .send_mouse(mouse(1, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        backend
+            .send_mouse(mouse(2, 0, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        // The hover callback removes the holding tab. The following release is not
+        // another drag move, so it must not trust the payload from the last move.
+        backend
+            .send_mouse(mouse(2, 2, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        backend
+            .send_mouse(mouse(2, 2, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+
+        let events = backend.state().events.clone();
+        assert_eq!(
+            events,
+            vec![
+                "start".to_string(),
+                "over".to_string(),
+                "leave".to_string(),
+                "end:true".to_string(),
+            ],
+            "{fate:?}"
+        );
+    }
 }
