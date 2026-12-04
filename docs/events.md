@@ -943,6 +943,49 @@ pub struct DraggableTabTransferEvent {
 }
 ```
 
+### `DraggableTabDragStartEvent`
+
+Emitted by: `DraggableTabBar::on_drag_start`
+
+```rust
+pub struct DraggableTabDragStartEvent {
+    pub bar_id: Option<Arc<str>>,
+    pub index: usize,
+}
+```
+
+### `DraggableTabDragEndEvent`
+
+Emitted by: `DraggableTabBar::on_drag_end`
+
+```rust
+pub struct DraggableTabDragEndEvent {
+    pub bar_id: Option<Arc<str>>,
+    pub index: usize,
+    pub cancelled: bool,
+}
+```
+
+Delivered to the bar that started the drag, including after a live transfer.
+`bar_id` and `index` are the tab's location at the end, and `index` changes only
+when `on_reorder` or `on_transfer` runs. `cancelled` is set for Escape, a host
+drag handoff, or a release after the holding bar or tab disappeared.
+
+### `DraggableTabDragPayload`
+
+Delivered as the `DragPayload` inside `DragOverEvent`, `DragLeaveEvent`, and `DropEvent` on any
+compatible `DropTarget` (matching `accept_group`) while dragging a tab from a `DraggableTabBar`.
+`index` advances only when a reorder or transfer callback runs. A release accepts the target
+under the pointer only when the bar still holds that reorderable tab and the target is still
+compatible. Otherwise the release cancels.
+
+```rust
+pub struct DraggableTabDragPayload {
+    pub bar_id: Option<Arc<str>>,
+    pub index: usize,
+}
+```
+
 ---
 
 ## Widget Callback Summary
@@ -1092,6 +1135,8 @@ Quick lookup - which callbacks does each widget support?
 | `on_close` | `DraggableTabCloseEvent` | Tab close button clicked or closeable tab middle-clicked |
 | `on_reorder` | `DraggableTabReorderEvent` | Tab dragged to new position |
 | `on_transfer` | `DraggableTabTransferEvent` | Tab transferred to another bar; destination `on_select` follows |
+| `on_drag_start` | `DraggableTabDragStartEvent` | Tab drag crossed its threshold and began |
+| `on_drag_end` | `DraggableTabDragEndEvent` | Drag ended on the bar that started it (after any drop or cancel) |
 | `on_context_menu` | `(Option<usize>, MouseEvent)` | Right-button press and hit tab index without switching tabs; empty space, border/padding and overflow controls report `None` |
 | `on_click` | `MouseEvent` | Raw mouse click on tab bar |
 

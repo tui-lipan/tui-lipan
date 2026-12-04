@@ -3934,6 +3934,103 @@ fn cancel_drag_drop_emits_leave_and_cancel() {
 }
 
 #[test]
+fn cancel_draggable_tab_bar_drag_emits_leave_and_cancelled_end() {
+    #[derive(Clone)]
+    struct TabCancelSmoke {
+        log: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Component for TabCancelSmoke {
+        type State = ();
+        type Message = ();
+        type Properties = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let start_log = self.log.clone();
+            let end_log = self.log.clone();
+            let over_log = self.log.clone();
+            let leave_log = self.log.clone();
+            VStack::new()
+                .child(
+                    crate::widgets::DraggableTabBar::new()
+                        .tabs([
+                            crate::widgets::DraggableTab::new("Files"),
+                            crate::widgets::DraggableTab::new("Git"),
+                        ])
+                        .bar_id("top")
+                        .drag_group("sidebar")
+                        .height(Length::Px(1))
+                        .on_drag_start(Callback::new(
+                            move |event: crate::widgets::DraggableTabDragStartEvent| {
+                                start_log.borrow_mut().push(format!(
+                                    "start:{}:{}",
+                                    event.bar_id.as_deref().unwrap_or(""),
+                                    event.index
+                                ));
+                            },
+                        ))
+                        .on_drag_end(Callback::new(
+                            move |event: crate::widgets::DraggableTabDragEndEvent| {
+                                end_log.borrow_mut().push(format!(
+                                    "end:{}:{}:{}",
+                                    event.bar_id.as_deref().unwrap_or(""),
+                                    event.index,
+                                    event.cancelled
+                                ));
+                            },
+                        ))
+                        .key("bar"),
+                )
+                .child(
+                    DropTarget::new()
+                        .accept_group("sidebar")
+                        .on_drag_over(Callback::new(move |_: crate::widgets::DragOverEvent| {
+                            over_log.borrow_mut().push("over".to_string());
+                        }))
+                        .on_drag_leave(Callback::new(move |_: crate::widgets::DragLeaveEvent| {
+                            leave_log.borrow_mut().push("leave".to_string());
+                        }))
+                        .child(Text::new("Drop").height(Length::Px(3)))
+                        .key("zone"),
+                )
+                .into()
+        }
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 6,
+    };
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let component = TabCancelSmoke { log: log.clone() };
+    let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
+    init_runner(&mut runner, component, viewport);
+
+    assert!(runner.dispatch_mouse(MouseEvent {
+        x: 1,
+        y: 0,
+        kind: MouseKind::Down(MouseButton::Left),
+        mods: KeyMods::NONE,
+    }));
+    assert_eq!(runner.dispatch_active_drag(2, 2), Some(true));
+    assert!(drop_target_highlighted(&runner, "zone"));
+    assert!(runner.cancel_draggable_tab_bar_drag());
+
+    assert_eq!(
+        log.borrow().clone(),
+        vec!["start:top:0", "over", "leave", "end:top:0:true"]
+    );
+    assert!(!runner.drag.is_active());
+    assert!(!drop_target_highlighted(&runner, "zone"));
+}
+
+#[test]
 fn mouse_up_preserves_active_drag_dirty_level() {
     assert_eq!(
         mouse_dispatch_dirty_level(

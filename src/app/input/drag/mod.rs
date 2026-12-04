@@ -8,8 +8,8 @@ use crate::core::element::Key;
 use crate::core::node::NodeId;
 use crate::style::Rect;
 use crate::widgets::{
-    DragCancelEvent, DragPayload, DragPreview, DragReorderMode, DraggableTabReorderEvent,
-    DraggableTabTransferEvent, TabsEvent,
+    DragCancelEvent, DragPayload, DragPreview, DragReorderMode, DraggableTabDragEndEvent,
+    DraggableTabDragStartEvent, DraggableTabReorderEvent, DraggableTabTransferEvent, TabsEvent,
 };
 
 /// Progress bar drag state.
@@ -39,6 +39,9 @@ pub(crate) struct DraggableTabBarDrag {
     pub pending_on_change: Option<Callback<TabsEvent>>,
     pub drag_group: Option<Arc<str>>,
     pub on_transfer: Option<Callback<DraggableTabTransferEvent>>,
+    pub on_drag_start: Option<Callback<DraggableTabDragStartEvent>>,
+    pub on_drag_end: Option<Callback<DraggableTabDragEndEvent>>,
+    pub hovered_drop_target: Option<NodeId>,
     pub reorder_mode: DragReorderMode,
     pub threshold: u16,
     pub start_x: u16,
@@ -62,6 +65,7 @@ impl std::fmt::Debug for DraggableTabBarDrag {
             .field("pending_bar_id", &self.pending_bar_id)
             .field("pending_index", &self.pending_index)
             .field("drag_group", &self.drag_group)
+            .field("hovered_drop_target", &self.hovered_drop_target)
             .field("reorder_mode", &self.reorder_mode)
             .field("threshold", &self.threshold)
             .field("start_x", &self.start_x)
