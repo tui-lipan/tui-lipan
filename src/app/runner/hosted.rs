@@ -779,7 +779,8 @@ mod tests {
     #[derive(Default)]
     struct Typist {
         views: Rc<Cell<usize>>,
-        late: Rc<std::cell::RefCell<Option<std::sync::mpsc::Receiver<CommandLink<String>>>>>,
+        // Only the background-work test needs a startup command and its completion wake.
+        command_link: Option<std::sync::mpsc::Sender<CommandLink<String>>>,
     }
 
     impl Component for Typist {
@@ -792,8 +793,9 @@ mod tests {
         }
 
         fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-            let (send, receive) = std::sync::mpsc::channel();
-            *self.late.borrow_mut() = Some(receive);
+            let Some(send) = self.command_link.take() else {
+                return Update::none();
+            };
             Update::command_only(ctx.link().command(move |link| {
                 let _ = send.send(link);
             }))
@@ -915,9 +917,11 @@ mod tests {
 
     #[test]
     fn background_work_wakes_the_host() {
-        let typist = Typist::default();
-        let late = typist.late.clone();
-        let mut app = host(typist);
+        let (send, late) = std::sync::mpsc::channel();
+        let mut app = host(Typist {
+            command_link: Some(send),
+            ..Typist::default()
+        });
         let woken = Arc::new(AtomicUsize::new(0));
         let count = woken.clone();
         app.advance().unwrap();
@@ -926,8 +930,7 @@ mod tests {
         app.set_waker(Arc::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
         }));
-        let link = late.borrow_mut().take().expect("a command");
-        let link = link.recv_timeout(Duration::from_secs(5)).expect("a link");
+        let link = late.recv_timeout(Duration::from_secs(5)).expect("a link");
         // The command ends when it likes, and wakes the host for that.
         let before = woken.load(Ordering::SeqCst);
         app.advance().unwrap();
@@ -1302,6 +1305,7 @@ mod tests {
         }
         let text = settle(&mut app);
         assert!(text.contains('a') && !text.contains('b'), "{text}");
+        assert_eq!(slow.reads.borrow().len(), 1, "one pending read");
         assert!(
             matches!(app.advance().unwrap(), Wait::Until(_)),
             "not for ever"
