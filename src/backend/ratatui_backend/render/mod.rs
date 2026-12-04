@@ -3318,8 +3318,31 @@ fn collect_solid_background_subtree(
 
                 // Later siblings painting an opaque surface over an earlier breathing scope
                 // (e.g. a floating pane over a marked tiled pane) stay on their own background.
-                if !mask.is_empty() && node_paints_solid_background(node) {
-                    mask.clear_rect(to_ratatui_rect(visible));
+                let visible_area = to_ratatui_rect(visible);
+                if !mask.is_empty() {
+                    if node_paints_solid_background(node) {
+                        mask.clear_rect(visible_area);
+                    } else if let NodeKind::Text(text) = &node.kind
+                        && mask.intersects(visible_area)
+                    {
+                        use crate::backend::ratatui_backend::renderers::text::{
+                            TextRenderCtx, clear_opaque_text_background,
+                        };
+
+                        let marquee = text.marquee_window(rect.w as usize, rect.h);
+                        clear_opaque_text_background(
+                            mask,
+                            marquee.as_deref().unwrap_or(&text.spans),
+                            resolve_base_style(node.active_theme(), text.style),
+                            text.overflow,
+                            TextRenderCtx {
+                                rect,
+                                rrect: visible_area,
+                                clip_rect: Some(clip),
+                                terminal_bg: None,
+                            },
+                        );
+                    }
                 }
 
                 let child_clip = match &node.kind {
@@ -3379,29 +3402,27 @@ fn collect_solid_background_subtree(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn style_has_concrete_bg(style: Style) -> bool {
-    style
-        .bg
-        .is_some_and(|bg| !bg.is_transparent_paint() && !bg.is_backdrop_sentinel())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn node_paints_solid_background(node: &crate::core::node::Node) -> bool {
-    match &node.kind {
-        NodeKind::Frame(props) => style_has_concrete_bg(props.style),
+    let style = match &node.kind {
+        NodeKind::Frame(props) => props.style,
         #[cfg(feature = "terminal")]
-        NodeKind::Terminal(_) => true,
-        NodeKind::VStack(n) => style_has_concrete_bg(n.props.style),
-        NodeKind::HStack(n) => style_has_concrete_bg(n.props.style),
-        NodeKind::Grid(n) => style_has_concrete_bg(n.props.style),
-        NodeKind::Flow(n) => style_has_concrete_bg(n.style),
-        NodeKind::Canvas(n) => style_has_concrete_bg(n.style),
-        NodeKind::Center(n) => style_has_concrete_bg(n.style),
-        NodeKind::CenterPin(n) => style_has_concrete_bg(n.style),
-        NodeKind::StatusBarLayout(n) => style_has_concrete_bg(n.style),
-        NodeKind::ScrollView(n) => style_has_concrete_bg(n.props.style),
-        _ => false,
-    }
+        NodeKind::Terminal(_) => return true,
+        NodeKind::VStack(n) => n.props.style,
+        NodeKind::HStack(n) => n.props.style,
+        NodeKind::Grid(n) => n.props.style,
+        NodeKind::Flow(n) => n.style,
+        NodeKind::Canvas(n) => n.style,
+        NodeKind::Center(n) => n.style,
+        NodeKind::CenterPin(n) => n.style,
+        NodeKind::ZStack(n) => n.style,
+        NodeKind::StatusBarLayout(n) => n.style,
+        NodeKind::ScrollView(n) => n.props.style,
+        _ => return false,
+    };
+    resolve_base_style(node.active_theme(), style)
+        .resolve_color_transforms()
+        .bg
+        .is_some_and(crate::backend::ratatui_backend::common::paint_replaces_background)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

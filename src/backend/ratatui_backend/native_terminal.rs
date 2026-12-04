@@ -313,6 +313,15 @@ impl SolidBackgroundMask {
         (self.bits[idx / 64] & (1u64 << (idx % 64))) != 0
     }
 
+    pub(crate) fn intersects(&self, rect: ratatui::layout::Rect) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let clipped = rect.intersection(self.area);
+        (clipped.top()..clipped.bottom())
+            .any(|y| (clipped.left()..clipped.right()).any(|x| self.contains(x, y)))
+    }
+
     pub(crate) fn set_rect(
         &mut self,
         frame_area: ratatui::layout::Rect,

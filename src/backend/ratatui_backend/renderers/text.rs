@@ -33,6 +33,24 @@ pub(crate) fn render_text(
     overflow: Overflow,
     ctx: TextRenderCtx,
 ) {
+    render_text_into(
+        f.buffer_mut(),
+        spans,
+        style,
+        overflow,
+        ctx,
+        text_needs_cell_aware_render(spans, style),
+    );
+}
+
+fn render_text_into(
+    buf: &mut Buffer,
+    spans: &[LipanSpan],
+    style: Style,
+    overflow: Overflow,
+    ctx: TextRenderCtx,
+    cell_aware: bool,
+) {
     let overflow = match overflow {
         Overflow::Auto => {
             if ctx.rect.h <= 1 {
@@ -57,9 +75,9 @@ pub(crate) fn render_text(
         return;
     }
 
-    if text_needs_cell_aware_render(spans, style) {
+    if cell_aware {
         render_text_cell_aware(
-            f.buffer_mut(),
+            buf,
             spans,
             style,
             overflow,
@@ -81,7 +99,7 @@ pub(crate) fn render_text(
                 .max(0) as u16;
             let output_lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
             let p = Paragraph::new(output_lines).scroll((dy, dx));
-            f.render_widget(p, effective_rrect);
+            p.render(effective_rrect, buf);
         }
         Overflow::ClipStart => {
             let lines = split_styled_lines(spans, style, ctx.terminal_bg);
@@ -100,7 +118,7 @@ pub(crate) fn render_text(
                 .collect();
 
             let p = Paragraph::new(output_lines);
-            f.render_widget(p, effective_rrect);
+            p.render(effective_rrect, buf);
         }
         Overflow::Wrap => {
             let wrapped = wrap_text_spans(spans, style, ctx.rect.w, ctx.terminal_bg);
@@ -113,10 +131,10 @@ pub(crate) fn render_text(
 
             if dx == 0 && effective_rrect.width == ctx.rect.w {
                 let p = Paragraph::new(wrapped).scroll((dy, 0));
-                f.render_widget(p, effective_rrect);
+                p.render(effective_rrect, buf);
             } else {
                 render_wrapped_text_via_temp_buffer(
-                    f.buffer_mut(),
+                    buf,
                     wrapped,
                     ctx.rect.w,
                     effective_rrect,
@@ -168,9 +186,67 @@ pub(crate) fn render_text(
                 .saturating_sub(ctx.rect.x as i32)
                 .max(0) as u16;
             let p = Paragraph::new(output_lines).scroll((0, dx));
-            f.render_widget(p, effective_rrect);
+            p.render(effective_rrect, buf);
         }
         Overflow::Auto => unreachable!("Auto is resolved above"),
+    }
+}
+
+/// Paint the text's opaque coverage into a scratch buffer with the same layout as the real text.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn clear_opaque_text_background(
+    mask: &mut crate::backend::ratatui_backend::SolidBackgroundMask,
+    spans: &[LipanSpan],
+    style: Style,
+    overflow: Overflow,
+    ctx: TextRenderCtx,
+) {
+    use crate::backend::ratatui_backend::common::paint_replaces_background;
+    use ratatui::style::Color as RColor;
+
+    let coverage_spans: Vec<_> = spans
+        .iter()
+        .map(|span| {
+            let paint = style.patch(span.style).resolve_color_transforms().bg;
+            let coverage = paint.filter(|&bg| paint_replaces_background(bg)).map(|bg| {
+                // Keep Reset so the clipped Wrap path can restore the underlay as usual.
+                if bg.color() == Color::Reset {
+                    Color::Reset
+                } else {
+                    Color::White
+                }
+            });
+            LipanSpan {
+                style: Style {
+                    bg: coverage.map(Into::into),
+                    ..Style::default()
+                },
+                ..span.clone()
+            }
+        })
+        .collect();
+    if coverage_spans.iter().all(|span| span.style.bg.is_none()) {
+        return;
+    }
+
+    let mut buffer = Buffer::empty(ctx.rrect);
+    for cell in &mut buffer.content {
+        cell.bg = RColor::Blue;
+    }
+    render_text_into(
+        &mut buffer,
+        &coverage_spans,
+        Style::default(),
+        overflow,
+        ctx,
+        text_needs_cell_aware_render(spans, style),
+    );
+    for y in buffer.area.top()..buffer.area.bottom() {
+        for x in buffer.area.left()..buffer.area.right() {
+            if buffer[(x, y)].bg != RColor::Blue {
+                mask.clear_rect(ratatui::layout::Rect::new(x, y, 1, 1));
+            }
+        }
     }
 }
 

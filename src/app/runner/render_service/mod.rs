@@ -1377,9 +1377,10 @@ impl<C: Component> AppRunner<C> {
             ),
             None => crate::backend::ratatui_backend::SolidBackgroundMask::default(),
         };
-        if let Some(previous_mask) = terminal.backend_mut().set_solid_background_mask(solid_mask) {
+        let previous_mask = terminal.backend_mut().set_solid_background_mask(solid_mask);
+        if let Some(previous_mask) = previous_mask.as_ref() {
             let next_mask = terminal.backend().solid_background_mask().clone();
-            super::invalidate_previous_frame_mask(terminal, &previous_mask, &next_mask);
+            super::invalidate_previous_frame_mask(terminal, previous_mask, &next_mask);
             self.scroll_diff_snapshot = None;
         }
         #[cfg(feature = "terminal")]
@@ -1396,8 +1397,23 @@ impl<C: Component> AppRunner<C> {
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
         let current_scroll_frames = capture_scroll_frames(&self.core.tree);
-        let scroll_plan =
-            self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames);
+        // The regular draw resends mask changes, including cells outside the scroll band.
+        // Even a stable mask inside that band would be moved by the host scroll while the
+        // incremental diff only compares logical colors.
+        let scroll_plan = if previous_mask.is_some() {
+            None
+        } else {
+            self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames)
+                .filter(|plan| {
+                    let band = ratatui::layout::Rect::new(
+                        frame_area.x,
+                        plan.scroll_rows.start,
+                        frame_area.width,
+                        plan.scroll_rows.end - plan.scroll_rows.start,
+                    );
+                    !terminal.backend().solid_background_mask().intersects(band)
+                })
+        };
         let cursor_position = StdCell::new(None);
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         if scroll_plan.is_some() && self.focused_node_requests_cursor() {
@@ -3876,6 +3892,187 @@ mod tests {
             !output.contains("48;2;10;11;12"),
             "fg-only pulse, non-moving pulse, and covering sibling must all keep default background: {output:?}"
         );
+    }
+
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn pulsing_background_respects_covering_paint() {
+        use crate::prelude::*;
+        use crate::style::EffectPulse;
+
+        const HOST_BG: Color = Color::Rgb(10, 11, 12);
+        const HALF_HOST_BG: Paint = Paint::rgba(10, 11, 12, 128);
+
+        #[derive(Clone, Copy, Debug)]
+        enum Cover {
+            AlphaCenter,
+            ZStack,
+            Text,
+            ThemedText,
+            ZStackWithThemeBackground,
+        }
+
+        impl Component for Cover {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _: &()) {}
+
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let pulse = ctx.pulsing_amount("tint", EffectPulse::new(0.0, 0.25));
+                let underlay = EffectScope::new()
+                    .tint_by(Color::Red, pulse)
+                    .child(Text::new("abcd").style(Style::new().bg(HOST_BG)));
+                let host_style = Style::new().bg(HOST_BG);
+                let cover: Element = match self {
+                    Self::AlphaCenter => Center::new().style(Style::new().bg(HALF_HOST_BG)).into(),
+                    Self::ZStack => ZStack::new().style(host_style).into(),
+                    Self::Text => Text::new("T").style(host_style).into(),
+                    Self::ThemedText => Text::new("T")
+                        .style(host_style)
+                        .span(Span::new("A").bg(HALF_HOST_BG))
+                        .into(),
+                    Self::ZStackWithThemeBackground => ZStack::new().into(),
+                };
+                let cover = match self {
+                    Self::ThemedText | Self::ZStackWithThemeBackground => ThemeProvider::new(
+                        Theme::default().primary(host_style.fg(Paint::rgba(220, 220, 220, 128))),
+                    )
+                    .child(cover)
+                    .into(),
+                    _ => cover,
+                };
+                ZStack::new().child(underlay).child(cover).into()
+            }
+        }
+
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 1,
+        };
+        for (cover, expected) in [
+            (Cover::AlphaCenter, [true; 4]),
+            (Cover::ZStack, [false; 4]),
+            (Cover::Text, [false, true, true, true]),
+            (Cover::ThemedText, [false, true, true, true]),
+            (Cover::ZStackWithThemeBackground, [true; 4]),
+        ] {
+            let mut runner = AppRunner::new(App::new().mouse(false), cover, ());
+            let mut terminal = crate::backend::ratatui_backend::create_test_terminal(4, 1).unwrap();
+            runner.core.init();
+            runner.core.ctx.set_host_default_background(Some(HOST_BG));
+            runner.core.render_element(bounds, None, None, None);
+            runner.render_paint_only(&mut terminal).unwrap();
+
+            let mask = terminal.backend().solid_background_mask();
+            assert_eq!(
+                std::array::from_fn(|x| mask.contains(x as u16, 0)),
+                expected,
+                "{cover:?}"
+            );
+            let output = terminal.backend().test_output();
+            let output = String::from_utf8_lossy(&output);
+            assert_eq!(
+                output.contains("48;2;10;11;12"),
+                expected.contains(&true),
+                "{cover:?}: {output:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn pulsing_background_in_scroll_band_disables_host_scroll() {
+        use crate::prelude::*;
+        use crate::style::EffectPulse;
+
+        const HOST_BG: Color = Color::Rgb(10, 11, 12);
+
+        struct ScrollingUnderPulse;
+
+        impl Component for ScrollingUnderPulse {
+            type Message = ();
+            type Properties = ();
+            type State = usize;
+
+            fn create_state(&self, _: &()) -> usize {
+                0
+            }
+
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let scroll = ScrollView::new()
+                    .scrollbar(false)
+                    .show_scroll_indicators(false)
+                    .offset(ctx.state)
+                    .children((0..8).map(|row| {
+                        Text::new(format!("row {row}"))
+                            .style(Style::new().bg(HOST_BG))
+                            .into()
+                    }));
+                let pulse = ctx.pulsing_amount("tint", EffectPulse::new(0.0, 0.25));
+                ZStack::new()
+                    .child(scroll)
+                    .child(
+                        VStack::new().child(
+                            EffectScope::new()
+                                .tint_by(Color::Red, pulse)
+                                .child(Spacer::new().height(Length::Px(1))),
+                        ),
+                    )
+                    .into()
+            }
+        }
+
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 4,
+        };
+        let mut runner = AppRunner::new(App::new().mouse(false), ScrollingUnderPulse, ());
+        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(8, 4).unwrap();
+        runner.core.init();
+        runner.core.ctx.set_host_default_background(Some(HOST_BG));
+        runner.core.render_element(bounds, None, None, None);
+        runner.render_paint_only(&mut terminal).unwrap();
+
+        let previous_mask = terminal.backend().solid_background_mask().clone();
+        assert!(previous_mask.contains(0, 0));
+        assert!(!previous_mask.contains(0, 1));
+        let before_scroll = terminal.backend().test_output().len();
+        runner.core.ctx.state = 1;
+        runner.core.render_element(bounds, None, None, None);
+        let frame_area = ratatui::layout::Rect::new(0, 0, 8, 4);
+        let current_scroll_frames = capture_scroll_frames(&runner.core.tree);
+        assert!(
+            runner
+                .prepare_incremental_scroll_plan(
+                    DrawMode::LayoutOnly,
+                    frame_area,
+                    &current_scroll_frames
+                )
+                .is_some()
+        );
+        runner
+            .draw_current_tree(&mut terminal, DrawMode::LayoutOnly)
+            .unwrap();
+
+        assert_eq!(*terminal.backend().solid_background_mask(), previous_mask);
+        let output = terminal.backend().test_output();
+        let scroll = String::from_utf8_lossy(&output[before_scroll..]);
+        assert!(!scroll.contains("\x1b[1;4r"), "{scroll:?}");
+        assert!(scroll.contains("48;2;10;11;12"), "{scroll:?}");
     }
 
     #[test]
