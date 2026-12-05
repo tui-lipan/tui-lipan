@@ -22,19 +22,16 @@ pub fn reconcile_text(
     node.children.clear();
     if let NodeKind::Text(existing) = &mut node.kind {
         existing.source = text.source.clone();
-        if existing.marquee != text.marquee
-            || (text.marquee && existing.render_key != render_key && existing.spans != text.spans)
+        if !existing.presentation.same_motion(&text.presentation)
+            || (existing.render_key != render_key && existing.spans != text.spans)
         {
-            existing.marquee_clock = Default::default();
+            existing.label_clock.clear();
         }
-        existing.marquee = text.marquee;
         if existing.widget_key != widget_key {
             if existing.render_key != render_key {
                 existing.spans = text.spans.clone();
                 existing.style = text.style;
-                existing.overflow = text.overflow;
-                existing.edge_fade = text.edge_fade;
-                existing.edge_fade_width = text.edge_fade_width;
+                existing.presentation = text.presentation.clone();
                 existing.render_key = render_key;
             }
             existing.widget_key = widget_key;

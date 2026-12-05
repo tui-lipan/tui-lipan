@@ -1,10 +1,8 @@
-//! Verifies `DraggableTabBar::label_edge_fade`: a tab label cut off by `tab_max_width` or by a
-//! running hover marquee fades its foreground toward the tab background at the clipped edge,
-//! instead of ending hard. The fade tracks the clip: the head fades once a marquee has scrolled
-//! text out of view, and the right edge stops fading when the tail comes into view.
+//! Single-line label presentation through the draggable tab renderer.
 
 use std::time::Duration;
 
+use tui_lipan::LabelPresentation;
 use tui_lipan::core::event::MouseKind;
 use tui_lipan::prelude::*;
 use tui_lipan::{CapturedFrame, MouseEvent, TestBackend};
@@ -31,24 +29,27 @@ impl Component for FadeBar {
     }
 
     fn view(&self, _ctx: &Context<Self>) -> Element {
-        DraggableTabBar::new()
+        let mut presentation = LabelPresentation::new();
+        if self.fade {
+            presentation = presentation.fade_overflow(self.fade_width);
+        }
+        let bar = DraggableTabBar::new()
             .tabs([DraggableTab::new("ABCDEFGHIJKLMNOP")])
             .selected(0)
             .focusable(false)
             .draggable(false)
             .divider(' ')
             .tab_max_width(Some(8))
+            .label_presentation(presentation)
             .hover_marquee(self.marquee)
-            .label_edge_fade(self.fade)
-            .label_edge_fade_width(self.fade_width)
             .show_close_buttons(false)
             .show_overflow_controls(false)
             .show_file_icons(false)
             .style(Style::new().fg(FG).bg(PANEL))
             .hover_style(Style::new())
             .tab_hover_style(Style::new().fg(FG).bg(PANEL))
-            .active_style(Style::new().fg(FG).bg(PANEL))
-            .into()
+            .active_style(Style::new().fg(FG).bg(PANEL));
+        bar.into()
     }
 }
 
@@ -160,7 +161,7 @@ fn marquee_left_fade_transitions_gradually() {
 }
 
 #[test]
-fn marquee_right_fade_transitions_out_before_the_tail() {
+fn a_hover_marquee_holds_at_the_tail_and_resets_on_leave() {
     let mut backend = backend(FadeBar {
         fade: true,
         fade_width: 2,
@@ -168,101 +169,28 @@ fn marquee_right_fade_transitions_out_before_the_tail() {
     });
     hover_first_tab(&mut backend);
     backend.capture_frame();
-    backend.advance(Duration::from_millis(990));
-    let start = distance_to_panel(backend.capture_frame().cell(8, 0).fg);
-    backend.advance(Duration::from_millis(90));
-    let middle = distance_to_panel(backend.capture_frame().cell(8, 0).fg);
-    backend.advance(Duration::from_millis(90));
-    let end = distance_to_panel(backend.capture_frame().cell(8, 0).fg);
-    assert!(start < middle && middle < end, "{start}, {middle}, {end}");
-    assert_eq!(end, distance_to_panel(FG));
-}
-
-#[test]
-fn marquee_loops_forward_through_a_separator() {
-    let mut backend = backend(FadeBar {
-        fade: true,
-        fade_width: 2,
-        marquee: true,
-    });
-    hover_first_tab(&mut backend);
-    backend.capture_frame();
-    backend.advance(Duration::from_millis(1170));
-    assert_eq!(backend.capture_frame().cell(1, 0).symbol, "I");
-    backend.advance(Duration::from_millis(90));
-    assert_eq!(backend.capture_frame().cell(1, 0).symbol, "J");
-    backend.advance(Duration::from_millis(90));
-    let wrapping = backend.capture_frame();
-    assert_eq!(wrapping.cell(1, 0).symbol, "K");
-    assert_eq!(wrapping.cell(8, 0).symbol, "·");
-    assert!(wrapping.cell(8, 0).modifiers.dim);
-    assert!(!wrapping.cell(1, 0).modifiers.dim);
-    backend.advance(Duration::from_millis(630));
-    assert_eq!(backend.capture_frame().cell(1, 0).symbol, "·");
-    backend.advance(Duration::from_millis(180));
-    let head = backend.capture_frame();
-    assert_eq!(head.cell(1, 0).symbol, "A");
-    assert_eq!(head.cell(1, 0).fg, FG);
-    assert!(distance_to_panel(head.cell(8, 0).fg) < distance_to_panel(FG));
-    backend.advance(Duration::from_millis(90));
-    assert_eq!(backend.capture_frame().cell(1, 0).symbol, "B");
-}
-
-#[test]
-fn marquee_separator_is_dim_without_edge_fade() {
-    let mut backend = backend(FadeBar {
-        fade: false,
-        fade_width: 2,
-        marquee: true,
-    });
-    hover_first_tab(&mut backend);
-    backend.capture_frame();
-    backend.advance(Duration::from_millis(1350));
-    let frame = backend.capture_frame();
-    assert_eq!(frame.cell(8, 0).symbol, "·");
-    assert!(frame.cell(8, 0).modifiers.dim);
-    assert!(!frame.cell(1, 0).modifiers.dim);
-}
-
-#[test]
-fn a_marquee_fades_the_scrolled_out_head_and_the_clipped_tail() {
-    let mut backend = backend(FadeBar {
-        fade: true,
-        fade_width: 2,
-        marquee: true,
-    });
-    hover_first_tab(&mut backend);
-    backend.capture_frame();
-    // Five start-pause steps then one scroll step: the window is no longer at the head.
     backend.advance(Duration::from_millis(800));
-    let frame = backend.capture_frame();
-
-    assert!(
-        distance_to_panel(frame.cell(1, 0).fg) < distance_to_panel(FG),
-        "text scrolled off the left edge fades in"
-    );
-    assert!(
-        distance_to_panel(frame.cell(8, 0).fg) < distance_to_panel(FG),
-        "the tail is still clipped, so it fades too"
-    );
-    assert_eq!(
-        frame.cell(4, 0).fg,
-        FG,
-        "the visible interior keeps its colour"
-    );
-
-    // Past the end of the scroll the tail is in view, so only the head stays faded.
-    backend.advance(Duration::from_millis(370));
-    let frame = backend.capture_frame();
-    assert!(
-        distance_to_panel(frame.cell(1, 0).fg) < distance_to_panel(FG),
-        "the head is still clipped"
-    );
-    assert_eq!(
-        frame.cell(8, 0).fg,
-        FG,
-        "the right fade stops once the tail is visible"
-    );
+    backend.capture_frame();
+    backend.advance(Duration::from_millis(450));
+    let tail = backend.capture_frame();
+    assert_eq!(tail.cell(1, 0).symbol, "I");
+    assert!(distance_to_panel(tail.cell(1, 0).fg) < distance_to_panel(FG));
+    backend.advance(Duration::from_millis(180));
+    let settled = backend.capture_frame();
+    assert_eq!(settled.cell(8, 0).symbol, "P");
+    assert_eq!(settled.cell(8, 0).fg, FG);
+    backend
+        .send_mouse(MouseEvent {
+            x: 19,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: Default::default(),
+        })
+        .unwrap();
+    let reset = backend.capture_frame();
+    assert_eq!(reset.cell(1, 0).symbol, "A");
+    assert_eq!(reset.cell(1, 0).fg, FG);
+    assert!(distance_to_panel(reset.cell(8, 0).fg) < distance_to_panel(FG));
 }
 
 #[test]
@@ -273,4 +201,29 @@ fn a_zero_width_fade_is_a_no_op() {
         marquee: false,
     });
     assert_eq!(frame.cell(8, 0).fg, FG);
+}
+
+#[test]
+fn label_fade_follows_tab_effects_and_leaves_close_chrome_alone() {
+    let mut backend = TestBackend::new(Mockup::new(|| {
+        DraggableTabBar::new()
+            .tab(
+                DraggableTab::new("ABCDEFGHI")
+                    .closeable(true)
+                    .effect(VisualEffect::tint(Color::Red, 1.0).background_only()),
+            )
+            .tab_max_width(Some(8))
+            .close_symbol("×")
+            .label_presentation(LabelPresentation::new().fade_overflow(1))
+            .style(Style::new().fg(FG).bg(PANEL))
+            .active_style(Style::new().fg(FG).bg(PANEL))
+            .close_style(Style::new().fg(FG))
+            .into()
+    }));
+    backend.render();
+    let frame = backend.capture_frame();
+    assert_eq!(frame.cell(8, 0).symbol, "H");
+    assert_eq!(frame.cell(8, 0).fg, FG.blend_toward(Color::Red, 0.5));
+    assert_eq!(frame.cell(10, 0).symbol, "×");
+    assert_eq!(frame.cell(10, 0).fg, FG);
 }

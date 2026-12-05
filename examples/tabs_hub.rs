@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use tui_lipan::prelude::*;
 use tui_lipan::{CapStyle, DragReorderMode, DraggableTabBarVariant, TabVariant};
+use tui_lipan::{LabelPresentation, Marquee, MarqueeTrigger};
 
 struct TabsHubDemo;
 
@@ -207,7 +208,11 @@ impl TabsHubDemo {
             .close_style(Style::new().fg(Color::indexed(246)))
             .close_hover_style(Style::new().fg(Color::LightRed).bold())
             .tab_max_width(Some(14))
-            .hover_marquee(true)
+            .label_presentation(
+                LabelPresentation::new()
+                    .fade_overflow(4)
+                    .marquee(Marquee::looping().trigger(MarqueeTrigger::Hover)),
+            )
             .scroll_wheel(true)
             .show_overflow_controls(true)
             .overflow_style(Style::new().fg(Color::indexed(244)).dim())
@@ -267,6 +272,7 @@ impl TabsHubDemo {
             .child(
                 Frame::new()
                     .title("Bordered Variant")
+                    .height(Length::Px(7))
                     .border(true)
                     .padding(1)
                     .child(bordered),

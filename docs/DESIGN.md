@@ -262,6 +262,13 @@ Render invalidation has three broad levels:
 Renderer responsibilities include clipping, overlay clears, chrome frames,
 scrollbars, and widget-specific painting.
 
+`Text` and `DraggableTabBar` fit single-line labels with the same window code.
+The marquee samples the render clock for a column offset. The label window
+reports hidden columns to the ordinary visual-effects pass. The pass uses the
+label's allocated bounds for coordinates and the ancestor clip for visible
+cells. Animated labels report their paint interval to the existing effect
+scheduler, and a full paint clears clocks for labels it did not visit.
+
 ### Frame contract
 
 A draw paints into Ratatui's buffer, and the paint goes into the runner's `Presentation`

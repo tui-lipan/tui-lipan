@@ -600,6 +600,14 @@ degrades those to `Padded` and leaves every other style unchanged.
 | `Overflow::Ellipsis` | Truncate overflowing content with `…` |
 | `Overflow::Wrap` | Soft-wrap content to the available width |
 
+### Marquee configuration
+
+| Type | Variants |
+|------|----------|
+| `MarqueeDirection` | `Forward` (default), `Backward` |
+| `MarqueeRepeat` | `Restart` (default), `Loop`, `PingPong`, `Once` |
+| `MarqueeTrigger` | `Always` (default), `Hover` |
+
 ### `CaretShape`
 
 | Variant | Description |
@@ -893,6 +901,7 @@ Used with `EffectScope::effect(...)`, `EffectScope::effects(...)`, and `MouseReg
 | `VisualEffect::Gradient { gradient, blend, frequency, speed, axis }` | Mirrored `ColorGradient` wash sampled in scope-local coordinates; supports foreground-only or background-only output through the channel restriction methods |
 | `VisualEffect::RetroCrt { preset, flicker, scanline_strength }` | Retro CRT preset with palette, scanlines, and optional flicker |
 | `VisualEffect::Ripple { origin, radius, ring_width, tint, strength }` | Aspect-correct radial tint ring from an explicit or aligned `EffectOrigin`; `radius` is a `RippleRadius` |
+| `VisualEffect::EdgeFade(EdgeFade)` | Blend foregrounds near scope edges or overflowing label edges |
 | `VisualEffect::Clipped { bounds, mask, inner }` | Restrict another effect to a scope-local rect and/or mask |
 | `VisualEffect::Channels { channels, inner }` | Restrict another effect to `EffectChannels::Both`, `Foreground`, or `Background` |
 | `VisualEffect::ColorTransform { fg, bg }` | Apply relative `ColorTransform`s to fg and/or bg |

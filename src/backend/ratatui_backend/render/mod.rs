@@ -245,7 +245,7 @@ fn paint_with_overlay_limit_and_skips(
     }
     let _memo_guard = ActiveMemoGuard::install(ctx.paint_glyph_caches.clone());
     let tree = ctx.tree;
-    tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Begin);
+    tree.marquee_full_paint(crate::widgets::label::FullPaint::Begin);
     let focused = ctx.focused;
     let size = f.area();
 
@@ -591,7 +591,7 @@ fn paint_with_overlay_limit_and_skips(
     {
         draw_inspector_highlight(state.f, rect);
     }
-    tree.marquee_full_paint(crate::widgets::marquee::FullPaint::Finish);
+    tree.marquee_full_paint(crate::widgets::label::FullPaint::Finish);
     #[cfg(feature = "image")]
     state.images
 }
@@ -1696,40 +1696,48 @@ fn render_node(
         NodeKind::PanView(_) => {
             child_clip = Some(intersect_clip(rect));
         }
-        NodeKind::Text(node) => {
-            let marquee = node.marquee_window(rect.w as usize, rect.h);
-            let fade = node.edge_fade.then_some({
-                crate::backend::ratatui_backend::renderers::text::TextFade {
-                    width: node.edge_fade_width,
-                    source: match &marquee {
-                        Some(window) => {
-                            crate::backend::ratatui_backend::renderers::text::FadeSource::Window {
-                                left: window.left_fade,
-                                right: window.right_fade,
-                            }
-                        }
-                        None => {
-                            crate::backend::ratatui_backend::renderers::text::FadeSource::Truncated
-                        }
-                    },
-                }
+        NodeKind::Text(text) => {
+            let window = text.label_window(
+                rect.w as usize,
+                rect.h,
+                state.ctx.hovered == Some(node_id),
+                true,
+            );
+            let effect = window.as_ref().and_then(|window| {
+                window
+                    .overflow_effect(&text.presentation)
+                    .map(|effect| (effect, window.overflow))
             });
+            let backdrop = effect
+                .filter(|(effect, _)| effect.uses_backdrop())
+                .and_then(|_| snapshot_buffer_rect(state.f, rect, clip_bounds));
             render_text(
                 state.f,
-                marquee
+                window
                     .as_ref()
-                    .map(|window| window.spans.as_slice())
-                    .unwrap_or(&node.spans),
-                resolve_base_style(active_theme, node.style),
-                node.overflow,
+                    .map_or(text.spans.as_slice(), |window| window.spans.as_slice()),
+                resolve_base_style(active_theme, text.style),
+                window
+                    .as_ref()
+                    .map_or(text.presentation.overflow, |_| crate::Overflow::Clip),
                 crate::backend::ratatui_backend::renderers::text::TextRenderCtx {
                     rect,
                     rrect,
                     clip_rect: clip_bounds,
                     terminal_bg: state.ctx.terminal_bg.map(from_ratatui_color),
-                    fade,
                 },
             );
+            if let Some((effect, overflow)) = effect {
+                crate::backend::ratatui_backend::common::apply_label_effect(
+                    state.f,
+                    rect,
+                    effect,
+                    state.ctx.effect_phase,
+                    clip_bounds,
+                    state.ctx.terminal_bg,
+                    (backdrop.as_ref(), overflow),
+                );
+            }
         }
         #[cfg(feature = "big-text")]
         NodeKind::BigText(node) => {
@@ -3295,6 +3303,7 @@ fn flush_occluded_image_cells(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn solid_background_mask(
     tree: &NodeTree,
+    hovered: Option<NodeId>,
     content: ratatui::layout::Rect,
     host_bg: crate::style::Color,
     host_colors: Option<crate::style::HostTerminalColors>,
@@ -3321,6 +3330,7 @@ pub(crate) fn solid_background_mask(
     if tree.is_valid(initial_root) && !overlay_nodes.contains(&initial_root) {
         collect_solid_background_subtree(
             tree,
+            hovered,
             initial_root,
             content_rect,
             RenderOffset::ZERO,
@@ -3359,6 +3369,7 @@ pub(crate) fn solid_background_mask(
         let slide_offset = overlay_slide_offset(tree, overlay);
         collect_solid_background_subtree(
             tree,
+            hovered,
             overlay.id,
             content_rect,
             slide_offset,
@@ -3408,6 +3419,7 @@ pub(crate) fn solid_background_mask(
     {
         collect_solid_background_subtree(
             tree,
+            hovered,
             extra,
             content_rect,
             RenderOffset::ZERO,
@@ -3427,6 +3439,7 @@ pub(crate) fn solid_background_mask(
 #[allow(clippy::too_many_arguments)]
 fn collect_solid_background_subtree(
     tree: &NodeTree,
+    hovered: Option<NodeId>,
     root: NodeId,
     clip_rect: Rect,
     offset: RenderOffset,
@@ -3482,21 +3495,22 @@ fn collect_solid_background_subtree(
                             TextRenderCtx, clear_opaque_text_background,
                         };
 
-                        let marquee = text.marquee_window(rect.w as usize, rect.h);
+                        let window =
+                            text.label_window(rect.w as usize, rect.h, hovered == Some(id), false);
                         clear_opaque_text_background(
                             mask,
-                            marquee
+                            window
                                 .as_ref()
-                                .map(|window| window.spans.as_slice())
-                                .unwrap_or(&text.spans),
+                                .map_or(text.spans.as_slice(), |window| window.spans.as_slice()),
                             resolve_base_style(node.active_theme(), text.style),
-                            text.overflow,
+                            window
+                                .as_ref()
+                                .map_or(text.presentation.overflow, |_| crate::Overflow::Clip),
                             TextRenderCtx {
                                 rect,
                                 rrect: visible_area,
                                 clip_rect: Some(clip),
                                 terminal_bg: None,
-                                fade: None,
                             },
                         );
                     }

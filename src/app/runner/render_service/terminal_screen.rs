@@ -112,6 +112,7 @@ impl<C: Component> AppRunner<C> {
         match self.core.ctx.host_default_background() {
             Some(host_bg) => crate::backend::ratatui_backend::render::solid_background_mask(
                 &self.core.tree,
+                self.mouse.hovered,
                 frame_area,
                 host_bg,
                 self.core.ctx.host_terminal_colors(),

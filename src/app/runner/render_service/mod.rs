@@ -3918,7 +3918,7 @@ mod tests {
                             .tint_by(Color::Red, pulse)
                             .child(VStack::new().style(Style::new().bg(HOST_BG))),
                     )
-                    .child(VStack::new().child(Text::from_source(self.0.clone())))
+                    .child(VStack::new().child(Text::from_source(self.0.clone()).fade_overflow(2)))
                     .into()
             }
         }
@@ -3929,7 +3929,7 @@ mod tests {
             w: 4,
             h: 4,
         };
-        let source = TextSource::new([Span::new("LIVE").bg(HOST_BG)]);
+        let source = TextSource::new([Span::new("LIVE tail").bg(HOST_BG)]);
         let mut runner = AppRunner::new(App::new().mouse(false), LiveCover(source.clone()), ());
         let mut terminal =
             crate::backend::ratatui_backend::create_test_terminal(bounds.w, bounds.h).unwrap();
@@ -3940,7 +3940,7 @@ mod tests {
         assert!(!terminal.backend().solid_background_mask().contains(0, 0));
         let before = terminal.backend().test_output().len();
 
-        assert!(source.set([Span::new("LIVE").bg(Color::Transparent)]));
+        assert!(source.set([Span::new("LIVE tail").bg(Color::Transparent)]));
         let refresh = runner.core.tree.refresh_live_terminals_detailed();
         let area = terminal.get_frame().area();
         let plan = runner

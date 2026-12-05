@@ -15,8 +15,7 @@ fn debug_element_hash(element: &Element) -> Option<u64> {
     element.layout.hash(&mut hasher);
     if let ElementKind::Text(text) = &element.kind {
         text.style.hash(&mut hasher);
-        text.overflow.hash(&mut hasher);
-        text.marquee.hash(&mut hasher);
+        text.presentation.hash(&mut hasher);
         text.width.hash(&mut hasher);
         text.height.hash(&mut hasher);
         text.source
@@ -55,8 +54,7 @@ pub(crate) fn debug_element_tree_eq(a: &Element, b: &Element) -> bool {
                 == tb.source.as_ref().map(|source| source.identity())
                 && (has_fixed_live_allocation(ta) || ta.spans == tb.spans)
                 && ta.style == tb.style
-                && ta.overflow == tb.overflow
-                && ta.marquee == tb.marquee
+                && ta.presentation == tb.presentation
                 && ta.width == tb.width
                 && ta.height == tb.height
         }

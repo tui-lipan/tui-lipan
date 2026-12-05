@@ -1,20 +1,19 @@
-//! Verifies `Text::edge_fade`: clipped single-line text fades toward its background at the
-//! clipped edge, for both the ellipsis path and a running marquee. The fade follows the clip,
-//! so a marquee dims the head it has scrolled away and stops dimming the tail once it is visible.
+//! Single-line label presentation through the Text renderer.
 
 use std::time::Duration;
 
 use tui_lipan::prelude::*;
 use tui_lipan::{CapturedFrame, TestBackend};
+use tui_lipan::{EdgeFade, Edges, FadeTarget, LabelPresentation, Marquee};
 
 const PANEL: Color = Color::Rgb(30, 34, 46);
 const FG: Color = Color::Rgb(200, 210, 230);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct FadeText {
     fade: bool,
     fade_width: u16,
-    marquee: bool,
+    marquee: Marquee,
 }
 
 impl Component for FadeText {
@@ -29,24 +28,33 @@ impl Component for FadeText {
     }
 
     fn view(&self, _ctx: &Context<Self>) -> Element {
-        Canvas::new()
-            .child_at(
-                Rect {
-                    x: 0,
-                    y: 0,
-                    w: 8,
-                    h: 1,
-                },
-                Text::new("ABCDEFGHIJKLMNOP")
-                    .overflow(Overflow::Ellipsis)
-                    .width(Length::Px(8))
-                    .style(Style::new().fg(FG).bg(PANEL))
-                    .edge_fade(self.fade)
-                    .edge_fade_width(self.fade_width)
-                    .marquee(self.marquee),
-            )
-            .into()
+        let text = Text::new("ABCDEFGHIJKLMNOP")
+            .overflow(Overflow::Ellipsis)
+            .width(Length::Px(8))
+            .height(Length::Px(1))
+            .style(Style::new().fg(FG).bg(PANEL))
+            .marquee(self.marquee.clone());
+        let text = if self.fade {
+            text.fade_overflow(self.fade_width)
+        } else {
+            text
+        };
+        in_label_slot(text)
     }
+}
+
+fn in_label_slot(text: Text) -> Element {
+    Canvas::new()
+        .child_at(
+            Rect {
+                x: 0,
+                y: 0,
+                w: 8,
+                h: 1,
+            },
+            text,
+        )
+        .into()
 }
 
 fn backend(app: FadeText) -> TestBackend<FadeText> {
@@ -82,7 +90,7 @@ fn truncated_text_fades_at_the_clipped_edge() {
     let frame = render(FadeText {
         fade: true,
         fade_width: 4,
-        marquee: false,
+        marquee: Marquee::disabled(),
     });
 
     assert_eq!(
@@ -114,7 +122,7 @@ fn without_edge_fade_truncated_text_keeps_its_colour() {
     let frame = render(FadeText {
         fade: false,
         fade_width: 4,
-        marquee: false,
+        marquee: Marquee::disabled(),
     });
     assert_eq!(frame.cell(7, 0).symbol, "…");
     assert_eq!(frame.cell(7, 0).fg, FG);
@@ -125,7 +133,7 @@ fn marquee_left_fade_transitions_gradually() {
     let mut backend = backend(FadeText {
         fade: true,
         fade_width: 2,
-        marquee: true,
+        marquee: Marquee::default(),
     });
     backend.capture_frame();
     backend.advance(Duration::from_millis(570));
@@ -138,14 +146,14 @@ fn marquee_left_fade_transitions_gradually() {
 }
 
 #[test]
-fn marquee_right_fade_transitions_out_before_the_tail() {
+fn marquee_right_fade_transitions_out_at_the_tail() {
     let mut backend = backend(FadeText {
         fade: true,
         fade_width: 2,
-        marquee: true,
+        marquee: Marquee::default(),
     });
     backend.capture_frame();
-    backend.advance(Duration::from_millis(990));
+    backend.advance(Duration::from_millis(1190));
     let start = distance_to_panel(backend.capture_frame().cell(7, 0).fg);
     backend.advance(Duration::from_millis(90));
     let middle = distance_to_panel(backend.capture_frame().cell(7, 0).fg);
@@ -156,106 +164,36 @@ fn marquee_right_fade_transitions_out_before_the_tail() {
 }
 
 #[test]
-fn marquee_loops_forward_through_a_separator() {
-    let mut backend = backend(FadeText {
-        fade: true,
-        fade_width: 2,
-        marquee: true,
-    });
-    backend.capture_frame();
-    backend.advance(Duration::from_millis(1170));
-    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "I");
-    backend.advance(Duration::from_millis(90));
-    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "J");
-    backend.advance(Duration::from_millis(90));
-    let wrapping = backend.capture_frame();
-    assert_eq!(wrapping.cell(0, 0).symbol, "K");
-    assert_eq!(wrapping.cell(7, 0).symbol, "·");
-    assert!(wrapping.cell(7, 0).modifiers.dim);
-    assert!(!wrapping.cell(0, 0).modifiers.dim);
-    backend.advance(Duration::from_millis(630));
-    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "·");
-    backend.advance(Duration::from_millis(180));
-    let head = backend.capture_frame();
-    assert_eq!(head.cell(0, 0).symbol, "A");
-    assert_eq!(head.cell(0, 0).fg, FG);
-    assert!(distance_to_panel(head.cell(7, 0).fg) < distance_to_panel(FG));
-    backend.advance(Duration::from_millis(90));
-    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "B");
-}
-
-#[test]
-fn marquee_separator_is_dim_without_edge_fade() {
+fn explicit_loop_uses_the_configured_styled_separator() {
     let mut backend = backend(FadeText {
         fade: false,
         fade_width: 2,
-        marquee: true,
+        marquee: Marquee::looping().separator(Span::new("|").style(Style::new().bold())),
     });
     backend.capture_frame();
-    backend.advance(Duration::from_millis(1350));
+    backend.advance(Duration::from_millis(1280));
     let frame = backend.capture_frame();
-    assert_eq!(frame.cell(7, 0).symbol, "·");
-    assert!(frame.cell(7, 0).modifiers.dim);
-    assert!(!frame.cell(0, 0).modifiers.dim);
+    assert_eq!(frame.cell(0, 0).symbol, "J");
+    assert_eq!(frame.cell(7, 0).symbol, "|");
+    assert!(frame.cell(7, 0).modifiers.bold);
+    backend.advance(Duration::from_millis(720));
+    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "A");
 }
 
 #[test]
-fn looping_marquee_fades_the_edges_through_the_wrap() {
+fn default_marquee_holds_at_the_tail_then_restarts() {
     let mut backend = backend(FadeText {
-        fade: true,
-        fade_width: 2,
-        marquee: true,
+        fade: false,
+        fade_width: 4,
+        marquee: true.into(),
     });
-    backend.capture_frame();
-    backend.advance(Duration::from_millis(1200));
-    let right_start = distance_to_panel(backend.capture_frame().cell(7, 0).fg);
-    backend.advance(Duration::from_millis(120));
-    let right_end = distance_to_panel(backend.capture_frame().cell(7, 0).fg);
-    assert!(right_start > right_end);
-
-    backend.advance(Duration::from_millis(660));
-    let left_start = distance_to_panel(backend.capture_frame().cell(0, 0).fg);
-    backend.advance(Duration::from_millis(120));
-    let left_end = distance_to_panel(backend.capture_frame().cell(0, 0).fg);
-    assert!(left_start < left_end);
-}
-
-#[test]
-fn a_text_marquee_fades_the_scrolled_out_head_and_the_clipped_tail() {
-    let mut backend = backend(FadeText {
-        fade: true,
-        fade_width: 2,
-        marquee: true,
-    });
-    backend.capture_frame();
-    backend.advance(Duration::from_millis(800));
-    let frame = backend.capture_frame();
-
-    assert!(
-        distance_to_panel(frame.cell(0, 0).fg) < distance_to_panel(FG),
-        "text scrolled off the left edge fades in"
-    );
-    assert!(
-        distance_to_panel(frame.cell(7, 0).fg) < distance_to_panel(FG),
-        "the tail is still clipped, so it fades too"
-    );
-    assert_eq!(
-        frame.cell(3, 0).fg,
-        FG,
-        "the visible interior keeps its colour"
-    );
-
-    backend.advance(Duration::from_millis(370));
-    let frame = backend.capture_frame();
-    assert!(
-        distance_to_panel(frame.cell(0, 0).fg) < distance_to_panel(FG),
-        "the head is still clipped"
-    );
-    assert_eq!(
-        frame.cell(7, 0).fg,
-        FG,
-        "the right fade stops once the tail is visible"
-    );
+    assert_eq!(backend.capture_frame().cell(7, 0).symbol, "…");
+    backend.advance(Duration::from_millis(1190));
+    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "I");
+    backend.advance(Duration::from_millis(680));
+    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "I");
+    backend.advance(Duration::from_millis(60));
+    assert_eq!(backend.capture_frame().cell(7, 0).symbol, "…");
 }
 
 #[test]
@@ -263,7 +201,100 @@ fn a_zero_width_fade_is_a_no_op() {
     let frame = render(FadeText {
         fade: true,
         fade_width: 0,
-        marquee: false,
+        marquee: Marquee::disabled(),
     });
     assert_eq!(frame.cell(7, 0).fg, FG);
+}
+
+#[test]
+fn explicit_ellipsis_survives_the_fade_fallback_for_default_colors() {
+    let mut backend = TestBackend::new(Mockup::new(|| {
+        in_label_slot(
+            Text::new("ABCDEFGHI").presentation(
+                LabelPresentation::new()
+                    .overflow(Overflow::Ellipsis)
+                    .overflow_effect(EdgeFade::new().width(2)),
+            ),
+        )
+    }));
+    backend.render();
+    let frame = backend.capture_frame();
+    assert_eq!(frame.cell(7, 0).symbol, "…");
+    assert!(frame.cell(7, 0).modifiers.dim);
+    assert!(!frame.cell(0, 0).modifiers.dim);
+}
+
+#[test]
+fn edge_fade_can_use_a_fixed_color_within_effect_scope() {
+    let mut backend = TestBackend::new(Mockup::new(|| {
+        EffectScope::new()
+            .effect(VisualEffect::edge_fade(
+                EdgeFade::new()
+                    .edges(Edges::LEFT)
+                    .left(1)
+                    .target(FadeTarget::Color(Color::Black)),
+            ))
+            .child(Text::new("ABCD").style(Style::new().fg(Color::White).bg(PANEL)))
+            .into()
+    }));
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 4,
+        h: 1,
+    });
+    backend.render();
+    let frame = backend.capture_frame();
+    assert_eq!(frame.cell(0, 0).fg, Color::Rgb(128, 128, 128));
+    assert_eq!(frame.cell(0, 0).bg, PANEL);
+    assert_eq!(frame.cell(3, 0).fg, Color::White);
+}
+
+#[test]
+fn custom_label_effect_receives_unclipped_bounds_and_overflow() {
+    use std::sync::Arc;
+    use tui_lipan::{CellEffect, EffectCell, EffectContext, TerminalColor};
+
+    #[derive(Debug)]
+    struct MarkRightEdge;
+
+    impl CellEffect for MarkRightEdge {
+        fn apply(&self, cell: &mut EffectCell, ctx: &EffectContext) {
+            let overflow = ctx.label_overflow.expect("label metadata");
+            assert_eq!(overflow.hidden_start, 0);
+            assert_eq!(overflow.hidden_end, 4);
+            assert_eq!(ctx.bounds.w, 8);
+            if ctx.x == ctx.bounds.x + 5 {
+                cell.fg = TerminalColor::Red;
+            }
+        }
+    }
+
+    let mut backend = TestBackend::new(Mockup::new(|| {
+        Canvas::new()
+            .child_at(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 8,
+                    h: 1,
+                },
+                Text::new("abcdefghijkl").presentation(
+                    LabelPresentation::new()
+                        .overflow(Overflow::Clip)
+                        .overflow_effect(VisualEffect::Custom(Arc::new(MarkRightEdge))),
+                ),
+            )
+            .into()
+    }));
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 6,
+        h: 1,
+    });
+    backend.render();
+    let frame = backend.capture_frame();
+    assert_eq!(frame.cell(5, 0).symbol, "f");
+    assert_eq!(frame.cell(5, 0).fg, Color::Red);
 }

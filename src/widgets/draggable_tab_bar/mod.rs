@@ -2,7 +2,9 @@
 
 mod layout;
 mod node;
-pub(crate) use node::TabMarqueeClock;
+pub(crate) use node::TabLabelClocks;
+
+use super::{LabelPresentation, Marquee, MarqueeTrigger};
 mod reconcile;
 
 pub use layout::measure_draggable_tab_bar;
@@ -641,9 +643,7 @@ pub struct DraggableTabBar {
     pub(crate) close_symbol: Arc<str>,
     pub(crate) show_close_buttons: bool,
     pub(crate) close_on_hover_only: bool,
-    pub(crate) hover_marquee: bool,
-    pub(crate) label_edge_fade: bool,
-    pub(crate) label_edge_fade_width: u16,
+    pub(crate) label_presentation: LabelPresentation,
     pub(crate) tab_max_width: Option<u16>,
     pub(crate) overflow: DraggableTabBarOverflow,
     pub(crate) scroll_wheel: bool,
@@ -711,9 +711,7 @@ impl Default for DraggableTabBar {
             close_symbol: Arc::from(""),
             show_close_buttons: true,
             close_on_hover_only: false,
-            hover_marquee: false,
-            label_edge_fade: false,
-            label_edge_fade_width: 4,
+            label_presentation: LabelPresentation::default(),
             tab_max_width: None,
             overflow: DraggableTabBarOverflow::Scroll,
             scroll_wheel: true,
@@ -1006,28 +1004,21 @@ impl DraggableTabBar {
 
     /// Scroll truncated tab titles after a brief hover, without resizing the tab.
     pub fn hover_marquee(mut self, enabled: bool) -> Self {
-        self.hover_marquee = enabled;
+        self.label_presentation.marquee = Marquee::from(enabled).trigger(MarqueeTrigger::Hover);
         self
     }
 
-    /// Fade clipped tab-label edges toward the tab background.
+    /// Set how tab labels use their allotted columns.
     ///
-    /// A label cut off by [`Self::tab_max_width`] or by the viewport fades out over
-    /// [`Self::label_edge_fade_width`] columns instead of ending hard. While a
-    /// [`Self::hover_marquee`] scroll is running, the left edge fades too, and the right
-    /// edge stops fading once the tail is visible.
-    pub fn label_edge_fade(mut self, enabled: bool) -> Self {
-        self.label_edge_fade = enabled;
+    /// Labels occupy one row, so [`crate::Overflow::Auto`] and [`crate::Overflow::Wrap`]
+    /// use ellipsis at rest. Effects apply to the label after the tab's own effects.
+    /// The bar's viewport clips the result without moving the label's effect edges.
+    pub fn label_presentation(mut self, presentation: LabelPresentation) -> Self {
+        self.label_presentation = presentation;
         self
     }
 
-    /// Set the number of columns a [`Self::label_edge_fade`] ramp spans (default: `4`).
-    pub fn label_edge_fade_width(mut self, width: u16) -> Self {
-        self.label_edge_fade_width = width;
-        self
-    }
-
-    /// Clamp per-tab label width, truncating with right-side ellipsis.
+    /// Clamp the allotted per-tab label width.
     pub fn tab_max_width(mut self, width: Option<u16>) -> Self {
         self.tab_max_width = width;
         self
@@ -2480,9 +2471,7 @@ impl crate::layout::hash::LayoutHash for DraggableTabBar {
         self.accent_symbol.hash(hasher);
         self.active_accent_symbol.hash(hasher);
         self.close_on_hover_only.hash(hasher);
-        self.hover_marquee.hash(hasher);
-        self.label_edge_fade.hash(hasher);
-        self.label_edge_fade_width.hash(hasher);
+        self.label_presentation.hash(hasher);
         self.tab_max_width.hash(hasher);
         self.overflow.hash(hasher);
         self.show_overflow_controls.hash(hasher);

@@ -3044,6 +3044,49 @@ fn tab_marquee_schedules_paint_ticks_only_while_a_truncated_title_is_hovered() {
 }
 
 #[test]
+fn once_marquee_stops_scheduling_after_its_configured_traversal() {
+    use crate::{Marquee, Mockup};
+    let component = || {
+        Mockup::new(|| {
+            Text::new("abcdefgh")
+                .marquee(
+                    Marquee::once()
+                        .start_delay(Duration::ZERO)
+                        .interval(Duration::from_millis(25)),
+                )
+                .into()
+        })
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(
+        &mut runner,
+        component(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 1,
+        },
+    );
+    runner.capture_painted_frame();
+    assert_eq!(
+        runner.core.tree.animated_effect_scope_interval(),
+        Some(Duration::from_millis(25))
+    );
+    runner
+        .core
+        .ctx
+        .env()
+        .advance_clock(Duration::from_millis(150));
+    assert!(runner.advance_effect_phase());
+    assert_eq!(
+        runner.capture_painted_frame().to_fixed_grid().trim(),
+        "efgh"
+    );
+    assert_eq!(runner.until_next_effect_tick(), None);
+}
+
+#[test]
 fn full_paint_stops_a_tab_marquee_when_no_title_is_visible() {
     use crate::Mockup;
     use crate::widgets::{Canvas, DraggableTab, DraggableTabBar};

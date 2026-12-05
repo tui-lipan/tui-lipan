@@ -1073,6 +1073,7 @@ struct VisualEffectCellParams<'a> {
     ripple: Option<RippleFrame>,
     elapsed: std::time::Duration,
     terminal_bg: Option<RColor>,
+    label_overflow: Option<crate::style::LabelOverflow>,
 }
 
 fn apply_visual_effect_to_cell(
@@ -1178,6 +1179,7 @@ fn apply_visual_effect_to_cell(
                 ripple: None,
                 elapsed: params.elapsed,
                 terminal_bg: params.terminal_bg,
+                label_overflow: params.label_overflow,
             };
             apply_visual_effect_to_cell(
                 cell,
@@ -1209,6 +1211,18 @@ fn apply_visual_effect_to_cell(
         VisualEffect::ContrastPolicy(policy) => {
             apply_contrast_policy_to_cell(cell, *policy);
         }
+        VisualEffect::EdgeFade(fade) => fade.apply(
+            cell,
+            &EffectContext {
+                x,
+                y,
+                bounds: effect_bounds,
+                phase,
+                elapsed: params.elapsed,
+                terminal_bg: params.terminal_bg,
+                label_overflow: params.label_overflow,
+            },
+        ),
         VisualEffect::Custom(effect) => {
             let ctx = EffectContext {
                 x,
@@ -1217,6 +1231,7 @@ fn apply_visual_effect_to_cell(
                 phase,
                 elapsed: crate::animation::registry::render_elapsed(),
                 terminal_bg: params.terminal_bg,
+                label_overflow: params.label_overflow,
             };
             if effect.uses_backdrop() {
                 // No pre-paint copy on this path (style and hover effects): the backdrop is the
@@ -1357,6 +1372,46 @@ pub(crate) fn apply_visual_effects_over_backdrop(
     terminal_bg: Option<RColor>,
     backdrop: Option<&BufferSnapshot>,
 ) {
+    apply_visual_effects(
+        f,
+        rect,
+        effects,
+        phase,
+        clip_rect,
+        terminal_bg,
+        (backdrop, None),
+    );
+}
+
+pub(crate) fn apply_label_effect(
+    f: &mut ratatui::Frame<'_>,
+    rect: Rect,
+    effect: &VisualEffect,
+    phase: u64,
+    clip_rect: Option<Rect>,
+    terminal_bg: Option<RColor>,
+    label: (Option<&BufferSnapshot>, crate::style::LabelOverflow),
+) {
+    apply_visual_effects(
+        f,
+        rect,
+        std::slice::from_ref(effect),
+        phase,
+        clip_rect,
+        terminal_bg,
+        (label.0, Some(label.1)),
+    );
+}
+
+fn apply_visual_effects(
+    f: &mut ratatui::Frame<'_>,
+    rect: Rect,
+    effects: &[VisualEffect],
+    phase: u64,
+    clip_rect: Option<Rect>,
+    terminal_bg: Option<RColor>,
+    (backdrop, label_overflow): (Option<&BufferSnapshot>, Option<crate::style::LabelOverflow>),
+) {
     if effects.is_empty() {
         return;
     }
@@ -1408,6 +1463,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
             VisualEffect::ColorTransform { .. }
             | VisualEffect::ContrastPolicy(_)
             | VisualEffect::Shimmer(_)
+            | VisualEffect::EdgeFade(_)
             | VisualEffect::Custom(_) => None,
             _ => retro_crt
                 .and_then(|params| params.screen_bg)
@@ -1440,6 +1496,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
                 phase,
                 elapsed,
                 terminal_bg,
+                label_overflow,
             }),
             _ => None,
         };
@@ -1450,6 +1507,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
             ripple: RippleFrame::resolve(peeled, phase, rect),
             elapsed,
             terminal_bg,
+            label_overflow,
         };
         let reads_backdrop = peeled.uses_backdrop();
         composited_backdrop |= reads_backdrop;
@@ -1468,6 +1526,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
                                 phase,
                                 elapsed,
                                 terminal_bg,
+                                label_overflow,
                             };
                             if reads_backdrop {
                                 let painted;

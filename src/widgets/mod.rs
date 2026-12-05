@@ -65,11 +65,14 @@ mod hyperlink;
 mod image;
 mod input;
 mod key_capture;
+pub(crate) mod label;
 pub(crate) mod list;
 pub(crate) mod log_view;
 #[cfg(feature = "terminal")]
 mod managed_terminal;
-pub(crate) mod marquee;
+mod marquee;
+pub use label::LabelPresentation;
+pub use marquee::{Marquee, MarqueeDirection, MarqueeRepeat, MarqueeTrigger};
 mod modal;
 mod mouse_region;
 mod multi_select;

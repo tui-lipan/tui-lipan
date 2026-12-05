@@ -646,7 +646,7 @@ pub(crate) fn scroll_child_height_depends_on_width(el: &Element) -> bool {
 
     match &el.kind {
         ElementKind::Text(text) => {
-            matches!(text.overflow, Overflow::Wrap | Overflow::Auto)
+            matches!(text.presentation.overflow, Overflow::Wrap | Overflow::Auto)
         }
         ElementKind::DocumentView(doc) => {
             matches!(doc.resolved_height(), Length::Auto) && (doc.wrap || doc.h_scrollbar)
