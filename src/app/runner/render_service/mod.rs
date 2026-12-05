@@ -3617,9 +3617,124 @@ mod tests {
 
     #[cfg(feature = "terminal-images")]
     #[test]
+    fn pulsing_label_effects_keep_only_overflowing_label_cells_concrete() {
+        use crate::prelude::*;
+        use crate::{EffectPulse, LabelPresentation};
+
+        const HOST_BG: Color = Color::Rgb(10, 11, 12);
+        struct Labels;
+        impl Component for Labels {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let pulse = ctx.pulsing_amount("label", EffectPulse::new(0.0, 0.3));
+                let presentation = LabelPresentation::new()
+                    .overflow(Overflow::Clip)
+                    .overflow_effect(VisualEffect::tint(Color::Red, pulse).background_only());
+                let style = Style::new().bg(HOST_BG);
+                Canvas::new()
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 0,
+                            w: 4,
+                            h: 1,
+                        },
+                        Text::new("LABEL")
+                            .style(style)
+                            .presentation(presentation.clone()),
+                    )
+                    .child_at(
+                        Rect {
+                            x: 4,
+                            y: 0,
+                            w: 4,
+                            h: 1,
+                        },
+                        Text::new("FIT")
+                            .style(style)
+                            .presentation(presentation.clone()),
+                    )
+                    .child_at(
+                        Rect {
+                            x: 0,
+                            y: 1,
+                            w: 8,
+                            h: 1,
+                        },
+                        DraggableTabBar::new()
+                            .tab(DraggableTab::new("TABS LONG"))
+                            .tab_max_width(Some(4))
+                            .show_close_buttons(false)
+                            .style(style)
+                            .label_presentation(presentation),
+                    )
+                    .into()
+            }
+        }
+
+        let mut runner = AppRunner::new(App::new().mouse(false), Labels, ());
+        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(8, 2).unwrap();
+        runner.core.init();
+        runner.core.ctx.set_host_default_background(Some(HOST_BG));
+        runner.core.render_element(
+            Rect {
+                x: 0,
+                y: 0,
+                w: 8,
+                h: 2,
+            },
+            None,
+            None,
+            None,
+        );
+        runner.render_paint_only(&mut terminal).unwrap();
+
+        let mask = terminal.backend().solid_background_mask();
+        assert_eq!(
+            std::array::from_fn(|x| mask.contains(x as u16, 0)),
+            [true, true, true, true, false, false, false, false]
+        );
+        assert_eq!(
+            std::array::from_fn(|x| mask.contains(x as u16, 1)),
+            [false, true, true, true, true, false, false, false]
+        );
+        let output = String::from_utf8_lossy(&terminal.backend().test_output()).into_owned();
+        assert!(output.contains("48;2;10;11;12"), "{output:?}");
+    }
+
+    #[cfg(feature = "terminal-images")]
+    #[test]
     fn pulsing_background_respects_covering_paint() {
         use crate::prelude::*;
-        use crate::style::EffectPulse;
+        use crate::{CellEffect, EffectCell, EffectContext, EffectPulse, LabelPresentation};
+        use std::sync::Arc;
+
+        #[derive(Debug)]
+        struct RestoreBackdrop;
+
+        impl CellEffect for RestoreBackdrop {
+            fn apply(&self, _: &mut EffectCell, _: &EffectContext) {}
+
+            fn uses_backdrop(&self) -> bool {
+                true
+            }
+
+            fn apply_with_backdrop(
+                &self,
+                cell: &mut EffectCell,
+                under: &EffectCell,
+                _: &EffectContext,
+            ) {
+                *cell = under.clone();
+            }
+        }
 
         const HOST_BG: Color = Color::Rgb(10, 11, 12);
         const HALF_HOST_BG: Paint = Paint::rgba(10, 11, 12, 128);
@@ -3630,6 +3745,7 @@ mod tests {
             ZStack,
             Text,
             ThemedText,
+            BackdropLabel,
             ZStackWithThemeBackground,
         }
 
@@ -3654,6 +3770,25 @@ mod tests {
                     Self::AlphaCenter => Center::new().style(Style::new().bg(HALF_HOST_BG)).into(),
                     Self::ZStack => ZStack::new().style(host_style).into(),
                     Self::Text => Text::new("T").style(host_style).into(),
+                    Self::BackdropLabel => Text::new("COVER")
+                        .style(host_style)
+                        .presentation(
+                            LabelPresentation::new()
+                                .overflow(Overflow::Clip)
+                                .overflow_effect(VisualEffect::Clipped {
+                                    bounds: Some(Rect {
+                                        x: 2,
+                                        y: 0,
+                                        w: 2,
+                                        h: 1,
+                                    }),
+                                    mask: None,
+                                    inner: Box::new(VisualEffect::Custom(Arc::new(
+                                        RestoreBackdrop,
+                                    ))),
+                                }),
+                        )
+                        .into(),
                     Self::ThemedText => Text::new("T")
                         .style(host_style)
                         .span(Span::new("A").bg(HALF_HOST_BG))
@@ -3683,6 +3818,7 @@ mod tests {
             (Cover::ZStack, [false; 4]),
             (Cover::Text, [false, true, true, true]),
             (Cover::ThemedText, [false, true, true, true]),
+            (Cover::BackdropLabel, [false, false, true, true]),
             (Cover::ZStackWithThemeBackground, [true; 4]),
         ] {
             let mut runner = AppRunner::new(App::new().mouse(false), cover, ());
@@ -3918,7 +4054,7 @@ mod tests {
                             .tint_by(Color::Red, pulse)
                             .child(VStack::new().style(Style::new().bg(HOST_BG))),
                     )
-                    .child(VStack::new().child(Text::from_source(self.0.clone())))
+                    .child(VStack::new().child(Text::from_source(self.0.clone()).fade_overflow(2)))
                     .into()
             }
         }
@@ -3929,7 +4065,7 @@ mod tests {
             w: 4,
             h: 4,
         };
-        let source = TextSource::new([Span::new("LIVE").bg(HOST_BG)]);
+        let source = TextSource::new([Span::new("LIVE tail").bg(HOST_BG)]);
         let mut runner = AppRunner::new(App::new().mouse(false), LiveCover(source.clone()), ());
         let mut terminal =
             crate::backend::ratatui_backend::create_test_terminal(bounds.w, bounds.h).unwrap();
@@ -3940,7 +4076,7 @@ mod tests {
         assert!(!terminal.backend().solid_background_mask().contains(0, 0));
         let before = terminal.backend().test_output().len();
 
-        assert!(source.set([Span::new("LIVE").bg(Color::Transparent)]));
+        assert!(source.set([Span::new("LIVE tail").bg(Color::Transparent)]));
         let refresh = runner.core.tree.refresh_live_terminals_detailed();
         let area = terminal.get_frame().area();
         let plan = runner
@@ -3950,8 +4086,9 @@ mod tests {
 
         let output = terminal.backend().test_output();
         let output = String::from_utf8_lossy(&output[before..]);
+        // The fade can emit an SGR sequence between glyphs in the label.
         let text = output
-            .find("LIVE")
+            .find('L')
             .expect("unchanged logical cells must be resent");
         assert!(output[..text].contains("48;2;10;11;12"), "{output:?}");
         assert!(terminal.backend().solid_background_mask().contains(0, 0));

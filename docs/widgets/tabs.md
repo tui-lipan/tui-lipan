@@ -119,7 +119,8 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `show_close_buttons` | `bool` | Show close buttons |
 | `close_symbol` | `&str` | Close button symbol |
 | `close_on_hover_only` | `bool` | Show close only on hover |
-| `hover_marquee` | `bool` | Scroll truncated titles after a brief hover; reset on leave (default: `false`) |
+| `hover_marquee` | `bool` | Enable the default marquee while a truncated tab is hovered |
+| `label_presentation` | `LabelPresentation` | Set overflow, marquee, and overflow effects for tab labels |
 | `tab_max_width` | `Option<u16>` | Maximum tab label width in cells |
 | `overflow` | `DraggableTabBarOverflow` | `Scroll` or opt-in `ShrinkThenScroll { min_tab_width }` |
 | `scroll_wheel` | `bool` | Mouse wheel to scroll tabs |
@@ -171,6 +172,26 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `on_drag_end` | `Callback<DraggableTabDragEndEvent>` | That same bar is told when the drag ends, after any drop or cancel. `Esc` cancels |
 | `on_click` | `Callback<MouseEvent>` | Raw tab bar click |
 | `on_key` | `KeyHandler` | Key handler |
+
+```rust
+use tui_lipan::{LabelPresentation, Marquee, MarqueeTrigger};
+
+DraggableTabBar::new()
+    .tab(DraggableTab::new("A long document title"))
+    .tab_max_width(Some(14))
+    .label_presentation(
+        LabelPresentation::new()
+            .fade_overflow(4)
+            .marquee(Marquee::looping().trigger(MarqueeTrigger::Hover)),
+    )
+```
+
+The label budget comes from the tab's allocated width after accounting for its
+icon, badge, and close control. Each label occupies one row. `Overflow::Auto` and
+`Overflow::Wrap` use ellipsis at rest. A label overflow effect runs after the
+tab's effects, so a fade can blend into a background changed by those effects.
+It covers the label columns. The tab strip and any ancestor clip those columns
+without moving the label's effect edges.
 
 `on_drag_start` and `on_drag_end` stay on the bar that began the drag, including
 after a live transfer. The event's `bar_id` and `index` report where the tab is

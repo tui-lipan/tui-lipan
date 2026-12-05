@@ -811,6 +811,39 @@ EffectScope::new()
     .child(content)
 ```
 
+### Edge fade
+
+`VisualEffect::edge_fade` blends foregrounds near the selected edges of its
+scope. Set the same width on all edges with `width`, or configure individual
+widths with `left`, `right`, `top`, and `bottom`. The curve uses `Easing`, and
+`strength` accepts a fixed or animated `EffectAmount`.
+
+```rust
+use tui_lipan::{EdgeFade, Edges};
+
+EffectScope::new()
+    .effect(VisualEffect::edge_fade(
+        EdgeFade::new()
+            .edges(Edges::VERTICAL)
+            .width(2)
+            .curve(Easing::EaseInOutSine),
+    ))
+    .child(content)
+```
+
+The target defaults to the displayed cell background, with the terminal background
+as a fallback when known. For reversed cells the fade follows the displayed
+foreground and preserves the reverse modifier. A `foreground_only()` restriction
+allows the fade on both ordinary and reversed cells. A `background_only()`
+restriction skips it. Use `FadeTarget::Color` for a fixed blend target. When a color
+is unknown, the fade uses the terminal's dim attribute and keeps the glyph.
+
+A label using `LabelPresentation::overflow_effect` supplies the horizontal edges
+that hide content. Custom effects can read `label_overflow` in both
+`EffectPrepareContext` and `EffectContext` for the hidden columns and transition
+amounts. For unit tests, construct the metadata with `LabelOverflow::new` and
+pass it to either context's `with_label_overflow` builder.
+
 ### Animating the strength
 
 The strength of `EffectScope::dim_by`, `lighten_by`, `tint_by`, and of any `ColorTransform` is an

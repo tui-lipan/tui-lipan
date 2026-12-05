@@ -16,6 +16,8 @@ use std::sync::Arc;
 use crate::core::element::{Element, ElementKind};
 use crate::style::{Span, Style};
 
+use super::{LabelPresentation, Marquee};
+
 /// Overflow behavior when content doesn't fit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Overflow {
@@ -78,10 +80,8 @@ pub struct Text {
     pub source: Option<TextSource>,
     /// Base style for all spans.
     pub style: Style,
-    /// Overflow strategy.
-    pub overflow: Overflow,
-    /// Scroll overflowing single-line text while enabled.
-    pub marquee: bool,
+    /// Overflow, scrolling, and post-processing for this label.
+    pub presentation: LabelPresentation,
     /// Requested width.
     pub width: crate::style::Length,
     /// Requested height.
@@ -95,8 +95,7 @@ impl Text {
             spans: vec![Span::new(content)],
             source: None,
             style: Style::default(),
-            overflow: Overflow::Auto,
-            marquee: false,
+            presentation: LabelPresentation::default(),
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }
@@ -108,8 +107,7 @@ impl Text {
             spans: spans.into_iter().collect(),
             source: None,
             style: Style::default(),
-            overflow: Overflow::Auto,
-            marquee: false,
+            presentation: LabelPresentation::default(),
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }
@@ -152,16 +150,25 @@ impl Text {
 
     /// Set overflow behavior.
     pub fn overflow(mut self, overflow: Overflow) -> Self {
-        self.overflow = overflow;
+        self.presentation.overflow = overflow;
         self
     }
 
-    /// While enabled, scroll a truncated single-line label after a brief delay.
-    ///
-    /// Use with [`Overflow::Ellipsis`] (or [`Overflow::Auto`] on one row).
-    /// Switching this off resets the label to its normal overflow rendering.
-    pub fn marquee(mut self, enabled: bool) -> Self {
-        self.marquee = enabled;
+    /// Scroll overflowing single-line text. A boolean selects default motion or disables it.
+    pub fn marquee(mut self, marquee: impl Into<Marquee>) -> Self {
+        self.presentation = self.presentation.marquee(marquee);
+        self
+    }
+
+    /// Set the presentation of a single-line label, including its overflow strategy.
+    pub fn presentation(mut self, presentation: LabelPresentation) -> Self {
+        self.presentation = presentation;
+        self
+    }
+
+    /// Clip and fade overflowing edges of single-line text.
+    pub fn fade_overflow(mut self, width: u16) -> Self {
+        self.presentation = self.presentation.fade_overflow(width);
         self
     }
 
@@ -194,8 +201,7 @@ impl From<TextNode> for Text {
             spans: node.spans,
             source: node.source,
             style: node.style,
-            overflow: node.overflow,
-            marquee: node.marquee,
+            presentation: node.presentation,
             width: node.widget_key.width,
             height: node.widget_key.height,
         }
@@ -214,8 +220,7 @@ impl Default for Text {
             spans: Vec::new(),
             source: None,
             style: Style::default(),
-            overflow: Overflow::Auto,
-            marquee: false,
+            presentation: LabelPresentation::default(),
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }
@@ -231,7 +236,7 @@ impl crate::layout::hash::LayoutHash for Text {
         use std::hash::Hash;
         self.width.hash(hasher);
         self.height.hash(hasher);
-        self.overflow.hash(hasher);
+        self.presentation.overflow.hash(hasher);
         crate::layout::hash::hash_spans_content(&self.spans, hasher);
         Some(())
     }

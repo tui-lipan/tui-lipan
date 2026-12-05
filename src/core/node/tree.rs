@@ -85,22 +85,14 @@ fn node_kind_has_animated_scroll(kind: &NodeKind) -> bool {
 }
 
 fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Duration> {
-    let marquee_interval = || Some(crate::widgets::marquee::INTERVAL);
     match kind {
         NodeKind::EffectScope(scope) => scope.animation_interval(),
         NodeKind::DraggableTabBar(bar) => bar
             .animated_effect_interval()
             .into_iter()
-            .chain(
-                bar.marquee_clock
-                    .as_ref()
-                    .filter(|clock| !bar.disabled && clock.is_active())
-                    .and_then(|_| marquee_interval()),
-            )
+            .chain(bar.label_clocks.interval())
             .min(),
-        NodeKind::Text(text) if text.marquee && text.marquee_clock.is_active() => {
-            marquee_interval()
-        }
+        NodeKind::Text(text) => text.label_clock.interval(),
         NodeKind::Tabs(tabs) => tabs.animated_effect_interval(),
         NodeKind::List(list) => list.animated_effect_interval(),
         NodeKind::Table(table) => table.animated_effect_interval(),
@@ -111,8 +103,8 @@ fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Dura
 fn node_kind_tracks_animated_effects(kind: &NodeKind) -> bool {
     match kind {
         // Marquees can start or stop during a paint without reconciling the widget.
-        NodeKind::DraggableTabBar(bar) if bar.marquee_clock.is_some() => true,
-        NodeKind::Text(text) => text.marquee,
+        NodeKind::DraggableTabBar(bar) if bar.label_presentation.tracks_animation() => true,
+        NodeKind::Text(text) => text.presentation.tracks_animation(),
         _ => node_kind_animated_effect_interval(kind).is_some(),
     }
 }
@@ -772,18 +764,14 @@ impl NodeTree {
 
     /// Track which marquee clocks were visited by a full paint. Region paints can omit
     /// still-visible nodes, so they must not invalidate clocks they didn't visit.
-    pub(crate) fn marquee_full_paint(&self, phase: crate::widgets::marquee::FullPaint) {
+    pub(crate) fn marquee_full_paint(&self, phase: crate::widgets::label::FullPaint) {
         for &id in &self.animated_effect_scope_ids {
             if !self.is_valid(id) {
                 continue;
             }
             match &self.node(id).kind {
-                NodeKind::DraggableTabBar(bar) => {
-                    if let Some(clock) = &bar.marquee_clock {
-                        clock.full_paint(phase);
-                    }
-                }
-                NodeKind::Text(text) if text.marquee => text.marquee_clock.full_paint(phase),
+                NodeKind::DraggableTabBar(bar) => bar.label_clocks.full_paint(phase),
+                NodeKind::Text(text) => text.label_clock.full_paint(phase),
                 _ => {}
             }
         }

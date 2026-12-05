@@ -15,15 +15,48 @@ Renders styled text.
 | `from_source` | `TextSource` | Construct a live label, defaulting to flexible width and one-row height |
 | `from_ansi` | `&str` | Construct from ANSI-escaped string (SGR sequences → styled spans) |
 | `style` | `Style` | Text style |
-| `overflow` | `Overflow` | `Clip`, `Ellipsis`, `Wrap` |
-| `marquee` | `bool` | Scroll truncated single-line labels while enabled (default: `false`) |
+| `overflow` | `Overflow` | Choose clipping, ellipsis, or wrapping |
+| `marquee` | `impl Into<Marquee>` | Configure motion for overflowing single-line text |
+| `presentation` | `LabelPresentation` | Set overflow, marquee, and the overflow effect together |
+| `fade_overflow` | `u16` | Clip and fade clipped edges over this many columns |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 
-Use `Text::marquee(hovered)` for a label inside a custom hover region. It works with
-`Overflow::Ellipsis` or single-line `Overflow::Auto`, keeps the allocated width, and
-restores the ellipsis when disabled. Code constructing `Text` with a struct literal
-must supply `marquee: false` for the previous behavior.
+```rust
+use tui_lipan::Marquee;
+
+Text::new("Long document title")
+    .width(Length::Px(16))
+    .height(Length::Px(1))
+    .fade_overflow(4)
+    .marquee(Marquee::looping())
+```
+
+`marquee(true)` starts at the head, waits 450 ms, scrolls one column every 90 ms,
+and pauses 720 ms at the tail before restarting. `marquee(false)` restores the
+label at rest. Use `Marquee::looping()` to scroll through a dimmed ` · `
+separator. The active loop uses every visible column when the head comes back
+into view. Use `loop_delay` to hold that starting window after each lap, and
+`start_delay` to set the initial pause. Use `Marquee::ping_pong()` to reverse at each end, or `Marquee::once()` to
+stop at the far end. Set `interval`, `start_delay`, `end_delay`, `direction`,
+`repeat`, `easing`, `separator`, or `trigger` on any preset. Use
+`MarqueeTrigger::Hover` to activate motion while the pointer is over the text.
+
+`LabelPresentation::overflow_effect` accepts a `VisualEffect`, including an
+[`EdgeFade`](layout.md#edge-fade). This builder preserves the selected overflow
+strategy. `fade_overflow(width)` is shorthand for `Overflow::Clip` with a
+background fade that takes 180 ms to appear when scrolling clips an edge.
+Set `overflow_transition` to choose another duration. Each fade clears as soon
+as that edge shows a complete title boundary or reaches the loop separator.
+The label's own width determines overflow. An ancestor may clip the painted
+label without moving the fade. Text uses motion and overflow effects when
+allocated one row and the content is a single line. Wrapped text uses ordinary
+wrapping.
+
+In a `Text` struct literal, replace `overflow: mode, marquee: enabled` with
+`presentation: LabelPresentation::new().overflow(mode).marquee(enabled)`.
+Use `LabelPresentation::default()` for automatic overflow with no marquee or
+effect. The `overflow(...)` and `marquee(bool)` builders still work.
 
 ```rust
 Text::new("Hello, World!")

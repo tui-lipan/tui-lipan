@@ -5,7 +5,7 @@ use crate::utils::spans::spans_width;
 pub(crate) use crate::utils::spans::split_spans_on_newlines;
 
 pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
-    let wrap_width = if matches!(text.overflow, Overflow::Wrap | Overflow::Auto) {
+    let wrap_width = if matches!(text.presentation.overflow, Overflow::Wrap | Overflow::Auto) {
         max_w
     } else {
         None

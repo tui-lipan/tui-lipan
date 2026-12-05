@@ -200,6 +200,7 @@ pub(crate) fn clear_opaque_text_background(
     style: Style,
     overflow: Overflow,
     ctx: TextRenderCtx,
+    backdrop_effect: Option<&crate::VisualEffect>,
 ) {
     use crate::backend::ratatui_backend::common::paint_replaces_background;
     use ratatui::style::Color as RColor;
@@ -233,6 +234,7 @@ pub(crate) fn clear_opaque_text_background(
     for cell in &mut buffer.content {
         cell.bg = RColor::Blue;
     }
+    let rect = ctx.rect;
     render_text_into(
         &mut buffer,
         &coverage_spans,
@@ -243,7 +245,13 @@ pub(crate) fn clear_opaque_text_background(
     );
     for y in buffer.area.top()..buffer.area.bottom() {
         for x in buffer.area.left()..buffer.area.right() {
-            if buffer[(x, y)].bg != RColor::Blue {
+            // The custom effect can restore the underlay at any cell it visits.
+            let can_restore = backdrop_effect.is_some_and(|effect| {
+                crate::backend::ratatui_backend::common::cell_passes_visual_clip(
+                    effect, rect, x as i16, y as i16,
+                )
+            });
+            if buffer[(x, y)].bg != RColor::Blue && !can_restore {
                 mask.clear_rect(ratatui::layout::Rect::new(x, y, 1, 1));
             }
         }

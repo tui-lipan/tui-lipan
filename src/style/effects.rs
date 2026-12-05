@@ -5,13 +5,42 @@ use std::time::Duration;
 use crate::animation::Easing;
 use crate::app::ContrastPolicy;
 use crate::core::mask::CellMask;
-use crate::style::{Align, Color, ColorTransform, EffectAmount, Rect};
+use crate::style::{Align, Color, ColorTransform, EdgeFade, EffectAmount, Rect};
 use crate::utils::gradient::ColorGradient;
 
 /// Terminal cell type passed to [`CellEffect::apply`].
 pub use ratatui::buffer::Cell as EffectCell;
 /// Terminal color type used by custom visual effects.
 pub use ratatui::style::Color as TerminalColor;
+
+/// The horizontal overflow of a label window, measured before ancestor clipping.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct LabelOverflow {
+    /// Title columns hidden before the visible copy at the left edge.
+    pub hidden_start: usize,
+    /// Title columns hidden after the visible copy at the right edge.
+    pub hidden_end: usize,
+    /// Strength of the start edge, from 0 to 1 after the configured transition.
+    pub start_amount: f32,
+    /// Strength of the end edge, from 0 to 1 after the configured transition.
+    pub end_amount: f32,
+    // Limit a fade to the title copy it belongs to when the window wraps.
+    pub(crate) edge_columns: [u16; 2],
+}
+
+impl LabelOverflow {
+    /// Set the hidden column counts, with each clipped edge at full strength.
+    pub fn new(hidden_start: usize, hidden_end: usize) -> Self {
+        Self {
+            hidden_start,
+            hidden_end,
+            start_amount: f32::from(hidden_start != 0),
+            end_amount: f32::from(hidden_end != 0),
+            edge_columns: [u16::MAX; 2],
+        }
+    }
+}
 
 /// Per-cell inputs supplied to custom visual effects.
 ///
@@ -42,6 +71,8 @@ pub struct EffectContext {
     pub elapsed: Duration,
     /// Resolved terminal background color, when known.
     pub terminal_bg: Option<TerminalColor>,
+    /// Horizontal clipping information when this effect is applied to an overflowing label.
+    pub label_overflow: Option<LabelOverflow>,
 }
 
 /// Per-frame inputs supplied before a custom visual effect processes a scope.
@@ -68,6 +99,8 @@ pub struct EffectPrepareContext {
     pub elapsed: Duration,
     /// Resolved terminal background color, when known.
     pub terminal_bg: Option<TerminalColor>,
+    /// Horizontal clipping information when this effect is applied to an overflowing label.
+    pub label_overflow: Option<LabelOverflow>,
 }
 
 impl EffectContext {
@@ -81,6 +114,7 @@ impl EffectContext {
             phase: 0,
             elapsed: Duration::ZERO,
             terminal_bg: None,
+            label_overflow: None,
         }
     }
 
@@ -99,6 +133,12 @@ impl EffectContext {
     /// Set the resolved terminal background.
     pub fn with_terminal_bg(mut self, terminal_bg: Option<TerminalColor>) -> Self {
         self.terminal_bg = terminal_bg;
+        self
+    }
+
+    /// Supply horizontal overflow metadata for a label.
+    pub fn with_label_overflow(mut self, overflow: LabelOverflow) -> Self {
+        self.label_overflow = Some(overflow);
         self
     }
 }
@@ -112,6 +152,7 @@ impl EffectPrepareContext {
             phase: 0,
             elapsed: Duration::ZERO,
             terminal_bg: None,
+            label_overflow: None,
         }
     }
 
@@ -130,6 +171,12 @@ impl EffectPrepareContext {
     /// Set the resolved terminal background.
     pub fn with_terminal_bg(mut self, terminal_bg: Option<TerminalColor>) -> Self {
         self.terminal_bg = terminal_bg;
+        self
+    }
+
+    /// Supply horizontal overflow metadata for a label.
+    pub fn with_label_overflow(mut self, overflow: LabelOverflow) -> Self {
+        self.label_overflow = Some(overflow);
         self
     }
 }
@@ -992,6 +1039,8 @@ pub enum VisualEffect {
     },
     /// Smooth highlight band sweeping across the scope over time. See [`ShimmerEffect`].
     Shimmer(ShimmerEffect),
+    /// Blend foregrounds toward a color at selected edges.
+    EdgeFade(EdgeFade),
     /// Restrict an inner effect to a sub-rectangle and/or per-cell mask (scope-local coordinates).
     Clipped {
         /// Clip rect in scope-local cells; `None` uses the full effect scope.
@@ -1083,6 +1132,10 @@ impl VisualEffect {
     }
 
     /// Restrict this effect to selected cell color channels.
+    ///
+    /// [`Self::EdgeFade`] uses the displayed foreground, including on reversed
+    /// cells. A background-only restriction skips the fade. Other effects use
+    /// the stored terminal color channels.
     pub fn channels(self, channels: EffectChannels) -> Self {
         if channels == EffectChannels::Both {
             self
@@ -1222,6 +1275,7 @@ impl VisualEffect {
     /// The renderer calls this once per pass so cells do not each resolve the amount.
     pub(crate) fn with_resolved_amounts(&self) -> Option<Self> {
         match self {
+            Self::EdgeFade(fade) => fade.with_resolved_strength().map(Self::EdgeFade),
             Self::ColorTransform { fg, bg } => {
                 let late = |transform: &Option<ColorTransform>| {
                     transform.is_some_and(|transform| transform.amount().is_late_bound())
@@ -1358,6 +1412,7 @@ impl PartialEq for VisualEffect {
                     && strength_a.to_bits() == strength_b.to_bits()
             }
             (Self::Shimmer(a), Self::Shimmer(b)) => a == b,
+            (Self::EdgeFade(a), Self::EdgeFade(b)) => a == b,
             (
                 Self::Clipped {
                     bounds: b_a,
@@ -1464,6 +1519,10 @@ impl Hash for VisualEffect {
             Self::Shimmer(shimmer) => {
                 15u8.hash(state);
                 shimmer.hash(state);
+            }
+            Self::EdgeFade(fade) => {
+                16u8.hash(state);
+                fade.hash(state);
             }
             Self::Clipped {
                 bounds,

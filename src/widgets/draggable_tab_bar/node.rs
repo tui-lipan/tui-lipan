@@ -1,12 +1,14 @@
+use std::cell::RefCell;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::event::MouseEvent;
 use crate::core::node::SecondaryPress;
 use crate::core::node::WidgetNode;
 use crate::style::{BorderStyle, FileIconPalette, Padding, Style, StyleSlot, Theme, ThemeRole};
-use crate::widgets::TabsEvent;
-use crate::widgets::marquee::MarqueeClock;
+use crate::widgets::label::{FullPaint, LabelClock, LabelSpec, LabelWindow};
+use crate::widgets::{LabelPresentation, TabsEvent};
 use std::collections::HashMap;
 
 use super::{
@@ -19,7 +21,55 @@ use super::{
 use crate::utils::file_icons::FileIconOverride;
 use crate::widgets::file_tree::FileIconStyle;
 
-pub(crate) type TabMarqueeClock = MarqueeClock<(usize, Arc<str>, usize)>;
+#[derive(Clone, PartialEq, Eq)]
+struct TabLabelKey {
+    label: Arc<str>,
+    width: usize,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct TabLabelClocks(RefCell<HashMap<usize, LabelClock<TabLabelKey>>>);
+
+impl TabLabelClocks {
+    pub(crate) fn interval(&self) -> Option<Duration> {
+        self.0
+            .borrow()
+            .values()
+            .filter_map(LabelClock::interval)
+            .min()
+    }
+
+    pub(crate) fn full_paint(&self, phase: FullPaint) {
+        self.0.borrow_mut().retain(|_, clock| {
+            clock.full_paint(phase);
+            clock.has_state()
+        });
+    }
+
+    pub(crate) fn window(
+        &self,
+        spec: &LabelSpec<'_>,
+        presentation: &LabelPresentation,
+        index: usize,
+        label: &Arc<str>,
+        active: bool,
+    ) -> LabelWindow {
+        let target = TabLabelKey {
+            label: label.clone(),
+            width: spec.width,
+        };
+        let mut clocks = self.0.borrow_mut();
+        let clock = clocks.entry(index).or_default();
+        let position = presentation.position(spec, clock, &target, active);
+        let mut window = spec.window(presentation, &position);
+        // A disabled bar still shows static overflow effects.
+        clock.record(target, presentation, &position, &mut window);
+        if !clock.has_state() {
+            clocks.remove(&index);
+        }
+        window
+    }
+}
 
 #[derive(Clone)]
 pub struct DraggableTabBarNode {
@@ -45,7 +95,8 @@ pub struct DraggableTabBarNode {
     pub close_symbol: Arc<str>,
     pub show_close_buttons: bool,
     pub close_on_hover_only: bool,
-    pub(crate) marquee_clock: Option<TabMarqueeClock>,
+    pub(crate) label_presentation: LabelPresentation,
+    pub(crate) label_clocks: TabLabelClocks,
     pub tab_max_width: Option<u16>,
     pub overflow: DraggableTabBarOverflow,
     pub scroll_wheel: bool,
@@ -316,7 +367,7 @@ impl WidgetNode for DraggableTabBarNode {
             return false;
         }
         self.on_click.is_some()
-            || self.marquee_clock.is_some()
+            || self.label_presentation.marquee.on_hover()
             || self.on_action.is_some()
             || self.on_close.is_some()
             || self.show_overflow_controls
@@ -359,7 +410,8 @@ impl From<DraggableTabBar> for DraggableTabBarNode {
             close_symbol: value.close_symbol,
             show_close_buttons: value.show_close_buttons,
             close_on_hover_only: value.close_on_hover_only,
-            marquee_clock: value.hover_marquee.then(TabMarqueeClock::default),
+            label_presentation: value.label_presentation,
+            label_clocks: TabLabelClocks::default(),
             tab_max_width: value.tab_max_width,
             overflow: value.overflow,
             scroll_wheel: value.scroll_wheel,

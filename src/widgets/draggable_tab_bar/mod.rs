@@ -2,7 +2,9 @@
 
 mod layout;
 mod node;
-pub(crate) use node::TabMarqueeClock;
+pub(crate) use node::TabLabelClocks;
+
+use super::{LabelPresentation, Marquee, MarqueeTrigger};
 mod reconcile;
 
 pub use layout::measure_draggable_tab_bar;
@@ -576,6 +578,47 @@ pub(crate) struct TabViewportLayout {
     pub right_control: Option<OverflowControl>,
 }
 
+impl TabViewportLayout {
+    pub(crate) fn hit_target(&self, col: usize) -> Option<DraggableTabHitTarget> {
+        if let Some(left) = &self.left_control
+            && col >= left.start
+            && col < left.end
+        {
+            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Left));
+        }
+        if let Some(right) = &self.right_control
+            && col >= right.start
+            && col < right.end
+        {
+            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Right));
+        }
+
+        for tab in &self.visible_tabs {
+            if col < tab.start || col >= tab.end {
+                continue;
+            }
+            let local = col.saturating_sub(tab.start).saturating_add(tab.clip_left);
+            let part = if let (Some(close_start), Some(close_end)) =
+                (tab.metrics.close_start, tab.metrics.close_end)
+            {
+                if local >= close_start && local < close_end {
+                    DraggableTabHitPart::Close
+                } else {
+                    DraggableTabHitPart::Body
+                }
+            } else {
+                DraggableTabHitPart::Body
+            };
+            return Some(DraggableTabHitTarget::Tab(DraggableTabHit {
+                index: tab.index,
+                part,
+            }));
+        }
+
+        None
+    }
+}
+
 pub(crate) const TAB_SCROLL_STEP_CHARS: usize = 12;
 pub(crate) const TAB_SCROLL_BUTTON_STEP_CHARS: usize = TAB_SCROLL_STEP_CHARS * 2;
 
@@ -641,7 +684,7 @@ pub struct DraggableTabBar {
     pub(crate) close_symbol: Arc<str>,
     pub(crate) show_close_buttons: bool,
     pub(crate) close_on_hover_only: bool,
-    pub(crate) hover_marquee: bool,
+    pub(crate) label_presentation: LabelPresentation,
     pub(crate) tab_max_width: Option<u16>,
     pub(crate) overflow: DraggableTabBarOverflow,
     pub(crate) scroll_wheel: bool,
@@ -709,7 +752,7 @@ impl Default for DraggableTabBar {
             close_symbol: Arc::from(""),
             show_close_buttons: true,
             close_on_hover_only: false,
-            hover_marquee: false,
+            label_presentation: LabelPresentation::default(),
             tab_max_width: None,
             overflow: DraggableTabBarOverflow::Scroll,
             scroll_wheel: true,
@@ -1002,11 +1045,21 @@ impl DraggableTabBar {
 
     /// Scroll truncated tab titles after a brief hover, without resizing the tab.
     pub fn hover_marquee(mut self, enabled: bool) -> Self {
-        self.hover_marquee = enabled;
+        self.label_presentation.marquee = Marquee::from(enabled).trigger(MarqueeTrigger::Hover);
         self
     }
 
-    /// Clamp per-tab label width, truncating with right-side ellipsis.
+    /// Set how tab labels use their allotted columns.
+    ///
+    /// Labels occupy one row, so [`crate::Overflow::Auto`] and [`crate::Overflow::Wrap`]
+    /// use ellipsis at rest. Effects apply to the label after the tab's own effects.
+    /// The bar's viewport clips the result without moving the label's effect edges.
+    pub fn label_presentation(mut self, presentation: LabelPresentation) -> Self {
+        self.label_presentation = presentation;
+        self
+    }
+
+    /// Clamp the allotted per-tab label width.
     pub fn tab_max_width(mut self, width: Option<u16>) -> Self {
         self.tab_max_width = width;
         self
@@ -1729,44 +1782,7 @@ impl DraggableTabBar {
         vp: &TabViewportOptions,
         col: usize,
     ) -> Option<DraggableTabHitTarget> {
-        let layout = Self::viewport_layout(tabs, opts, vp);
-
-        if let Some(left) = &layout.left_control
-            && col >= left.start
-            && col < left.end
-        {
-            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Left));
-        }
-        if let Some(right) = &layout.right_control
-            && col >= right.start
-            && col < right.end
-        {
-            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Right));
-        }
-
-        for tab in &layout.visible_tabs {
-            if col < tab.start || col >= tab.end {
-                continue;
-            }
-            let local = col.saturating_sub(tab.start).saturating_add(tab.clip_left);
-            let part = if let (Some(close_start), Some(close_end)) =
-                (tab.metrics.close_start, tab.metrics.close_end)
-            {
-                if local >= close_start && local < close_end {
-                    DraggableTabHitPart::Close
-                } else {
-                    DraggableTabHitPart::Body
-                }
-            } else {
-                DraggableTabHitPart::Body
-            };
-            return Some(DraggableTabHitTarget::Tab(DraggableTabHit {
-                index: tab.index,
-                part,
-            }));
-        }
-
-        None
+        Self::viewport_layout(tabs, opts, vp).hit_target(col)
     }
 
     pub(crate) fn global_col_from_view_col(
@@ -2459,7 +2475,7 @@ impl crate::layout::hash::LayoutHash for DraggableTabBar {
         self.accent_symbol.hash(hasher);
         self.active_accent_symbol.hash(hasher);
         self.close_on_hover_only.hash(hasher);
-        self.hover_marquee.hash(hasher);
+        self.label_presentation.hash(hasher);
         self.tab_max_width.hash(hasher);
         self.overflow.hash(hasher);
         self.show_overflow_controls.hash(hasher);
