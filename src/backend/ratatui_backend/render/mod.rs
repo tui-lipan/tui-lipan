@@ -3303,7 +3303,7 @@ fn flush_occluded_image_cells(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn solid_background_mask(
     tree: &NodeTree,
-    hovered: Option<NodeId>,
+    pointer: (Option<NodeId>, Option<(u16, u16)>),
     content: ratatui::layout::Rect,
     host_bg: crate::style::Color,
     host_colors: Option<crate::style::HostTerminalColors>,
@@ -3330,7 +3330,7 @@ pub(crate) fn solid_background_mask(
     if tree.is_valid(initial_root) && !overlay_nodes.contains(&initial_root) {
         collect_solid_background_subtree(
             tree,
-            hovered,
+            pointer,
             initial_root,
             content_rect,
             RenderOffset::ZERO,
@@ -3369,7 +3369,7 @@ pub(crate) fn solid_background_mask(
         let slide_offset = overlay_slide_offset(tree, overlay);
         collect_solid_background_subtree(
             tree,
-            hovered,
+            pointer,
             overlay.id,
             content_rect,
             slide_offset,
@@ -3390,8 +3390,8 @@ pub(crate) fn solid_background_mask(
             }
             let node = tree.node(id);
             if let NodeKind::EffectScope(scope) = &node.kind {
-                apply_pulsing_scope_to_mask(
-                    scope,
+                apply_pulsing_effects_to_mask(
+                    &scope.effects,
                     abs_rect,
                     content_rect,
                     content,
@@ -3419,7 +3419,7 @@ pub(crate) fn solid_background_mask(
     {
         collect_solid_background_subtree(
             tree,
-            hovered,
+            pointer,
             extra,
             content_rect,
             RenderOffset::ZERO,
@@ -3439,7 +3439,7 @@ pub(crate) fn solid_background_mask(
 #[allow(clippy::too_many_arguments)]
 fn collect_solid_background_subtree(
     tree: &NodeTree,
-    hovered: Option<NodeId>,
+    pointer: (Option<NodeId>, Option<(u16, u16)>),
     root: NodeId,
     clip_rect: Rect,
     offset: RenderOffset,
@@ -3485,35 +3485,73 @@ fn collect_solid_background_subtree(
                 // Later siblings painting an opaque surface over an earlier breathing scope
                 // (e.g. a floating pane over a marked tiled pane) stay on their own background.
                 let visible_area = to_ratatui_rect(visible);
-                if !mask.is_empty() {
-                    if node_paints_solid_background(node) {
-                        mask.clear_rect(visible_area);
-                    } else if let NodeKind::Text(text) = &node.kind
-                        && mask.intersects(visible_area)
-                    {
+                if !mask.is_empty() && node_paints_solid_background(node) {
+                    mask.clear_rect(visible_area);
+                }
+                let (hovered, mouse_pos) = pointer;
+                match &node.kind {
+                    NodeKind::Text(text) => {
+                        use crate::backend::ratatui_backend::common::visual_effect_channels;
                         use crate::backend::ratatui_backend::renderers::text::{
                             TextRenderCtx, clear_opaque_text_background,
                         };
 
-                        let window =
-                            text.label_window(rect.w as usize, rect.h, hovered == Some(id), false);
-                        clear_opaque_text_background(
-                            mask,
-                            window
+                        let covers_pulse = mask.intersects(visible_area);
+                        let pulse = text.presentation.effect.as_deref().and_then(|effect| {
+                            pulsing_background_bounds(effect, host_bg, host_colors, animations)
+                        });
+                        if covers_pulse || pulse.is_some() {
+                            let window = text.label_window(
+                                rect.w as usize,
+                                rect.h,
+                                hovered == Some(id),
+                                false,
+                            );
+                            let effect = window
                                 .as_ref()
-                                .map_or(text.spans.as_slice(), |window| window.spans.as_slice()),
-                            resolve_base_style(node.active_theme(), text.style),
-                            window
-                                .as_ref()
-                                .map_or(text.presentation.overflow, |_| crate::Overflow::Clip),
-                            TextRenderCtx {
-                                rect,
-                                rrect: visible_area,
-                                clip_rect: Some(clip),
-                                terminal_bg: None,
-                            },
-                        );
+                                .and_then(|window| window.overflow_effect(&text.presentation));
+                            if covers_pulse {
+                                let backdrop_effect = effect.filter(|effect| {
+                                    effect.uses_backdrop() && visual_effect_channels(effect).1
+                                });
+                                clear_opaque_text_background(
+                                    mask,
+                                    window.as_ref().map_or(text.spans.as_slice(), |window| {
+                                        window.spans.as_slice()
+                                    }),
+                                    resolve_base_style(node.active_theme(), text.style),
+                                    window.as_ref().map_or(text.presentation.overflow, |_| {
+                                        crate::Overflow::Clip
+                                    }),
+                                    TextRenderCtx {
+                                        rect,
+                                        rrect: visible_area,
+                                        clip_rect: Some(clip),
+                                        terminal_bg: None,
+                                    },
+                                    backdrop_effect,
+                                );
+                            }
+                            if effect.is_some()
+                                && let Some(bounds) = pulse
+                            {
+                                mark_pulsing_background(mask, content, rect, clip, bounds);
+                            }
+                        }
                     }
+                    NodeKind::DraggableTabBar(bar) => {
+                        let pulse = bar.label_presentation.effect.as_deref().and_then(|effect| {
+                            pulsing_background_bounds(effect, host_bg, host_colors, animations)
+                        });
+                        if let Some(bounds) = pulse {
+                            let mouse = mouse_pos.filter(|_| hovered == Some(id));
+                            crate::backend::ratatui_backend::renderers::draggable_tab_bar::for_each_overflowing_tab_label(
+                                bar, node.active_theme(), rect, clip, mouse,
+                                |label, clip| mark_pulsing_background(mask, content, label, clip, bounds),
+                            );
+                        }
+                    }
+                    _ => {}
                 }
 
                 let child_clip = match &node.kind {
@@ -3589,8 +3627,8 @@ fn collect_solid_background_subtree(
                     continue;
                 }
                 if let NodeKind::EffectScope(scope) = &tree.node(id).kind {
-                    apply_pulsing_scope_to_mask(
-                        scope,
+                    apply_pulsing_effects_to_mask(
+                        &scope.effects,
                         rect,
                         clip,
                         content,
@@ -3631,8 +3669,8 @@ fn node_paints_solid_background(node: &crate::core::node::Node) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
-fn apply_pulsing_scope_to_mask(
-    scope: &crate::widgets::internal::EffectScopeNode,
+fn apply_pulsing_effects_to_mask<'a>(
+    effects: impl IntoIterator<Item = &'a VisualEffect>,
     rect: Rect,
     clip: Rect,
     content: ratatui::layout::Rect,
@@ -3641,24 +3679,32 @@ fn apply_pulsing_scope_to_mask(
     animations: &crate::animation::registry::AnimationRegistry,
     mask: &mut crate::backend::ratatui_backend::SolidBackgroundMask,
 ) {
-    for effect in &scope.effects {
-        let Some(local_bounds) =
-            pulsing_background_bounds(effect, host_bg, host_colors, animations)
-        else {
-            continue;
-        };
-        let mut area = rect.intersection(&clip);
-        if let Some(bounds) = local_bounds {
-            area = area.intersection(&Rect {
-                x: rect.x.saturating_add(bounds.x),
-                y: rect.y.saturating_add(bounds.y),
-                w: bounds.w,
-                h: bounds.h,
-            });
+    for effect in effects {
+        if let Some(bounds) = pulsing_background_bounds(effect, host_bg, host_colors, animations) {
+            mark_pulsing_background(mask, content, rect, clip, bounds);
         }
-        if !area.is_empty() {
-            mask.set_rect(content, to_ratatui_rect(area));
-        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn mark_pulsing_background(
+    mask: &mut crate::backend::ratatui_backend::SolidBackgroundMask,
+    content: ratatui::layout::Rect,
+    rect: Rect,
+    clip: Rect,
+    bounds: Option<Rect>,
+) {
+    let mut area = rect.intersection(&clip);
+    if let Some(bounds) = bounds {
+        area = area.intersection(&Rect {
+            x: rect.x.saturating_add(bounds.x),
+            y: rect.y.saturating_add(bounds.y),
+            w: bounds.w,
+            h: bounds.h,
+        });
+    }
+    if !area.is_empty() {
+        mask.set_rect(content, to_ratatui_rect(area));
     }
 }
 

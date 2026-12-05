@@ -831,13 +831,17 @@ EffectScope::new()
     .child(content)
 ```
 
-The target defaults to the painted cell background, with the terminal background
-as a fallback when known. Use `FadeTarget::Color` for a fixed blend target.
-When a color is unknown, the fade uses the terminal's dim attribute and keeps
-the glyph. A label using `LabelPresentation::overflow_effect` supplies the
-horizontal edges that hide content. Custom effects can read `label_overflow`
-in both `EffectPrepareContext` and `EffectContext` for the hidden columns and
-transition amounts.
+The target defaults to the displayed cell background, with the terminal background
+as a fallback when known. For reversed cells the fade follows the displayed
+foreground and preserves the reverse modifier. Use `FadeTarget::Color` for a fixed
+blend target. When a color is unknown, the fade uses the terminal's dim attribute
+and keeps the glyph.
+
+A label using `LabelPresentation::overflow_effect` supplies the horizontal edges
+that hide content. Custom effects can read `label_overflow` in both
+`EffectPrepareContext` and `EffectContext` for the hidden columns and transition
+amounts. For unit tests, construct the metadata with `LabelOverflow::new` and
+pass it to either context's `with_label_overflow` builder.
 
 ### Animating the strength
 

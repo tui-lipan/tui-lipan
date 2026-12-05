@@ -27,6 +27,18 @@ pub struct LabelOverflow {
     pub end_amount: f32,
 }
 
+impl LabelOverflow {
+    /// Set the hidden column counts, with each clipped edge at full strength.
+    pub fn new(hidden_start: usize, hidden_end: usize) -> Self {
+        Self {
+            hidden_start,
+            hidden_end,
+            start_amount: f32::from(hidden_start != 0),
+            end_amount: f32::from(hidden_end != 0),
+        }
+    }
+}
+
 /// Per-cell inputs supplied to custom visual effects.
 ///
 /// Produced by the renderer and consumed by effects, so it is `#[non_exhaustive]`: new inputs can
@@ -120,6 +132,12 @@ impl EffectContext {
         self.terminal_bg = terminal_bg;
         self
     }
+
+    /// Supply horizontal overflow metadata for a label.
+    pub fn with_label_overflow(mut self, overflow: LabelOverflow) -> Self {
+        self.label_overflow = Some(overflow);
+        self
+    }
 }
 
 impl EffectPrepareContext {
@@ -150,6 +168,12 @@ impl EffectPrepareContext {
     /// Set the resolved terminal background.
     pub fn with_terminal_bg(mut self, terminal_bg: Option<TerminalColor>) -> Self {
         self.terminal_bg = terminal_bg;
+        self
+    }
+
+    /// Supply horizontal overflow metadata for a label.
+    pub fn with_label_overflow(mut self, overflow: LabelOverflow) -> Self {
+        self.label_overflow = Some(overflow);
         self
     }
 }

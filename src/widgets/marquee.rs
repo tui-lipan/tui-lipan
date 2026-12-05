@@ -221,9 +221,15 @@ impl Marquee {
             Easing::Linear => self.interval,
             _ => self.interval.min(Duration::from_millis(16)),
         };
+        let phase = if offset != 0 || (self.repeat == MarqueeRepeat::Loop && elapsed >= start) {
+            MarqueePhase::Scrolling
+        } else {
+            MarqueePhase::Waiting
+        };
         Motion {
             offset,
             interval: running.then_some(cadence),
+            phase,
         }
     }
 
@@ -239,9 +245,16 @@ impl Marquee {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarqueePhase {
+    Waiting,
+    Scrolling,
+}
+
 pub(crate) struct Motion {
     pub offset: usize,
     pub interval: Option<Duration>,
+    pub phase: MarqueePhase,
 }
 
 #[cfg(test)]

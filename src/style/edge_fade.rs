@@ -182,18 +182,32 @@ impl EdgeFade {
         if amount <= 0.0 {
             return;
         }
+        let reversed = cell.modifier.contains(Modifier::REVERSED);
+        let (foreground, background) = if reversed {
+            (&mut cell.bg, cell.fg)
+        } else {
+            (&mut cell.fg, cell.bg)
+        };
+        // The probed terminal background resolves SGR 49, which supplies the
+        // displayed foreground on a reversed cell. SGR 39 is a different color.
+        let terminal_bg = ctx.terminal_bg.unwrap_or(TerminalColor::Reset);
+        let source = if reversed && *foreground == TerminalColor::Reset {
+            terminal_bg
+        } else {
+            *foreground
+        };
         let target = match self.target {
             FadeTarget::Color(color) => to_ratatui_color(color),
-            FadeTarget::CellBackground if cell.bg == TerminalColor::Reset => {
-                ctx.terminal_bg.unwrap_or(TerminalColor::Reset)
+            FadeTarget::CellBackground if !reversed && background == TerminalColor::Reset => {
+                terminal_bg
             }
-            FadeTarget::CellBackground => cell.bg,
+            FadeTarget::CellBackground => background,
         };
-        if cell.fg == TerminalColor::Reset || target == TerminalColor::Reset {
+        if source == TerminalColor::Reset || target == TerminalColor::Reset {
             cell.modifier.insert(Modifier::DIM);
         } else {
-            cell.fg = to_ratatui_color(
-                from_ratatui_color(cell.fg).blend_toward(from_ratatui_color(target), amount),
+            *foreground = to_ratatui_color(
+                from_ratatui_color(source).blend_toward(from_ratatui_color(target), amount),
             );
         }
     }

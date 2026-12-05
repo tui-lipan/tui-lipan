@@ -170,14 +170,16 @@ fn explicit_loop_uses_the_configured_styled_separator() {
         fade_width: 2,
         marquee: Marquee::looping().separator(Span::new("|").style(Style::new().bold())),
     });
-    backend.capture_frame();
+    assert_eq!(backend.capture_frame().cell(7, 0).symbol, "…");
     backend.advance(Duration::from_millis(1280));
     let frame = backend.capture_frame();
     assert_eq!(frame.cell(0, 0).symbol, "J");
     assert_eq!(frame.cell(7, 0).symbol, "|");
     assert!(frame.cell(7, 0).modifiers.bold);
     backend.advance(Duration::from_millis(720));
-    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "A");
+    let wrapped = backend.capture_frame();
+    assert_eq!(wrapped.cell(0, 0).symbol, "A");
+    assert_eq!(wrapped.cell(7, 0).symbol, "H");
 }
 
 #[test]
@@ -297,4 +299,22 @@ fn custom_label_effect_receives_unclipped_bounds_and_overflow() {
     let frame = backend.capture_frame();
     assert_eq!(frame.cell(5, 0).symbol, "f");
     assert_eq!(frame.cell(5, 0).fg, Color::Red);
+}
+
+#[test]
+fn fade_blends_the_displayed_foreground_of_reversed_text() {
+    let mut backend = TestBackend::new(Mockup::new(|| {
+        in_label_slot(
+            Text::new("ABCDEFGHI")
+                .style(Style::new().fg(FG).bg(PANEL).reverse())
+                .fade_overflow(1),
+        )
+    }));
+    backend.render();
+    let frame = backend.capture_frame();
+    let cell = frame.cell(7, 0);
+    assert_eq!(cell.symbol, "H");
+    assert!(cell.modifiers.reverse);
+    assert_eq!(cell.fg, FG);
+    assert_eq!(cell.bg, PANEL.blend_toward(FG, 0.5));
 }

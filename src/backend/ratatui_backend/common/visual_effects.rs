@@ -970,7 +970,7 @@ pub(crate) fn cell_passes_visual_clip(
     }
 }
 
-fn visual_effect_channels(effect: &VisualEffect) -> (bool, bool) {
+pub(crate) fn visual_effect_channels(effect: &VisualEffect) -> (bool, bool) {
     let mut foreground = true;
     let mut background = true;
     let mut effect = effect;

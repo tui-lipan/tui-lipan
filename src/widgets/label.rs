@@ -9,6 +9,7 @@ use crate::utils::spans::{
     display_width, slice_columns, spans_width, truncate_spans, truncate_spans_start,
 };
 
+use super::marquee::{MarqueePhase, Motion};
 use super::{Marquee, Overflow};
 
 /// How a widget presents a single-line label within its allotted columns.
@@ -112,10 +113,8 @@ impl LabelPresentation {
                 .marquee
                 .loop_separator()
                 .map_or(0, |span| display_width(&span.content));
-        let motion = self.marquee.sample(elapsed, hidden, wrap);
         LabelPosition {
-            offset: Some(motion.offset),
-            interval: motion.interval,
+            motion: Some(self.marquee.sample(elapsed, hidden, wrap)),
         }
     }
 }
@@ -143,8 +142,12 @@ impl<'a> LabelSpec<'a> {
         position: &LabelPosition,
     ) -> LabelWindow {
         let hidden = self.full_width.saturating_sub(self.width);
-        let (spans, hidden_start, hidden_end) = match position.offset {
-            Some(offset) if offset != 0 => (
+        let (spans, hidden_start, hidden_end) = match position.motion {
+            Some(Motion {
+                offset,
+                phase: MarqueePhase::Scrolling,
+                ..
+            }) => (
                 self.scrolled(offset, presentation.marquee.loop_separator()),
                 offset,
                 if offset > hidden {
@@ -159,7 +162,7 @@ impl<'a> LabelSpec<'a> {
                     hidden - offset
                 },
             ),
-            _ if self.overflow == Overflow::ClipStart && position.offset.is_none() => {
+            _ if self.overflow == Overflow::ClipStart && position.motion.is_none() => {
                 let mut spans = truncate_spans_start(self.spans, self.width);
                 let padding = self.width.saturating_sub(spans_width(&spans));
                 if padding > 0 {
@@ -174,12 +177,7 @@ impl<'a> LabelSpec<'a> {
         };
         LabelWindow {
             spans,
-            overflow: LabelOverflow {
-                hidden_start,
-                hidden_end,
-                start_amount: f32::from(hidden_start != 0),
-                end_amount: f32::from(hidden_end != 0),
-            },
+            overflow: LabelOverflow::new(hidden_start, hidden_end),
         }
     }
 
@@ -219,19 +217,16 @@ fn clipped_columns(spans: &[Span], start: usize, end: usize) -> Vec<Span> {
 }
 
 pub(crate) struct LabelPosition {
-    offset: Option<usize>,
-    interval: Option<Duration>,
+    motion: Option<Motion>,
 }
 
 impl LabelPosition {
-    pub(crate) const REST: Self = Self {
-        offset: None,
-        interval: None,
-    };
+    pub(crate) const REST: Self = Self { motion: None };
 
     pub(crate) fn uses_window(&self, overflow: Overflow) -> bool {
-        self.offset
-            .is_some_and(|offset| offset != 0 || overflow == Overflow::ClipStart)
+        self.motion.as_ref().is_some_and(|motion| {
+            motion.phase == MarqueePhase::Scrolling || overflow == Overflow::ClipStart
+        })
     }
 }
 
@@ -372,7 +367,7 @@ impl<K: PartialEq> LabelClock<K> {
         self.interval.set(
             effect_interval
                 .into_iter()
-                .chain(position.interval)
+                .chain(position.motion.as_ref().and_then(|motion| motion.interval))
                 .chain(transition_interval)
                 .min(),
         );
@@ -386,7 +381,7 @@ impl<K: PartialEq> LabelClock<K> {
         overflow: &mut LabelOverflow,
     ) -> Option<Duration> {
         let mut active = self.active.borrow_mut();
-        if position.offset.is_none() {
+        if position.motion.is_none() {
             *active = None;
             return None;
         }
@@ -430,8 +425,11 @@ mod tests {
         let spec = LabelSpec::new(&spans, 4, Overflow::Clip);
         let presentation = LabelPresentation::new().marquee(Marquee::looping());
         let position = |offset| LabelPosition {
-            offset: Some(offset),
-            interval: None,
+            motion: Some(Motion {
+                offset,
+                interval: None,
+                phase: MarqueePhase::Scrolling,
+            }),
         };
         let wrapped = spec.window(&presentation, &position(4));
         assert_eq!(line_text(&wrapped.spans), "c · ");

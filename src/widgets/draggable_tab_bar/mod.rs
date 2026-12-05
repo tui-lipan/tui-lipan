@@ -578,6 +578,47 @@ pub(crate) struct TabViewportLayout {
     pub right_control: Option<OverflowControl>,
 }
 
+impl TabViewportLayout {
+    pub(crate) fn hit_target(&self, col: usize) -> Option<DraggableTabHitTarget> {
+        if let Some(left) = &self.left_control
+            && col >= left.start
+            && col < left.end
+        {
+            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Left));
+        }
+        if let Some(right) = &self.right_control
+            && col >= right.start
+            && col < right.end
+        {
+            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Right));
+        }
+
+        for tab in &self.visible_tabs {
+            if col < tab.start || col >= tab.end {
+                continue;
+            }
+            let local = col.saturating_sub(tab.start).saturating_add(tab.clip_left);
+            let part = if let (Some(close_start), Some(close_end)) =
+                (tab.metrics.close_start, tab.metrics.close_end)
+            {
+                if local >= close_start && local < close_end {
+                    DraggableTabHitPart::Close
+                } else {
+                    DraggableTabHitPart::Body
+                }
+            } else {
+                DraggableTabHitPart::Body
+            };
+            return Some(DraggableTabHitTarget::Tab(DraggableTabHit {
+                index: tab.index,
+                part,
+            }));
+        }
+
+        None
+    }
+}
+
 pub(crate) const TAB_SCROLL_STEP_CHARS: usize = 12;
 pub(crate) const TAB_SCROLL_BUTTON_STEP_CHARS: usize = TAB_SCROLL_STEP_CHARS * 2;
 
@@ -1741,44 +1782,7 @@ impl DraggableTabBar {
         vp: &TabViewportOptions,
         col: usize,
     ) -> Option<DraggableTabHitTarget> {
-        let layout = Self::viewport_layout(tabs, opts, vp);
-
-        if let Some(left) = &layout.left_control
-            && col >= left.start
-            && col < left.end
-        {
-            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Left));
-        }
-        if let Some(right) = &layout.right_control
-            && col >= right.start
-            && col < right.end
-        {
-            return Some(DraggableTabHitTarget::Overflow(OverflowControlSide::Right));
-        }
-
-        for tab in &layout.visible_tabs {
-            if col < tab.start || col >= tab.end {
-                continue;
-            }
-            let local = col.saturating_sub(tab.start).saturating_add(tab.clip_left);
-            let part = if let (Some(close_start), Some(close_end)) =
-                (tab.metrics.close_start, tab.metrics.close_end)
-            {
-                if local >= close_start && local < close_end {
-                    DraggableTabHitPart::Close
-                } else {
-                    DraggableTabHitPart::Body
-                }
-            } else {
-                DraggableTabHitPart::Body
-            };
-            return Some(DraggableTabHitTarget::Tab(DraggableTabHit {
-                index: tab.index,
-                part,
-            }));
-        }
-
-        None
+        Self::viewport_layout(tabs, opts, vp).hit_target(col)
     }
 
     pub(crate) fn global_col_from_view_col(
