@@ -940,6 +940,8 @@ Source: `src/widgets/draggable_tab_bar/mod.rs` (`DraggableTabBar`).
 | `show_close_buttons` | `true` |
 | `close_on_hover_only` | `false` |
 | `hover_marquee` | `false` |
+| `label_edge_fade` | `false` |
+| `label_edge_fade_width` | `4` |
 | `tab_max_width` | `None` |
 | `overflow` | `DraggableTabBarOverflow::Scroll` |
 | `scroll_wheel` | `true` |

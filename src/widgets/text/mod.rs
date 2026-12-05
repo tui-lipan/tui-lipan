@@ -82,6 +82,10 @@ pub struct Text {
     pub overflow: Overflow,
     /// Scroll overflowing single-line text while enabled.
     pub marquee: bool,
+    /// Fade clipped edges of single-line text toward the background.
+    pub edge_fade: bool,
+    /// Number of columns an edge fade ramp spans.
+    pub edge_fade_width: u16,
     /// Requested width.
     pub width: crate::style::Length,
     /// Requested height.
@@ -97,6 +101,8 @@ impl Text {
             style: Style::default(),
             overflow: Overflow::Auto,
             marquee: false,
+            edge_fade: false,
+            edge_fade_width: 4,
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }
@@ -110,6 +116,8 @@ impl Text {
             style: Style::default(),
             overflow: Overflow::Auto,
             marquee: false,
+            edge_fade: false,
+            edge_fade_width: 4,
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }
@@ -165,6 +173,24 @@ impl Text {
         self
     }
 
+    /// Fade the clipped edges of single-line text toward the background.
+    ///
+    /// Works with [`Overflow::Ellipsis`] (and [`Overflow::Auto`] on one row) and with
+    /// [`Self::marquee`]. The fade blends each cell's foreground toward its background over
+    /// [`Self::edge_fade_width`] columns, so a clipped label reads as continuing past the edge
+    /// instead of stopping hard. While a marquee has scrolled text out of view, the left edge
+    /// fades too; the right edge stops fading once the tail is visible.
+    pub fn edge_fade(mut self, enabled: bool) -> Self {
+        self.edge_fade = enabled;
+        self
+    }
+
+    /// Set the number of columns an [`Self::edge_fade`] ramp spans (default: `4`).
+    pub fn edge_fade_width(mut self, width: u16) -> Self {
+        self.edge_fade_width = width;
+        self
+    }
+
     /// Set width.
     pub fn width(mut self, width: crate::style::Length) -> Self {
         self.width = width;
@@ -196,6 +222,8 @@ impl From<TextNode> for Text {
             style: node.style,
             overflow: node.overflow,
             marquee: node.marquee,
+            edge_fade: node.edge_fade,
+            edge_fade_width: node.edge_fade_width,
             width: node.widget_key.width,
             height: node.widget_key.height,
         }
@@ -216,6 +244,8 @@ impl Default for Text {
             style: Style::default(),
             overflow: Overflow::Auto,
             marquee: false,
+            edge_fade: false,
+            edge_fade_width: 4,
             width: crate::style::Length::Auto,
             height: crate::style::Length::Auto,
         }

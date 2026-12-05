@@ -20,6 +20,8 @@ impl TextRenderKey {
         text.spans.hash(&mut hasher);
         text.style.hash(&mut hasher);
         text.overflow.hash(&mut hasher);
+        text.edge_fade.hash(&mut hasher);
+        text.edge_fade_width.hash(&mut hasher);
         Self {
             hash: hasher.finish(),
         }
@@ -50,6 +52,8 @@ pub struct TextNode {
     pub style: Style,
     pub overflow: Overflow,
     pub(crate) marquee: bool,
+    pub(crate) edge_fade: bool,
+    pub(crate) edge_fade_width: u16,
     pub(crate) marquee_clock: MarqueeClock<usize>,
     pub(crate) render_key: TextRenderKey,
     pub(crate) widget_key: TextWidgetKey,
@@ -63,6 +67,8 @@ impl Default for TextNode {
             style: Style::default(),
             overflow: Overflow::Auto,
             marquee: false,
+            edge_fade: false,
+            edge_fade_width: 4,
             marquee_clock: MarqueeClock::default(),
             render_key: TextRenderKey { hash: 0 },
             widget_key: TextWidgetKey {
@@ -86,6 +92,8 @@ impl From<Text> for TextNode {
             style: text.style,
             overflow: text.overflow,
             marquee: text.marquee,
+            edge_fade: text.edge_fade,
+            edge_fade_width: text.edge_fade_width,
             marquee_clock: MarqueeClock::default(),
             render_key,
             widget_key,
@@ -93,8 +101,17 @@ impl From<Text> for TextNode {
     }
 }
 
+/// A scrolled marquee window, with the edges it is clipped at.
+pub(crate) struct MarqueeWindow {
+    pub spans: Vec<Span>,
+    /// Text is scrolled off the left edge.
+    pub left_fade: f32,
+    /// Text is still cut off at the right edge (the marquee has not reached the tail).
+    pub right_fade: f32,
+}
+
 impl TextNode {
-    pub(crate) fn marquee_window(&self, width: usize, height: u16) -> Option<Vec<Span>> {
+    pub(crate) fn marquee_window(&self, width: usize, height: u16) -> Option<MarqueeWindow> {
         if !self.marquee {
             return None;
         }
@@ -110,9 +127,15 @@ impl TextNode {
         let overflow = full_width.saturating_sub(width);
         let offset = self
             .marquee_clock
-            .offset((overflow > 0).then_some(width), overflow);
-        (offset > 0)
-            .then(|| crate::widgets::marquee::window(&self.spans, offset, width, full_width))
+            .offset((overflow > 0).then_some(width), overflow, width);
+        (offset > 0).then(|| {
+            let (left_fade, right_fade) = self.marquee_clock.edge_fades(overflow, width, offset);
+            MarqueeWindow {
+                spans: crate::widgets::marquee::window(&self.spans, offset, width, full_width),
+                left_fade,
+                right_fade,
+            }
+        })
     }
 
     pub(crate) fn refresh_from_source(&mut self) -> bool {

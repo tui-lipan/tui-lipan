@@ -642,6 +642,8 @@ pub struct DraggableTabBar {
     pub(crate) show_close_buttons: bool,
     pub(crate) close_on_hover_only: bool,
     pub(crate) hover_marquee: bool,
+    pub(crate) label_edge_fade: bool,
+    pub(crate) label_edge_fade_width: u16,
     pub(crate) tab_max_width: Option<u16>,
     pub(crate) overflow: DraggableTabBarOverflow,
     pub(crate) scroll_wheel: bool,
@@ -710,6 +712,8 @@ impl Default for DraggableTabBar {
             show_close_buttons: true,
             close_on_hover_only: false,
             hover_marquee: false,
+            label_edge_fade: false,
+            label_edge_fade_width: 4,
             tab_max_width: None,
             overflow: DraggableTabBarOverflow::Scroll,
             scroll_wheel: true,
@@ -1003,6 +1007,23 @@ impl DraggableTabBar {
     /// Scroll truncated tab titles after a brief hover, without resizing the tab.
     pub fn hover_marquee(mut self, enabled: bool) -> Self {
         self.hover_marquee = enabled;
+        self
+    }
+
+    /// Fade clipped tab-label edges toward the tab background.
+    ///
+    /// A label cut off by [`Self::tab_max_width`] or by the viewport fades out over
+    /// [`Self::label_edge_fade_width`] columns instead of ending hard. While a
+    /// [`Self::hover_marquee`] scroll is running, the left edge fades too, and the right
+    /// edge stops fading once the tail is visible.
+    pub fn label_edge_fade(mut self, enabled: bool) -> Self {
+        self.label_edge_fade = enabled;
+        self
+    }
+
+    /// Set the number of columns a [`Self::label_edge_fade`] ramp spans (default: `4`).
+    pub fn label_edge_fade_width(mut self, width: u16) -> Self {
+        self.label_edge_fade_width = width;
         self
     }
 
@@ -2460,6 +2481,8 @@ impl crate::layout::hash::LayoutHash for DraggableTabBar {
         self.active_accent_symbol.hash(hasher);
         self.close_on_hover_only.hash(hasher);
         self.hover_marquee.hash(hasher);
+        self.label_edge_fade.hash(hasher);
+        self.label_edge_fade_width.hash(hasher);
         self.tab_max_width.hash(hasher);
         self.overflow.hash(hasher);
         self.show_overflow_controls.hash(hasher);

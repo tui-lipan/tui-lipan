@@ -33,6 +33,8 @@ pub fn reconcile_text(
                 existing.spans = text.spans.clone();
                 existing.style = text.style;
                 existing.overflow = text.overflow;
+                existing.edge_fade = text.edge_fade;
+                existing.edge_fade_width = text.edge_fade_width;
                 existing.render_key = render_key;
             }
             existing.widget_key = widget_key;

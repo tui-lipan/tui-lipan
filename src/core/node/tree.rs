@@ -85,7 +85,13 @@ fn node_kind_has_animated_scroll(kind: &NodeKind) -> bool {
 }
 
 fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Duration> {
-    let marquee_interval = || Some(crate::widgets::marquee::INTERVAL);
+    let marquee_interval = |fade| {
+        Some(if fade {
+            crate::widgets::marquee::FADE_INTERVAL
+        } else {
+            crate::widgets::marquee::INTERVAL
+        })
+    };
     match kind {
         NodeKind::EffectScope(scope) => scope.animation_interval(),
         NodeKind::DraggableTabBar(bar) => bar
@@ -95,11 +101,11 @@ fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Dura
                 bar.marquee_clock
                     .as_ref()
                     .filter(|clock| !bar.disabled && clock.is_active())
-                    .and_then(|_| marquee_interval()),
+                    .and_then(|_| marquee_interval(bar.label_edge_fade)),
             )
             .min(),
         NodeKind::Text(text) if text.marquee && text.marquee_clock.is_active() => {
-            marquee_interval()
+            marquee_interval(text.edge_fade)
         }
         NodeKind::Tabs(tabs) => tabs.animated_effect_interval(),
         NodeKind::List(list) => list.animated_effect_interval(),

@@ -29,6 +29,8 @@ mod draggable_tab_bar_empty_transfer;
 mod draggable_tab_bar_fixed_tabs;
 #[path = "suites/widget_behavior/draggable_tab_bar_hover_close_width.rs"]
 mod draggable_tab_bar_hover_close_width;
+#[path = "suites/widget_behavior/draggable_tab_bar_label_edge_fade.rs"]
+mod draggable_tab_bar_label_edge_fade;
 #[path = "suites/widget_behavior/effect_scope_backdrop.rs"]
 mod effect_scope_backdrop;
 #[path = "suites/widget_behavior/file_tree_arrows.rs"]
@@ -105,6 +107,8 @@ mod table_row_gap_render;
 mod table_styles_render;
 #[path = "suites/widget_behavior/tabs_caps_render.rs"]
 mod tabs_caps_render;
+#[path = "suites/widget_behavior/text_edge_fade.rs"]
+mod text_edge_fade;
 #[path = "suites/widget_behavior/text_edit_actions.rs"]
 mod text_edit_actions;
 #[path = "suites/widget_behavior/tooltip_child_update.rs"]

@@ -16,6 +16,23 @@ pub(crate) struct TextRenderCtx {
     pub rrect: ratatui::layout::Rect,
     pub clip_rect: Option<Rect>,
     pub terminal_bg: Option<Color>,
+    pub fade: Option<TextFade>,
+}
+
+/// Which clipped edges of a text render should fade out.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TextFade {
+    /// Columns the fade ramp spans.
+    pub width: u16,
+    pub source: FadeSource,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FadeSource {
+    /// Fade the right edge of every line that truncates.
+    Truncated,
+    /// The spans are already a marquee window; fade exactly these edges.
+    Window { left: f32, right: f32 },
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +100,7 @@ fn render_text_into(
             overflow,
             ctx.rect,
             effective_rrect,
-            ctx.terminal_bg,
+            (ctx.terminal_bg, ctx.fade),
         );
         return;
     }
@@ -153,6 +170,7 @@ fn render_text_into(
             let max_lines = effective_rrect.height as usize;
             let total_lines = lines.len();
             let mut output_lines = Vec::new();
+            let mut truncated_lines = Vec::new();
 
             for (i, line) in lines
                 .into_iter()
@@ -160,7 +178,15 @@ fn render_text_into(
                 .enumerate()
                 .take(max_lines)
             {
-                let mut truncated = truncate_spans(line, ctx.rect.w);
+                let line_width: usize = line
+                    .iter()
+                    .map(|span| spans::display_width(span.content.as_ref()))
+                    .sum();
+                let mut truncated = if ctx.fade.is_some() && line_width > ctx.rect.w as usize {
+                    line
+                } else {
+                    truncate_spans(line, ctx.rect.w)
+                };
 
                 if i == max_lines - 1 && total_lines > max_lines {
                     let has_ellipsis = truncated
@@ -175,6 +201,7 @@ fn render_text_into(
                     }
                 }
 
+                truncated_lines.push(line_width > ctx.rect.w as usize);
                 output_lines.push(Line::from(truncated));
             }
 
@@ -187,6 +214,15 @@ fn render_text_into(
                 .max(0) as u16;
             let p = Paragraph::new(output_lines).scroll((0, dx));
             p.render(effective_rrect, buf);
+            if let Some(fade) = ctx.fade {
+                apply_text_fade(
+                    buf,
+                    &truncated_lines,
+                    effective_rrect,
+                    fade,
+                    ctx.terminal_bg,
+                );
+            }
         }
         Overflow::Auto => unreachable!("Auto is resolved above"),
     }
@@ -269,8 +305,9 @@ fn render_text_cell_aware(
     overflow: Overflow,
     rect: Rect,
     effective_rrect: ratatui::layout::Rect,
-    terminal_bg: Option<Color>,
+    paint: (Option<Color>, Option<TextFade>),
 ) {
+    let (terminal_bg, fade) = paint;
     let clip_rect = rect_from_ratatui(effective_rrect);
     let clip = ClipBounds::from_rect(clip_rect);
     let buf_bounds = ClipBounds::from_rrect(buf.area);
@@ -318,27 +355,34 @@ fn render_text_cell_aware(
                 .max(0) as usize;
             let max_lines = effective_rrect.height as usize;
             let total_lines = lines.len();
-            let output_lines: Vec<Vec<LipanSpan>> = lines
+            let mut output_lines: Vec<Vec<LipanSpan>> = Vec::new();
+            let mut truncated_lines = Vec::new();
+            for (i, line) in lines
                 .into_iter()
                 .skip(visible_start)
                 .enumerate()
                 .take(max_lines)
-                .map(|(i, line)| {
-                    let mut truncated = truncate_lipan_spans(line, rect.w);
-                    if i == max_lines.saturating_sub(1) && total_lines > max_lines {
-                        let has_ellipsis = truncated
-                            .last()
-                            .map(|s| s.content.as_ref().ends_with('…'))
-                            .unwrap_or(false);
+            {
+                let was_truncated = spans::spans_width(&line) > rect.w as usize;
+                let mut truncated = if fade.is_some() && was_truncated {
+                    spans::take_prefix_spans(&line, rect.w as usize).0
+                } else {
+                    truncate_lipan_spans(line, rect.w)
+                };
+                if i == max_lines.saturating_sub(1) && total_lines > max_lines {
+                    let has_ellipsis = truncated
+                        .last()
+                        .map(|s| s.content.as_ref().ends_with('…'))
+                        .unwrap_or(false);
 
-                        if !has_ellipsis {
-                            truncated.push(LipanSpan::new("…"));
-                            truncated = truncate_lipan_spans(truncated, rect.w);
-                        }
+                    if !has_ellipsis {
+                        truncated.push(LipanSpan::new("…"));
+                        truncated = truncate_lipan_spans(truncated, rect.w);
                     }
-                    truncated
-                })
-                .collect();
+                }
+                truncated_lines.push(was_truncated);
+                output_lines.push(truncated);
+            }
 
             // Draw from the element's true left (`rect.x`, which may be left of
             // the clip when horizontally scrolled) so per-cell clipping shows the
@@ -352,8 +396,53 @@ fn render_text_cell_aware(
                 rect.w as i32,
                 line_ctx(None),
             );
+            if let Some(fade) = fade {
+                apply_text_fade(buf, &truncated_lines, effective_rrect, fade, terminal_bg);
+            }
         }
         Overflow::Auto => unreachable!("Auto is resolved above"),
+    }
+}
+
+fn apply_text_fade(
+    buf: &mut Buffer,
+    truncated_lines: &[bool],
+    visible: ratatui::layout::Rect,
+    fade: TextFade,
+    fallback_bg: Option<Color>,
+) {
+    match fade.source {
+        FadeSource::Truncated => {
+            for (i, truncated) in truncated_lines.iter().enumerate() {
+                if !truncated {
+                    continue;
+                }
+                let y = visible.y.saturating_add(i as u16);
+                if y >= visible.bottom() {
+                    break;
+                }
+                crate::backend::ratatui_backend::common::fade_edge_cells(
+                    buf,
+                    y,
+                    visible.x,
+                    visible.right(),
+                    fade.width,
+                    (0.0, 1.0),
+                    fallback_bg,
+                );
+            }
+        }
+        FadeSource::Window { left, right } => {
+            crate::backend::ratatui_backend::common::fade_edge_cells(
+                buf,
+                visible.y,
+                visible.x,
+                visible.right(),
+                fade.width,
+                (left, right),
+                fallback_bg,
+            );
+        }
     }
 }
 
@@ -753,6 +842,7 @@ mod tests {
                         rrect: to_ratatui_rect(rect),
                         clip_rect: None,
                         terminal_bg: None,
+                        fade: None,
                     },
                 );
             })
@@ -791,6 +881,7 @@ mod tests {
                             rrect: to_ratatui_rect(visible),
                             clip_rect: Some(visible),
                             terminal_bg: None,
+                            fade: None,
                         },
                     );
                 })
@@ -836,6 +927,7 @@ mod tests {
                         rrect: to_ratatui_rect(rect),
                         clip_rect: None,
                         terminal_bg: Some(terminal_bg),
+                        fade: None,
                     },
                 );
             })
@@ -881,6 +973,7 @@ mod tests {
                         rrect: to_ratatui_rect(rect),
                         clip_rect: None,
                         terminal_bg: Some(Color::Rgb(0x23, 0x23, 0x29)),
+                        fade: None,
                     },
                 );
             })

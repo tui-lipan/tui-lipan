@@ -1698,9 +1698,28 @@ fn render_node(
         }
         NodeKind::Text(node) => {
             let marquee = node.marquee_window(rect.w as usize, rect.h);
+            let fade = node.edge_fade.then_some({
+                crate::backend::ratatui_backend::renderers::text::TextFade {
+                    width: node.edge_fade_width,
+                    source: match &marquee {
+                        Some(window) => {
+                            crate::backend::ratatui_backend::renderers::text::FadeSource::Window {
+                                left: window.left_fade,
+                                right: window.right_fade,
+                            }
+                        }
+                        None => {
+                            crate::backend::ratatui_backend::renderers::text::FadeSource::Truncated
+                        }
+                    },
+                }
+            });
             render_text(
                 state.f,
-                marquee.as_deref().unwrap_or(&node.spans),
+                marquee
+                    .as_ref()
+                    .map(|window| window.spans.as_slice())
+                    .unwrap_or(&node.spans),
                 resolve_base_style(active_theme, node.style),
                 node.overflow,
                 crate::backend::ratatui_backend::renderers::text::TextRenderCtx {
@@ -1708,6 +1727,7 @@ fn render_node(
                     rrect,
                     clip_rect: clip_bounds,
                     terminal_bg: state.ctx.terminal_bg.map(from_ratatui_color),
+                    fade,
                 },
             );
         }
@@ -3465,7 +3485,10 @@ fn collect_solid_background_subtree(
                         let marquee = text.marquee_window(rect.w as usize, rect.h);
                         clear_opaque_text_background(
                             mask,
-                            marquee.as_deref().unwrap_or(&text.spans),
+                            marquee
+                                .as_ref()
+                                .map(|window| window.spans.as_slice())
+                                .unwrap_or(&text.spans),
                             resolve_base_style(node.active_theme(), text.style),
                             text.overflow,
                             TextRenderCtx {
@@ -3473,6 +3496,7 @@ fn collect_solid_background_subtree(
                                 rrect: visible_area,
                                 clip_rect: Some(clip),
                                 terminal_bg: None,
+                                fade: None,
                             },
                         );
                     }

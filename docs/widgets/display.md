@@ -17,13 +17,23 @@ Renders styled text.
 | `style` | `Style` | Text style |
 | `overflow` | `Overflow` | `Clip`, `Ellipsis`, `Wrap` |
 | `marquee` | `bool` | Scroll truncated single-line labels while enabled (default: `false`) |
+| `edge_fade` | `bool` | Fade clipped text edges instead of showing an ellipsis (default: `false`) |
+| `edge_fade_width` | `u16` | Width of the fade in columns (default: `4`) |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 
 Use `Text::marquee(hovered)` for a label inside a custom hover region. It works with
 `Overflow::Ellipsis` or single-line `Overflow::Auto`, keeps the allocated width, and
-restores the ellipsis when disabled. Code constructing `Text` with a struct literal
-must supply `marquee: false` for the previous behavior.
+pauses at the end, then loops forward through a ` · ` separator. It restores the
+ellipsis when disabled. Code constructing `Text` with a struct literal
+must supply `marquee: false`, `edge_fade: false`, and `edge_fade_width: 4` for
+the previous behavior; constructors supply these defaults.
+
+Enable `edge_fade(true)` to blend clipped text toward its painted background.
+During marquee scrolling, the left edge gradually fades when the beginning is
+hidden, and the right edge fades out as the end comes into view. A concrete
+foreground and either a concrete cell background or known host background are
+needed for blending.
 
 ```rust
 Text::new("Hello, World!")
