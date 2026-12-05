@@ -51,6 +51,7 @@ pub struct Marquee {
     interval: Duration,
     start_delay: Duration,
     end_delay: Duration,
+    loop_delay: Duration,
     direction: MarqueeDirection,
     repeat: MarqueeRepeat,
     separator: Option<Arc<Span>>,
@@ -65,6 +66,7 @@ impl Default for Marquee {
             interval: Duration::from_millis(90),
             start_delay: Duration::from_millis(450),
             end_delay: Duration::from_millis(720),
+            loop_delay: Duration::ZERO,
             direction: MarqueeDirection::Forward,
             repeat: MarqueeRepeat::Restart,
             separator: None,
@@ -121,6 +123,14 @@ impl Marquee {
     /// Set the pause at the far end of each traversal.
     pub fn end_delay(mut self, delay: Duration) -> Self {
         self.end_delay = delay;
+        self
+    }
+
+    /// Hold the starting window after each lap in [`MarqueeRepeat::Loop`].
+    ///
+    /// The initial pause is controlled separately by [`Self::start_delay`].
+    pub fn loop_delay(mut self, delay: Duration) -> Self {
+        self.loop_delay = delay;
         self
     }
 
@@ -201,12 +211,16 @@ impl Marquee {
             }
             MarqueeRepeat::Loop => {
                 let wrap = step.saturating_mul(wrap_columns as u128);
-                let t =
-                    elapsed.saturating_sub(start) % travel.saturating_add(end).saturating_add(wrap);
-                let distance = if t < travel.saturating_add(end) {
+                let wrap_start = travel.saturating_add(end);
+                let lap = wrap_start.saturating_add(wrap);
+                let period = lap.saturating_add(self.loop_delay.as_nanos());
+                let t = elapsed.saturating_sub(start) % period;
+                let distance = if t < wrap_start {
                     self.columns(t, hidden)
+                } else if t < lap {
+                    hidden + self.columns(t - wrap_start, wrap_columns)
                 } else {
-                    hidden + self.columns(t - travel - end, wrap_columns)
+                    0
                 };
                 (distance % (hidden + wrap_columns), true)
             }
@@ -299,6 +313,27 @@ mod tests {
             marquee.sample(Duration::from_millis(80), 4, 6).interval,
             None
         );
+    }
+
+    #[test]
+    fn loop_delay_holds_each_direction_at_its_starting_window() {
+        let marquee = Marquee::looping()
+            .interval(Duration::from_millis(10))
+            .start_delay(Duration::from_millis(20))
+            .loop_delay(Duration::from_millis(30));
+        let backward = marquee.clone().direction(MarqueeDirection::Backward);
+        for (ms, forward_offset, backward_offset) in [
+            (30, 1, 3),
+            (119, 9, 5),
+            (120, 0, 4),
+            (149, 0, 4),
+            (159, 0, 4),
+            (160, 1, 3),
+            (250, 0, 4),
+        ] {
+            assert_eq!(position(&marquee, ms), forward_offset, "at {ms} ms");
+            assert_eq!(position(&backward, ms), backward_offset, "at {ms} ms");
+        }
     }
 
     #[test]

@@ -36,7 +36,8 @@ Text::new("Long document title")
 and pauses 720 ms at the tail before restarting. `marquee(false)` restores the
 label at rest. Use `Marquee::looping()` to scroll through a dimmed ` · `
 separator. The active loop uses every visible column when the head comes back
-into view. Use `Marquee::ping_pong()` to reverse at each end, or `Marquee::once()` to
+into view. Use `loop_delay` to hold that starting window after each lap, and
+`start_delay` to set the initial pause. Use `Marquee::ping_pong()` to reverse at each end, or `Marquee::once()` to
 stop at the far end. Set `interval`, `start_delay`, `end_delay`, `direction`,
 `repeat`, `easing`, `separator`, or `trigger` on any preset. Use
 `MarqueeTrigger::Hover` to activate motion while the pointer is over the text.

@@ -183,6 +183,25 @@ fn explicit_loop_uses_the_configured_styled_separator() {
 }
 
 #[test]
+fn looping_marquee_pauses_on_the_full_starting_window_between_laps() {
+    let mut backend = backend(FadeText {
+        fade: false,
+        fade_width: 4,
+        marquee: Marquee::looping().loop_delay(Duration::from_millis(450)),
+    });
+    assert_eq!(backend.capture_frame().cell(7, 0).symbol, "…");
+    // 450 ms initial delay plus 19 columns at 90 ms brings the head back at 2160 ms.
+    backend.advance(Duration::from_millis(2230));
+    let paused = backend.capture_frame();
+    assert_eq!(paused.cell(0, 0).symbol, "A");
+    assert_eq!(paused.cell(7, 0).symbol, "H");
+    backend.advance(Duration::from_millis(330));
+    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "A");
+    backend.advance(Duration::from_millis(160));
+    assert_eq!(backend.capture_frame().cell(0, 0).symbol, "B");
+}
+
+#[test]
 fn default_marquee_holds_at_the_tail_then_restarts() {
     let mut backend = backend(FadeText {
         fade: false,
