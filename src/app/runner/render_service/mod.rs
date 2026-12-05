@@ -3950,8 +3950,9 @@ mod tests {
 
         let output = terminal.backend().test_output();
         let output = String::from_utf8_lossy(&output[before..]);
+        // The fade can emit an SGR sequence between glyphs in the label.
         let text = output
-            .find("LIVE")
+            .find('L')
             .expect("unchanged logical cells must be resent");
         assert!(output[..text].contains("48;2;10;11;12"), "{output:?}");
         assert!(terminal.backend().solid_background_mask().contains(0, 0));
