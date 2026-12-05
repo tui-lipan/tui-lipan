@@ -65,8 +65,8 @@ impl LabelPresentation {
     /// Blend edge amounts over this duration when the marquee reveals or hides an edge.
     ///
     /// Effects can read the interpolated amounts from [`LabelOverflow`]. The default is
-    /// immediate. Hover entry starts with the current edge amounts, and leaving restores the
-    /// label at rest.
+    /// immediate. The start edge clears as soon as the beginning of the label returns.
+    /// Hover entry starts with the current edge amounts, and leaving restores the label at rest.
     pub fn overflow_transition(mut self, duration: Duration) -> Self {
         self.transition = duration;
         self
@@ -396,6 +396,9 @@ impl<K: PartialEq> LabelClock<K> {
         }
         let entry = active.as_mut()?;
         presentation.effect.as_ref()?;
+        if overflow.hidden_start == 0 {
+            entry.edges[0] = EdgeTransition::settled(0.0);
+        }
         let [left, right] = std::array::from_fn(|i| {
             entry.edges[i].update(amounts[i], now, presentation.transition)
         });

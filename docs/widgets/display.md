@@ -47,6 +47,7 @@ stop at the far end. Set `interval`, `start_delay`, `end_delay`, `direction`,
 strategy. `fade_overflow(width)` is shorthand for `Overflow::Clip` with a
 background fade and a 180 ms transition when an edge appears or disappears
 during marquee motion. Set `overflow_transition` to choose another duration.
+The left fade clears immediately when the beginning of the label returns.
 The label's own width determines overflow. An ancestor may clip the painted
 label without moving the fade. Text uses motion and overflow effects when
 allocated one row and the content is a single line. Wrapped text uses ordinary

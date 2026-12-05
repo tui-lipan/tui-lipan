@@ -202,6 +202,31 @@ fn looping_marquee_pauses_on_the_full_starting_window_between_laps() {
 }
 
 #[test]
+fn the_left_fade_clears_on_the_first_frame_back_at_the_head() {
+    let mut backend = backend(FadeText {
+        fade: true,
+        fade_width: 4,
+        marquee: Marquee::looping().loop_delay(Duration::from_millis(450)),
+    });
+    let head = backend.capture_frame();
+    assert_eq!(head.cell(0, 0).fg, FG);
+
+    backend.advance(Duration::from_millis(1500));
+    backend.capture_frame();
+    backend.advance(Duration::from_millis(220));
+    let scrolled = backend.capture_frame();
+    assert_ne!(scrolled.cell(0, 0).fg, FG);
+
+    // Take the first paint after the wrap, before a 180 ms transition could finish.
+    backend.advance(Duration::from_millis(510));
+    let paused = backend.capture_frame();
+    assert_eq!(paused.cell(0, 0).symbol, "A");
+    assert_eq!(paused.cell(0, 0).fg, FG);
+    assert_eq!(paused.cell(7, 0).symbol, "H");
+    assert_ne!(paused.cell(7, 0).fg, FG);
+}
+
+#[test]
 fn default_marquee_holds_at_the_tail_then_restarts() {
     let mut backend = backend(FadeText {
         fade: false,
