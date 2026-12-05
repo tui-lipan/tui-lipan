@@ -302,19 +302,31 @@ fn custom_label_effect_receives_unclipped_bounds_and_overflow() {
 }
 
 #[test]
-fn fade_blends_the_displayed_foreground_of_reversed_text() {
-    let mut backend = TestBackend::new(Mockup::new(|| {
-        in_label_slot(
-            Text::new("ABCDEFGHI")
-                .style(Style::new().fg(FG).bg(PANEL).reverse())
-                .fade_overflow(1),
-        )
-    }));
-    backend.render();
-    let frame = backend.capture_frame();
-    let cell = frame.cell(7, 0);
-    assert_eq!(cell.symbol, "H");
-    assert!(cell.modifiers.reverse);
-    assert_eq!(cell.fg, FG);
-    assert_eq!(cell.bg, PANEL.blend_toward(FG, 0.5));
+fn edge_fade_respects_displayed_channels_on_reversed_text() {
+    let fade = VisualEffect::edge_fade(EdgeFade::new().width(1));
+    let blended = PANEL.blend_toward(FG, 0.5);
+    for (effect, expected_background_field) in [
+        (fade.clone(), blended),
+        (fade.clone().foreground_only(), blended),
+        (fade.background_only(), PANEL),
+    ] {
+        let mut backend = TestBackend::new(Mockup::new(move || {
+            in_label_slot(
+                Text::new("ABCDEFGHI")
+                    .style(Style::new().fg(FG).bg(PANEL).reverse())
+                    .presentation(
+                        LabelPresentation::new()
+                            .overflow(Overflow::Clip)
+                            .overflow_effect(effect.clone()),
+                    ),
+            )
+        }));
+        backend.render();
+        let frame = backend.capture_frame();
+        let cell = frame.cell(7, 0);
+        assert_eq!(cell.symbol, "H");
+        assert!(cell.modifiers.reverse);
+        assert_eq!(cell.fg, FG);
+        assert_eq!(cell.bg, expected_background_field);
+    }
 }

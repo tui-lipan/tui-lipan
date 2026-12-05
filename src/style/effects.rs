@@ -1129,6 +1129,10 @@ impl VisualEffect {
     }
 
     /// Restrict this effect to selected cell color channels.
+    ///
+    /// [`Self::EdgeFade`] uses the displayed foreground, including on reversed
+    /// cells. A background-only restriction skips the fade. Other effects use
+    /// the stored terminal color channels.
     pub fn channels(self, channels: EffectChannels) -> Self {
         if channels == EffectChannels::Both {
             self

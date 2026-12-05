@@ -833,9 +833,10 @@ EffectScope::new()
 
 The target defaults to the displayed cell background, with the terminal background
 as a fallback when known. For reversed cells the fade follows the displayed
-foreground and preserves the reverse modifier. Use `FadeTarget::Color` for a fixed
-blend target. When a color is unknown, the fade uses the terminal's dim attribute
-and keeps the glyph.
+foreground and preserves the reverse modifier. A `foreground_only()` restriction
+allows the fade on both ordinary and reversed cells. A `background_only()`
+restriction skips it. Use `FadeTarget::Color` for a fixed blend target. When a color
+is unknown, the fade uses the terminal's dim attribute and keeps the glyph.
 
 A label using `LabelPresentation::overflow_effect` supplies the horizontal edges
 that hide content. Custom effects can read `label_overflow` in both

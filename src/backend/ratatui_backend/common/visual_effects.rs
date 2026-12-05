@@ -1443,13 +1443,19 @@ fn apply_visual_effects(
 
         let peeled = strip_effect_wrappers(effect);
         let (apply_foreground, apply_background) = visual_effect_channels(effect);
-        let original_foregrounds = (!apply_foreground).then(|| {
+        let (preserve_foreground, preserve_background) = match peeled {
+            // EdgeFade writes only the displayed foreground, which can live in cell.bg.
+            VisualEffect::EdgeFade(_) if !apply_foreground => continue,
+            VisualEffect::EdgeFade(_) => (false, false),
+            _ => (!apply_foreground, !apply_background),
+        };
+        let original_foregrounds = preserve_foreground.then(|| {
             intersection
                 .positions()
                 .map(|position| buf[position].fg)
                 .collect::<Vec<_>>()
         });
-        let original_backgrounds = (!apply_background).then(|| {
+        let original_backgrounds = preserve_background.then(|| {
             intersection
                 .positions()
                 .map(|position| buf[position].bg)
