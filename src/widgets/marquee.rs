@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-use crate::style::Span;
+use crate::style::{Span, Style};
 use crate::utils::spans::{slice_columns, take_prefix_spans, truncate_spans_start};
 
 pub(crate) const INTERVAL: Duration = Duration::from_millis(90);
@@ -11,7 +11,6 @@ pub(crate) const INTERVAL: Duration = Duration::from_millis(90);
 pub(crate) const FADE_INTERVAL: Duration = Duration::from_millis(30);
 const FADE_DURATION: Duration = Duration::from_millis(180);
 const START_PAUSE_STEPS: u128 = 5;
-const END_PAUSE_STEPS: u128 = 8;
 const SEPARATOR: &str = " · ";
 const SEPARATOR_WIDTH: usize = 3;
 
@@ -70,14 +69,7 @@ impl<K: PartialEq> MarqueeClock<K> {
         let step = now.saturating_sub(started).as_millis() / INTERVAL.as_millis();
         let overflow = overflow as u128;
         let period = overflow + width as u128 + SEPARATOR_WIDTH as u128;
-        let cycle = START_PAUSE_STEPS + period + END_PAUSE_STEPS;
-        let phase = step % cycle;
-        let moving = phase.saturating_sub(START_PAUSE_STEPS);
-        if moving <= overflow {
-            moving as usize
-        } else {
-            moving.saturating_sub(END_PAUSE_STEPS).max(overflow) as usize
-        }
+        (step.saturating_sub(START_PAUSE_STEPS) % period) as usize
     }
 
     /// Edge opacity follows the scroll phase, independently of whole-cell movement.
@@ -91,14 +83,14 @@ impl<K: PartialEq> MarqueeClock<K> {
         };
         let elapsed = crate::animation::registry::render_elapsed().saturating_sub(*started);
         let period = overflow + width + SEPARATOR_WIDTH;
-        let cycle = INTERVAL.mul_f64((START_PAUSE_STEPS + period as u128 + END_PAUSE_STEPS) as f64);
-        let phase = elapsed.as_secs_f64() % cycle.as_secs_f64();
-        let first = INTERVAL.as_secs_f64() * (START_PAUSE_STEPS + 1) as f64;
-        let end = INTERVAL.as_secs_f64() * (START_PAUSE_STEPS + overflow as u128) as f64;
+        let cycle = INTERVAL.mul_f64(period as f64);
+        let delay = INTERVAL.mul_f64(START_PAUSE_STEPS as f64);
+        let phase = elapsed.saturating_sub(delay).as_secs_f64() % cycle.as_secs_f64();
+        let first = INTERVAL.as_secs_f64();
+        let end = INTERVAL.as_secs_f64() * overflow as f64;
         let duration = FADE_DURATION.as_secs_f64();
-        let wrap_start = end + INTERVAL.as_secs_f64() * END_PAUSE_STEPS as f64;
-        let wrap_end =
-            INTERVAL.as_secs_f64() * (START_PAUSE_STEPS + period as u128 + END_PAUSE_STEPS) as f64;
+        let wrap_start = end;
+        let wrap_end = cycle.as_secs_f64();
         let (left, right) = if phase < wrap_start {
             ((phase - first) / duration, (end - phase) / duration)
         } else {
@@ -115,13 +107,13 @@ impl<K: PartialEq> MarqueeClock<K> {
 
 /// Clip on grapheme boundaries when a window edge falls inside a wide glyph.
 pub(crate) fn window(spans: &[Span], offset: usize, width: usize, full_width: usize) -> Vec<Span> {
-    // At the end pause, prefer the complete tail if the left edge bisects a wide glyph.
+    // At the tail, prefer complete text if the left edge bisects a wide glyph.
     if offset + width == full_width {
         return truncate_spans_start(spans, width);
     }
     let mut cycle = Vec::with_capacity(spans.len() * 2 + 1);
     cycle.extend_from_slice(spans);
-    cycle.push(Span::new(SEPARATOR));
+    cycle.push(Span::new(SEPARATOR).style(Style::new().dim()));
     cycle.extend_from_slice(spans);
     let start = offset % (full_width + SEPARATOR_WIDTH);
     take_prefix_spans(&slice_columns(&cycle, start, start + width), width).0

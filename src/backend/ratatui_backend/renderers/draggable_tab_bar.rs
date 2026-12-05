@@ -644,7 +644,7 @@ pub(crate) fn render_draggable_tab_bar(
                             (0.0, 1.0)
                         },
                     );
-                    tab_spans.push(Span::styled(label, to_ratatui_style(tab_style)));
+                    push_label_spans(&mut tab_spans, &label, tab_style);
 
                     if let Some(badge) = &tab.right_badge {
                         tab_spans.push(Span::styled(" ", to_ratatui_style(tab_style)));
@@ -740,7 +740,7 @@ pub(crate) fn render_draggable_tab_bar(
                             (0.0, 1.0)
                         },
                     );
-                    tab_spans.push(Span::styled(label, to_ratatui_style(tab_style)));
+                    push_label_spans(&mut tab_spans, &label, tab_style);
 
                     if let Some(badge) = &tab.right_badge {
                         tab_spans.push(Span::styled(" ", to_ratatui_style(tab_style)));
@@ -865,18 +865,23 @@ pub(crate) fn render_draggable_tab_bar(
     }
 }
 
-fn fitted_tab_label(tab: &DraggableTab, budget: usize, offset: usize, fade: bool) -> String {
+fn fitted_tab_label(
+    tab: &DraggableTab,
+    budget: usize,
+    offset: usize,
+    fade: bool,
+) -> Vec<crate::style::Span> {
     let mut label = if offset == 0 && !fade {
-        truncate_end_with_ellipsis(&tab.label, budget.min(u16::MAX as usize) as u16).into_owned()
+        vec![crate::style::Span::new(
+            truncate_end_with_ellipsis(&tab.label, budget.min(u16::MAX as usize) as u16)
+                .into_owned(),
+        )]
     } else if offset == 0 {
         crate::utils::spans::take_prefix_spans(
             &[crate::style::Span::new(tab.label.clone())],
             budget,
         )
         .0
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect()
     } else {
         marquee::window(
             &[crate::style::Span::new(tab.label.clone())],
@@ -884,13 +889,21 @@ fn fitted_tab_label(tab: &DraggableTab, budget: usize, offset: usize, fade: bool
             budget,
             crate::utils::spans::display_width(&tab.label),
         )
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect()
     };
-    let label_width = unicode_width::UnicodeWidthStr::width(label.as_str());
-    label.push_str(&" ".repeat(budget.saturating_sub(label_width)));
+    let label_width = crate::utils::spans::spans_width(&label);
+    label.push(crate::style::Span::new(
+        " ".repeat(budget.saturating_sub(label_width)),
+    ));
     label
+}
+
+fn push_label_spans(line: &mut Vec<Span<'static>>, label: &[crate::style::Span], style: Style) {
+    line.extend(label.iter().map(|span| {
+        Span::styled(
+            span.content.as_ref().to_owned(),
+            to_ratatui_style(style.patch(span.style)),
+        )
+    }));
 }
 
 /// A tab label's column range within the rendered line, and the edges it is clipped at.
@@ -1092,7 +1105,7 @@ mod tests {
     #[test]
     fn faded_short_label_pads_without_showing_the_separator() {
         assert_eq!(
-            fitted_tab_label(&DraggableTab::new("Hi"), 6, 0, true),
+            crate::utils::spans::line_text(&fitted_tab_label(&DraggableTab::new("Hi"), 6, 0, true)),
             "Hi    "
         );
     }

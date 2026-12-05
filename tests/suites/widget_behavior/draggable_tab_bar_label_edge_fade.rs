@@ -168,7 +168,7 @@ fn marquee_right_fade_transitions_out_before_the_tail() {
     });
     hover_first_tab(&mut backend);
     backend.capture_frame();
-    backend.advance(Duration::from_millis(1000));
+    backend.advance(Duration::from_millis(990));
     let start = distance_to_panel(backend.capture_frame().cell(8, 0).fg);
     backend.advance(Duration::from_millis(90));
     let middle = distance_to_panel(backend.capture_frame().cell(8, 0).fg);
@@ -187,21 +187,41 @@ fn marquee_loops_forward_through_a_separator() {
     });
     hover_first_tab(&mut backend);
     backend.capture_frame();
-    backend.advance(Duration::from_millis(1300));
+    backend.advance(Duration::from_millis(1170));
     assert_eq!(backend.capture_frame().cell(1, 0).symbol, "I");
-    backend.advance(Duration::from_millis(400));
-    assert_eq!(backend.capture_frame().cell(1, 0).symbol, "I");
-    backend.advance(Duration::from_millis(400));
+    backend.advance(Duration::from_millis(90));
+    assert_eq!(backend.capture_frame().cell(1, 0).symbol, "J");
+    backend.advance(Duration::from_millis(90));
     let wrapping = backend.capture_frame();
     assert_eq!(wrapping.cell(1, 0).symbol, "K");
     assert_eq!(wrapping.cell(8, 0).symbol, "·");
-    backend.advance(Duration::from_millis(600));
+    assert!(wrapping.cell(8, 0).modifiers.dim);
+    assert!(!wrapping.cell(1, 0).modifiers.dim);
+    backend.advance(Duration::from_millis(630));
     assert_eq!(backend.capture_frame().cell(1, 0).symbol, "·");
     backend.advance(Duration::from_millis(180));
     let head = backend.capture_frame();
     assert_eq!(head.cell(1, 0).symbol, "A");
     assert_eq!(head.cell(1, 0).fg, FG);
     assert!(distance_to_panel(head.cell(8, 0).fg) < distance_to_panel(FG));
+    backend.advance(Duration::from_millis(90));
+    assert_eq!(backend.capture_frame().cell(1, 0).symbol, "B");
+}
+
+#[test]
+fn marquee_separator_is_dim_without_edge_fade() {
+    let mut backend = backend(FadeBar {
+        fade: false,
+        fade_width: 2,
+        marquee: true,
+    });
+    hover_first_tab(&mut backend);
+    backend.capture_frame();
+    backend.advance(Duration::from_millis(1350));
+    let frame = backend.capture_frame();
+    assert_eq!(frame.cell(8, 0).symbol, "·");
+    assert!(frame.cell(8, 0).modifiers.dim);
+    assert!(!frame.cell(1, 0).modifiers.dim);
 }
 
 #[test]
@@ -232,7 +252,7 @@ fn a_marquee_fades_the_scrolled_out_head_and_the_clipped_tail() {
     );
 
     // Past the end of the scroll the tail is in view, so only the head stays faded.
-    backend.advance(Duration::from_millis(500));
+    backend.advance(Duration::from_millis(370));
     let frame = backend.capture_frame();
     assert!(
         distance_to_panel(frame.cell(1, 0).fg) < distance_to_panel(FG),

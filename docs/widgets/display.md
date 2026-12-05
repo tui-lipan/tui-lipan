@@ -24,7 +24,7 @@ Renders styled text.
 
 Use `Text::marquee(hovered)` for a label inside a custom hover region. It works with
 `Overflow::Ellipsis` or single-line `Overflow::Auto`, keeps the allocated width, and
-pauses at the end, then loops forward through a ` · ` separator. It restores the
+loops forward without stopping through a dimmed ` · ` separator. It restores the
 ellipsis when disabled. Code constructing `Text` with a struct literal
 must supply `marquee: false`, `edge_fade: false`, and `edge_fade_width: 4` for
 the previous behavior; constructors supply these defaults.
