@@ -152,15 +152,15 @@ impl EdgeFade {
             y,
             i32::from(ctx.bounds.h) - 1 - y,
         ];
+        let mut widths = self.widths;
         let weights = ctx.label_overflow.map_or([1.0; 4], |overflow| {
+            widths[0] = widths[0].min(overflow.edge_columns[0]);
+            widths[1] = widths[1].min(overflow.edge_columns[1]);
             [overflow.start_amount, overflow.end_amount, 0.0, 0.0]
         });
         let mut amount: f32 = 0.0;
-        for (index, ((distance, width), weight)) in distances
-            .into_iter()
-            .zip(self.widths)
-            .zip(weights)
-            .enumerate()
+        for (index, ((distance, width), weight)) in
+            distances.into_iter().zip(widths).zip(weights).enumerate()
         {
             if self.edges.0 & (1 << index) == 0 || distance < 0 || distance >= i32::from(width) {
                 continue;

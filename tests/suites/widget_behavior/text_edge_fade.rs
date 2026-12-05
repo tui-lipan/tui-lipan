@@ -146,21 +146,18 @@ fn marquee_left_fade_transitions_gradually() {
 }
 
 #[test]
-fn marquee_right_fade_transitions_out_at_the_tail() {
+fn marquee_right_fade_clears_on_the_first_frame_with_the_tail_visible() {
     let mut backend = backend(FadeText {
         fade: true,
         fade_width: 2,
         marquee: Marquee::default(),
     });
-    backend.capture_frame();
+    let head = backend.capture_frame();
+    assert_ne!(head.cell(7, 0).fg, FG);
     backend.advance(Duration::from_millis(1190));
-    let start = distance_to_panel(backend.capture_frame().cell(7, 0).fg);
-    backend.advance(Duration::from_millis(90));
-    let middle = distance_to_panel(backend.capture_frame().cell(7, 0).fg);
-    backend.advance(Duration::from_millis(90));
-    let end = distance_to_panel(backend.capture_frame().cell(7, 0).fg);
-    assert!(start < middle && middle < end, "{start}, {middle}, {end}");
-    assert_eq!(end, distance_to_panel(FG));
+    let tail = backend.capture_frame();
+    assert_eq!(tail.cell(7, 0).symbol, "P");
+    assert_eq!(tail.cell(7, 0).fg, FG);
 }
 
 #[test]
@@ -217,13 +214,40 @@ fn the_left_fade_clears_on_the_first_frame_back_at_the_head() {
     let scrolled = backend.capture_frame();
     assert_ne!(scrolled.cell(0, 0).fg, FG);
 
-    // Take the first paint after the wrap, before a 180 ms transition could finish.
-    backend.advance(Duration::from_millis(510));
+    // The title head enters from the right and reaches column 1 before the full wrap.
+    backend.advance(Duration::from_millis(380));
+    let entering = backend.capture_frame();
+    assert_eq!(entering.cell(1, 0).symbol, "A");
+    assert_eq!(entering.cell(1, 0).fg, FG);
+    assert_ne!(entering.cell(7, 0).fg, FG);
+
+    backend.advance(Duration::from_millis(130));
     let paused = backend.capture_frame();
     assert_eq!(paused.cell(0, 0).symbol, "A");
     assert_eq!(paused.cell(0, 0).fg, FG);
     assert_eq!(paused.cell(7, 0).symbol, "H");
     assert_ne!(paused.cell(7, 0).fg, FG);
+}
+
+#[test]
+fn a_wrapping_edge_fade_stays_on_its_side_of_a_short_separator() {
+    let mut backend = backend(FadeText {
+        fade: true,
+        fade_width: 4,
+        marquee: Marquee::looping().separator(Span::new("·")),
+    });
+    backend.capture_frame();
+    backend.advance(Duration::from_millis(1500));
+    backend.capture_frame();
+    backend.advance(Duration::from_millis(310));
+    let wrapped = backend.capture_frame();
+    assert_eq!(wrapped.cell(0, 0).symbol, "P");
+    assert_ne!(wrapped.cell(0, 0).fg, FG);
+    assert_eq!(wrapped.cell(1, 0).symbol, "·");
+    assert_eq!(wrapped.cell(1, 0).fg, FG);
+    assert_eq!(wrapped.cell(2, 0).symbol, "A");
+    assert_eq!(wrapped.cell(2, 0).fg, FG);
+    assert_ne!(wrapped.cell(7, 0).fg, FG);
 }
 
 #[test]

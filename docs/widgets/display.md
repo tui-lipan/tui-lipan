@@ -45,9 +45,9 @@ stop at the far end. Set `interval`, `start_delay`, `end_delay`, `direction`,
 `LabelPresentation::overflow_effect` accepts a `VisualEffect`, including an
 [`EdgeFade`](layout.md#edge-fade). This builder preserves the selected overflow
 strategy. `fade_overflow(width)` is shorthand for `Overflow::Clip` with a
-background fade and a 180 ms transition when an edge appears or disappears
-during marquee motion. Set `overflow_transition` to choose another duration.
-The left fade clears immediately when the beginning of the label returns.
+background fade that takes 180 ms to appear when scrolling clips an edge.
+Set `overflow_transition` to choose another duration. Each fade clears as soon
+as that edge shows a complete title boundary or reaches the loop separator.
 The label's own width determines overflow. An ancestor may clip the painted
 label without moving the fade. Text uses motion and overflow effects when
 allocated one row and the content is a single line. Wrapped text uses ordinary

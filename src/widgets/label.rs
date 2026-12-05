@@ -62,10 +62,10 @@ impl LabelPresentation {
         self
     }
 
-    /// Blend edge amounts over this duration when the marquee reveals or hides an edge.
+    /// Fade in edge amounts over this duration when the marquee clips an edge.
     ///
     /// Effects can read the interpolated amounts from [`LabelOverflow`]. The default is
-    /// immediate. The start edge clears as soon as the beginning of the label returns.
+    /// immediate. An edge clears as soon as it stops clipping the title.
     /// Hover entry starts with the current edge amounts, and leaving restores the label at rest.
     pub fn overflow_transition(mut self, duration: Duration) -> Self {
         self.transition = duration;
@@ -147,21 +147,7 @@ impl<'a> LabelSpec<'a> {
                 offset,
                 phase: MarqueePhase::Scrolling,
                 ..
-            }) => (
-                self.scrolled(offset, presentation.marquee.loop_separator()),
-                offset,
-                if offset > hidden {
-                    self.full_width
-                        + presentation
-                            .marquee
-                            .loop_separator()
-                            .map_or(0, |span| display_width(&span.content))
-                        + hidden
-                        - offset
-                } else {
-                    hidden - offset
-                },
-            ),
+            }) => return self.scrolled(offset, presentation.marquee.loop_separator()),
             _ if self.overflow == Overflow::ClipStart && position.motion.is_none() => {
                 let mut spans = truncate_spans_start(self.spans, self.width);
                 let padding = self.width.saturating_sub(spans_width(&spans));
@@ -181,28 +167,46 @@ impl<'a> LabelSpec<'a> {
         }
     }
 
-    fn scrolled(&self, start: usize, separator: Option<&Span>) -> Vec<Span> {
+    fn scrolled(&self, start: usize, separator: Option<&Span>) -> LabelWindow {
         let end = start.saturating_add(self.width);
-        if end == self.full_width {
-            return truncate_spans_start(self.spans, self.width);
-        }
-        let mut spans = clipped_columns(self.spans, start, end.min(self.full_width));
-        if let Some(separator) = separator
-            && end > self.full_width
-        {
-            let separator_end = self.full_width + display_width(&separator.content);
-            spans.extend(clipped_columns(
-                std::slice::from_ref(separator),
-                start.saturating_sub(self.full_width),
-                end.min(separator_end).saturating_sub(self.full_width),
-            ));
-            spans.extend(clipped_columns(
-                self.spans,
-                0,
-                end.saturating_sub(separator_end),
-            ));
-        }
-        spans
+        let mut spans = if end == self.full_width {
+            truncate_spans_start(self.spans, self.width)
+        } else {
+            clipped_columns(self.spans, start, end.min(self.full_width))
+        };
+        let Some(separator) = separator.filter(|_| end > self.full_width) else {
+            return LabelWindow {
+                spans,
+                overflow: LabelOverflow::new(start, self.full_width.saturating_sub(end)),
+            };
+        };
+
+        // Each edge belongs to the title copy it cuts. The separator is complete
+        // content of its own, so neither copy's fade should cross into it.
+        let tail_cols = spans_width(&spans);
+        let separator_end = self.full_width + display_width(&separator.content);
+        spans.extend(clipped_columns(
+            std::slice::from_ref(separator),
+            start.saturating_sub(self.full_width),
+            end.min(separator_end).saturating_sub(self.full_width),
+        ));
+        let head_start = spans_width(&spans);
+        let head_budget = end.saturating_sub(separator_end);
+        let head = clipped_columns(self.spans, 0, head_budget);
+        let hidden_end = if spans_width(&head) > 0 {
+            self.full_width.saturating_sub(head_budget)
+        } else {
+            0
+        };
+        spans.extend(head);
+
+        let hidden_start = if tail_cols > 0 { start } else { 0 };
+        let mut overflow = LabelOverflow::new(hidden_start, hidden_end);
+        overflow.edge_columns = [
+            tail_cols.min(u16::MAX as usize) as u16,
+            self.width.saturating_sub(head_start).min(u16::MAX as usize) as u16,
+        ];
+        LabelWindow { spans, overflow }
     }
 }
 
@@ -396,10 +400,10 @@ impl<K: PartialEq> LabelClock<K> {
         }
         let entry = active.as_mut()?;
         presentation.effect.as_ref()?;
-        if overflow.hidden_start == 0 {
-            entry.edges[0] = EdgeTransition::settled(0.0);
-        }
         let [left, right] = std::array::from_fn(|i| {
+            if amounts[i] == 0.0 {
+                entry.edges[i] = EdgeTransition::settled(0.0);
+            }
             entry.edges[i].update(amounts[i], now, presentation.transition)
         });
         overflow.start_amount = left.0;

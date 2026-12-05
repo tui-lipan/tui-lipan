@@ -17,14 +17,16 @@ pub use ratatui::style::Color as TerminalColor;
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct LabelOverflow {
-    /// Columns hidden before the window, including repeated content during a loop.
+    /// Title columns hidden before the visible copy at the left edge.
     pub hidden_start: usize,
-    /// Columns hidden after the window, including repeated content during a loop.
+    /// Title columns hidden after the visible copy at the right edge.
     pub hidden_end: usize,
     /// Strength of the start edge, from 0 to 1 after the configured transition.
     pub start_amount: f32,
     /// Strength of the end edge, from 0 to 1 after the configured transition.
     pub end_amount: f32,
+    // Limit a fade to the title copy it belongs to when the window wraps.
+    pub(crate) edge_columns: [u16; 2],
 }
 
 impl LabelOverflow {
@@ -35,6 +37,7 @@ impl LabelOverflow {
             hidden_end,
             start_amount: f32::from(hidden_start != 0),
             end_amount: f32::from(hidden_end != 0),
+            edge_columns: [u16::MAX; 2],
         }
     }
 }
