@@ -332,3 +332,9 @@ Window hosts can offer `HostServices::set_window_font` and `zoom_window`. The ap
 names so the app can report that it is using fallback. Hosts report new cell geometry with
 `HostEvent::Resize` and can use `HostedApp::request_redraw` for changes that keep the grid
 and cell dimensions intact.
+
+Window hosts can also offer live window controls through `HostServices::set_background_opacity`
+(`0.0..=1.0`, clamped by `HostHandle`, refusing non-finite values), `set_window_padding`
+(logical pixels around the cell grid), and `set_fullscreen` (`WindowFullscreen::Enter`, `Exit`,
+or `Toggle`). Apps call them through `ctx.host()`; panes are refused and terminal hosts answer
+`ServiceError::Unsupported`.

@@ -171,6 +171,21 @@ pub trait HostServices {
         Err(ServiceError::Unsupported)
     }
 
+    /// Change this window's background opacity, in `0.0..=1.0`.
+    fn set_background_opacity(&mut self, _opacity: f32) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Change this window's padding around the cell grid, in logical pixels.
+    fn set_window_padding(&mut self, _horizontal: u16, _vertical: u16) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
+    /// Change this window's fullscreen state.
+    fn set_fullscreen(&mut self, _fullscreen: WindowFullscreen) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
     /// Whether the host can open and manage additional OS windows.
     fn supports_windows(&self) -> bool {
         false
@@ -274,6 +289,18 @@ impl HostServices for Box<dyn HostServices> {
         (**self).zoom_window(zoom)
     }
 
+    fn set_background_opacity(&mut self, opacity: f32) -> ServiceResult {
+        (**self).set_background_opacity(opacity)
+    }
+
+    fn set_window_padding(&mut self, horizontal: u16, vertical: u16) -> ServiceResult {
+        (**self).set_window_padding(horizontal, vertical)
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: WindowFullscreen) -> ServiceResult {
+        (**self).set_fullscreen(fullscreen)
+    }
+
     fn supports_windows(&self) -> bool {
         (**self).supports_windows()
     }
@@ -289,6 +316,17 @@ impl HostServices for Box<dyn HostServices> {
     fn close_window(&mut self, id: HostWindowId) -> ServiceResult {
         (**self).close_window(id)
     }
+}
+
+/// A requested change to the current window's fullscreen state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WindowFullscreen {
+    /// Enter fullscreen mode.
+    Enter,
+    /// Exit fullscreen mode.
+    Exit,
+    /// Toggle between windowed and fullscreen mode.
+    Toggle,
 }
 
 /// Identifies an OS window managed by a multi-window host.
@@ -525,6 +563,17 @@ pub enum HostCall {
     FocusWindow(HostWindowId),
     /// [`HostServices::close_window`].
     CloseWindow(HostWindowId),
+    /// [`HostServices::set_background_opacity`].
+    BackgroundOpacity(f32),
+    /// [`HostServices::set_window_padding`].
+    WindowPadding {
+        /// Horizontal padding in logical pixels.
+        horizontal: u16,
+        /// Vertical padding in logical pixels.
+        vertical: u16,
+    },
+    /// [`HostServices::set_fullscreen`].
+    Fullscreen(WindowFullscreen),
 }
 
 /// A host for tests, which does all it is asked by writing it down, and keeps what is copied to
@@ -639,5 +688,20 @@ impl HostServices for RecordingHost {
 
     fn close_window(&mut self, id: HostWindowId) -> ServiceResult {
         self.record(HostCall::CloseWindow(id))
+    }
+
+    fn set_background_opacity(&mut self, opacity: f32) -> ServiceResult {
+        self.record(HostCall::BackgroundOpacity(opacity))
+    }
+
+    fn set_window_padding(&mut self, horizontal: u16, vertical: u16) -> ServiceResult {
+        self.record(HostCall::WindowPadding {
+            horizontal,
+            vertical,
+        })
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: WindowFullscreen) -> ServiceResult {
+        self.record(HostCall::Fullscreen(fullscreen))
     }
 }

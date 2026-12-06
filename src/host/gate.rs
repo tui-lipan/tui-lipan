@@ -7,8 +7,8 @@ use std::sync::mpsc;
 
 use super::{
     ActivationOutcome, ActivationToken, ClipboardFormat, ClipboardSelection, HostServices,
-    HostWindowId, Notification, Reply, ServiceError, ServiceResult, WindowFont, WindowRequest,
-    WindowZoom,
+    HostWindowId, Notification, Reply, ServiceError, ServiceResult, WindowFont, WindowFullscreen,
+    WindowRequest, WindowZoom,
 };
 use crate::callback::{Callback, CommandWake};
 use crate::clipboard::{ClipboardContent, ClipboardHandle};
@@ -314,6 +314,41 @@ impl HostHandle {
     pub fn zoom_window(&self, zoom: WindowZoom) -> ServiceResult {
         self.require(|_| false)?;
         self.gate.services.borrow_mut().zoom_window(zoom)
+    }
+
+    /// Change this window's background opacity (`0.0` transparent to `1.0` opaque).
+    ///
+    /// Out-of-range finite values are clamped to `0.0..=1.0`; non-finite values and pane callers
+    /// are refused. Terminal hosts answer [`ServiceError::Unsupported`].
+    pub fn set_background_opacity(&self, opacity: f32) -> ServiceResult {
+        self.require(|_| false)?;
+        if !opacity.is_finite() {
+            return Err(ServiceError::Refused("background opacity must be finite"));
+        }
+        let opacity = opacity.clamp(0.0, 1.0) + 0.0;
+        self.gate
+            .services
+            .borrow_mut()
+            .set_background_opacity(opacity)
+    }
+
+    /// Change this window's padding around the cell grid, in logical pixels.
+    ///
+    /// Pane callers are refused and terminal hosts answer [`ServiceError::Unsupported`].
+    pub fn set_window_padding(&self, horizontal: u16, vertical: u16) -> ServiceResult {
+        self.require(|_| false)?;
+        self.gate
+            .services
+            .borrow_mut()
+            .set_window_padding(horizontal, vertical)
+    }
+
+    /// Change this window's fullscreen state.
+    ///
+    /// Pane callers are refused and terminal hosts answer [`ServiceError::Unsupported`].
+    pub fn set_fullscreen(&self, fullscreen: WindowFullscreen) -> ServiceResult {
+        self.require(|_| false)?;
+        self.gate.services.borrow_mut().set_fullscreen(fullscreen)
     }
 
     /// Whether the host can open additional OS windows. Always `false` for pane callers and
@@ -716,5 +751,146 @@ mod tests {
     fn a_long_text_is_cut_at_a_character() {
         assert_eq!(plain("aé\u{1b}é", 4), "aé");
         assert_eq!(plain("a\tb\u{85}c", 9), "a bc");
+    }
+
+    #[test]
+    fn live_window_controls_forward_through_context_clamp_opacity_and_refuse_panes() {
+        struct WindowControlApp;
+
+        enum Msg {
+            Valid,
+            Clamped,
+            NonFinite,
+            FromPane,
+        }
+
+        impl Component for WindowControlApp {
+            type Message = Msg;
+            type Properties = ();
+            type State = Vec<ServiceResult>;
+
+            fn create_state(&self, _: &()) -> Self::State {
+                Vec::new()
+            }
+
+            fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+                let host = ctx.host();
+                ctx.state = match msg {
+                    Msg::Valid => vec![
+                        host.set_background_opacity(0.75),
+                        host.set_window_padding(12, 8),
+                        host.set_fullscreen(WindowFullscreen::Enter),
+                        host.set_fullscreen(WindowFullscreen::Toggle),
+                        host.set_fullscreen(WindowFullscreen::Exit),
+                    ],
+                    Msg::Clamped => vec![
+                        host.set_background_opacity(-0.5),
+                        host.set_background_opacity(-0.0),
+                        host.set_background_opacity(1.5),
+                    ],
+                    Msg::NonFinite => vec![
+                        host.set_background_opacity(f32::NAN),
+                        host.set_background_opacity(f32::INFINITY),
+                        host.set_background_opacity(f32::NEG_INFINITY),
+                    ],
+                    Msg::FromPane => {
+                        let pane = host.for_pane();
+                        vec![
+                            pane.set_background_opacity(0.5),
+                            pane.set_window_padding(4, 4),
+                            pane.set_fullscreen(WindowFullscreen::Toggle),
+                        ]
+                    }
+                };
+                Update::none()
+            }
+
+            fn view(&self, _: &Context<Self>) -> Element {
+                Text::new("window-controls").into()
+            }
+        }
+
+        // Default `()` host services return Unsupported for all live window controls.
+        let gate = Rc::new(HostGate::default());
+        let unsupported = HostHandle::new(
+            gate,
+            ClipboardHandle::new(
+                crate::clipboard::test_clipboard(),
+                Rc::new(RefCell::new(ClipboardConfig::default())),
+            ),
+            Rc::default(),
+        );
+        assert_eq!(
+            unsupported.set_background_opacity(0.8),
+            Err(ServiceError::Unsupported)
+        );
+        assert_eq!(
+            unsupported.set_window_padding(10, 6),
+            Err(ServiceError::Unsupported)
+        );
+        assert_eq!(
+            unsupported.set_fullscreen(WindowFullscreen::Toggle),
+            Err(ServiceError::Unsupported)
+        );
+
+        // Box<dyn HostServices> forwarding + Context::host() routing via TestBackend's RecordingHost.
+        let mut backend = crate::TestBackend::new(WindowControlApp);
+        backend.dispatch(Msg::Valid).unwrap();
+        assert_eq!(
+            backend.runner.core.ctx.state,
+            vec![Ok(()), Ok(()), Ok(()), Ok(()), Ok(())]
+        );
+        assert_eq!(
+            backend.take_host_calls(),
+            vec![
+                HostCall::BackgroundOpacity(0.75),
+                HostCall::WindowPadding {
+                    horizontal: 12,
+                    vertical: 8,
+                },
+                HostCall::Fullscreen(WindowFullscreen::Enter),
+                HostCall::Fullscreen(WindowFullscreen::Toggle),
+                HostCall::Fullscreen(WindowFullscreen::Exit),
+            ]
+        );
+
+        backend.dispatch(Msg::Clamped).unwrap();
+        assert_eq!(backend.runner.core.ctx.state, vec![Ok(()), Ok(()), Ok(())]);
+        let clamped_calls = backend.take_host_calls();
+        assert_eq!(
+            clamped_calls,
+            vec![
+                HostCall::BackgroundOpacity(0.0),
+                HostCall::BackgroundOpacity(0.0),
+                HostCall::BackgroundOpacity(1.0),
+            ]
+        );
+        if let HostCall::BackgroundOpacity(zero) = clamped_calls[1] {
+            assert!(zero.is_sign_positive(), "-0.0 should normalize to +0.0");
+        }
+
+        backend.dispatch(Msg::NonFinite).unwrap();
+        assert!(
+            backend
+                .runner
+                .core
+                .ctx
+                .state
+                .iter()
+                .all(|res| matches!(res, Err(ServiceError::Refused(_))))
+        );
+        assert!(backend.take_host_calls().is_empty());
+
+        backend.dispatch(Msg::FromPane).unwrap();
+        assert!(
+            backend
+                .runner
+                .core
+                .ctx
+                .state
+                .iter()
+                .all(|res| matches!(res, Err(ServiceError::Refused(_))))
+        );
+        assert!(backend.take_host_calls().is_empty());
     }
 }
