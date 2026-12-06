@@ -2409,6 +2409,8 @@ fn native_layer_supported(tree: &NodeTree, node: &crate::core::node::Node, conte
                 ))
         }
         NodeKind::Frame(frame) => native_frame_occlusions(tree, node, frame, content).is_some(),
+        // Paints nothing, as `render_subtree` shows.
+        NodeKind::Spacer(_) => true,
         _ => false,
     }
 }

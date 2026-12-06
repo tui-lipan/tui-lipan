@@ -538,6 +538,8 @@ impl Component for Pane {
                 crate::widgets::Animated::new(crate::widgets::Canvas::new())
                     .opacity(0.5)
                     .into()
+            } else if self.cfg.image_overlay == 23 {
+                crate::widgets::Spacer::new().into()
             } else if self.cfg.image_overlay == 22 {
                 VStack::new()
                     .child(crate::widgets::Animated::new(Text::new("COVER")))
@@ -2354,7 +2356,7 @@ fn a_lone_crop_uploads_its_whole_source_only_when_the_source_is_small() {
 #[cfg(feature = "terminal-images")]
 #[test]
 fn ordinary_overlays_cover_image_pixels_without_covering_the_anchor() {
-    for mode in 0..=14 {
+    for mode in (0..=14).chain([23]) {
         for stacked in [false, true] {
             assert_ordinary_overlay_image_coverage(mode, stacked);
         }
@@ -2478,7 +2480,7 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             native,
             matches!(
                 image_overlay,
-                0 | 1 | 4 | 5 | 6 | 7 | 8 | 10 | 11 | 12 | 14 | 15 | 17 | 18 | 21
+                0 | 1 | 4 | 5 | 6 | 7 | 8 | 10 | 11 | 12 | 14 | 15 | 17 | 18 | 21 | 23
             ),
             "native placements may not cover a later widget"
         );
