@@ -66,6 +66,29 @@ by the matching top-level `*_suite.rs`. Add a case to an existing suite unless i
 process-global environment, real-terminal state, nested Cargo locking, or asynchronous global
 state; those constraints justify a standalone test binary.
 
+#### Decide what to test
+
+Before adding a test, name a realistic production defect we would fix promptly. Inspect the
+production path and existing assertions. Cover each meaningful gap with the smallest effective
+test or assertion. When existing tests cover the risk, say what covers it in Verification.
+
+- Use the lowest layer that can observe the failure. Drive production widgets and runtime paths
+  with `TestBackend` when the contract spans input, layout, or rendering. Use the existing
+  compile-fail probes for public API constraints the compiler must enforce for downstream code.
+- Assert observable results with expectations independent of the implementation. Prefer a focused
+  assertion for a specific layout, focus, or rendering contract. Use a snapshot or visual baseline
+  when the defect depends on the combined output. Control time and wait for events in async tests.
+- Skip compiler-enforced details, trivial forwarding, incidental copy or styling, mock behavior,
+  implausible inputs, and cases that add no distinct coverage. A narrow viewport, Unicode boundary,
+  or unusual event order can justify a case when it breaks a supported interaction.
+- For a new or strengthened regression test, confirm that it fails for the intended reason without
+  the fix when practical, then passes with the fix.
+- Preserve public API and compile-time contracts, component lifecycle and command ordering,
+  keyboard and mouse routing, focus and accessibility, layout and rendering correctness, terminal
+  and host protocol behavior, platform differences, and documented resource and performance limits.
+  Before removing a case, identify the surviving assertion or explain why the defect no longer
+  warrants a test. Check the original regression when the purpose is unclear.
+
 #### Cost rules for new tests
 
 The suite is ~3000 tests that execute in about 2 seconds total. Anything that makes a test run
