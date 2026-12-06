@@ -1376,7 +1376,7 @@ fn range_for_node(node: &Node) -> Option<SemanticRange> {
             value: slider.value,
             min: slider.min,
             max: slider.max,
-            step: Some(slider.step),
+            step: Some(slider.key_step),
         }),
         NodeKind::ProgressBar(progress) => Some(SemanticRange {
             value: progress.progress,

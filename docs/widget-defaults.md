@@ -792,6 +792,7 @@ Source: `src/widgets/slider/mod.rs` (`Slider`).
 | `min` | `0.0` |
 | `max` | `100.0` |
 | `step` | `1.0` |
+| `key_step` | `None` |
 | `on_change` | `None` |
 | `on_click` | `None` |
 | `on_key` | `None` |

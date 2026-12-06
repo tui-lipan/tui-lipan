@@ -22,8 +22,8 @@ pub(crate) fn handle_key(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
     }
 
     let delta = match key.code {
-        KeyCode::Left | KeyCode::Down => -slider.step,
-        KeyCode::Right | KeyCode::Up => slider.step,
+        KeyCode::Left | KeyCode::Down => -slider.key_step,
+        KeyCode::Right | KeyCode::Up => slider.key_step,
         KeyCode::Home => slider.min - slider.value,
         KeyCode::End => slider.max - slider.value,
         KeyCode::Enter | KeyCode::Char(' ') => {
