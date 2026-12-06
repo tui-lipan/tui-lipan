@@ -585,3 +585,8 @@ cells still show it.
 
 Render through `TestBackend` and read `capture_frame()`: its `images` for pixels and visibility,
 its cells for the half-block colors. See `tests/terminal_images_render.rs`.
+
+A host that draws Kitty images itself gets a pane's images as native placements only while nothing
+painted after the terminal may cover them. Otherwise every frame is composed into cells, which costs
+much more. `terminal_graphics_blockers()` lists the layers that force that, with the kind, key and
+covered cells of each, so a test can assert it is empty for the layouts your app ships.

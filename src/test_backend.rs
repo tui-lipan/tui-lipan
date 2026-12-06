@@ -23,6 +23,21 @@ const DEFAULT_VIEWPORT: Rect = Rect {
     h: 24,
 };
 
+/// A layer that may cover a terminal's images, from [`TestBackend::terminal_graphics_blockers`].
+#[cfg(feature = "terminal-images")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TerminalGraphicsBlocker {
+    /// The key of the terminal whose images it may cover, when it has one.
+    pub terminal: Option<String>,
+    /// The kind of widget the layer is.
+    pub widget: crate::ui_snapshot::UiWidgetKind,
+    /// The layer's own key, when it has one.
+    pub key: Option<String>,
+    /// The cells of the terminal it may cover.
+    pub area: Rect,
+}
+
 /// Headless runtime for unit-testing components.
 ///
 /// `TestBackend` drives the [`AppRunner`](crate::AppRunner) an app runs on, without a terminal and
@@ -236,6 +251,55 @@ where
     /// request stays pending until a test takes it.
     pub fn take_cursor_trail_skip(&mut self) -> bool {
         self.runner.core.ctx.env().cursor_trail_skip.replace(false)
+    }
+
+    /// The layers painted after each terminal that may cover its images, so that a terminal
+    /// shows them as composed cells instead of native host placements.
+    ///
+    /// Empty when every terminal's images can reach the host directly. Call [`Self::render`]
+    /// first so the node tree and layout reflect the latest state.
+    #[cfg(feature = "terminal-images")]
+    pub fn terminal_graphics_blockers(&self) -> Vec<TerminalGraphicsBlocker> {
+        use crate::backend::ratatui_backend::common::to_ratatui_rect;
+        use crate::backend::ratatui_backend::render;
+        let tree = &self.runner.core.tree;
+        let viewport = self.viewport();
+        let key = |id: NodeId| tree.node(id).key.as_ref().map(ToString::to_string);
+        let mut blockers = Vec::new();
+        for terminal in tree
+            .iter_with_overlays()
+            .filter(|node| matches!(node.kind, crate::core::node::NodeKind::Terminal(_)))
+        {
+            let content = to_ratatui_rect(terminal.rect.intersection(&viewport));
+            if content.is_empty() {
+                continue;
+            }
+            // As the renderer does: a layer inside these occlusions paints where no image shows.
+            let mut paint =
+                crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
+            paint.set_occlusions(render::terminal_image_layer_occlusions(
+                tree,
+                terminal.id,
+                content,
+            ));
+            let layers = render::terminal_uncertain_layer_nodes(tree, terminal.id, content, &paint);
+            for (layer, area) in layers.into_iter().flatten() {
+                blockers.push(TerminalGraphicsBlocker {
+                    terminal: key(terminal.id),
+                    widget: crate::ui_snapshot::UiWidgetKind::from_node_kind(
+                        &tree.node(layer).kind,
+                    ),
+                    key: key(layer),
+                    area: Rect {
+                        x: area.x as i16,
+                        y: area.y as i16,
+                        w: area.width,
+                        h: area.height,
+                    },
+                });
+            }
+        }
+        blockers
     }
 
     /// Returns the current viewport used for layout.

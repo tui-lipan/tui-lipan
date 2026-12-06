@@ -176,3 +176,6 @@ mod search_palette_items;
 #[cfg(feature = "terminal")]
 #[path = "suites/widget_behavior/terminal_corpus.rs"]
 mod terminal_corpus;
+#[cfg(feature = "terminal-images")]
+#[path = "suites/widget_behavior/terminal_graphics_blockers.rs"]
+mod terminal_graphics_blockers;
