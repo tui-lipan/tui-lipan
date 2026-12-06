@@ -270,6 +270,8 @@ pub use crate::style::{
 };
 #[cfg(feature = "theme-reload")]
 pub use crate::style::{ThemeWatcher, load_theme_from_toml};
+#[cfg(feature = "terminal-images")]
+pub use crate::test_backend::TerminalGraphicsBlocker;
 pub use crate::test_backend::TestBackend;
 pub use crate::text::edit::{TextEditEvent, TextEditKind};
 pub use crate::text::editor::TextEditor;

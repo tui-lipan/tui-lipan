@@ -2328,7 +2328,27 @@ pub(crate) fn terminal_uncertain_layers(
     content: ratatui::layout::Rect,
     paint: &ImagePaintState,
 ) -> Vec<ratatui::layout::Rect> {
-    let whole = content;
+    let Some(layers) = terminal_uncertain_layer_nodes(tree, owner, content, paint) else {
+        return vec![content];
+    };
+    let mut uncertain = Vec::new();
+    for (_, rect) in layers {
+        if !uncertain.contains(&rect) {
+            uncertain.push(rect);
+        }
+    }
+    uncertain
+}
+
+/// The layers [`terminal_uncertain_layers`] finds, each with the cells of `content` it may cover.
+/// `None` when `owner` is not painted.
+#[cfg(feature = "terminal-images")]
+pub(crate) fn terminal_uncertain_layer_nodes(
+    tree: &NodeTree,
+    owner: NodeId,
+    content: ratatui::layout::Rect,
+    paint: &ImagePaintState,
+) -> Option<Vec<(NodeId, ratatui::layout::Rect)>> {
     let content = Rect {
         x: content.x as i16,
         y: content.y as i16,
@@ -2337,7 +2357,7 @@ pub(crate) fn terminal_uncertain_layers(
     };
     let mut layers = terminal_layer_paint_order(tree);
     if !layers.any(|node| node.id == owner) {
-        return vec![whole];
+        return None;
     }
     let mut uncertain = Vec::new();
     for node in layers {
@@ -2351,11 +2371,11 @@ pub(crate) fn terminal_uncertain_layers(
             continue;
         }
         let rect = to_ratatui_rect(rect);
-        if !uncertain.contains(&rect) && !paint.area_fully_occluded(rect) {
-            uncertain.push(rect);
+        if !paint.area_fully_occluded(rect) {
+            uncertain.push((node.id, rect));
         }
     }
-    uncertain
+    Some(uncertain)
 }
 
 /// Match the renderer: main tree first, then overlay roots, skipping hoisted portal content in
