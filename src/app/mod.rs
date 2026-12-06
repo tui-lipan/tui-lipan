@@ -24,7 +24,7 @@ pub use context::DevToolsConfig;
 pub use context::{
     App, ContrastPolicy, DEFAULT_COLOR_ANIMATION_FRAME_RATE, DEFAULT_FRAME_RATE, DevToolsMetric,
     FocusChanged, FocusEntry, FocusPolicy, InlineHeight, InlineStartupPolicy, ScreenBackground,
-    SurfaceMode, TextAreaNewlineBinding,
+    ScrollMultiplier, SurfaceMode, TextAreaNewlineBinding,
 };
 pub use cursor_trail::{
     CursorTrail, CursorTrailFill, CursorTrailGlyphs, CursorTrailMotion, CursorTrailParticles,

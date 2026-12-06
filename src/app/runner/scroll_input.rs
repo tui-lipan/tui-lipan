@@ -338,6 +338,9 @@ impl<C: Component> AppRunner<C> {
         }
         self.mouse.sub_cell.set(last.sub_cell);
         let by_pixels = matches!(last.delta, ScrollDelta::Pixels { .. });
+        if by_pixels {
+            self.discrete_scroll_left.clear();
+        }
         self.scroll_by(mouse, y, by_pixels, false, dirty);
         self.scroll_by(mouse, x, by_pixels, true, dirty);
         if by_pixels && self.max_surfaces > 1 {
@@ -549,10 +552,11 @@ impl<C: Component> AppRunner<C> {
                     width: 8,
                     height: 16,
                 });
+                let precision = f64::from(self.core.ctx.env().scroll_multiplier.get().precision);
                 self.scroll_left.add(
                     key,
-                    x / f64::from(cell.width.max(1)),
-                    y / f64::from(cell.height.max(1)),
+                    (x * precision) / f64::from(cell.width.max(1)),
+                    (y * precision) / f64::from(cell.height.max(1)),
                     same_active_pixel_scroll,
                 )
             }

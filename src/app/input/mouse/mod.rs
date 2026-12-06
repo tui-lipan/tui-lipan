@@ -23,5 +23,7 @@ pub(crate) use hover::{
     set_document_hint_hover, set_list_row_hover, should_hover,
 };
 pub(crate) use r#move::gather_mouse_move_action;
-pub(crate) use scroll::{Wheel, WheelScroll, handle_scroll_wheel_n, scroll_wheel_n};
+pub(crate) use scroll::{
+    DiscreteScrollLeft, Wheel, WheelScroll, handle_scroll_wheel_n, scroll_wheel_n,
+};
 pub(crate) use types::*;

@@ -1071,6 +1071,7 @@ impl<C: Component> AppRunner<C> {
 
     pub(crate) fn apply_pointer_leave(&mut self, dirty: &mut super::DirtyTracker) {
         self.forget_scroll(dirty);
+        self.discrete_scroll_left.clear();
         let overlays = std::rc::Rc::clone(&self.core.overlay_manager);
         let hover_dirty = mouse::release_pointer_hover(
             &mut self.mouse,
@@ -1138,12 +1139,13 @@ impl<C: Component> AppRunner<C> {
             return super::DirtyLevel::LayoutOnly;
         }
 
-        let fallback_multiplier = self.core.ctx.env().scroll_wheel_multiplier.get();
+        let fallback_multiplier = self.core.ctx.env().scroll_multiplier.get().discrete;
         let scrolled = mouse::scroll_wheel_n(
             &mut self.core.tree,
             adjusted_mouse,
             wheel,
             fallback_multiplier,
+            Some(&mut self.discrete_scroll_left),
         );
         let selection_dirty = if scrolled != mouse::WheelScroll::None && self.drag.is_active() {
             self.drag.remember_pointer(x, y);

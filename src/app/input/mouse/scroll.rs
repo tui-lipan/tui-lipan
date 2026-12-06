@@ -5,19 +5,64 @@
 //! node, and delegates to the appropriate handler while bubbling up the tree.
 
 use crate::app::input::handlers::{self, ScrollableTag};
-use crate::core::event::MouseEvent;
-use crate::core::node::{NodeKind, NodeTree, ScrollbarAxis};
+use crate::core::event::{KeyMods, MouseEvent, MouseKind};
+use crate::core::node::{NodeId, NodeKind, NodeTree, ScrollbarAxis};
 use crate::widgets::internal::{ScrollAction, scroll_action_from_mouse_n};
+
+/// Fractional line remainder carried across discrete wheel events when the app-wide
+/// discrete scroll multiplier is non-integer (for example `0.5` or `1.5`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct DiscreteScrollLeft {
+    key: Option<DiscreteScrollKey>,
+    remainder: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DiscreteScrollKey {
+    node: NodeId,
+    horizontal: bool,
+    modifiers: KeyMods,
+    multiplier_bits: u32,
+}
+
+impl DiscreteScrollLeft {
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn preview(&self, key: DiscreteScrollKey, signed_delta: f64) -> (usize, f64) {
+        if !signed_delta.is_finite() {
+            return (0, 0.0);
+        }
+        let mut left = if self.key == Some(key) {
+            self.remainder
+        } else {
+            0.0
+        };
+        if left * signed_delta < 0.0 {
+            left = 0.0;
+        }
+        let sum = left + signed_delta;
+        let whole = sum.trunc();
+        (whole.abs() as usize, sum - whole)
+    }
+
+    fn commit(&mut self, key: DiscreteScrollKey, remainder: f64) {
+        self.key = Some(key);
+        self.remainder = remainder;
+    }
+}
 
 /// Handle scroll wheel events with a coalesced raw wheel-tick count.
 pub(crate) fn handle_scroll_wheel_n(
     tree: &mut NodeTree,
     event: MouseEvent,
     scroll_ticks: usize,
-    fallback_multiplier: u16,
+    fallback_multiplier: f32,
+    discrete_left: Option<&mut DiscreteScrollLeft>,
 ) -> bool {
     let wheel = Wheel::notches(u16::try_from(scroll_ticks).unwrap_or(u16::MAX));
-    scroll_wheel_n(tree, event, wheel, fallback_multiplier) != WheelScroll::None
+    scroll_wheel_n(tree, event, wheel, fallback_multiplier, discrete_left) != WheelScroll::None
 }
 
 /// How far the wheel turned.
@@ -58,7 +103,8 @@ pub(crate) fn scroll_wheel_n(
     tree: &mut NodeTree,
     mut event: MouseEvent,
     wheel: Wheel,
-    fallback_multiplier: u16,
+    fallback_multiplier: f32,
+    mut discrete_left: Option<&mut DiscreteScrollLeft>,
 ) -> WheelScroll {
     event.mods.shift |= wheel.horizontal;
     let Some(hit) = tree.wheel_test(event.x as i16, event.y as i16) else {
@@ -80,6 +126,10 @@ pub(crate) fn scroll_wheel_n(
         // Classify without holding a mutable borrow.
         let tag = handlers::classify_scrollable(&tree.node(id).kind);
         let parent = tree.node(id).parent;
+        if tag == ScrollableTag::NonScrollable {
+            cur = parent;
+            continue;
+        }
 
         // A plain wheel tick over a horizontal-only ScrollView or a horizontal linked
         // scrollbar pans the view instead of being discarded; `Shift` stays the explicit horizontal
@@ -92,15 +142,49 @@ pub(crate) fn scroll_wheel_n(
                         &tree.node(id).kind,
                         NodeKind::ScrollView(view) if view.scroll_wheel
                     )));
-        let scroll_lines = if wheel.lines {
-            usize::from(wheel.steps)
+        let horizontal = event.mods.shift || remapped;
+        let (scroll_lines, pending_commit) = if wheel.lines {
+            (usize::from(wheel.steps), None)
         } else {
-            effective_scroll_lines(
-                &tree.node(id).kind,
-                usize::from(wheel.steps),
-                fallback_multiplier,
-                event.mods.shift || remapped,
-            )
+            match effective_scroll_multiplier(&tree.node(id).kind, fallback_multiplier, horizontal)
+            {
+                EffectiveMultiplier::Integer(multiplier) => (
+                    usize::from(wheel.steps).saturating_mul(usize::from(multiplier)),
+                    None,
+                ),
+                EffectiveMultiplier::Fractional(multiplier) => {
+                    let sign = match event.kind {
+                        MouseKind::ScrollUp => 1.0,
+                        MouseKind::ScrollDown => -1.0,
+                        _ => return WheelScroll::None,
+                    };
+                    let key = DiscreteScrollKey {
+                        node: id,
+                        horizontal,
+                        modifiers: event.mods,
+                        multiplier_bits: multiplier.to_bits(),
+                    };
+                    let signed_delta = sign * f64::from(wheel.steps) * f64::from(multiplier);
+                    let (lines, next_rem) = match discrete_left.as_deref() {
+                        Some(left) => left.preview(key, signed_delta),
+                        None => {
+                            let whole = signed_delta.trunc();
+                            (whole.abs() as usize, signed_delta - whole)
+                        }
+                    };
+                    if lines == 0 {
+                        if node_can_scroll_in_direction(tree, id, event.kind, horizontal) {
+                            if let Some(left) = discrete_left.as_deref_mut() {
+                                left.commit(key, next_rem);
+                            }
+                            return WheelScroll::None;
+                        }
+                        cur = parent;
+                        continue;
+                    }
+                    (lines, Some((key, next_rem)))
+                }
+            }
         };
         let Some(action) = scroll_action_from_mouse_n(event, scroll_lines) else {
             return WheelScroll::None;
@@ -143,6 +227,11 @@ pub(crate) fn scroll_wheel_n(
         };
 
         if handled {
+            if let (Some((key, next_rem)), Some(left)) =
+                (pending_commit, discrete_left.as_deref_mut())
+            {
+                left.commit(key, next_rem);
+            }
             #[cfg(feature = "terminal")]
             if tag == ScrollableTag::Terminal {
                 return WheelScroll::Paint;
@@ -165,28 +254,61 @@ fn to_horizontal_action(action: ScrollAction) -> ScrollAction {
     }
 }
 
-fn effective_scroll_lines(
+enum EffectiveMultiplier {
+    Integer(u16),
+    Fractional(f32),
+}
+
+fn effective_scroll_multiplier(
     kind: &NodeKind,
-    scroll_ticks: usize,
-    fallback_multiplier: u16,
+    fallback_multiplier: f32,
     horizontal: bool,
-) -> usize {
-    let multiplier = match kind {
+) -> EffectiveMultiplier {
+    let widget_override = match kind {
         NodeKind::ScrollView(node) if horizontal => node
             .h_scroll_wheel_multiplier
-            .or(node.scroll_wheel_multiplier)
-            .unwrap_or(fallback_multiplier),
-        NodeKind::ScrollView(node) => node.scroll_wheel_multiplier.unwrap_or(fallback_multiplier),
-        NodeKind::TextArea(node) => node.scroll_wheel_multiplier.unwrap_or(fallback_multiplier),
-        NodeKind::DocumentView(node) => node.scroll_wheel_multiplier.unwrap_or(fallback_multiplier),
+            .or(node.scroll_wheel_multiplier),
+        NodeKind::ScrollView(node) => node.scroll_wheel_multiplier,
+        NodeKind::TextArea(node) => node.scroll_wheel_multiplier,
+        NodeKind::DocumentView(node) => node.scroll_wheel_multiplier,
         #[cfg(feature = "terminal")]
-        NodeKind::Terminal(node) => node.scroll_wheel_multiplier.unwrap_or(fallback_multiplier),
+        NodeKind::Terminal(node) => node.scroll_wheel_multiplier,
         // PanView scales each tick by its own `key_step` instead, so the
         // dispatcher must hand it raw tick counts.
-        NodeKind::PanView(_) => 1,
-        _ => fallback_multiplier,
+        NodeKind::PanView(_) => Some(1),
+        _ => None,
     };
-    scroll_ticks.saturating_mul(usize::from(multiplier.max(1)))
+    if let Some(multiplier) = widget_override {
+        return EffectiveMultiplier::Integer(multiplier.max(1));
+    }
+    if fallback_multiplier.is_finite()
+        && fallback_multiplier >= 1.0
+        && fallback_multiplier.fract() == 0.0
+    {
+        EffectiveMultiplier::Integer((fallback_multiplier as u16).max(1))
+    } else if fallback_multiplier.is_finite() && fallback_multiplier > 0.0 {
+        EffectiveMultiplier::Fractional(fallback_multiplier)
+    } else {
+        EffectiveMultiplier::Integer(1)
+    }
+}
+
+fn node_can_scroll_in_direction(
+    tree: &NodeTree,
+    id: NodeId,
+    kind: MouseKind,
+    horizontal: bool,
+) -> bool {
+    let Some(bounds) = crate::app::runner::scroll_input::scroll_bounds_for_node(tree, id) else {
+        return true;
+    };
+    match (horizontal, kind) {
+        (true, MouseKind::ScrollUp) => bounds.can_left,
+        (true, MouseKind::ScrollDown) => bounds.can_right,
+        (false, MouseKind::ScrollUp) => bounds.can_up,
+        (false, MouseKind::ScrollDown) => bounds.can_down,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -307,7 +429,7 @@ mod tests {
             let hover = tree.hover_test(2, 2).unwrap();
             assert_eq!(hit, hover);
             assert_eq!(
-                handle_scroll_wheel_n(&mut tree, wheel_down(2, 2), 1, 1),
+                handle_scroll_wheel_n(&mut tree, wheel_down(2, 2), 1, 1.0, None),
                 passthrough
             );
             assert_eq!(offsets(&tree, 0).0 > 0, passthrough);
@@ -320,7 +442,13 @@ mod tests {
     #[test]
     fn plain_wheel_pans_horizontal_only_child() {
         let mut tree = nested_tree();
-        assert!(handle_scroll_wheel_n(&mut tree, wheel_down(2, 0), 1, 1));
+        assert!(handle_scroll_wheel_n(
+            &mut tree,
+            wheel_down(2, 0),
+            1,
+            1.0,
+            None
+        ));
 
         let (_, h) = offsets(&tree, STRIP);
         assert!(h > 0, "inner strip should have panned right");
@@ -333,7 +461,7 @@ mod tests {
 
         // Drive the strip to its right edge.
         for _ in 0..200 {
-            if !handle_scroll_wheel_n(&mut tree, wheel_down(2, 0), 1, 1) {
+            if !handle_scroll_wheel_n(&mut tree, wheel_down(2, 0), 1, 1.0, None) {
                 break;
             }
             if offsets(&tree, OUTER).0 > 0 {

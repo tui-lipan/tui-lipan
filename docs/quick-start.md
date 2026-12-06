@@ -376,7 +376,8 @@ App::new()
     .inline_ephemeral(8)       // Optional: inline mode (8 terminal rows)
     .mouse(true)               // Mouse capture (default: true in fullscreen, false in inline)
     .require_utf8(true)        // Optional: refuse to start where UTF-8 text would come out garbled
-    .scroll_wheel_multiplier(3) // Optional: lines per wheel tick (default: 1)
+    .scroll_wheel_multiplier(3) // Optional: discrete lines per wheel tick (default: 1)
+    .scroll_multiplier(ScrollMultiplier::new(1.5, 0.75)) // Optional: fractional discrete + precision scroll scaling
     .toast_placement(ToastPlacement::BottomEnd)
     .keymap_path("/path/to/keymap.conf")  // see docs/keybindings.md
     .global_quit(None)                   // disable Ctrl-Q and fallback Ctrl-C quit without a keymap file
