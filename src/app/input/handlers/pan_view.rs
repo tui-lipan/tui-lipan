@@ -62,6 +62,59 @@ fn commit_pan(tree: &mut NodeTree, node_id: NodeId, action: PanAction) -> bool {
     true
 }
 
+fn scroll_to_pan_action(
+    tree: &NodeTree,
+    node_id: NodeId,
+    action: ScrollAction,
+    (step_x, step_y): (u16, u16),
+) -> Option<PanAction> {
+    let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
+        return None;
+    };
+    if !pan.wheel_to_pan {
+        return None;
+    }
+
+    let clamp_step = |step: u16, lines: usize| -> i16 {
+        let cells = (step.max(1) as usize).saturating_mul(lines.max(1));
+        cells.min(i16::MAX as usize) as i16
+    };
+
+    match action {
+        ScrollAction::LineUp(lines) => Some(PanAction::Delta(0, -clamp_step(step_y, lines))),
+        ScrollAction::LineDown(lines) => Some(PanAction::Delta(0, clamp_step(step_y, lines))),
+        ScrollAction::LineLeft(lines) => Some(PanAction::Delta(-clamp_step(step_x, lines), 0)),
+        ScrollAction::LineRight(lines) => Some(PanAction::Delta(clamp_step(step_x, lines), 0)),
+        ScrollAction::Home | ScrollAction::End => None,
+    }
+}
+
+/// Whether `handle_scroll` would consume `action` for this PanView node.
+pub(crate) fn can_scroll(tree: &NodeTree, node_id: NodeId, action: ScrollAction) -> bool {
+    let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
+        return false;
+    };
+    can_scroll_by(tree, node_id, action, pan.key_step)
+}
+
+/// Whether `handle_scroll_by` would consume `action` for this PanView node.
+pub(crate) fn can_scroll_by(
+    tree: &NodeTree,
+    node_id: NodeId,
+    action: ScrollAction,
+    step: (u16, u16),
+) -> bool {
+    let Some(delta) = scroll_to_pan_action(tree, node_id, action, step) else {
+        return false;
+    };
+    let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
+        return false;
+    };
+    let metrics = pan_metrics(pan.content_w, pan.content_h, pan.viewport_w, pan.viewport_h);
+    let offset = (pan.offset_x, pan.offset_y);
+    apply_pan_action(offset, delta, metrics, pan.clamp, pan.free_pan_margin) != offset
+}
+
 /// Handle a scroll-wheel tick over a PanView.
 ///
 /// The wheel pans vertically and `Shift`+wheel horizontally (the dispatcher
@@ -85,28 +138,11 @@ pub(crate) fn handle_scroll_by(
     tree: &mut NodeTree,
     node_id: NodeId,
     action: ScrollAction,
-    (step_x, step_y): (u16, u16),
+    step: (u16, u16),
 ) -> bool {
-    let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
+    let Some(delta) = scroll_to_pan_action(tree, node_id, action, step) else {
         return false;
     };
-    if !pan.wheel_to_pan {
-        return false;
-    }
-
-    let clamp_step = |step: u16, lines: usize| -> i16 {
-        let cells = (step.max(1) as usize).saturating_mul(lines.max(1));
-        cells.min(i16::MAX as usize) as i16
-    };
-
-    let delta = match action {
-        ScrollAction::LineUp(lines) => PanAction::Delta(0, -clamp_step(step_y, lines)),
-        ScrollAction::LineDown(lines) => PanAction::Delta(0, clamp_step(step_y, lines)),
-        ScrollAction::LineLeft(lines) => PanAction::Delta(-clamp_step(step_x, lines), 0),
-        ScrollAction::LineRight(lines) => PanAction::Delta(clamp_step(step_x, lines), 0),
-        ScrollAction::Home | ScrollAction::End => return false,
-    };
-
     commit_pan(tree, node_id, delta)
 }
 

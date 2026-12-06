@@ -63,7 +63,7 @@ pub(crate) use newline::{
     test_text_area_should_insert_newline,
 };
 use scroll::cancel_text_area_smooth_scroll;
-pub(crate) use scroll::handle_scroll;
+pub(crate) use scroll::{can_scroll, handle_scroll};
 use vim::{
     VimClipboardCtx, VimKeyOutcome, VimLayoutCtx, clear_text_area_vim_render_feedback,
     dispatch_text_area_vim_key, exit_text_area_visual_mode_if_needed,

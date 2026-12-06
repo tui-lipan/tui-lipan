@@ -1,29 +1,39 @@
 use super::*;
+use crate::widgets::ScrollMetrics;
 
 // ── Scroll-wheel handler ────────────────────────────────────────────────────
 
-/// Handle scroll-wheel events for a TextArea node.
-///
-/// `parent_integrated_v_edge` is pre-computed by the scroll dispatch loop so that
-/// the integrated-scrollbar width calculation does not require re-borrowing
-/// the tree.
-pub(crate) fn handle_scroll(
-    tree: &mut NodeTree,
+enum TextAreaScrollPlan {
+    Vertical {
+        next: usize,
+        metrics: ScrollMetrics,
+        offset_changed: bool,
+    },
+    Horizontal {
+        next: usize,
+        offset_changed: bool,
+    },
+}
+
+fn plan_scroll(
+    tree: &NodeTree,
     id: NodeId,
     action: crate::widgets::internal::ScrollAction,
     parent_integrated_v_edge: bool,
-) -> bool {
-    let node = tree.node_mut(id);
+) -> Option<TextAreaScrollPlan> {
+    let node = tree.node(id);
     let rect = node.rect;
-    let NodeKind::TextArea(ta) = &mut node.kind else {
-        return false;
+    let NodeKind::TextArea(ta) = &node.kind else {
+        return None;
     };
 
     if !ta.scroll_wheel || ta.disabled {
-        return false;
+        return None;
     }
 
     let inner = rect.inner(ta.border, ta.padding);
+    let line_target_cancel_pending =
+        ta.scroll_to_line.is_some() && ta.cancelled_scroll_to_line != ta.scroll_to_line;
 
     match action {
         crate::widgets::internal::ScrollAction::LineUp(_)
@@ -33,36 +43,15 @@ pub(crate) fn handle_scroll(
             let visible = ta.geometry.content_viewport_h(false) as usize;
             let metrics = scroll_metrics(ta.visual_lines_count, visible, ta.scroll_offset);
             let next = apply_scroll_action(ta.scroll_offset, metrics, action);
-            let line_target_cancel_pending =
-                ta.scroll_to_line.is_some() && ta.cancelled_scroll_to_line != ta.scroll_to_line;
             let offset_changed = next != ta.scroll_offset;
-
-            if offset_changed || line_target_cancel_pending {
-                ta.scroll_offset = next;
-                ta.scroll_override = Some(next);
-                ta.smooth_scroll.cancel_at(next);
-                ta.cancelled_scroll_to_line = ta.scroll_to_line;
-
-                if offset_changed && let Some(cb) = ta.on_scroll_to.as_ref() {
-                    cb.emit(next);
-                } else if offset_changed && let Some(cb) = ta.on_scroll.as_ref() {
-                    cb.emit(ScrollEvent {
-                        offset: next,
-                        metrics,
-                        source_line: ta.visual_cache.source_line_at(next),
-                    });
-                }
-                if offset_changed {
-                    emit_scroll_editor_state_change(ta);
-                }
-                true
-            } else {
-                false
-            }
+            (offset_changed || line_target_cancel_pending).then_some(TextAreaScrollPlan::Vertical {
+                next,
+                metrics,
+                offset_changed,
+            })
         }
         crate::widgets::internal::ScrollAction::LineLeft(_)
         | crate::widgets::internal::ScrollAction::LineRight(_) => {
-            // Handle horizontal scroll
             let gutter_width = text_area_total_gutter_width(
                 ta.logical_lines_count,
                 ta.line_numbers,
@@ -87,27 +76,88 @@ pub(crate) fn handle_scroll(
                 .saturating_sub(text_area_cursor_reserve(ta.wrap, ta.read_only))
                 as usize;
 
-            if content_width > 0 {
-                let metrics = scroll_metrics(ta.max_line_width, content_width, ta.h_scroll_offset);
-                let next = apply_scroll_action(ta.h_scroll_offset, metrics, action);
-                let line_target_cancel_pending =
-                    ta.scroll_to_line.is_some() && ta.cancelled_scroll_to_line != ta.scroll_to_line;
-
-                if next != ta.h_scroll_offset || line_target_cancel_pending {
-                    if next != ta.h_scroll_offset {
-                        ta.h_scroll_offset = next;
-                        ta.h_scroll_override = Some(next);
-                        emit_scroll_editor_state_change(ta);
-                    }
-                    ta.smooth_scroll.cancel_at(ta.scroll_offset);
-                    ta.cancelled_scroll_to_line = ta.scroll_to_line;
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
+            if content_width == 0 {
+                return None;
             }
+
+            let metrics = scroll_metrics(ta.max_line_width, content_width, ta.h_scroll_offset);
+            let next = apply_scroll_action(ta.h_scroll_offset, metrics, action);
+            let offset_changed = next != ta.h_scroll_offset;
+            (offset_changed || line_target_cancel_pending).then_some(
+                TextAreaScrollPlan::Horizontal {
+                    next,
+                    offset_changed,
+                },
+            )
+        }
+    }
+}
+
+/// Whether `handle_scroll` would consume `action` for this TextArea node.
+pub(crate) fn can_scroll(
+    tree: &NodeTree,
+    id: NodeId,
+    action: crate::widgets::internal::ScrollAction,
+    parent_integrated_v_edge: bool,
+) -> bool {
+    plan_scroll(tree, id, action, parent_integrated_v_edge).is_some()
+}
+
+/// Handle scroll-wheel events for a TextArea node.
+///
+/// `parent_integrated_v_edge` is pre-computed by the scroll dispatch loop so that
+/// the integrated-scrollbar width calculation does not require re-borrowing
+/// the tree.
+pub(crate) fn handle_scroll(
+    tree: &mut NodeTree,
+    id: NodeId,
+    action: crate::widgets::internal::ScrollAction,
+    parent_integrated_v_edge: bool,
+) -> bool {
+    let Some(plan) = plan_scroll(tree, id, action, parent_integrated_v_edge) else {
+        return false;
+    };
+    let NodeKind::TextArea(ta) = &mut tree.node_mut(id).kind else {
+        return false;
+    };
+
+    match plan {
+        TextAreaScrollPlan::Vertical {
+            next,
+            metrics,
+            offset_changed,
+        } => {
+            ta.scroll_offset = next;
+            ta.scroll_override = Some(next);
+            ta.smooth_scroll.cancel_at(next);
+            ta.cancelled_scroll_to_line = ta.scroll_to_line;
+
+            if offset_changed && let Some(cb) = ta.on_scroll_to.as_ref() {
+                cb.emit(next);
+            } else if offset_changed && let Some(cb) = ta.on_scroll.as_ref() {
+                cb.emit(ScrollEvent {
+                    offset: next,
+                    metrics,
+                    source_line: ta.visual_cache.source_line_at(next),
+                });
+            }
+            if offset_changed {
+                emit_scroll_editor_state_change(ta);
+            }
+            true
+        }
+        TextAreaScrollPlan::Horizontal {
+            next,
+            offset_changed,
+        } => {
+            if offset_changed {
+                ta.h_scroll_offset = next;
+                ta.h_scroll_override = Some(next);
+                emit_scroll_editor_state_change(ta);
+            }
+            ta.smooth_scroll.cancel_at(ta.scroll_offset);
+            ta.cancelled_scroll_to_line = ta.scroll_to_line;
+            true
         }
     }
 }

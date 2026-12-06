@@ -81,31 +81,27 @@ pub(crate) fn handle_key(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
     handled
 }
 
-/// Handle scroll-wheel events for a DraggableTabBar node.
-pub(crate) fn handle_tab_bar_scroll(
-    tree: &mut NodeTree,
+fn tab_bar_scroll_target(
+    tree: &NodeTree,
     id: NodeId,
     action: crate::widgets::internal::ScrollAction,
-) -> bool {
-    let rect = tree.node(id).rect;
-    let NodeKind::DraggableTabBar(tab_bar) = &mut tree.node_mut(id).kind else {
-        return false;
+) -> Option<usize> {
+    let node = tree.node(id);
+    let rect = node.rect;
+    let NodeKind::DraggableTabBar(tab_bar) = &node.kind else {
+        return None;
     };
 
     if !tab_bar.scroll_wheel || tab_bar.disabled {
-        return false;
+        return None;
     }
 
     let step_right = match action {
         crate::widgets::internal::ScrollAction::LineDown(_)
-        | crate::widgets::internal::ScrollAction::LineRight(_) => Some(true),
+        | crate::widgets::internal::ScrollAction::LineRight(_) => true,
         crate::widgets::internal::ScrollAction::LineUp(_)
-        | crate::widgets::internal::ScrollAction::LineLeft(_) => Some(false),
-        _ => None,
-    };
-
-    let Some(step_right) = step_right else {
-        return false;
+        | crate::widgets::internal::ScrollAction::LineLeft(_) => false,
+        _ => return None,
     };
 
     let inner = rect.inner(tab_bar.border, tab_bar.padding);
@@ -118,7 +114,7 @@ pub(crate) fn handle_tab_bar_scroll(
     );
 
     if (step_right && layout.hidden_right == 0) || (!step_right && layout.hidden_left == 0) {
-        return false;
+        return None;
     }
 
     let next = crate::widgets::DraggableTabBar::scroll_offset_for_step(
@@ -133,11 +129,31 @@ pub(crate) fn handle_tab_bar_scroll(
         step_right,
         crate::widgets::draggable_tab_bar::TAB_SCROLL_STEP_CHARS,
     );
-    if next != tab_bar.scroll_offset {
-        tab_bar.scroll_offset = next;
-        tab_bar.scroll_override = Some(next);
-        true
-    } else {
-        false
-    }
+    (next != tab_bar.scroll_offset).then_some(next)
+}
+
+/// Whether `handle_tab_bar_scroll` would consume `action` for this DraggableTabBar node.
+pub(crate) fn can_scroll_tab_bar(
+    tree: &NodeTree,
+    id: NodeId,
+    action: crate::widgets::internal::ScrollAction,
+) -> bool {
+    tab_bar_scroll_target(tree, id, action).is_some()
+}
+
+/// Handle scroll-wheel events for a DraggableTabBar node.
+pub(crate) fn handle_tab_bar_scroll(
+    tree: &mut NodeTree,
+    id: NodeId,
+    action: crate::widgets::internal::ScrollAction,
+) -> bool {
+    let Some(next) = tab_bar_scroll_target(tree, id, action) else {
+        return false;
+    };
+    let NodeKind::DraggableTabBar(tab_bar) = &mut tree.node_mut(id).kind else {
+        return false;
+    };
+    tab_bar.scroll_offset = next;
+    tab_bar.scroll_override = Some(next);
+    true
 }
