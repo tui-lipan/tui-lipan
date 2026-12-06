@@ -62,7 +62,8 @@ fn drive<C: Component<Properties = ()>>(
 `HostServices` is what a host can do besides showing frames: clipboard, title, pointer shape, the area
 text is entered at (for an input method), notifications, URLs, the bell, colors, drag and drop. Every
 method says `ServiceError::Unsupported` unless the host implements it; `()` is a host with none.
-The runtime tells it the title, pointer and caret area after the frame that changed them.
+The runtime tells it the title and pointer shape as soon as they change, and the caret area after
+the frame that changed it.
 
 `ctx.host().activate(token, callback)` asks the window host to activate an existing window. Pass
 the compositor's launch token when a launcher supplies one. The callback reports whether the

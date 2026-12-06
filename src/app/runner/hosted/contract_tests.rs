@@ -275,3 +275,97 @@ fn mounting_a_second_window_restores_the_first_windows_drag_hint() {
     let _second = host(App::new(), Counter);
     assert_eq!(drag_source_snapshot_collapse_key(), Some("first".into()));
 }
+
+#[test]
+fn pointer_shape_syncs_on_advance_without_drawing_a_frame() {
+    use crate::host::{HostCall, HostPointer, HostPointerKind, RecordingHost};
+
+    struct ResizeHandle;
+
+    impl Component for ResizeHandle {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            HStack::new()
+                .align(Align::Start)
+                .child(
+                    MouseRegion::new()
+                        .child(Text::new("drag"))
+                        .pointer_shape(PointerShape::EwResize),
+                )
+                .child(Text::new("plain"))
+                .into()
+        }
+    }
+
+    let recording = RecordingHost::default();
+    let mut profile = HostProfile::new(
+        20,
+        4,
+        PixelSize {
+            width: 10,
+            height: 20,
+        },
+    );
+    profile.clock = ClockMode::Controlled;
+    let mut app = HostedApp::new(App::new(), ResizeHandle, (), profile, recording.clone()).unwrap();
+
+    assert_eq!(app.advance().unwrap(), Wait::Now);
+    let generation = app.frame().unwrap().expect("initial frame").generation;
+    app.presented(generation, PresentOutcome::Presented);
+    assert_eq!(app.advance().unwrap(), Wait::Idle);
+    assert!(recording.take().is_empty());
+
+    // Moving onto the region updates the pointer immediately without requesting a frame.
+    app.dispatch(HostEvent::Pointer(HostPointer::new(
+        HostPointerKind::Moved,
+        1,
+        0,
+    )));
+    assert_eq!(app.advance().unwrap(), Wait::Idle);
+    assert_eq!(
+        recording.take(),
+        [HostCall::Pointer(Some(PointerShape::EwResize))]
+    );
+
+    // Moving within the same region does not emit a redundant pointer update.
+    app.dispatch(HostEvent::Pointer(HostPointer::new(
+        HostPointerKind::Moved,
+        2,
+        0,
+    )));
+    assert_eq!(app.advance().unwrap(), Wait::Idle);
+    assert!(recording.take().is_empty());
+
+    // Moving off the region clears the pointer immediately without drawing a frame.
+    app.dispatch(HostEvent::Pointer(HostPointer::new(
+        HostPointerKind::Moved,
+        10,
+        0,
+    )));
+    assert_eq!(app.advance().unwrap(), Wait::Idle);
+    assert_eq!(recording.take(), [HostCall::Pointer(None)]);
+
+    // Leaving the window after hovering also clears the pointer immediately.
+    app.dispatch(HostEvent::Pointer(HostPointer::new(
+        HostPointerKind::Moved,
+        1,
+        0,
+    )));
+    assert_eq!(app.advance().unwrap(), Wait::Idle);
+    assert_eq!(
+        recording.take(),
+        [HostCall::Pointer(Some(PointerShape::EwResize))]
+    );
+    app.dispatch(HostEvent::PointerLeft);
+    assert_eq!(app.advance().unwrap(), Wait::Idle);
+    assert_eq!(recording.take(), [HostCall::Pointer(None)]);
+}

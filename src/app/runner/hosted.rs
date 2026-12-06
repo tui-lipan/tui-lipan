@@ -322,6 +322,7 @@ impl<C: Component> HostedApp<C> {
             if had_event {
                 continue;
             }
+            self.tell_host_immediate();
             let wait = self
                 .runner
                 .pass_wait(&Pass::new(), &mut self.turn, false, now);
@@ -487,6 +488,17 @@ impl<C: Component> HostedApp<C> {
 
     /// Tell the host what it shows besides the frame, where that changed.
     fn tell_host(&mut self) {
+        self.tell_host_immediate();
+        let host = &self.runner.core.ctx.env().host;
+        let caret = self.runner.caret_area();
+        if self.told.caret != caret {
+            self.told.caret = caret;
+            host.ask("caret area", |host| host.set_caret_area(caret));
+        }
+    }
+
+    /// Tell the host what can change without a new frame, where that changed.
+    fn tell_host_immediate(&mut self) {
         let host = &self.runner.core.ctx.env().host;
         if self.told.title != self.runner.title {
             self.told.title = self.runner.title.clone();
@@ -498,11 +510,6 @@ impl<C: Component> HostedApp<C> {
         if self.told.pointer != pointer {
             self.told.pointer = pointer;
             host.ask("pointer", |host| host.set_pointer(pointer));
-        }
-        let caret = self.runner.caret_area();
-        if self.told.caret != caret {
-            self.told.caret = caret;
-            host.ask("caret area", |host| host.set_caret_area(caret));
         }
     }
 
