@@ -700,6 +700,11 @@ impl<C: Component> AppRunner<C> {
         else {
             return false;
         };
+        // A press the child gets is a click on the terminal, so it ends a Shift+drag selection
+        // there as a host terminal's does; otherwise only Esc would clear it.
+        if matches!(mouse.kind, MouseKind::Down(_)) {
+            crate::app::selection_clear::clear_node_selection(&mut self.core.tree, plan.hit);
+        }
         let focus_changed = plan.focus && self.focus_for_node(plan.hit);
         if focus_changed && matches!(mouse.kind, MouseKind::Down(MouseButton::Left)) {
             self.mouse.terminal_focus_press_consumed = true;
