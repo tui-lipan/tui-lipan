@@ -24,8 +24,11 @@ pub struct Slider {
     pub min: f64,
     /// Maximum value.
     pub max: f64,
-    /// Step size.
+    /// Step size. Pointer drags snap to it, and it is the arrow-key increment unless
+    /// [`key_step`](Self::key_step) is set.
     pub step: f64,
+    /// Arrow-key increment, when it should differ from [`step`](Self::step).
+    pub key_step: Option<f64>,
     /// Callback when value changes.
     pub on_change: Option<Callback<f64>>,
     /// Callback when clicked.
@@ -95,6 +98,7 @@ impl Slider {
             min: 0.0,
             max: 100.0,
             step: 1.0,
+            key_step: None,
             on_change: None,
             on_click: None,
             on_key: None,
@@ -141,6 +145,13 @@ impl Slider {
     /// Set step value.
     pub fn step(mut self, step: f64) -> Self {
         self.step = step;
+        self
+    }
+
+    /// Set how far the arrow keys move the value, so a slider can drag in coarse steps but still
+    /// reach every value from the keyboard. Defaults to [`step`](Self::step).
+    pub fn key_step(mut self, key_step: f64) -> Self {
+        self.key_step = Some(key_step);
         self
     }
 

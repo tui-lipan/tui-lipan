@@ -1365,7 +1365,8 @@ Numeric selection slider.
 | `value` | `f64` | **Constructor** - current value |
 | `min` | `f64` | Minimum value |
 | `max` | `f64` | Maximum value |
-| `step` | `f64` | Step increment |
+| `step` | `f64` | Step increment; drags snap to it |
+| `key_step` | `f64` | Arrow-key increment (default: `step`) |
 | `label` | `String` | Label text |
 | `show_value` | `bool` | Show current value |
 | `thumb_symbol` | `char` | Thumb character |

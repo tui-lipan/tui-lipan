@@ -95,6 +95,8 @@ mod select_keeps_focus;
 mod selection_api_consistency;
 #[path = "suites/widget_behavior/sequence_diagram_theme_render.rs"]
 mod sequence_diagram_theme_render;
+#[path = "suites/widget_behavior/slider_key_step.rs"]
+mod slider_key_step;
 #[path = "suites/widget_behavior/splitter_drag_test_backend.rs"]
 mod splitter_drag_test_backend;
 #[path = "suites/widget_behavior/style_slot_render.rs"]

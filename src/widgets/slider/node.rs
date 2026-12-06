@@ -11,6 +11,8 @@ pub struct SliderNode {
     pub min: f64,
     pub max: f64,
     pub step: f64,
+    /// Arrow-key increment, resolved from [`Slider::key_step`] or the step.
+    pub key_step: f64,
     pub on_change: Option<Callback<f64>>,
     pub on_click: Option<Callback<f64>>,
     pub on_key: Option<KeyHandler>,
@@ -93,6 +95,7 @@ impl From<Slider> for SliderNode {
             min: value.min,
             max: value.max,
             step: value.step,
+            key_step: value.key_step.unwrap_or(value.step),
             on_change: value.on_change,
             on_click: value.on_click,
             on_key: value.on_key,
