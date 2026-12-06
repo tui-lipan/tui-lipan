@@ -37,6 +37,6 @@ pub use reply::Reply;
 pub use services::{
     ActivationOutcome, ActivationToken, ClipboardFormat, ClipboardSelection, HostCall,
     HostServices, HostWindowId, Notification, RecordingHost, ServiceError, ServiceResult,
-    WindowContent, WindowRequest, WindowSizeHint,
+    WindowContent, WindowFullscreen, WindowRequest, WindowSizeHint,
 };
 pub use wait::Wait;

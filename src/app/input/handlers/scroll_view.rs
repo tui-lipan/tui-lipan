@@ -40,22 +40,38 @@ enum HScrollOutcome {
     Moved,
 }
 
-fn apply_h_scroll_inner(tree: &mut NodeTree, id: NodeId, action: ScrollAction) -> HScrollOutcome {
-    let (next, offset) = {
-        let NodeKind::ScrollView(sv) = &tree.node(id).kind else {
-            return HScrollOutcome::Rejected;
-        };
-        if !sv.axis.horizontal_enabled() || sv.h_max_offset == 0 {
-            return HScrollOutcome::Rejected;
-        }
-        let metrics = h_scroll_metrics(sv);
-        let next = apply_scroll_action(sv.h_offset, metrics, action).min(sv.h_max_offset);
-        (next, sv.h_offset)
-    };
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HScrollPlan {
+    /// The node cannot pan horizontally at all.
+    Rejected,
+    /// Horizontal panning is possible but the offset did not change.
+    AtEdge,
+    /// The offset changed to the contained target.
+    MoveTo(usize),
+}
 
-    if next == offset {
-        return HScrollOutcome::AtEdge;
+fn plan_h_scroll(tree: &NodeTree, id: NodeId, action: ScrollAction) -> HScrollPlan {
+    let NodeKind::ScrollView(sv) = &tree.node(id).kind else {
+        return HScrollPlan::Rejected;
+    };
+    if !sv.axis.horizontal_enabled() || sv.h_max_offset == 0 {
+        return HScrollPlan::Rejected;
     }
+    let metrics = h_scroll_metrics(sv);
+    let next = apply_scroll_action(sv.h_offset, metrics, action).min(sv.h_max_offset);
+    if next == sv.h_offset {
+        HScrollPlan::AtEdge
+    } else {
+        HScrollPlan::MoveTo(next)
+    }
+}
+
+fn apply_h_scroll_inner(tree: &mut NodeTree, id: NodeId, action: ScrollAction) -> HScrollOutcome {
+    let next = match plan_h_scroll(tree, id, action) {
+        HScrollPlan::Rejected => return HScrollOutcome::Rejected,
+        HScrollPlan::AtEdge => return HScrollOutcome::AtEdge,
+        HScrollPlan::MoveTo(next) => next,
+    };
 
     let NodeKind::ScrollView(sv) = &mut tree.node_mut(id).kind else {
         return HScrollOutcome::Rejected;
@@ -265,6 +281,43 @@ pub(crate) fn wheel_remaps_to_horizontal(kind: &NodeKind) -> bool {
     sv.scroll_wheel && sv.axis.horizontal_enabled() && !sv.axis.vertical_enabled()
 }
 
+fn vertical_wheel_immediate_target(
+    scroll: &crate::widgets::internal::ScrollViewNode,
+    action: ScrollAction,
+) -> (usize, ScrollMetrics) {
+    let total = scroll.content_height as usize;
+    let viewport_h = scroll.viewport_height as usize;
+    let visible_for_scroll = calc_scroll_view_window(
+        scroll.offset,
+        total,
+        viewport_h,
+        scroll.show_scroll_indicators,
+    )
+    .visible_rows;
+
+    let metrics = ScrollMetrics {
+        len: total,
+        visible: visible_for_scroll,
+        max_offset: scroll.max_offset,
+    };
+    let immediate_next = normalize_input_offset(
+        scroll.offset,
+        apply_scroll_action(scroll.offset, metrics, action).min(scroll.max_offset),
+        total,
+        viewport_h,
+        scroll.show_scroll_indicators,
+    );
+    (immediate_next, metrics)
+}
+
+/// Whether `handle_remapped_wheel_scroll` would consume `action` for this ScrollView node.
+pub(crate) fn can_remapped_wheel_scroll(tree: &NodeTree, id: NodeId, action: ScrollAction) -> bool {
+    matches!(
+        &tree.node(id).kind,
+        NodeKind::ScrollView(sv) if sv.scroll_wheel
+    ) && matches!(plan_h_scroll(tree, id, action), HScrollPlan::MoveTo(_))
+}
+
 /// Handle a plain wheel tick that [`wheel_remaps_to_horizontal`] redirected to
 /// the horizontal axis.
 ///
@@ -277,6 +330,39 @@ pub(crate) fn handle_remapped_wheel_scroll(
     action: ScrollAction,
 ) -> bool {
     apply_h_scroll_inner(tree, id, action) == HScrollOutcome::Moved
+}
+
+/// Whether `handle_scroll` would consume `action` for this ScrollView node.
+pub(crate) fn can_scroll(tree: &NodeTree, id: NodeId, action: ScrollAction) -> bool {
+    let NodeKind::ScrollView(scroll) = &tree.node(id).kind else {
+        return false;
+    };
+    if !scroll.scroll_wheel {
+        return false;
+    }
+    if is_horizontal_action(action) {
+        return !matches!(plan_h_scroll(tree, id, action), HScrollPlan::Rejected);
+    }
+    if !scroll.axis.vertical_enabled() {
+        return false;
+    }
+    let has_cancel_target = scroll.smooth_scroll.is_animating() || scroll.scroll_target.is_some();
+    match scroll.scroll_wheel_behavior {
+        ScrollWheelBehavior::Immediate => {
+            let (immediate_next, _) = vertical_wheel_immediate_target(scroll, action);
+            immediate_next != scroll.offset || has_cancel_target
+        }
+        ScrollWheelBehavior::Smooth(config) => {
+            let mut wheel = scroll.wheel_scroll.clone();
+            let next = wheel.apply_impulse(
+                scroll.offset,
+                scroll_action_delta(action),
+                scroll.max_offset,
+                config,
+            );
+            next != scroll.offset || wheel.is_animating() || has_cancel_target
+        }
+    }
 }
 
 /// Handle scroll-wheel events for a ScrollView node.
@@ -305,28 +391,7 @@ pub(crate) fn handle_scroll(
             return false;
         }
 
-        let total = scroll.content_height as usize;
-        let viewport_h = scroll.viewport_height as usize;
-        let visible_for_scroll = calc_scroll_view_window(
-            scroll.offset,
-            total,
-            viewport_h,
-            scroll.show_scroll_indicators,
-        )
-        .visible_rows;
-
-        let metrics = ScrollMetrics {
-            len: total,
-            visible: visible_for_scroll,
-            max_offset: scroll.max_offset,
-        };
-        let immediate_next = normalize_input_offset(
-            scroll.offset,
-            apply_scroll_action(scroll.offset, metrics, action).min(scroll.max_offset),
-            total,
-            viewport_h,
-            scroll.show_scroll_indicators,
-        );
+        let (immediate_next, metrics) = vertical_wheel_immediate_target(scroll, action);
         (
             immediate_next,
             scroll.offset,

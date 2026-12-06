@@ -1,4 +1,3 @@
-use crate::app::input::mouse;
 use crate::core::component::Component;
 use crate::core::event::{MouseEvent, MouseKind};
 
@@ -49,9 +48,7 @@ pub(crate) fn transition_scroll_wheel<C: Component, T: MouseDispatchCtx<C>>(
             return Some(true);
         }
 
-        let fallback_multiplier = ctx.scroll_wheel_multiplier();
-        let scroll_dirty =
-            mouse::handle_scroll_wheel_n(ctx.tree_mut(), adjusted_mouse, 1, fallback_multiplier);
+        let scroll_dirty = ctx.scroll_wheel_step(adjusted_mouse, 1);
         let selection_dirty = if scroll_dirty && ctx.drag_is_active() {
             ctx.drag_state().remember_pointer(x, y);
             ctx.refresh_active_selection_drag_after_scroll(x, y)

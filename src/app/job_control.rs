@@ -306,17 +306,25 @@ pub(crate) fn stop_until_continued() {
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     {
         set_stop_dispositions(StopDispositions::Default);
-        // SAFETY: `killpg(0, …)` targets the caller's own process group, `pthread_kill` this
-        // thread, and neither takes pointers.
+        // SAFETY: both sets are initialised by `sigemptyset` before use, `pthread_sigmask` only
+        // reads `tstp` and writes `previous`, and `killpg(0, …)` targets our own process group.
         #[allow(unsafe_code)]
         unsafe {
-            // Any thread of ours may get it, at any time after this returns, and the runner's
-            // handler would take it for another request once that is back in place.
+            let mut tstp: libc::sigset_t = std::mem::zeroed();
+            let mut previous: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut tstp);
+            libc::sigaddset(&mut tstp, libc::SIGTSTP);
+            // Hold `SIGTSTP` on this thread across `killpg` so unblocking it delivers the group
+            // signal synchronously here unless another thread already stopped the job and
+            // `SIGCONT` resumed it — unlike a second `pthread_kill`, which can stop the job again
+            // right after `fg`.
+            libc::pthread_sigmask(libc::SIG_BLOCK, &tstp, &mut previous);
             libc::killpg(0, libc::SIGTSTP);
-            // This thread gets this one before the call returns, which it does once we are
-            // continued (`SIGCONT`). That discards the other if nobody has taken it yet; when there
-            // is nothing to stop for, as in an orphaned process group, this thread takes both.
-            libc::pthread_kill(libc::pthread_self(), libc::SIGTSTP);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &tstp, std::ptr::null_mut());
+            // In an orphaned process group `SIG_DFL` discards `SIGTSTP` instead of stopping;
+            // `SIG_IGN` drops any copy still pending before the runner's handler is put back.
+            set_disposition(libc::SIGTSTP, libc::SIG_IGN, None);
+            restore_signal_mask(&previous);
         };
         set_stop_dispositions(StopDispositions::Runner);
     }

@@ -396,19 +396,18 @@ pub(crate) fn handle_key(
     handled
 }
 
-/// Handle scroll-wheel events for a HexArea node.
-pub(crate) fn handle_scroll(
-    tree: &mut NodeTree,
+fn hex_scroll_target(
+    tree: &NodeTree,
     id: NodeId,
     action: crate::widgets::internal::ScrollAction,
-) -> bool {
+) -> Option<(usize, ScrollMetrics)> {
     let node = tree.node(id);
     let NodeKind::HexArea(hex) = &node.kind else {
-        return false;
+        return None;
     };
 
     if hex.disabled || hex.on_scroll.is_none() {
-        return false;
+        return None;
     }
 
     let len = hex.bytes.len();
@@ -431,19 +430,39 @@ pub(crate) fn handle_scroll(
     });
     let current = current.min(metrics.max_offset);
     let next = apply_scroll_action(current, metrics, action).min(metrics.max_offset);
+    (next != current).then_some((next, metrics))
+}
 
-    if next != current
-        && let Some(cb) = hex.on_scroll.as_ref()
-    {
-        cb.emit(ScrollEvent {
-            offset: next,
-            metrics,
-            source_line: None,
-        });
-        true
-    } else {
-        false
-    }
+/// Whether `handle_scroll` would consume `action` for this HexArea node.
+pub(crate) fn can_scroll(
+    tree: &NodeTree,
+    id: NodeId,
+    action: crate::widgets::internal::ScrollAction,
+) -> bool {
+    hex_scroll_target(tree, id, action).is_some()
+}
+
+/// Handle scroll-wheel events for a HexArea node.
+pub(crate) fn handle_scroll(
+    tree: &mut NodeTree,
+    id: NodeId,
+    action: crate::widgets::internal::ScrollAction,
+) -> bool {
+    let Some((next, metrics)) = hex_scroll_target(tree, id, action) else {
+        return false;
+    };
+    let NodeKind::HexArea(hex) = &tree.node(id).kind else {
+        return false;
+    };
+    let Some(cb) = hex.on_scroll.as_ref() else {
+        return false;
+    };
+    cb.emit(ScrollEvent {
+        offset: next,
+        metrics,
+        source_line: None,
+    });
+    true
 }
 
 // ── Private helpers ─────────────────────────────────────────────────────────

@@ -299,6 +299,7 @@ pub struct AppRunner<C: Component> {
     shift_pause: crate::app::input::convert::ShiftPause,
     pointer_modifiers: crate::app::input::convert::PointerModifiers,
     scroll_left: scroll_input::ScrollLeft,
+    pub(crate) discrete_scroll_left: crate::app::input::mouse::DiscreteScrollLeft,
     pixel_scroll: scroll_input::PixelScrollState,
     /// Maximum presentation surfaces supported by the active host (`1` on terminal).
     pub(crate) max_surfaces: usize,
@@ -580,8 +581,8 @@ impl<C: Component> AppRunner<C> {
         core.ctx.env().cursor_trail.set(app.cursor_trail);
         core.ctx
             .env()
-            .scroll_wheel_multiplier
-            .set(app.scroll_wheel_multiplier.max(1));
+            .scroll_multiplier
+            .set(app.scroll_multiplier.sanitized());
         let key_dispatch_config = RuntimeKeyDispatchConfig {
             focus_policy: app.focus_policy,
             key_dispatch_policy: app.key_dispatch_policy,
@@ -704,6 +705,7 @@ impl<C: Component> AppRunner<C> {
             shift_pause: Default::default(),
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
+            discrete_scroll_left: Default::default(),
             pixel_scroll: Default::default(),
             max_surfaces: 1,
             behind: false,

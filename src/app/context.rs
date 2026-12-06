@@ -419,13 +419,88 @@ pub(crate) fn clipboard_reporter_with_handler(
     })
 }
 
+/// App-wide scaling for discrete mouse wheels and precision (trackpad) scrolling.
+///
+/// Both fields are positive finite scale factors (`1.0` leaves input unscaled; values below
+/// `1.0` slow scrolling down, accumulating fractional remainders across consecutive events).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollMultiplier {
+    /// Lines scrolled per discrete wheel notch (`ScrollDelta::Notches` and pointer wheel
+    /// events). Defaults to `1.0`.
+    pub discrete: f32,
+    /// Scale factor applied to precision pixel deltas (`ScrollDelta::Pixels`) before converting
+    /// to cells and sub-cell pixel scroll offsets. Defaults to `1.0`.
+    pub precision: f32,
+}
+
+impl Default for ScrollMultiplier {
+    fn default() -> Self {
+        Self {
+            discrete: 1.0,
+            precision: 1.0,
+        }
+    }
+}
+
+impl ScrollMultiplier {
+    /// Smallest accepted scale factor (prevents zero or negative values from stalling scroll).
+    pub const MIN: f32 = 0.01;
+    /// Largest accepted scale factor.
+    pub const MAX: f32 = u16::MAX as f32;
+
+    /// Create a multiplier with explicit discrete and precision scale factors.
+    ///
+    /// Non-finite values default to `1.0`; finite values are clamped to `MIN..=MAX`.
+    pub fn new(discrete: f32, precision: f32) -> Self {
+        Self {
+            discrete: sanitize_scroll_factor(discrete),
+            precision: sanitize_scroll_factor(precision),
+        }
+    }
+
+    /// Use the same scale factor for both discrete wheels and precision scrolling.
+    pub fn uniform(scale: f32) -> Self {
+        let scale = sanitize_scroll_factor(scale);
+        Self {
+            discrete: scale,
+            precision: scale,
+        }
+    }
+
+    /// Set the discrete wheel scale factor (lines per notch).
+    #[must_use]
+    pub fn with_discrete(mut self, discrete: f32) -> Self {
+        self.discrete = sanitize_scroll_factor(discrete);
+        self
+    }
+
+    /// Set the precision (pixel/trackpad) scale factor.
+    #[must_use]
+    pub fn with_precision(mut self, precision: f32) -> Self {
+        self.precision = sanitize_scroll_factor(precision);
+        self
+    }
+
+    pub(crate) fn sanitized(self) -> Self {
+        Self::new(self.discrete, self.precision)
+    }
+}
+
+fn sanitize_scroll_factor(value: f32) -> f32 {
+    if !value.is_finite() {
+        1.0
+    } else {
+        value.clamp(ScrollMultiplier::MIN, ScrollMultiplier::MAX)
+    }
+}
+
 /// Application builder.
 pub struct App {
     pub(crate) title: Option<String>,
     pub(crate) surface_mode: SurfaceMode,
     pub(crate) mouse_enabled: Option<bool>,
     pub(crate) require_utf8: bool,
-    pub(crate) scroll_wheel_multiplier: u16,
+    pub(crate) scroll_multiplier: ScrollMultiplier,
     pub(crate) theme: Theme,
     pub(crate) toast_placement: ToastPlacement,
     pub(crate) toast_gap: u16,
@@ -467,7 +542,7 @@ impl Default for App {
             surface_mode: SurfaceMode::default(),
             mouse_enabled: None,
             require_utf8: false,
-            scroll_wheel_multiplier: 1,
+            scroll_multiplier: ScrollMultiplier::default(),
             theme,
             toast_placement: ToastPlacement::default(),
             toast_gap: 1,
@@ -599,8 +674,21 @@ impl App {
     /// line. Coalesced wheel bursts multiply by this value too, so two ticks with
     /// `multiplier = 3` scroll six lines total. Components can later change it at
     /// runtime with [`Context::set_scroll_wheel_multiplier`](crate::Context::set_scroll_wheel_multiplier).
+    ///
+    /// Use [`Self::scroll_multiplier`] for fractional discrete scaling or to scale
+    /// precision (pixel/trackpad) scrolling as well.
     pub fn scroll_wheel_multiplier(mut self, multiplier: u16) -> Self {
-        self.scroll_wheel_multiplier = multiplier.max(1);
+        self.scroll_multiplier.discrete = f32::from(multiplier.max(1));
+        self
+    }
+
+    /// Set app-wide scaling for discrete mouse wheels and precision (trackpad) scrolling.
+    ///
+    /// Fractional values accumulate remainders across consecutive scroll events. Components
+    /// can update this at runtime with
+    /// [`Context::set_scroll_multiplier`](crate::Context::set_scroll_multiplier).
+    pub fn scroll_multiplier(mut self, multiplier: ScrollMultiplier) -> Self {
+        self.scroll_multiplier = multiplier.sanitized();
         self
     }
 

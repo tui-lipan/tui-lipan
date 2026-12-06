@@ -59,8 +59,18 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
     ) -> bool {
         false
     }
-    fn scroll_wheel_multiplier(&self) -> u16 {
-        1
+    fn scroll_wheel_multiplier(&self) -> f32 {
+        1.0
+    }
+    fn scroll_wheel_step(&mut self, event: MouseEvent, scroll_ticks: usize) -> bool {
+        let fallback_multiplier = self.scroll_wheel_multiplier();
+        crate::app::input::mouse::handle_scroll_wheel_n(
+            self.tree_mut(),
+            event,
+            scroll_ticks,
+            fallback_multiplier,
+            None,
+        )
     }
     fn refresh_active_selection_drag_after_scroll(&mut self, _x: u16, _y: u16) -> bool {
         false
@@ -532,8 +542,19 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         AppRunner::<C>::handle_overlay_click(self, button, x, y, mods)
     }
 
-    fn scroll_wheel_multiplier(&self) -> u16 {
-        self.core.ctx.env().scroll_wheel_multiplier.get()
+    fn scroll_wheel_multiplier(&self) -> f32 {
+        self.core.ctx.env().scroll_multiplier.get().discrete
+    }
+
+    fn scroll_wheel_step(&mut self, event: MouseEvent, scroll_ticks: usize) -> bool {
+        let fallback_multiplier = self.core.ctx.env().scroll_multiplier.get().discrete;
+        crate::app::input::mouse::handle_scroll_wheel_n(
+            &mut self.core.tree,
+            event,
+            scroll_ticks,
+            fallback_multiplier,
+            Some(&mut self.discrete_scroll_left),
+        )
     }
 
     fn refresh_active_selection_drag_after_scroll(&mut self, x: u16, y: u16) -> bool {

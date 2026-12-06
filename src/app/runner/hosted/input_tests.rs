@@ -457,3 +457,177 @@ fn a_blinking_caret_stays_lit_while_an_input_method_composes() {
     app.runner.animation.blink_visible = false;
     assert!(!app.runner.caret_blinks() && app.runner.caret_blink_lit());
 }
+
+fn scroll_views_with(app_config: App, max_surfaces: usize) -> (HostedApp<Shown>, Log) {
+    let log = Log::default();
+    let mut profile = HostProfile::new(20, 4, CELL);
+    profile.max_surfaces = max_surfaces;
+    profile.clock = crate::automation::ClockMode::Controlled;
+    let mut app = HostedApp::new(
+        app_config.focus_policy(crate::FocusPolicy::Auto),
+        Shown {
+            view: Rc::new(|_, log| {
+                let view = |name: &'static str| {
+                    ScrollView::new()
+                        .height(Length::Px(2))
+                        .on_scroll(log_to(log, move |event: ScrollEvent| {
+                            format!("{name} {}", event.offset)
+                        }))
+                        .children((0..50).map(|row| Text::new(format!("row {row}")).into()))
+                        .key(name)
+                };
+                VStack::new()
+                    .child(view("top"))
+                    .child(view("bottom"))
+                    .into()
+            }),
+            log: log.clone(),
+        },
+        (),
+        profile,
+        (),
+    )
+    .expect("app");
+    settle(&mut app);
+    (app, log)
+}
+
+#[test]
+fn precision_scroll_multiplier_scales_pixel_steps_and_sub_cell_remainders() {
+    // 0.5x: 20px (1 cell height) scales to 10px (-0.5 cell remainder), second 20px commits 1 line.
+    let (mut app, log) = scroll_views_with(
+        App::new().scroll_multiplier(crate::ScrollMultiplier::new(1.0, 0.5)),
+        4,
+    );
+    app.dispatch(pixels(-20.0));
+    settle(&mut app);
+    assert!(log.take().is_empty());
+    let active = app.runner.active_pixel_scroll().expect("sub-cell offset");
+    assert!((active.offset_y - (-0.5)).abs() < 1e-5, "{active:?}");
+
+    app.dispatch(pixels(-20.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 1"]);
+    assert!(app.runner.active_pixel_scroll().is_none());
+
+    // 1.0x: default unscaled behavior (10px -> -0.5 cell remainder, second 10px -> 1 line).
+    let (mut app, log) = scroll_views_with(
+        App::new().scroll_multiplier(crate::ScrollMultiplier::new(1.0, 1.0)),
+        4,
+    );
+    app.dispatch(pixels(-10.0));
+    settle(&mut app);
+    assert!(log.take().is_empty());
+    let active = app.runner.active_pixel_scroll().expect("sub-cell offset");
+    assert!((active.offset_y - (-0.5)).abs() < 1e-5, "{active:?}");
+
+    app.dispatch(pixels(-10.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 1"]);
+    assert!(app.runner.active_pixel_scroll().is_none());
+
+    // 2.0x: 15px scales to 30px (1 line + -0.5 cell remainder), then 5px scales to 10px (+1 line).
+    let (mut app, log) = scroll_views_with(
+        App::new().scroll_multiplier(crate::ScrollMultiplier::new(1.0, 2.0)),
+        4,
+    );
+    app.dispatch(pixels(-15.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 1"]);
+    let active = app.runner.active_pixel_scroll().expect("sub-cell offset");
+    assert!((active.offset_y - (-0.5)).abs() < 1e-5, "{active:?}");
+
+    app.dispatch(pixels(-5.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 2"]);
+    assert!(app.runner.active_pixel_scroll().is_none());
+}
+
+#[test]
+fn discrete_fractional_scroll_multiplier_accumulates_remainders_without_double_scaling() {
+    // 0.5x: two notches scroll 1 line; reversing drops the stale remainder.
+    let (mut app, log) = scroll_views_with(
+        App::new().scroll_multiplier(crate::ScrollMultiplier::new(0.5, 1.0)),
+        1,
+    );
+    app.dispatch(notches(-1.0));
+    settle(&mut app);
+    assert!(log.take().is_empty());
+    app.dispatch(notches(-1.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 1"]);
+
+    // One notch down (0.5 remainder), then reverse upward: takes two upward notches to move 1 line.
+    app.dispatch(notches(-1.0));
+    settle(&mut app);
+    app.dispatch(notches(1.0));
+    settle(&mut app);
+    assert!(log.take().is_empty());
+    app.dispatch(notches(1.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 0"]);
+
+    // Pointer wheel events also honor fractional discrete multipliers.
+    let wheel_down = || HostEvent::Pointer(HostPointer::new(HostPointerKind::ScrollDown, 3, 0));
+    app.dispatch(wheel_down());
+    settle(&mut app);
+    assert!(log.take().is_empty());
+    app.dispatch(wheel_down());
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 1"]);
+
+    // 1.5x: two notches scroll 1 + 2 = 3 lines total.
+    let (mut app, log) = scroll_views_with(
+        App::new().scroll_multiplier(crate::ScrollMultiplier::new(1.5, 1.0)),
+        1,
+    );
+    app.dispatch(notches(-1.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 1"]);
+    app.dispatch(notches(-1.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 3"]);
+
+    // Runtime update via Context::set_scroll_multiplier switches cleanly to default 1.0x.
+    app.runner
+        .core
+        .ctx
+        .set_scroll_multiplier(crate::ScrollMultiplier::default());
+    assert_eq!(
+        app.runner.core.ctx.scroll_multiplier(),
+        crate::ScrollMultiplier::new(1.0, 1.0)
+    );
+    app.dispatch(notches(-1.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 4"]);
+    app.dispatch(pixels(-20.0));
+    settle(&mut app);
+    assert_eq!(log.take(), ["top 5"]);
+
+    // Per-widget scroll_wheel_multiplier override still takes precedence over fractional app scale.
+    let log = Log::default();
+    let mut overridden = HostedApp::new(
+        App::new().scroll_multiplier(crate::ScrollMultiplier::new(0.5, 1.0)),
+        Shown {
+            view: Rc::new(|_, log| {
+                ScrollView::new()
+                    .height(Length::Px(2))
+                    .scroll_wheel_multiplier(4)
+                    .on_scroll(log_to(log, |event: ScrollEvent| {
+                        format!("ov {}", event.offset)
+                    }))
+                    .children((0..50).map(|row| Text::new(format!("row {row}")).into()))
+                    .into()
+            }),
+            log: log.clone(),
+        },
+        (),
+        HostProfile::new(20, 4, CELL),
+        (),
+    )
+    .expect("app");
+    settle(&mut overridden);
+    overridden.dispatch(notches(-1.0));
+    settle(&mut overridden);
+    assert_eq!(log.take(), ["ov 4"]);
+}

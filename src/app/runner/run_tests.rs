@@ -1573,7 +1573,7 @@ fn init_runner<C: Component>(runner: &mut AppRunner<C>, component: C, viewport: 
 where
     C::Properties: Default,
 {
-    let scroll_wheel_multiplier = runner.core.ctx.env().scroll_wheel_multiplier.get();
+    let scroll_multiplier = runner.core.ctx.env().scroll_multiplier.get();
     runner.core = RuntimeCore::new_test(
         component,
         Default::default(),
@@ -1587,8 +1587,8 @@ where
         .core
         .ctx
         .env()
-        .scroll_wheel_multiplier
-        .set(scroll_wheel_multiplier);
+        .scroll_multiplier
+        .set(scroll_multiplier);
     runner.core.init();
     runner.core.render_element(viewport, None, None, None);
 }

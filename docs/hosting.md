@@ -62,7 +62,8 @@ fn drive<C: Component<Properties = ()>>(
 `HostServices` is what a host can do besides showing frames: clipboard, title, pointer shape, the area
 text is entered at (for an input method), notifications, URLs, the bell, colors, drag and drop. Every
 method says `ServiceError::Unsupported` unless the host implements it; `()` is a host with none.
-The runtime tells it the title, pointer and caret area after the frame that changed them.
+The runtime tells it the title and pointer shape as soon as they change, and the caret area after
+the frame that changed it.
 
 `ctx.host().activate(token, callback)` asks the window host to activate an existing window. Pass
 the compositor's launch token when a launcher supplies one. The callback reports whether the
@@ -149,13 +150,16 @@ these, and the run loop sees nothing else of it.
 - `Scroll` is for a trackpad or a wheel finer than its notches. Pass on what the platform says,
   unrounded: the app adds it up for each axis, and starts over when it turns back or the target or
   the modifiers change, the pointer leaves or a whole notch comes. `ScrollDelta::Notches` (what winit
-  calls lines) scrolls as `ScrollUp` does, `scroll_wheel_multiplier` included, once it comes to one.
-  `ScrollDelta::Pixels` scrolls one line for each cell height, or column for each cell width, whatever
-  the multiplier, and tells a program in a pane that has the mouse of a notch for each line. Positive
-  is up and left. A program is not told of horizontal scrolling. On multi-surface hosts
-  (`max_surfaces > 1`), sub-cell pixel remainders in `ScrollView`, `List`, `DocumentView` and
-  `TextArea` promote the inner viewport to a clipped surface whose `origin` moves by physical pixels
-  without damaging cells, then smoothly settle onto the nearest cell boundary when input pauses.
+  calls lines) scrolls as `ScrollUp` does, scaled by `ScrollMultiplier::discrete` (or
+  `scroll_wheel_multiplier`), once it comes to one, accumulating fractional line remainders when the
+  discrete multiplier is non-integer. `ScrollDelta::Pixels` scales incoming pixel deltas by
+  `ScrollMultiplier::precision` (default `1.0`) before converting to cells, scrolls one line for each
+  cell height or column for each cell width, and tells a program in a pane that has the mouse of a
+  notch for each line. Positive is up and left. A program is not told of horizontal scrolling. On
+  multi-surface hosts (`max_surfaces > 1`), sub-cell pixel remainders in `ScrollView`, `List`,
+  `DocumentView` and `TextArea` promote the inner viewport to a clipped surface whose `origin` moves
+  by physical pixels without damaging cells, then smoothly settle onto the nearest cell boundary when
+  input pauses.
 - `FilesDropped` has no position, which most windows do not tell (`Component::on_files_dropped`). A
   host that knows sends `DragAndDrop` events.
 - `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an
@@ -332,3 +336,9 @@ Window hosts can offer `HostServices::set_window_font` and `zoom_window`. The ap
 names so the app can report that it is using fallback. Hosts report new cell geometry with
 `HostEvent::Resize` and can use `HostedApp::request_redraw` for changes that keep the grid
 and cell dimensions intact.
+
+Window hosts can also offer live window controls through `HostServices::set_background_opacity`
+(`0.0..=1.0`, clamped by `HostHandle`, refusing non-finite values), `set_window_padding`
+(logical pixels around the cell grid), and `set_fullscreen` (`WindowFullscreen::Enter`, `Exit`,
+or `Toggle`). Apps call them through `ctx.host()`; panes are refused and terminal hosts answer
+`ServiceError::Unsupported`.

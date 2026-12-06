@@ -300,7 +300,7 @@ where
         let memo_dependency_recorder = Rc::new(RefCell::new(None));
         let command_chord_pending_since = Rc::new(Cell::new(None));
         let command_chord_reveal_delay = Rc::new(Cell::new(std::time::Duration::ZERO));
-        let scroll_wheel_multiplier = Rc::new(Cell::new(1));
+        let scroll_multiplier = Rc::new(Cell::new(crate::app::ScrollMultiplier::default()));
         let last_mouse = Rc::new(Cell::new(None));
 
         let env = RuntimeEnv {
@@ -361,7 +361,7 @@ where
             tooltip_opened_at: Rc::default(),
             cursor_trail: Rc::new(Cell::new(None)),
             cursor_trail_skip: Rc::new(Cell::new(false)),
-            scroll_wheel_multiplier,
+            scroll_multiplier,
             clock,
             activity: std::sync::Arc::new(crate::core::runtime_env::RuntimeActivity::new(
                 command_wake.clone(),

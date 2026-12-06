@@ -1462,19 +1462,39 @@ impl<C: Component> Context<C> {
         self.env.cursor_trail_skip.set(true);
     }
 
-    /// Current app-wide mouse wheel step multiplier.
-    pub fn scroll_wheel_multiplier(&self) -> u16 {
-        self.env.scroll_wheel_multiplier.get()
+    /// Current app-wide discrete and precision scroll multipliers.
+    pub fn scroll_multiplier(&self) -> crate::app::ScrollMultiplier {
+        self.env.scroll_multiplier.get()
     }
 
-    /// Change the app-wide mouse wheel step multiplier set by
+    /// Change the app-wide discrete and precision scroll multipliers set by
+    /// [`App::scroll_multiplier`](crate::App::scroll_multiplier) at runtime.
+    ///
+    /// Non-finite values default to `1.0` and finite values are clamped to
+    /// [`ScrollMultiplier::MIN`](crate::ScrollMultiplier::MIN)..=[`ScrollMultiplier::MAX`](crate::ScrollMultiplier::MAX).
+    /// Per-widget `scroll_wheel_multiplier` overrides continue to take precedence for discrete
+    /// wheel events on the widgets that set them.
+    pub fn set_scroll_multiplier(&mut self, multiplier: crate::app::ScrollMultiplier) {
+        self.env.scroll_multiplier.set(multiplier.sanitized());
+    }
+
+    /// Current app-wide mouse wheel step multiplier (discrete scale rounded to at least `1`).
+    pub fn scroll_wheel_multiplier(&self) -> u16 {
+        (self.env.scroll_multiplier.get().discrete.round() as u16).max(1)
+    }
+
+    /// Change the app-wide discrete mouse wheel step multiplier set by
     /// [`App::scroll_wheel_multiplier`](crate::App::scroll_wheel_multiplier) at runtime, for an app
     /// whose multiplier comes from a config file or settings UI it updates while running.
     ///
-    /// Values below `1` are clamped to `1`. Per-widget `scroll_wheel_multiplier` overrides continue
-    /// to take precedence on the widgets that set them.
+    /// Values below `1` are clamped to `1`. Precision scrolling keeps its current factor; use
+    /// [`Self::set_scroll_multiplier`] to change fractional discrete or precision scaling.
+    /// Per-widget `scroll_wheel_multiplier` overrides continue to take precedence on the widgets
+    /// that set them.
     pub fn set_scroll_wheel_multiplier(&mut self, multiplier: u16) {
-        self.env.scroll_wheel_multiplier.set(multiplier.max(1));
+        let mut current = self.env.scroll_multiplier.get();
+        current.discrete = f32::from(multiplier.max(1));
+        self.env.scroll_multiplier.set(current);
     }
 
     /// Whether a command chord has been pending for at least

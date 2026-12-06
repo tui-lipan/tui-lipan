@@ -91,7 +91,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             tooltip_opened_at: Rc::default(),
             cursor_trail: Rc::new(Cell::new(None)),
             cursor_trail_skip: Rc::new(Cell::new(false)),
-            scroll_wheel_multiplier: Rc::new(Cell::new(1)),
+            scroll_multiplier: Rc::new(Cell::new(crate::app::ScrollMultiplier::default())),
             clock: crate::core::runtime_env::SessionClock::new(
                 crate::automation::ClockMode::Controlled,
             ),

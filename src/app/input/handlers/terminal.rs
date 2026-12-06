@@ -515,6 +515,18 @@ pub(crate) fn handle_paste(
     true
 }
 
+/// Whether `handle_scroll` would consume `action` for this Terminal node.
+pub(crate) fn can_scroll(
+    tree: &NodeTree,
+    id: NodeId,
+    action: crate::widgets::internal::ScrollAction,
+) -> bool {
+    let NodeKind::Terminal(term) = &tree.node(id).kind else {
+        return false;
+    };
+    terminal_scroll_target(term, action).is_some()
+}
+
 /// Handle scroll-wheel events for a Terminal node.
 pub(crate) fn handle_scroll(
     tree: &mut NodeTree,

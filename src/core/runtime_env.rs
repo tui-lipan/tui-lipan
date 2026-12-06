@@ -457,9 +457,11 @@ pub(crate) struct RuntimeEnv {
     /// Set by [`crate::Context::skip_cursor_trail`] until the runner hands it to the trail, which
     /// then draws none for the caret's next move.
     pub cursor_trail_skip: Rc<Cell<bool>>,
-    /// App-wide mouse wheel step multiplier, initialized from [`crate::App::scroll_wheel_multiplier`]
-    /// and adjustable at runtime through [`crate::Context::set_scroll_wheel_multiplier`].
-    pub scroll_wheel_multiplier: Rc<Cell<u16>>,
+    /// App-wide discrete and precision scroll multipliers, initialized from
+    /// [`crate::App::scroll_multiplier`] / [`crate::App::scroll_wheel_multiplier`] and
+    /// adjustable at runtime through [`crate::Context::set_scroll_multiplier`] /
+    /// [`crate::Context::set_scroll_wheel_multiplier`].
+    pub scroll_multiplier: Rc<Cell<crate::app::ScrollMultiplier>>,
     /// Session-owned logical clock.
     pub(crate) clock: SessionClock,
     /// Background commands submitted by this runtime and not yet completed.

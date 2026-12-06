@@ -190,17 +190,25 @@ pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, r
 
 // ── Scroll wheel ────────────────────────────────────────────────────────────
 
-/// Handle scroll-wheel events for a List node.
-pub(crate) fn handle_list_scroll(tree: &mut NodeTree, id: NodeId, action: ScrollAction) -> bool {
-    // Immutable read phase - gather everything we need before mutating.
+struct ListScrollTarget {
+    next: usize,
+    viewport_h: usize,
+    total: usize,
+}
+
+fn list_scroll_target(
+    tree: &NodeTree,
+    id: NodeId,
+    action: ScrollAction,
+) -> Option<ListScrollTarget> {
     let node = tree.node(id);
     let rect = node.rect;
     let NodeKind::List(list_node) = &node.kind else {
-        return false;
+        return None;
     };
 
     if !list_node.scroll_wheel || list_node.disabled {
-        return false;
+        return None;
     }
 
     let total = list_node.items.len();
@@ -208,7 +216,7 @@ pub(crate) fn handle_list_scroll(tree: &mut NodeTree, id: NodeId, action: Scroll
     let viewport_h = inner.h as usize;
 
     if viewport_h == 0 || total == 0 {
-        return false;
+        return None;
     }
 
     let visible_items = visible_items_for_height(&list_node.items, list_node.offset, inner.h);
@@ -229,46 +237,65 @@ pub(crate) fn handle_list_scroll(tree: &mut NodeTree, id: NodeId, action: Scroll
         max_offset: total.saturating_sub(visible_for_scroll),
     };
     let next = apply_scroll_action(list_node.offset, metrics, action).min(metrics.max_offset);
-    let current_offset = list_node.offset;
-
-    // Mutable write phase.
-    if next != current_offset {
-        let NodeKind::List(list_node) = &mut tree.node_mut(id).kind else {
-            return false;
-        };
-        list_node.offset = next;
-        list_node.scroll_override = Some(next);
-
-        // Keep indicator flags in sync for immediate hit-testing.
-        let (_s, e, t, b) = calc_list_window_for_items_with_indicators(
-            list_node.offset,
-            &list_node.items,
-            viewport_h,
-            list_node.show_scroll_indicators,
-        );
-        list_node.top_indicator = list_node.show_scroll_indicators && t;
-        list_node.bottom_indicator = list_node.show_scroll_indicators && b;
-        list_node.bottom_count = total.saturating_sub(e);
-        if let Some(cb) = list_node.on_scroll_to.clone() {
-            cb.emit(next);
-        }
-        true
-    } else {
-        false
-    }
+    (next != list_node.offset).then_some(ListScrollTarget {
+        next,
+        viewport_h,
+        total,
+    })
 }
 
-/// Handle scroll-wheel events for a Table node.
-pub(crate) fn handle_table_scroll(tree: &mut NodeTree, id: NodeId, action: ScrollAction) -> bool {
-    // Immutable read phase - gather everything we need before mutating.
-    let node = tree.node(id);
-    let rect = node.rect;
-    let NodeKind::Table(table_node) = &node.kind else {
+/// Whether `handle_list_scroll` would consume `action` for this List node.
+pub(crate) fn can_scroll_list(tree: &NodeTree, id: NodeId, action: ScrollAction) -> bool {
+    list_scroll_target(tree, id, action).is_some()
+}
+
+/// Handle scroll-wheel events for a List node.
+pub(crate) fn handle_list_scroll(tree: &mut NodeTree, id: NodeId, action: ScrollAction) -> bool {
+    let Some(target) = list_scroll_target(tree, id, action) else {
         return false;
     };
 
-    if !table_node.scroll_wheel || table_node.disabled {
+    let NodeKind::List(list_node) = &mut tree.node_mut(id).kind else {
         return false;
+    };
+    list_node.offset = target.next;
+    list_node.scroll_override = Some(target.next);
+
+    // Keep indicator flags in sync for immediate hit-testing.
+    let (_s, e, t, b) = calc_list_window_for_items_with_indicators(
+        list_node.offset,
+        &list_node.items,
+        target.viewport_h,
+        list_node.show_scroll_indicators,
+    );
+    list_node.top_indicator = list_node.show_scroll_indicators && t;
+    list_node.bottom_indicator = list_node.show_scroll_indicators && b;
+    list_node.bottom_count = target.total.saturating_sub(e);
+    if let Some(cb) = list_node.on_scroll_to.clone() {
+        cb.emit(target.next);
+    }
+    true
+}
+
+struct TableScrollTarget {
+    next: usize,
+    available_h: u16,
+    total: usize,
+}
+
+fn table_scroll_target(
+    tree: &NodeTree,
+    id: NodeId,
+    action: ScrollAction,
+) -> Option<TableScrollTarget> {
+    let node = tree.node(id);
+    let rect = node.rect;
+    let NodeKind::Table(table_node) = &node.kind else {
+        return None;
+    };
+
+    if !table_node.scroll_wheel || table_node.disabled {
+        return None;
     }
 
     let total = table_node.rows.len();
@@ -287,7 +314,7 @@ pub(crate) fn handle_table_scroll(tree: &mut NodeTree, id: NodeId, action: Scrol
     );
 
     if viewport_rows == 0 || total == 0 {
-        return false;
+        return None;
     }
 
     let visible_for_scroll =
@@ -304,30 +331,41 @@ pub(crate) fn handle_table_scroll(tree: &mut NodeTree, id: NodeId, action: Scrol
         max_offset: total.saturating_sub(visible_for_scroll),
     };
     let next = apply_scroll_action(table_node.offset, metrics, action).min(metrics.max_offset);
-    let current_offset = table_node.offset;
+    (next != table_node.offset).then_some(TableScrollTarget {
+        next,
+        available_h,
+        total,
+    })
+}
 
-    // Mutable write phase.
-    if next != current_offset {
-        let NodeKind::Table(table_node) = &mut tree.node_mut(id).kind else {
-            return false;
-        };
-        table_node.offset = next;
-        table_node.scroll_override = Some(next);
+/// Whether `handle_table_scroll` would consume `action` for this Table node.
+pub(crate) fn can_scroll_table(tree: &NodeTree, id: NodeId, action: ScrollAction) -> bool {
+    table_scroll_target(tree, id, action).is_some()
+}
 
-        let visible_after = visible_rows_for_height(
-            &table_node.rows,
-            table_node.offset,
-            available_h,
-            table_node.row_gap,
-        );
-        let (_s, e, t, b) = calc_list_window(table_node.offset, total, visible_after);
-        table_node.top_indicator = table_node.show_scroll_indicators && t;
-        table_node.bottom_indicator = table_node.show_scroll_indicators && b;
-        table_node.bottom_count = total.saturating_sub(e);
-        true
-    } else {
-        false
-    }
+/// Handle scroll-wheel events for a Table node.
+pub(crate) fn handle_table_scroll(tree: &mut NodeTree, id: NodeId, action: ScrollAction) -> bool {
+    let Some(target) = table_scroll_target(tree, id, action) else {
+        return false;
+    };
+
+    let NodeKind::Table(table_node) = &mut tree.node_mut(id).kind else {
+        return false;
+    };
+    table_node.offset = target.next;
+    table_node.scroll_override = Some(target.next);
+
+    let visible_after = visible_rows_for_height(
+        &table_node.rows,
+        table_node.offset,
+        target.available_h,
+        table_node.row_gap,
+    );
+    let (_s, e, t, b) = calc_list_window(table_node.offset, target.total, visible_after);
+    table_node.top_indicator = table_node.show_scroll_indicators && t;
+    table_node.bottom_indicator = table_node.show_scroll_indicators && b;
+    table_node.bottom_count = target.total.saturating_sub(e);
+    true
 }
 
 #[cfg(test)]
