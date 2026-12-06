@@ -8934,6 +8934,46 @@ fn first_left_gesture_focuses_a_tracking_terminal_without_reaching_the_child() {
 
 #[cfg(feature = "terminal")]
 #[test]
+fn a_click_forwarded_to_a_tracking_terminal_clears_its_shift_selection() {
+    let forwarded = Rc::new(RefCell::new(Vec::new()));
+    let mut runner = wheel_forward_runner(&forwarded, App::new().mouse(false));
+    let (plain, shift) = (KeyMods::NONE, KeyMods::SHIFT);
+    let (down, drag, up) = (
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Drag(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    );
+    let mut send =
+        |events: &[(u16, MouseKind, KeyMods)]| {
+            for &(x, kind, mods) in events {
+                assert!(runner.dispatch_mouse(MouseEvent {
+                    x,
+                    y: 1,
+                    kind,
+                    mods
+                }));
+            }
+            runner.core.tree.iter().any(
+                |node| matches!(&node.kind, NodeKind::Terminal(term) if term.selection.is_some()),
+            )
+        };
+
+    // The first click only focuses the terminal.
+    send(&[(2, down, plain), (2, up, plain)]);
+    let selected = send(&[(2, down, shift), (8, drag, shift), (8, up, shift)]);
+    assert!(selected, "Shift+drag selects locally");
+    assert!(forwarded.borrow().is_empty());
+
+    let selected = send(&[(4, down, plain)]);
+    assert!(
+        !selected,
+        "a plain click on the terminal clears the selection"
+    );
+    assert_eq!(forwarded.borrow().len(), 1, "and still reaches the child");
+}
+
+#[cfg(feature = "terminal")]
+#[test]
 fn coalesced_wheel_ticks_forward_one_sequence_per_tick() {
     let forwarded = Rc::new(RefCell::new(Vec::new()));
     let mut runner = wheel_forward_runner(&forwarded, App::new().mouse(false));
