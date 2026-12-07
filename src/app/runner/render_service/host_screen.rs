@@ -294,7 +294,7 @@ impl<C: Component> AppRunner<C> {
         }
         #[cfg(feature = "terminal")]
         {
-            let refresh = self.core.tree.refresh_live_terminals_detailed();
+            let refresh = self.refresh_live_terminals_detailed();
             self.emit_terminal_focus_change();
             if refresh.changed {
                 return false;

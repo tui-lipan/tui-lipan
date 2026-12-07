@@ -758,7 +758,7 @@ where
     /// any live screen had moved.
     #[cfg(feature = "terminal")]
     pub fn refresh_live_terminals(&mut self) -> bool {
-        self.runner.core.tree.refresh_live_terminals()
+        self.runner.refresh_live_terminals_detailed().changed
     }
 
     /// Recompute the current `Element` tree and layout.

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tui_lipan::prelude::*;
 use tui_lipan::utils::hints::{HOME_ROW_HINT_KEYS, HintKind, HintMatch, HintScan, assign_labels};
-use tui_lipan::{TerminalDecoration, TerminalPos, TerminalSelection};
+use tui_lipan::{TerminalDecoration, TerminalLinkKind, TerminalPos, TerminalSelection};
 
 const TERMINAL_KEY: &str = "hint-terminal";
 const IPV4_HINT_ID: u16 = 1;
@@ -32,6 +32,7 @@ enum Msg {
     Exit,
     Append(char),
     Activate { index: usize, open: bool },
+    HoverLink(Option<TerminalLinkEvent>),
     OpenLink(TerminalLinkEvent),
     ClearCopyFlash,
     Quit,
@@ -105,12 +106,22 @@ impl Component for TerminalHints {
             }
             Msg::Append(ch) => ctx.state.filter.push(ch),
             Msg::Activate { index, open } => return activate_hint(index, open, ctx),
-            Msg::OpenLink(event) => {
-                let uri = event.uri;
-                ctx.state.status = match tui_lipan::utils::open_url(&uri) {
-                    Ok(()) => format!("Opened link: {uri}"),
-                    Err(error) => format!("Open failed ({error}): {uri}"),
+            Msg::HoverLink(event) => {
+                ctx.state.status = match event {
+                    Some(link) => format!("Hovering {:?}: {}", link.kind, link.uri),
+                    None => String::from("Ctrl-click a link, or press h for hint labels."),
                 };
+            }
+            Msg::OpenLink(event) => {
+                if event.kind == TerminalLinkKind::Custom(IPV4_HINT_ID) {
+                    ctx.state.status = format!("Activated custom address link: {}", event.uri);
+                } else {
+                    let uri = event.uri;
+                    ctx.state.status = match tui_lipan::utils::open_url(&uri) {
+                        Ok(()) => format!("Opened link: {uri}"),
+                        Err(error) => format!("Open failed ({error}): {uri}"),
+                    };
+                }
             }
             Msg::ClearCopyFlash => ctx.state.copy_flash = None,
             Msg::Quit => {
@@ -156,6 +167,8 @@ impl Component for TerminalHints {
             // without swallowing focus traversal and framework bindings.
             .on_key(ctx.link().key_handler(|key| Some(Msg::Key(key))))
             .link_hover_style(Style::new().fg(Color::LightCyan).underline())
+            .link_pattern(IPV4_HINT_ID, ipv4_ranges)
+            .on_link_hover(ctx.link().callback(Msg::HoverLink))
             .on_link_activate(ctx.link().callback(Msg::OpenLink))
             .into();
 

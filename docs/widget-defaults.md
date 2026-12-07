@@ -1393,7 +1393,9 @@ Source: `src/widgets/terminal/mod.rs` (`Terminal`).
 | `link_activation_mods` | `KeyMods::CTRL` |
 | `link_hover_style` | `StyleSlot::Replace(Style::new().underline())` |
 | `on_link_activate` | `None` |
+| `on_link_hover` | `None` |
 | `link_paths` | `None` |
+| `link_patterns` | `Vec::new()` |
 | `scroll_wheel` | `true` |
 | `scroll_wheel_multiplier` | `None` |
 | `on_scroll` | `None` |
@@ -1509,7 +1511,9 @@ Note: `ManagedTerminal` is a component; defaults come from `ManagedTerminalProps
 | `link_activation_mods` | `KeyMods::CTRL` |
 | `link_hover_style` | `StyleSlot::Replace(Style::new().underline())` |
 | `on_link_activate` | `None` |
+| `on_link_hover` | `None` |
 | `link_paths` | `None` |
+| `link_patterns` | `Vec::new()` |
 | `context_menu_policy` | `crate::widgets::TerminalContextMenuPolicy::default()` |
 | `on_context_menu` | `None` |
 | `resize_debounce` | `Duration::from_millis(16)` |

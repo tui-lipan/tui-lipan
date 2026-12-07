@@ -64,9 +64,9 @@ pub(crate) use events::TerminalMouseCallback;
 pub use events::{
     ForwardedMouseEvent, MouseEncoding, MouseMode, MouseModeState, MouseReportError,
     MouseReportGeometry, TerminalContextMenuPolicy, TerminalInputEvent, TerminalInputKind,
-    TerminalLinkEvent, TerminalLinkKind, TerminalPasteEvent, TerminalPasteShortcutBehavior,
-    TerminalPathFilter, encode_mouse_event, encode_paste, focus_sequences, mouse_event_to_bytes,
-    paste_sequences, terminal_selection_text,
+    TerminalLinkEvent, TerminalLinkKind, TerminalLinkPattern, TerminalPasteEvent,
+    TerminalPasteShortcutBehavior, TerminalPathFilter, encode_mouse_event, encode_paste,
+    focus_sequences, mouse_event_to_bytes, paste_sequences, terminal_selection_text,
 };
 #[cfg(feature = "terminal-images")]
 pub use graphics::{
@@ -189,7 +189,9 @@ impl Default for Terminal {
             link_activation_mods: KeyMods::CTRL,
             link_hover_style: StyleSlot::Replace(Style::new().underline()),
             on_link_activate: None,
+            on_link_hover: None,
             link_paths: None,
+            link_patterns: Vec::new(),
             scroll_wheel: true,
             scroll_wheel_multiplier: None,
             on_scroll: None,
@@ -626,8 +628,9 @@ impl Terminal {
         self
     }
 
-    /// Set the callback for modified clicks on explicit OSC 8 links, plain-text URLs, and, with
-    /// [`Self::link_paths`], file paths.
+    /// Set the callback for modified clicks on explicit OSC 8 links, plain-text URLs, paths
+    /// accepted by [`Self::link_paths`], and matches from [`Self::link_pattern`] /
+    /// [`Self::link_patterns`].
     ///
     /// A successful activation consumes the complete press/release gesture before terminal text
     /// selection or PTY mouse forwarding. Clicking a cell without a link keeps ordinary behavior.
@@ -636,14 +639,51 @@ impl Terminal {
         self
     }
 
+    /// Set the callback notified when the modifier-hovered link changes.
+    ///
+    /// Fires with `Some(event)` when the pointer enters a link while the activation modifiers are
+    /// held (or moves to a different link), and `None` when it leaves all links, the modifiers are
+    /// released, the pointer leaves the surface, or the hovered link disappears. Moving across
+    /// cells of the same link does not re-fire the callback.
+    pub fn on_link_hover(mut self, cb: Callback<Option<TerminalLinkEvent>>) -> Self {
+        self.on_link_hover = Some(cb);
+        self
+    }
+
     /// Treat file paths in plain text as links when `filter` accepts them.
     ///
     /// Paths are recognized by the same scanner as [`HintKind::Path`](crate::utils::hints::HintKind)
     /// hints, with [bare file names](crate::utils::hints::HintScan::file_names) as well, and
-    /// activate with [`TerminalLinkKind::Path`]. Without a filter, the default, only OSC 8 links
-    /// and URLs are links.
+    /// activate with [`TerminalLinkKind::Path`]. Without a filter, the default, only OSC 8 links,
+    /// URLs, and registered [`Self::link_pattern`] matchers are links.
     pub fn link_paths(mut self, filter: TerminalPathFilter) -> Self {
         self.link_paths = Some(filter);
+        self
+    }
+
+    /// Register a custom plain-text link matcher identified by `tag`.
+    ///
+    /// Matches run on visible rows rejoined across soft wraps, just like URLs, and arrive as
+    /// [`TerminalLinkKind::Custom`]`(tag)` with the matched text in [`TerminalLinkEvent::uri`].
+    /// Explicit OSC 8 hyperlinks and built-in URLs win where matches overlap.
+    pub fn link_pattern<S>(mut self, tag: u16, scanner: S) -> Self
+    where
+        S: crate::utils::hints::HintScanner + 'static,
+    {
+        self.link_patterns
+            .push(TerminalLinkPattern::new(tag, scanner));
+        self
+    }
+
+    /// Set the custom plain-text link matchers for this terminal.
+    ///
+    /// Replaces any patterns previously set on this builder. Use [`Self::link_pattern`] to append
+    /// individual matchers.
+    pub fn link_patterns(
+        mut self,
+        patterns: impl IntoIterator<Item = TerminalLinkPattern>,
+    ) -> Self {
+        self.link_patterns = patterns.into_iter().collect();
         self
     }
 

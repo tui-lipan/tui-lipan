@@ -28,8 +28,10 @@ The recommended starting point: a complete PTY terminal with automatic lifecycle
 | `scroll_wheel_multiplier` | `Option<u16>` | Scrollback rows per wheel tick, overriding the app-wide multiplier (default: `None`) |
 | `link_activation_mods` | `KeyMods` | Modifiers required for link activation (default: `KeyMods::CTRL`; extras allowed) |
 | `link_hover_style` | `StyleSlot` | Style for the link under a modified pointer (default: underline) |
-| `on_link_activate` | `Callback<TerminalLinkEvent>` | Modified click on an OSC 8 link, a detected URL, or a path accepted by `link_paths` |
+| `on_link_activate` | `Callback<TerminalLinkEvent>` | Modified click on an OSC 8 link, a detected URL, an accepted path, or a custom link pattern |
+| `on_link_hover` | `Callback<Option<TerminalLinkEvent>>` | Fires when the modifier-hovered link changes (`None` on leave) |
 | `link_paths` | `TerminalPathFilter` | Treat detected file paths the filter accepts as links (default: paths are not links) |
+| `link_pattern` / `link_patterns` | `(u16, HintScanner)` / `IntoIterator<Item = TerminalLinkPattern>` | Register custom plain-text link matchers reported as `TerminalLinkKind::Custom(tag)` |
 | `resize_debounce` | `Duration` | Trailing-edge PTY/screen resize delay (default: 16ms; zero is immediate) |
 | `style` | `Style` | Terminal content style |
 | `focusable` | `bool` | Accept focus (default: true) |
@@ -132,8 +134,10 @@ same live screen does not repeat the report. Paint-only updates also synchronize
 | `mouse_input_target` | `impl Into<Key>` | Stable child identity for an active right-button gesture on `Terminal` |
 | `link_activation_mods` | `KeyMods` | Modifiers required for link activation (default: `KeyMods::CTRL`; extras allowed) |
 | `link_hover_style` | `StyleSlot` | Style for the link under a modified pointer (default: underline) |
-| `on_link_activate` | `Callback<TerminalLinkEvent>` | Modified click on an OSC 8 link, a detected URL, or a path accepted by `link_paths` |
+| `on_link_activate` | `Callback<TerminalLinkEvent>` | Modified click on an OSC 8 link, a detected URL, an accepted path, or a custom link pattern |
+| `on_link_hover` | `Callback<Option<TerminalLinkEvent>>` | Fires when the modifier-hovered link changes (`None` on leave) |
 | `link_paths` | `TerminalPathFilter` | Treat detected file paths the filter accepts as links (default: paths are not links) |
+| `link_pattern` / `link_patterns` | `(u16, HintScanner)` / `IntoIterator<Item = TerminalLinkPattern>` | Register custom plain-text link matchers reported as `TerminalLinkKind::Custom(tag)` |
 | `on_selection` | `Callback<TerminalSelectionEvent>` | Selection and extracted text changed |
 | `on_context_menu` | `Callback<MouseEvent>` | Handles a right-button press inside the content area and owns the whole gesture |
 | `context_menu_policy` | `TerminalContextMenuPolicy` | Right-button routing on `Terminal` and `ManagedTerminal`. Defaults to `MenuFirst` |
@@ -259,20 +263,37 @@ Terminal::new()
 
 The default activation chord is Ctrl+left-click. `link_activation_mods(...)` changes the required
 modifiers; extra held modifiers are allowed. The callback receives a `TerminalLinkEvent` with the
-link target, its `TerminalLinkKind` (`Hyperlink`, `Url`, or `Path`), and the visible viewport
-row/column.
+link target, its `TerminalLinkKind` (`Hyperlink`, `Url`, `Path`, or `Custom(u16)`), and the visible
+viewport row/column.
 
 Moving the pointer over an activatable link with those modifiers held applies `link_hover_style`
 to the complete link; the default underlines it. The `link_hover_style`,
-`extend_link_hover_style`, and `inherit_link_hover_style` builders customize that feedback. Modifier
-state arrives on pointer events, so pressing Ctrl over an already stationary link applies the style
-on the next pointer movement rather than on the press itself.
+`extend_link_hover_style`, and `inherit_link_hover_style` builders customize that feedback. Install
+`on_link_hover` to observe hover transitions: it fires with `Some(event)` when the hovered link
+changes and `None` when the pointer leaves all links, releases the modifiers, leaves the surface,
+or the hovered link disappears; moving within the same link does not re-fire it. Modifier state
+also refreshes hover when modifier keys are pressed or released over a stationary pointer.
 
 Explicit OSC 8 destinations win, including labels whose visible text is not a URL. Otherwise the
 widget uses the built-in URL hint scanner, which recognizes allowed-scheme `http`, `https`, and
 `mailto` text and rejoins soft-wrapped rows before matching. The framework reports the destination;
 the application decides whether and how to open it. `tui_lipan::utils::open_url` is the
 scheme-restricted system-opener helper.
+
+Register application-specific plain-text links with `link_pattern(tag, scanner)` or
+`link_patterns(...)`, using the same `HintScanner` shape (`Fn(&str, &mut Vec<Range<usize>>)`) as
+`HintScan::custom`. Patterns run on the visible logical line under the pointer, rejoined across
+soft wraps, and report `TerminalLinkKind::Custom(tag)` with the matched text in `uri`:
+
+```rust
+const TICKET_TAG: u16 = 1;
+
+Terminal::new()
+    .screen(TerminalScreenHandle::new(screen))
+    .link_pattern(TICKET_TAG, scan_ticket_ids)
+    .on_link_hover(ctx.link().callback(Msg::HoverLink))
+    .on_link_activate(ctx.link().callback(Msg::OpenLink))
+```
 
 File paths are not links unless you install `link_paths`. The widget then also runs the path hint
 scanner, which accepts `./`, `../`, `~/`, rooted, drive-letter, and bare relative paths with a file

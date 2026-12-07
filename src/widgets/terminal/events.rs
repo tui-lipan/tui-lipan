@@ -55,6 +55,71 @@ pub enum TerminalLinkKind {
     /// A file path detected in plain text and accepted by the terminal's
     /// [`TerminalPathFilter`].
     Path,
+    /// A match from a custom link matcher registered with
+    /// [`Terminal::link_pattern`](crate::widgets::Terminal::link_pattern) or
+    /// [`Terminal::link_patterns`](crate::widgets::Terminal::link_patterns), identified by its
+    /// caller-provided tag.
+    Custom(u16),
+}
+
+/// A custom plain-text link matcher for [`Terminal`](crate::widgets::Terminal).
+///
+/// Mirrors [`HintScan::custom`](crate::utils::hints::HintScan::custom): a caller-chosen tag and a
+/// [`HintScanner`](crate::utils::hints::HintScanner) (such as `Fn(&str, &mut Vec<Range<usize>>)`)
+/// that appends half-open UTF-8 byte ranges for matches on one rejoined logical line. Matches
+/// behave like detected URLs and arrive as [`TerminalLinkKind::Custom`]`(tag)` with the matched
+/// text in [`TerminalLinkEvent::uri`].
+///
+/// Patterns compare by tag and scanner identity, like [`TerminalPathFilter`].
+#[derive(Clone)]
+pub struct TerminalLinkPattern {
+    tag: u16,
+    scanner: Rc<dyn crate::utils::hints::HintScanner>,
+}
+
+impl TerminalLinkPattern {
+    /// Create a custom link pattern identified by `tag`.
+    pub fn new<S>(tag: u16, scanner: S) -> Self
+    where
+        S: crate::utils::hints::HintScanner + 'static,
+    {
+        Self {
+            tag,
+            scanner: Rc::new(scanner),
+        }
+    }
+
+    /// Caller-provided tag reported in [`TerminalLinkKind::Custom`].
+    pub fn tag(&self) -> u16 {
+        self.tag
+    }
+
+    /// Append half-open UTF-8 byte ranges found in one logical line of text.
+    pub fn scan_line(&self, line: &str, out: &mut Vec<std::ops::Range<usize>>) {
+        self.scanner.scan_line(line, out);
+    }
+}
+
+impl crate::utils::hints::HintScanner for TerminalLinkPattern {
+    fn scan_line(&self, line: &str, out: &mut Vec<std::ops::Range<usize>>) {
+        self.scanner.scan_line(line, out);
+    }
+}
+
+impl PartialEq for TerminalLinkPattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.tag == other.tag && Rc::ptr_eq(&self.scanner, &other.scanner)
+    }
+}
+
+impl Eq for TerminalLinkPattern {}
+
+impl std::fmt::Debug for TerminalLinkPattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TerminalLinkPattern")
+            .field("tag", &self.tag)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Decides which file paths detected in terminal text are links.
@@ -95,18 +160,19 @@ impl std::fmt::Debug for TerminalPathFilter {
     }
 }
 
-/// Event emitted when the terminal activates a link under a modified click.
+/// Event emitted when a terminal link is activated or hovered under the link modifiers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TerminalLinkEvent {
-    /// The link target: an OSC 8 destination, a detected URL, or a detected path exactly as shown,
-    /// including any `:line` or `:line:column` suffix. [`Self::kind`] says which.
+    /// The link target: an OSC 8 destination, a detected URL, a detected path exactly as shown
+    /// (including any `:line` or `:line:column` suffix), or the text matched by a
+    /// [`TerminalLinkPattern`]. [`Self::kind`] says which.
     pub uri: Arc<str>,
     /// What the link was recognized as.
     pub kind: TerminalLinkKind,
-    /// Zero-based visible viewport row that was activated.
+    /// Zero-based visible viewport row under the pointer.
     pub row: usize,
-    /// Zero-based display column that was activated.
+    /// Zero-based display column under the pointer.
     pub col: usize,
 }
 

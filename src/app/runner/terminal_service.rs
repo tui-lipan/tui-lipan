@@ -25,6 +25,11 @@ impl<C: Component> AppRunner<C> {
             self.drag.clear();
             self.mouse.hovered = None;
             self.mouse.hovered_item_index = None;
+            #[cfg(feature = "terminal")]
+            crate::app::input::handlers::terminal::clear_link_hover(
+                &mut self.core.tree,
+                &mut self.mouse,
+            );
         }
         true
     }
@@ -76,7 +81,7 @@ impl<C: Component> AppRunner<C> {
         let Some((x, y)) = self.mouse.last_mouse.get() else {
             return false;
         };
-        let previous = self.mouse.terminal_link_hover_node;
+        let previous = self.mouse.terminal_link_hover.take();
         let (next, dirty) = crate::app::input::handlers::terminal::update_link_hover(
             &mut self.core.tree,
             previous,
@@ -87,8 +92,22 @@ impl<C: Component> AppRunner<C> {
                 mods,
             },
         );
-        self.mouse.terminal_link_hover_node = next;
+        self.mouse.terminal_link_hover = next;
         dirty
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(crate) fn refresh_live_terminals_detailed(
+        &mut self,
+    ) -> crate::core::node::LiveTerminalRefresh {
+        let refresh = self.core.tree.refresh_live_terminals_detailed();
+        if refresh.changed {
+            crate::app::input::handlers::terminal::reconcile_link_hover_state(
+                &self.core.tree,
+                &mut self.mouse,
+            );
+        }
+        refresh
     }
 
     #[cfg(feature = "terminal")]

@@ -9546,6 +9546,292 @@ fn ordinary_terminal_clicks_forward_after_the_focus_gesture() {
 }
 
 #[cfg(feature = "terminal")]
+fn scan_test_tags(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
+    let mut cursor = 0usize;
+    while let Some(rel) = line[cursor..].find("tag:") {
+        let start = cursor + rel;
+        let rest = &line[start + 4..];
+        let len = rest
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+            .count();
+        if len > 0 {
+            out.push(start..start + 4 + len);
+            cursor = start + 4 + len;
+        } else {
+            cursor = start + 4;
+        }
+    }
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn custom_link_patterns_hover_and_activate_across_soft_wraps() {
+    const TAG_ID: u16 = 7;
+
+    struct WrappedPatternSmoke {
+        activated: Rc<RefCell<Vec<crate::widgets::TerminalLinkEvent>>>,
+        hovered: Rc<RefCell<Vec<Option<crate::widgets::TerminalLinkEvent>>>>,
+    }
+
+    impl Component for WrappedPatternSmoke {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+        fn update(&mut self, _msg: (), _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let activated = self.activated.clone();
+            let hovered = self.hovered.clone();
+            let mut snapshot = crate::widgets::TerminalRenderSnapshot::from_parts(
+                "see tag:al\npha-1 and https://example.com/tag:beta-2",
+                vec![
+                    vec![Span::new("see tag:al")],
+                    vec![Span::new("pha-1 and https://example.com/tag:beta-2")],
+                ],
+                0,
+                0,
+                true,
+                crate::CaretShape::Block,
+                true,
+                2,
+                0,
+                0,
+                crate::widgets::MouseModeState::default(),
+                crate::widgets::TerminalKeyModes::default(),
+            );
+            snapshot.wrapped_rows = Arc::from([true, false]);
+            Terminal::new()
+                .snapshot(snapshot)
+                .width(Length::Flex(1))
+                .height(Length::Flex(1))
+                .link_pattern(TAG_ID, scan_test_tags)
+                .on_link_hover(Callback::new(move |event| {
+                    hovered.borrow_mut().push(event);
+                }))
+                .on_link_activate(Callback::new(move |event| {
+                    activated.borrow_mut().push(event);
+                }))
+                .into()
+        }
+    }
+
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let hovered = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = crate::TestBackend::new(WrappedPatternSmoke {
+        activated: activated.clone(),
+        hovered: hovered.clone(),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 45,
+        h: 3,
+    });
+    backend.render();
+
+    // Hover the wrapped custom match on its second row: both wrapped segments must underline.
+    backend
+        .send_mouse(MouseEvent {
+            x: 2,
+            y: 1,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("hover wrapped custom link");
+    let frame = backend.capture_frame();
+    assert!(
+        (4..10).all(|col| frame.cell(col, 0).modifiers.underline.is_some()),
+        "first wrapped segment of custom match is underlined"
+    );
+    assert!(
+        (0..5).all(|col| frame.cell(col, 1).modifiers.underline.is_some()),
+        "second wrapped segment of custom match is underlined"
+    );
+    assert_eq!(hovered.borrow().len(), 1);
+    assert_eq!(
+        hovered.borrow()[0]
+            .as_ref()
+            .map(|e| (e.kind, e.uri.as_ref())),
+        Some((
+            crate::widgets::TerminalLinkKind::Custom(TAG_ID),
+            "tag:alpha-1"
+        ))
+    );
+
+    // Moving onto the first row of the same wrapped link must NOT re-fire on_link_hover.
+    backend
+        .send_mouse(MouseEvent {
+            x: 5,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("move within same wrapped link");
+    assert_eq!(
+        hovered.borrow().len(),
+        1,
+        "moving across cells of the same link must not fire on_link_hover again"
+    );
+
+    // Activate the wrapped custom link.
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        backend
+            .send_mouse(MouseEvent {
+                x: 5,
+                y: 0,
+                kind,
+                mods: KeyMods::CTRL,
+            })
+            .expect("activate custom link");
+    }
+    assert_eq!(
+        activated.borrow().as_slice(),
+        &[crate::widgets::TerminalLinkEvent {
+            uri: Arc::from("tag:alpha-1"),
+            kind: crate::widgets::TerminalLinkKind::Custom(TAG_ID),
+            row: 0,
+            col: 5,
+        }]
+    );
+
+    // A built-in URL wins where a custom pattern overlaps inside it.
+    backend
+        .send_mouse(MouseEvent {
+            x: 32,
+            y: 1,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("hover overlapping url");
+    assert_eq!(hovered.borrow().len(), 2);
+    assert_eq!(
+        hovered.borrow()[1]
+            .as_ref()
+            .map(|e| (e.kind, e.uri.as_ref())),
+        Some((
+            crate::widgets::TerminalLinkKind::Url,
+            "https://example.com/tag:beta-2",
+        ))
+    );
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn on_link_hover_deduplicates_survives_rebuild_and_clears_on_content_change() {
+    const TAG_ID: u16 = 3;
+
+    #[derive(Clone)]
+    enum HoverMsg {
+        Hover(Option<crate::widgets::TerminalLinkEvent>),
+        ReplaceText(&'static str),
+    }
+
+    struct HoverLifecycleSmoke {
+        events: Rc<RefCell<Vec<Option<crate::widgets::TerminalLinkEvent>>>>,
+    }
+
+    impl Component for HoverLifecycleSmoke {
+        type Message = HoverMsg;
+        type Properties = ();
+        type State = &'static str;
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {
+            "tag:one and tag:two"
+        }
+
+        fn update(&mut self, msg: HoverMsg, ctx: &mut Context<Self>) -> Update {
+            match msg {
+                HoverMsg::Hover(event) => {
+                    self.events.borrow_mut().push(event);
+                    // Trigger a full view rebuild on every hover transition to ensure inline
+                    // pattern registration does not drop the active hover during reconciliation.
+                    Update::render()
+                }
+                HoverMsg::ReplaceText(text) => {
+                    ctx.state = text;
+                    Update::render()
+                }
+            }
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            Terminal::new()
+                .snapshot(terminal_link_snapshot(ctx.state))
+                .width(Length::Flex(1))
+                .height(Length::Flex(1))
+                .link_pattern(TAG_ID, scan_test_tags)
+                .on_link_hover(ctx.link().callback(HoverMsg::Hover))
+                .into()
+        }
+    }
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = crate::TestBackend::new(HoverLifecycleSmoke {
+        events: events.clone(),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 3,
+    });
+    backend.render();
+
+    // Enter first link -> fires Some(tag:one) and survives the view() rebuild triggered by Hover.
+    backend
+        .send_mouse(MouseEvent {
+            x: 1,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("enter first link");
+    backend
+        .send_mouse(MouseEvent {
+            x: 4,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("move within first link");
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(
+        events.borrow()[0].as_ref().map(|e| e.uri.as_ref()),
+        Some("tag:one")
+    );
+
+    // Move directly to second link -> fires Some(tag:two) with no spurious None in between.
+    backend
+        .send_mouse(MouseEvent {
+            x: 14,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("switch to second link");
+    assert_eq!(events.borrow().len(), 2);
+    assert_eq!(
+        events.borrow()[1].as_ref().map(|e| e.uri.as_ref()),
+        Some("tag:two")
+    );
+
+    // Replacing terminal text clears the hovered link and notifies None.
+    backend
+        .dispatch(HoverMsg::ReplaceText("nothing here"))
+        .expect("replace text");
+    backend.pump().expect("drain hover leave");
+    assert_eq!(events.borrow().len(), 3);
+    assert!(events.borrow()[2].is_none());
+}
+
+#[cfg(feature = "terminal")]
 struct ControlledTerminalSelectionSmoke {
     selection: crate::widgets::TerminalSelection,
     events: Rc<RefCell<Vec<crate::widgets::TerminalSelectionEvent>>>,

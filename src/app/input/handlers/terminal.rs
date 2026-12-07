@@ -17,8 +17,15 @@ use crate::widgets::{TerminalInputKind, TerminalPasteShortcutBehavior, encode_pa
 pub(crate) struct TerminalLinkHit {
     pub node_id: NodeId,
     pub event: TerminalLinkEvent,
-    pub spans: Arc<[HintSpan]>,
     pub callback: crate::callback::Callback<TerminalLinkEvent>,
+}
+
+/// A link hover resolved from one terminal cell.
+struct TerminalLinkHoverHit {
+    node_id: NodeId,
+    event: TerminalLinkEvent,
+    spans: Arc<[HintSpan]>,
+    on_link_hover: Option<crate::callback::Callback<Option<TerminalLinkEvent>>>,
 }
 
 /// Resolve a link press, including modifier and ancestor-capture policy.
@@ -34,6 +41,40 @@ pub(crate) fn modified_link_hit(tree: &NodeTree, mouse: MouseEvent) -> Option<Te
         return None;
     }
     link_hit_at_node(tree, hit, mouse)
+}
+
+/// Resolve a modifier-hovered link, including hover-only terminals.
+fn modified_link_hover_hit(tree: &NodeTree, mouse: MouseEvent) -> Option<TerminalLinkHoverHit> {
+    let hit = tree.hit_test(mouse.x as i16, mouse.y as i16)?;
+    let NodeKind::Terminal(term) = &tree.node(hit).kind else {
+        return None;
+    };
+    if term.on_link_activate.is_none() && term.on_link_hover.is_none() {
+        return None;
+    }
+    if !mods_contain(term.link_activation_mods, mouse.mods)
+        || crate::app::input::mouse::ancestor_mouse_region_captures_mods(tree, hit, mouse.mods)
+    {
+        return None;
+    }
+    let content = terminal_mouse_content_rect(tree, hit)?;
+    if !content.contains(mouse.x as i16, mouse.y as i16) {
+        return None;
+    }
+    let row = usize::from(mouse.y.saturating_sub(content.y.max(0) as u16));
+    let col = usize::from(mouse.x.saturating_sub(content.x.max(0) as u16));
+    let (uri, kind, spans) = terminal_link_at(term, row, col)?;
+    Some(TerminalLinkHoverHit {
+        node_id: hit,
+        event: TerminalLinkEvent {
+            uri,
+            kind,
+            row,
+            col,
+        },
+        spans,
+        on_link_hover: term.on_link_hover.clone(),
+    })
 }
 
 /// Resolve a release against the same terminal that owned the press.
@@ -55,7 +96,7 @@ pub(crate) fn link_hit_at_node(
     }
     let row = usize::from(mouse.y.saturating_sub(content.y.max(0) as u16));
     let col = usize::from(mouse.x.saturating_sub(content.x.max(0) as u16));
-    let (uri, kind, spans) = terminal_link_at(term, row, col)?;
+    let (uri, kind, _spans) = terminal_link_at(term, row, col)?;
     Some(TerminalLinkHit {
         node_id,
         event: TerminalLinkEvent {
@@ -64,7 +105,6 @@ pub(crate) fn link_hit_at_node(
             row,
             col,
         },
-        spans,
         callback,
     })
 }
@@ -74,9 +114,31 @@ fn terminal_link_at(
     row: usize,
     col: usize,
 ) -> Option<(Arc<str>, TerminalLinkKind, Arc<[HintSpan]>)> {
-    if let Some(clicked) = term.hyperlinks.iter().find(|link| link.contains(row, col)) {
-        let mut related = term
-            .hyperlinks
+    terminal_link_at_parts(
+        &term.text,
+        &term.wrapped_rows,
+        &term.hyperlinks,
+        term.viewport_cols,
+        term.link_paths.as_ref(),
+        &term.link_patterns,
+        row,
+        col,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn terminal_link_at_parts(
+    text: &str,
+    wrapped_rows: &[bool],
+    hyperlinks: &[crate::widgets::TerminalHyperlink],
+    viewport_cols: usize,
+    link_paths: Option<&crate::widgets::TerminalPathFilter>,
+    link_patterns: &[crate::widgets::TerminalLinkPattern],
+    row: usize,
+    col: usize,
+) -> Option<(Arc<str>, TerminalLinkKind, Arc<[HintSpan]>)> {
+    if let Some(clicked) = hyperlinks.iter().find(|link| link.contains(row, col)) {
+        let mut related = hyperlinks
             .iter()
             .filter(|link| link.uri == clicked.uri)
             .collect::<Vec<_>>();
@@ -85,12 +147,24 @@ fn terminal_link_at(
             .iter()
             .position(|link| std::ptr::eq(*link, clicked))?;
         let mut first = clicked_index;
-        while first > 0 && hyperlink_spans_connect(term, related[first - 1], related[first]) {
+        while first > 0
+            && hyperlink_spans_connect(
+                viewport_cols,
+                wrapped_rows,
+                related[first - 1],
+                related[first],
+            )
+        {
             first -= 1;
         }
         let mut last = clicked_index + 1;
         while last < related.len()
-            && hyperlink_spans_connect(term, related[last - 1], related[last])
+            && hyperlink_spans_connect(
+                viewport_cols,
+                wrapped_rows,
+                related[last - 1],
+                related[last],
+            )
         {
             last += 1;
         }
@@ -109,11 +183,15 @@ fn terminal_link_at(
         ));
     }
 
-    let matched = HintScan::new()
-        .paths(term.link_paths.is_some())
-        .file_names(term.link_paths.is_some())
-        .git_shas(false)
-        .scan_wrapped(&term.text, &term.wrapped_rows)
+    let mut scan = HintScan::new()
+        .paths(link_paths.is_some())
+        .file_names(link_paths.is_some())
+        .git_shas(false);
+    for pattern in link_patterns {
+        scan = scan.custom(pattern.tag(), pattern.clone());
+    }
+    let matched = scan
+        .scan_wrapped_row(text, wrapped_rows, row)
         .into_iter()
         .find(|matched| {
             matched
@@ -123,21 +201,18 @@ fn terminal_link_at(
         })?;
     let kind = match matched.kind {
         HintKind::Url => TerminalLinkKind::Url,
-        HintKind::Path
-            if term
-                .link_paths
-                .as_ref()
-                .is_some_and(|filter| filter.accepts(&matched.text)) =>
-        {
+        HintKind::Path if link_paths.is_some_and(|filter| filter.accepts(&matched.text)) => {
             TerminalLinkKind::Path
         }
+        HintKind::Custom(tag) => TerminalLinkKind::Custom(tag),
         _ => return None,
     };
     Some((matched.text.into(), kind, matched.spans.into()))
 }
 
 fn hyperlink_spans_connect(
-    term: &crate::widgets::internal::TerminalNode,
+    viewport_cols: usize,
+    wrapped_rows: &[bool],
     left: &crate::widgets::TerminalHyperlink,
     right: &crate::widgets::TerminalHyperlink,
 ) -> bool {
@@ -145,9 +220,9 @@ fn hyperlink_spans_connect(
         return left.end_col == right.start_col;
     }
     right.row == left.row + 1
-        && left.end_col == term.viewport_cols
+        && left.end_col == viewport_cols
         && right.start_col == 0
-        && term.wrapped_rows.get(left.row).copied().unwrap_or(false)
+        && wrapped_rows.get(left.row).copied().unwrap_or(false)
 }
 
 fn mods_contain(required: KeyMods, actual: KeyMods) -> bool {
@@ -157,38 +232,119 @@ fn mods_contain(required: KeyMods, actual: KeyMods) -> bool {
         && (!required.super_key || actual.super_key)
 }
 
-/// Update the one terminal link painted as modifier-hovered.
+/// Update the one terminal link painted as modifier-hovered and notify `on_link_hover` on change.
 pub(crate) fn update_link_hover(
     tree: &mut NodeTree,
-    previous: Option<NodeId>,
+    previous: Option<crate::app::interaction_state::TerminalLinkHoverState>,
     mouse: MouseEvent,
-) -> (Option<NodeId>, bool) {
-    let next = modified_link_hit(tree, mouse);
-    let next_id = next.as_ref().map(|hit| hit.node_id);
+) -> (
+    Option<crate::app::interaction_state::TerminalLinkHoverState>,
+    bool,
+) {
+    let next = modified_link_hover_hit(tree, mouse).map(|hit| {
+        let hover = TerminalLinkHover {
+            uri: hit.event.uri.clone(),
+            kind: hit.event.kind,
+            spans: hit.spans,
+        };
+        (
+            crate::app::interaction_state::TerminalLinkHoverState {
+                node_id: hit.node_id,
+                hover,
+                on_link_hover: hit.on_link_hover,
+            },
+            hit.event,
+        )
+    });
+    let next_id = next.as_ref().map(|(state, _)| state.node_id);
     let mut dirty = false;
 
-    if let Some(previous) = previous.filter(|previous| Some(*previous) != next_id)
-        && tree.is_valid(previous)
-        && let NodeKind::Terminal(term) = &mut tree.node_mut(previous).kind
+    if let Some(previous) = previous
+        .as_ref()
+        .filter(|previous| Some(previous.node_id) != next_id)
+        && tree.is_valid(previous.node_id)
+        && let NodeKind::Terminal(term) = &mut tree.node_mut(previous.node_id).kind
     {
         dirty |= term.link_hover.take().is_some();
     }
 
-    if let Some(hit) = next {
-        let hover = TerminalLinkHover {
-            uri: hit.event.uri,
-            kind: hit.event.kind,
-            spans: hit.spans,
-        };
-        if let NodeKind::Terminal(term) = &mut tree.node_mut(hit.node_id).kind
-            && term.link_hover.as_ref() != Some(&hover)
-        {
-            term.link_hover = Some(hover);
-            dirty = true;
+    if let Some((next_state, _)) = next.as_ref()
+        && let NodeKind::Terminal(term) = &mut tree.node_mut(next_state.node_id).kind
+        && term.link_hover.as_ref() != Some(&next_state.hover)
+    {
+        term.link_hover = Some(next_state.hover.clone());
+        dirty = true;
+    }
+
+    match (&previous, &next) {
+        (Some(prev), Some((next_state, next_event))) if prev.node_id == next_state.node_id => {
+            if prev.hover != next_state.hover {
+                if let Some(cb) = &next_state.on_link_hover {
+                    cb.emit(Some(next_event.clone()));
+                } else if let Some(cb) = &prev.on_link_hover {
+                    cb.emit(None);
+                }
+            }
+        }
+        _ => {
+            if let Some(prev) = &previous
+                && let Some(cb) = &prev.on_link_hover
+            {
+                cb.emit(None);
+            }
+            if let Some((next_state, next_event)) = &next
+                && let Some(cb) = &next_state.on_link_hover
+            {
+                cb.emit(Some(next_event.clone()));
+            }
         }
     }
 
-    (next_id, dirty)
+    (next.map(|(state, _)| state), dirty)
+}
+
+/// Drop any active terminal link hover and notify its callback.
+pub(crate) fn clear_link_hover(
+    tree: &mut NodeTree,
+    state: &mut crate::app::interaction_state::MouseTrackingState,
+) -> bool {
+    let Some(previous) = state.terminal_link_hover.take() else {
+        return false;
+    };
+    let dirty = if tree.is_valid(previous.node_id)
+        && let NodeKind::Terminal(term) = &mut tree.node_mut(previous.node_id).kind
+    {
+        term.link_hover.take().is_some()
+    } else {
+        false
+    };
+    if let Some(cb) = &previous.on_link_hover {
+        cb.emit(None);
+    }
+    dirty
+}
+
+/// Clear stored hover state if reconciliation or a live screen update removed the hovered link.
+pub(crate) fn reconcile_link_hover_state(
+    tree: &NodeTree,
+    state: &mut crate::app::interaction_state::MouseTrackingState,
+) -> bool {
+    let Some(active) = state.terminal_link_hover.as_mut() else {
+        return false;
+    };
+    if tree.is_valid(active.node_id)
+        && let NodeKind::Terminal(term) = &tree.node(active.node_id).kind
+        && term.link_hover.as_ref() == Some(&active.hover)
+    {
+        active.on_link_hover = term.on_link_hover.clone();
+        return false;
+    }
+    if let Some(previous) = state.terminal_link_hover.take()
+        && let Some(cb) = &previous.on_link_hover
+    {
+        cb.emit(None);
+    }
+    true
 }
 
 /// Handle keyboard input for a focused Terminal node.

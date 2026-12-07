@@ -233,16 +233,7 @@ pub(crate) fn release_pointer_hover(
 ) -> bool {
     let toast_dirty = overlays.set_hovered_toast(None);
     #[cfg(feature = "terminal")]
-    let link_dirty = {
-        let previous = state.terminal_link_hover_node.take();
-        if let Some(id) = previous.filter(|id| tree.is_valid(*id))
-            && let NodeKind::Terminal(term) = &mut tree.node_mut(id).kind
-        {
-            term.link_hover.take().is_some()
-        } else {
-            false
-        }
-    };
+    let link_dirty = crate::app::input::handlers::terminal::clear_link_hover(tree, state);
     #[cfg(not(feature = "terminal"))]
     let link_dirty = false;
     let width_lock_cleared = if let Some(id) = state.hovered.filter(|id| tree.is_valid(*id))

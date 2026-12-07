@@ -953,6 +953,11 @@ impl<C: Component> AppRunner<C> {
         self.mouse.hovered = self.mouse.hovered.filter(|id| self.core.tree.is_valid(*id));
         self.refresh_active_selection_drag_from_last_pointer();
         self.refresh_hover_from_last_mouse();
+        #[cfg(feature = "terminal")]
+        crate::app::input::handlers::terminal::reconcile_link_hover_state(
+            &self.core.tree,
+            &mut self.mouse,
+        );
         self.prune_widget_caches_if_needed();
 
         // Tree structure changed - rebuild the JoinIndex for frame adjacency lookups.
@@ -1006,7 +1011,7 @@ impl<C: Component> AppRunner<C> {
             return screen.draw_expanded_transcript(self);
         }
 
-        let refresh = self.core.tree.refresh_live_terminals_detailed();
+        let refresh = self.refresh_live_terminals_detailed();
         self.emit_terminal_focus_change();
         if !refresh.visual_changed {
             return Ok(());
@@ -1072,7 +1077,7 @@ impl<C: Component> AppRunner<C> {
         let frame_area = screen.area();
         #[cfg(feature = "terminal")]
         let plan = {
-            let refresh = self.core.tree.refresh_live_terminals_detailed();
+            let refresh = self.refresh_live_terminals_detailed();
             self.emit_terminal_focus_change();
             self.plan_live_damage(&refresh, &damage, frame_area)
         };
@@ -1164,7 +1169,7 @@ impl<C: Component> AppRunner<C> {
         // still has to reach the buffer. Draw modes that have no use for *which* rows moved discard
         // the detail here, so no caller has to remember the refresh.
         #[cfg(feature = "terminal")]
-        let _refresh = self.core.tree.refresh_live_terminals_detailed();
+        let _refresh = self.refresh_live_terminals_detailed();
         #[cfg(feature = "terminal")]
         self.emit_terminal_focus_change();
         #[cfg(not(feature = "terminal"))]

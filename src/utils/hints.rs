@@ -184,36 +184,63 @@ impl HintScan {
             while last + 1 < rows.len() && wrapped_rows.get(last).copied().unwrap_or(false) {
                 last += 1;
             }
-            let group = &rows[first..=last];
-            let line = if group.len() == 1 {
-                Cow::Borrowed(group[0])
-            } else {
-                Cow::Owned(group.concat())
-            };
-
-            let mut ranges: Vec<(Range<usize>, HintKind)> = Vec::new();
-            for (kind, scanner) in &self.scanners {
-                let mut found = Vec::new();
-                scanner.scan_line(&line, &mut found);
-                for range in found {
-                    push_range(&mut ranges, &line, range, *kind);
-                }
-            }
-            if self.file_names {
-                for range in file_name_ranges(&line) {
-                    push_range(&mut ranges, &line, range, HintKind::Path);
-                }
-            }
-            ranges.sort_by_key(|(range, _)| (range.start, range.end));
-            output.extend(
-                ranges
-                    .into_iter()
-                    .filter_map(|(range, kind)| hint_match(group, first, &line, range, kind)),
-            );
+            output.extend(self.scan_logical_line(&rows[first..=last], first));
             first = last + 1;
         }
         output.sort_by_key(|matched| (matched.row(), matched.start_col(), matched.end_col()));
         output
+    }
+
+    /// Scan only the soft-wrapped logical line containing `target_row`.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn scan_wrapped_row(
+        &self,
+        text: &str,
+        wrapped_rows: &[bool],
+        target_row: usize,
+    ) -> Vec<HintMatch> {
+        let rows: Vec<&str> = text.split('\n').collect();
+        if target_row >= rows.len() {
+            return Vec::new();
+        }
+        let mut first = target_row;
+        while first > 0 && wrapped_rows.get(first - 1).copied().unwrap_or(false) {
+            first -= 1;
+        }
+        let mut last = target_row;
+        while last + 1 < rows.len() && wrapped_rows.get(last).copied().unwrap_or(false) {
+            last += 1;
+        }
+        let mut output = self.scan_logical_line(&rows[first..=last], first);
+        output.sort_by_key(|matched| (matched.row(), matched.start_col(), matched.end_col()));
+        output
+    }
+
+    fn scan_logical_line(&self, group: &[&str], first: usize) -> Vec<HintMatch> {
+        let line = if group.len() == 1 {
+            Cow::Borrowed(group[0])
+        } else {
+            Cow::Owned(group.concat())
+        };
+
+        let mut ranges: Vec<(Range<usize>, HintKind)> = Vec::new();
+        for (kind, scanner) in &self.scanners {
+            let mut found = Vec::new();
+            scanner.scan_line(&line, &mut found);
+            for range in found {
+                push_range(&mut ranges, &line, range, *kind);
+            }
+        }
+        if self.file_names {
+            for range in file_name_ranges(&line) {
+                push_range(&mut ranges, &line, range, HintKind::Path);
+            }
+        }
+        ranges.sort_by_key(|(range, _)| (range.start, range.end));
+        ranges
+            .into_iter()
+            .filter_map(|(range, kind)| hint_match(group, first, &line, range, kind))
+            .collect()
     }
 
     fn set_builtin<F>(&mut self, kind: HintKind, on: bool, scanner: F)
