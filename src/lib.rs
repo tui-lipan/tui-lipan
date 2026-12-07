@@ -52,6 +52,7 @@ pub mod host;
 pub mod input;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
+pub mod program_resume;
 pub mod ui_snapshot;
 
 mod clipboard;
@@ -385,22 +386,22 @@ pub use crate::widgets::{
     ForwardedMouseEvent, GraphicsDamage, HistoryRead, HistoryReadError, HistoryReadFrame,
     HistoryReadRow, HistoryReadStep, KittyKeyboardFlags, ManagedTerminal, ManagedTerminalProps,
     ManagedTerminalStatus, ModifyOtherKeys, MouseEncoding, MouseMode, MouseModeState,
-    MouseReportError, MouseReportGeometry, PresentedTerminal, ProgramStatusCause,
-    ProgramStatusEvent, ProgramStatusRecord, ProgramStatusSnapshot, ProgramStatusState,
-    ScrollbackLineage, SemanticMark, SemanticMarkKind, Terminal, TerminalBuffer, TerminalCellSize,
-    TerminalClipboardEvent, TerminalClipboardTarget, TerminalColorPalette, TerminalCommandPhase,
-    TerminalContextMenuPolicy, TerminalCopyMode, TerminalDamage, TerminalDecoration,
-    TerminalHyperlink, TerminalInputEvent, TerminalInputKind, TerminalKeyEncoder, TerminalKeyModes,
-    TerminalLinkEvent, TerminalLinkKind, TerminalLogicalLine, TerminalMutation, TerminalPasteEvent,
-    TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalPos,
-    TerminalPresentationSubscription, TerminalPty, TerminalPtyConfig, TerminalPtyError,
-    TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats, TerminalRenderSnapshot,
-    TerminalScreen, TerminalScreenHandle, TerminalSelection, TerminalSelectionEvent,
-    TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition, TerminalUnderline,
-    TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource, absolute_line,
-    encode_mouse_event, encode_paste, focus_sequences, from_viewport, key_event_to_bytes,
-    mouse_event_to_bytes, paste_sequences, rebase_selection, terminal_selection_text, to_viewport,
-    viewport_row,
+    MouseReportError, MouseReportGeometry, PresentedTerminal, ProgramResumeEvent,
+    ProgramStatusCause, ProgramStatusEvent, ProgramStatusRecord, ProgramStatusSnapshot,
+    ProgramStatusState, ScrollbackLineage, SemanticMark, SemanticMarkKind, Terminal,
+    TerminalBuffer, TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget,
+    TerminalColorPalette, TerminalCommandPhase, TerminalContextMenuPolicy, TerminalCopyMode,
+    TerminalDamage, TerminalDecoration, TerminalHyperlink, TerminalInputEvent, TerminalInputKind,
+    TerminalKeyEncoder, TerminalKeyModes, TerminalLinkEvent, TerminalLinkKind, TerminalLogicalLine,
+    TerminalMutation, TerminalPasteEvent, TerminalPasteShortcutBehavior, TerminalPathFilter,
+    TerminalPos, TerminalPresentationSubscription, TerminalPty, TerminalPtyConfig,
+    TerminalPtyError, TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats,
+    TerminalRenderSnapshot, TerminalScreen, TerminalScreenHandle, TerminalSelection,
+    TerminalSelectionEvent, TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition,
+    TerminalUnderline, TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource,
+    absolute_line, encode_mouse_event, encode_paste, focus_sequences, from_viewport,
+    key_event_to_bytes, mouse_event_to_bytes, paste_sequences, rebase_selection,
+    terminal_selection_text, to_viewport, viewport_row,
 };
 #[cfg(feature = "big-text")]
 pub use crate::widgets::{BigFont, BigText, GlyphLayout, Shadow};

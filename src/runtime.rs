@@ -349,6 +349,7 @@ where
             host_cell: Default::default(),
             host_surface_limit: Default::default(),
             host_drag_and_drop: Rc::default(),
+            program_resume_host: Default::default(),
             #[cfg(feature = "devtools")]
             devtools_metrics,
             pending_ui_snapshot,

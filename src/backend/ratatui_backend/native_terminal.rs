@@ -545,6 +545,8 @@ impl<W: io::Write> HostBackend<W> {
     }
 
     pub(crate) fn invalidate_host_state(&mut self) {
+        // Whatever ran in our place may have reported its own resume command.
+        crate::program_resume::reporter::host_forgot();
         self.title = None;
         self.pending_title = None;
         #[cfg(feature = "terminal-images")]
@@ -1433,6 +1435,14 @@ impl TerminalGuard {
     }
 }
 
+/// Write a program resume change the app made in its last update, typically the `clear` of a
+/// user quitting, which no frame carried.
+fn flush_program_resume_for_exit(out: &mut impl io::Write) {
+    if let Some(report) = crate::program_resume::reporter::take_output() {
+        let _ = out.write_all(&report).and_then(|()| out.flush());
+    }
+}
+
 /// Withdraw the app's drag-and-drop registrations before the terminal goes back to the shell.
 fn withdraw_drag_and_drop(out: &mut impl io::Write) {
     let withdraw = crate::dnd::host::withdraw_for_exit();
@@ -1482,6 +1492,7 @@ impl Drop for TerminalGuard {
             self.theme_notifications = false;
         }
         flush_pending_terminal_responses_on_exit();
+        flush_program_resume_for_exit(&mut self.stdout);
         withdraw_drag_and_drop(&mut self.stdout);
         let mut executor = CrosstermTransitionExecutor::new(&mut self.stdout);
         let plan = exit_plan(

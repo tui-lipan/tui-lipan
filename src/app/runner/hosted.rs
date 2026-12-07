@@ -912,6 +912,38 @@ mod tests {
         assert_eq!(app.advance().unwrap(), Wait::Idle, "nothing shows it");
     }
 
+    /// OSC 7577 belongs to a native terminal. A hosted app asking for it has nothing to write, so
+    /// the request must not keep its host, or any other window in the process, awake.
+    #[test]
+    fn a_program_resume_request_does_not_keep_a_hosted_app_awake() {
+        struct Resumable;
+        impl Component for Resumable {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _: &()) {}
+
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                ctx.set_program_resume(crate::program_resume::ProgramResume::new(["resumable"]));
+                Update::none()
+            }
+
+            fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _: &Context<Self>) -> Element {
+                VStack::new().into()
+            }
+        }
+
+        let mut app = host(Resumable);
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        assert_eq!(app.advance().unwrap(), Wait::Idle);
+    }
+
     #[test]
     fn a_host_can_request_one_full_frame_without_a_resize() {
         let mut app = host(Typist::default());

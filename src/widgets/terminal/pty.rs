@@ -122,6 +122,9 @@ fn configure_env(
     for key in env_remove {
         builder.env_remove(key.as_ref());
     }
+    // A program resume token belongs to the one terminal that issued it, never to a terminal
+    // nested inside it; a pane gets its own through `program_resume_token`.
+    builder.env_remove(crate::program_resume::TOKEN_ENV);
     builder.env("TERM", term);
     for (key, value) in env {
         builder.env(key.as_ref(), value.as_ref());
@@ -242,6 +245,17 @@ impl TerminalPtyConfig {
     pub fn flow_control(mut self, enabled: bool) -> Self {
         self.flow_control = enabled;
         self
+    }
+
+    /// Give the child `token` as [`TOKEN_ENV`](crate::program_resume::TOKEN_ENV), announcing
+    /// program resume support (OSC 7577).
+    ///
+    /// Without this the child has no token, whatever this process inherited: a token is never
+    /// passed through to a nested terminal. Verify the child's reports by giving the same token to
+    /// [`TerminalScreen::set_program_resume_token`](super::TerminalScreen::set_program_resume_token),
+    /// and generate a new one for every spawn.
+    pub fn program_resume_token(self, token: &crate::program_resume::ProgramResumeToken) -> Self {
+        self.env(crate::program_resume::TOKEN_ENV, token.expose())
     }
 
     /// Keep the host's multiplexer markers in the child environment.
@@ -1249,8 +1263,24 @@ mod tests {
         let mut builder = CommandBuilder::new("/bin/sh");
         builder.env("TMUX", "/tmp/fake,1,0");
         builder.env("STY", "1234.pts-0.host");
+        builder.env(
+            crate::program_resume::TOKEN_ENV,
+            "outer-terminal-token-value",
+        );
 
-        let config = TerminalPtyConfig::new("/bin/sh");
+        // Keeping the multiplexer markers never keeps the enclosing terminal's resume token.
+        let config = TerminalPtyConfig::new("/bin/sh").inherit_multiplexer_env(true);
+        configure_env(
+            &mut builder,
+            "xterm-256color",
+            &config.env_remove,
+            &config.env,
+        );
+        assert_eq!(builder.get_env(crate::program_resume::TOKEN_ENV), None);
+        assert!(builder.get_env("TMUX").is_some());
+
+        let own = crate::program_resume::ProgramResumeToken::generate().unwrap();
+        let config = TerminalPtyConfig::new("/bin/sh").program_resume_token(&own);
         configure_env(
             &mut builder,
             "xterm-256color",
@@ -1258,6 +1288,10 @@ mod tests {
             &config.env,
         );
 
+        assert_eq!(
+            builder.get_env(crate::program_resume::TOKEN_ENV),
+            Some(std::ffi::OsStr::new(own.expose()))
+        );
         assert_eq!(builder.get_env("TMUX"), None);
         assert_eq!(builder.get_env("STY"), None);
         assert_eq!(

@@ -150,6 +150,9 @@ impl ProcessSpec {
         if let Some(cwd) = &self.cwd {
             command.current_dir(cwd);
         }
+        // The terminal's resume token is this process's to report with. A child that had it could
+        // register itself to be started in this process's place.
+        command.env_remove(crate::program_resume::TOKEN_ENV);
         for (key, value) in &self.env {
             command.env(key.as_ref(), value.as_ref());
         }
