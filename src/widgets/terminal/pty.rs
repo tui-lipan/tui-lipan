@@ -942,11 +942,13 @@ fn unix_wait_readable(fd: RawFd, wake: &ReaderWake, active: &AtomicBool) -> PtyR
     let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
     if rc > 0 {
         let [master, woken] = fds;
-        if woken.revents != 0 {
-            wake.drain();
-        }
+        // Output first. A wake stays pending until the master is drained, so the reader still
+        // answers it (an exit to claim, say) once nothing is left to read.
         if master.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
             return PtyReadiness::Readable;
+        }
+        if woken.revents != 0 {
+            wake.drain();
         }
         // `POLLNVAL` means the master is no longer a valid descriptor: it would be signalled again
         // immediately, so reporting it as idle would spin.
@@ -1398,6 +1400,31 @@ mod tests {
                 if let TerminalPtyEvent::Exited(code) = event {
                     let _ = sender.send(code);
                 }
+            },
+        )
+        .expect("spawn");
+        assert_eq!(receiver.recv_timeout(EXIT_DRAIN_GRACE / 2), Ok(7));
+    }
+
+    /// The same, when the shell's last output and its exit reach the reader together.
+    #[test]
+    fn an_exit_right_after_output_is_reported_promptly_while_a_background_job_holds_the_pty() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let first = AtomicBool::new(true);
+        let _pty = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg("trap '' HUP; sleep 3 & echo first; sleep 0.1; echo last; exit 7"),
+            move |event| match event {
+                // Still delivering the first line when the shell writes its last and exits, so
+                // the reader finds both waiting at once.
+                TerminalPtyEvent::Output(_) if first.swap(false, Ordering::Relaxed) => {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                TerminalPtyEvent::Exited(code) => {
+                    let _ = sender.send(code);
+                }
+                _ => {}
             },
         )
         .expect("spawn");
