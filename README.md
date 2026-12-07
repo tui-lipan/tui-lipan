@@ -62,7 +62,7 @@ does not have to be a fight.
 
 ```toml
 [dependencies]
-tui-lipan = "0.52"
+tui-lipan = "0.53"
 ```
 
 ```rust
@@ -256,7 +256,7 @@ composing them into their own `Component`s, which keeps the public API free of
 To build without the system clipboard dependency:
 
 ```toml
-tui-lipan = { version = "0.52", default-features = false }
+tui-lipan = { version = "0.53", default-features = false }
 ```
 
 For smaller shipping binaries, use the size-optimized profile:
