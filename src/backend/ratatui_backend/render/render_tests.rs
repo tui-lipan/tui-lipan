@@ -6570,4 +6570,82 @@ mod modal_backdrop_spotlight {
         assert_eq!(nested.cell(1, 0).bg, once_dimmed.cell(1, 0).bg);
         assert_eq!(nested.cell(11, 0).bg, once_dimmed.cell(11, 0).bg);
     }
+
+    #[test]
+    fn upper_modal_can_spotlight_keyed_widget_inside_earlier_modal() {
+        struct NestedOverlaySpotlight {
+            show_upper: bool,
+        }
+
+        impl Component for NestedOverlaySpotlight {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+            fn update(&mut self, _msg: (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                let widget_style = Style::new().bg(PANE_BG).fg(PANE_FG);
+                let settings_body = HStack::new()
+                    .child(
+                        VStack::new()
+                            .style(widget_style)
+                            .child(Text::new("KEEP").style(widget_style))
+                            .key("settings-target"),
+                    )
+                    .child(
+                        VStack::new()
+                            .style(widget_style)
+                            .child(Text::new("DIMS").style(widget_style))
+                            .key("settings-neighbour"),
+                    );
+                let mut root = ZStack::new().child(VStack::new()).child(
+                    Modal::new()
+                        .width(Length::Px(16))
+                        .height(Length::Px(6))
+                        .border(false)
+                        .padding(0)
+                        .child(settings_body)
+                        .key("settings-modal"),
+                );
+                if self.show_upper {
+                    root = root.child(
+                        Modal::new()
+                            .width(Length::Px(4))
+                            .height(Length::Px(2))
+                            .border(false)
+                            .padding(0)
+                            .backdrop_style(Style::new().dim_by(0.5))
+                            .spotlight([Key::from("settings-target")])
+                            .child(Text::new("OK"))
+                            .key("confirm-modal"),
+                    );
+                }
+                root.into()
+            }
+        }
+
+        let render_case = |show_upper: bool| {
+            let mut backend =
+                crate::test_backend::TestBackend::new(NestedOverlaySpotlight { show_upper });
+            backend.set_viewport(VIEWPORT);
+            backend.render();
+            backend.capture_frame()
+        };
+
+        let lower_only = render_case(false);
+        let with_upper = render_case(true);
+
+        // Modal 1 is 16x6 centered in 20x8 -> x=2..18, y=1..7.
+        // Modal 2 is 4x2 centered at x=8..12, y=3..5, leaving row y=1 unobstructed.
+        // Spotlit widget ("settings-target") sits in x=2..10, y=1..7; neighbour sits in x=10..18.
+        assert_eq!(with_upper.cell(3, 1).bg, lower_only.cell(3, 1).bg);
+        assert_eq!(with_upper.cell(3, 1).fg, lower_only.cell(3, 1).fg);
+        assert_ne!(with_upper.cell(11, 1).bg, lower_only.cell(11, 1).bg);
+        assert_ne!(with_upper.cell(11, 1).fg, lower_only.cell(11, 1).fg);
+    }
 }

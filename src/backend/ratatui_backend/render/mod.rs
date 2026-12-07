@@ -3227,22 +3227,25 @@ fn resolve_overlay_spotlight_rects(
         return Vec::new();
     }
 
-    let mut stack: Vec<(NodeId, Rect, RenderOffset)> = Vec::new();
+    let is_overlay_root = |child: NodeId| tree.overlay_roots().iter().any(|o| o.id == child);
+
+    let mut stack: Vec<(NodeId, Rect, RenderOffset, bool)> = Vec::new();
     for earlier in &overlays[..overlay_index] {
         if tree.is_valid(earlier.id) {
             stack.push((
                 earlier.id,
                 content_rect,
                 overlay_slide_offset(tree, earlier),
+                true,
             ));
         }
     }
     if tree.is_valid(initial_root) && !overlay_nodes.contains(&initial_root) {
-        stack.push((initial_root, content_rect, RenderOffset::ZERO));
+        stack.push((initial_root, content_rect, RenderOffset::ZERO, false));
     }
 
     let mut rects = Vec::new();
-    while let Some((id, clip, offset)) = stack.pop() {
+    while let Some((id, clip, offset, in_overlay)) = stack.pop() {
         if !tree.is_valid(id) || clip.is_empty() {
             continue;
         }
@@ -3285,13 +3288,20 @@ fn resolve_overlay_spotlight_rects(
             continue;
         }
         for &child in node.children.iter().rev() {
-            if tree.is_valid(child)
-                && !overlay_nodes.contains(&child)
-                && node.kind.root_portal_content() != Some(child)
-                && node.kind.drag_preview_child() != Some(child)
+            if !tree.is_valid(child)
+                || node.kind.root_portal_content() == Some(child)
+                || node.kind.drag_preview_child() == Some(child)
             {
-                stack.push((child, child_clip, offset));
+                continue;
             }
+            if in_overlay {
+                if is_overlay_root(child) {
+                    continue;
+                }
+            } else if overlay_nodes.contains(&child) {
+                continue;
+            }
+            stack.push((child, child_clip, offset, in_overlay));
         }
     }
     rects
