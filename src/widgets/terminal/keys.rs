@@ -280,7 +280,7 @@ mod legacy {
                 if key.mods.ctrl {
                     // Ctrl+C is SIGINT on any layout: a key that types no Latin letter takes the
                     // control code of the key a US layout has in its place.
-                    let base = key.physical.and_then(PhysicalKey::us_char);
+                    let base = key.physical.map_or(key.unshifted, PhysicalKey::us_char);
                     vec![ctrl_char(ch).or_else(|| base.and_then(ctrl_char))?]
                 } else {
                     ch.to_string().into_bytes()
@@ -999,6 +999,33 @@ mod tests {
         ] {
             assert_eq!(encode(key, level(mode)), expected, "{key:?} at {mode:?}");
         }
+    }
+
+    #[test]
+    fn recorded_shift_shortcut_replays_the_shifted_character() {
+        let captured = char_key(
+            PhysicalKey::Slash,
+            '?',
+            '/',
+            KeyMods {
+                alt: true,
+                shift: true,
+                ..KeyMods::NONE
+            },
+        );
+        let binding = crate::input::KeyBinding::from_key_event(captured);
+        let saved = binding.to_source();
+        let binding: crate::input::KeyBinding = saved.parse().unwrap();
+        let events = binding.key_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(binding.matches_sequence(&events));
+        assert_eq!(encode(events[0], TerminalKeyModes::default()), "\x1b?");
+        assert_eq!(encode(events[0], kitty(5)), "\x1b[47:63;4u");
+
+        // The shifted glyph `#` has no C0 code. The unshifted digit retains the xterm alias.
+        let binding: crate::input::KeyBinding = "ctrl-shift-3".parse().unwrap();
+        let events = binding.key_events().unwrap();
+        assert_eq!(encode(events[0], TerminalKeyModes::default()), "\x1b");
     }
 
     #[test]

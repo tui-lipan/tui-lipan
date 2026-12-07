@@ -90,6 +90,9 @@ impl KeyBinding {
 
     /// Expand this binding into one [`KeyEvent`] per chord step.
     ///
+    /// For shifted printable keys, synthesize the character from a US layout and carry the
+    /// unshifted key alongside it so the event can still match the binding.
+    ///
     /// Combinations that press multiple key codes at once are rejected — send-keys and similar
     /// callers need a single discrete event per step.
     pub fn key_events(&self) -> Result<Vec<KeyEvent>, KeyEventExpansionError> {
@@ -423,10 +426,10 @@ fn typed_character(key: &str, shifted: bool) -> String {
     if !shifted {
         return key.to_ascii_lowercase();
     }
-    if key.chars().all(|ch| ch.is_ascii_alphabetic()) {
-        return key.to_string();
-    }
-    shifted_us_layout_glyph(key).map_or_else(|| key.to_string(), String::from)
+    key.chars()
+        .next()
+        .and_then(shifted_us_layout_glyph)
+        .map_or_else(|| key.to_string(), String::from)
 }
 
 fn source_step(step: &str) -> String {
@@ -450,29 +453,30 @@ fn source_step(step: &str) -> String {
     parts.join("-")
 }
 
-fn shifted_us_layout_glyph(key: &str) -> Option<char> {
+fn shifted_us_layout_glyph(key: char) -> Option<char> {
     Some(match key {
-        "`" => '~',
-        "1" => '!',
-        "2" => '@',
-        "3" => '#',
-        "4" => '$',
-        "5" => '%',
-        "6" => '^',
-        "7" => '&',
-        "8" => '*',
-        "9" => '(',
-        "0" => ')',
-        "-" => '_',
-        "=" => '+',
-        "[" => '{',
-        "]" => '}',
-        "\\" => '|',
-        ";" => ':',
-        "'" => '"',
-        "," => '<',
-        "." => '>',
-        "/" => '?',
+        '`' => '~',
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        'a'..='z' | 'A'..='Z' => key.to_ascii_uppercase(),
         _ => return None,
     })
 }
@@ -681,7 +685,7 @@ fn key_event_from_combination(
         }
     };
 
-    Ok(KeyEvent::new(code, mods))
+    Ok(synthesize_key_event(code, mods))
 }
 
 // Compiled on native under `test` as well, so the canonical-string path stays
@@ -759,7 +763,18 @@ fn key_event_from_canonical(canonical: &str) -> Result<KeyEvent, KeyEventExpansi
             ));
         }
     };
-    Ok(KeyEvent::new(code, mods))
+    Ok(synthesize_key_event(code, mods))
+}
+
+fn synthesize_key_event(code: KeyCode, mods: KeyMods) -> KeyEvent {
+    if mods.shift
+        && let KeyCode::Char(base) = code
+        && let Some(shifted) = shifted_us_layout_glyph(base)
+    {
+        return KeyEvent::new(KeyCode::Char(shifted), mods)
+            .with_unshifted(Some(base.to_ascii_lowercase()));
+    }
+    KeyEvent::new(code, mods)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1285,6 +1300,7 @@ mod tests {
             "-",
             "minus",
             "shift-=",
+            "shift-a",
         ] {
             let binding = KeyBinding::from_str(raw).expect("parses");
             let native = binding.key_events().expect("native expands");
