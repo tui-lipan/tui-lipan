@@ -70,6 +70,8 @@ use crate::widgets::{ImageFit, ImageProtocol};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ImageBackdrop {
     pub(crate) rect: ratatui::layout::Rect,
+    /// Sub-rectangles excluded from this backdrop (e.g. `Modal::spotlight`).
+    pub(crate) exclusions: Vec<ratatui::layout::Rect>,
     pub(crate) effect: PixelEffect,
 }
 
@@ -104,13 +106,21 @@ impl PixelEffect {
     }
 }
 
+/// One backdrop layer clipped to an image's local cell coordinates.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(super) struct BackdropMaskLayer {
+    pub(super) rect: ratatui::layout::Rect,
+    pub(super) exclusions: Vec<ratatui::layout::Rect>,
+    pub(super) effect: PixelEffect,
+}
+
 /// The backdrops over an image laid out on a `columns` x `rows` cell box, as cell rects relative to
 /// its top-left cell. Only the pixels in covered cells change.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BackdropMask {
     columns: u16,
     rows: u16,
-    layers: Vec<(ratatui::layout::Rect, PixelEffect)>,
+    layers: Vec<BackdropMaskLayer>,
 }
 
 /// Backdrops beyond this many over one image are ignored; each one is a bit in a per-cell mask.
@@ -176,10 +186,18 @@ impl BackdropMask {
         };
         let (column_of, row_of) = (inside(column_of, columns), inside(row_of, rows));
         let mut cell_layers = vec![0u64; (stride * (rows + 1)) as usize];
-        for (bit, (rect, _)) in self.layers.iter().enumerate() {
-            for y in rect.top()..rect.bottom().min(self.rows) {
-                for x in rect.left()..rect.right().min(self.columns) {
-                    cell_layers[(u32::from(y) * stride + u32::from(x)) as usize] |= 1 << bit;
+        for (bit, layer) in self.layers.iter().enumerate() {
+            let mask = 1u64 << bit;
+            for y in layer.rect.top()..layer.rect.bottom().min(self.rows) {
+                for x in layer.rect.left()..layer.rect.right().min(self.columns) {
+                    cell_layers[(u32::from(y) * stride + u32::from(x)) as usize] |= mask;
+                }
+            }
+            for hole in &layer.exclusions {
+                for y in hole.top()..hole.bottom().min(self.rows) {
+                    for x in hole.left()..hole.right().min(self.columns) {
+                        cell_layers[(u32::from(y) * stride + u32::from(x)) as usize] &= !mask;
+                    }
                 }
             }
         }
@@ -295,9 +313,9 @@ impl<'a> Recolorer<'a> {
 
     fn apply_layers(&self, layers: u64, rgb: [u8; 3]) -> [u8; 3] {
         let mut color = (rgb[0], rgb[1], rgb[2]);
-        for (bit, (_, effect)) in self.mask.layers.iter().enumerate() {
+        for (bit, layer) in self.mask.layers.iter().enumerate() {
             if layers & (1 << bit) != 0 {
-                color = effect.apply_rgb(color);
+                color = layer.effect.apply_rgb(color);
             }
         }
         [color.0, color.1, color.2]
@@ -314,12 +332,10 @@ impl<'a> Recolorer<'a> {
         self.current = match self.mappings.iter().position(|(seen, _)| *seen == layers) {
             Some(index) => index,
             None => {
-                let per_channel = self
-                    .mask
-                    .layers
-                    .iter()
-                    .enumerate()
-                    .all(|(bit, (_, effect))| layers & (1 << bit) == 0 || effect.is_per_channel());
+                let per_channel =
+                    self.mask.layers.iter().enumerate().all(|(bit, layer)| {
+                        layers & (1 << bit) == 0 || layer.effect.is_per_channel()
+                    });
                 let mapping = if per_channel {
                     let mut tables = Box::new([[0u8; 256]; 3]);
                     for value in 0..=255u8 {
@@ -4133,7 +4149,11 @@ mod tests {
                 rows: 1,
                 layers: stack
                     .iter()
-                    .map(|effect| (full, (*effect).into()))
+                    .map(|effect| BackdropMaskLayer {
+                        rect: full,
+                        exclusions: Vec::new(),
+                        effect: (*effect).into(),
+                    })
                     .collect(),
             };
             let layers = (1u64 << stack.len()) - 1;
@@ -4169,7 +4189,11 @@ mod tests {
         let mask = BackdropMask {
             columns: 1,
             rows: 1,
-            layers: vec![(ratatui::layout::Rect::new(0, 0, 1, 1), elevate.into())],
+            layers: vec![BackdropMaskLayer {
+                rect: ratatui::layout::Rect::new(0, 0, 1, 1),
+                exclusions: Vec::new(),
+                effect: elevate.into(),
+            }],
         };
         let exact = |rgb: [u8; 3]| {
             let (r, g, b) = elevate.apply_rgb((rgb[0], rgb[1], rgb[2]));
@@ -4217,7 +4241,11 @@ mod tests {
         let mask = BackdropMask {
             columns: 1,
             rows: 1,
-            layers: vec![(ratatui::layout::Rect::new(0, 0, 1, 1), elevate.into())],
+            layers: vec![BackdropMaskLayer {
+                rect: ratatui::layout::Rect::new(0, 0, 1, 1),
+                exclusions: Vec::new(),
+                effect: elevate.into(),
+            }],
         };
         let exact = |rgb: [u8; 3]| {
             let (r, g, b) = elevate.apply_rgb((rgb[0], rgb[1], rgb[2]));
@@ -4266,13 +4294,50 @@ mod tests {
         ));
         let paint = paint_with_backdrops(vec![ImageBackdrop {
             rect: ratatui::layout::Rect::new(12, 0, 10, 10),
+            exclusions: Vec::new(),
             effect: dim_half(),
         }]);
         let mask = paint
             .backdrop_mask_for(cells(10, 3, 4, 1))
             .expect("half the image is covered");
-        assert_eq!(mask.layers[0].0, ratatui::layout::Rect::new(2, 0, 2, 1));
+        assert_eq!(mask.layers[0].rect, ratatui::layout::Rect::new(2, 0, 2, 1));
 
+        let dimmed = mask.apply(&image, (10, 20), None).to_rgb8();
+        let lit = image::Rgb([200, 100, 50]);
+        let dark = image::Rgb([100, 50, 25]);
+        for x in 0..40 {
+            let expected = if x < 20 { lit } else { dark };
+            assert_eq!(*dimmed.get_pixel(x, 10), expected, "pixel column {x}");
+        }
+    }
+
+    #[test]
+    fn backdrop_exclusions_leave_spotlit_cells_undimmed() {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            40,
+            20,
+            image::Rgb([200, 100, 50]),
+        ));
+        let full_exclusion = paint_with_backdrops(vec![ImageBackdrop {
+            rect: ratatui::layout::Rect::new(0, 0, 20, 10),
+            exclusions: vec![ratatui::layout::Rect::new(10, 3, 4, 1)],
+            effect: dim_half(),
+        }]);
+        assert!(
+            full_exclusion
+                .backdrop_mask_for(cells(10, 3, 4, 1))
+                .is_none(),
+            "an image completely inside a spotlight exclusion needs no dimmed variant"
+        );
+
+        let left_exclusion = paint_with_backdrops(vec![ImageBackdrop {
+            rect: ratatui::layout::Rect::new(0, 0, 20, 10),
+            exclusions: vec![ratatui::layout::Rect::new(10, 3, 2, 1)],
+            effect: dim_half(),
+        }]);
+        let mask = left_exclusion
+            .backdrop_mask_for(cells(10, 3, 4, 1))
+            .expect("right half remains covered");
         let dimmed = mask.apply(&image, (10, 20), None).to_rgb8();
         let lit = image::Rgb([200, 100, 50]);
         let dark = image::Rgb([100, 50, 25]);
@@ -4294,7 +4359,11 @@ mod tests {
         let mask = BackdropMask {
             columns: 2,
             rows: 2,
-            layers: vec![(ratatui::layout::Rect::new(0, 1, 2, 1), dim_half())],
+            layers: vec![BackdropMaskLayer {
+                rect: ratatui::layout::Rect::new(0, 1, 2, 1),
+                exclusions: Vec::new(),
+                effect: dim_half(),
+            }],
         };
         let dimmed = mask.apply(&image, (10, 20), None).to_rgba8();
         assert!(
@@ -4315,7 +4384,11 @@ mod tests {
         let mask = BackdropMask {
             columns: 1,
             rows: 1,
-            layers: vec![(ratatui::layout::Rect::new(0, 0, 1, 1), dim_half())],
+            layers: vec![BackdropMaskLayer {
+                rect: ratatui::layout::Rect::new(0, 0, 1, 1),
+                exclusions: Vec::new(),
+                effect: dim_half(),
+            }],
         };
         let kept = mask.apply(&image, (10, 20), None).to_rgba8();
         assert_eq!(kept.get_pixel(0, 0).0[3], 0);
@@ -4332,6 +4405,7 @@ mod tests {
         );
         let paint = paint_with_backdrops(vec![ImageBackdrop {
             rect: ratatui::layout::Rect::new(10, 10, 5, 5),
+            exclusions: Vec::new(),
             effect: dim_half(),
         }]);
         let mask = paint.backdrop_mask_for(cells(0, 0, 4, 2));
@@ -4346,6 +4420,7 @@ mod tests {
     fn half_blocks_are_left_for_the_backdrop_to_dim() {
         let paint = paint_with_backdrops(vec![ImageBackdrop {
             rect: ratatui::layout::Rect::new(0, 0, 20, 10),
+            exclusions: Vec::new(),
             effect: dim_half(),
         }]);
         let area = cells(0, 0, 4, 2);
@@ -4373,7 +4448,11 @@ mod tests {
         let mask = Arc::new(BackdropMask {
             columns: 80,
             rows: 24,
-            layers: vec![(ratatui::layout::Rect::new(0, 0, 80, 24), dim_half())],
+            layers: vec![BackdropMaskLayer {
+                rect: ratatui::layout::Rect::new(0, 0, 80, 24),
+                exclusions: Vec::new(),
+                effect: dim_half(),
+            }],
         });
         let plain = request(7, 10);
         let dimmed = request(7, 10).with_backdrop(Some(Arc::clone(&mask)));
@@ -4407,7 +4486,11 @@ mod tests {
         let mask = Arc::new(BackdropMask {
             columns: 80,
             rows: 24,
-            layers: vec![(ratatui::layout::Rect::new(0, 0, 80, 24), dim_half())],
+            layers: vec![BackdropMaskLayer {
+                rect: ratatui::layout::Rect::new(0, 0, 80, 24),
+                exclusions: Vec::new(),
+                effect: dim_half(),
+            }],
         });
         let plain = request(7, 10);
         let dimmed = request(7, 10).with_backdrop(Some(mask));
@@ -4438,6 +4521,7 @@ mod tests {
 
         let paint = paint_with_backdrops(vec![ImageBackdrop {
             rect: ratatui::layout::Rect::new(0, 0, 20, 10),
+            exclusions: Vec::new(),
             effect: dim_half(),
         }]);
         let dimmed = request_for(ImageProtocol::Kitty, &paint);
@@ -4459,7 +4543,11 @@ mod tests {
         let mask = Arc::new(BackdropMask {
             columns: 1,
             rows: 1,
-            layers: vec![(ratatui::layout::Rect::new(0, 0, 1, 1), dim_half())],
+            layers: vec![BackdropMaskLayer {
+                rect: ratatui::layout::Rect::new(0, 0, 1, 1),
+                exclusions: Vec::new(),
+                effect: dim_half(),
+            }],
         });
         let mut key = key(1);
         (key.width, key.height) = (1, 1);

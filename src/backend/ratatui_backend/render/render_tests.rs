@@ -6401,3 +6401,251 @@ mod late_bound_amounts_over_images {
         }
     }
 }
+
+mod modal_backdrop_spotlight {
+    use super::*;
+    use crate::core::element::{Element, IntoElement, Key};
+    use crate::layout::hash::element_layout_hash;
+    use crate::style::{Color, Length};
+    use crate::widgets::{HStack, Modal, Text, ZStack};
+
+    const PANE_BG: Color = Color::Rgb(200, 100, 60);
+    const PANE_FG: Color = Color::Rgb(240, 220, 200);
+    const VIEWPORT: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 8,
+    };
+
+    struct SpotlightApp {
+        modals: Vec<(Style, Vec<Key>)>,
+    }
+
+    impl Component for SpotlightApp {
+        type Message = Vec<(Style, Vec<Key>)>;
+        type Properties = ();
+        type State = Vec<(Style, Vec<Key>)>;
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {
+            self.modals.clone()
+        }
+
+        fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.state = msg;
+            Update::render()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let pane_style = Style::new().bg(PANE_BG).fg(PANE_FG);
+            let panes = HStack::new()
+                .child(
+                    VStack::new()
+                        .style(pane_style)
+                        .child(Text::new("LEFT").style(pane_style))
+                        .key("pane-left"),
+                )
+                .child(
+                    VStack::new()
+                        .style(pane_style)
+                        .child(Text::new("RIGHT").style(pane_style))
+                        .key("pane-right"),
+                );
+            let mut root = ZStack::new().child(panes);
+            for (index, (backdrop, spotlight)) in ctx.state.iter().enumerate() {
+                root = root.child(
+                    Modal::new()
+                        .width(Length::Px(8))
+                        .height(Length::Px(4))
+                        .padding(0)
+                        .backdrop_style(*backdrop)
+                        .spotlight(spotlight.iter().cloned())
+                        .child(Text::new(format!("DLG{index}")))
+                        .key(format!("modal-{index}")),
+                );
+            }
+            root.into()
+        }
+    }
+
+    fn mount_and_render(
+        modals: Vec<(Style, Vec<Key>)>,
+    ) -> (
+        crate::test_backend::TestBackend<SpotlightApp>,
+        crate::capture::CapturedFrame,
+    ) {
+        let mut backend = crate::test_backend::TestBackend::new(SpotlightApp { modals });
+        backend.set_viewport(VIEWPORT);
+        backend.render();
+        let frame = backend.capture_frame();
+        (backend, frame)
+    }
+
+    #[test]
+    fn spotlit_rect_stays_undimmed_while_neighbour_dims_and_modal_paints_over_overlap() {
+        let (_, plain) = mount_and_render(Vec::new());
+        let (_, all_dimmed) = mount_and_render(vec![(Style::new().dim_by(0.5), Vec::new())]);
+        let (_, spotlit) = mount_and_render(vec![(
+            Style::new().dim_by(0.5),
+            vec![Key::from("pane-left"), Key::from("missing")],
+        )]);
+
+        // Unspotlit reference dims both panes.
+        assert_ne!(all_dimmed.cell(1, 0).bg, plain.cell(1, 0).bg);
+        assert_ne!(all_dimmed.cell(11, 0).bg, plain.cell(11, 0).bg);
+
+        // Spotlit left pane stays identical to no-modal reference; right neighbour dims.
+        assert_eq!(spotlit.cell(1, 0).bg, plain.cell(1, 0).bg);
+        assert_eq!(spotlit.cell(1, 0).fg, plain.cell(1, 0).fg);
+        assert_eq!(spotlit.cell(11, 0).bg, all_dimmed.cell(11, 0).bg);
+        assert_eq!(spotlit.cell(11, 0).fg, all_dimmed.cell(11, 0).fg);
+
+        // Modal (centered at x=6..14, y=2..6) paints over the spotlit left pane where they overlap.
+        assert_eq!(spotlit.cell(7, 3).symbol, "D");
+        assert_ne!(spotlit.cell(7, 3).bg, plain.cell(7, 3).bg);
+    }
+
+    #[test]
+    fn changing_spotlight_between_frames_repaints_without_forcing_relayout() {
+        let modal_left: Element = Modal::new()
+            .width(Length::Px(8))
+            .height(Length::Px(4))
+            .backdrop_style(Style::new().dim_by(0.5))
+            .spotlight([Key::from("pane-left")])
+            .child(Text::new("DLG0"))
+            .into();
+        let modal_right: Element = Modal::new()
+            .width(Length::Px(8))
+            .height(Length::Px(4))
+            .backdrop_style(Style::new().dim_by(0.5))
+            .spotlight([Key::from("pane-right")])
+            .child(Text::new("DLG0"))
+            .into();
+        assert_eq!(
+            element_layout_hash(&modal_left),
+            element_layout_hash(&modal_right),
+            "changing spotlight keys must not bust Portal layout_hash"
+        );
+
+        let (_, plain) = mount_and_render(Vec::new());
+        let (mut backend, frame1) = mount_and_render(vec![(
+            Style::new().dim_by(0.5),
+            vec![Key::from("pane-left")],
+        )]);
+        assert_eq!(frame1.cell(1, 0).bg, plain.cell(1, 0).bg);
+        assert_ne!(frame1.cell(11, 0).bg, plain.cell(11, 0).bg);
+
+        // Switch spotlight to pane-right: left must now dim, right must become undimmed.
+        backend
+            .dispatch(vec![(
+                Style::new().dim_by(0.5),
+                vec![Key::from("pane-right")],
+            )])
+            .expect("dispatch");
+        backend.render();
+        let frame2 = backend.capture_frame();
+        assert_ne!(frame2.cell(1, 0).bg, plain.cell(1, 0).bg);
+        assert_eq!(frame2.cell(11, 0).bg, plain.cell(11, 0).bg);
+
+        // Clear spotlight: both panes must dim.
+        backend
+            .dispatch(vec![(Style::new().dim_by(0.5), Vec::new())])
+            .expect("dispatch");
+        backend.render();
+        let frame3 = backend.capture_frame();
+        assert_ne!(frame3.cell(1, 0).bg, plain.cell(1, 0).bg);
+        assert_ne!(frame3.cell(11, 0).bg, plain.cell(11, 0).bg);
+    }
+
+    #[test]
+    fn nested_modals_apply_only_their_own_spotlight() {
+        let (_, once_dimmed) = mount_and_render(vec![(Style::new().dim_by(0.5), Vec::new())]);
+        let (_, nested) = mount_and_render(vec![
+            (Style::new().dim_by(0.5), vec![Key::from("pane-left")]),
+            (Style::new().dim_by(0.5), vec![Key::from("pane-right")]),
+        ]);
+
+        // Modal 1 skips pane-left (dims pane-right); Modal 2 skips pane-right (dims pane-left).
+        // Each pane ends up dimmed exactly once.
+        assert_eq!(nested.cell(1, 0).bg, once_dimmed.cell(1, 0).bg);
+        assert_eq!(nested.cell(11, 0).bg, once_dimmed.cell(11, 0).bg);
+    }
+
+    #[test]
+    fn upper_modal_can_spotlight_keyed_widget_inside_earlier_modal() {
+        struct NestedOverlaySpotlight {
+            show_upper: bool,
+        }
+
+        impl Component for NestedOverlaySpotlight {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+            fn update(&mut self, _msg: (), _ctx: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                let widget_style = Style::new().bg(PANE_BG).fg(PANE_FG);
+                let settings_body = HStack::new()
+                    .child(
+                        VStack::new()
+                            .style(widget_style)
+                            .child(Text::new("KEEP").style(widget_style))
+                            .key("settings-target"),
+                    )
+                    .child(
+                        VStack::new()
+                            .style(widget_style)
+                            .child(Text::new("DIMS").style(widget_style))
+                            .key("settings-neighbour"),
+                    );
+                let mut root = ZStack::new().child(VStack::new()).child(
+                    Modal::new()
+                        .width(Length::Px(16))
+                        .height(Length::Px(6))
+                        .border(false)
+                        .padding(0)
+                        .child(settings_body)
+                        .key("settings-modal"),
+                );
+                if self.show_upper {
+                    root = root.child(
+                        Modal::new()
+                            .width(Length::Px(4))
+                            .height(Length::Px(2))
+                            .border(false)
+                            .padding(0)
+                            .backdrop_style(Style::new().dim_by(0.5))
+                            .spotlight([Key::from("settings-target")])
+                            .child(Text::new("OK"))
+                            .key("confirm-modal"),
+                    );
+                }
+                root.into()
+            }
+        }
+
+        let render_case = |show_upper: bool| {
+            let mut backend =
+                crate::test_backend::TestBackend::new(NestedOverlaySpotlight { show_upper });
+            backend.set_viewport(VIEWPORT);
+            backend.render();
+            backend.capture_frame()
+        };
+
+        let lower_only = render_case(false);
+        let with_upper = render_case(true);
+
+        // Modal 1 is 16x6 centered in 20x8 -> x=2..18, y=1..7.
+        // Modal 2 is 4x2 centered at x=8..12, y=3..5, leaving row y=1 unobstructed.
+        // Spotlit widget ("settings-target") sits in x=2..10, y=1..7; neighbour sits in x=10..18.
+        assert_eq!(with_upper.cell(3, 1).bg, lower_only.cell(3, 1).bg);
+        assert_eq!(with_upper.cell(3, 1).fg, lower_only.cell(3, 1).fg);
+        assert_ne!(with_upper.cell(11, 1).bg, lower_only.cell(11, 1).bg);
+        assert_ne!(with_upper.cell(11, 1).fg, lower_only.cell(11, 1).fg);
+    }
+}

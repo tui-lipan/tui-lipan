@@ -498,8 +498,9 @@ around it, or a surface stacked above it. A layer inside an overlay reaches only
 overlay.
 
 - **Only covered cells dim.** Root backdrops span the whole viewport, so in practice that is the
-  whole visible image; the part under the dialog itself is hidden as before. A layer in the tree
-  dims the cells it covers after its clip.
+  whole visible image; the part under the dialog itself is hidden as before. Widgets named in
+  `Modal::spotlight` (or `CommandPalette::spotlight`) are excluded from the backdrop and keep their
+  undimmed pixels. A layer in the tree dims the cells it covers after its clip.
 - **One encode per image on open.** The dimmed pixels are cached as their own variant beside the
   undimmed ones, and a Kitty stream transmits them under a separate image id. Closing the dialog
   over pixels that have not changed switches back to the undimmed image the host already holds.

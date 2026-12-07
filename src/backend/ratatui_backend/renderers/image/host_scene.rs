@@ -126,10 +126,18 @@ impl RecordedImage {
         let mask = &recolor.mask;
         let (columns, rows) = (usize::from(mask.columns), usize::from(mask.rows));
         let mut cells = vec![0u64; columns * rows];
-        for (bit, (rect, _)) in mask.layers.iter().enumerate() {
-            for y in rect.top()..rect.bottom().min(mask.rows) {
-                for x in rect.left()..rect.right().min(mask.columns) {
-                    cells[usize::from(y) * columns + usize::from(x)] |= 1 << bit;
+        for (bit, layer) in mask.layers.iter().enumerate() {
+            let bit_mask = 1u64 << bit;
+            for y in layer.rect.top()..layer.rect.bottom().min(mask.rows) {
+                for x in layer.rect.left()..layer.rect.right().min(mask.columns) {
+                    cells[usize::from(y) * columns + usize::from(x)] |= bit_mask;
+                }
+            }
+            for hole in &layer.exclusions {
+                for y in hole.top()..hole.bottom().min(mask.rows) {
+                    for x in hole.left()..hole.right().min(mask.columns) {
+                        cells[usize::from(y) * columns + usize::from(x)] &= !bit_mask;
+                    }
                 }
             }
         }
@@ -185,7 +193,7 @@ impl RecordedImage {
                 let effects = mask.layers.iter().enumerate();
                 let effects = effects
                     .filter(|(bit, _)| layers & (1 << bit) != 0)
-                    .map(|(_, (_, effect))| effect.clone())
+                    .map(|(_, layer)| layer.effect.clone())
                     .collect();
                 let rect = PixelRect {
                     x,

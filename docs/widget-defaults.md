@@ -650,6 +650,7 @@ Source: `src/widgets/modal.rs` (`Modal`).
 | `max_height` | `None` |
 | `reserve_height` | `None` |
 | `backdrop_style` | `Style::default()` |
+| `backdrop_spotlight` | `Vec::new()` |
 | `frame_style` | `Style::default()` |
 | `focus_style` | `StyleSlot::Inherit` |
 | `auto_focus` | `true` |
@@ -1526,7 +1527,7 @@ Source: `src/widgets/command_palette.rs` (`CommandPalette`).
 
 | Field | Default initializer |
 |---|---|
-| `props` | `CommandPaletteProps { on_close: None, show_disabled: false, width: Length::Px(80), height: Length::Px(20), backdrop_style: Style::default(), frame_style: Style::default(), border: true, border_style: BorderStyle::Plain, padding: 0.into(), title: None, title_style: Style::default(), title_alignment: Align::Start, scope: OverlayScope::RootPortal, animation: None, chrome: None, }` |
+| `props` | `CommandPaletteProps { on_close: None, show_disabled: false, width: Length::Px(80), height: Length::Px(20), backdrop_style: Style::default(), backdrop_spotlight: Vec::new(), frame_style: Style::default(), border: true, border_style: BorderStyle::Plain, padding: 0.into(), title: None, title_style: Style::default(), title_alignment: Align::Start, scope: OverlayScope::RootPortal, animation: None, chrome: None, }` |
 
 ## ContextMenu
 

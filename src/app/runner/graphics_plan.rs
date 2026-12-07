@@ -3,6 +3,7 @@
 use crate::app::AppRunner;
 use crate::backend::ratatui_backend::image_support;
 use crate::core::component::Component;
+use crate::core::element::Key;
 use crate::core::node::NodeId;
 use crate::style::Rect;
 
@@ -10,7 +11,7 @@ use crate::style::Rect;
 pub(super) struct GraphicsPresentationEpochs {
     layout: u32,
     terminal_geometry: Vec<(NodeId, Rect, usize, usize, usize)>,
-    overlay_composition: Vec<(NodeId, Rect)>,
+    overlay_composition: Vec<(NodeId, Rect, Vec<Key>)>,
     backdrop_effects: (u64, u64, u64),
     host_cell_geometry: Option<(u16, u16)>,
     host_capability: (ratatui_image::picker::ProtocolType, bool),
@@ -31,7 +32,13 @@ impl<C: Component + 'static> AppRunner<C> {
                 .tree
                 .overlay_roots()
                 .iter()
-                .map(|owner| (owner.id, self.core.tree.node(owner.id).rect))
+                .map(|owner| {
+                    (
+                        owner.id,
+                        self.core.tree.node(owner.id).rect,
+                        owner.backdrop_spotlight.clone(),
+                    )
+                })
                 .collect(),
             backdrop_effects: (
                 self.animation.effect_phase_tick,

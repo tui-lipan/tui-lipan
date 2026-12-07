@@ -55,18 +55,95 @@ pub(crate) fn clip_overlay_clear_rect(
     to_ratatui_rect(absolute_overlay_rect.intersection(&content_rect))
 }
 
+/// Partition `base \ union(holes)` into disjoint non-empty rectangles.
+pub(crate) fn subtract_rects(base: Rect, holes: &[Rect]) -> Vec<Rect> {
+    if base.is_empty() {
+        return Vec::new();
+    }
+    if holes.is_empty() {
+        return vec![base];
+    }
+    let mut pieces = vec![base];
+    for hole in holes {
+        if hole.is_empty() || pieces.is_empty() {
+            continue;
+        }
+        let mut next = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let cut = piece.intersection(hole);
+            if cut.is_empty() {
+                next.push(piece);
+                continue;
+            }
+            let px1 = i32::from(piece.x);
+            let py1 = i32::from(piece.y);
+            let px2 = px1 + i32::from(piece.w);
+            let py2 = py1 + i32::from(piece.h);
+            let cx1 = i32::from(cut.x);
+            let cy1 = i32::from(cut.y);
+            let cx2 = cx1 + i32::from(cut.w);
+            let cy2 = cy1 + i32::from(cut.h);
+
+            if cy1 > py1 {
+                next.push(Rect {
+                    x: piece.x,
+                    y: piece.y,
+                    w: piece.w,
+                    h: (cy1 - py1) as u16,
+                });
+            }
+            if cy2 < py2 {
+                next.push(Rect {
+                    x: piece.x,
+                    y: cy2 as i16,
+                    w: piece.w,
+                    h: (py2 - cy2) as u16,
+                });
+            }
+            if cx1 > px1 {
+                next.push(Rect {
+                    x: piece.x,
+                    y: cut.y,
+                    w: (cx1 - px1) as u16,
+                    h: cut.h,
+                });
+            }
+            if cx2 < px2 {
+                next.push(Rect {
+                    x: cx2 as i16,
+                    y: cut.y,
+                    w: (px2 - cx2) as u16,
+                    h: cut.h,
+                });
+            }
+        }
+        pieces = next;
+    }
+    pieces
+}
+
 pub(crate) fn render_overlay_backdrop(
     state: &mut RenderState<'_, '_, '_>,
     content_rect: Rect,
     style: Style,
     overlay_opacity: f32,
+    spotlight_rects: &[Rect],
 ) {
     if style.is_empty() || overlay_opacity <= 0.0 {
         return;
     }
+    let regions = subtract_rects(content_rect, spotlight_rects);
+    if regions.is_empty() {
+        return;
+    }
     #[cfg(feature = "image")]
-    let placeholders = kitty_placeholder_foregrounds(state.f, content_rect);
-    paint_overlay_backdrop(state, content_rect, style, overlay_opacity);
+    let placeholders: Vec<_> = regions
+        .iter()
+        .flat_map(|&region| kitty_placeholder_foregrounds(state.f, region))
+        .collect();
+    for region in regions {
+        paint_overlay_backdrop(state, region, style, overlay_opacity);
+    }
     #[cfg(feature = "image")]
     restore_kitty_placeholder_foregrounds(state.f, placeholders);
 }
@@ -137,8 +214,11 @@ fn paint_overlay_backdrop(
 ) {
     if overlay_opacity >= 1.0 {
         if let Some(bg) = overlay_backdrop_background(style, state.ctx.terminal_bg) {
-            let block = Block::default().style(ratatui::style::Style::default().bg(bg));
-            state.f.render_widget(block, state.content);
+            let block_area = to_ratatui_rect(content_rect).intersection(state.content);
+            if !block_area.is_empty() {
+                let block = Block::default().style(ratatui::style::Style::default().bg(bg));
+                state.f.render_widget(block, block_area);
+            }
         }
         apply_effect_style_clipped(state.f, content_rect, style, None, state.ctx.terminal_bg);
         return;

@@ -24,7 +24,7 @@ use crate::widgets::ImageProtocol;
 use super::host_scene::{HostImage, Recolor, SceneRecorder};
 #[cfg(feature = "terminal-images")]
 use super::native_patches::{NativeRegion, TerminalGraphicsPlan};
-use super::{BackdropMask, ImageBackdrop, MAX_BACKDROP_LAYERS};
+use super::{BackdropMask, BackdropMaskLayer, ImageBackdrop, MAX_BACKDROP_LAYERS};
 #[cfg(feature = "terminal-images")]
 use super::{CaptureImageDraw, CommittedPlans, DesiredScene, uncovered_x_spans};
 
@@ -337,7 +337,51 @@ impl ImagePaintState {
                     (right - left) as u16,
                     (bottom - top) as u16,
                 );
-                layers.push((covered, backdrop.effect.clone()));
+                let mut exclusions = Vec::new();
+                for hole in &backdrop.exclusions {
+                    let hl = left.max(i32::from(hole.x));
+                    let ht = top.max(i32::from(hole.y));
+                    let hr = right.min(i32::from(hole.right()));
+                    let hb = bottom.min(i32::from(hole.bottom()));
+                    if hl < hr && ht < hb {
+                        exclusions.push(ratatui::layout::Rect::new(
+                            (hl - x0) as u16,
+                            (ht - y0) as u16,
+                            (hr - hl) as u16,
+                            (hb - ht) as u16,
+                        ));
+                    }
+                }
+                if !exclusions.is_empty() {
+                    let covered_rect = Rect {
+                        x: covered.x as i16,
+                        y: covered.y as i16,
+                        w: covered.width,
+                        h: covered.height,
+                    };
+                    let hole_rects: Vec<Rect> = exclusions
+                        .iter()
+                        .map(|hole| Rect {
+                            x: hole.x as i16,
+                            y: hole.y as i16,
+                            w: hole.width,
+                            h: hole.height,
+                        })
+                        .collect();
+                    if crate::backend::ratatui_backend::render::subtract_rects(
+                        covered_rect,
+                        &hole_rects,
+                    )
+                    .is_empty()
+                    {
+                        return;
+                    }
+                }
+                layers.push(BackdropMaskLayer {
+                    rect: covered,
+                    exclusions,
+                    effect: backdrop.effect.clone(),
+                });
             }
         };
         for effect in &self.pending_effects {

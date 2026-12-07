@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::app::input::command_registry::{CommandEntry, CommandId, CommandRegistry};
 use crate::callback::Callback;
 use crate::core::component::{Component, Context, Update};
-use crate::core::element::Element;
+use crate::core::element::{Element, Key};
 use crate::overlay::OverlayScope;
 use crate::style::{Align, BorderStyle, Length, OverlayChrome, Padding, RichText, Style};
 use crate::widgets::{ItemDescription, Modal, SearchEntry, SearchPalette};
@@ -16,6 +16,7 @@ struct CommandPaletteProps {
     width: Length,
     height: Length,
     backdrop_style: Style,
+    backdrop_spotlight: Vec<Key>,
     frame_style: Style,
     border: bool,
     border_style: BorderStyle,
@@ -59,6 +60,7 @@ impl Component for CommandPaletteComponent {
             || old_props.width != ctx.props.width
             || old_props.height != ctx.props.height
             || old_props.backdrop_style != ctx.props.backdrop_style
+            || old_props.backdrop_spotlight != ctx.props.backdrop_spotlight
             || old_props.frame_style != ctx.props.frame_style
             || old_props.border != ctx.props.border
             || old_props.border_style != ctx.props.border_style
@@ -103,6 +105,7 @@ impl Component for CommandPaletteComponent {
             .width(ctx.props.width)
             .height(ctx.props.height)
             .backdrop_style(ctx.props.backdrop_style)
+            .spotlight(ctx.props.backdrop_spotlight.iter().cloned())
             .frame_style(ctx.props.frame_style)
             .border(ctx.props.border)
             .border_style(ctx.props.border_style)
@@ -233,6 +236,14 @@ impl CommandPalette {
         self
     }
 
+    /// Exclude widgets matching `keys` beneath the palette from `backdrop_style`.
+    ///
+    /// Forwarded directly to [`Modal::spotlight`].
+    pub fn spotlight(mut self, keys: impl IntoIterator<Item = impl Into<Key>>) -> Self {
+        self.props.backdrop_spotlight = keys.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// Set modal frame style.
     pub fn frame_style(mut self, style: Style) -> Self {
         self.props.frame_style = style;
@@ -291,6 +302,7 @@ impl Default for CommandPalette {
                 width: Length::Px(80),
                 height: Length::Px(20),
                 backdrop_style: Style::default(),
+                backdrop_spotlight: Vec::new(),
                 frame_style: Style::default(),
                 border: true,
                 border_style: BorderStyle::Plain,
@@ -309,5 +321,33 @@ impl Default for CommandPalette {
 impl From<CommandPalette> for Element {
     fn from(palette: CommandPalette) -> Self {
         crate::child(|| CommandPaletteComponent, palette.props)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::element::ElementKind;
+
+    #[test]
+    fn spotlight_forwards_to_modal_portal() {
+        let palette = CommandPalette::new()
+            .backdrop_style(Style::new().dim_by(0.5))
+            .spotlight([Key::from("pane-12"), Key::from("pane-40")]);
+        assert_eq!(
+            palette.props.backdrop_spotlight,
+            vec![Key::from("pane-12"), Key::from("pane-40")]
+        );
+        let modal: Element = Modal::new()
+            .backdrop_style(palette.props.backdrop_style)
+            .spotlight(palette.props.backdrop_spotlight.iter().cloned())
+            .into();
+        let ElementKind::Portal(portal) = modal.kind else {
+            panic!("root modal must be a portal");
+        };
+        assert_eq!(
+            portal.backdrop_spotlight,
+            vec![Key::from("pane-12"), Key::from("pane-40")]
+        );
     }
 }

@@ -293,16 +293,39 @@ fn paint_with_overlay_limit_and_skips(
 
     let extra_root = extra_root_wrapper_children(tree);
     let initial_root = extra_root.map_or(tree.root, |(base, _extra)| base);
+    let overlay_spotlights: Vec<Vec<Rect>> = (0..overlay_roots.len())
+        .map(|index| {
+            resolve_overlay_spotlight_rects(
+                tree,
+                overlay_roots,
+                index,
+                &overlay_nodes,
+                initial_root,
+                content_rect,
+            )
+        })
+        .collect();
 
     #[cfg(feature = "terminal-images")]
-    let image_occlusions = image_occlusion_rects(tree, overlay_roots, content_rect, extra_root);
+    let image_occlusions = image_occlusion_rects(
+        tree,
+        overlay_roots,
+        &overlay_spotlights,
+        content_rect,
+        extra_root,
+    );
     #[cfg(feature = "terminal-images")]
     state
         .images
         .set_occlusions(image_occlusions_above(&image_occlusions, None));
     #[cfg(feature = "image")]
-    let image_backdrops =
-        overlay_image_backdrops(tree, overlay_roots, content_rect, ctx.terminal_bg);
+    let image_backdrops = overlay_image_backdrops(
+        tree,
+        overlay_roots,
+        &overlay_spotlights,
+        content_rect,
+        ctx.terminal_bg,
+    );
     #[cfg(feature = "image")]
     state.images.set_backdrops(
         image_backdrops
@@ -365,7 +388,13 @@ fn paint_with_overlay_limit_and_skips(
         let restore_mode = overlay_clear_restore_mode(surface_node);
         let surface_alpha = overlay_surface_alpha(surface_node);
         if let Some(style) = overlay.backdrop {
-            render_overlay_backdrop(&mut state, content_rect, style, overlay_opacity);
+            render_overlay_backdrop(
+                &mut state,
+                content_rect,
+                style,
+                overlay_opacity,
+                &overlay_spotlights[overlay_index],
+            );
         }
         let slide_offset = overlay_slide_offset(tree, overlay);
         let overlay_rect =
@@ -704,12 +733,29 @@ pub(crate) fn render_regions(
             w: content.width,
             h: content.height,
         };
+        let extra_root = extra_root_wrapper_children(tree);
+        let initial_root = extra_root.map_or(tree.root, |(base, _)| base);
+        let overlay_nodes = collect_overlay_nodes(tree);
+        let overlays = tree.overlay_roots();
+        let overlay_spotlights: Vec<Vec<Rect>> = (0..overlays.len())
+            .map(|index| {
+                resolve_overlay_spotlight_rects(
+                    tree,
+                    overlays,
+                    index,
+                    &overlay_nodes,
+                    initial_root,
+                    content_rect,
+                )
+            })
+            .collect();
         state.images.set_occlusions(image_occlusions_above(
             &image_occlusion_rects(
                 tree,
-                tree.overlay_roots(),
+                overlays,
+                &overlay_spotlights,
                 content_rect,
-                extra_root_wrapper_children(tree),
+                extra_root,
             ),
             None,
         ));
@@ -3059,6 +3105,7 @@ fn pending_image_effects_with_offset(
                 node,
                 backdrop: ImageBackdrop {
                     rect: to_ratatui_rect(area),
+                    exclusions: Vec::new(),
                     effect: PixelEffect::Replayed(effect),
                 },
             })
@@ -3165,6 +3212,101 @@ fn animated_image_style(animated: &crate::widgets::internal::AnimatedNode) -> Op
         })
 }
 
+/// Resolve `overlays[overlay_index].backdrop_spotlight` keys to screen-space rects beneath that
+/// overlay (base tree + earlier overlays), clipped to `content_rect` and enclosing scroll viewports.
+fn resolve_overlay_spotlight_rects(
+    tree: &NodeTree,
+    overlays: &[crate::core::node::OverlayRoot],
+    overlay_index: usize,
+    overlay_nodes: &HashSet<NodeId>,
+    initial_root: NodeId,
+    content_rect: Rect,
+) -> Vec<Rect> {
+    let spotlight_keys = &overlays[overlay_index].backdrop_spotlight;
+    if spotlight_keys.is_empty() || content_rect.is_empty() {
+        return Vec::new();
+    }
+
+    let is_overlay_root = |child: NodeId| tree.overlay_roots().iter().any(|o| o.id == child);
+
+    let mut stack: Vec<(NodeId, Rect, RenderOffset, bool)> = Vec::new();
+    for earlier in &overlays[..overlay_index] {
+        if tree.is_valid(earlier.id) {
+            stack.push((
+                earlier.id,
+                content_rect,
+                overlay_slide_offset(tree, earlier),
+                true,
+            ));
+        }
+    }
+    if tree.is_valid(initial_root) && !overlay_nodes.contains(&initial_root) {
+        stack.push((initial_root, content_rect, RenderOffset::ZERO, false));
+    }
+
+    let mut rects = Vec::new();
+    while let Some((id, clip, offset, in_overlay)) = stack.pop() {
+        if !tree.is_valid(id) || clip.is_empty() {
+            continue;
+        }
+        let node = tree.node(id);
+        if node.inert || node.portal_suppressed {
+            continue;
+        }
+        let (offset, clip) = if let NodeKind::Animated(animated) = &node.kind {
+            let delta = animated.visual_position_offset_cells();
+            (
+                offset.add_cells(delta),
+                translate_clip(Some(clip), delta).unwrap_or(clip),
+            )
+        } else {
+            (offset, clip)
+        };
+        let mut rect = offset.apply_to_rect(node.rect);
+        rect.x = rect.x.saturating_add(content_rect.x);
+        rect.y = rect.y.saturating_add(content_rect.y);
+        let visible = rect.intersection(&clip);
+
+        if let Some(key) = node.key.as_ref()
+            && spotlight_keys.contains(key)
+            && !visible.is_empty()
+        {
+            rects.push(visible);
+        }
+
+        let child_clip = match &node.kind {
+            NodeKind::ScrollView(scroll) => {
+                let mut viewport = offset.apply_to_rect(scroll.content_viewport_rect(node.rect));
+                viewport.x = viewport.x.saturating_add(content_rect.x);
+                viewport.y = viewport.y.saturating_add(content_rect.y);
+                clip.intersection(&viewport)
+            }
+            NodeKind::PanView(_) => visible,
+            _ => clip,
+        };
+        if child_clip.is_empty() {
+            continue;
+        }
+        for &child in node.children.iter().rev() {
+            if !tree.is_valid(child)
+                || node.kind.root_portal_content() == Some(child)
+                || node.kind.drag_preview_child() == Some(child)
+            {
+                continue;
+            }
+            if in_overlay {
+                if is_overlay_root(child) {
+                    continue;
+                }
+            } else if overlay_nodes.contains(&child) {
+                continue;
+            }
+            stack.push((child, child_clip, offset, in_overlay));
+        }
+    }
+    rects
+}
+
 /// The backdrop each overlay will paint, tagged with the overlay's index in draw order.
 ///
 /// Recorded at the backdrop's full strength even while the overlay fades in or out. Following the
@@ -3174,6 +3316,7 @@ fn animated_image_style(animated: &crate::widgets::internal::AnimatedNode) -> Op
 fn overlay_image_backdrops(
     tree: &NodeTree,
     overlays: &[crate::core::node::OverlayRoot],
+    overlay_spotlights: &[Vec<Rect>],
     content_rect: Rect,
     terminal_bg: Option<RColor>,
 ) -> Vec<(
@@ -3195,10 +3338,15 @@ fn overlay_image_backdrops(
                     style,
                     terminal_bg,
                 )?;
+            let exclusions = overlay_spotlights
+                .get(index)
+                .map(|rects| rects.iter().map(|&r| to_ratatui_rect(r)).collect())
+                .unwrap_or_default();
             Some((
                 index,
                 crate::backend::ratatui_backend::renderers::image::ImageBackdrop {
                     rect,
+                    exclusions,
                     effect: effect.into(),
                 },
             ))
@@ -3212,6 +3360,7 @@ fn overlay_image_backdrops(
 fn image_occlusion_rects(
     tree: &NodeTree,
     overlays: &[crate::core::node::OverlayRoot],
+    overlay_spotlights: &[Vec<Rect>],
     content_rect: Rect,
     extra_root: Option<(NodeId, NodeId)>,
 ) -> Vec<(Option<usize>, ratatui::layout::Rect)> {
@@ -3236,9 +3385,15 @@ fn image_occlusion_rects(
             .is_some_and(|style| style.bg.is_some())
             && overlay_visibility(tree, overlay) >= 1.0
         {
-            let full = to_ratatui_rect(content_rect);
-            if full.width > 0 && full.height > 0 {
-                rects.push((Some(index), full));
+            let spotlight = overlay_spotlights
+                .get(index)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            for piece in subtract_rects(content_rect, spotlight) {
+                let rect = to_ratatui_rect(piece);
+                if rect.width > 0 && rect.height > 0 {
+                    rects.push((Some(index), rect));
+                }
             }
         }
         let clear_rect = clip_overlay_clear_rect(
@@ -3373,7 +3528,8 @@ pub(crate) fn solid_background_mask(
         );
     }
 
-    for overlay in tree.overlay_roots() {
+    let overlays = tree.overlay_roots();
+    for (overlay_index, overlay) in overlays.iter().enumerate() {
         if !tree.is_valid(overlay.id) {
             continue;
         }
@@ -3386,7 +3542,20 @@ pub(crate) fn solid_background_mask(
                 .and_then(|style| overlay_backdrop_background(style, terminal_bg))
                 .is_some()
         {
-            mask.clear_rect(content);
+            let spotlight = resolve_overlay_spotlight_rects(
+                tree,
+                overlays,
+                overlay_index,
+                &overlay_nodes,
+                initial_root,
+                content_rect,
+            );
+            for piece in subtract_rects(content_rect, &spotlight) {
+                let rect = to_ratatui_rect(piece).intersection(content);
+                if !rect.is_empty() {
+                    mask.clear_rect(rect);
+                }
+            }
         }
         let recipe = overlay_animation_frame(tree, overlay).map(|(recipe, _)| recipe);
         let content_opacity = overlay_content_opacity(overlay_opacity, recipe);

@@ -364,6 +364,9 @@ fn compositable_backdrop(
     let Some(style) = overlay.backdrop.filter(|style| !style.is_empty()) else {
         return Some(None);
     };
+    if !overlay.backdrop_spotlight.is_empty() {
+        return None;
+    }
     if style.fg.is_some()
         || style.bg.is_some()
         || style.fg_transform.is_some()

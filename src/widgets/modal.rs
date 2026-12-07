@@ -2,7 +2,7 @@
 
 use crate::animation::VisibilityAnimation;
 use crate::callback::Callback;
-use crate::core::element::{Element, ElementKind};
+use crate::core::element::{Element, ElementKind, Key};
 use crate::core::event::MouseRegionEvent;
 use crate::overlay::{
     DismissPolicy, OverlayLayer, OverlayPlacement, OverlayScope, PointerCapture, Portal,
@@ -26,6 +26,7 @@ pub struct Modal {
     max_height: Option<Length>,
     reserve_height: Option<Length>,
     backdrop_style: Style,
+    backdrop_spotlight: Vec<Key>,
     frame_style: Style,
     focus_style: StyleSlot,
     auto_focus: bool,
@@ -52,6 +53,7 @@ impl Modal {
             max_height: None,
             reserve_height: None,
             backdrop_style: Style::default(),
+            backdrop_spotlight: Vec::new(),
             frame_style: Style::default(),
             focus_style: StyleSlot::Inherit,
             auto_focus: true,
@@ -156,6 +158,17 @@ impl Modal {
     /// Set backdrop style.
     pub fn backdrop_style(mut self, style: Style) -> Self {
         self.backdrop_style = style;
+        self
+    }
+
+    /// Exclude widgets matching `keys` in the tree beneath this modal from `backdrop_style`.
+    ///
+    /// Each matched widget's laid-out rectangle, clipped to the viewport, renders untouched by the
+    /// backdrop (colours, images, and effects). The modal's own frame still paints over spotlit
+    /// areas where they overlap. Unmatched keys are ignored, and an empty list leaves the whole
+    /// viewport covered by `backdrop_style`. Applies to `OverlayScope::RootPortal` modals.
+    pub fn spotlight(mut self, keys: impl IntoIterator<Item = impl Into<Key>>) -> Self {
+        self.backdrop_spotlight = keys.into_iter().map(Into::into).collect();
         self
     }
 
@@ -334,6 +347,7 @@ impl From<Modal> for Element {
                     dismiss_policy,
                     on_close: modal.on_close,
                     backdrop: Some(modal.backdrop_style),
+                    backdrop_spotlight: modal.backdrop_spotlight,
                     chrome: modal.chrome,
                     captures_focus: true,
                     auto_focus: modal.auto_focus,
