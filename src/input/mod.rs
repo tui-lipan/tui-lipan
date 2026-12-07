@@ -173,6 +173,7 @@ impl KeyBinding {
     /// alongside Ctrl at all, so `Char('A')` with Ctrl alone is `ctrl+a`. Raw control characters
     /// (`\x16`) become their Ctrl chord, and `BackTab` becomes `shift+tab`, matching how
     /// [`Self::matches_sequence`] treats the same events.
+    /// With Shift held, a character uses the unshifted key when the host reports it.
     pub fn from_key_event(key: KeyEvent) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -546,14 +547,14 @@ pub(crate) fn is_none_binding(raw: &str) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn key_combination_from_event(key: KeyEvent) -> KeyStep {
-    let normalized = normalize_ctrl_char(key);
+    let normalized = normalize_shortcut_key(key);
     let ct_event = to_crokey_event(normalized);
     KeyCombination::from(ct_event)
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn key_combination_from_event(key: &KeyEvent) -> KeyStep {
-    let key = normalize_ctrl_char(*key);
+    let key = normalize_shortcut_key(*key);
     Arc::from(wasm_event_canonical(&key))
 }
 
@@ -802,6 +803,16 @@ fn wasm_event_canonical(key: &KeyEvent) -> String {
         other => raw.push_str(&format!("{other:?}").to_lowercase()),
     }
     canonicalize_combination(&normalize_binding(&raw))
+}
+
+fn normalize_shortcut_key(mut key: KeyEvent) -> KeyEvent {
+    if key.mods.shift
+        && let KeyCode::Char(_) = key.code
+        && let Some(unshifted) = key.unshifted
+    {
+        key.code = KeyCode::Char(unshifted);
+    }
+    normalize_ctrl_char(key)
 }
 
 pub(crate) fn normalize_ctrl_char(key: KeyEvent) -> KeyEvent {
@@ -1482,6 +1493,23 @@ mod tests {
         );
         let recorded = event(KeyCode::Char('w'), KeyMods::SUPER);
         assert!(recorded.matches_sequence(&[KeyEvent::new(KeyCode::Char('w'), KeyMods::SUPER)]));
+    }
+
+    #[test]
+    fn shifted_shortcuts_match_and_record_the_unshifted_key() {
+        let alt_shift = KeyMods {
+            alt: true,
+            shift: true,
+            ..KeyMods::NONE
+        };
+        for (shifted, unshifted, binding) in [('?', '/', "alt-shift-/"), ('@', '2', "alt-shift-2")]
+        {
+            let key =
+                KeyEvent::new(KeyCode::Char(shifted), alt_shift).with_unshifted(Some(unshifted));
+            let binding = KeyBinding::from_str(binding).unwrap();
+            assert!(binding.matches_sequence(&[key]), "{binding}");
+            assert_eq!(KeyBinding::from_key_event(key), binding);
+        }
     }
 
     #[test]
