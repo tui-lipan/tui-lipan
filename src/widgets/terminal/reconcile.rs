@@ -109,47 +109,8 @@ pub(crate) fn reconcile_terminal(
             old.selection,
             old.lineage,
             old.reported_viewport,
-            if (terminal.on_link_activate.is_some() || terminal.on_link_hover.is_some())
-                && old.link_activation_mods == terminal.link_activation_mods
-                && old.text == text
-                && old.wrapped_rows == wrapped_rows
-                && old.hyperlinks == hyperlinks
-            {
-                // A path or custom link stays hovered only while the current filter/patterns still
-                // recognize it.
-                old.link_hover.clone().filter(|hover| match hover.kind {
-                    crate::widgets::TerminalLinkKind::Path => terminal
-                        .link_paths
-                        .as_ref()
-                        .is_some_and(|filter| filter.accepts(&hover.uri)),
-                    crate::widgets::TerminalLinkKind::Custom(tag) => {
-                        old.link_patterns == terminal.link_patterns
-                            || (terminal
-                                .link_patterns
-                                .iter()
-                                .any(|pattern| pattern.tag() == tag)
-                                && hover.spans.first().is_some_and(|span| {
-                                    crate::app::input::handlers::terminal::terminal_link_at_parts(
-                                        &text,
-                                        &wrapped_rows,
-                                        &hyperlinks,
-                                        viewport_cols,
-                                        terminal.link_paths.as_ref(),
-                                        &terminal.link_patterns,
-                                        span.row,
-                                        span.start_col,
-                                    )
-                                    .is_some_and(
-                                        |(uri, kind, spans)| {
-                                            uri == hover.uri
-                                                && kind == hover.kind
-                                                && spans == hover.spans
-                                        },
-                                    )
-                                }))
-                    }
-                    _ => true,
-                })
+            if terminal.on_link_activate.is_some() || terminal.on_link_hover.is_some() {
+                old.link_hover.clone()
             } else {
                 None
             },

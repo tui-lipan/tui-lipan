@@ -245,6 +245,10 @@ pub(crate) fn release_pointer_hover(
     };
     state.last_mouse.set(None);
     state.sub_cell.set(None);
+    #[cfg(feature = "terminal")]
+    {
+        state.last_pointer_mods = crate::core::event::KeyMods::NONE;
+    }
     clear_mouse_hover_state(state) || toast_dirty || link_dirty || width_lock_cleared
 }
 

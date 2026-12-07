@@ -9832,6 +9832,274 @@ fn on_link_hover_deduplicates_survives_rebuild_and_clears_on_content_change() {
 }
 
 #[cfg(feature = "terminal")]
+#[test]
+fn terminal_link_hover_survives_unrelated_live_output_and_ends_when_link_changes() {
+    const TAG_ID: u16 = 4;
+
+    struct LiveScreenHoverSmoke {
+        screen: crate::widgets::TerminalScreenHandle,
+        events: Rc<RefCell<Vec<Option<crate::widgets::TerminalLinkEvent>>>>,
+    }
+
+    impl Component for LiveScreenHoverSmoke {
+        type Message = Option<crate::widgets::TerminalLinkEvent>;
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+        fn update(&mut self, msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            self.events.borrow_mut().push(msg);
+            Update::none()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            Terminal::new()
+                .screen(self.screen.clone())
+                .width(Length::Flex(1))
+                .height(Length::Flex(1))
+                .link_pattern(TAG_ID, scan_test_tags)
+                .on_link_hover(ctx.link().callback(|event| event))
+                .into()
+        }
+    }
+
+    let mut raw = crate::widgets::TerminalScreen::new(4, 40, 32);
+    raw.process_bytes(b"see tag:one\r\nidle");
+    let screen_rc = Rc::new(RefCell::new(raw));
+    let screen = crate::widgets::TerminalScreenHandle::new(screen_rc.clone());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = crate::TestBackend::new(LiveScreenHoverSmoke {
+        screen,
+        events: events.clone(),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 4,
+    });
+    backend.render();
+
+    // Hover `tag:one` on row 0.
+    backend
+        .send_mouse(MouseEvent {
+            x: 6,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("hover link");
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(
+        events.borrow()[0].as_ref().map(|e| e.uri.as_ref()),
+        Some("tag:one")
+    );
+    assert!(
+        (4..11).all(|col| backend
+            .capture_frame()
+            .cell(col, 0)
+            .modifiers
+            .underline
+            .is_some()),
+        "hovered link is underlined"
+    );
+
+    // Stream unrelated output on row 1: hover must remain active with no transition.
+    screen_rc
+        .borrow_mut()
+        .process_bytes(b"\x1b[2;1Hstreaming output...");
+    assert!(backend.refresh_live_terminals());
+    backend.pump().expect("pump after unrelated output");
+    assert_eq!(
+        events.borrow().len(),
+        1,
+        "unrelated terminal output must not emit a hover transition"
+    );
+    assert!(
+        (4..11).all(|col| backend
+            .capture_frame()
+            .cell(col, 0)
+            .modifiers
+            .underline
+            .is_some()),
+        "hovered link stays underlined across unrelated live output"
+    );
+
+    // Replace the hovered link with a different link under the stationary pointer: Some(a) -> Some(b).
+    screen_rc
+        .borrow_mut()
+        .process_bytes(b"\x1b[1;1Hsee tag:two   ");
+    assert!(backend.refresh_live_terminals());
+    backend.pump().expect("pump after link replacement");
+    assert_eq!(events.borrow().len(), 2);
+    assert_eq!(
+        events.borrow()[1].as_ref().map(|e| e.uri.as_ref()),
+        Some("tag:two")
+    );
+
+    // Overwrite row 0 so nothing matches at the pointer: hover must end.
+    screen_rc
+        .borrow_mut()
+        .process_bytes(b"\x1b[1;1Hplain text    ");
+    assert!(backend.refresh_live_terminals());
+    backend.pump().expect("pump after link removal");
+    assert_eq!(events.borrow().len(), 3);
+    assert!(events.borrow()[2].is_none());
+    assert!(
+        (4..11).all(|col| backend
+            .capture_frame()
+            .cell(col, 0)
+            .modifiers
+            .underline
+            .is_none()),
+        "underline clears when the hovered link disappears"
+    );
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn terminal_link_hover_ends_when_layout_moves_terminal_or_overlay_covers_pointer() {
+    const TAG_ID: u16 = 5;
+
+    #[derive(Clone)]
+    enum LayoutMsg {
+        Hover(Option<crate::widgets::TerminalLinkEvent>),
+        SetTopOffset(u16),
+        SetModal(bool),
+    }
+
+    struct LayoutHoverSmoke {
+        events: Rc<RefCell<Vec<Option<crate::widgets::TerminalLinkEvent>>>>,
+    }
+
+    struct LayoutHoverState {
+        top_offset: u16,
+        modal_open: bool,
+    }
+
+    impl Component for LayoutHoverSmoke {
+        type Message = LayoutMsg;
+        type Properties = ();
+        type State = LayoutHoverState;
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {
+            LayoutHoverState {
+                top_offset: 0,
+                modal_open: false,
+            }
+        }
+
+        fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+            match msg {
+                LayoutMsg::Hover(event) => {
+                    self.events.borrow_mut().push(event);
+                    Update::none()
+                }
+                LayoutMsg::SetTopOffset(offset) => {
+                    ctx.state.top_offset = offset;
+                    Update::full()
+                }
+                LayoutMsg::SetModal(open) => {
+                    ctx.state.modal_open = open;
+                    Update::full()
+                }
+            }
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut stack = VStack::new().width(Length::Flex(1)).height(Length::Flex(1));
+            if ctx.state.top_offset > 0 {
+                stack = stack.child(Text::new("header").height(Length::Px(ctx.state.top_offset)));
+            }
+            stack = stack.child(
+                Terminal::new()
+                    .snapshot(terminal_link_snapshot("see tag:one"))
+                    .width(Length::Flex(1))
+                    .height(Length::Flex(1))
+                    .link_pattern(TAG_ID, scan_test_tags)
+                    .on_link_hover(ctx.link().callback(LayoutMsg::Hover)),
+            );
+            if ctx.state.modal_open {
+                let modal = crate::widgets::Modal::new()
+                    .title("Blocking")
+                    .child(Text::new("dialog body"));
+                crate::widgets::ZStack::new()
+                    .child(stack)
+                    .child(modal)
+                    .into()
+            } else {
+                stack.into()
+            }
+        }
+    }
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = crate::TestBackend::new(LayoutHoverSmoke {
+        events: events.clone(),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 8,
+    });
+    backend.render();
+
+    // Hover `tag:one` at (6, 0).
+    backend
+        .send_mouse(MouseEvent {
+            x: 6,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: KeyMods::CTRL,
+        })
+        .expect("hover link");
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(
+        events.borrow()[0].as_ref().map(|e| e.uri.as_ref()),
+        Some("tag:one")
+    );
+
+    // Shifting the terminal down moves the link off (6, 0): hover must end immediately.
+    backend
+        .dispatch(LayoutMsg::SetTopOffset(2))
+        .expect("shift terminal down");
+    backend.pump().expect("drain hover leave after shift");
+    assert_eq!(events.borrow().len(), 2);
+    assert!(events.borrow()[1].is_none());
+    assert!(
+        (4..11).all(|col| backend
+            .capture_frame()
+            .cell(col, 2)
+            .modifiers
+            .underline
+            .is_none()),
+        "shifted link is no longer underlined"
+    );
+
+    // Shift back and hover again, then open a modal covering the viewport: hover must end.
+    backend
+        .dispatch(LayoutMsg::SetTopOffset(0))
+        .expect("shift terminal back");
+    backend
+        .pump()
+        .expect("drain hover re-entry after shift back");
+    assert_eq!(events.borrow().len(), 3);
+    assert_eq!(
+        events.borrow()[2].as_ref().map(|e| e.uri.as_ref()),
+        Some("tag:one")
+    );
+
+    backend
+        .dispatch(LayoutMsg::SetModal(true))
+        .expect("open modal overlay");
+    backend.pump().expect("drain hover leave under modal");
+    assert_eq!(events.borrow().len(), 4);
+    assert!(events.borrow()[3].is_none());
+}
+
+#[cfg(feature = "terminal")]
 struct ControlledTerminalSelectionSmoke {
     selection: crate::widgets::TerminalSelection,
     events: Rc<RefCell<Vec<crate::widgets::TerminalSelectionEvent>>>,

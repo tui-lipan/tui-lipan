@@ -26,10 +26,13 @@ impl<C: Component> AppRunner<C> {
             self.mouse.hovered = None;
             self.mouse.hovered_item_index = None;
             #[cfg(feature = "terminal")]
-            crate::app::input::handlers::terminal::clear_link_hover(
-                &mut self.core.tree,
-                &mut self.mouse,
-            );
+            {
+                self.mouse.last_pointer_mods = KeyMods::NONE;
+                crate::app::input::handlers::terminal::clear_link_hover(
+                    &mut self.core.tree,
+                    &mut self.mouse,
+                );
+            }
         }
         true
     }
@@ -78,6 +81,7 @@ impl<C: Component> AppRunner<C> {
 
     #[cfg(feature = "terminal")]
     pub(super) fn refresh_terminal_link_hover_at_pointer(&mut self, mods: KeyMods) -> bool {
+        self.mouse.last_pointer_mods = mods;
         let Some((x, y)) = self.mouse.last_mouse.get() else {
             return false;
         };
@@ -100,12 +104,27 @@ impl<C: Component> AppRunner<C> {
     pub(crate) fn refresh_live_terminals_detailed(
         &mut self,
     ) -> crate::core::node::LiveTerminalRefresh {
-        let refresh = self.core.tree.refresh_live_terminals_detailed();
+        let mut refresh = self.core.tree.refresh_live_terminals_detailed();
         if refresh.changed {
-            crate::app::input::handlers::terminal::reconcile_link_hover_state(
-                &self.core.tree,
+            let changed = crate::app::input::handlers::terminal::revalidate_link_hover(
+                &mut self.core.tree,
                 &mut self.mouse,
             );
+            for id in changed.into_iter().flatten() {
+                refresh.visual_changed = true;
+                refresh.graphics_only.retain(|&other| other != id);
+                if let Some((_, damage)) = refresh
+                    .damage
+                    .iter_mut()
+                    .find(|(node_id, _)| *node_id == id)
+                {
+                    *damage = crate::widgets::TerminalDamage::Full;
+                } else {
+                    refresh
+                        .damage
+                        .push((id, crate::widgets::TerminalDamage::Full));
+                }
+            }
         }
         refresh
     }

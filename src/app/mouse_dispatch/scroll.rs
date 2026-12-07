@@ -12,6 +12,7 @@ pub(crate) fn transition_mouse_move<C: Component, T: MouseDispatchCtx<C>>(
     if matches!(adjusted_mouse.kind, MouseKind::Moved) {
         #[cfg(feature = "terminal")]
         let link_hover_dirty = {
+            ctx.mouse_state().last_pointer_mods = adjusted_mouse.mods;
             let previous = ctx.mouse_state().terminal_link_hover.take();
             let (next, dirty) = crate::app::input::handlers::terminal::update_link_hover(
                 ctx.tree_mut(),
@@ -25,6 +26,7 @@ pub(crate) fn transition_mouse_move<C: Component, T: MouseDispatchCtx<C>>(
         let link_hover_dirty = false;
 
         if ctx.forward_terminal_mouse(adjusted_mouse) {
+            ctx.mouse_state().last_mouse.set(Some((x, y)));
             return Some(link_hover_dirty);
         }
         let move_dirty = ctx.dispatch_mouse_move(adjusted_mouse);

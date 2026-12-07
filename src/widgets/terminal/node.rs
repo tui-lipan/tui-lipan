@@ -225,12 +225,6 @@ impl TerminalNode {
         };
         self.selection = rebase_selection(self.selection, self.lineage, to);
         self.lineage = to;
-        if self.text != snapshot.text
-            || self.wrapped_rows != snapshot.wrapped_rows
-            || self.hyperlinks != snapshot.hyperlinks
-        {
-            self.link_hover = None;
-        }
         self.presentation = snapshot.presentation;
         self.text = snapshot.text.clone();
         self.lines = snapshot.color_lines.clone();

@@ -636,6 +636,10 @@ pub(crate) struct MouseTrackingState {
     /// Terminal currently painting one modifier-hovered link, with its hover callback.
     #[cfg(feature = "terminal")]
     pub terminal_link_hover: Option<TerminalLinkHoverState>,
+    /// Modifiers last seen on a pointer report or modifier-key refresh, used to revalidate
+    /// terminal link hover under a stationary pointer after layout or content changes.
+    #[cfg(feature = "terminal")]
+    pub last_pointer_mods: crate::core::event::KeyMods,
     /// Pending drag source candidate captured on left button down.
     pub pending_drag_source: Option<crate::app::input::mouse::DragSourceGrab>,
     /// Pending or active `MouseRegion` drag callback target.

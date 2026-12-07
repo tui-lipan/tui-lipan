@@ -114,31 +114,9 @@ fn terminal_link_at(
     row: usize,
     col: usize,
 ) -> Option<(Arc<str>, TerminalLinkKind, Arc<[HintSpan]>)> {
-    terminal_link_at_parts(
-        &term.text,
-        &term.wrapped_rows,
-        &term.hyperlinks,
-        term.viewport_cols,
-        term.link_paths.as_ref(),
-        &term.link_patterns,
-        row,
-        col,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn terminal_link_at_parts(
-    text: &str,
-    wrapped_rows: &[bool],
-    hyperlinks: &[crate::widgets::TerminalHyperlink],
-    viewport_cols: usize,
-    link_paths: Option<&crate::widgets::TerminalPathFilter>,
-    link_patterns: &[crate::widgets::TerminalLinkPattern],
-    row: usize,
-    col: usize,
-) -> Option<(Arc<str>, TerminalLinkKind, Arc<[HintSpan]>)> {
-    if let Some(clicked) = hyperlinks.iter().find(|link| link.contains(row, col)) {
-        let mut related = hyperlinks
+    if let Some(clicked) = term.hyperlinks.iter().find(|link| link.contains(row, col)) {
+        let mut related = term
+            .hyperlinks
             .iter()
             .filter(|link| link.uri == clicked.uri)
             .collect::<Vec<_>>();
@@ -149,8 +127,8 @@ pub(crate) fn terminal_link_at_parts(
         let mut first = clicked_index;
         while first > 0
             && hyperlink_spans_connect(
-                viewport_cols,
-                wrapped_rows,
+                term.viewport_cols,
+                &term.wrapped_rows,
                 related[first - 1],
                 related[first],
             )
@@ -160,8 +138,8 @@ pub(crate) fn terminal_link_at_parts(
         let mut last = clicked_index + 1;
         while last < related.len()
             && hyperlink_spans_connect(
-                viewport_cols,
-                wrapped_rows,
+                term.viewport_cols,
+                &term.wrapped_rows,
                 related[last - 1],
                 related[last],
             )
@@ -184,14 +162,14 @@ pub(crate) fn terminal_link_at_parts(
     }
 
     let mut scan = HintScan::new()
-        .paths(link_paths.is_some())
-        .file_names(link_paths.is_some())
+        .paths(term.link_paths.is_some())
+        .file_names(term.link_paths.is_some())
         .git_shas(false);
-    for pattern in link_patterns {
+    for pattern in &term.link_patterns {
         scan = scan.custom(pattern.tag(), pattern.clone());
     }
     let matched = scan
-        .scan_wrapped_row(text, wrapped_rows, row)
+        .scan_wrapped_row(&term.text, &term.wrapped_rows, row)
         .into_iter()
         .find(|matched| {
             matched
@@ -201,7 +179,12 @@ pub(crate) fn terminal_link_at_parts(
         })?;
     let kind = match matched.kind {
         HintKind::Url => TerminalLinkKind::Url,
-        HintKind::Path if link_paths.is_some_and(|filter| filter.accepts(&matched.text)) => {
+        HintKind::Path
+            if term
+                .link_paths
+                .as_ref()
+                .is_some_and(|filter| filter.accepts(&matched.text)) =>
+        {
             TerminalLinkKind::Path
         }
         HintKind::Custom(tag) => TerminalLinkKind::Custom(tag),
@@ -324,27 +307,53 @@ pub(crate) fn clear_link_hover(
     dirty
 }
 
-/// Clear stored hover state if reconciliation or a live screen update removed the hovered link.
-pub(crate) fn reconcile_link_hover_state(
-    tree: &NodeTree,
+/// Re-evaluate terminal link hover under the stationary pointer after layout or content changes.
+///
+/// Reuses `update_link_hover` so hit testing (including overlays), content geometry, filters,
+/// custom patterns, and modifier policy all stay on one path. Emits `on_link_hover` only when the
+/// resolved link actually changes, and returns any node ids whose painted `link_hover` changed.
+pub(crate) fn revalidate_link_hover(
+    tree: &mut NodeTree,
     state: &mut crate::app::interaction_state::MouseTrackingState,
-) -> bool {
-    let Some(active) = state.terminal_link_hover.as_mut() else {
-        return false;
+) -> [Option<NodeId>; 2] {
+    let has_active = state.terminal_link_hover.is_some();
+    let pointer = state.last_mouse.get();
+    let mods = state.last_pointer_mods;
+    if !has_active
+        && (!tree.has_terminal_link_hover() || pointer.is_none() || mods == KeyMods::NONE)
+    {
+        return [None, None];
+    }
+    let Some((x, y)) = pointer else {
+        let prev_id = state.terminal_link_hover.as_ref().map(|h| h.node_id);
+        return if clear_link_hover(tree, state) {
+            [prev_id, None]
+        } else {
+            [None, None]
+        };
     };
-    if tree.is_valid(active.node_id)
-        && let NodeKind::Terminal(term) = &tree.node(active.node_id).kind
-        && term.link_hover.as_ref() == Some(&active.hover)
-    {
-        active.on_link_hover = term.on_link_hover.clone();
-        return false;
+    let prev_id = state.terminal_link_hover.as_ref().map(|h| h.node_id);
+    let previous = state.terminal_link_hover.take();
+    let (next, dirty) = update_link_hover(
+        tree,
+        previous,
+        MouseEvent {
+            x,
+            y,
+            kind: crate::core::event::MouseKind::Moved,
+            mods,
+        },
+    );
+    let next_id = next.as_ref().map(|h| h.node_id);
+    state.terminal_link_hover = next;
+    if !dirty {
+        return [None, None];
     }
-    if let Some(previous) = state.terminal_link_hover.take()
-        && let Some(cb) = &previous.on_link_hover
-    {
-        cb.emit(None);
+    if prev_id == next_id {
+        [next_id, None]
+    } else {
+        [prev_id, next_id]
     }
-    true
 }
 
 /// Handle keyboard input for a focused Terminal node.

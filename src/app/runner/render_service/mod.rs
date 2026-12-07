@@ -954,8 +954,8 @@ impl<C: Component> AppRunner<C> {
         self.refresh_active_selection_drag_from_last_pointer();
         self.refresh_hover_from_last_mouse();
         #[cfg(feature = "terminal")]
-        crate::app::input::handlers::terminal::reconcile_link_hover_state(
-            &self.core.tree,
+        let _ = crate::app::input::handlers::terminal::revalidate_link_hover(
+            &mut self.core.tree,
             &mut self.mouse,
         );
         self.prune_widget_caches_if_needed();
