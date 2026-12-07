@@ -155,11 +155,21 @@ fn make_host<C: Component<Properties = ()>>(
     rows: u16,
     max_surfaces: usize,
 ) -> HostedApp<C> {
+    make_host_with(App::new(), component, cols, rows, max_surfaces)
+}
+
+fn make_host_with<C: Component<Properties = ()>>(
+    app: App,
+    component: C,
+    cols: u16,
+    rows: u16,
+    max_surfaces: usize,
+) -> HostedApp<C> {
     let mut profile = HostProfile::new(cols, rows, CELL);
     profile.clock = ClockMode::Controlled;
     profile.max_surfaces = max_surfaces;
     HostedApp::new(
-        App::new().focus_policy(crate::FocusPolicy::Auto),
+        app.focus_policy(crate::FocusPolicy::Auto),
         component,
         (),
         profile,
@@ -1888,8 +1898,13 @@ mod pane_motion_tests {
     }
 
     fn corner_host(target: Rect) -> HostedApp<CornerPane> {
+        corner_host_with(App::new(), target)
+    }
+
+    fn corner_host_with(app: App, target: Rect) -> HostedApp<CornerPane> {
         let screen = Rc::new(RefCell::new(TerminalScreen::new(12, 22, 64)));
-        let mut host = make_host(
+        let mut host = make_host_with(
+            app,
             CornerPane {
                 screen: TerminalScreenHandle::new(screen),
                 target,
@@ -1933,12 +1948,22 @@ mod pane_motion_tests {
 
     #[test]
     fn resizing_pane_presents_its_right_and_bottom_borders_at_the_visual_edges() {
-        let mut host = corner_host(Rect {
-            x: 8,
-            y: 5,
-            w: 12,
-            h: 6,
-        });
+        // A cursor trail keeps the frame on one surface, so the pane is painted rather than moved.
+        for app in [App::new(), App::new().cursor_trail(CursorTrail::new())] {
+            assert_resizing_pane_borders_follow_the_visual_edges(app);
+        }
+    }
+
+    fn assert_resizing_pane_borders_follow_the_visual_edges(app: App) {
+        let mut host = corner_host_with(
+            app,
+            Rect {
+                x: 8,
+                y: 5,
+                w: 12,
+                h: 6,
+            },
+        );
         host.advance_clock(Duration::from_millis(48));
         assert_eq!(host.advance().unwrap(), Wait::Now);
         let frame = host.frame().unwrap().expect("resize motion frame");

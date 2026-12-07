@@ -279,7 +279,7 @@ impl<C: Component> AppRunner<C> {
                     // The whole tree paints: every slot with a reader on screen is read now.
                     self.core.ctx.env().animations.begin_paint();
                     match terminal.draw(|f| {
-                        trail.draw(f, ctx, &cursor_position);
+                        trail.draw(f, ctx, &cursor_position, false);
                     }) {
                         Ok(completed) => presentation.painted(completed.buffer, ctx.extras.take()),
                         #[cfg(feature = "terminal-images")]
@@ -288,7 +288,7 @@ impl<C: Component> AppRunner<C> {
                             // the retained scene through composition for this whole frame.
                             ctx.images.compose_only();
                             let completed = terminal.draw(|f| {
-                                trail.draw(f, ctx, &cursor_position);
+                                trail.draw(f, ctx, &cursor_position, false);
                             })?;
                             presentation.painted(completed.buffer, ctx.extras.take());
                         }

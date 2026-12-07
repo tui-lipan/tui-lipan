@@ -188,7 +188,7 @@ impl<C: Component> AppRunner<C> {
                 presentation.set_overlays(painted.overlays);
                 overlay_cursor = painted.overlay_cursor;
             } else {
-                trail.draw(&mut frame, ctx, &cursor_position);
+                trail.draw(&mut frame, ctx, &cursor_position, screen.max_surfaces > 1);
                 presentation.painted(frame.buffer_mut(), ctx.extras.take());
                 presentation.clear_overlays();
             }

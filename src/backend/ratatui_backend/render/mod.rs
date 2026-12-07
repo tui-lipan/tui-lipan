@@ -206,10 +206,23 @@ pub(crate) fn render_then(
     ctx: &RenderContext<'_>,
     over: impl FnOnce(&mut ratatui::Frame<'_>),
 ) {
+    render_whole_then(f, ctx, false, over);
+}
+
+/// [`render_then`] into the single surface of a frame that could have been split. With
+/// `native_panes`, a moving pane paints at its visual rectangle, as it does when it cannot be
+/// promoted to its own surface.
+pub(crate) fn render_whole_then(
+    f: &mut ratatui::Frame<'_>,
+    ctx: &RenderContext<'_>,
+    native_panes: bool,
+    over: impl FnOnce(&mut ratatui::Frame<'_>),
+) {
+    let overlays = ctx.tree.overlay_roots().len();
     #[cfg(feature = "image")]
-    let images = paint(f, ctx);
+    let images = paint_with_overlay_limit_and_skips(f, ctx, overlays, &[], native_panes);
     #[cfg(not(feature = "image"))]
-    paint(f, ctx);
+    paint_with_overlay_limit_and_skips(f, ctx, overlays, &[], native_panes);
     preedit::paint(
         f.buffer_mut(),
         ctx.cursor_position,
@@ -227,10 +240,6 @@ pub(crate) fn render_then(
 type Painted = ImagePaintState;
 #[cfg(not(feature = "image"))]
 type Painted = ();
-
-fn paint(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) -> Painted {
-    paint_with_overlay_limit_and_skips(f, ctx, ctx.tree.overlay_roots().len(), &[], false)
-}
 
 fn paint_with_overlay_limit_and_skips(
     f: &mut ratatui::Frame<'_>,

@@ -12,7 +12,7 @@ use crate::Result;
 use crate::backend::ratatui_backend::RenderContext;
 use crate::backend::ratatui_backend::common::caret_occluded;
 use crate::backend::ratatui_backend::image_target::ImageTarget;
-use crate::backend::ratatui_backend::render::render_then;
+use crate::backend::ratatui_backend::render::render_whole_then;
 #[cfg(feature = "terminal")]
 use crate::backend::ratatui_backend::renderers::terminal_cursor_position;
 use crate::backend::ratatui_backend::renderers::{
@@ -1618,16 +1618,20 @@ struct TrailPass {
 impl TrailPass {
     /// The full paint: the tree, then the trail over it, then the caret, which goes to the host
     /// only when the trail is not drawing it. Placements during the tree's paint are deferred,
-    /// so a frame that hides the caret never shows it first.
+    /// so a frame that hides the caret never shows it first. `native_panes` is for a host that
+    /// takes several surfaces: the trail keeps the frame whole, so moving panes paint in it.
     fn draw(
         &mut self,
         f: &mut ratatui::Frame<'_>,
         ctx: &RenderContext<'_>,
         cursor_position: &StdCell<Option<Position>>,
+        native_panes: bool,
     ) {
         {
             let _deferred = crate::backend::ratatui_backend::common::defer_host_caret();
-            render_then(f, ctx, |f| self.paint(f, cursor_position.get()));
+            render_whole_then(f, ctx, native_panes, |f| {
+                self.paint(f, cursor_position.get());
+            });
         }
         if let Some(position) = cursor_position.get()
             && !self.hides_caret()
