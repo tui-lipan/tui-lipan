@@ -31,6 +31,16 @@ const INITIAL_READ_BUFFER_SIZE: usize = PTY_READ_BUFFER_SIZE;
 #[cfg(not(unix))]
 const INITIAL_READ_BUFFER_SIZE: usize = super::read_gate::MAXIMUM_CREDIT;
 
+/// Reads closer together than this mean the child is flooding the PTY.
+#[cfg(unix)]
+const FLOOD_WINDOW: Duration = Duration::from_millis(1);
+/// How long a flooding reader waits before its next read. With `ONLCR` the line discipline hands
+/// output to the master a line at a time, so a reader that never waits wakes for every few lines;
+/// this lets a flood gather into reads of many kilobytes. Kept well below the time a fast writer
+/// takes to fill the PTY's buffer, so the writer never stalls on it.
+#[cfg(unix)]
+const FLOOD_PAUSE: Duration = Duration::from_micros(250);
+
 /// PTY launch error.
 #[derive(thiserror::Error, Debug)]
 pub enum TerminalPtyError {
@@ -565,6 +575,9 @@ impl TerminalPty {
                 // Whether the loop ended because the stream itself ended, as opposed to the PTY
                 // being deactivated under it. Only the former proves there is nothing left to read.
                 let mut stream_ended = false;
+                // When the last read returned output, to tell a flood from occasional output.
+                #[cfg(unix)]
+                let mut last_output: Option<std::time::Instant> = None;
                 loop {
                     if !thread_inner.active.load(Ordering::Acquire) {
                         break;
@@ -587,7 +600,19 @@ impl TerminalPty {
                         }
                         PtyReadiness::Stop => break,
                     }
+                    #[cfg(unix)]
+                    let flooding = last_output.is_some_and(|at| at.elapsed() < FLOOD_WINDOW);
+                    #[cfg(unix)]
+                    if flooding {
+                        std::thread::sleep(FLOOD_PAUSE);
+                    }
                     let budget = thread_inner.read_gate.read_budget();
+                    #[cfg(unix)]
+                    let budget = if flooding {
+                        budget.after_flood_pause()
+                    } else {
+                        budget
+                    };
                     if !thread_inner.active.load(Ordering::Acquire) {
                         break;
                     }
@@ -599,6 +624,10 @@ impl TerminalPty {
                         Ok(read) => {
                             if !thread_inner.active.load(Ordering::Acquire) {
                                 break;
+                            }
+                            #[cfg(unix)]
+                            {
+                                last_output = Some(std::time::Instant::now());
                             }
                             let mut output = buffer[..read].to_vec();
                             if budget.drain {
@@ -1429,6 +1458,39 @@ mod tests {
         )
         .expect("spawn");
         assert_eq!(receiver.recv_timeout(EXIT_DRAIN_GRACE / 2), Ok(7));
+    }
+
+    /// The line discipline hands output to the master a line at a time, so a reader that never
+    /// waits sees a few lines per read. A flood must still arrive in large reads.
+    #[test]
+    fn a_flood_of_short_lines_arrives_in_large_reads() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _pty = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg("seq 1 30000"),
+            move |event| {
+                let _ = sender.send(event);
+            },
+        )
+        .expect("spawn");
+        let (mut events, mut bytes) = (0, 0);
+        loop {
+            match receiver
+                .recv_timeout(Duration::from_secs(20))
+                .expect("event")
+            {
+                TerminalPtyEvent::Output(output) => {
+                    events += 1;
+                    bytes += output.len();
+                }
+                TerminalPtyEvent::Exited(_) => break,
+                _ => {}
+            }
+        }
+        assert!(bytes > 150_000, "{bytes} bytes");
+        // A reader that wakes for every few lines averages under 20 bytes a read.
+        assert!(bytes / events > 200, "{events} reads for {bytes} bytes");
     }
 
     #[test]

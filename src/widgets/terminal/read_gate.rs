@@ -24,6 +24,17 @@ impl ReadBudget {
     fn credit(bytes: usize) -> Self {
         Self { bytes, drain: true }
     }
+
+    /// The budget for a read that follows a pause in a flood: an open reader drains what the pause
+    /// let pile up, while a credit keeps its own bound.
+    #[cfg(unix)]
+    pub(crate) fn after_flood_pause(self) -> Self {
+        if self == Self::OPEN {
+            Self::credit(MAXIMUM_CREDIT)
+        } else {
+            self
+        }
+    }
 }
 
 /// Aggregate reader backpressure, without per-read logging.
