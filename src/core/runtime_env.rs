@@ -414,6 +414,8 @@ pub(crate) struct RuntimeEnv {
     pub devtools_request: Rc<RefCell<Option<DevToolsRequest>>>,
     /// Pending host terminal window title set through [`crate::Context::set_title`].
     pub title_request: Rc<RefCell<Option<String>>>,
+    /// The app's current announcement, from [`crate::Context::announce`].
+    pub announcement: Rc<RefCell<Option<(String, crate::automation::SemanticLive)>>>,
     /// Background color written as the host's default background; see
     /// [`crate::Context::set_host_default_background`].
     pub host_default_background: Rc<Cell<Option<crate::style::Color>>>,

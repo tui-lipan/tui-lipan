@@ -71,6 +71,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             memo_dependency_recorder: Rc::new(RefCell::new(None)),
             full_repaint: Rc::new(Cell::new(false)),
             title_request: Default::default(),
+            announcement: Rc::default(),
             host_default_background: Default::default(),
             host: Default::default(),
             host_cell: Default::default(),

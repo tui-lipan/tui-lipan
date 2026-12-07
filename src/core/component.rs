@@ -2364,6 +2364,20 @@ impl<C: Component> Context<C> {
         *self.env.title_request.borrow_mut() = Some(title);
     }
 
+    /// Tell assistive technology `message`, for status that no widget on screen carries, such as
+    /// a mode with no indicator of its own.
+    ///
+    /// The message is the app's current announcement until the next call replaces it. It is a
+    /// status node at the top of the [semantic tree](crate::automation::SemanticTree) with `live`
+    /// politeness, and occupies no cells. Hosts announce a live node when its text changes, so
+    /// repeating the same message announces nothing. [`SemanticLive::Off`] withdraws it.
+    ///
+    /// [`SemanticLive::Off`]: crate::automation::SemanticLive::Off
+    pub fn announce(&mut self, message: impl Into<String>, live: crate::automation::SemanticLive) {
+        *self.env.announcement.borrow_mut() =
+            (live != crate::automation::SemanticLive::Off).then(|| (message.into(), live));
+    }
+
     /// Write cells whose background is `color` as the host terminal's default background.
     ///
     /// Pass the host's own background (from [`Context::host_terminal_colors`]) to let a

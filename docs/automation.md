@@ -50,6 +50,12 @@ synthetic root. Application content appears first, followed by overlay roots in
 their effective stacking order. A realized widget appears exactly once, even
 when an overlay portal is reachable from more than one internal traversal.
 
+`Context::announce(message, live)` sets the app's current announcement, for
+status that no widget on screen shows. It is the root's last child: a `Status`
+node, or an `Alert` when `live` is `Assertive`, named by the message, with that
+politeness and no bounds. The next call replaces it, and `SemanticLive::Off`
+removes it.
+
 An overlay portal moves its content out of the place the app declared it and
 leaves an empty placeholder behind. The role, accessible name, and automation ID
 the widget author put on that declaration belong to the content, so the
