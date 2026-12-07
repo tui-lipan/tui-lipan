@@ -409,6 +409,20 @@ impl<C: Component> HostedApp<C> {
         self.runner.core.semantic_tree(self.runner.focus.focused)
     }
 
+    /// Whether the semantic tree changed outside a frame since the last call, such as through
+    /// [`Context::announce`](crate::Context::announce), and needs [`Self::semantics`] again.
+    ///
+    /// Call it after [`Self::advance`]. A host that mirrors the tree to assistive technology
+    /// refreshes it on a presented frame and whenever this is `true`, which needs no repaint.
+    pub fn take_semantics_changed(&mut self) -> bool {
+        self.runner
+            .core
+            .ctx
+            .env()
+            .announcement_changed
+            .replace(false)
+    }
+
     fn handle_event(&mut self, event: HostEvent, pass: &mut Pass) -> Result<()> {
         self.reads.set_open(true);
         let handled = self.runner.handle_event(
@@ -653,6 +667,7 @@ trait HostedInstance {
     fn frame(&mut self) -> Result<Option<PresentationFrame<'_>>>;
     fn presented(&mut self, generation: u64, outcome: PresentOutcome);
     fn semantics(&self) -> crate::automation::SemanticTree;
+    fn take_semantics_changed(&mut self) -> bool;
     fn advance_clock(&mut self, time: Duration);
 }
 
@@ -683,6 +698,10 @@ impl<C: Component + 'static> HostedInstance for HostedApp<C> {
 
     fn semantics(&self) -> crate::automation::SemanticTree {
         HostedApp::semantics(self)
+    }
+
+    fn take_semantics_changed(&mut self) -> bool {
+        HostedApp::take_semantics_changed(self)
     }
 
     fn advance_clock(&mut self, time: Duration) {
@@ -738,6 +757,11 @@ impl BoxedHostedApp {
     /// See [`HostedApp::semantics`].
     pub fn semantics(&self) -> crate::automation::SemanticTree {
         self.inner.semantics()
+    }
+
+    /// See [`HostedApp::take_semantics_changed`].
+    pub fn take_semantics_changed(&mut self) -> bool {
+        self.inner.take_semantics_changed()
     }
 
     /// See [`HostedApp::advance_clock`].

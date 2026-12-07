@@ -72,6 +72,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             full_repaint: Rc::new(Cell::new(false)),
             title_request: Default::default(),
             announcement: Rc::default(),
+            announcement_changed: Rc::default(),
             host_default_background: Default::default(),
             host: Default::default(),
             host_cell: Default::default(),

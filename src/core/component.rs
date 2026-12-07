@@ -2372,10 +2372,17 @@ impl<C: Component> Context<C> {
     /// politeness, and occupies no cells. Hosts announce a live node when its text changes, so
     /// repeating the same message announces nothing. [`SemanticLive::Off`] withdraws it.
     ///
+    /// An announcement needs no frame: a host that mirrors the tree to assistive technology learns
+    /// of it from [`HostedApp::take_semantics_changed`](crate::host::HostedApp::take_semantics_changed).
+    ///
     /// [`SemanticLive::Off`]: crate::automation::SemanticLive::Off
     pub fn announce(&mut self, message: impl Into<String>, live: crate::automation::SemanticLive) {
-        *self.env.announcement.borrow_mut() =
-            (live != crate::automation::SemanticLive::Off).then(|| (message.into(), live));
+        let next = (live != crate::automation::SemanticLive::Off).then(|| (message.into(), live));
+        let mut current = self.env.announcement.borrow_mut();
+        if *current != next {
+            *current = next;
+            self.env.announcement_changed.set(true);
+        }
     }
 
     /// Write cells whose background is `color` as the host terminal's default background.

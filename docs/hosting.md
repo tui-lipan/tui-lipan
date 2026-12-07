@@ -331,6 +331,11 @@ A host can project `HostedApp::semantics()` to its accessibility API. Set `Eleme
 and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
 with no accessible action, and `DraggableTab::semantic_description` for a tab's status.
 
+Refresh the projection when a presented frame changes the tree, and after `HostedApp::advance`
+whenever `HostedApp::take_semantics_changed()` is `true`. An app's `Context::announce` changes
+the tree without a frame. Its node is a live region with no bounds; expose it to assistive
+technology rather than hiding it as an empty widget.
+
 Window hosts can offer `HostServices::set_window_font` and `zoom_window`. The app queries
 `supports_window_font` before using them. Font changes reply with the unavailable family
 names so the app can report that it is using fallback. Hosts report new cell geometry with

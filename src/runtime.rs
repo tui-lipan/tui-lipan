@@ -343,6 +343,7 @@ where
             devtools_request,
             title_request: Rc::default(),
             announcement: Rc::default(),
+            announcement_changed: Rc::default(),
             host_default_background: Rc::default(),
             host: Default::default(),
             host_cell: Default::default(),
