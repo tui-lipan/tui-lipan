@@ -34,6 +34,10 @@ const INITIAL_READ_BUFFER_SIZE: usize = super::read_gate::MAXIMUM_CREDIT;
 /// Reads closer together than this mean the child is flooding the PTY.
 #[cfg(unix)]
 const FLOOD_WINDOW: Duration = Duration::from_millis(1);
+/// A read shorter than this in a flood means output is trickling in a few lines at a time. Output
+/// that already arrives in larger reads is read at once: a pause would only hold its writer back.
+#[cfg(unix)]
+const FLOOD_SHORT_READ: usize = 1024;
 /// How long a flooding reader waits before its next read. With `ONLCR` the line discipline hands
 /// output to the master a line at a time, so a reader that never waits wakes for every few lines;
 /// this lets a flood gather into reads of many kilobytes. Kept well below the time a fast writer
@@ -575,9 +579,10 @@ impl TerminalPty {
                 // Whether the loop ended because the stream itself ended, as opposed to the PTY
                 // being deactivated under it. Only the former proves there is nothing left to read.
                 let mut stream_ended = false;
-                // When the last read returned output, to tell a flood from occasional output.
+                // When the last read returned output, and whether it was short, to tell a flood
+                // of trickling lines from occasional output or output in large reads.
                 #[cfg(unix)]
-                let mut last_output: Option<std::time::Instant> = None;
+                let mut last_output: Option<(std::time::Instant, bool)> = None;
                 loop {
                     if !thread_inner.active.load(Ordering::Acquire) {
                         break;
@@ -601,7 +606,8 @@ impl TerminalPty {
                         PtyReadiness::Stop => break,
                     }
                     #[cfg(unix)]
-                    let flooding = last_output.is_some_and(|at| at.elapsed() < FLOOD_WINDOW);
+                    let flooding =
+                        last_output.is_some_and(|(at, short)| short && at.elapsed() < FLOOD_WINDOW);
                     #[cfg(unix)]
                     if flooding {
                         std::thread::sleep(FLOOD_PAUSE);
@@ -627,7 +633,8 @@ impl TerminalPty {
                             }
                             #[cfg(unix)]
                             {
-                                last_output = Some(std::time::Instant::now());
+                                last_output =
+                                    Some((std::time::Instant::now(), read < FLOOD_SHORT_READ));
                             }
                             let mut output = buffer[..read].to_vec();
                             if budget.drain {
