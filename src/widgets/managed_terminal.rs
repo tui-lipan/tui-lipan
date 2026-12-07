@@ -38,9 +38,9 @@ use crate::core::element::Element;
 use crate::core::event::KeyMods;
 use crate::style::{Length, Style, StyleSlot};
 use crate::widgets::terminal::{
-    Terminal, TerminalClipboardTarget, TerminalInputEvent, TerminalLinkEvent, TerminalPathFilter,
-    TerminalPty, TerminalPtyConfig, TerminalPtyEvent, TerminalScreen, TerminalScreenHandle,
-    TerminalViewport,
+    Terminal, TerminalClipboardTarget, TerminalInputEvent, TerminalLinkEvent, TerminalLinkPattern,
+    TerminalPathFilter, TerminalPty, TerminalPtyConfig, TerminalPtyEvent, TerminalScreen,
+    TerminalScreenHandle, TerminalViewport,
 };
 use crate::widgets::{Text, VStack};
 
@@ -97,8 +97,12 @@ pub struct ManagedTerminalProps {
     pub link_hover_style: StyleSlot,
     /// Callback fired when a modified left click activates a link.
     pub on_link_activate: Option<Callback<TerminalLinkEvent>>,
+    /// Callback fired when the modifier-hovered link changes (`None` on leave).
+    pub on_link_hover: Option<Callback<Option<TerminalLinkEvent>>>,
     /// Decides which detected file paths are links. Default: `None` (paths are not links).
     pub link_paths: Option<TerminalPathFilter>,
+    /// Custom plain-text link patterns recognized alongside URLs and accepted paths.
+    pub link_patterns: Vec<TerminalLinkPattern>,
     /// Right-button routing inside terminal content.
     pub context_menu_policy: crate::widgets::TerminalContextMenuPolicy,
     /// Optional handler for a right-button press in the content viewport.
@@ -141,7 +145,9 @@ impl Default for ManagedTerminalProps {
             link_activation_mods: KeyMods::CTRL,
             link_hover_style: StyleSlot::Replace(Style::new().underline()),
             on_link_activate: None,
+            on_link_hover: None,
             link_paths: None,
+            link_patterns: Vec::new(),
             context_menu_policy: crate::widgets::TerminalContextMenuPolicy::default(),
             on_context_menu: None,
             resize_debounce: Duration::from_millis(16),
@@ -281,10 +287,18 @@ impl ManagedTerminal {
         self
     }
 
-    /// Set the callback for modified clicks on explicit OSC 8 links, plain-text URLs, and, with
-    /// [`Self::link_paths`], file paths.
+    /// Set the callback for modified clicks on explicit OSC 8 links, plain-text URLs, paths
+    /// accepted by [`Self::link_paths`], and matches from [`Self::link_pattern`] /
+    /// [`Self::link_patterns`].
     pub fn on_link_activate(mut self, callback: Callback<TerminalLinkEvent>) -> Self {
         self.props.on_link_activate = Some(callback);
+        self
+    }
+
+    /// Set the callback notified when the modifier-hovered link changes.
+    /// See [`Terminal::on_link_hover`].
+    pub fn on_link_hover(mut self, callback: Callback<Option<TerminalLinkEvent>>) -> Self {
+        self.props.on_link_hover = Some(callback);
         self
     }
 
@@ -292,6 +306,28 @@ impl ManagedTerminal {
     /// See [`Terminal::link_paths`].
     pub fn link_paths(mut self, filter: TerminalPathFilter) -> Self {
         self.props.link_paths = Some(filter);
+        self
+    }
+
+    /// Register a custom plain-text link matcher identified by `tag`.
+    /// See [`Terminal::link_pattern`].
+    pub fn link_pattern<S>(mut self, tag: u16, scanner: S) -> Self
+    where
+        S: crate::utils::hints::HintScanner + 'static,
+    {
+        self.props
+            .link_patterns
+            .push(TerminalLinkPattern::new(tag, scanner));
+        self
+    }
+
+    /// Set the custom plain-text link matchers for this terminal.
+    /// See [`Terminal::link_patterns`].
+    pub fn link_patterns(
+        mut self,
+        patterns: impl IntoIterator<Item = TerminalLinkPattern>,
+    ) -> Self {
+        self.props.link_patterns = patterns.into_iter().collect();
         self
     }
 
@@ -617,8 +653,14 @@ impl Component for ManagedTerminal {
         if let Some(on_link_activate) = ctx.props.on_link_activate.clone() {
             terminal = terminal.on_link_activate(on_link_activate);
         }
+        if let Some(on_link_hover) = ctx.props.on_link_hover.clone() {
+            terminal = terminal.on_link_hover(on_link_hover);
+        }
         if let Some(filter) = ctx.props.link_paths.clone() {
             terminal = terminal.link_paths(filter);
+        }
+        if !ctx.props.link_patterns.is_empty() {
+            terminal = terminal.link_patterns(ctx.props.link_patterns.clone());
         }
 
         if ctx.props.forward_mouse {

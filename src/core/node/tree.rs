@@ -639,7 +639,7 @@ impl NodeTree {
     /// Returns whether any of them moved. Called immediately before a draw so a paint-only frame
     /// still shows what the child programs have written since the last one — the whole point of
     /// [`Terminal::screen`](crate::widgets::Terminal::screen).
-    #[cfg(feature = "terminal")]
+    #[cfg(all(feature = "terminal", test))]
     pub(crate) fn refresh_live_terminals(&mut self) -> bool {
         self.refresh_live_terminals_detailed().changed
     }
@@ -1798,7 +1798,7 @@ impl NodeTree {
         #[cfg(feature = "terminal")]
         if !self.has_terminal_link_hover
             && matches!(&node.kind, NodeKind::Terminal(terminal)
-                if terminal.on_link_activate.is_some())
+                if terminal.on_link_activate.is_some() || terminal.on_link_hover.is_some())
         {
             self.has_terminal_link_hover = true;
         }
@@ -2227,7 +2227,7 @@ impl NodeTree {
                 full_terminal_pixel_mouse |= matches!(&node.kind, NodeKind::Terminal(terminal) if terminal.screen.is_none())
                     && kind_forwards_pixel_mouse(&node.kind);
                 full_terminal_link_hover |= matches!(&node.kind, NodeKind::Terminal(terminal)
-                    if terminal.on_link_activate.is_some());
+                    if terminal.on_link_activate.is_some() || terminal.on_link_hover.is_some());
                 if matches!(&node.kind, NodeKind::Terminal(terminal) if terminal.screen.is_some()) {
                     full_live_terminal_ids.push(node.id);
                 }

@@ -556,21 +556,24 @@ pub struct HyperlinkEvent {
 
 ### `TerminalLinkEvent`
 
-Emitted by: `Terminal::on_link_activate`, `ManagedTerminal::on_link_activate`
+Emitted by: `Terminal::on_link_activate`, `Terminal::on_link_hover` (as `Option<TerminalLinkEvent>`),
+`ManagedTerminal::on_link_activate`, `ManagedTerminal::on_link_hover`
 
 ```rust
 pub struct TerminalLinkEvent {
-    pub uri: Arc<str>,            // OSC 8 destination, detected URL, or path as shown
-    pub kind: TerminalLinkKind,   // Hyperlink, Url, or Path
+    pub uri: Arc<str>,            // OSC 8 destination, URL, path as shown, or custom match text
+    pub kind: TerminalLinkKind,   // Hyperlink, Url, Path, or Custom(u16)
     pub row: usize,               // Visible viewport row
     pub col: usize,               // Display column
 }
 ```
 
-The callback is opt-in and defaults to Ctrl+left-click through
-`link_activation_mods(KeyMods::CTRL)`. Paths activate only with `link_paths(TerminalPathFilter)`
-and only when the filter accepts them; a `Path` event's `uri` keeps any `:line[:column]` suffix.
-The application owns link policy and opening.
+Both callbacks are opt-in and default to Ctrl through `link_activation_mods(KeyMods::CTRL)`.
+`on_link_hover` fires only when the hovered link changes (`Some(event)` on enter or switch, `None`
+on leave). Paths activate only with `link_paths(TerminalPathFilter)` and only when the filter
+accepts them; a `Path` event's `uri` keeps any `:line[:column]` suffix. Custom matchers registered
+with `link_pattern` / `link_patterns` report `TerminalLinkKind::Custom(tag)`. The application owns
+link policy and opening.
 
 ### `PaintedFrame`
 

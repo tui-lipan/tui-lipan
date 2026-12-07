@@ -203,6 +203,10 @@ impl<C: Component> AppRunner<C> {
             MouseKind::Moved if !self.needs_mouse_motion() => {
                 let (x, y) = self.to_content_coords(mouse.x, mouse.y);
                 self.mouse.last_mouse.set(Some((x, y)));
+                #[cfg(feature = "terminal")]
+                {
+                    self.mouse.last_pointer_mods = mouse.mods;
+                }
                 return Ok(true);
             }
             kind => kind,

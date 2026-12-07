@@ -633,9 +633,13 @@ pub(crate) struct MouseTrackingState {
     /// left by a release the host never delivered.
     #[cfg(feature = "terminal")]
     pub terminal_focus_press_consumed: bool,
-    /// Terminal currently painting one modifier-hovered link.
+    /// Terminal currently painting one modifier-hovered link, with its hover callback.
     #[cfg(feature = "terminal")]
-    pub terminal_link_hover_node: Option<NodeId>,
+    pub terminal_link_hover: Option<TerminalLinkHoverState>,
+    /// Modifiers last seen on a pointer report or modifier-key refresh, used to revalidate
+    /// terminal link hover under a stationary pointer after layout or content changes.
+    #[cfg(feature = "terminal")]
+    pub last_pointer_mods: crate::core::event::KeyMods,
     /// Pending drag source candidate captured on left button down.
     pub pending_drag_source: Option<crate::app::input::mouse::DragSourceGrab>,
     /// Pending or active `MouseRegion` drag callback target.
@@ -668,6 +672,14 @@ pub(crate) struct MouseRegionHoverState {
     pub identity: u64,
     pub on_hover_change: Option<Callback<bool>>,
     pub affects_paint: bool,
+}
+
+#[cfg(feature = "terminal")]
+#[derive(Clone)]
+pub(crate) struct TerminalLinkHoverState {
+    pub node_id: NodeId,
+    pub hover: crate::widgets::internal::TerminalLinkHover,
+    pub on_link_hover: Option<Callback<Option<crate::widgets::TerminalLinkEvent>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

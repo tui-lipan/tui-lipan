@@ -79,7 +79,9 @@ pub(crate) struct TerminalNode {
     pub link_activation_mods: crate::core::event::KeyMods,
     pub link_hover_style: StyleSlot,
     pub on_link_activate: Option<Callback<TerminalLinkEvent>>,
+    pub on_link_hover: Option<Callback<Option<TerminalLinkEvent>>>,
     pub link_paths: Option<crate::widgets::TerminalPathFilter>,
+    pub link_patterns: Vec<crate::widgets::TerminalLinkPattern>,
     pub style: Style,
     pub hover_style: StyleSlot,
     pub focus_style: StyleSlot,
@@ -223,12 +225,6 @@ impl TerminalNode {
         };
         self.selection = rebase_selection(self.selection, self.lineage, to);
         self.lineage = to;
-        if self.text != snapshot.text
-            || self.wrapped_rows != snapshot.wrapped_rows
-            || self.hyperlinks != snapshot.hyperlinks
-        {
-            self.link_hover = None;
-        }
         self.presentation = snapshot.presentation;
         self.text = snapshot.text.clone();
         self.lines = snapshot.color_lines.clone();

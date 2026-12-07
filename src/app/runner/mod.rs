@@ -1567,7 +1567,7 @@ impl<C: Component> AppRunner<C> {
         // repaints the retained tree without needing that damage.
         #[cfg(feature = "terminal")]
         {
-            reconciled |= self.core.tree.refresh_live_terminals_detailed().changed;
+            reconciled |= self.refresh_live_terminals_detailed().changed;
             self.emit_terminal_focus_change();
         }
         Ok(if reconciled {

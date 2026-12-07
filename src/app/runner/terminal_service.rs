@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::app::interaction_state::TerminalFocusRecipient;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
-use crate::core::event::{KeyMods, MouseEvent, MouseKind};
+use crate::core::event::KeyMods;
 #[cfg(feature = "terminal")]
 use crate::core::node::{NodeId, NodeKind};
 #[cfg(feature = "terminal")]
@@ -25,6 +25,14 @@ impl<C: Component> AppRunner<C> {
             self.drag.clear();
             self.mouse.hovered = None;
             self.mouse.hovered_item_index = None;
+            #[cfg(feature = "terminal")]
+            {
+                self.mouse.last_pointer_mods = KeyMods::NONE;
+                crate::app::input::handlers::terminal::clear_link_hover(
+                    &mut self.core.tree,
+                    &mut self.mouse,
+                );
+            }
         }
         true
     }
@@ -72,23 +80,47 @@ impl<C: Component> AppRunner<C> {
     }
 
     #[cfg(feature = "terminal")]
-    pub(super) fn refresh_terminal_link_hover_at_pointer(&mut self, mods: KeyMods) -> bool {
-        let Some((x, y)) = self.mouse.last_mouse.get() else {
-            return false;
-        };
-        let previous = self.mouse.terminal_link_hover_node;
-        let (next, dirty) = crate::app::input::handlers::terminal::update_link_hover(
+    pub(crate) fn revalidate_terminal_link_hover(&mut self) -> bool {
+        let changed = crate::app::input::handlers::terminal::revalidate_link_hover(
             &mut self.core.tree,
-            previous,
-            MouseEvent {
-                x,
-                y,
-                kind: MouseKind::Moved,
-                mods,
-            },
+            &mut self.mouse,
         );
-        self.mouse.terminal_link_hover_node = next;
-        dirty
+        changed.into_iter().any(|id| id.is_some())
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(super) fn refresh_terminal_link_hover_at_pointer(&mut self, mods: KeyMods) -> bool {
+        self.mouse.last_pointer_mods = mods;
+        self.revalidate_terminal_link_hover()
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(crate) fn refresh_live_terminals_detailed(
+        &mut self,
+    ) -> crate::core::node::LiveTerminalRefresh {
+        let mut refresh = self.core.tree.refresh_live_terminals_detailed();
+        if refresh.changed {
+            let changed = crate::app::input::handlers::terminal::revalidate_link_hover(
+                &mut self.core.tree,
+                &mut self.mouse,
+            );
+            for id in changed.into_iter().flatten() {
+                refresh.visual_changed = true;
+                refresh.graphics_only.retain(|&other| other != id);
+                if let Some((_, damage)) = refresh
+                    .damage
+                    .iter_mut()
+                    .find(|(node_id, _)| *node_id == id)
+                {
+                    *damage = crate::widgets::TerminalDamage::Full;
+                } else {
+                    refresh
+                        .damage
+                        .push((id, crate::widgets::TerminalDamage::Full));
+                }
+            }
+        }
+        refresh
     }
 
     #[cfg(feature = "terminal")]

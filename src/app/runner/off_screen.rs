@@ -27,7 +27,7 @@ impl<C: Component> AppRunner<C> {
     /// Lay out and resolve focus for one off-screen frame.
     pub(crate) fn lay_out(&mut self, bounds: Rect) {
         #[cfg(feature = "terminal")]
-        self.core.tree.refresh_live_terminals();
+        let _ = self.refresh_live_terminals_detailed();
         #[cfg(feature = "devtools")]
         self.install_devtools_overlay();
         let drag_scope = self.drag_layout_collapse_scope();

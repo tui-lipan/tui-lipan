@@ -109,20 +109,8 @@ pub(crate) fn reconcile_terminal(
             old.selection,
             old.lineage,
             old.reported_viewport,
-            if terminal.on_link_activate.is_some()
-                && old.link_activation_mods == terminal.link_activation_mods
-                && old.text == text
-                && old.wrapped_rows == wrapped_rows
-                && old.hyperlinks == hyperlinks
-            {
-                // A path is a link only while the filter says so, and a rebuilt filter may not.
-                old.link_hover.clone().filter(|hover| {
-                    hover.kind != crate::widgets::TerminalLinkKind::Path
-                        || terminal
-                            .link_paths
-                            .as_ref()
-                            .is_some_and(|filter| filter.accepts(&hover.uri))
-                })
+            if terminal.on_link_activate.is_some() || terminal.on_link_hover.is_some() {
+                old.link_hover.clone()
             } else {
                 None
             },
@@ -247,7 +235,9 @@ pub(crate) fn reconcile_terminal(
         link_activation_mods: terminal.link_activation_mods,
         link_hover_style: terminal.link_hover_style,
         on_link_activate: terminal.on_link_activate.clone(),
+        on_link_hover: terminal.on_link_hover.clone(),
         link_paths: terminal.link_paths.clone(),
+        link_patterns: terminal.link_patterns.clone(),
         style: terminal.style,
         hover_style: terminal.hover_style,
         focus_style: terminal.focus_style,
