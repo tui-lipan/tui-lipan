@@ -772,6 +772,7 @@ impl<C: Component> AppRunner<C> {
 
                 self.update_mouse_pointer(terminal.backend_mut())?;
                 self.flush_host_drag_and_drop(terminal.backend_mut())?;
+                self.flush_program_resume(terminal.backend_mut())?;
                 if !outbox.borrow().is_empty() {
                     terminal.backend_mut().write_all(&outbox.take())?;
                     terminal.backend_mut().flush()?;

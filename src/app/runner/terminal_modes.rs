@@ -119,6 +119,18 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
+    /// Write the program resume report the app's latest wish calls for, between frames.
+    pub(super) fn flush_program_resume(
+        &mut self,
+        backend: &mut impl std::io::Write,
+    ) -> crate::Result<()> {
+        if let Some(report) = crate::program_resume::reporter::take_output() {
+            backend.write_all(&report)?;
+            backend.flush()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn sync_mouse_motion_capture(
         &mut self,
         terminal: &mut crate::backend::ratatui_backend::Terminal,

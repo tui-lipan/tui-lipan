@@ -154,6 +154,7 @@ impl<C: Component> AppRunner<C> {
             || self.core.ctx.env().asks_for_a_frame()
             || self.core.has_pending_transcript_entries()
             || self.core.ctx.env().host_drag_and_drop.has_output()
+            || crate::program_resume::reporter::pending()
             || std::mem::take(&mut turn.snapshot_answered)
             || std::mem::take(&mut turn.unsettled);
         if work {

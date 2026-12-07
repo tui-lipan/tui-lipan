@@ -308,7 +308,8 @@ pub struct TerminalScreen {
     /// Whether XTVERSION queries receive the configured terminal identity.
     xtversion_enabled: bool,
     program_status: super::program_status::ProgramStatusStore,
-    program_status_scanner: super::program_status::ProgramStatusScanner,
+    program_resume: super::program_resume::ProgramResumeTap,
+    osc_tap: super::osc_tap::OscTap,
     drag_and_drop: super::drag_and_drop::DragAndDropCapture,
     /// Semantic/protocol state the engine reports in-band. It cannot affect rendering, and its
     /// state is deliberately not part of `TerminalRenderSnapshot`.
@@ -1287,7 +1288,8 @@ impl TerminalScreen {
             terminal_identity: Arc::from(DEFAULT_TERMINAL_IDENTITY),
             xtversion_enabled: true,
             program_status: Default::default(),
-            program_status_scanner: Default::default(),
+            program_resume: Default::default(),
+            osc_tap: Default::default(),
             drag_and_drop: Default::default(),
             semantic: SemanticObserver::default(),
             rows,
@@ -1338,7 +1340,7 @@ impl TerminalScreen {
     /// prompt, process-exit and reset lifecycle handling still active while disabled.
     pub fn set_program_status_enabled(&mut self, enabled: bool) {
         if self.program_status.enabled != enabled {
-            self.program_status_scanner = Default::default();
+            self.osc_tap = Default::default();
             self.program_status.enabled = enabled;
         }
     }
@@ -1351,6 +1353,32 @@ impl TerminalScreen {
     /// Drain effective changes in PTY stream order, including repeated prompts and full resets.
     pub fn drain_program_status_events(&mut self) -> Vec<super::ProgramStatusEvent> {
         self.program_status.drain_events()
+    }
+
+    /// Verify program resume reports (OSC 7577) against `token`, the one this terminal put in its
+    /// child's environment as [`TOKEN_ENV`](crate::program_resume::TOKEN_ENV); `None` stops reading
+    /// them.
+    ///
+    /// Set it only on the authoritative screen of a live child, after any replayed history has
+    /// been processed, and give each new child a new token. A screen without a token ignores
+    /// every report, so replayed output and follower copies can never produce one. Changing the
+    /// token discards partial wire sequences.
+    pub fn set_program_resume_token(
+        &mut self,
+        token: Option<crate::program_resume::ProgramResumeToken>,
+    ) {
+        if self.program_resume.enabled() != token.is_some() {
+            self.osc_tap = Default::default();
+        }
+        self.program_resume.set_token(token);
+    }
+
+    /// Program resume reports that passed authentication since the last call, in stream order.
+    ///
+    /// Drain them after each output batch. Accepting one is the host's decision: check that the
+    /// owner belongs to this terminal, apply the per-owner ordering rule, and keep the record.
+    pub fn drain_program_resume_events(&mut self) -> Vec<super::ProgramResumeEvent> {
+        self.program_resume.drain()
     }
 
     /// Drop active records when the attached process exits, before a replacement PTY starts.
@@ -1788,8 +1816,14 @@ impl TerminalScreen {
     /// it keeps its place among the replies the engine produces for the bytes before it.
     fn chunk_stops(&mut self, bytes: &[u8]) -> Vec<(usize, ChunkStop)> {
         let mut stops: Vec<_> = self
-            .program_status_scanner
-            .scan(bytes, &mut self.program_status)
+            .osc_tap
+            .scan(
+                bytes,
+                &mut super::osc_tap::OscTargets {
+                    status: &mut self.program_status,
+                    resume: &mut self.program_resume,
+                },
+            )
             .into_iter()
             .map(|end| {
                 (
@@ -3479,7 +3513,7 @@ impl TerminalScreen {
         // became invalid.
         self.semantic.pointer = Default::default();
         self.program_status.reset();
-        self.program_status_scanner = Default::default();
+        self.osc_tap = Default::default();
         self.drag_and_drop.reset();
         self.mouse_mode = MouseModeState::default();
         self.scrollback_offset = 0;

@@ -144,7 +144,7 @@ pub struct ProgramStatusEvent {
 #[derive(Debug, Default)]
 pub(super) struct ProgramStatusStore {
     pub enabled: bool,
-    records: BTreeMap<Arc<str>, ProgramStatusRecord>,
+    pub(super) records: BTreeMap<Arc<str>, ProgramStatusRecord>,
     revision: u64,
     order: u64,
     events: Vec<ProgramStatusEvent>,
@@ -436,175 +436,6 @@ fn decode(body: &[u8]) -> Option<Report> {
 
 pub(super) const RESPONSE: &[u8] =
     b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
-
-/// A bounded wire scanner is necessary because vte removes C0 bytes before OSC dispatch and
-/// dispatches on ESC before verifying ST. Limits apply to the original sequence, not that payload.
-#[derive(Debug, Default)]
-pub(super) struct ProgramStatusScanner {
-    mode: WireMode,
-    body: Vec<u8>,
-    bytes: usize,
-    // VTE ignores C0 bytes in OSC 133; keep its prefix separate from the raw OSC 7501 body.
-    prompt_prefix: [u8; 6],
-    prompt_prefix_len: usize,
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-enum WireMode {
-    #[default]
-    Ground,
-    Escape,
-    Intermediate,
-    Csi,
-    String,
-    StringEscape,
-    Osc,
-    OscEscape,
-}
-
-impl ProgramStatusScanner {
-    pub fn scan(&mut self, bytes: &[u8], store: &mut ProgramStatusStore) -> Vec<usize> {
-        let mut replies = Vec::new();
-        // Enablement changes reset wire state, and an empty disabled store has no lifecycle work.
-        if !store.enabled && store.records.is_empty() {
-            return replies;
-        }
-        let mut i = 0;
-        while i < bytes.len() {
-            if matches!(self.mode, WireMode::Ground) {
-                let Some(offset) = memchr::memchr(0x1b, &bytes[i..]) else {
-                    break;
-                };
-                i += offset;
-            }
-            let byte = bytes[i];
-            if self.step(byte, store) {
-                replies.push(i + 1);
-            }
-            i += 1;
-        }
-        replies
-    }
-
-    fn step(&mut self, byte: u8, store: &mut ProgramStatusStore) -> bool {
-        use WireMode::*;
-        match self.mode {
-            // scan() only calls a ground step after locating ESC.
-            Ground => self.mode = Escape,
-            Escape => self.escape(byte, store),
-            Intermediate | Csi => {
-                let start = if matches!(self.mode, Csi) { 0x40 } else { 0x30 };
-                self.end_control(byte, start);
-            }
-            String | StringEscape => self.string_byte(byte, store),
-            Osc | OscEscape => return self.osc_step(byte, store),
-        }
-        false
-    }
-
-    fn string_byte(&mut self, byte: u8, store: &mut ProgramStatusStore) {
-        if matches!(self.mode, WireMode::StringEscape) {
-            self.mode = WireMode::Ground;
-            if byte != b'\\' {
-                self.escape(byte, store);
-            }
-        } else if byte == 0x1b {
-            self.mode = WireMode::StringEscape;
-        }
-    }
-
-    fn osc_step(&mut self, byte: u8, store: &mut ProgramStatusStore) -> bool {
-        if !matches!(self.mode, WireMode::OscEscape) {
-            return self.osc_byte(byte, store);
-        }
-        self.bytes = self.bytes.saturating_add(1);
-        self.mode = WireMode::Ground;
-        if byte == b'\\' {
-            return self.finish(store);
-        }
-        self.escape(byte, store);
-        false
-    }
-
-    fn end_control(&mut self, byte: u8, final_start: u8) {
-        if byte == 0x1b {
-            self.mode = WireMode::Escape;
-        } else if (final_start..=0x7e).contains(&byte) {
-            self.mode = WireMode::Ground;
-        }
-    }
-
-    fn osc_byte(&mut self, byte: u8, store: &mut ProgramStatusStore) -> bool {
-        self.bytes = self.bytes.saturating_add(1);
-        // VTE dispatches OSC 133 at any OSC ending, even before ESC is confirmed as ST.
-        if matches!(byte, 7 | 0x1b | 0x18 | 0x1a) {
-            self.finish_prompt(store);
-        }
-        match byte {
-            7 => {
-                self.mode = WireMode::Ground;
-                return self.finish(store);
-            }
-            0x1b => self.mode = WireMode::OscEscape,
-            0x18 | 0x1a => self.mode = WireMode::Ground,
-            _ => self.collect_osc_byte(byte),
-        }
-        false
-    }
-
-    fn collect_osc_byte(&mut self, byte: u8) {
-        if self.bytes <= 4096 {
-            self.body.push(byte);
-        }
-        if byte >= 0x20 && self.prompt_prefix_len < self.prompt_prefix.len() {
-            self.prompt_prefix[self.prompt_prefix_len] = byte;
-            self.prompt_prefix_len += 1;
-        }
-    }
-
-    fn escape(&mut self, byte: u8, store: &mut ProgramStatusStore) {
-        use WireMode::*;
-        self.mode = match byte {
-            b']' => {
-                self.body.clear();
-                self.bytes = 2;
-                self.prompt_prefix_len = 0;
-                Osc
-            }
-            b'[' => Csi,
-            b'P' | b'_' | b'X' | b'^' => String,
-            b'c' => {
-                store.reset();
-                Ground
-            }
-            0x20..=0x2f => Intermediate,
-            0x1b => Escape,
-            _ => Ground,
-        };
-    }
-
-    fn finish(&self, store: &mut ProgramStatusStore) -> bool {
-        if let Some(body) = self.body.strip_prefix(b"7501;") {
-            if !store.enabled || self.bytes > 4096 {
-                return false;
-            }
-            if body == b"?" {
-                return true;
-            }
-            store.report(body);
-        }
-        false
-    }
-
-    fn finish_prompt(&self, store: &mut ProgramStatusStore) {
-        if matches!(
-            &self.prompt_prefix[..self.prompt_prefix_len],
-            b"133;A" | b"133;A;"
-        ) {
-            store.clear_active();
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1033,25 +864,6 @@ mod tests {
             s.program_status_snapshot().records[0].state,
             ProgramStatusState::Done
         );
-    }
-
-    #[test]
-    fn program_status_disabled_empty_store_skips_scanning() {
-        let mut scanner = ProgramStatusScanner::default();
-        let mut store = ProgramStatusStore::default();
-        assert!(scanner.scan(b"\x1b]7501;state=work", &mut store).is_empty());
-        assert!(matches!(scanner.mode, WireMode::Ground));
-        assert!(scanner.body.is_empty());
-        assert_eq!(scanner.bytes, 0);
-        store.enabled = true;
-        scanner.scan(b"\x1b]7501;state=working\x07", &mut store);
-        store.enabled = false;
-        scanner.scan(b"\x1b]133;A\x07", &mut store);
-        assert!(store.records.is_empty());
-        let bytes = scanner.bytes;
-        scanner.scan(b"\x1b]7501;state=work", &mut store);
-        assert!(matches!(scanner.mode, WireMode::Ground));
-        assert_eq!(scanner.bytes, bytes);
     }
 
     #[test]

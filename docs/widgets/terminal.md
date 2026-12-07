@@ -1331,6 +1331,35 @@ untrusted text. Disarm bidirectional overrides and invisible formatting before
 displaying them outside the terminal grid, and never interpret them as markup.
 Feature replies contain no report-supplied data.
 
+## Program resume through OSC 7577
+
+`TerminalScreen` verifies OSC 7577 revision 0.6 reports, which tell a terminal how to start a
+program again after the terminal restarts. To support it, generate a token for each child, give it
+to the child and to the screen, and drain the reports after each output batch:
+
+```rust
+let token = ProgramResumeToken::generate()?;
+let config = TerminalPtyConfig::new(shell).program_resume_token(&token);
+screen.set_program_resume_token(Some(token));
+// after process_bytes:
+for event in screen.drain_program_resume_events() { /* ... */ }
+```
+
+A screen without a token ignores every report, so give one only to the authoritative screen of a
+live child, after any replayed history. A new child gets a new token. A child never inherits
+`OSC7577_TOKEN` from the host process, even with `inherit_multiplexer_env(true)`.
+
+The screen checks each report's `mac` and its `time`, within 60 seconds. It ignores reports that
+fail either check, that are cut short, or that are longer than 4096 bytes. The rest arrive as
+`ProgramResumeEvent::Verified` or, when an authentic report breaks a rule,
+`ProgramResumeEvent::Rejected`, on which the host removes every record of that `pid`. Paths follow
+the host's rules (`PathStyle::HOST`), including Windows drive and share paths.
+
+Everything after verification is the host's: checking that `pid` runs in this terminal, ignoring
+a report older than the last one accepted for the same `pid`, storing records, and deciding what to
+run. `pid` identifies the owner but proves nothing, since any holder of the token can name any
+process. `tui_lipan::program_resume::verify_report` is the same check without a screen.
+
 ### Completed parser mutations
 
 `TerminalScreen::process_bytes` returns `TerminalMutation`. `cells` reports the emulator's

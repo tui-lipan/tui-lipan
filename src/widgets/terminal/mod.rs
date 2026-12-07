@@ -38,6 +38,9 @@ pub use output::{
     GraphicsDependency, TerminalImmutableFile, TerminalOutputClass, TerminalOutputMedia,
     TerminalOutputTransaction,
 };
+mod osc_tap;
+mod program_resume;
+pub use program_resume::ProgramResumeEvent;
 mod program_status;
 pub use program_status::{
     ProgramStatusCause, ProgramStatusEvent, ProgramStatusRecord, ProgramStatusSnapshot,
