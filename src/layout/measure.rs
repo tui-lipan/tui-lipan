@@ -362,7 +362,7 @@ fn transparent_measure_child(el: &Element) -> Option<&Element> {
         {
             source.child.as_deref()
         }
-        ElementKind::MouseRegion(region) if region.fit_child => region.child.as_deref(),
+        ElementKind::MouseRegion(region) => region.child.as_deref(),
         ElementKind::Animated(animated)
             if animated.visibility.is_none()
                 && animated.visibility_layout.is_none()

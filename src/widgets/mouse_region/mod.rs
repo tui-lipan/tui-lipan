@@ -12,7 +12,7 @@ use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
 use crate::core::event::{KeyMods, MouseDragEvent, MouseMoveEvent, MouseRegionEvent};
 use crate::core::mask::CellMask;
-use crate::style::{LayoutConstraints, Length, Style, StyleSlot, VisualEffect};
+use crate::style::{Style, StyleSlot, VisualEffect};
 use std::sync::Arc;
 
 /// Pointer travel, in `(columns, rows)`, a drag must exceed before its callbacks start.
@@ -309,15 +309,7 @@ impl MouseRegion {
 
 impl From<MouseRegion> for Element {
     fn from(value: MouseRegion) -> Self {
-        if value.fit_child {
-            return Element::new(ElementKind::MouseRegion(value));
-        }
-        let (min_w, min_h) = measure_mouse_region(&value, None, None);
-        Element::new(ElementKind::MouseRegion(value)).with_layout(
-            LayoutConstraints::default()
-                .min_width(Length::Px(min_w))
-                .min_height(Length::Px(min_h)),
-        )
+        Element::new(ElementKind::MouseRegion(value))
     }
 }
 

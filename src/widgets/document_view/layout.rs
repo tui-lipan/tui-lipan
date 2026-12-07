@@ -254,27 +254,28 @@ pub(crate) fn measure_document_view_constrained_with(
         }
     }
 
-    let (nat_w, nat_h) = measure_document_view_with(dv, parent);
-
     if !is_auto_height {
-        let size = (nat_w, nat_h);
+        let size = measure_document_view_with(dv, parent);
         cache_measured_size(dv, cache_key, max_w, size);
         return size;
     }
 
-    let Some(mw) = max_w else {
-        let size = (nat_w, nat_h);
+    let Some(mw) = max_w.filter(|&w| w > 0) else {
+        let size = if dv.formatter.is_some() {
+            measure_formatted_unconstrained(dv, parent)
+        } else {
+            let (nat_w, nat_h) = measure_document_view_with(dv, parent);
+            (
+                nat_w,
+                visual_height_with_chrome(nat_h as usize, dv.padding, dv.border, false, false),
+            )
+        };
         document_geometry_shared_store(cache_key, 0, size);
         cache_measured_size(dv, cache_key, max_w, size);
         return size;
     };
 
-    if mw == 0 {
-        let size = (nat_w, nat_h);
-        document_geometry_shared_store(cache_key, 0, size);
-        cache_measured_size(dv, cache_key, max_w, size);
-        return size;
-    }
+    let (nat_w, nat_h) = measure_document_view_with(dv, parent);
 
     // Determine the effective outer width (mirrors reconcile logic).
     let border_w: u16 = if dv.border { 2 } else { 0 };
@@ -300,20 +301,37 @@ pub(crate) fn measure_document_view_constrained_with(
     // we are converging reconcile/measure geometry behavior.
     dv_node.visual_cache.key = None;
 
+    let doc = format_document_for_measure(dv);
+
+    let (content_w, visual_line_count, max_line_width) =
+        build_document_visual_metrics(&dv_node, &doc, inner_w, scrollbar_cols);
+
+    if content_w == 0 {
+        let size = (layout_w, nat_h);
+        document_geometry_shared_store(cache_key, mw, size);
+        cache_measured_size(dv, cache_key, max_w, size);
+        return size;
+    }
+
+    let visual_h =
+        auto_height_for_visual_plan(&dv_node, visual_line_count, max_line_width, content_w);
+
+    let size = (layout_w, visual_h);
+    document_geometry_shared_store(cache_key, mw, size);
+    cache_measured_size(dv, cache_key, max_w, size);
+    size
+}
+
+/// Format `dv` for geometry measurement, reusing the per-widget and
+/// thread-local format caches across width and theme-only changes.
+fn format_document_for_measure(dv: &DocumentView) -> Rc<super::format::FormattedDocument> {
     let formatter: &dyn ContentFormatter = dv
         .formatter
         .as_deref()
         .unwrap_or(&PlainFormatter as &dyn ContentFormatter);
 
-    // Cache a measurement-only formatted document across width changes and
-    // theme/style changes. Geometry does not depend on themed document styles,
-    // so measurement should use the formatter's geometry-only cache key.
-    // The formatted document is reused as `Rc` across both the per-widget and the
-    // thread-local cache, so handing it to the metrics path is a refcount bump
-    // rather than a deep clone of every block/line/span. Cloning it here was the
-    // dominant measure-path cost while resizing diff-heavy sessions.
     let format_key = document_measure_format_cache_key(dv);
-    let doc: Rc<super::format::FormattedDocument> = {
+    {
         let cached = dv.measure_format_cache.borrow();
         cached
             .as_ref()
@@ -342,25 +360,58 @@ pub(crate) fn measure_document_view_constrained_with(
         });
         *dv.measure_format_cache.borrow_mut() = Some((format_key, Rc::clone(&doc)));
         doc
-    });
+    })
+}
 
-    let (content_w, visual_line_count, max_line_width) =
-        build_document_visual_metrics(&dv_node, &doc, inner_w, scrollbar_cols);
+/// Measure an auto-height formatted `DocumentView` without a width constraint,
+/// honoring formatter transformations (such as markdown spacing) while sizing
+/// tables and code blocks from their natural content.
+fn measure_formatted_unconstrained(dv: &DocumentView, parent: ParentIntegrated) -> (u16, u16) {
+    let border_w: u16 = if dv.border { 2 } else { 0 };
+    let scrollbar_cols = standalone_scrollbar_cols(
+        dv.scrollbar,
+        dv.scrollbar_config.variant,
+        dv.scrollbar_config.gap,
+        dv.border || parent.v,
+    );
 
-    if content_w == 0 {
-        let size = (layout_w, nat_h);
-        document_geometry_shared_store(cache_key, mw, size);
-        cache_measured_size(dv, cache_key, max_w, size);
-        return size;
+    let mut dv_node = super::node::DocumentViewNode::from(dv.clone());
+    dv_node.parent_integrated_v = parent.v;
+    dv_node.parent_integrated_h = parent.h;
+    dv_node.visual_cache.key = None;
+    dv_node.wrap = false;
+    dv_node.table_wrap = false;
+    dv_node.table_width_mode = super::DocumentTableWidthMode::Content;
+    if !matches!(dv_node.code_block_width, crate::style::Length::Px(_)) {
+        dv_node.code_block_width = crate::style::Length::Auto;
     }
 
-    let visual_h =
-        auto_height_for_visual_plan(&dv_node, visual_line_count, max_line_width, content_w);
+    let doc = format_document_for_measure(dv);
+    let (_, visual_line_count, max_line_width) =
+        build_document_visual_metrics(&dv_node, &doc, u16::MAX, scrollbar_cols);
 
-    let size = (layout_w, visual_h);
-    document_geometry_shared_store(cache_key, mw, size);
-    cache_measured_size(dv, cache_key, max_w, size);
-    size
+    let line_count_for_gutter = if dv.line_numbers
+        && matches!(dv.line_number_mode, super::DocumentLineNumberMode::Visual)
+    {
+        visual_line_count.max(1)
+    } else {
+        dv.value.split('\n').count().max(1)
+    };
+    let gutter = resolved_gutter_base_width(
+        line_count_for_gutter,
+        dv.line_numbers,
+        dv.min_line_number_width,
+        dv.line_number_separator,
+        dv.line_number_content_gap,
+        dv.gutter_col_width,
+    );
+    let w = max_line_width
+        .saturating_add(gutter_total_width(gutter, dv.gutter_gap))
+        .saturating_add(border_w)
+        .saturating_add(dv.padding.horizontal())
+        .saturating_add(scrollbar_cols);
+    let h = visual_height_with_chrome(visual_line_count, dv.padding, dv.border, false, false);
+    (w, h)
 }
 
 fn cache_measured_size(dv: &DocumentView, key: u64, max_w: Option<u16>, size: (u16, u16)) {
@@ -423,6 +474,7 @@ fn document_measure_base_key(dv: &DocumentView) -> u64 {
     dv.h_scrollbar_variant.hash(&mut h);
 
     dv.line_numbers.hash(&mut h);
+    dv.line_number_mode.hash(&mut h);
     dv.min_line_number_width.hash(&mut h);
     dv.line_number_separator.hash(&mut h);
     dv.line_number_content_gap.hash(&mut h);
@@ -1174,5 +1226,57 @@ mod tests {
         assert_ne!(h_base, element_layout_hash(&with_auto.into()));
         assert_ne!(h_base, element_layout_hash(&with_pad.into()));
         assert_ne!(h_base, element_layout_hash(&with_hdr.into()));
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn unconstrained_measure_of_formatted_markdown_uses_formatter_spacing() {
+        use crate::widgets::document_view::{MarkdownSpacing, SourceSpacing};
+
+        let spacing = MarkdownSpacing {
+            heading_after: SourceSpacing::Never,
+            ..MarkdownSpacing::BALANCED
+        };
+        let md = "# Heading One\n\nBody one.\n\n## Heading Two\n\nBody two.";
+
+        // Raw text has 7 lines; `heading_after: Never` removes 2 blank lines -> 5 visual lines.
+        let dv = DocumentView::new(md)
+            .markdown_spacing(spacing)
+            .wrap(false)
+            .border(false)
+            .scrollbar(false)
+            .h_scrollbar(false)
+            .focusable(false)
+            .height(Length::Auto);
+
+        let (_, unconstrained_h) = measure_document_view_constrained(&dv, None);
+        let (_, constrained_h) = measure_document_view_constrained(&dv, Some(60));
+        assert_eq!(constrained_h, 5);
+        assert_eq!(
+            unconstrained_h, constrained_h,
+            "unconstrained measure must honor formatter spacing rather than raw source line count"
+        );
+
+        // A non-wrapping Auto-height VStack calls unconstrained measurement in `From<VStack>`:
+        // it must not stamp the raw 7-line height as min_height.
+        let inner: crate::core::element::Element = crate::widgets::VStack::new()
+            .height(Length::Auto)
+            .child(dv)
+            .into();
+        let root: crate::core::element::Element = crate::widgets::VStack::new().child(inner).into();
+        let mut tree = crate::core::node::NodeTree::new();
+        crate::layout::LayoutEngine::reconcile_with_focus(
+            &mut tree,
+            &root,
+            crate::style::Rect {
+                x: 0,
+                y: 0,
+                w: 60,
+                h: 20,
+            },
+            None,
+        );
+        let inner_id = tree.node(tree.root).children[0];
+        assert_eq!(tree.node(inner_id).rect.h, 5);
     }
 }

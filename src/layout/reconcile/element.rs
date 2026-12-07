@@ -172,7 +172,8 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
             | ElementKind::Animated(_)
             | ElementKind::DragSource(_)
             | ElementKind::DropTarget(_)
-    ) || matches!(&el.kind, ElementKind::MouseRegion(r) if r.fit_child);
+            | ElementKind::MouseRegion(_)
+    );
     let prev_constraint_avail = if preserves_constraint_avail {
         None
     } else {
