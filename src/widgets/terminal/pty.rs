@@ -416,6 +416,8 @@ struct TerminalPtyInner {
     exit: ExitSync,
     read_gate: TerminalReadGate,
     active: AtomicBool,
+    /// Interrupts the reader's wait for output when it has something else to do.
+    reader_wake: ReaderWake,
     kill_on_drop: AtomicBool,
     /// Number of live `TerminalPty` handles sharing this child (see [`Clone`] above).
     handle_count: AtomicUsize,
@@ -544,6 +546,7 @@ impl TerminalPty {
             exit: ExitSync::default(),
             read_gate: TerminalReadGate::default(),
             active: AtomicBool::new(true),
+            reader_wake: ReaderWake::new(),
             kill_on_drop: AtomicBool::new(true),
             handle_count: AtomicUsize::new(1),
             pid,
@@ -567,7 +570,11 @@ impl TerminalPty {
                         break;
                     }
                     #[cfg(unix)]
-                    match unix_wait_readable(reader.as_raw_fd(), &thread_inner.active) {
+                    match unix_wait_readable(
+                        reader.as_raw_fd(),
+                        &thread_inner.reader_wake,
+                        &thread_inner.active,
+                    ) {
                         PtyReadiness::Readable => {}
                         PtyReadiness::Idle => {
                             // The master has nothing pending. If the child is already gone, every
@@ -643,6 +650,8 @@ impl TerminalPty {
                 // reader cannot get there (see `EXIT_DRAIN_GRACE`) or when the PTY was killed.
                 thread_inner.read_gate.finish();
                 thread_inner.exit.publish(exit_code);
+                // An idle reader claims the exit at once instead of leaving it to the grace below.
+                thread_inner.reader_wake.wake();
                 if let Some(code) = thread_inner.exit.claim_after_drain(EXIT_DRAIN_GRACE) {
                     on_event(TerminalPtyEvent::Exited(code));
                 }
@@ -656,6 +665,7 @@ impl TerminalPty {
     /// Prepare this PTY for transfer to another process.
     pub fn handoff(&self) -> std::io::Result<TerminalPtyHandoff> {
         self.inner.active.store(false, Ordering::Release);
+        self.inner.reader_wake.wake();
         self.inner.read_gate.finish();
         // The reader is about to stop without reaching end of stream, so nothing will ever report
         // a drain; release the exit waits so joining it below cannot stall on the drain grace.
@@ -797,6 +807,7 @@ impl TerminalPty {
             return Ok(());
         }
         self.inner.active.store(false, Ordering::Release);
+        self.inner.reader_wake.wake();
         self.inner.read_gate.finish();
         // An explicit kill stops the reader mid-stream, so the exit must not wait for a drain that
         // will never be reported - it is delivered as soon as the child is reaped.
@@ -909,23 +920,39 @@ fn read_with_budget(
 }
 
 #[cfg(unix)]
-fn unix_wait_readable(fd: RawFd, active: &AtomicBool) -> PtyReadiness {
+fn unix_wait_readable(fd: RawFd, wake: &ReaderWake, active: &AtomicBool) -> PtyReadiness {
     if !active.load(Ordering::Acquire) {
         return PtyReadiness::Stop;
     }
-    let mut pollfd = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let rc = unsafe { libc::poll(&mut pollfd, 1, 100) };
+    let mut fds = [
+        libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: wake.fd().unwrap_or(-1),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    // Without a wake pipe, look again every 100 ms for a stop or an exit to claim.
+    let timeout = if wake.fd().is_some() { -1 } else { 100 };
+    // SAFETY: `fds` is a live array of `fds.len()` pollfd entries.
+    let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
     if rc > 0 {
-        if pollfd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+        let [master, woken] = fds;
+        // Output first. A wake stays pending until the master is drained, so the reader still
+        // answers it (an exit to claim, say) once nothing is left to read.
+        if master.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
             return PtyReadiness::Readable;
+        }
+        if woken.revents != 0 {
+            wake.drain();
         }
         // `POLLNVAL` means the master is no longer a valid descriptor: it would be signalled again
         // immediately, so reporting it as idle would spin.
-        if pollfd.revents & libc::POLLNVAL != 0 {
+        if master.revents & libc::POLLNVAL != 0 {
             return PtyReadiness::Stop;
         }
         return PtyReadiness::Idle;
@@ -937,6 +964,84 @@ fn unix_wait_readable(fd: RawFd, active: &AtomicBool) -> PtyReadiness {
         return PtyReadiness::Idle;
     }
     PtyReadiness::Stop
+}
+
+/// A self-pipe the reader waits on beside the master, so it can sleep until output arrives and
+/// still notice at once that the PTY was stopped or its child's exit is ready to claim.
+struct ReaderWake {
+    #[cfg(unix)]
+    pipe: Option<(OwnedFd, OwnedFd)>,
+}
+
+impl ReaderWake {
+    fn new() -> Self {
+        #[cfg(unix)]
+        {
+            let mut fds = [0; 2];
+            let created = unix_pipe(&mut fds) == 0;
+            // SAFETY: on success `pipe` returned two descriptors that nothing else owns.
+            let pipe = created
+                .then(|| unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) });
+            Self { pipe }
+        }
+        #[cfg(not(unix))]
+        Self {}
+    }
+
+    #[cfg(unix)]
+    fn fd(&self) -> Option<RawFd> {
+        self.pipe.as_ref().map(|(read, _)| read.as_raw_fd())
+    }
+
+    /// Interrupt the reader's wait. A full pipe already holds a pending wake.
+    fn wake(&self) {
+        #[cfg(unix)]
+        if let Some((_, write)) = &self.pipe {
+            let byte = 1u8;
+            // SAFETY: writes one byte from a live local to a descriptor this struct owns.
+            unsafe { libc::write(write.as_raw_fd(), (&raw const byte).cast(), 1) };
+        }
+    }
+
+    #[cfg(unix)]
+    fn drain(&self) {
+        if let Some((read, _)) = &self.pipe {
+            let mut buffer = [0u8; 64];
+            // SAFETY: reads into a live local buffer of the length passed, from an owned descriptor.
+            while unsafe { libc::read(read.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) }
+                > 0
+            {}
+        }
+    }
+}
+
+/// A non-blocking pipe that children do not inherit.
+#[cfg(target_os = "linux")]
+fn unix_pipe(fds: &mut [libc::c_int; 2]) -> libc::c_int {
+    // SAFETY: `fds` has room for the two descriptors `pipe2` writes.
+    unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) }
+}
+
+/// A non-blocking pipe that children do not inherit. Without `pipe2` the flags follow creation;
+/// PTY children are spawned with their descriptors closed, so the gap cannot leak one into them.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn unix_pipe(fds: &mut [libc::c_int; 2]) -> libc::c_int {
+    // SAFETY: `fds` has room for the two descriptors `pipe` writes, and the fcntl calls below
+    // only change flags on those new descriptors.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return -1;
+    }
+    for &fd in fds.iter() {
+        unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(
+                fd,
+                libc::F_SETFL,
+                libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
+            );
+        }
+    }
+    0
 }
 
 /// Wait for the child and return the status a shell would report: its exit code, or `128` plus the
@@ -1279,6 +1384,51 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("a killed pty must report its exit without waiting out the drain grace");
+    }
+
+    /// A background job that ignores hangups keeps the PTY open after its shell exits, so the
+    /// stream does not end. The idle reader must still hear of the exit at once rather than leave
+    /// it to the drain grace.
+    #[test]
+    fn an_exit_is_reported_promptly_while_a_background_job_holds_the_pty() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _pty = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg("trap '' HUP; sleep 3 & exit 7"),
+            move |event| {
+                if let TerminalPtyEvent::Exited(code) = event {
+                    let _ = sender.send(code);
+                }
+            },
+        )
+        .expect("spawn");
+        assert_eq!(receiver.recv_timeout(EXIT_DRAIN_GRACE / 2), Ok(7));
+    }
+
+    /// The same, when the shell's last output and its exit reach the reader together.
+    #[test]
+    fn an_exit_right_after_output_is_reported_promptly_while_a_background_job_holds_the_pty() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let first = AtomicBool::new(true);
+        let _pty = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg("trap '' HUP; sleep 3 & echo first; sleep 0.1; echo last; exit 7"),
+            move |event| match event {
+                // Still delivering the first line when the shell writes its last and exits, so
+                // the reader finds both waiting at once.
+                TerminalPtyEvent::Output(_) if first.swap(false, Ordering::Relaxed) => {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                TerminalPtyEvent::Exited(code) => {
+                    let _ = sender.send(code);
+                }
+                _ => {}
+            },
+        )
+        .expect("spawn");
+        assert_eq!(receiver.recv_timeout(EXIT_DRAIN_GRACE / 2), Ok(7));
     }
 
     #[test]
