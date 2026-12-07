@@ -1279,4 +1279,54 @@ mod tests {
         let inner_id = tree.node(tree.root).children[0];
         assert_eq!(tree.node(inner_id).rect.h, 5);
     }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn line_number_mode_differentiates_global_measure_cache_and_layout_hash() {
+        use crate::core::element::Element;
+        use crate::layout::hash::element_layout_hash;
+        use crate::layout::measure::min_size_constrained;
+        use crate::widgets::document_view::{
+            DocumentLineNumberMode, MarkdownSpacing, SourceSpacing,
+        };
+
+        let spacing = MarkdownSpacing {
+            heading_after: SourceSpacing::Never,
+            ..MarkdownSpacing::BALANCED
+        };
+        // 11 raw source lines (2-digit gutter in Source mode) format down to
+        // 8 visual lines (1-digit gutter in Visual mode) with `heading_after: Never`.
+        let md = "# H1\n\nP1\n\n# H2\n\nP2\n\n# H3\n\nP3";
+        let base = DocumentView::new(md)
+            .markdown_spacing(spacing)
+            .line_numbers(true)
+            .min_line_number_width(1)
+            .border(false)
+            .scrollbar(false)
+            .h_scrollbar(false)
+            .focusable(false)
+            .height(Length::Auto);
+
+        let source_el: Element = base
+            .clone()
+            .line_number_mode(DocumentLineNumberMode::Source)
+            .into();
+        let visual_el: Element = base.line_number_mode(DocumentLineNumberMode::Visual).into();
+
+        assert_ne!(
+            element_layout_hash(&source_el),
+            element_layout_hash(&visual_el),
+            "line_number_mode must participate in DocumentView::layout_hash"
+        );
+
+        let (source_w, source_h) = min_size_constrained(&source_el, None, None);
+        let (visual_w, visual_h) = min_size_constrained(&visual_el, None, None);
+        assert_eq!(source_h, 8);
+        assert_eq!(visual_h, 8);
+        assert_eq!(
+            source_w,
+            visual_w + 1,
+            "Source mode (11 lines, 2 digits) must not alias Visual mode (8 lines, 1 digit) in GLOBAL_MEASURE_CACHE"
+        );
+    }
 }
