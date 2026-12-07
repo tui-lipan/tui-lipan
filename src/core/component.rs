@@ -2370,13 +2370,16 @@ impl<C: Component> Context<C> {
     /// Call it again whenever the answer changes: a new, switched or forked session. The report is
     /// written between frames, only when it changed, and again after the terminal was handed to
     /// another program and back. A terminal that does not support the protocol gives the process no
-    /// token, and nothing is written. A command that cannot be reported, being too long or
+    /// token, and nothing is written. Outside a native terminal, in a desktop host or headless, the
+    /// call does nothing. A command that cannot be reported, being too long or
     /// containing a control character, withdraws the previous one instead.
     ///
     /// The program in `resume` should be safe to start more than once, and keep every option that
     /// limits what it may do. See [`ProgramResume`](crate::program_resume::ProgramResume).
     pub fn set_program_resume(&mut self, resume: crate::program_resume::ProgramResume) {
-        crate::program_resume::reporter::set(resume);
+        if self.env().program_resume_host.get() {
+            crate::program_resume::reporter::set(resume);
+        }
     }
 
     /// Withdraw the command from [`set_program_resume`](Self::set_program_resume), so the
@@ -2387,7 +2390,9 @@ impl<C: Component> Context<C> {
     /// because the process is exiting on `SIGHUP` or `SIGTERM`: that is how a terminal shuts down,
     /// and the command is what brings the program back afterwards.
     pub fn clear_program_resume(&mut self) {
-        crate::program_resume::reporter::clear();
+        if self.env().program_resume_host.get() {
+            crate::program_resume::reporter::clear();
+        }
     }
 
     /// Tell assistive technology `message`, for status that no widget on screen carries, such as

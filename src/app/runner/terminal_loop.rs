@@ -476,6 +476,7 @@ impl<C: Component> AppRunner<C> {
                 .env()
                 .host_cursor_style
                 .set(guard.host_cursor_style);
+            self.core.ctx.env().program_resume_host.set(true);
             self.core
                 .ctx
                 .env()

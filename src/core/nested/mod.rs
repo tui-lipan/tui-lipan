@@ -1756,6 +1756,7 @@ mod tests {
                 host_cell: Default::default(),
                 host_surface_limit: Default::default(),
                 host_drag_and_drop: Default::default(),
+                program_resume_host: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
                 devtools_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
@@ -2083,6 +2084,7 @@ mod tests {
                 host_cell: Default::default(),
                 host_surface_limit: Default::default(),
                 host_drag_and_drop: Default::default(),
+                program_resume_host: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
                 devtools_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
@@ -2321,6 +2323,7 @@ mod tests {
                 host_cell: Default::default(),
                 host_surface_limit: Default::default(),
                 host_drag_and_drop: Default::default(),
+                program_resume_host: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
                 #[cfg(feature = "devtools")]
                 devtools_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),

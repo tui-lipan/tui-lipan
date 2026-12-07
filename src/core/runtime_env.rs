@@ -428,6 +428,9 @@ pub(crate) struct RuntimeEnv {
     pub host_cell: Rc<Cell<Option<PixelSize>>>,
     pub host_surface_limit: Rc<Cell<usize>>,
     pub host_drag_and_drop: Rc<crate::dnd::host::HostChannel>,
+    /// Set while the app runs in a native terminal, the only host that writes OSC 7577 reports.
+    /// Elsewhere [`crate::Context::set_program_resume`] does nothing.
+    pub program_resume_host: Rc<Cell<bool>>,
     /// Host-application metric rows shown by the DevTools App tab.
     #[cfg(feature = "devtools")]
     pub devtools_metrics: Rc<DevToolsMetrics>,
