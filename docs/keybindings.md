@@ -360,6 +360,9 @@ assert_eq!(events.len(), 2); // one per chord step
 `shift-tab` expands to `KeyCode::BackTab` with the shift modifier cleared, since
 `BackTab` already encodes it.
 
+Shifted printable bindings use a US layout for replay. For example, `alt-shift-/`
+expands to `Char('?')` with `/` as the unshifted key.
+
 Bindings that cannot be expressed as discrete events fail with `KeyEventExpansionError`:
 `MultiKeyCombination` for steps pressing several key codes at once, and
 `UnsupportedKeyCode` for keys with no `KeyCode` equivalent. This is separate from

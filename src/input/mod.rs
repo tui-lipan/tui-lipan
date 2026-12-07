@@ -90,6 +90,9 @@ impl KeyBinding {
 
     /// Expand this binding into one [`KeyEvent`] per chord step.
     ///
+    /// For shifted printable keys, synthesize the character from a US layout and carry the
+    /// unshifted key alongside it so the event can still match the binding.
+    ///
     /// Combinations that press multiple key codes at once are rejected — send-keys and similar
     /// callers need a single discrete event per step.
     pub fn key_events(&self) -> Result<Vec<KeyEvent>, KeyEventExpansionError> {
@@ -173,6 +176,7 @@ impl KeyBinding {
     /// alongside Ctrl at all, so `Char('A')` with Ctrl alone is `ctrl+a`. Raw control characters
     /// (`\x16`) become their Ctrl chord, and `BackTab` becomes `shift+tab`, matching how
     /// [`Self::matches_sequence`] treats the same events.
+    /// With Shift held, a character uses the unshifted key when the host reports it.
     pub fn from_key_event(key: KeyEvent) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -422,10 +426,10 @@ fn typed_character(key: &str, shifted: bool) -> String {
     if !shifted {
         return key.to_ascii_lowercase();
     }
-    if key.chars().all(|ch| ch.is_ascii_alphabetic()) {
-        return key.to_string();
-    }
-    shifted_us_layout_glyph(key).map_or_else(|| key.to_string(), String::from)
+    key.chars()
+        .next()
+        .and_then(shifted_us_layout_glyph)
+        .map_or_else(|| key.to_string(), String::from)
 }
 
 fn source_step(step: &str) -> String {
@@ -449,29 +453,30 @@ fn source_step(step: &str) -> String {
     parts.join("-")
 }
 
-fn shifted_us_layout_glyph(key: &str) -> Option<char> {
+fn shifted_us_layout_glyph(key: char) -> Option<char> {
     Some(match key {
-        "`" => '~',
-        "1" => '!',
-        "2" => '@',
-        "3" => '#',
-        "4" => '$',
-        "5" => '%',
-        "6" => '^',
-        "7" => '&',
-        "8" => '*',
-        "9" => '(',
-        "0" => ')',
-        "-" => '_',
-        "=" => '+',
-        "[" => '{',
-        "]" => '}',
-        "\\" => '|',
-        ";" => ':',
-        "'" => '"',
-        "," => '<',
-        "." => '>',
-        "/" => '?',
+        '`' => '~',
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        'a'..='z' | 'A'..='Z' => key.to_ascii_uppercase(),
         _ => return None,
     })
 }
@@ -546,14 +551,14 @@ pub(crate) fn is_none_binding(raw: &str) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn key_combination_from_event(key: KeyEvent) -> KeyStep {
-    let normalized = normalize_ctrl_char(key);
+    let normalized = normalize_shortcut_key(key);
     let ct_event = to_crokey_event(normalized);
     KeyCombination::from(ct_event)
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn key_combination_from_event(key: &KeyEvent) -> KeyStep {
-    let key = normalize_ctrl_char(*key);
+    let key = normalize_shortcut_key(*key);
     Arc::from(wasm_event_canonical(&key))
 }
 
@@ -680,7 +685,7 @@ fn key_event_from_combination(
         }
     };
 
-    Ok(KeyEvent::new(code, mods))
+    Ok(synthesize_key_event(code, mods))
 }
 
 // Compiled on native under `test` as well, so the canonical-string path stays
@@ -758,7 +763,18 @@ fn key_event_from_canonical(canonical: &str) -> Result<KeyEvent, KeyEventExpansi
             ));
         }
     };
-    Ok(KeyEvent::new(code, mods))
+    Ok(synthesize_key_event(code, mods))
+}
+
+fn synthesize_key_event(code: KeyCode, mods: KeyMods) -> KeyEvent {
+    if mods.shift
+        && let KeyCode::Char(base) = code
+        && let Some(shifted) = shifted_us_layout_glyph(base)
+    {
+        return KeyEvent::new(KeyCode::Char(shifted), mods)
+            .with_unshifted(Some(base.to_ascii_lowercase()));
+    }
+    KeyEvent::new(code, mods)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -802,6 +818,16 @@ fn wasm_event_canonical(key: &KeyEvent) -> String {
         other => raw.push_str(&format!("{other:?}").to_lowercase()),
     }
     canonicalize_combination(&normalize_binding(&raw))
+}
+
+fn normalize_shortcut_key(mut key: KeyEvent) -> KeyEvent {
+    if key.mods.shift
+        && let KeyCode::Char(_) = key.code
+        && let Some(unshifted) = key.unshifted
+    {
+        key.code = KeyCode::Char(unshifted);
+    }
+    normalize_ctrl_char(key)
 }
 
 pub(crate) fn normalize_ctrl_char(key: KeyEvent) -> KeyEvent {
@@ -1274,6 +1300,7 @@ mod tests {
             "-",
             "minus",
             "shift-=",
+            "shift-a",
         ] {
             let binding = KeyBinding::from_str(raw).expect("parses");
             let native = binding.key_events().expect("native expands");
@@ -1482,6 +1509,23 @@ mod tests {
         );
         let recorded = event(KeyCode::Char('w'), KeyMods::SUPER);
         assert!(recorded.matches_sequence(&[KeyEvent::new(KeyCode::Char('w'), KeyMods::SUPER)]));
+    }
+
+    #[test]
+    fn shifted_shortcuts_match_and_record_the_unshifted_key() {
+        let alt_shift = KeyMods {
+            alt: true,
+            shift: true,
+            ..KeyMods::NONE
+        };
+        for (shifted, unshifted, binding) in [('?', '/', "alt-shift-/"), ('@', '2', "alt-shift-2")]
+        {
+            let key =
+                KeyEvent::new(KeyCode::Char(shifted), alt_shift).with_unshifted(Some(unshifted));
+            let binding = KeyBinding::from_str(binding).unwrap();
+            assert!(binding.matches_sequence(&[key]), "{binding}");
+            assert_eq!(KeyBinding::from_key_event(key), binding);
+        }
     }
 
     #[test]

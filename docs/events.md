@@ -687,7 +687,9 @@ disable it on close. Unix inline surfaces ignore the request until their reader 
 text. Focus loss and reporting-mode changes clear the tracked sides. Reporting can pause while Shift
 is held so the host's Shift+drag selection survives; see [Components](components.md).
 `key.left_alt_arrow()` maps left Alt+h/j/k/l to arrow codes, with no other modifiers. Generic
-`KeyBinding` strings such as `alt-j` match either side.
+`KeyBinding` strings such as `alt-j` match either side. When the host reports an unshifted
+character, both shortcut matching and recording use it for Shift chords. On a US layout,
+Alt+Shift+/ matches `alt-shift-/`. Text input still receives the shifted character.
 
 Common pitfall: matching only `key.code` ignores modifiers. For example, `Ctrl+S` and `S`
 share the same `code`, so prefer key helpers that check both code and modifier state.
