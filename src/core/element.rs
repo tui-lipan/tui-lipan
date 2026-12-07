@@ -381,7 +381,7 @@ impl Element {
                 .as_deref()
                 .map(|child| child.layout_constraints().merge_outer(self.layout))
                 .unwrap_or_else(|| EffectiveLayoutConstraints::from(self.layout)),
-            ElementKind::MouseRegion(region) if region.fit_child => region
+            ElementKind::MouseRegion(region) => region
                 .child
                 .as_deref()
                 .map(|child| child.layout_constraints().merge_outer(self.layout))

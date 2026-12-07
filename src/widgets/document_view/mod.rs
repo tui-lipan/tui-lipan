@@ -1154,6 +1154,7 @@ impl crate::layout::hash::LayoutHash for DocumentView {
         self.scrollbar_config.variant.hash(hasher);
         self.scrollbar_config.gap.hash(hasher);
         self.line_numbers.hash(hasher);
+        self.line_number_mode.hash(hasher);
         self.min_line_number_width.hash(hasher);
         self.line_number_separator.hash(hasher);
         self.line_number_content_gap.hash(hasher);

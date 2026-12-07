@@ -471,7 +471,7 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
             .map(|content| content.element())
             .unwrap_or_else(|| text_row(item)),
     };
-    let row_body: Element = HStack::new()
+    let mut row_body: Element = HStack::new()
         .gap(0)
         .height(match item.content {
             Some(_) => Length::Px(item.content_height),
@@ -480,6 +480,9 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
         .style(style)
         .child(content)
         .into();
+    if item.content.is_some() && item.content_height == 0 {
+        row_body = row_body.min_height(Length::Px(0));
+    }
     // Keep the child path stable when effects are added to or removed from a keyed row.
     let row_body = crate::widgets::EffectScope::new()
         .cells_only()
@@ -514,9 +517,6 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
         region = region.hover_effect(effect.clone());
     }
     let mut element: Element = region.into();
-    if item.content.is_some() && item.content_height == 0 {
-        element = element.min_height(Length::Px(0));
-    }
     // Only rows a text list would let you drag: selectable ones, in an enabled list.
     if let Some(drag) = list
         .host_drag

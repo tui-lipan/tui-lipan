@@ -687,7 +687,8 @@ The `top` and `bottom` zones receive only what remains, so a taller center child
 
 ## MouseRegion
 
-Wraps any subtree to handle pointer movement, clicks, and hover visuals.
+Wraps any subtree to handle pointer movement, clicks, and hover visuals. The region takes its
+child's size and layout constraints, so wrapping a widget leaves its layout unchanged.
 
 | Prop | Type | Description |
 |------|------|-------------|
