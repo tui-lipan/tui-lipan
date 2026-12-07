@@ -369,3 +369,55 @@ fn pointer_shape_syncs_on_advance_without_drawing_a_frame() {
     assert_eq!(app.advance().unwrap(), Wait::Idle);
     assert_eq!(recording.take(), [HostCall::Pointer(None)]);
 }
+
+struct Announcing;
+
+impl Component for Announcing {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _: &()) {}
+
+    fn on_key(&mut self, _: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        ctx.announce("Copied 3 lines", crate::automation::SemanticLive::Polite);
+        KeyUpdate::handled(Update::none())
+    }
+
+    fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _: &Context<Self>) -> Element {
+        Text::new("body").into()
+    }
+}
+
+/// An announcement changes nothing on screen, so no frame carries it to an accessibility bridge.
+#[test]
+fn an_announcement_reaches_the_host_without_a_frame() {
+    let mut app = host(App::new(), Announcing);
+    app.advance().unwrap();
+    let first = app.frame().unwrap().unwrap().generation;
+    app.presented(first, PresentOutcome::Presented);
+    assert!(!app.take_semantics_changed());
+
+    let key = || HostEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyMods::NONE));
+    app.dispatch(key());
+    app.advance().unwrap();
+    assert!(app.frame().unwrap().is_none(), "nothing to repaint");
+    assert!(app.take_semantics_changed());
+    assert!(
+        app.semantics()
+            .nodes()
+            .any(|node| node.name.as_deref() == Some("Copied 3 lines"))
+    );
+    assert!(!app.take_semantics_changed(), "taken once");
+
+    app.dispatch(key());
+    app.advance().unwrap();
+    assert!(
+        !app.take_semantics_changed(),
+        "the same message again changes nothing"
+    );
+}

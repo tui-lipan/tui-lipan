@@ -544,6 +544,7 @@ impl<C: Component> SessionEngine<C> {
             self.viewport,
             focused,
             self.generation,
+            self.core.ctx.env().announcement.borrow().as_ref(),
         )
     }
 

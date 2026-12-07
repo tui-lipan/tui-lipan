@@ -493,6 +493,7 @@ pub(crate) fn project_semantic_tree(
     viewport: Rect,
     focused: Option<NodeId>,
     generation: u64,
+    announcement: Option<&(String, SemanticLive)>,
 ) -> SemanticTree {
     let mut seen = HashSet::new();
     let mut used_ids = HashSet::new();
@@ -540,6 +541,30 @@ pub(crate) fn project_semantic_tree(
             }
             children.push(node);
         }
+    }
+    if let Some((message, live)) = announcement {
+        let id = synthetic_semantic_id(tree.root, SYNTHETIC_ANNOUNCEMENT, 0, 0, &mut used_ids);
+        let role = match live {
+            SemanticLive::Assertive => SemanticRole::Alert,
+            _ => SemanticRole::Status,
+        };
+        let mut node = synthetic_node(
+            id,
+            role,
+            Some(message.clone()),
+            None,
+            Rect::default(),
+            viewport,
+            viewport,
+            true,
+            Vec::new(),
+            tree.root,
+            None,
+            Vec::new(),
+        );
+        node.live = *live;
+        node.runtime_node = None;
+        children.push(node);
     }
 
     SemanticTree {
@@ -869,6 +894,7 @@ const SYNTHETIC_TABLE_HEADER_CELL: u8 = 3;
 const SYNTHETIC_TABLE_ROW: u8 = 4;
 const SYNTHETIC_TABLE_CELL: u8 = 5;
 const SYNTHETIC_TAB: u8 = 6;
+const SYNTHETIC_ANNOUNCEMENT: u8 = 7;
 
 fn synthetic_semantic_children(
     node: &Node,
@@ -1962,6 +1988,77 @@ mod tests {
         }
     }
 
+    struct Announcer;
+
+    impl Component for Announcer {
+        type Properties = ();
+        type State = ();
+        type Message = (&'static str, SemanticLive);
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, (message, live): Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.announce(message, live);
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            Text::new("body").into()
+        }
+    }
+
+    #[test]
+    fn an_announcement_is_one_live_status_node_until_replaced_or_withdrawn() {
+        let mut backend = crate::TestBackend::new(Announcer);
+        backend.render();
+        let announcements = |backend: &crate::TestBackend<Announcer>| {
+            backend
+                .semantics()
+                .nodes()
+                .filter(|node| node.live != SemanticLive::Off)
+                .map(|node| {
+                    (
+                        node.role,
+                        node.name.clone().unwrap(),
+                        node.live,
+                        node.bounds,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(announcements(&backend), Vec::new());
+
+        let nowhere = Rect::default();
+        backend
+            .dispatch(("Copy mode", SemanticLive::Polite))
+            .unwrap();
+        assert_eq!(
+            announcements(&backend),
+            vec![(
+                SemanticRole::Status,
+                "Copy mode".into(),
+                SemanticLive::Polite,
+                nowhere
+            )]
+        );
+
+        backend
+            .dispatch(("Copied 3 lines", SemanticLive::Assertive))
+            .unwrap();
+        assert_eq!(
+            announcements(&backend),
+            vec![(
+                SemanticRole::Alert,
+                "Copied 3 lines".into(),
+                SemanticLive::Assertive,
+                nowhere
+            )]
+        );
+
+        backend.dispatch(("", SemanticLive::Off)).unwrap();
+        assert_eq!(announcements(&backend), Vec::new());
+    }
+
     #[test]
     fn semantic_role_overrides_a_control_in_the_snapshot() {
         let mut backend = crate::TestBackend::new(crate::Mockup::new(|| {
@@ -2390,6 +2487,7 @@ mod tests {
             },
             None,
             2,
+            None,
         );
         let preview_tabs: Vec<(&str, Option<bool>)> = preview
             .nodes()
@@ -2485,7 +2583,7 @@ mod tests {
             };
         assert!(cursor > anchor);
 
-        let selected_sem = project_semantic_tree(&selected_tree, viewport, None, 2);
+        let selected_sem = project_semantic_tree(&selected_tree, viewport, None, 2, None);
         let selected_doc = selected_sem
             .nodes()
             .find(|n| n.role == SemanticRole::ScrollView)
