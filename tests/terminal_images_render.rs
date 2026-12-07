@@ -724,6 +724,103 @@ fn closing_the_overlay_restores_the_original_pixels() {
     assert_eq!(closed.cell(0, 0).fg, RED);
 }
 
+#[test]
+fn a_spotlit_pane_keeps_its_image_undimmed_under_a_modal_backdrop() {
+    struct SpotlightPanes {
+        left: Rc<RefCell<TerminalScreen>>,
+        right: Rc<RefCell<TerminalScreen>>,
+    }
+
+    impl Component for SpotlightPanes {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            ZStack::new()
+                .child(
+                    HStack::new()
+                        .child(
+                            Terminal::new()
+                                .screen(TerminalScreenHandle::new(Rc::clone(&self.left)))
+                                .scrollbar(false)
+                                .key("pane-left"),
+                        )
+                        .child(
+                            Terminal::new()
+                                .screen(TerminalScreenHandle::new(Rc::clone(&self.right)))
+                                .scrollbar(false)
+                                .key("pane-right"),
+                        ),
+                )
+                .child(
+                    Modal::new()
+                        .width(Length::Px(4))
+                        .height(Length::Px(2))
+                        .border(false)
+                        .padding(0)
+                        .backdrop_style(recede())
+                        .spotlight([Key::from("pane-left")])
+                        .child(Text::new("dlg")),
+                )
+                .into()
+        }
+    }
+
+    let make_screen = || {
+        let mut screen = TerminalScreen::new(6, 10, 100);
+        screen.set_cell_size(CELL);
+        screen.process_bytes(&red_image(4, 2));
+        Rc::new(RefCell::new(screen))
+    };
+    let mut backend = TestBackend::new(SpotlightPanes {
+        left: make_screen(),
+        right: make_screen(),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 6,
+    });
+    backend.render();
+    let frame = backend.capture_frame();
+    assert_eq!(frame.images.len(), 2, "both pane images are in the frame");
+    let left = frame
+        .images
+        .iter()
+        .find(|img| img.area.x < 10)
+        .expect("left pane image");
+    let right = frame
+        .images
+        .iter()
+        .find(|img| img.area.x >= 10)
+        .expect("right pane image");
+    assert!(
+        left.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&pixel| pixel == [255, 0, 0, 255]),
+        "spotlit pane image must stay undimmed"
+    );
+    assert!(
+        right
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&pixel| pixel != [255, 0, 0, 255]),
+        "non-spotlit neighbour image must dim under the backdrop"
+    );
+}
+
 #[cfg(feature = "ui-snapshot-png")]
 #[test]
 fn a_png_of_an_open_backdrop_draws_the_dimmed_pixels() {

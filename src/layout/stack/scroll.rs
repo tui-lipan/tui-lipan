@@ -829,6 +829,7 @@ mod tests {
             dismiss_policy: DismissPolicy::None,
             on_close: None,
             backdrop: None,
+            backdrop_spotlight: Vec::new(),
             chrome: None,
             captures_focus: false,
             auto_focus: false,

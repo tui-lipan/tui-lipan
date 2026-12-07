@@ -38,6 +38,7 @@ controlled overlay closed.
 | `max_height` | `Length` | Cap the modal height; pair with `height(Length::Auto)` so the modal hugs its content but never exceeds the cap (inner content scrolls past it) |
 | `reserve_height` | `Length` | For `RootPortal` modals: center as if the modal were this tall, then top-align it in that band, so the top edge stays fixed as content grows and shrinks. Positions only — content taller than the band extends past its bottom |
 | `backdrop_style` | `Style` | Backdrop overlay style. A backdrop that dims or tints also dims images behind it ([details](terminal-images.md#under-a-modal-backdrop)) |
+| `spotlight` | `impl IntoIterator<Item = impl Into<Key>>` | Keys of widgets beneath a `RootPortal` modal to exclude from `backdrop_style` (their laid-out rects keep original colours, images, and effects; unmatched keys are ignored) |
 | `frame_style` | `Style` | Dialog container style. Without a `bg`, the dialog is solid terminal background in both scopes and hides the content beneath it; set a `bg` (solid or translucent) to paint it instead |
 | `focus_style` | `Style` | Dialog frame style while the modal or a descendant holds focus |
 | `extend_focus_style` | `Style` | Extend the themed dialog frame focus style |
@@ -554,6 +555,7 @@ description or keybinding hint.
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in enter/exit timing and custom paint effects for a complete root-portal frame; `None` disables it |
 | `chrome` | `impl Into<Option<OverlayChrome>>` | Opt-in host-drawn rounded corners and soft drop shadow, forwarded to its `Modal` (`None` inherits `Theme::overlay_chrome.modal`, off by default; `Some(OverlayChrome::NONE)` forces square/unshadowed). Ignored in a terminal |
 | `backdrop_style` | `Style` | Backdrop overlay style |
+| `spotlight` | `impl IntoIterator<Item = impl Into<Key>>` | Keys of widgets beneath the palette to exclude from `backdrop_style`, forwarded to [`Modal::spotlight`](#modal) |
 | `frame_style` | `Style` | Modal frame style |
 | `border` | `bool` | Show modal border |
 | `border_style` | `BorderStyle` | Modal border style |

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use super::id::NodeId;
 use crate::callback::Callback;
+use crate::core::element::Key;
 use crate::overlay::{DismissPolicy, OverlayId, OverlayLayer, PointerCapture};
 use crate::style::{OverlayChrome, Rect, ScrollbarVariant, Style};
 
@@ -24,6 +25,7 @@ pub(crate) struct OverlayRoot {
     pub(crate) on_dismiss: Option<Callback<()>>,
     pub(crate) on_click: Option<Callback<()>>,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) backdrop_spotlight: Vec<Key>,
     pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) opacity: f32,
     pub(crate) animation: Option<OverlayAnimationSource>,

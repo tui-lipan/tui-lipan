@@ -611,6 +611,7 @@ impl CellEffect for BackdropReaderEffect {
 #[derive(Clone, Copy)]
 enum StackScenario {
     DimBackdropModal,
+    SpotlightBackdropModal,
     TintBackdropModal,
     FullDimBackdropModal,
     CustomBackdropEffectModal,
@@ -681,7 +682,11 @@ impl Component for ScenarioApp {
         let base = VStack::new()
             .style(Style::new().bg(Color::Rgb(18, 24, 34)).fg(Color::White))
             .padding(1)
-            .child(Text::new(format!("clicked={}", self.clicked)))
+            .child(
+                Text::new(format!("clicked={}", self.clicked))
+                    .style(Style::new().bg(Color::Rgb(120, 80, 40)).fg(Color::White))
+                    .key("spotlit"),
+            )
             .child(Text::new("Underlying content line ".repeat(3)));
 
         let mut root = ZStack::new().child(base);
@@ -693,6 +698,16 @@ impl Component for ScenarioApp {
                         .width(Length::Px(30))
                         .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
                         .child(Text::new("Modal over dim backdrop")),
+                );
+            }
+            StackScenario::SpotlightBackdropModal => {
+                root = root.child(
+                    Modal::new()
+                        .title("Spotlit")
+                        .width(Length::Px(30))
+                        .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
+                        .spotlight([Key::from("spotlit")])
+                        .child(Text::new("Modal with spotlight")),
                 );
             }
             StackScenario::TintBackdropModal => {
@@ -817,6 +832,7 @@ impl Component for ScenarioApp {
 fn merge_first_and_surface_limits_flatten_to_single_surface() {
     let cases = [
         (StackScenario::DimBackdropModal, 16, 2),
+        (StackScenario::SpotlightBackdropModal, 16, 1),
         (StackScenario::TintBackdropModal, 16, 2),
         (StackScenario::FullDimBackdropModal, 16, 1),
         (StackScenario::CustomBackdropEffectModal, 16, 1),
@@ -845,6 +861,12 @@ fn merge_first_and_surface_limits_flatten_to_single_surface() {
         drop(frame);
         multi.presented(generation, PresentOutcome::Presented);
         assert_eq!(multi_flat, single_flat);
+        if matches!(scenario, StackScenario::SpotlightBackdropModal) {
+            let spotlit_cell = &multi_flat.cells[usize::from(multi_flat.width) + 1];
+            let dimmed_cell = &multi_flat.cells[usize::from(multi_flat.width) * 2 + 1];
+            assert_eq!(spotlit_cell.bg, Color::Rgb(120, 80, 40));
+            assert_ne!(dimmed_cell.bg, Color::Rgb(18, 24, 34));
+        }
     }
 }
 

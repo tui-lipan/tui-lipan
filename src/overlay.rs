@@ -6,7 +6,7 @@ use web_time::Instant;
 
 use crate::animation::{Transition, VisibilityAnimation, VisibilityAnimationState};
 use crate::callback::Callback;
-use crate::core::element::Element;
+use crate::core::element::{Element, Key};
 use crate::core::node::{NodeId, WidgetNode};
 use crate::style::{Length, OverlayChrome, Padding, Style};
 use crate::widgets::{Toast, ToastCopyAffordance};
@@ -125,6 +125,7 @@ pub(crate) struct Portal {
     pub(crate) dismiss_policy: DismissPolicy,
     pub(crate) on_close: Option<Callback<()>>,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) backdrop_spotlight: Vec<Key>,
     pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) captures_focus: bool,
     pub(crate) auto_focus: bool,
@@ -145,6 +146,7 @@ pub(crate) struct PortalPresentation {
     pub dismiss_policy: DismissPolicy,
     pub on_close: Option<Callback<()>>,
     pub backdrop: Option<Style>,
+    pub backdrop_spotlight: Vec<Key>,
     pub chrome: Option<OverlayChrome>,
     pub captures_focus: bool,
     pub auto_focus: bool,
@@ -158,6 +160,7 @@ impl From<&Portal> for PortalPresentation {
             dismiss_policy: portal.dismiss_policy,
             on_close: portal.on_close.clone(),
             backdrop: portal.backdrop,
+            backdrop_spotlight: portal.backdrop_spotlight.clone(),
             chrome: portal.chrome,
             captures_focus: portal.captures_focus,
             auto_focus: portal.auto_focus,
@@ -199,6 +202,7 @@ pub(crate) struct OverlayEntry {
     pub(crate) captures_focus: bool,
     pub(crate) auto_focus: bool,
     pub(crate) backdrop: Option<Style>,
+    pub(crate) backdrop_spotlight: Vec<Key>,
     pub(crate) chrome: Option<OverlayChrome>,
     pub(crate) captures_pointer: PointerCapture,
     pub(crate) animation: VisibilityAnimation,
@@ -671,6 +675,7 @@ impl OverlayManager {
             captures_focus: false,
             auto_focus: false,
             backdrop: None,
+            backdrop_spotlight: Vec::new(),
             chrome,
             captures_pointer: PointerCapture::None,
             animation,

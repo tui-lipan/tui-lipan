@@ -2474,6 +2474,7 @@ mod tests {
             on_dismiss: None,
             on_click: None,
             backdrop: None,
+            backdrop_spotlight: Vec::new(),
             chrome: None,
             opacity: 1.0,
             animation: None,
