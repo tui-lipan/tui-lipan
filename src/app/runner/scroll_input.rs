@@ -337,12 +337,25 @@ impl<C: Component> AppRunner<C> {
             last = next;
         }
         self.mouse.sub_cell.set(last.sub_cell);
+        let mouse = MouseEvent {
+            mods: last.modifiers,
+            ..mouse
+        };
         let by_pixels = matches!(last.delta, ScrollDelta::Pixels { .. });
         if by_pixels {
             self.discrete_scroll_left.clear();
         }
         self.scroll_by(mouse, y, by_pixels, false, dirty);
         self.scroll_by(mouse, x, by_pixels, true, dirty);
+        #[cfg(feature = "terminal")]
+        if x == 0 && y == 0 {
+            let (cx, cy) = self.to_content_coords(mouse.x, mouse.y);
+            self.mouse.last_mouse.set(Some((cx, cy)));
+            self.mouse.last_pointer_mods = last.modifiers;
+            if self.revalidate_terminal_link_hover() {
+                dirty.mark_paint();
+            }
+        }
         if by_pixels && self.max_surfaces > 1 {
             self.update_pixel_scroll(mouse, last.modifiers, dirty);
         } else if self.pixel_scroll.active.is_some() {

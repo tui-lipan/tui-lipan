@@ -43,6 +43,11 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
     fn reset_command_chord(&mut self) -> bool;
 
     fn dispatch_mouse_move(&mut self, mouse: MouseEvent) -> bool;
+    #[cfg(feature = "terminal")]
+    fn sync_terminal_link_hover(&mut self, mouse: MouseEvent) -> bool {
+        self.mouse_state().last_pointer_mods = mouse.mods;
+        false
+    }
     fn update_toast_hover(&mut self, _x: u16, _y: u16) -> bool {
         false
     }
@@ -233,7 +238,11 @@ fn dispatch_mouse_shared<C: Component, T: MouseDispatchCtx<C>>(
     ctx.mouse_state()
         .last_mouse
         .set(Some((adjusted_mouse.x, adjusted_mouse.y)));
-    handled || command_chord_dirty
+    #[cfg(feature = "terminal")]
+    let link_hover_dirty = ctx.sync_terminal_link_hover(adjusted_mouse);
+    #[cfg(not(feature = "terminal"))]
+    let link_hover_dirty = false;
+    handled || command_chord_dirty || link_hover_dirty
 }
 
 fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
@@ -506,6 +515,15 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
 
     fn dispatch_mouse_move(&mut self, mouse: MouseEvent) -> bool {
         AppRunner::<C>::dispatch_mouse_move(self, mouse)
+    }
+
+    #[cfg(feature = "terminal")]
+    fn sync_terminal_link_hover(&mut self, mouse: MouseEvent) -> bool {
+        self.mouse.last_pointer_mods = mouse.mods;
+        if matches!(mouse.kind, MouseKind::Drag(_)) && self.mouse.terminal_link_hover.is_none() {
+            return false;
+        }
+        self.revalidate_terminal_link_hover()
     }
 
     fn update_toast_hover(&mut self, x: u16, y: u16) -> bool {

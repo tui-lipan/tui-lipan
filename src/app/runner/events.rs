@@ -1127,6 +1127,10 @@ impl<C: Component> AppRunner<C> {
         let (x, y) = self.to_content_coords(mouse.x, mouse.y);
         let adjusted_mouse = MouseEvent { x, y, ..mouse };
         self.mouse.last_mouse.set(Some((x, y)));
+        #[cfg(feature = "terminal")]
+        {
+            self.mouse.last_pointer_mods = adjusted_mouse.mods;
+        }
         let hovered_toast = crate::overlay::hovered_toast(&self.core.tree, x, y);
         let toast_hover_dirty = self
             .core
@@ -1138,9 +1142,14 @@ impl<C: Component> AppRunner<C> {
         if wheel.horizontal {
             // A program that has the mouse has all of it, and is not told of a horizontal wheel.
             if terminal_mouse_forward_plan(&self.core.tree, adjusted_mouse, None).is_some() {
-                return super::DirtyLevel::None;
+                return if self.revalidate_terminal_link_hover() {
+                    super::DirtyLevel::PaintOnly
+                } else {
+                    super::DirtyLevel::None
+                };
             }
         } else if self.forward_terminal_mouse_ticks(adjusted_mouse, wheel.steps) {
+            let _ = self.revalidate_terminal_link_hover();
             return super::DirtyLevel::LayoutOnly;
         }
 
@@ -1159,11 +1168,16 @@ impl<C: Component> AppRunner<C> {
             false
         };
         let hover_dirty = self.update_hover_impl(x, y, true);
+        #[cfg(feature = "terminal")]
+        let link_hover_dirty = self.revalidate_terminal_link_hover();
+        #[cfg(not(feature = "terminal"))]
+        let link_hover_dirty = false;
 
         if toast_hover_dirty || hover_dirty || selection_dirty {
             return super::DirtyLevel::LayoutOnly;
         }
         match scrolled {
+            mouse::WheelScroll::None if link_hover_dirty => super::DirtyLevel::PaintOnly,
             mouse::WheelScroll::None => super::DirtyLevel::None,
             #[cfg(feature = "terminal")]
             mouse::WheelScroll::Paint => super::DirtyLevel::PaintOnly,

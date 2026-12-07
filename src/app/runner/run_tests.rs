@@ -10100,6 +10100,191 @@ fn terminal_link_hover_ends_when_layout_moves_terminal_or_overlay_covers_pointer
 }
 
 #[cfg(feature = "terminal")]
+#[test]
+fn terminal_link_hover_syncs_modifiers_from_wheel_and_click_reports() {
+    const TAG_ID: u16 = 6;
+
+    #[derive(Clone)]
+    enum ScrollHoverMsg {
+        Hover(Option<crate::widgets::TerminalLinkEvent>),
+        ScrollTo(usize),
+    }
+
+    #[derive(Clone)]
+    struct ScrollHoverSmoke {
+        screen: Rc<RefCell<crate::widgets::TerminalScreen>>,
+        events: Rc<RefCell<Vec<Option<crate::widgets::TerminalLinkEvent>>>>,
+    }
+
+    impl Component for ScrollHoverSmoke {
+        type Message = ScrollHoverMsg;
+        type Properties = ();
+        type State = usize;
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {
+            0
+        }
+
+        fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+            match msg {
+                ScrollHoverMsg::Hover(event) => {
+                    self.events.borrow_mut().push(event);
+                    Update::none()
+                }
+                ScrollHoverMsg::ScrollTo(offset) => {
+                    self.screen.borrow_mut().set_scrollback(offset);
+                    ctx.state = offset;
+                    Update::full()
+                }
+            }
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let snapshot = self.screen.borrow_mut().render_snapshot();
+            Terminal::new()
+                .snapshot(snapshot)
+                .width(Length::Flex(1))
+                .height(Length::Flex(1))
+                .scroll_wheel(true)
+                .scroll_wheel_multiplier(1)
+                .link_pattern(TAG_ID, scan_test_tags)
+                .on_scroll_to(ctx.link().callback(ScrollHoverMsg::ScrollTo))
+                .on_link_hover(ctx.link().callback(ScrollHoverMsg::Hover))
+                .into()
+        }
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 2,
+    };
+    let screen = Rc::new(RefCell::new(crate::widgets::TerminalScreen::new(2, 40, 20)));
+    screen
+        .borrow_mut()
+        .process_bytes(b"see tag:old\r\nsee tag:mid\r\nsee tag:now");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = crate::TestBackend::new(ScrollHoverSmoke {
+        screen: screen.clone(),
+        events: events.clone(),
+    });
+    backend.set_viewport(viewport);
+    backend.render();
+
+    let terminal_hover_uri = |backend: &crate::TestBackend<ScrollHoverSmoke>| {
+        backend
+            .runner
+            .core
+            .tree
+            .iter()
+            .find_map(|node| match &node.kind {
+                NodeKind::Terminal(term) => term.link_hover.as_ref().map(|h| h.uri.to_string()),
+                _ => None,
+            })
+    };
+
+    // 1. Ctrl-hover `tag:mid` on row 0 (top visible row before scrolling up).
+    assert!(backend.runner.dispatch_mouse(MouseEvent {
+        x: 6,
+        y: 0,
+        kind: MouseKind::Moved,
+        mods: KeyMods::CTRL,
+    }));
+    backend.pump().expect("pump initial hover");
+    assert_eq!(terminal_hover_uri(&backend).as_deref(), Some("tag:mid"));
+    assert_eq!(backend.runner.mouse.last_pointer_mods, KeyMods::CTRL);
+    assert_eq!(events.borrow().len(), 1);
+
+    // 2. Release Ctrl without moving (no standalone modifier key event) and scroll up normally.
+    let level = backend.runner.dispatch_wheel(
+        MouseEvent {
+            x: 6,
+            y: 0,
+            kind: MouseKind::ScrollUp,
+            mods: KeyMods::NONE,
+        },
+        crate::app::input::mouse::Wheel::notches(1),
+    );
+    assert_eq!(level, DirtyLevel::PaintOnly);
+    assert_eq!(backend.runner.mouse.last_pointer_mods, KeyMods::NONE);
+    assert_eq!(terminal_hover_uri(&backend), None);
+
+    // Pump on_scroll_to + re-render so `tag:old` scrolls into row 0 under the pointer.
+    backend.pump().expect("pump scroll and hover leave");
+    backend.render();
+    backend.pump().expect("pump after scroll settle");
+    assert_eq!(
+        terminal_hover_uri(&backend),
+        None,
+        "scrolling after releasing Ctrl must not highlight links scrolling under the pointer"
+    );
+    assert_eq!(events.borrow().len(), 2);
+    assert!(events.borrow()[1].is_none());
+    assert!(
+        (4..11).all(|col| backend
+            .capture_frame()
+            .cell(col, 0)
+            .modifiers
+            .underline
+            .is_none()),
+        "scrolled-in link must not be underlined when Ctrl was released"
+    );
+
+    // 3. Re-acquire Ctrl-hover on `tag:old` at the top of scrollback, then scroll up again with
+    //    NONE (scroll itself is a no-op, but clearing link hover must still request a repaint).
+    assert!(backend.runner.dispatch_mouse(MouseEvent {
+        x: 6,
+        y: 0,
+        kind: MouseKind::Moved,
+        mods: KeyMods::CTRL,
+    }));
+    backend.pump().expect("pump re-hover");
+    assert_eq!(terminal_hover_uri(&backend).as_deref(), Some("tag:old"));
+
+    let noop_scroll_level = backend.runner.dispatch_wheel(
+        MouseEvent {
+            x: 6,
+            y: 0,
+            kind: MouseKind::ScrollUp,
+            mods: KeyMods::NONE,
+        },
+        crate::app::input::mouse::Wheel::notches(1),
+    );
+    assert_eq!(
+        noop_scroll_level,
+        DirtyLevel::PaintOnly,
+        "clearing hover from a no-op wheel report must still schedule a repaint"
+    );
+    assert_eq!(terminal_hover_uri(&backend), None);
+    backend.pump().expect("pump leave after no-op scroll");
+    assert_eq!(events.borrow().len(), 4);
+    assert!(events.borrow()[3].is_none());
+
+    // 4. Ctrl-hover again, release Ctrl without moving, then click normally via dispatch_mouse.
+    assert!(backend.runner.dispatch_mouse(MouseEvent {
+        x: 6,
+        y: 0,
+        kind: MouseKind::Moved,
+        mods: KeyMods::CTRL,
+    }));
+    backend.pump().expect("pump hover before click");
+    assert_eq!(terminal_hover_uri(&backend).as_deref(), Some("tag:old"));
+
+    assert!(backend.runner.dispatch_mouse(MouseEvent {
+        x: 6,
+        y: 0,
+        kind: MouseKind::Down(MouseButton::Left),
+        mods: KeyMods::NONE,
+    }));
+    backend.pump().expect("pump leave after click");
+    assert_eq!(backend.runner.mouse.last_pointer_mods, KeyMods::NONE);
+    assert_eq!(terminal_hover_uri(&backend), None);
+    assert_eq!(events.borrow().len(), 6);
+    assert!(events.borrow()[5].is_none());
+}
+
+#[cfg(feature = "terminal")]
 struct ControlledTerminalSelectionSmoke {
     selection: crate::widgets::TerminalSelection,
     events: Rc<RefCell<Vec<crate::widgets::TerminalSelectionEvent>>>,

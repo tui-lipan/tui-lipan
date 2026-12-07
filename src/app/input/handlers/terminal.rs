@@ -216,7 +216,7 @@ fn mods_contain(required: KeyMods, actual: KeyMods) -> bool {
 }
 
 /// Update the one terminal link painted as modifier-hovered and notify `on_link_hover` on change.
-pub(crate) fn update_link_hover(
+fn update_link_hover(
     tree: &mut NodeTree,
     previous: Option<crate::app::interaction_state::TerminalLinkHoverState>,
     mouse: MouseEvent,
@@ -319,9 +319,7 @@ pub(crate) fn revalidate_link_hover(
     let has_active = state.terminal_link_hover.is_some();
     let pointer = state.last_mouse.get();
     let mods = state.last_pointer_mods;
-    if !has_active
-        && (!tree.has_terminal_link_hover() || pointer.is_none() || mods == KeyMods::NONE)
-    {
+    if !has_active && (!tree.has_terminal_link_hover() || pointer.is_none()) {
         return [None, None];
     }
     let Some((x, y)) = pointer else {
