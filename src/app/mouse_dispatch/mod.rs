@@ -83,6 +83,13 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
     fn forward_terminal_mouse(&mut self, _mouse: MouseEvent) -> bool {
         false
     }
+    fn forward_terminal_mouse_at(
+        &mut self,
+        _hit: crate::core::node::NodeId,
+        _mouse: MouseEvent,
+    ) -> bool {
+        false
+    }
     fn handle_right_click_textarea(
         &mut self,
         hit: crate::core::node::NodeId,
@@ -692,6 +699,22 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         #[cfg(not(feature = "terminal"))]
         {
             let _ = mouse;
+            false
+        }
+    }
+
+    fn forward_terminal_mouse_at(
+        &mut self,
+        hit: crate::core::node::NodeId,
+        mouse: MouseEvent,
+    ) -> bool {
+        #[cfg(feature = "terminal")]
+        {
+            self.forward_terminal_mouse_at(hit, mouse)
+        }
+        #[cfg(not(feature = "terminal"))]
+        {
+            let _ = (hit, mouse);
             false
         }
     }

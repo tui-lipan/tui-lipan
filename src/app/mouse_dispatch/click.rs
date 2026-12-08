@@ -203,7 +203,7 @@ pub(crate) fn transition_right_click<C: Component, T: MouseDispatchCtx<C>>(
     }
 
     #[cfg(feature = "terminal")]
-    if use_default_context_routing && super::terminal_right::forward_right_press(ctx, mouse) {
+    if use_default_context_routing && super::terminal_right::forward_right_press(ctx, hit, mouse) {
         return Some(true);
     }
 
@@ -320,7 +320,7 @@ pub(crate) fn transition_middle_click<C: Component, T: MouseDispatchCtx<C>>(
         ctx.mouse_state().middle_click_press_consumed = true;
         return Some(true);
     }
-    if ctx.forward_terminal_mouse(mouse) {
+    if ctx.forward_terminal_mouse_at(hit, mouse) {
         return Some(true);
     }
     if middle_click_draggable_tab_bar(ctx, hit, x, y) {

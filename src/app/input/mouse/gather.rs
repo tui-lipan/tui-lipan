@@ -341,6 +341,7 @@ fn find_ancestor_modifier_capture(
         }
         let node = tree.node(id);
         if let NodeKind::MouseRegion(region) = &node.kind
+            && !(tree.skip_click_through() && region.click_through)
             && mouse_region_captures_mods(region, mods)
             && point.map_or(region.enabled, |(x, y)| {
                 super::mouse_region_accepts_point(region, node.rect, x, y)

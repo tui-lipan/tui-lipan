@@ -653,3 +653,271 @@ fn wheel_passthrough_stays_orthogonal_to_click_through() {
         "combining wheel_passthrough lets wheel reach the ScrollView below"
     );
 }
+
+#[cfg(feature = "terminal")]
+#[test]
+fn secondary_clicks_pass_through_click_through_overlay_to_tracking_terminal() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use tui_lipan::{ForwardedMouseEvent, Terminal, TerminalScreen};
+
+    struct TrackingTerminalApp {
+        screen: Rc<RefCell<TerminalScreen>>,
+        forwarded: Rc<RefCell<Vec<MouseKind>>>,
+    }
+
+    impl Component for TrackingTerminalApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let forwarded = Rc::clone(&self.forwarded);
+            ZStack::new()
+                .passthrough(true)
+                .child(
+                    Terminal::new()
+                        .screen(Rc::clone(&self.screen))
+                        .scrollbar(false)
+                        .on_mouse_forward_event(Callback::new(move |ev: ForwardedMouseEvent| {
+                            forwarded.borrow_mut().push(ev.kind);
+                        })),
+                )
+                .child(
+                    MouseRegion::new()
+                        .click_through(true)
+                        .drag_threshold(1, 1)
+                        .on_drag(Callback::new(|_| {}))
+                        .child(Text::new("").width(Length::Flex(1)).height(Length::Flex(1))),
+                )
+                .into()
+        }
+    }
+
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(6, 20, 0)));
+    screen.borrow_mut().process_bytes(b"\x1b[?1002;1006h");
+    let forwarded = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = TestBackend::new(TrackingTerminalApp {
+        screen,
+        forwarded: Rc::clone(&forwarded),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 6,
+    });
+    backend.render();
+
+    // Right click under default MenuFirst policy must reach the tracking terminal below.
+    send(
+        &mut backend,
+        4,
+        2,
+        MouseKind::Down(MouseButton::Right),
+        KeyMods::NONE,
+    );
+    send(
+        &mut backend,
+        4,
+        2,
+        MouseKind::Up(MouseButton::Right),
+        KeyMods::NONE,
+    );
+    assert_eq!(
+        *forwarded.borrow(),
+        vec![
+            MouseKind::Down(MouseButton::Right),
+            MouseKind::Up(MouseButton::Right),
+        ]
+    );
+
+    // Middle press, drag, and release must all reach the tracking terminal below.
+    forwarded.borrow_mut().clear();
+    send(
+        &mut backend,
+        4,
+        2,
+        MouseKind::Down(MouseButton::Middle),
+        KeyMods::NONE,
+    );
+    send(
+        &mut backend,
+        5,
+        2,
+        MouseKind::Drag(MouseButton::Middle),
+        KeyMods::NONE,
+    );
+    send(
+        &mut backend,
+        5,
+        2,
+        MouseKind::Up(MouseButton::Middle),
+        KeyMods::NONE,
+    );
+    assert_eq!(
+        *forwarded.borrow(),
+        vec![
+            MouseKind::Down(MouseButton::Middle),
+            MouseKind::Drag(MouseButton::Middle),
+            MouseKind::Up(MouseButton::Middle),
+        ]
+    );
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn modifier_capture_with_click_through_forwards_deferred_clicks_to_wrapped_terminal() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use tui_lipan::{ForwardedMouseEvent, Terminal, TerminalLinkEvent, TerminalScreen};
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Event {
+        DragStart,
+        Link(String),
+        Forwarded(MouseKind, KeyMods),
+    }
+
+    struct WrappedTerminalApp {
+        screen: Rc<RefCell<TerminalScreen>>,
+        events: Rc<RefCell<Vec<Event>>>,
+    }
+
+    impl Component for WrappedTerminalApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let drag_events = Rc::clone(&self.events);
+            let link_events = Rc::clone(&self.events);
+            let forward_events = Rc::clone(&self.events);
+            MouseRegion::new()
+                .click_through(true)
+                .capture_requires_mods(KeyMods::CTRL)
+                .drag_requires_mods(KeyMods::CTRL)
+                .drag_threshold(1, 1)
+                .on_drag_start(Callback::new(move |_| {
+                    drag_events.borrow_mut().push(Event::DragStart);
+                }))
+                .child(
+                    Terminal::new()
+                        .screen(Rc::clone(&self.screen))
+                        .scrollbar(false)
+                        .link_activation_mods(KeyMods::CTRL)
+                        .on_link_activate(Callback::new(move |ev: TerminalLinkEvent| {
+                            link_events
+                                .borrow_mut()
+                                .push(Event::Link(ev.uri.to_string()));
+                        }))
+                        .on_mouse_forward_event(Callback::new(move |ev: ForwardedMouseEvent| {
+                            forward_events
+                                .borrow_mut()
+                                .push(Event::Forwarded(ev.kind, ev.mods));
+                        })),
+                )
+                .into()
+        }
+    }
+
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(6, 24, 0)));
+    screen
+        .borrow_mut()
+        .process_bytes(b"\x1b[?1002;1006h\x1b]8;;https://example.com\x07open\x1b]8;;\x07   plain");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = TestBackend::new(WrappedTerminalApp {
+        screen,
+        events: Rc::clone(&events),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 24,
+        h: 6,
+    });
+    backend.render();
+
+    // Ctrl+click on the hyperlink without dragging must activate the link rather than being
+    // blocked by the wrapper's modifier capture.
+    send(
+        &mut backend,
+        1,
+        0,
+        MouseKind::Down(MouseButton::Left),
+        KeyMods::CTRL,
+    );
+    send(
+        &mut backend,
+        1,
+        0,
+        MouseKind::Up(MouseButton::Left),
+        KeyMods::CTRL,
+    );
+    assert_eq!(
+        *events.borrow(),
+        vec![Event::Link("https://example.com".into())]
+    );
+
+    // Ctrl+drag starting on the hyperlink claims the wrapper drag and does not activate the link.
+    events.borrow_mut().clear();
+    send(
+        &mut backend,
+        1,
+        0,
+        MouseKind::Down(MouseButton::Left),
+        KeyMods::CTRL,
+    );
+    send(
+        &mut backend,
+        2,
+        0,
+        MouseKind::Drag(MouseButton::Left),
+        KeyMods::CTRL,
+    );
+    send(
+        &mut backend,
+        2,
+        0,
+        MouseKind::Up(MouseButton::Left),
+        KeyMods::CTRL,
+    );
+    assert_eq!(*events.borrow(), vec![Event::DragStart]);
+
+    // Ctrl+click on a non-link cell of the now-focused tracking terminal forwards press and
+    // release to the child rather than being blocked by the wrapper's modifier capture.
+    events.borrow_mut().clear();
+    send(
+        &mut backend,
+        8,
+        0,
+        MouseKind::Down(MouseButton::Left),
+        KeyMods::CTRL,
+    );
+    send(
+        &mut backend,
+        8,
+        0,
+        MouseKind::Up(MouseButton::Left),
+        KeyMods::CTRL,
+    );
+    assert_eq!(
+        *events.borrow(),
+        vec![
+            Event::Forwarded(MouseKind::Down(MouseButton::Left), KeyMods::CTRL),
+            Event::Forwarded(MouseKind::Up(MouseButton::Left), KeyMods::CTRL),
+        ]
+    );
+}
