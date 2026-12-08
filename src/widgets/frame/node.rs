@@ -6,7 +6,7 @@ use crate::style::{
 };
 use crate::widgets::frame::{
     DecorationPlacement, EdgeDecoration, FrameJoinOverlap, TabEdge, compute_frame_geometry,
-    frame_label_click_at, frame_label_hover_target_at,
+    frame_border_tab_at, frame_label_click_at, frame_label_hover_target_at,
 };
 use crate::widgets::{BorderMergeMode, FocusScope, TabVariant, TabsEvent};
 
@@ -195,40 +195,9 @@ impl FrameNode {
         on_left || on_right || on_top || on_bottom
     }
 
-    fn is_on_tab_row(&self, x: i16, y: i16, rect: Rect) -> bool {
-        if !self.has_border() || self.tab_titles.is_empty() {
-            return false;
-        }
-        let fr = compute_frame_geometry(self, rect, self.join_overlap, true).frame_rect;
-        if fr.w == 0 || fr.h == 0 {
-            return false;
-        }
-        let is_compact = self.compact || fr.h == 1 || (self.collapsible && fr.h < 3);
-        if self.has_header && matches!(self.tab_edge, TabEdge::Top) {
-            return false;
-        }
-        let left = if is_compact {
-            fr.x
-        } else {
-            fr.x.saturating_sub(i16::from(self.join_frame && self.join_overlap.left))
-        };
-        let top = if is_compact {
-            fr.y
-        } else {
-            fr.y.saturating_sub(i16::from(self.join_frame && self.join_overlap.top))
-        };
-        let right = fr.x.saturating_add(fr.w as i16).saturating_sub(1);
-        let tab_row = if is_compact || matches!(self.tab_edge, TabEdge::Top) {
-            top
-        } else {
-            fr.y.saturating_add(fr.h as i16).saturating_sub(1)
-        };
-        y == tab_row && x >= left && x <= right
-    }
-
     pub(crate) fn has_clickable_chrome_at(&self, rect: Rect, x: i16, y: i16) -> bool {
         frame_label_click_at(self, rect, x, y).is_some()
-            || (self.on_tab_change.is_some() && self.is_on_tab_row(x, y, rect))
+            || (self.on_tab_change.is_some() && frame_border_tab_at(self, rect, x, y).is_some())
     }
 
     fn has_focus_chrome(&self) -> bool {
@@ -334,8 +303,7 @@ impl WidgetNode for FrameNode {
         y: i16,
         rect: Rect,
     ) -> Option<crate::PointerShape> {
-        frame_label_click_at(self, rect, x, y)
-            .is_some()
+        self.has_clickable_chrome_at(rect, x, y)
             .then_some(crate::PointerShape::Pointer)
     }
 
@@ -377,8 +345,9 @@ impl WidgetNode for FrameNode {
         }
 
         let on_label = frame_label_hover_target_at(self, rect, x, y).is_some();
-        let on_tab_row = self.on_tab_change.is_some() && self.is_on_tab_row(x, y, rect);
-        if on_label || on_tab_row {
+        let on_tab =
+            self.on_tab_change.is_some() && frame_border_tab_at(self, rect, x, y).is_some();
+        if on_label || on_tab {
             return Some(true);
         }
         if self.has_interactive_labels() || self.on_tab_change.is_some() {

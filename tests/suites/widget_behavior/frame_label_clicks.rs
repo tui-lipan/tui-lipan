@@ -3,7 +3,10 @@
 use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 use tui_lipan::style::Rect;
-use tui_lipan::{BorderLabels, FrameLabel, PointerMode, PointerShape, TestBackend};
+use tui_lipan::{
+    BorderLabels, DecorationPlacement, Edge, EdgeDecoration, FrameLabel, PointerMode, PointerShape,
+    TabEdge, TabVariant, TestBackend,
+};
 use unicode_width::UnicodeWidthStr;
 
 fn find_substring(frame: &tui_lipan::CapturedFrame, needle: &str) -> (u16, u16, u16) {
@@ -501,4 +504,137 @@ fn joined_frame_border_labels_match_shifted_seam_coordinates() {
         send_click(&mut backend, x, jl_row, KeyMods::NONE);
         assert_eq!(backend.state().as_slice(), &[JoinMsg::RightSeamClick]);
     }
+}
+
+#[test]
+fn compact_frame_bottom_edge_tabs_do_not_intercept_visible_labels() {
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Msg {
+        Action,
+        Close,
+        CompactTab(usize),
+        DecoratedLabel,
+        DecoratedTab(usize),
+    }
+
+    struct App;
+
+    impl Component for App {
+        type Message = Msg;
+        type Properties = ();
+        type State = Vec<Msg>;
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {
+            Vec::new()
+        }
+
+        fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.state.push(msg);
+            Update::render()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let compact = Frame::new()
+                .compact(true)
+                .height(Length::Px(1))
+                .tab_edge(TabEdge::Bottom)
+                .tab_titles(["Alpha", "Beta", "GammaLong"])
+                .active_tab(1)
+                .tab_variant(TabVariant::Minimal)
+                .on_tab_change(
+                    ctx.link()
+                        .callback(|ev: TabsEvent| Msg::CompactTab(ev.index)),
+                )
+                .titles(
+                    BorderLabels::new()
+                        .left(
+                            FrameLabel::new("Action")
+                                .on_click(ctx.link().callback(|_| Msg::Action)),
+                        )
+                        .padding(1),
+                )
+                .footer(
+                    BorderLabels::new()
+                        .right(
+                            FrameLabel::new("Close").on_click(ctx.link().callback(|_| Msg::Close)),
+                        )
+                        .padding(1),
+                );
+
+            let decorated = Frame::new()
+                .height(Length::Px(5))
+                .decoration(
+                    EdgeDecoration::new(Edge::Top)
+                        .placement(DecorationPlacement::Outside)
+                        .thickness(1),
+                )
+                .decoration(
+                    EdgeDecoration::new(Edge::Left)
+                        .placement(DecorationPlacement::Outside)
+                        .thickness(2),
+                )
+                .tab_titles(["First", "Second"])
+                .tab_variant(TabVariant::Minimal)
+                .on_tab_change(
+                    ctx.link()
+                        .callback(|ev: TabsEvent| Msg::DecoratedTab(ev.index)),
+                )
+                .titles(
+                    BorderLabels::new()
+                        .left(
+                            FrameLabel::new("Info")
+                                .on_click(ctx.link().callback(|_| Msg::DecoratedLabel)),
+                        )
+                        .padding(1),
+                )
+                .child(Text::new("body"));
+
+            VStack::new().child(compact).child(decorated).into()
+        }
+    }
+
+    let mut backend = TestBackend::new_with_viewport(
+        App,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 32,
+            h: 6,
+        },
+    );
+    backend.render();
+
+    let frame = backend.capture_frame();
+    let (action_x, _, compact_row) = find_substring(&frame, "Action");
+    let (alpha_x, _, alpha_row) = find_substring(&frame, "Alpha");
+    let (close_x, _, close_row) = find_substring(&frame, "Close");
+    assert_eq!(alpha_row, compact_row);
+    assert_eq!(close_row, compact_row);
+
+    // Compact frame with TabEdge::Bottom renders tabs alongside header labels and overlays
+    // footer.right; clicking visible labels must fire their callbacks rather than a tab.
+    send_click(&mut backend, action_x, compact_row, KeyMods::NONE);
+    assert_eq!(backend.state().as_slice(), &[Msg::Action]);
+
+    backend.state_mut().clear();
+    send_click(&mut backend, alpha_x, compact_row, KeyMods::NONE);
+    assert_eq!(backend.state().as_slice(), &[Msg::CompactTab(0)]);
+
+    backend.state_mut().clear();
+    send_click(&mut backend, close_x, compact_row, KeyMods::NONE);
+    assert_eq!(backend.state().as_slice(), &[Msg::Close]);
+
+    // Outside decorations shift frame_rect away from node.rect; border tabs and interactive
+    // labels must both hit-test at their rendered positions.
+    let (info_x, _, dec_row) = find_substring(&frame, "Info");
+    let (second_x, _, second_row) = find_substring(&frame, "Second");
+    assert_eq!(second_row, dec_row);
+
+    backend.state_mut().clear();
+    send_click(&mut backend, info_x, dec_row, KeyMods::NONE);
+    assert_eq!(backend.state().as_slice(), &[Msg::DecoratedLabel]);
+
+    backend.state_mut().clear();
+    send_click(&mut backend, second_x, dec_row, KeyMods::NONE);
+    assert_eq!(backend.state().as_slice(), &[Msg::DecoratedTab(1)]);
 }

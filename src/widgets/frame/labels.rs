@@ -412,6 +412,20 @@ pub(crate) fn layout_tabs_label_row(
     }
 }
 
+/// Rendered horizontal span of a frame's border tab strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LaidOutFrameTabStrip {
+    pub x: i32,
+    pub y: i32,
+    pub width: usize,
+}
+
+/// All visible border chrome (labels in paint order plus the optional border tab strip).
+pub(crate) struct LaidOutFrameChrome {
+    pub labels: Vec<LaidOutLabelSlot>,
+    pub tab_strip: Option<LaidOutFrameTabStrip>,
+}
+
 fn draws_tabs(props: &FrameNode) -> bool {
     if props.tab_titles.is_empty() {
         return false;
@@ -419,20 +433,21 @@ fn draws_tabs(props: &FrameNode) -> bool {
     !(props.has_header && matches!(props.tab_edge, TabEdge::Top))
 }
 
-/// Lay out every visible border-label slot for `props` in paint order.
-pub(crate) fn layout_frame_labels(
+/// Lay out every visible border-label slot and border tab strip for `props` in paint order.
+pub(crate) fn layout_frame_chrome(
     props: &FrameNode,
     geometry: &FrameGeometry,
-) -> Vec<LaidOutLabelSlot> {
-    let mut slots = Vec::new();
+) -> LaidOutFrameChrome {
+    let mut labels = Vec::new();
+    let mut tab_strip = None;
     if props.border {
         let rect = geometry.frame_rect;
         if rect.w == 0 || rect.h == 0 {
-            return slots;
+            return LaidOutFrameChrome { labels, tab_strip };
         }
         if props.compact || rect.h == 1 || (props.collapsible && rect.h < 3) {
-            layout_compact_frame_labels(props, rect, &mut slots);
-            return slots;
+            tab_strip = layout_compact_frame_chrome(props, rect, &mut labels);
+            return LaidOutFrameChrome { labels, tab_strip };
         }
 
         let mut left = rect.x as i32;
@@ -452,20 +467,28 @@ pub(crate) fn layout_frame_labels(
         let has_tabs = draws_tabs(props);
 
         let push_row = |edge: FrameLabelEdge,
-                        labels: &BorderLabels,
+                        group: &BorderLabels,
                         y: i32,
                         with_tabs: bool,
-                        out: &mut Vec<LaidOutLabelSlot>| {
+                        out: &mut Vec<LaidOutLabelSlot>,
+                        out_tabs: &mut Option<LaidOutFrameTabStrip>| {
             if with_tabs {
-                let row = layout_tabs_label_row(edge, labels, line_x, y, line_width);
+                let row = layout_tabs_label_row(edge, group, line_x, y, line_width);
                 if let Some(slot) = row.left {
                     out.push(slot);
                 }
                 if let Some(slot) = row.right {
                     out.push(slot);
                 }
+                if row.tabs_budget > 0 {
+                    *out_tabs = Some(LaidOutFrameTabStrip {
+                        x: row.tabs_x,
+                        y,
+                        width: row.tabs_budget,
+                    });
+                }
             } else {
-                out.extend(layout_plain_label_row(edge, labels, line_x, y, line_width));
+                out.extend(layout_plain_label_row(edge, group, line_x, y, line_width));
             }
         };
 
@@ -477,14 +500,16 @@ pub(crate) fn layout_frame_labels(
                     &props.header,
                     top,
                     has_tabs,
-                    &mut slots,
+                    &mut labels,
+                    &mut tab_strip,
                 );
                 push_row(
                     FrameLabelEdge::Footer,
                     &props.footer,
                     bottom,
                     false,
-                    &mut slots,
+                    &mut labels,
+                    &mut tab_strip,
                 );
             }
             TabEdge::Bottom => {
@@ -493,20 +518,22 @@ pub(crate) fn layout_frame_labels(
                     &props.footer,
                     bottom,
                     has_tabs,
-                    &mut slots,
+                    &mut labels,
+                    &mut tab_strip,
                 );
                 push_row(
                     FrameLabelEdge::Header,
                     &props.header,
                     top,
                     false,
-                    &mut slots,
+                    &mut labels,
+                    &mut tab_strip,
                 );
             }
         }
     } else {
         if let Some(header_rect) = geometry.header_labels_rect {
-            slots.extend(layout_plain_label_row(
+            labels.extend(layout_plain_label_row(
                 FrameLabelEdge::Header,
                 &props.header,
                 header_rect.x as i32,
@@ -515,7 +542,7 @@ pub(crate) fn layout_frame_labels(
             ));
         }
         if let Some(footer_rect) = geometry.footer_rect {
-            slots.extend(layout_plain_label_row(
+            labels.extend(layout_plain_label_row(
                 FrameLabelEdge::Footer,
                 &props.footer,
                 footer_rect.x as i32,
@@ -524,10 +551,22 @@ pub(crate) fn layout_frame_labels(
             ));
         }
     }
-    slots
+    LaidOutFrameChrome { labels, tab_strip }
 }
 
-fn layout_compact_frame_labels(props: &FrameNode, rect: Rect, out: &mut Vec<LaidOutLabelSlot>) {
+/// Lay out every visible border-label slot for `props` in paint order.
+pub(crate) fn layout_frame_labels(
+    props: &FrameNode,
+    geometry: &FrameGeometry,
+) -> Vec<LaidOutLabelSlot> {
+    layout_frame_chrome(props, geometry).labels
+}
+
+fn layout_compact_frame_chrome(
+    props: &FrameNode,
+    rect: Rect,
+    out: &mut Vec<LaidOutLabelSlot>,
+) -> Option<LaidOutFrameTabStrip> {
     let cap_left = usize::from(rect.w > 0);
     let cap_right = usize::from(rect.w > 1);
     let label_x = rect.x as i32 + cap_left as i32;
@@ -535,6 +574,7 @@ fn layout_compact_frame_labels(props: &FrameNode, rect: Rect, out: &mut Vec<Laid
     let label_width = rect.w as i32 - cap_left as i32 - cap_right as i32;
 
     let has_tabs = draws_tabs(props);
+    let mut tab_strip = None;
     if has_tabs {
         let row = layout_tabs_label_row(
             FrameLabelEdge::Header,
@@ -548,6 +588,13 @@ fn layout_compact_frame_labels(props: &FrameNode, rect: Rect, out: &mut Vec<Laid
         }
         if let Some(slot) = row.right {
             out.push(slot);
+        }
+        if row.tabs_budget > 0 {
+            tab_strip = Some(LaidOutFrameTabStrip {
+                x: row.tabs_x,
+                y: label_y,
+                width: row.tabs_budget,
+            });
         }
     } else if props.header.has_labels() {
         out.extend(layout_plain_label_row(
@@ -582,6 +629,7 @@ fn layout_compact_frame_labels(props: &FrameNode, rect: Rect, out: &mut Vec<Laid
             label_width,
         ));
     }
+    tab_strip
 }
 
 fn label_for_slot(
@@ -600,6 +648,23 @@ fn label_for_slot(
     }
 }
 
+fn piece_contains_x(piece: &LaidOutLabelPiece, xi: i32) -> bool {
+    match *piece {
+        LaidOutLabelPiece::Padding { x, width } | LaidOutLabelPiece::Span { x, width, .. } => {
+            width > 0 && xi >= x && xi < x.saturating_add(width as i32)
+        }
+        LaidOutLabelPiece::Ellipsis { x, .. } => xi == x,
+    }
+}
+
+fn any_label_paints_cell(slots: &[LaidOutLabelSlot], x: i16, y: i16) -> bool {
+    let xi = x as i32;
+    let yi = y as i32;
+    slots
+        .iter()
+        .any(|slot| slot.y == yi && slot.pieces.iter().any(|p| piece_contains_x(p, xi)))
+}
+
 fn content_span_at(
     slots: &[LaidOutLabelSlot],
     x: i16,
@@ -612,26 +677,48 @@ fn content_span_at(
             continue;
         }
         for piece in &slot.pieces {
-            match *piece {
-                LaidOutLabelPiece::Span {
-                    span_idx,
-                    x: px,
-                    width,
-                    ..
-                } if width > 0 && xi >= px && xi < px.saturating_add(width as i32) => {
-                    return Some((slot.edge, slot.slot, span_idx));
-                }
+            if !piece_contains_x(piece, xi) {
+                continue;
+            }
+            return match *piece {
+                LaidOutLabelPiece::Span { span_idx, .. } => Some((slot.edge, slot.slot, span_idx)),
                 LaidOutLabelPiece::Ellipsis {
                     span_idx: Some(span_idx),
-                    x: px,
-                } if xi == px => {
-                    return Some((slot.edge, slot.slot, span_idx));
-                }
-                _ => {}
-            }
+                    ..
+                } => Some((slot.edge, slot.slot, span_idx)),
+                LaidOutLabelPiece::Padding { .. }
+                | LaidOutLabelPiece::Ellipsis { span_idx: None, .. } => None,
+            };
         }
     }
     None
+}
+
+/// Resolve the visible border tab index at `(x, y)` for `props`.
+///
+/// Uses the same frame geometry and border-chrome layout as rendering, and treats any cell
+/// painted by a visible border label (including a compact frame's overlaid `footer.right`)
+/// as occluded so visible labels and tabs are mutually exclusive hit targets.
+pub(crate) fn frame_border_tab_at(props: &FrameNode, rect: Rect, x: i16, y: i16) -> Option<usize> {
+    if !props.has_border() || !draws_tabs(props) {
+        return None;
+    }
+    let geometry = compute_frame_geometry(props, rect, props.join_overlap, true);
+    let chrome = layout_frame_chrome(props, &geometry);
+    let strip = chrome.tab_strip?;
+    let xi = x as i32;
+    let yi = y as i32;
+    if yi != strip.y || xi < strip.x || xi >= strip.x.saturating_add(strip.width as i32) {
+        return None;
+    }
+    if any_label_paints_cell(&chrome.labels, x, y) {
+        return None;
+    }
+    let col = xi.saturating_sub(strip.x) as usize;
+    let active = props
+        .active_tab
+        .min(props.tab_titles.len().saturating_sub(1));
+    crate::widgets::VStack::border_index_at_col(&props.tab_titles, active, props.tab_variant, col)
 }
 
 /// Resolve the clickable border-label target and callback at `(x, y)` for `props`.

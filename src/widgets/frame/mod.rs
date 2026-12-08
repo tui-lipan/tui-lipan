@@ -9,7 +9,7 @@ pub mod reconcile;
 pub(crate) use self::box_metrics::{FrameGeometry, FrameJoinOverlap, compute_frame_geometry};
 pub(crate) use self::labels::{
     FrameLabelEdge, FrameLabelSlot, FrameLabelTarget, LabelAlignment, LaidOutLabelPiece,
-    LaidOutLabelSlot, frame_label_click_at, frame_label_hover_paint_target_at,
+    LaidOutLabelSlot, frame_border_tab_at, frame_label_click_at, frame_label_hover_paint_target_at,
     frame_label_hover_target_at, frame_label_hover_target_in_geometry, layout_plain_label_row,
     layout_tabs_label_row, resolve_label_span_style,
 };

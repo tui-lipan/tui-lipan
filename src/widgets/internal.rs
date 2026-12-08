@@ -52,9 +52,10 @@ pub(crate) use super::flowchart::{
 pub(crate) use super::frame::{
     FrameGeometry, FrameJoinOverlap, FrameLabelEdge, FrameLabelSlot, FrameLabelTarget, FrameNode,
     FrameProps, LabelAlignment, LaidOutLabelPiece, LaidOutLabelSlot, compute_frame_geometry,
-    frame_label_click_at, frame_label_hover_paint_target_at, frame_label_hover_target_in_geometry,
-    layout_plain_label_row, layout_tabs_label_row, measure_frame, measure_frame_within,
-    reconcile_frame, resolve_label_span_style, sync_frame_join_overlaps,
+    frame_border_tab_at, frame_label_click_at, frame_label_hover_paint_target_at,
+    frame_label_hover_target_in_geometry, layout_plain_label_row, layout_tabs_label_row,
+    measure_frame, measure_frame_within, reconcile_frame, resolve_label_span_style,
+    sync_frame_join_overlaps,
 };
 pub(crate) use super::gantt_diagram::{
     GanttDiagramNode, measure_gantt_diagram, reconcile_gantt_diagram,

@@ -1102,52 +1102,10 @@ pub(crate) fn gather_border_tabs_change(
             })
         }),
         NodeKind::Frame(props) => props.on_tab_change.clone().and_then(|cb| {
-            // Must mirror `build_tabs_line`: a custom header element owns the
-            // top border, but says nothing about the bottom one.
-            let bottom = matches!(props.tab_edge, crate::widgets::TabEdge::Bottom);
-            if !props.has_border() || (props.has_header && !bottom) || props.tab_titles.is_empty() {
-                return None;
-            }
-
-            let title_w = node.rect.w.saturating_sub(2);
-            if title_w == 0 {
-                return None;
-            }
-
-            // Tabs sit on whichever border line `tab_edge` names, sharing it
-            // with that line's own labels.
-            let (row, labels) = if bottom {
-                let bottom_y = node.rect.y + node.rect.h.saturating_sub(1) as i16;
-                (bottom_y, &props.footer)
-            } else {
-                (node.rect.y, &props.header)
-            };
-            let title_rect = Rect {
-                x: node.rect.x.saturating_add(1),
-                y: row,
-                w: title_w,
-                h: 1,
-            };
-
-            if !title_rect.contains(x, y) {
-                return None;
-            }
-
-            let len = props.tab_titles.len();
-            let active = props.active_tab.min(len.saturating_sub(1));
-
-            let col = (x as i32).saturating_sub(title_rect.x as i32) as usize;
-            let (tab_offset, tab_width) = frame_tab_hit_region(labels, title_w);
-            if col < tab_offset || col >= tab_offset.saturating_add(tab_width) {
-                return None;
-            }
-
-            let idx = crate::widgets::VStack::border_index_at_col(
-                &props.tab_titles,
-                active,
-                props.tab_variant,
-                col.saturating_sub(tab_offset),
-            )?;
+            let idx = crate::widgets::internal::frame_border_tab_at(props, node.rect, x, y)?;
+            let active = props
+                .active_tab
+                .min(props.tab_titles.len().saturating_sub(1));
             Some(TabsChange {
                 cb,
                 next: idx,
@@ -1158,56 +1116,17 @@ pub(crate) fn gather_border_tabs_change(
     }
 }
 
-/// Columns the tab strip occupies on its border line, after that line's own
-/// left/right labels take their share.
-fn frame_tab_hit_region(labels: &crate::widgets::BorderLabels, width: u16) -> (usize, usize) {
-    let label_width = |label: Option<&crate::widgets::FrameLabel>| {
-        label
-            .filter(|label| !label.content.is_empty())
-            .map(|label| {
-                label
-                    .content
-                    .width()
-                    .saturating_add(labels.padding.left as usize)
-                    .saturating_add(labels.padding.right as usize)
-            })
-            .unwrap_or(0)
-    };
-    let left_width = label_width(labels.left.as_ref());
-    let right_width = label_width(labels.right.as_ref());
-    let has_left = labels
-        .left
-        .as_ref()
-        .is_some_and(|label| !label.content.is_empty());
-    let has_right = labels
-        .right
-        .as_ref()
-        .is_some_and(|label| !label.content.is_empty());
-    let left_separator = has_left && labels.padding.right == 0;
-    let right_separator = has_right && labels.padding.left == 0;
-    let available = width as usize;
-    let label_budget = available
-        .saturating_sub(usize::from(left_separator))
-        .saturating_sub(usize::from(right_separator));
-    let left_budget = left_width.min(label_budget);
-    let right_budget = right_width.min(label_budget.saturating_sub(left_budget));
-    let tab_offset = left_budget + usize::from(left_separator);
-    let tab_width = label_budget.saturating_sub(left_budget + right_budget);
-
-    (tab_offset, tab_width)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        find_ancestor_on_click, frame_tab_hit_region, gather_hit_actions, resolve_left_click_target,
-    };
+    use super::{find_ancestor_on_click, gather_hit_actions, resolve_left_click_target};
     use crate::callback::Callback;
     use crate::core::event::KeyMods;
     use crate::core::node::{NodeKind, NodeTree};
     use crate::layout::LayoutEngine;
     use crate::style::Rect;
-    use crate::widgets::internal::{MouseRegionNode, TextNode};
+    use crate::widgets::internal::{
+        FrameLabelEdge, MouseRegionNode, TextNode, layout_tabs_label_row,
+    };
     use crate::widgets::{
         BorderLabels, Button, Frame, Graph, GraphNode, List, ListItem, MouseRegion, Tab,
         TabVariant, Table, TableRow, Tabs, Text,
@@ -1216,8 +1135,9 @@ mod tests {
     #[test]
     fn frame_tab_hit_region_accounts_for_grouped_header_padding() {
         let header = BorderLabels::new().left("[2]").padding(1);
+        let row = layout_tabs_label_row(FrameLabelEdge::Header, &header, 0, 0, 30);
 
-        assert_eq!(frame_tab_hit_region(&header, 30), (5, 25));
+        assert_eq!((row.tabs_x as usize, row.tabs_budget), (5, 25));
     }
 
     #[test]
