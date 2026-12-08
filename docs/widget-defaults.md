@@ -458,6 +458,7 @@ Note: `Frame` is the public builder; these defaults come from its `FrameNode` ba
 | `focus_scope` | `FocusScope::None` |
 | `child_align` | `Align::Start` |
 | `style_overrides` | `None` |
+| `join_overlap` | `FrameJoinOverlap::default()` |
 
 ## ProgressBar
 

@@ -440,9 +440,21 @@ impl<C: Component> AppRunner<C> {
             .map(|source_line| HoverPaintTarget::DocumentViewDiffSeparator { source_line })
     }
 
+    fn frame_label_hover_target(&self, id: NodeId, x: u16, y: u16) -> Option<HoverPaintTarget> {
+        let node = self.core.tree.node(id);
+        let NodeKind::Frame(frame) = &node.kind else {
+            return None;
+        };
+        crate::widgets::internal::frame_label_hover_paint_target_at(
+            frame, node.rect, x as i16, y as i16,
+        )
+        .map(HoverPaintTarget::FrameLabel)
+    }
+
     fn hover_paint_target(&self, id: NodeId, x: u16, y: u16) -> Option<HoverPaintTarget> {
         match self.core.tree.node(id).kind {
             NodeKind::DraggableTabBar(_) => self.draggable_tab_bar_hover_target(id, x, y),
+            NodeKind::Frame(_) => self.frame_label_hover_target(id, x, y),
             NodeKind::TextArea(_) => self.text_area_hover_target(id, x, y),
             NodeKind::DocumentView(_) => self.document_view_hover_target(id, x, y),
             _ => None,
@@ -1086,6 +1098,14 @@ impl<C: Component> AppRunner<C> {
             }
             NodeKind::DocumentView(_) if node_has_diff_context_separator_hover(&node.kind) => {
                 let target = self.document_view_hover_target(id, x, y);
+                if target != self.mouse.hover_paint_target {
+                    self.mouse.hover_paint_target = target;
+                    return true;
+                }
+                false
+            }
+            NodeKind::Frame(frame) if frame.has_hoverable_labels() => {
+                let target = self.frame_label_hover_target(id, x, y);
                 if target != self.mouse.hover_paint_target {
                     self.mouse.hover_paint_target = target;
                     return true;

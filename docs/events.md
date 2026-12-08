@@ -419,7 +419,7 @@ pub struct DiffContextRange {
 
 ### `MouseEvent`
 
-Emitted by: `Button::on_click`, `List::on_click`
+Emitted by: `Button::on_click`, `List::on_click`, `FrameLabel::on_click`
 
 ```rust
 pub struct MouseEvent {

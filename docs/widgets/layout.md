@@ -233,7 +233,9 @@ Frame::new()
 ```
 
 For custom styles, group styles provide defaults and per-label styles extend
-them. Focus styles are applied only while the frame is focused:
+them. Focus styles are applied only while the frame is focused, and hover styles
+and click callbacks make a whole label — or individual segments pushed into it
+with `FrameLabel::push` — interactive:
 
 ```rust
 use tui_lipan::FrameLabel;
@@ -246,12 +248,28 @@ Frame::new().titles(
                 .focus_style(Style::new().bold()),
         )
         .center("Workspace 1")
-        .right("Connected")
+        .right(
+            FrameLabel::empty()
+                .push("v1 ")
+                .push(
+                    FrameLabel::new("Connected")
+                        .hover_style(Style::new().underline())
+                        .on_click(ctx.link().callback(|_| Msg::OpenConnection)),
+                ),
+        )
         .style(Style::new().fg(Color::Gray))
         .focus_style(Style::new().fg(Color::White))
         .padding(1),
 )
 ```
+
+Label hit testing and hover styling follow what is actually rendered — including
+truncation, alignment, border-label padding (excluded from content hits), border
+tabs, compact frames, and joined or merged borders — so clicks on plain parts of
+the same border or label keep their normal frame behavior. `on_click` fires on
+left-button release after a matching press on the same label or segment without
+exceeding the drag threshold, and `PointerMode::Interactive` shows a hand cursor
+over clickable labels.
 
 | Prop | Type | Description |
 |------|------|-------------|

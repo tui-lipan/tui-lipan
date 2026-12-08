@@ -4,7 +4,10 @@ use crate::style::{
     Align, BorderEdges, BorderStyle, Edge, Length, Padding, Rect, RichText, Style, StyleSlot,
     Theme, ThemeRole,
 };
-use crate::widgets::frame::{DecorationPlacement, EdgeDecoration, TabEdge};
+use crate::widgets::frame::{
+    DecorationPlacement, EdgeDecoration, FrameJoinOverlap, TabEdge, compute_frame_geometry,
+    frame_label_click_at, frame_label_hover_target_at,
+};
 use crate::widgets::{BorderMergeMode, FocusScope, TabVariant, TabsEvent};
 
 /// Rarely-used focus/hover style overrides for [`FrameNode`].
@@ -94,6 +97,8 @@ pub struct FrameNode {
     pub child_align: Align,
     /// Boxed focus/hover style overrides (None when no overrides are set).
     pub style_overrides: Option<Box<FrameStyleOverrides>>,
+    /// Join overlap computed during reconciliation so hit-testing matches rendered seams.
+    pub(crate) join_overlap: FrameJoinOverlap,
 }
 
 impl FrameNode {
@@ -144,6 +149,86 @@ impl FrameNode {
     /// Access the focused inactive tab style override.
     pub fn focus_inactive_tab_style(&self) -> Option<Style> {
         self.style_overrides.as_ref()?.focus_inactive_tab_style
+    }
+
+    pub(crate) fn has_clickable_labels(&self) -> bool {
+        self.header.has_on_click() || self.footer.has_on_click()
+    }
+
+    pub(crate) fn has_hoverable_labels(&self) -> bool {
+        self.header.has_hover_style() || self.footer.has_hover_style()
+    }
+
+    pub(crate) fn has_interactive_labels(&self) -> bool {
+        self.header.has_interactive_labels() || self.footer.has_interactive_labels()
+    }
+
+    fn has_frame_hover_style_for_theme(&self, theme: &Theme) -> bool {
+        self.style_overrides
+            .as_ref()
+            .and_then(|overrides| overrides.hover_style.as_ref())
+            .is_some_and(|slot| {
+                matches!(slot, StyleSlot::Inherit)
+                    || slot.resolves_non_empty(theme, ThemeRole::Hover)
+            })
+    }
+
+    fn is_on_border(&self, x: i16, y: i16, rect: Rect) -> bool {
+        if !self.has_border() {
+            return false;
+        }
+        let fr = compute_frame_geometry(self, rect, self.join_overlap, true).frame_rect;
+        if fr.w == 0 || fr.h == 0 {
+            return false;
+        }
+        let left =
+            fr.x.saturating_sub(i16::from(self.join_frame && self.join_overlap.left));
+        let top =
+            fr.y.saturating_sub(i16::from(self.join_frame && self.join_overlap.top));
+        let right = fr.x.saturating_add(fr.w as i16).saturating_sub(1);
+        let bottom = fr.y.saturating_add(fr.h as i16).saturating_sub(1);
+
+        let on_left = self.border_edges.has_left() && x == left && y >= top && y <= bottom;
+        let on_right = self.border_edges.has_right() && x == right && y >= top && y <= bottom;
+        let on_top = self.border_edges.has_top() && y == top && x >= left && x <= right;
+        let on_bottom = self.border_edges.has_bottom() && y == bottom && x >= left && x <= right;
+        on_left || on_right || on_top || on_bottom
+    }
+
+    fn is_on_tab_row(&self, x: i16, y: i16, rect: Rect) -> bool {
+        if !self.has_border() || self.tab_titles.is_empty() {
+            return false;
+        }
+        let fr = compute_frame_geometry(self, rect, self.join_overlap, true).frame_rect;
+        if fr.w == 0 || fr.h == 0 {
+            return false;
+        }
+        let is_compact = self.compact || fr.h == 1 || (self.collapsible && fr.h < 3);
+        if self.has_header && matches!(self.tab_edge, TabEdge::Top) {
+            return false;
+        }
+        let left = if is_compact {
+            fr.x
+        } else {
+            fr.x.saturating_sub(i16::from(self.join_frame && self.join_overlap.left))
+        };
+        let top = if is_compact {
+            fr.y
+        } else {
+            fr.y.saturating_sub(i16::from(self.join_frame && self.join_overlap.top))
+        };
+        let right = fr.x.saturating_add(fr.w as i16).saturating_sub(1);
+        let tab_row = if is_compact || matches!(self.tab_edge, TabEdge::Top) {
+            top
+        } else {
+            fr.y.saturating_add(fr.h as i16).saturating_sub(1)
+        };
+        y == tab_row && x >= left && x <= right
+    }
+
+    pub(crate) fn has_clickable_chrome_at(&self, rect: Rect, x: i16, y: i16) -> bool {
+        frame_label_click_at(self, rect, x, y).is_some()
+            || (self.on_tab_change.is_some() && self.is_on_tab_row(x, y, rect))
     }
 
     fn has_focus_chrome(&self) -> bool {
@@ -222,54 +307,82 @@ impl WidgetNode for FrameNode {
     }
 
     fn has_on_click(&self) -> bool {
-        self.on_tab_change.is_some()
+        self.on_tab_change.is_some() || self.has_clickable_labels()
     }
 
     fn is_hoverable(&self) -> bool {
-        if self.has_on_click() {
+        if self.has_on_click() || self.has_hoverable_labels() {
             return true;
         }
         self.hover_style().is_some_and(|s| !s.is_empty())
     }
 
     fn is_hoverable_for_theme(&self, theme: &Theme) -> bool {
-        if self.has_on_click() {
+        if self.has_on_click() || self.has_hoverable_labels() {
             return true;
         }
-        self.style_overrides
-            .as_ref()
-            .and_then(|overrides| overrides.hover_style.as_ref())
-            .is_some_and(|slot| {
-                matches!(slot, StyleSlot::Inherit)
-                    || slot.resolves_non_empty(theme, ThemeRole::Hover)
-            })
+        self.has_frame_hover_style_for_theme(theme)
+    }
+
+    fn hover_affects_paint(&self, theme: &Theme) -> bool {
+        self.has_hoverable_labels() || self.has_frame_hover_style_for_theme(theme)
+    }
+
+    fn interactive_pointer_shape_at(
+        &self,
+        x: i16,
+        y: i16,
+        rect: Rect,
+    ) -> Option<crate::PointerShape> {
+        frame_label_click_at(self, rect, x, y)
+            .is_some()
+            .then_some(crate::PointerShape::Pointer)
     }
 
     fn hit_test_refinement(&self, x: i16, y: i16, rect: Rect) -> Option<bool> {
-        let on_left = self.border_edges.has_left() && x == rect.x;
-        let on_right = self.border_edges.has_right()
-            && x == rect.x.saturating_add(rect.w as i16).saturating_sub(1);
-        let on_top = self.border_edges.has_top() && y == rect.y;
-        let on_bottom = self.border_edges.has_bottom()
-            && y == rect.y.saturating_add(rect.h as i16).saturating_sub(1);
-        let on_border = self.has_border()
-            && rect.w > 0
-            && rect.h > 0
-            && (on_left || on_right || on_top || on_bottom);
-
-        if !self.focusable && self.on_tab_change.is_some() {
-            // Only the border line carrying the tab strip is clickable.
-            let tab_row = match self.tab_edge {
-                TabEdge::Top => rect.y,
-                TabEdge::Bottom => rect.y.saturating_add(rect.h as i16).saturating_sub(1),
-            };
-            if y != tab_row {
-                return Some(on_border && self.has_focus_chrome());
+        let on_border = self.is_on_border(x, y, rect);
+        if self.focusable {
+            if !rect.contains(x, y) {
+                return Some(on_border);
             }
+            return None;
         }
 
-        if !self.focusable && on_border && self.has_focus_chrome() {
+        if self.has_clickable_chrome_at(rect, x, y) {
             return Some(true);
+        }
+
+        if self.has_on_click() {
+            return Some(on_border && self.has_focus_chrome());
+        }
+
+        if on_border && self.has_focus_chrome() {
+            return Some(true);
+        }
+
+        None
+    }
+
+    fn hover_test_refinement(&self, x: i16, y: i16, rect: Rect) -> Option<bool> {
+        let has_own_hover = self
+            .style_overrides
+            .as_ref()
+            .and_then(|overrides| overrides.hover_style.as_ref())
+            .is_some();
+        if has_own_hover {
+            if !rect.contains(x, y) {
+                return Some(self.is_on_border(x, y, rect));
+            }
+            return None;
+        }
+
+        let on_label = frame_label_hover_target_at(self, rect, x, y).is_some();
+        let on_tab_row = self.on_tab_change.is_some() && self.is_on_tab_row(x, y, rect);
+        if on_label || on_tab_row {
+            return Some(true);
+        }
+        if self.has_interactive_labels() || self.on_tab_change.is_some() {
+            return Some(false);
         }
 
         None
@@ -308,6 +421,7 @@ impl Default for FrameNode {
             focus_scope: FocusScope::None,
             child_align: Align::Start,
             style_overrides: None,
+            join_overlap: FrameJoinOverlap::default(),
         }
     }
 }

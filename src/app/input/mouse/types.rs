@@ -29,6 +29,7 @@ pub(crate) struct HitActions {
     pub tabs_change: Option<TabsChange>,
     pub draggable_tab_bar_action: Option<DraggableTabBarAction>,
     pub border_tabs_change: Option<TabsChange>,
+    pub frame_label_click: Option<FrameLabelClick>,
     pub checkbox_toggle: Option<CheckboxToggle>,
     pub progress_change: Option<ProgressChange>,
     pub graph_node_click: Option<GraphNodeClick>,
@@ -125,6 +126,11 @@ pub(crate) struct TabsChange {
     pub cb: Callback<TabsEvent>,
     pub next: usize,
     pub selected: Option<usize>,
+}
+
+pub(crate) struct FrameLabelClick {
+    pub target: crate::widgets::internal::FrameLabelTarget,
+    pub cb: Callback<MouseEvent>,
 }
 
 pub(crate) struct DraggableTabBarAction {

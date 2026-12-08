@@ -1,7 +1,7 @@
 use crate::app::input::mouse::types::{
     CheckboxToggle, DocumentClick, DragSourceGrab, DraggableTabBarAction, FlowchartItemClick,
-    GraphNodeClick, HitActions, InputChange, ListSelect, ProgressChange, SliderChange,
-    SplitterGrab, TableSelect, TabsChange, TextAreaChange,
+    FrameLabelClick, GraphNodeClick, HitActions, InputChange, ListSelect, ProgressChange,
+    SliderChange, SplitterGrab, TableSelect, TabsChange, TextAreaChange,
 };
 #[cfg(feature = "diff-view")]
 use crate::app::input::mouse::types::{
@@ -285,9 +285,13 @@ pub(crate) fn resolve_left_click_target(
     mods: KeyMods,
 ) -> NodeId {
     let hit_node = tree.node(hit);
-    let should_bubble_non_clickable_frame = matches!(hit_node.kind, NodeKind::Frame(_))
-        && !hit_node.is_focusable()
-        && !hit_node.has_on_click();
+    let should_bubble_non_clickable_frame = match &hit_node.kind {
+        NodeKind::Frame(frame) => {
+            !hit_node.is_focusable()
+                && !frame.has_clickable_chrome_at(hit_node.rect, x as i16, y as i16)
+        }
+        _ => false,
+    };
 
     let mut cur = Some(hit);
     while let Some(id) = cur {
@@ -820,6 +824,13 @@ pub(crate) fn gather_hit_actions(
     };
 
     let border_tabs_change = gather_border_tabs_change(tree, node, x_i16, y_i16);
+    let frame_label_click = match &node.kind {
+        NodeKind::Frame(props) => {
+            crate::widgets::internal::frame_label_click_at(props, node.rect, x_i16, y_i16)
+                .map(|(target, cb)| FrameLabelClick { target, cb })
+        }
+        _ => None,
+    };
 
     let table_select = match &node.kind {
         NodeKind::Table(table_node)
@@ -1021,6 +1032,7 @@ pub(crate) fn gather_hit_actions(
         tabs_change,
         draggable_tab_bar_action,
         border_tabs_change,
+        frame_label_click,
         checkbox_toggle,
         progress_change,
         graph_node_click,
