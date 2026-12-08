@@ -12,6 +12,8 @@ struct State {
     pass_button_clicks: u32,
     capture_region_clicks: u32,
     capture_button_clicks: u32,
+    through_button_clicks: u32,
+    through_drags: u32,
     last_event: String,
 }
 
@@ -21,6 +23,8 @@ enum Msg {
     PassButton(u16, u16),
     CaptureRegion(u16, u16),
     CaptureButton(u16, u16),
+    ThroughButton(u16, u16),
+    ThroughDrag(i16, i16),
 }
 
 impl Component for MouseRegionClickDemo {
@@ -54,6 +58,14 @@ impl Component for MouseRegionClickDemo {
                 ctx.state.capture_button_clicks = ctx.state.capture_button_clicks.saturating_add(1);
                 ctx.state.last_event = format!("Capture panel button click at ({x}, {y})");
             }
+            Msg::ThroughButton(x, y) => {
+                ctx.state.through_button_clicks = ctx.state.through_button_clicks.saturating_add(1);
+                ctx.state.last_event = format!("Click-through button click at ({x}, {y})");
+            }
+            Msg::ThroughDrag(dx, dy) => {
+                ctx.state.through_drags = ctx.state.through_drags.saturating_add(1);
+                ctx.state.last_event = format!("Click-through overlay drag ({dx:+}, {dy:+})");
+            }
         }
         Update::render()
     }
@@ -78,7 +90,8 @@ impl Component for MouseRegionClickDemo {
                 HStack::new()
                     .gap(1)
                     .child(self.passthrough_panel(ctx))
-                    .child(self.capture_panel(ctx)),
+                    .child(self.capture_panel(ctx))
+                    .child(self.click_through_panel(ctx)),
             )
             .into()
     }
@@ -161,6 +174,49 @@ impl MouseRegionClickDemo {
                                 "Try clicking the button: region count increases.",
                             )),
                     ),
+            )
+            .into()
+    }
+
+    fn click_through_panel(&self, ctx: &Context<Self>) -> Element {
+        ZStack::new()
+            .passthrough(true)
+            .child(
+                Frame::new()
+                    .title("click_through(true)")
+                    .border_style(BorderStyle::Rounded)
+                    .style(Style::new().bg(Color::indexed(234)))
+                    .padding(1)
+                    .child(
+                        VStack::new()
+                            .gap(1)
+                            .child(Text::new("Overlay handles drags; clicks pass through."))
+                            .child(
+                                Button::new(format!(
+                                    "Button clicks: {}",
+                                    ctx.state.through_button_clicks
+                                ))
+                                .on_click(
+                                    ctx.link()
+                                        .callback(|e: MouseEvent| Msg::ThroughButton(e.x, e.y)),
+                                ),
+                            )
+                            .child(Text::new(format!(
+                                "Overlay drags: {}",
+                                ctx.state.through_drags
+                            )))
+                            .child(Text::new("Click button or drag anywhere on this panel.")),
+                    ),
+            )
+            .child(
+                MouseRegion::new()
+                    .click_through(true)
+                    .drag_threshold(1, 1)
+                    .on_drag(
+                        ctx.link()
+                            .callback(|e: MouseDragEvent| Msg::ThroughDrag(e.delta_x, e.delta_y)),
+                    )
+                    .child(Text::new("").width(Length::Flex(1)).height(Length::Flex(1))),
             )
             .into()
     }

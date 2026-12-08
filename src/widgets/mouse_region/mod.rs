@@ -45,6 +45,7 @@ pub struct MouseRegion {
     pub(crate) on_hover_change: Option<Callback<bool>>,
     pub(crate) hit_test: Option<Arc<dyn Fn(u16, u16) -> bool + Send + Sync>>,
     pub(crate) capture_click: bool,
+    pub(crate) click_through: bool,
     pub(crate) wheel_passthrough: bool,
     pub(crate) capture_required_mods: Option<KeyMods>,
     pub(crate) hover_style: StyleSlot,
@@ -244,6 +245,29 @@ impl MouseRegion {
         self
     }
 
+    /// Let a left-button press that never becomes a drag reach whatever lies below this region,
+    /// as if the region were not there.
+    ///
+    /// While enabled, left-button presses on this region that cross its
+    /// [`drag_threshold`](Self::drag_threshold) (and satisfy
+    /// [`drag_requires_mods`](Self::drag_requires_mods)) still run its drag callbacks
+    /// (`on_drag_start`, `on_drag`, `on_drag_end`). A press released before starting a drag is
+    /// delivered to whatever lies beneath, with normal focus, `on_mouse_down`, and `on_click`
+    /// semantics. When this region has no eligible left drag for the press, left clicks pass
+    /// straight through immediately.
+    ///
+    /// Own left-click callbacks (`on_click`, `on_mouse_down`, `on_mouse_up`) do not fire while
+    /// `click_through` is enabled. Secondary buttons (`Right`, `Middle`) also pass through unless
+    /// this region sets its own handler for them (`on_context_menu`, `on_right_drag_*`,
+    /// `on_middle_click`). Hover passes through unless this region defines hover visuals or
+    /// `on_hover_change`. Pair with [`capture_click`](Self::capture_click) when wrapping
+    /// interactive children that should remain clickable unless dragged. Wheel routing stays
+    /// independent and is controlled by [`wheel_passthrough`](Self::wheel_passthrough).
+    pub fn click_through(mut self, click_through: bool) -> Self {
+        self.click_through = click_through;
+        self
+    }
+
     /// Capture pointer handling over descendants while these modifiers are held.
     ///
     /// A right press must be inside the region's hit area, including its custom
@@ -340,6 +364,7 @@ impl crate::layout::hash::LayoutHash for MouseRegion {
         self.right_drag_required_mods.hash(hasher);
         self.on_hover_change.is_some().hash(hasher);
         self.capture_click.hash(hasher);
+        self.click_through.hash(hasher);
         self.wheel_passthrough.hash(hasher);
         self.capture_required_mods.hash(hasher);
         self.hover_style.hash(hasher);

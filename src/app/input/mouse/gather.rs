@@ -296,16 +296,12 @@ pub(crate) fn resolve_left_click_target(
         }
         let node = tree.node(id);
         if let NodeKind::MouseRegion(region) = &node.kind
+            && !(tree.skip_click_through() && region.click_through)
             && super::mouse_region_accepts_point(region, node.rect, x, y)
             && (region.capture_click
                 || mouse_region_captures_mods(region, mods)
                 || should_bubble_non_clickable_frame)
-            && (region.on_click.is_some()
-                || region.on_mouse_down.is_some()
-                || region.on_mouse_up.is_some()
-                || region.on_drag_start.is_some()
-                || region.on_drag.is_some()
-                || region.on_drag_end.is_some())
+            && node.has_on_click()
         {
             return id;
         }
@@ -398,6 +394,7 @@ pub(crate) fn find_ancestor_on_click(
         let node = tree.node(id);
         if let NodeKind::MouseRegion(region) = &node.kind
             && region.enabled
+            && !region.click_through
             && let Some(cb) = &region.on_click
         {
             return Some(region_mouse_callback(cb, node.rect));
@@ -1507,6 +1504,7 @@ mod tests {
                 on_hover_change: None,
                 hit_test: None,
                 capture_click: true,
+                click_through: false,
                 wheel_passthrough: false,
                 capture_required_mods: None,
                 hover_style: Default::default(),
@@ -1545,6 +1543,7 @@ mod tests {
                 on_hover_change: None,
                 hit_test: None,
                 capture_click: true,
+                click_through: false,
                 wheel_passthrough: false,
                 capture_required_mods: None,
                 hover_style: Default::default(),
@@ -1612,6 +1611,7 @@ mod tests {
                 on_hover_change: None,
                 hit_test: None,
                 capture_click: false,
+                click_through: false,
                 wheel_passthrough: false,
                 capture_required_mods: None,
                 hover_style: Default::default(),
@@ -1679,6 +1679,7 @@ mod tests {
                 on_hover_change: None,
                 hit_test: None,
                 capture_click: false,
+                click_through: false,
                 wheel_passthrough: false,
                 capture_required_mods: Some(KeyMods::ALT),
                 hover_style: Default::default(),
@@ -1761,6 +1762,7 @@ mod tests {
                 on_hover_change: None,
                 hit_test: None,
                 capture_click: false,
+                click_through: false,
                 wheel_passthrough: false,
                 capture_required_mods: None,
                 hover_style: Default::default(),
@@ -1793,6 +1795,7 @@ mod tests {
                 on_hover_change: None,
                 hit_test: None,
                 capture_click: false,
+                click_through: false,
                 wheel_passthrough: false,
                 capture_required_mods: None,
                 hover_style: Default::default(),
@@ -1853,6 +1856,7 @@ mod tests {
                 on_hover_change: None,
                 hit_test: None,
                 capture_click: false,
+                click_through: false,
                 wheel_passthrough: false,
                 capture_required_mods: None,
                 hover_style: Default::default(),

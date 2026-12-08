@@ -75,6 +75,8 @@ mod list_row_hover;
 mod list_selection_highlight_lines;
 #[path = "suites/widget_behavior/modal_reserve_height.rs"]
 mod modal_reserve_height;
+#[path = "suites/widget_behavior/mouse_region_click_through.rs"]
+mod mouse_region_click_through;
 #[cfg(feature = "markdown")]
 #[path = "suites/widget_behavior/mouse_region_document_measure.rs"]
 mod mouse_region_document_measure;

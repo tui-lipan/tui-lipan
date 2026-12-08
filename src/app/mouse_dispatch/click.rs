@@ -636,6 +636,7 @@ pub(crate) fn emit_bubbling_mouse_down(
         let node = tree.node(id);
         if let NodeKind::MouseRegion(region) = &node.kind
             && region.enabled
+            && !region.click_through
             && region.bubble_mouse_down
             && let Some(cb) = &region.on_mouse_down
         {

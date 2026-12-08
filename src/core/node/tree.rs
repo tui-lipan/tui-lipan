@@ -240,6 +240,14 @@ impl Node {
         refinement.unwrap_or_else(|| self.is_interactive())
     }
 
+    /// Returns true if this node is an enabled `MouseRegion` with `click_through` set.
+    pub(crate) fn is_click_through_mouse_region(&self) -> bool {
+        matches!(
+            &self.kind,
+            NodeKind::MouseRegion(region) if region.enabled && region.click_through
+        )
+    }
+
     /// Returns true if this node has a pointer-move handler.
     pub fn has_on_mouse_move(&self) -> bool {
         self.kind.has_on_mouse_move()
@@ -402,6 +410,9 @@ pub(crate) struct NodeTree {
     /// `ScrollView` child is reconciled back into the viewport.
     offscreen_doc_restore_stack: Vec<Vec<SingleDocSelection>>,
     active_theme_stack: Vec<Rc<Theme>>,
+    /// Set during deferred click-through delivery so hit testing skips enabled `click_through`
+    /// `MouseRegion`s as if they were absent.
+    skip_click_through: bool,
     #[cfg(feature = "diff-view")]
     diff_line_range_preview: Option<DiffLineRangePreview>,
 }
@@ -474,9 +485,18 @@ impl NodeTree {
             pan_input_offset_by_key: FxHashMap::default(),
             offscreen_doc_restore_stack: Vec::new(),
             active_theme_stack: vec![default_active_theme()],
+            skip_click_through: false,
             #[cfg(feature = "diff-view")]
             diff_line_range_preview: None,
         }
+    }
+
+    pub(crate) fn skip_click_through(&self) -> bool {
+        self.skip_click_through
+    }
+
+    pub(crate) fn set_skip_click_through(&mut self, skip: bool) {
+        self.skip_click_through = skip;
     }
 
     /// Record the host dimensions and report a change since the preceding layout.
@@ -1218,11 +1238,15 @@ impl NodeTree {
                 }
 
                 let top_containing_child = parent.children.iter().rev().copied().find(|child| {
-                    self.is_valid(*child)
-                        && self.node(*child).rect.contains(x, y)
-                        && (!passthrough
-                            || *child == current
-                            || self.depth_first_test(*child, x, y, TestKind::Hit).is_some())
+                    if !self.is_valid(*child) || !self.node(*child).rect.contains(x, y) {
+                        return false;
+                    }
+                    let skips_layer = passthrough
+                        || (self.skip_click_through
+                            && self.node(*child).is_click_through_mouse_region());
+                    !skips_layer
+                        || *child == current
+                        || self.depth_first_test(*child, x, y, TestKind::Hit).is_some()
                 });
                 // Passthrough skips paint-only siblings, but an interactive upper subtree
                 // still covers the scrollbar just as it covers ordinary pointer targets.
@@ -1417,6 +1441,9 @@ impl NodeTree {
         mods: crate::core::event::KeyMods,
     ) -> bool {
         if !node.kind.has_secondary_click(button, mods) {
+            if node.is_click_through_mouse_region() {
+                return false;
+            }
             return node.matches_hit_test(x, y, true);
         }
         let press = SecondaryPress {
@@ -1975,6 +2002,20 @@ impl NodeTree {
         None
     }
 
+    fn node_passes_through_layer(&self, id: NodeId, kind: TestKind<'_>) -> bool {
+        let node = self.node(id);
+        if !node.is_click_through_mouse_region() {
+            return false;
+        }
+        match kind {
+            TestKind::Hit => self.skip_click_through,
+            TestKind::SecondaryHit(button, mods) => !node.kind.has_secondary_click(button, mods),
+            TestKind::Hover => !node.is_hoverable(),
+            TestKind::Pointer => !crate::app::pointer::has_pointer_target(node),
+            _ => false,
+        }
+    }
+
     fn depth_first_test(
         &self,
         start: NodeId,
@@ -2016,7 +2057,14 @@ impl NodeTree {
                         })
                         .collect();
                     if frame.blocks_self_on_child_miss {
-                        containing.truncate(1);
+                        if let Some(first_opaque) = containing
+                            .iter()
+                            .position(|child| !self.node_passes_through_layer(*child, kind))
+                        {
+                            containing.truncate(first_opaque + 1);
+                        } else {
+                            frame.blocks_self_on_child_miss = false;
+                        }
                     }
                     frame.children = containing;
                 } else if let NodeKind::Splitter(splitter) = &node.kind {
@@ -2065,11 +2113,15 @@ impl NodeTree {
 
             let node = self.node(done.id);
             let is_match = match kind {
-                TestKind::Hit | TestKind::Wheel | TestKind::DropTarget(_) => {
+                TestKind::Hit => {
+                    !(self.skip_click_through && node.is_click_through_mouse_region())
+                        && node.matches_hit_test(x, y, true)
+                }
+                TestKind::Wheel | TestKind::DropTarget(_) => {
                     if matches!(kind, TestKind::DropTarget(targets) if targets.contains(&done.id)) {
                         true
                     } else {
-                        node.matches_hit_test(x, y, matches!(kind, TestKind::Hit))
+                        node.matches_hit_test(x, y, false)
                     }
                 }
                 TestKind::SecondaryHit(button, mods) => {

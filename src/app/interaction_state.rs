@@ -644,6 +644,13 @@ pub(crate) struct MouseTrackingState {
     pub pending_drag_source: Option<crate::app::input::mouse::DragSourceGrab>,
     /// Pending or active `MouseRegion` drag callback target.
     pub mouse_region_drag: Option<MouseRegionDragState>,
+    /// Left-button press captured by a `click_through` `MouseRegion` while waiting to see whether
+    /// pointer movement crosses its drag threshold. Replayed below the region on release if no
+    /// drag starts.
+    pub pending_click_through: Option<crate::core::event::MouseEvent>,
+    /// Left-button gesture that passed straight through a `click_through` `MouseRegion` (for
+    /// example because its drag modifiers were not held), so drag and release also skip it.
+    pub click_through_left_gesture: bool,
     /// Pending or active `PanView` drag-to-pan target.
     pub pan_view_drag: Option<PanViewDragState>,
     /// Diff gutter drag that will emit one inclusive source range on release.
