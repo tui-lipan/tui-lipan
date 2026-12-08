@@ -108,6 +108,7 @@ pub(crate) fn reconcile_with_overlay_bounds(
     tree.set_overlay_roots(overlay_state.roots);
 
     tree.sweep(epoch);
+    crate::widgets::internal::sync_frame_join_overlaps(tree);
     #[cfg(debug_assertions)]
     tree.assert_unique_focus_keys();
     #[cfg(test)]

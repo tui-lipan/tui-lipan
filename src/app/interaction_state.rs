@@ -566,6 +566,7 @@ impl Default for AnimationState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HoverPaintTarget {
     DraggableTabBar(crate::widgets::draggable_tab_bar::DraggableTabHitTarget),
+    FrameLabel(crate::widgets::internal::FrameLabelTarget),
     TextArea {
         sentinel_byte: Option<usize>,
         diff_separator_source_line: Option<usize>,
@@ -608,6 +609,9 @@ pub(crate) struct MouseTrackingState {
     pub last_click: Option<ClickState>,
     /// Track the node where the left mouse button was pressed to differentiate dragging from clicking.
     pub left_down_node: Option<NodeId>,
+    /// Track the interactive `FrameLabel` target pressed on left-button down so releasing on a
+    /// different label or non-label cell of the same frame does not fire a click.
+    pub left_down_frame_label: Option<crate::widgets::internal::FrameLabelTarget>,
     /// Track the (x, y) position of the left mouse button press to calculate drag threshold.
     pub left_down_pos: Option<(u16, u16)>,
     /// Whether the mouse has moved far enough from the press position to cancel a logical click.

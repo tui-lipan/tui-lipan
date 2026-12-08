@@ -512,6 +512,7 @@ fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
         if is_up {
             let state = ctx.mouse_state();
             state.left_down_node = None;
+            state.left_down_frame_label = None;
             state.left_down_pos = None;
             state.pending_drag_source = None;
         }
@@ -520,6 +521,7 @@ fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
 
     if is_down {
         ctx.mouse_state().left_down_node = Some(hit);
+        ctx.mouse_state().left_down_frame_label = None;
     }
 
     let mut dirty = selection_dirty;
@@ -538,6 +540,8 @@ fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
 
     if is_down {
         let actions = mouse::gather_hit_actions(ctx.tree(), hit, x, y, mouse.mods);
+        ctx.mouse_state().left_down_frame_label =
+            actions.frame_label_click.as_ref().map(|click| click.target);
         emit_bubbling_mouse_down(ctx.tree(), hit, adjusted_mouse);
         if terminal_link_down {
             return true;

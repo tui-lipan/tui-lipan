@@ -1,5 +1,5 @@
 use tui_lipan::prelude::*;
-use tui_lipan::{DecorationGlyph, EdgeDecoration};
+use tui_lipan::{DecorationGlyph, EdgeDecoration, FrameLabel};
 
 const SEARCH_MIN: u16 = 12;
 const SEARCH_MAX: u16 = 28;
@@ -12,6 +12,7 @@ struct FrameHub {
 #[derive(Default)]
 struct State {
     divider_search: TextInput,
+    label_clicks: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -19,6 +20,7 @@ enum Msg {
     SelectSection(usize),
     SelectDividerTab(usize),
     UpdateDividerSearch(InputEvent),
+    BorderLabelClicked,
 }
 
 impl Component for FrameHub {
@@ -72,6 +74,10 @@ impl Component for FrameHub {
                     .divider_search
                     .set_text(event.value.as_ref().to_string());
                 ctx.state.divider_search.set_cursor(event.cursor);
+                Update::render()
+            }
+            Msg::BorderLabelClicked => {
+                ctx.state.label_clicks += 1;
                 Update::render()
             }
         }
@@ -503,7 +509,18 @@ fn features_section(ctx: &Context<FrameHub>, divider_tab: usize) -> Element {
                                 .span(Span::new(" Title").fg(Color::Blue)),
                         )
                         .left(Span::new("PREFIX").fg(Color::Yellow))
-                        .right(Span::new("SUFFIX").fg(Color::Cyan))
+                        .right(
+                            FrameLabel::empty()
+                                .push(Span::new("Clicks: ").fg(Color::DarkGray))
+                                .push(
+                                    FrameLabel::new(
+                                        Span::new(format!("[{}]", ctx.state.label_clicks))
+                                            .fg(Color::Cyan),
+                                    )
+                                    .hover_style(Style::new().underline())
+                                    .on_click(link.callback(|_| Msg::BorderLabelClicked)),
+                                ),
+                        )
                         .padding(1),
                 )
                 .footer(

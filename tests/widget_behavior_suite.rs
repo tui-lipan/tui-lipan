@@ -49,6 +49,8 @@ mod flow_in_hstack_wraps;
 mod flow_wrap_height_floor;
 #[path = "suites/widget_behavior/focus_removed_widget_step.rs"]
 mod focus_removed_widget_step;
+#[path = "suites/widget_behavior/frame_label_clicks.rs"]
+mod frame_label_clicks;
 #[path = "suites/widget_behavior/gantt_diagram_render.rs"]
 mod gantt_diagram_render;
 #[path = "suites/widget_behavior/host_drag_and_drop.rs"]

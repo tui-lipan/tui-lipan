@@ -122,6 +122,9 @@ pub(crate) fn reconcile_frame(
         left: join_left,
         top: join_top,
     };
+    if let NodeKind::Frame(props) = &mut tree.node_mut(id).kind {
+        props.join_overlap = join_overlap;
+    }
     let geometry = compute_frame_geometry(&frame.props, rect, join_overlap, has_parent);
     let content = geometry.content_rect;
     let header_rect = geometry.header_rect;
@@ -212,4 +215,76 @@ pub(crate) fn reconcile_frame(
     node.children = new_children;
 
     id
+}
+
+/// Recompute `join_overlap` across all join-enabled frames in `tree`, matching the renderer's
+/// `build_join_index` / `frame_join_overlap_indexed` pass so hit-testing sees the exact seams
+/// drawn on screen even across nested containers.
+pub(crate) fn sync_frame_join_overlaps(tree: &mut NodeTree) {
+    let mut join_frames = Vec::new();
+    let mut eligible = Vec::new();
+
+    for node in tree.iter() {
+        match &node.kind {
+            NodeKind::Frame(props) if props.join_frame && props.has_border() => {
+                let r = node.rect.inset(props.decoration_outside_padding());
+                if !r.is_empty() {
+                    join_frames.push((node.id, r));
+                    eligible.push((node.id, r));
+                }
+            }
+            NodeKind::HStack(_) | NodeKind::VStack(_) | NodeKind::Grid(_) | NodeKind::Flow(_)
+                if !node.rect.is_empty() =>
+            {
+                eligible.push((node.id, node.rect));
+            }
+            _ => {}
+        }
+    }
+
+    if join_frames.is_empty() {
+        return;
+    }
+
+    let mut by_right_edge = eligible.clone();
+    by_right_edge.sort_by_key(|(_, r)| rect_right(*r));
+    let mut by_bottom_edge = eligible;
+    by_bottom_edge.sort_by_key(|(_, r)| rect_bottom(*r));
+
+    for (node_id, self_rect) in join_frames {
+        let self_left = self_rect.x;
+        let self_top = self_rect.y;
+        let self_right = rect_right(self_rect);
+        let self_bottom = rect_bottom(self_rect);
+
+        let mut overlap = FrameJoinOverlap::default();
+
+        let target_right = self_left.saturating_sub(1);
+        let start = by_right_edge.partition_point(|(_, r)| rect_right(*r) < target_right);
+        for &(id, r) in &by_right_edge[start..] {
+            if rect_right(r) != target_right {
+                break;
+            }
+            if id != node_id && spans_overlap(r.y, rect_bottom(r), self_top, self_bottom) {
+                overlap.left = true;
+                break;
+            }
+        }
+
+        let target_bottom = self_top.saturating_sub(1);
+        let start = by_bottom_edge.partition_point(|(_, r)| rect_bottom(*r) < target_bottom);
+        for &(id, r) in &by_bottom_edge[start..] {
+            if rect_bottom(r) != target_bottom {
+                break;
+            }
+            if id != node_id && spans_overlap(r.x, rect_right(r), self_left, self_right) {
+                overlap.top = true;
+                break;
+            }
+        }
+
+        if let NodeKind::Frame(props) = &mut tree.node_mut(node_id).kind {
+            props.join_overlap = overlap;
+        }
+    }
 }

@@ -1,19 +1,30 @@
 //! Frame widget.
 
 pub mod box_metrics;
+pub mod labels;
 pub mod layout;
 pub mod node;
 pub mod reconcile;
 
 pub(crate) use self::box_metrics::{FrameGeometry, FrameJoinOverlap, compute_frame_geometry};
+pub(crate) use self::labels::{
+    FrameLabelEdge, FrameLabelSlot, FrameLabelTarget, LabelAlignment, LaidOutLabelPiece,
+    LaidOutLabelSlot, frame_border_tab_at, frame_label_click_at, frame_label_hover_paint_target_at,
+    frame_label_hover_target_at, frame_label_hover_target_in_geometry, layout_plain_label_row,
+    layout_tabs_label_row, resolve_label_span_style,
+};
 pub(crate) use self::layout::{measure_frame, measure_frame_chrome, measure_frame_within};
-pub(crate) use self::reconcile::reconcile_frame;
+pub(crate) use self::reconcile::{reconcile_frame, sync_frame_join_overlaps};
+
+use std::fmt;
+use std::ops::Range;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::core::event::MouseEvent;
 use crate::style::{
-    Align, BorderEdges, BorderStyle, Edge, LayoutConstraints, Length, Padding, RichText, Style,
-    StyleSlot,
+    Align, BorderEdges, BorderStyle, Edge, LayoutConstraints, Length, Padding, RichText, Span,
+    Style, StyleSlot,
 };
 use crate::widgets::{TabVariant, TabsEvent};
 
@@ -21,8 +32,45 @@ pub use self::node::FrameNode;
 // Internal renderer alias.
 pub(crate) use self::node::FrameProps;
 
+/// Per-span-range styling and click behavior pushed into a [`FrameLabel`].
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FrameLabelSegment {
+    /// Span index range inside [`FrameLabel::content`].
+    pub span_range: Range<usize>,
+    /// Optional normal style layered on top of the containing label style.
+    pub style: Option<Style>,
+    /// Optional focus style layered on top while the frame is focused.
+    pub focus_style: Option<Style>,
+    /// Optional hover style layered on top while the pointer hovers this segment.
+    pub hover_style: Option<Style>,
+    /// Optional click handler fired when this segment is left-clicked.
+    pub on_click: Option<Callback<MouseEvent>>,
+}
+
+impl FrameLabelSegment {
+    pub(crate) fn is_interactive(&self) -> bool {
+        self.on_click.is_some() || self.hover_style.is_some_and(|s| !s.is_empty())
+    }
+}
+
+impl fmt::Debug for FrameLabelSegment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrameLabelSegment")
+            .field("span_range", &self.span_range)
+            .field("style", &self.style)
+            .field("focus_style", &self.focus_style)
+            .field("hover_style", &self.hover_style)
+            .field("has_on_click", &self.on_click.is_some())
+            .finish()
+    }
+}
+
 /// A label rendered in one of a frame's border positions.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+///
+/// Labels accept plain or rich text, optional normal/focus/hover styles, and an optional
+/// left-click callback. To make only part of a label interactive (such as a clickable status
+/// badge beside plain text), compose segments with [`Self::push`].
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FrameLabel {
     /// Label content.
     pub content: RichText,
@@ -30,6 +78,25 @@ pub struct FrameLabel {
     pub style: Option<Style>,
     /// Optional style layered on top of the group focus style while focused.
     pub focus_style: Option<Style>,
+    /// Optional style layered on top while the pointer hovers this label.
+    pub hover_style: Option<Style>,
+    /// Optional callback fired when this label is left-clicked.
+    pub on_click: Option<Callback<MouseEvent>>,
+    /// Per-span-range overrides appended via [`Self::push`].
+    pub(crate) segments: Vec<FrameLabelSegment>,
+}
+
+impl fmt::Debug for FrameLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrameLabel")
+            .field("content", &self.content)
+            .field("style", &self.style)
+            .field("focus_style", &self.focus_style)
+            .field("hover_style", &self.hover_style)
+            .field("has_on_click", &self.on_click.is_some())
+            .field("segments", &self.segments)
+            .finish()
+    }
 }
 
 impl FrameLabel {
@@ -39,7 +106,20 @@ impl FrameLabel {
             content: content.into(),
             style: None,
             focus_style: None,
+            hover_style: None,
+            on_click: None,
+            segments: Vec::new(),
         }
+    }
+
+    /// Create an empty border label to build up with [`Self::push`].
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Returns `true` when this label has no visible text content.
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
     }
 
     /// Set the normal label style.
@@ -52,6 +132,77 @@ impl FrameLabel {
     pub fn focus_style(mut self, style: Style) -> Self {
         self.focus_style = Some(style);
         self
+    }
+
+    /// Set the label style layered on top while the pointer hovers this label.
+    pub fn hover_style(mut self, style: Style) -> Self {
+        self.hover_style = Some(style);
+        self
+    }
+
+    /// Set a left-click callback for this label.
+    ///
+    /// Fires on left-button release after a matching press on the same label without
+    /// exceeding the drag threshold.
+    pub fn on_click(mut self, cb: Callback<MouseEvent>) -> Self {
+        self.on_click = Some(cb);
+        self
+    }
+
+    /// Append another label (or text, span, or rich text) as a segment of this label.
+    ///
+    /// Styles and click handlers configured on `part` apply only to its spans, while
+    /// styles and handlers on `self` apply to the label as a whole.
+    pub fn push(mut self, part: impl Into<FrameLabel>) -> Self {
+        let part = part.into();
+        if part.content.is_empty() {
+            return self;
+        }
+        let start = self.content.spans.len();
+        self.content.spans.extend(part.content.spans);
+        let end = self.content.spans.len();
+
+        let part_has_attrs = part.style.is_some()
+            || part.focus_style.is_some()
+            || part.hover_style.is_some()
+            || part.on_click.is_some();
+        if part_has_attrs {
+            self.segments.push(FrameLabelSegment {
+                span_range: start..end,
+                style: part.style,
+                focus_style: part.focus_style,
+                hover_style: part.hover_style,
+                on_click: part.on_click,
+            });
+        }
+        for mut seg in part.segments {
+            seg.span_range.start += start;
+            seg.span_range.end += start;
+            self.segments.push(seg);
+        }
+        self
+    }
+
+    pub(crate) fn is_self_interactive(&self) -> bool {
+        self.on_click.is_some() || self.hover_style.is_some_and(|s| !s.is_empty())
+    }
+
+    pub(crate) fn has_on_click(&self) -> bool {
+        !self.content.is_empty()
+            && (self.on_click.is_some() || self.segments.iter().any(|seg| seg.on_click.is_some()))
+    }
+
+    pub(crate) fn has_hover_style(&self) -> bool {
+        !self.content.is_empty()
+            && (self.hover_style.is_some_and(|s| !s.is_empty())
+                || self
+                    .segments
+                    .iter()
+                    .any(|seg| seg.hover_style.is_some_and(|s| !s.is_empty())))
+    }
+
+    pub(crate) fn is_interactive(&self) -> bool {
+        self.has_on_click() || self.has_hover_style()
     }
 }
 
@@ -79,8 +230,14 @@ impl From<&str> for FrameLabel {
     }
 }
 
-impl From<crate::style::Span> for FrameLabel {
-    fn from(content: crate::style::Span) -> Self {
+impl From<Span> for FrameLabel {
+    fn from(content: Span) -> Self {
+        Self::new(content)
+    }
+}
+
+impl From<Vec<Span>> for FrameLabel {
+    fn from(content: Vec<Span>) -> Self {
         Self::new(content)
     }
 }
@@ -149,6 +306,27 @@ impl BorderLabels {
             .into_iter()
             .flatten()
             .any(|label| !label.content.is_empty())
+    }
+
+    pub(crate) fn has_on_click(&self) -> bool {
+        [&self.left, &self.center, &self.right]
+            .into_iter()
+            .flatten()
+            .any(FrameLabel::has_on_click)
+    }
+
+    pub(crate) fn has_hover_style(&self) -> bool {
+        [&self.left, &self.center, &self.right]
+            .into_iter()
+            .flatten()
+            .any(FrameLabel::has_hover_style)
+    }
+
+    pub(crate) fn has_interactive_labels(&self) -> bool {
+        [&self.left, &self.center, &self.right]
+            .into_iter()
+            .flatten()
+            .any(FrameLabel::is_interactive)
     }
 
     pub(crate) fn min_width(&self) -> usize {

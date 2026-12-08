@@ -2016,6 +2016,25 @@ impl NodeTree {
         }
     }
 
+    fn node_hit_bounds(node: &Node) -> Rect {
+        if let NodeKind::Frame(props) = &node.kind
+            && props.join_frame
+            && (props.join_overlap.left || props.join_overlap.top)
+        {
+            let mut r = node.rect;
+            if props.join_overlap.left {
+                r.x = r.x.saturating_sub(1);
+                r.w = r.w.saturating_add(1);
+            }
+            if props.join_overlap.top {
+                r.y = r.y.saturating_sub(1);
+                r.h = r.h.saturating_add(1);
+            }
+            return r;
+        }
+        node.rect
+    }
+
     fn depth_first_test(
         &self,
         start: NodeId,
@@ -2036,7 +2055,7 @@ impl NodeTree {
                 let node = self.node(frame.id);
                 if node.inert
                     || node.portal_suppressed
-                    || !node.rect.contains(x, y)
+                    || !Self::node_hit_bounds(node).contains(x, y)
                     || kind.skips(&node.kind)
                 {
                     stack.pop();
@@ -2052,7 +2071,7 @@ impl NodeTree {
                         .copied()
                         .filter(|child| {
                             self.is_valid(*child)
-                                && self.node(*child).rect.contains(x, y)
+                                && Self::node_hit_bounds(self.node(*child)).contains(x, y)
                                 && !kind.skips(&self.node(*child).kind)
                         })
                         .collect();
