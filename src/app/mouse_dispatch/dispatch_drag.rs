@@ -38,6 +38,7 @@ pub(crate) fn transition_drag_threshold<C: Component, T: MouseDispatchCtx<C>>(
             state.terminal_link_press = None;
             state.pending_drag_source = None;
             state.mouse_region_drag = None;
+            state.pending_click_through = None;
             state.pan_view_drag = None;
             #[cfg(feature = "diff-view")]
             {
@@ -266,6 +267,7 @@ pub(crate) fn find_ancestor_mouse_region_drag_target(
         }
         let node = tree.node(id);
         if let NodeKind::MouseRegion(region) = &node.kind
+            && !(tree.skip_click_through() && button == MouseButton::Left && region.click_through)
             && region.accepts_drag_press(button, mouse.mods)
             && (id == start
                 || region.drag_required_mods_for(button).is_some()
@@ -284,6 +286,7 @@ pub(crate) fn find_ancestor_mouse_region_drag_target(
 pub(crate) fn clear_mouse_region_drag<C: Component, T: MouseDispatchCtx<C>>(ctx: &mut T) {
     let state = ctx.mouse_state();
     state.mouse_region_drag = None;
+    state.pending_click_through = None;
     state.left_down_node = None;
     state.left_down_pos = None;
     state.pending_drag_source = None;
@@ -467,10 +470,11 @@ pub(crate) fn transition_mouse_region_drag<C: Component, T: MouseDispatchCtx<C>>
             };
             let event = mouse_region_drag_event(&state, x, y, mouse.mods);
 
-            if !state.started
-                && let Some(cb) = &state.target.on_drag_start
-            {
-                cb.emit(event);
+            if !state.started {
+                ctx.mouse_state().pending_click_through = None;
+                if let Some(cb) = &state.target.on_drag_start {
+                    cb.emit(event);
+                }
             }
             if let Some(cb) = &state.target.on_drag {
                 cb.emit(event);

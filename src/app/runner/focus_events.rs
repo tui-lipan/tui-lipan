@@ -5,7 +5,7 @@ use crate::core::nested::ComponentEvent;
 use super::AppRunner;
 
 impl<C: Component> AppRunner<C> {
-    pub(super) fn notify_focus_change(&mut self) {
+    pub(crate) fn notify_focus_change(&mut self) {
         if let Some(change) = focus_service::notify_focus_change(
             &self.core.tree,
             self.focus.focused,

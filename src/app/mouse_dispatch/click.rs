@@ -70,6 +70,7 @@ pub(crate) fn transition_terminal_link_gesture<C: Component, T: MouseDispatchCtx
             let dragged = ctx.mouse_state().drag_threshold_exceeded;
             let state = ctx.mouse_state();
             state.left_down_node = None;
+            state.left_down_frame_label = None;
             state.left_down_pos = None;
             state.pending_drag_source = None;
 
@@ -148,6 +149,7 @@ pub(crate) fn transition_diff_line_range_gesture<C: Component, T: MouseDispatchC
             }
             let state = ctx.mouse_state();
             state.left_down_node = None;
+            state.left_down_frame_label = None;
             state.left_down_pos = None;
             state.pending_drag_source = None;
             Some(true)
@@ -203,7 +205,7 @@ pub(crate) fn transition_right_click<C: Component, T: MouseDispatchCtx<C>>(
     }
 
     #[cfg(feature = "terminal")]
-    if use_default_context_routing && super::terminal_right::forward_right_press(ctx, mouse) {
+    if use_default_context_routing && super::terminal_right::forward_right_press(ctx, hit, mouse) {
         return Some(true);
     }
 
@@ -320,7 +322,7 @@ pub(crate) fn transition_middle_click<C: Component, T: MouseDispatchCtx<C>>(
         ctx.mouse_state().middle_click_press_consumed = true;
         return Some(true);
     }
-    if ctx.forward_terminal_mouse(mouse) {
+    if ctx.forward_terminal_mouse_at(hit, mouse) {
         return Some(true);
     }
     if middle_click_draggable_tab_bar(ctx, hit, x, y) {
@@ -636,6 +638,7 @@ pub(crate) fn emit_bubbling_mouse_down(
         let node = tree.node(id);
         if let NodeKind::MouseRegion(region) = &node.kind
             && region.enabled
+            && !region.click_through
             && region.bubble_mouse_down
             && let Some(cb) = &region.on_mouse_down
         {
@@ -658,6 +661,7 @@ pub(crate) fn transition_widget_up<C: Component, T: MouseDispatchCtx<C>>(
     }
 
     let down_node = ctx.mouse_state().left_down_node.take();
+    let down_frame_label = ctx.mouse_state().left_down_frame_label.take();
     ctx.mouse_state().left_down_pos.take();
     if down_node == Some(hit)
         && !ctx.mouse_state().drag_threshold_exceeded
@@ -672,6 +676,13 @@ pub(crate) fn transition_widget_up<C: Component, T: MouseDispatchCtx<C>>(
         if let Some(change) = actions.border_tabs_change
             && ctx.handle_tabs_click(change)
         {
+            return Some(true);
+        }
+
+        if let Some(click) = actions.frame_label_click
+            && down_frame_label == Some(click.target)
+        {
+            click.cb.emit(mouse);
             return Some(true);
         }
 

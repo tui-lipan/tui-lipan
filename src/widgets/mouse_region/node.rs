@@ -30,6 +30,7 @@ pub struct MouseRegionNode {
     pub on_hover_change: Option<Callback<bool>>,
     pub hit_test: Option<Arc<dyn Fn(u16, u16) -> bool + Send + Sync>>,
     pub capture_click: bool,
+    pub click_through: bool,
     pub wheel_passthrough: bool,
     pub capture_required_mods: Option<KeyMods>,
     pub hover_style: StyleSlot,
@@ -118,17 +119,23 @@ impl WidgetNode for MouseRegionNode {
         rect: crate::Rect,
     ) -> Option<crate::PointerShape> {
         let _ = (x, y, rect);
-        (self.enabled && self.on_click.is_some()).then_some(crate::PointerShape::Pointer)
+        (self.enabled && !self.click_through && self.on_click.is_some())
+            .then_some(crate::PointerShape::Pointer)
     }
 
     fn has_on_click(&self) -> bool {
-        self.enabled
-            && (self.on_click.is_some()
-                || self.on_mouse_down.is_some()
-                || self.on_mouse_up.is_some()
-                || self.on_drag_start.is_some()
-                || self.on_drag.is_some()
-                || self.on_drag_end.is_some())
+        if !self.enabled {
+            return false;
+        }
+        let has_left_drag =
+            self.on_drag_start.is_some() || self.on_drag.is_some() || self.on_drag_end.is_some();
+        if self.click_through {
+            return has_left_drag;
+        }
+        has_left_drag
+            || self.on_click.is_some()
+            || self.on_mouse_down.is_some()
+            || self.on_mouse_up.is_some()
     }
 
     fn has_on_mouse_move(&self) -> bool {
@@ -144,8 +151,7 @@ impl WidgetNode for MouseRegionNode {
 
     fn is_hoverable_for_theme(&self, theme: &Theme) -> bool {
         self.enabled
-            && (self.on_click.is_some()
-                || self.on_mouse_up.is_some()
+            && ((!self.click_through && (self.on_click.is_some() || self.on_mouse_up.is_some()))
                 || self.on_hover_change.is_some()
                 || self.hover_style.resolves_non_empty(theme, ThemeRole::Hover)
                 || !self.hover_effects.is_empty())
@@ -187,6 +193,7 @@ impl From<MouseRegion> for MouseRegionNode {
             on_hover_change: value.on_hover_change,
             hit_test: value.hit_test,
             capture_click: value.capture_click,
+            click_through: value.click_through,
             wheel_passthrough: value.wheel_passthrough,
             capture_required_mods: value.capture_required_mods,
             hover_style: value.hover_style,

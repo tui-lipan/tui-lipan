@@ -6,11 +6,10 @@ use crate::style::{PointerMode, PointerShape};
 mod interactive;
 
 pub(crate) fn has_pointer_target(node: &Node) -> bool {
-    if node.pointer_shape.is_some()
-        || node.kind.has_pointer_shape()
-        || node.is_interactive()
-        || node.is_hoverable()
-    {
+    if node.pointer_shape.is_some() || node.kind.has_pointer_shape() || node.is_hoverable() {
+        return true;
+    }
+    if node.is_interactive() && !node.is_click_through_mouse_region() {
         return true;
     }
     match node.kind {

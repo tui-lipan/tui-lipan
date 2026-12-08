@@ -566,6 +566,7 @@ impl Default for AnimationState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HoverPaintTarget {
     DraggableTabBar(crate::widgets::draggable_tab_bar::DraggableTabHitTarget),
+    FrameLabel(crate::widgets::internal::FrameLabelTarget),
     TextArea {
         sentinel_byte: Option<usize>,
         diff_separator_source_line: Option<usize>,
@@ -608,6 +609,9 @@ pub(crate) struct MouseTrackingState {
     pub last_click: Option<ClickState>,
     /// Track the node where the left mouse button was pressed to differentiate dragging from clicking.
     pub left_down_node: Option<NodeId>,
+    /// Track the interactive `FrameLabel` target pressed on left-button down so releasing on a
+    /// different label or non-label cell of the same frame does not fire a click.
+    pub left_down_frame_label: Option<crate::widgets::internal::FrameLabelTarget>,
     /// Track the (x, y) position of the left mouse button press to calculate drag threshold.
     pub left_down_pos: Option<(u16, u16)>,
     /// Whether the mouse has moved far enough from the press position to cancel a logical click.
@@ -644,6 +648,13 @@ pub(crate) struct MouseTrackingState {
     pub pending_drag_source: Option<crate::app::input::mouse::DragSourceGrab>,
     /// Pending or active `MouseRegion` drag callback target.
     pub mouse_region_drag: Option<MouseRegionDragState>,
+    /// Left-button press captured by a `click_through` `MouseRegion` while waiting to see whether
+    /// pointer movement crosses its drag threshold. Replayed below the region on release if no
+    /// drag starts.
+    pub pending_click_through: Option<crate::core::event::MouseEvent>,
+    /// Left-button gesture that passed straight through a `click_through` `MouseRegion` (for
+    /// example because its drag modifiers were not held), so drag and release also skip it.
+    pub click_through_left_gesture: bool,
     /// Pending or active `PanView` drag-to-pan target.
     pub pan_view_drag: Option<PanViewDragState>,
     /// Diff gutter drag that will emit one inclusive source range on release.

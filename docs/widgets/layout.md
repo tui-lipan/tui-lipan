@@ -233,7 +233,9 @@ Frame::new()
 ```
 
 For custom styles, group styles provide defaults and per-label styles extend
-them. Focus styles are applied only while the frame is focused:
+them. Focus styles are applied only while the frame is focused, and hover styles
+and click callbacks make a whole label — or individual segments pushed into it
+with `FrameLabel::push` — interactive:
 
 ```rust
 use tui_lipan::FrameLabel;
@@ -246,12 +248,28 @@ Frame::new().titles(
                 .focus_style(Style::new().bold()),
         )
         .center("Workspace 1")
-        .right("Connected")
+        .right(
+            FrameLabel::empty()
+                .push("v1 ")
+                .push(
+                    FrameLabel::new("Connected")
+                        .hover_style(Style::new().underline())
+                        .on_click(ctx.link().callback(|_| Msg::OpenConnection)),
+                ),
+        )
         .style(Style::new().fg(Color::Gray))
         .focus_style(Style::new().fg(Color::White))
         .padding(1),
 )
 ```
+
+Label hit testing and hover styling follow what is actually rendered — including
+truncation, alignment, border-label padding (excluded from content hits), border
+tabs, compact frames, and joined or merged borders — so clicks on plain parts of
+the same border or label keep their normal frame behavior. `on_click` fires on
+left-button release after a matching press on the same label or segment without
+exceeding the drag threshold, and `PointerMode::Interactive` shows a hand cursor
+over clickable labels.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -705,6 +723,7 @@ child's size and layout constraints, so wrapping a widget leaves its layout unch
 | `right_drag_requires_mods` | `KeyMods` | Require modifiers at right-button press, allowing extras; an ineligible drag-only region lets lower right-button targets through passthrough layers/overlays. Does not gate its own context-menu callback |
 | `bubble_mouse_down` | `bool` | Also emit `on_mouse_down` for descendant presses without consuming them |
 | `capture_click` | `bool` | If `true`, captures left-clicks before interactive children |
+| `click_through` | `bool` | If `true`, left presses that never cross `drag_threshold` pass through to whatever lies below (with normal focus, `on_mouse_down`, and `on_click`), while drags stay with this region. Own `on_click`/`on_mouse_down`/`on_mouse_up` do not fire; secondary buttons and hover also pass through unless this region defines handlers/visuals for them. Default `false` |
 | `capture_requires_mods` | `KeyMods` | Capture pointer handling over descendants while modifiers are held |
 | `hover_style` | `Style` | Pre-paint style applied while hovered; best for backgrounds and modifiers |
 | `hover_effect` / `hover_effects` | `VisualEffect` / iterator | Post-process rendered child content while hovered |
@@ -744,6 +763,11 @@ wide. A region with no click gesture to disambiguate from — a resize handle, a
 split divider, a slider thumb — should set `drag_threshold(1, 1)` so the pointer
 is tracked from its first step; otherwise a horizontal gesture stalls for two
 cells and then arrives three cells out in one jump.
+Add `click_through(true)` when a drag-only overlay (such as a split resize strip
+laid over a pane titlebar) or a `capture_click(true)` drag wrapper must let
+non-drag clicks reach whatever sits beneath it, including focus, `on_mouse_down`,
+and `on_click`. Wheel routing stays orthogonal and is still controlled by
+`wheel_passthrough(true)`.
 Pair those with `capture_requires_mods(KeyMods::ALT)` when the wrapped child is a
 terminal or text widget, so Alt-click/Alt-drag is fully consumed by the wrapper.
 

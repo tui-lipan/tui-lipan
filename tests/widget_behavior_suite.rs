@@ -49,6 +49,8 @@ mod flow_in_hstack_wraps;
 mod flow_wrap_height_floor;
 #[path = "suites/widget_behavior/focus_removed_widget_step.rs"]
 mod focus_removed_widget_step;
+#[path = "suites/widget_behavior/frame_label_clicks.rs"]
+mod frame_label_clicks;
 #[path = "suites/widget_behavior/gantt_diagram_render.rs"]
 mod gantt_diagram_render;
 #[path = "suites/widget_behavior/host_drag_and_drop.rs"]
@@ -75,6 +77,8 @@ mod list_row_hover;
 mod list_selection_highlight_lines;
 #[path = "suites/widget_behavior/modal_reserve_height.rs"]
 mod modal_reserve_height;
+#[path = "suites/widget_behavior/mouse_region_click_through.rs"]
+mod mouse_region_click_through;
 #[cfg(feature = "markdown")]
 #[path = "suites/widget_behavior/mouse_region_document_measure.rs"]
 mod mouse_region_document_measure;

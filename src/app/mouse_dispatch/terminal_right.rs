@@ -1,7 +1,7 @@
 use crate::app::input::mouse::mods_contain;
 use crate::app::runner::events::{
-    TerminalMouseForward, terminal_mouse_cell_size, terminal_mouse_forward_plan,
-    terminal_mouse_forward_plan_at,
+    TerminalMouseForward, terminal_mouse_cell_size, terminal_mouse_forward_plan_at,
+    terminal_mouse_forward_plan_for_hit,
 };
 use crate::core::component::Component;
 use crate::core::element::Key;
@@ -109,10 +109,11 @@ fn terminal_content_hit(tree: &NodeTree, hit: NodeId, mouse: MouseEvent) -> Opti
 
 pub(super) fn forward_right_press<C: Component, T: MouseDispatchCtx<C>>(
     ctx: &mut T,
+    hit: NodeId,
     mouse: MouseEvent,
 ) -> bool {
     let sub_cell = ctx.mouse_state().sub_cell.get();
-    let Some(plan) = terminal_mouse_forward_plan(ctx.tree(), mouse, sub_cell) else {
+    let Some(plan) = terminal_mouse_forward_plan_for_hit(ctx.tree(), hit, mouse, sub_cell) else {
         return false;
     };
     capture_press(ctx, plan);

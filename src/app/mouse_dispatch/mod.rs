@@ -83,6 +83,13 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
     fn forward_terminal_mouse(&mut self, _mouse: MouseEvent) -> bool {
         false
     }
+    fn forward_terminal_mouse_at(
+        &mut self,
+        _hit: crate::core::node::NodeId,
+        _mouse: MouseEvent,
+    ) -> bool {
+        false
+    }
     fn handle_right_click_textarea(
         &mut self,
         hit: crate::core::node::NodeId,
@@ -128,6 +135,7 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
     fn clear_selectable_widget_selections(&mut self, keep: Option<SelectionOwner>) -> bool;
 
     fn focus_for_node(&mut self, id: crate::core::node::NodeId) -> bool;
+    fn notify_focus_change(&mut self) {}
     fn handle_scrollbar_click(
         &mut self,
         target: crate::core::node::ScrollbarTarget,
@@ -245,6 +253,31 @@ fn dispatch_mouse_shared<C: Component, T: MouseDispatchCtx<C>>(
     handled || command_chord_dirty || link_hover_dirty
 }
 
+fn dispatch_with_click_through_skipped<C: Component, T: MouseDispatchCtx<C>>(
+    ctx: &mut T,
+    mouse: MouseEvent,
+) -> bool {
+    let prev = ctx.tree().skip_click_through();
+    ctx.tree_mut().set_skip_click_through(true);
+    let dirty = dispatch_mouse_inner(ctx, mouse);
+    ctx.tree_mut().set_skip_click_through(prev);
+    dirty
+}
+
+fn dispatch_deferred_click_through<C: Component, T: MouseDispatchCtx<C>>(
+    ctx: &mut T,
+    down_mouse: MouseEvent,
+    up_mouse: MouseEvent,
+) -> bool {
+    let prev = ctx.tree().skip_click_through();
+    ctx.tree_mut().set_skip_click_through(true);
+    let down_dirty = dispatch_mouse_inner(ctx, down_mouse);
+    ctx.notify_focus_change();
+    let up_dirty = dispatch_mouse_inner(ctx, up_mouse);
+    ctx.tree_mut().set_skip_click_through(prev);
+    down_dirty || up_dirty
+}
+
 fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
     ctx: &mut T,
     mouse: MouseEvent,
@@ -259,6 +292,20 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
     #[cfg(feature = "terminal")]
     if terminal_right::consume_terminal_right_gesture(ctx, mouse) {
         return true;
+    }
+    if matches!(mouse.kind, MouseKind::Down(MouseButton::Left)) {
+        ctx.mouse_state().click_through_left_gesture = false;
+    } else if ctx.mouse_state().click_through_left_gesture && !ctx.tree().skip_click_through() {
+        match mouse.kind {
+            MouseKind::Drag(MouseButton::Left) => {
+                return dispatch_with_click_through_skipped(ctx, mouse);
+            }
+            MouseKind::Up(MouseButton::Left) => {
+                ctx.mouse_state().click_through_left_gesture = false;
+                return dispatch_with_click_through_skipped(ctx, mouse);
+            }
+            _ => {}
+        }
     }
     let x = mouse.x;
     let y = mouse.y;
@@ -284,6 +331,18 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
         return result;
     }
 
+    if ctx.mouse_state().pending_click_through.is_some() && !ctx.tree().skip_click_through() {
+        match mouse.kind {
+            MouseKind::Drag(MouseButton::Left) => return false,
+            MouseKind::Up(MouseButton::Left) => {
+                if let Some(down_mouse) = ctx.mouse_state().pending_click_through.take() {
+                    return dispatch_deferred_click_through(ctx, down_mouse, adjusted_mouse);
+                }
+            }
+            _ => {}
+        }
+    }
+
     if let Some(result) = transition_pan_view_drag(ctx, &mouse, x, y) {
         return result;
     }
@@ -301,10 +360,18 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
         return drag_dirty;
     }
 
-    if matches!(mouse.kind, MouseKind::Up(button) if button != MouseButton::Right)
-        && ctx.forward_terminal_mouse(mouse)
-    {
-        return true;
+    if matches!(mouse.kind, MouseKind::Up(button) if button != MouseButton::Right) {
+        let prev = ctx.tree().skip_click_through();
+        if is_up {
+            ctx.tree_mut().set_skip_click_through(true);
+        }
+        let forwarded = ctx.forward_terminal_mouse(mouse);
+        if is_up {
+            ctx.tree_mut().set_skip_click_through(prev);
+        }
+        if forwarded {
+            return true;
+        }
     }
 
     if let Some(result) = transition_overlay_click(ctx, &mouse, x, y) {
@@ -352,7 +419,55 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
         return hover_dirty;
     }
 
+    // Any left-button release reaching this point did not complete a click-through region's drag,
+    // so skip click-through regions when matching the release against the target below.
+    let prev_skip = ctx.tree().skip_click_through();
+    if is_up && !prev_skip {
+        ctx.tree_mut().set_skip_click_through(true);
+    }
+    let result = dispatch_left_button_event(ctx, mouse, adjusted_mouse, x, y, hover_dirty);
+    if is_up && !prev_skip {
+        ctx.tree_mut().set_skip_click_through(prev_skip);
+    }
+    result
+}
+
+fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
+    ctx: &mut T,
+    mouse: MouseEvent,
+    adjusted_mouse: MouseEvent,
+    x: u16,
+    y: u16,
+    hover_dirty: bool,
+) -> bool {
+    let is_down = matches!(mouse.kind, MouseKind::Down(MouseButton::Left));
+    let is_up = matches!(mouse.kind, MouseKind::Up(MouseButton::Left));
+
     let (hit_before_resolve, scrollbar_target) = transition_hit_test_and_scrollbar(ctx, x, y);
+
+    let hit = hit_before_resolve
+        .map(|id| mouse::resolve_left_click_target(ctx.tree(), id, x, y, mouse.mods));
+
+    if is_down
+        && !ctx.tree().skip_click_through()
+        && let Some(hit_id) = hit
+        && let Some(accepts_drag) = match &ctx.tree().node(hit_id).kind {
+            NodeKind::MouseRegion(region) if region.enabled && region.click_through => {
+                Some(region.accepts_drag_press(MouseButton::Left, mouse.mods))
+            }
+            _ => None,
+        }
+    {
+        ctx.mouse_state().mouse_region_drag = None;
+        if accepts_drag {
+            ctx.mouse_state().mouse_region_drag =
+                pending_mouse_region_drag(ctx.tree(), hit_id, MouseButton::Left, x, y);
+            ctx.mouse_state().pending_click_through = Some(adjusted_mouse);
+            return hover_dirty;
+        }
+        ctx.mouse_state().click_through_left_gesture = true;
+        return dispatch_with_click_through_skipped(ctx, adjusted_mouse) || hover_dirty;
+    }
 
     let selection_dirty =
         transition_selection_clear(ctx, is_down, hit_before_resolve, scrollbar_target);
@@ -386,9 +501,6 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
         return true;
     }
 
-    let hit = hit_before_resolve
-        .map(|id| mouse::resolve_left_click_target(ctx.tree(), id, x, y, mouse.mods));
-
     if is_down
         && let Some(target) = scrollbar_target
         && ctx.handle_scrollbar_click(target, x, y)
@@ -400,6 +512,7 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
         if is_up {
             let state = ctx.mouse_state();
             state.left_down_node = None;
+            state.left_down_frame_label = None;
             state.left_down_pos = None;
             state.pending_drag_source = None;
         }
@@ -408,6 +521,7 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
 
     if is_down {
         ctx.mouse_state().left_down_node = Some(hit);
+        ctx.mouse_state().left_down_frame_label = None;
     }
 
     let mut dirty = selection_dirty;
@@ -426,6 +540,8 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
 
     if is_down {
         let actions = mouse::gather_hit_actions(ctx.tree(), hit, x, y, mouse.mods);
+        ctx.mouse_state().left_down_frame_label =
+            actions.frame_label_click.as_ref().map(|click| click.target);
         emit_bubbling_mouse_down(ctx.tree(), hit, adjusted_mouse);
         if terminal_link_down {
             return true;
@@ -591,6 +707,22 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         }
     }
 
+    fn forward_terminal_mouse_at(
+        &mut self,
+        hit: crate::core::node::NodeId,
+        mouse: MouseEvent,
+    ) -> bool {
+        #[cfg(feature = "terminal")]
+        {
+            self.forward_terminal_mouse_at(hit, mouse)
+        }
+        #[cfg(not(feature = "terminal"))]
+        {
+            let _ = (hit, mouse);
+            false
+        }
+    }
+
     fn handle_right_click_textarea(
         &mut self,
         hit: crate::core::node::NodeId,
@@ -682,6 +814,10 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
 
     fn focus_for_node(&mut self, id: crate::core::node::NodeId) -> bool {
         AppRunner::<C>::focus_for_node(self, id)
+    }
+
+    fn notify_focus_change(&mut self) {
+        AppRunner::<C>::notify_focus_change(self);
     }
 
     fn handle_scrollbar_click(

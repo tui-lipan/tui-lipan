@@ -2222,6 +2222,18 @@ fn render_frame_node(
         label.focus_style = label
             .focus_style
             .map(|style| resolve_base_style(theme, style));
+        label.hover_style = label
+            .hover_style
+            .map(|style| resolve_base_style(theme, style));
+        for segment in &mut label.segments {
+            segment.style = segment.style.map(|style| resolve_base_style(theme, style));
+            segment.focus_style = segment
+                .focus_style
+                .map(|style| resolve_base_style(theme, style));
+            segment.hover_style = segment
+                .hover_style
+                .map(|style| resolve_base_style(theme, style));
+        }
     }
     themed_props.header.focus_style = themed_props
         .header
@@ -2276,6 +2288,17 @@ fn render_frame_node(
     } else {
         Some(node.id) == state.ctx.hovered
     };
+    let hovered_label = (Some(node.id) == state.ctx.hovered)
+        .then_some(())
+        .and(state.ctx.mouse_pos)
+        .and_then(|(mx, my)| {
+            crate::widgets::internal::frame_label_hover_target_in_geometry(
+                &themed_props,
+                geometry,
+                mx as i16,
+                my as i16,
+            )
+        });
     let terminal_bg = state.ctx.terminal_bg.map(from_ratatui_color);
     render_frame(
         state.f,
@@ -2284,6 +2307,7 @@ fn render_frame_node(
         FrameRenderCtx {
             active,
             is_hovered,
+            hovered_label,
             clip_rect: clip_bounds,
             terminal_bg,
         },

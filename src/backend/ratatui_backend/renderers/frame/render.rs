@@ -4,20 +4,24 @@ use ratatui::text::{Line, Span};
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, border_horizontal_char, clear_fg_preserve_bg_clipped, fill_rect_clipped_style,
-    render_line_clipped, richtext_to_spans, style_paints_bg, style_uses_backdrop_bg,
-    to_ratatui_border_set, to_ratatui_color, to_ratatui_style, to_ratatui_style_with_terminal_bg,
-    truncate_spans,
+    render_line_clipped, style_paints_bg, style_uses_backdrop_bg, to_ratatui_border_set,
+    to_ratatui_color, to_ratatui_style, to_ratatui_style_with_terminal_bg, truncate_spans,
 };
 use crate::backend::ratatui_backend::renderers::frame::utils::build_tabs_line;
 use crate::style::{Color, Edge, Paint, Rect, Style};
 use crate::widgets::TabEdge;
-use crate::widgets::internal::{FrameGeometry, FrameProps};
+use crate::widgets::internal::{
+    FrameGeometry, FrameLabelEdge, FrameLabelSlot, FrameLabelTarget, FrameProps, LabelAlignment,
+    LaidOutLabelPiece, LaidOutLabelSlot, layout_plain_label_row, layout_tabs_label_row,
+    resolve_label_span_style,
+};
 use crate::widgets::{BorderLabels, FrameLabel};
 use crate::widgets::{BorderMergeMode, DecorationGlyph, DecorationPlacement, EdgeDecoration};
 
 pub(crate) struct FrameRenderCtx {
     pub active: bool,
     pub is_hovered: bool,
+    pub hovered_label: Option<FrameLabelTarget>,
     pub clip_rect: Option<Rect>,
     pub terminal_bg: Option<Color>,
 }
@@ -79,12 +83,14 @@ fn render_plain_frame_header(
     render_border_labels(
         f.buffer_mut(),
         &BorderLabelsRender {
+            edge: FrameLabelEdge::Header,
             x: header_rect.x as i32,
             y: header_rect.y as i32,
             width: header_rect.w as i32,
             labels: &props.header,
             block_style,
             active: ctx.active,
+            hovered_label: ctx.hovered_label,
             fill_char: " ",
             clip_rect: ctx.clip_rect,
             terminal_bg: ctx.terminal_bg,
@@ -656,6 +662,7 @@ fn draw_symbol_rect(
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn resolve_label_style(
     block_style: Style,
     group: &BorderLabels,
@@ -677,167 +684,108 @@ pub(crate) fn resolve_label_style(
     style
 }
 
-fn label_spans<'a>(
-    label: &'a FrameLabel,
-    group: &BorderLabels,
-    block_style: Style,
-    active: bool,
-    fill_char: &str,
-    terminal_bg: Option<Color>,
-) -> Vec<Span<'a>> {
-    let style = resolve_label_style(block_style, group, label, active);
-    let padding_style = to_ratatui_style_with_terminal_bg(block_style, terminal_bg);
-    let mut spans = Vec::new();
-    if group.padding.left > 0 {
-        spans.push(Span::styled(
-            fill_char.repeat(group.padding.left as usize),
-            padding_style,
-        ));
-    }
-    spans.extend(richtext_to_spans(&label.content, style));
-    if group.padding.right > 0 {
-        spans.push(Span::styled(
-            fill_char.repeat(group.padding.right as usize),
-            padding_style,
-        ));
-    }
-    spans
-}
-
-fn spans_width(spans: &[Span<'_>]) -> usize {
-    spans
-        .iter()
-        .map(|span| unicode_width::UnicodeWidthStr::width(span.content.as_ref()))
-        .sum()
-}
-
 struct BorderLabelsRender<'a> {
+    edge: FrameLabelEdge,
     x: i32,
     y: i32,
     width: i32,
     labels: &'a BorderLabels,
     block_style: Style,
     active: bool,
+    hovered_label: Option<FrameLabelTarget>,
     fill_char: &'a str,
     clip_rect: Option<Rect>,
     terminal_bg: Option<Color>,
 }
 
-fn render_border_labels(buf: &mut Buffer, render: &BorderLabelsRender<'_>) {
-    let BorderLabelsRender {
-        x,
-        y,
-        width,
-        labels,
-        block_style,
-        active,
-        fill_char,
-        clip_rect,
-        terminal_bg,
-    } = render;
-    if *width <= 0 || !labels.has_labels() {
+fn slot_label(labels: &BorderLabels, slot: FrameLabelSlot) -> Option<&FrameLabel> {
+    match slot {
+        FrameLabelSlot::Left => labels.left.as_ref(),
+        FrameLabelSlot::Center => labels.center.as_ref(),
+        FrameLabelSlot::Right => labels.right.as_ref(),
+    }
+}
+
+fn render_laid_out_slot(
+    buf: &mut Buffer,
+    slot: &LaidOutLabelSlot,
+    render: &BorderLabelsRender<'_>,
+) {
+    let Some(label) = slot_label(render.labels, slot.slot) else {
+        return;
+    };
+    if slot.pieces.is_empty() || slot.budget == 0 {
         return;
     }
 
-    let left = labels
-        .left
-        .as_ref()
-        .filter(|label| !label.content.is_empty())
-        .map(|label| {
-            label_spans(
-                label,
-                labels,
-                *block_style,
-                *active,
-                fill_char,
-                *terminal_bg,
-            )
-        });
-    let center = labels
-        .center
-        .as_ref()
-        .filter(|label| !label.content.is_empty())
-        .map(|label| {
-            label_spans(
-                label,
-                labels,
-                *block_style,
-                *active,
-                fill_char,
-                *terminal_bg,
-            )
-        });
-    let right = labels
-        .right
-        .as_ref()
-        .filter(|label| !label.content.is_empty())
-        .map(|label| {
-            label_spans(
-                label,
-                labels,
-                *block_style,
-                *active,
-                fill_char,
-                *terminal_bg,
-            )
-        });
-
-    let left_w = left.as_ref().map_or(0, |spans| spans_width(spans));
-    let right_w = right.as_ref().map_or(0, |spans| spans_width(spans));
-    let available = *width as usize;
-
-    let (left_budget, right_budget) = if left.is_some() && right.is_some() {
-        if left_w.saturating_add(right_w) <= available {
-            (left_w, right_w)
-        } else {
-            let left_budget = available.div_ceil(2);
-            (left_budget, available.saturating_sub(left_budget))
+    let padding_style = to_ratatui_style_with_terminal_bg(render.block_style, render.terminal_bg);
+    let mut spans: Vec<Span<'_>> = Vec::with_capacity(slot.pieces.len());
+    for piece in &slot.pieces {
+        match *piece {
+            LaidOutLabelPiece::Padding { width, .. } => {
+                spans.push(Span::styled(render.fill_char.repeat(width), padding_style));
+            }
+            LaidOutLabelPiece::Span {
+                span_idx, byte_end, ..
+            } => {
+                let Some(src) = label.content.spans.get(span_idx) else {
+                    continue;
+                };
+                let style = resolve_label_span_style(
+                    render.block_style,
+                    render.labels,
+                    label,
+                    slot.edge,
+                    slot.slot,
+                    span_idx,
+                    render.active,
+                    render.hovered_label,
+                );
+                spans.push(Span::styled(
+                    &src.content[..byte_end],
+                    to_ratatui_style(style),
+                ));
+            }
+            LaidOutLabelPiece::Ellipsis { span_idx, .. } => {
+                let style = match span_idx {
+                    Some(idx) => to_ratatui_style(resolve_label_span_style(
+                        render.block_style,
+                        render.labels,
+                        label,
+                        slot.edge,
+                        slot.slot,
+                        idx,
+                        render.active,
+                        render.hovered_label,
+                    )),
+                    None => spans.last().map(|s| s.style).unwrap_or_default(),
+                };
+                spans.push(Span::styled("…", style));
+            }
         }
-    } else {
-        (
-            left_w.min(available),
-            right_w.min(available.saturating_sub(left_w.min(available))),
-        )
-    };
-    let center_budget = available.saturating_sub(left_budget.saturating_add(right_budget));
+    }
 
-    if let Some(spans) = left {
-        let line = Line::from(truncate_spans(
-            spans,
-            left_budget.min(u16::MAX as usize) as u16,
-        ))
-        .left_aligned();
-        render_line_clipped(buf, *x, *y, left_budget as i32, &line, *clip_rect);
-    }
-    if let Some(spans) = center {
-        let line = Line::from(truncate_spans(
-            spans,
-            center_budget.min(u16::MAX as usize) as u16,
-        ))
-        .centered();
-        render_line_clipped(
-            buf,
-            x.saturating_add(left_budget as i32),
-            *y,
-            center_budget as i32,
-            &line,
-            *clip_rect,
-        );
-    }
-    if let Some(spans) = right {
-        let line = Line::from(truncate_spans(
-            spans,
-            right_budget.min(u16::MAX as usize) as u16,
-        ))
-        .right_aligned();
-        render_line_clipped(
-            buf,
-            x.saturating_add(*width).saturating_sub(right_budget as i32),
-            *y,
-            right_budget as i32,
-            &line,
-            *clip_rect,
-        );
+    let line = Line::from(spans);
+    let line = match slot.alignment {
+        LabelAlignment::Left => line.left_aligned(),
+        LabelAlignment::Center => line.centered(),
+        LabelAlignment::Right => line.right_aligned(),
+    };
+    render_line_clipped(
+        buf,
+        slot.x,
+        slot.y,
+        slot.budget as i32,
+        &line,
+        render.clip_rect,
+    );
+}
+
+fn render_border_labels(buf: &mut Buffer, render: &BorderLabelsRender<'_>) {
+    let slots =
+        layout_plain_label_row(render.edge, render.labels, render.x, render.y, render.width);
+    for slot in &slots {
+        render_laid_out_slot(buf, slot, render);
     }
 }
 
@@ -849,119 +797,61 @@ fn render_border_tabs(
     props: &FrameProps,
     render: &BorderLabelsRender<'_>,
 ) -> bool {
-    let BorderLabelsRender {
-        x,
-        y,
-        width,
-        labels,
-        block_style,
-        active,
-        fill_char,
-        clip_rect,
-        terminal_bg,
-    } = render;
     let Some(tabs) = build_tabs_line(
         props,
-        labels,
-        *block_style,
-        *active,
-        (*width).max(0).min(u16::MAX as i32) as u16,
+        render.labels,
+        render.block_style,
+        render.active,
+        render.width.max(0).min(u16::MAX as i32) as u16,
     ) else {
         return false;
     };
 
-    let left = labels
-        .left
-        .as_ref()
-        .filter(|label| !label.content.is_empty())
-        .map(|label| {
-            label_spans(
-                label,
-                labels,
-                *block_style,
-                *active,
-                fill_char,
-                *terminal_bg,
-            )
-        });
-    let right = labels
-        .right
-        .as_ref()
-        .filter(|label| !label.content.is_empty())
-        .map(|label| {
-            label_spans(
-                label,
-                labels,
-                *block_style,
-                *active,
-                fill_char,
-                *terminal_bg,
-            )
-        });
-    let left_w = left.as_ref().map_or(0, |spans| spans_width(spans));
-    let right_w = right.as_ref().map_or(0, |spans| spans_width(spans));
-    let available = (*width).max(0) as usize;
-    let has_left = left.is_some();
-    let has_right = right.is_some();
-    let left_separator = has_left && labels.padding.right == 0;
-    let right_separator = has_right && labels.padding.left == 0;
-    let separator_count = usize::from(left_separator) + usize::from(right_separator);
-    let label_budget = available.saturating_sub(separator_count);
-    let left_budget = left_w.min(label_budget);
-    let right_budget = right_w.min(label_budget.saturating_sub(left_budget));
-    let tabs_budget = label_budget.saturating_sub(left_budget + right_budget);
-    let separator_style = to_ratatui_style_with_terminal_bg(*block_style, *terminal_bg);
+    let laid_out =
+        layout_tabs_label_row(render.edge, render.labels, render.x, render.y, render.width);
+    let separator_style = to_ratatui_style_with_terminal_bg(render.block_style, render.terminal_bg);
 
-    if let Some(spans) = left.as_ref() {
-        let line = Line::from(truncate_spans(
-            spans.clone(),
-            left_budget.min(u16::MAX as usize) as u16,
-        ))
-        .left_aligned();
-        render_line_clipped(buf, *x, *y, left_budget as i32, &line, *clip_rect);
-        if left_separator {
+    if let Some(left) = &laid_out.left {
+        render_laid_out_slot(buf, left, render);
+        if let Some(sep_x) = laid_out.left_separator_x {
             render_line_clipped(
                 buf,
-                (*x).saturating_add(left_budget as i32),
-                *y,
+                sep_x,
+                render.y,
                 1,
-                &Line::from(Span::styled(fill_char.to_owned(), separator_style)),
-                *clip_rect,
+                &Line::from(Span::styled(render.fill_char.to_owned(), separator_style)),
+                render.clip_rect,
             );
         }
     }
 
-    let tabs_x = (*x)
-        .saturating_add(left_budget as i32)
-        .saturating_add(i32::from(left_separator));
-    if tabs_budget > 0 {
+    if laid_out.tabs_budget > 0 {
         let line = Line::from(truncate_spans(
             tabs.spans,
-            tabs_budget.min(u16::MAX as usize) as u16,
+            laid_out.tabs_budget.min(u16::MAX as usize) as u16,
         ));
-        render_line_clipped(buf, tabs_x, *y, tabs_budget as i32, &line, *clip_rect);
+        render_line_clipped(
+            buf,
+            laid_out.tabs_x,
+            render.y,
+            laid_out.tabs_budget as i32,
+            &line,
+            render.clip_rect,
+        );
     }
 
-    if let Some(spans) = right.as_ref() {
-        let right_x = (*x)
-            .saturating_add(*width)
-            .saturating_sub(right_budget as i32);
-        if right_separator {
+    if let Some(right) = &laid_out.right {
+        if let Some(sep_x) = laid_out.right_separator_x {
             render_line_clipped(
                 buf,
-                right_x.saturating_sub(1),
-                *y,
+                sep_x,
+                render.y,
                 1,
-                &Line::from(Span::styled(fill_char.to_owned(), separator_style)),
-                *clip_rect,
+                &Line::from(Span::styled(render.fill_char.to_owned(), separator_style)),
+                render.clip_rect,
             );
         }
-        let line = Line::from(truncate_spans(
-            spans.clone(),
-            right_budget.min(u16::MAX as usize) as u16,
-        ))
-        .right_aligned();
-        render_line_clipped(buf, right_x, *y, right_budget as i32, &line, *clip_rect);
+        render_laid_out_slot(buf, right, render);
     }
 
     true
@@ -1143,23 +1033,27 @@ fn render_border_frame(
     let line_width = right.saturating_sub(left).saturating_sub(1);
     let label_style = border_label_base_style(block_style, gradient.is_some());
     let header_render = BorderLabelsRender {
+        edge: FrameLabelEdge::Header,
         x: left + 1,
         y: top,
         width: line_width,
         labels: &props.header,
         block_style: label_style,
         active: ctx.active,
+        hovered_label: ctx.hovered_label,
         fill_char: h_char,
         clip_rect: ctx.clip_rect,
         terminal_bg: ctx.terminal_bg,
     };
     let footer_render = BorderLabelsRender {
+        edge: FrameLabelEdge::Footer,
         x: left + 1,
         y: bottom,
         width: line_width,
         labels: &props.footer,
         block_style: label_style,
         active: ctx.active,
+        hovered_label: ctx.hovered_label,
         fill_char: b_char,
         clip_rect: ctx.clip_rect,
         terminal_bg: ctx.terminal_bg,
@@ -1217,12 +1111,14 @@ fn render_plain_frame_footer(
     render_border_labels(
         f.buffer_mut(),
         &BorderLabelsRender {
+            edge: FrameLabelEdge::Footer,
             x: footer_rect.x as i32,
             y: footer_rect.y as i32,
             width: footer_rect.w as i32,
             labels: &props.footer,
             block_style,
             active: ctx.active,
+            hovered_label: ctx.hovered_label,
             fill_char: " ",
             clip_rect: ctx.clip_rect,
             terminal_bg: ctx.terminal_bg,
@@ -1276,12 +1172,14 @@ fn render_compact_frame(
     let label_x = rect.x as i32 + cap_left as i32;
     let label_width = rect.w as i32 - cap_left as i32 - cap_right as i32;
     let header_render = BorderLabelsRender {
+        edge: FrameLabelEdge::Header,
         x: label_x,
         y: rect.y as i32,
         width: label_width,
         labels: &props.header,
         block_style,
         active: ctx.active,
+        hovered_label: ctx.hovered_label,
         fill_char: dash,
         clip_rect: ctx.clip_rect,
         terminal_bg: ctx.terminal_bg,
@@ -1294,12 +1192,14 @@ fn render_compact_frame(
         render_border_labels(
             buf,
             &BorderLabelsRender {
+                edge: FrameLabelEdge::Footer,
                 x: label_x,
                 y: rect.y as i32,
                 width: label_width,
                 labels: &props.footer,
                 block_style,
                 active: ctx.active,
+                hovered_label: ctx.hovered_label,
                 fill_char: dash,
                 clip_rect: ctx.clip_rect,
                 terminal_bg: ctx.terminal_bg,
@@ -1317,12 +1217,14 @@ fn render_compact_frame(
         render_border_labels(
             buf,
             &BorderLabelsRender {
+                edge: FrameLabelEdge::Footer,
                 x: label_x,
                 y: rect.y as i32,
                 width: label_width,
                 labels: &footer_right,
                 block_style,
                 active: ctx.active,
+                hovered_label: ctx.hovered_label,
                 fill_char: dash,
                 clip_rect: ctx.clip_rect,
                 terminal_bg: ctx.terminal_bg,
@@ -1381,6 +1283,7 @@ mod tests {
                         &FrameRenderCtx {
                             active: false,
                             is_hovered: false,
+                            hovered_label: None,
                             clip_rect: None,
                             terminal_bg: None,
                         },
@@ -1446,6 +1349,7 @@ mod tests {
                     &FrameRenderCtx {
                         active: false,
                         is_hovered: false,
+                        hovered_label: None,
                         clip_rect: Some(Rect {
                             x: 2,
                             y: 0,

@@ -440,9 +440,21 @@ impl<C: Component> AppRunner<C> {
             .map(|source_line| HoverPaintTarget::DocumentViewDiffSeparator { source_line })
     }
 
+    fn frame_label_hover_target(&self, id: NodeId, x: u16, y: u16) -> Option<HoverPaintTarget> {
+        let node = self.core.tree.node(id);
+        let NodeKind::Frame(frame) = &node.kind else {
+            return None;
+        };
+        crate::widgets::internal::frame_label_hover_paint_target_at(
+            frame, node.rect, x as i16, y as i16,
+        )
+        .map(HoverPaintTarget::FrameLabel)
+    }
+
     fn hover_paint_target(&self, id: NodeId, x: u16, y: u16) -> Option<HoverPaintTarget> {
         match self.core.tree.node(id).kind {
             NodeKind::DraggableTabBar(_) => self.draggable_tab_bar_hover_target(id, x, y),
+            NodeKind::Frame(_) => self.frame_label_hover_target(id, x, y),
             NodeKind::TextArea(_) => self.text_area_hover_target(id, x, y),
             NodeKind::DocumentView(_) => self.document_view_hover_target(id, x, y),
             _ => None,
@@ -680,6 +692,22 @@ impl<C: Component> AppRunner<C> {
         self.forward_terminal_mouse_ticks(mouse, 1)
     }
 
+    #[cfg(feature = "terminal")]
+    pub(crate) fn forward_terminal_mouse_at(&mut self, hit: NodeId, mouse: MouseEvent) -> bool {
+        if consume_terminal_focus_gesture(&mut self.mouse, mouse.kind) {
+            return true;
+        }
+        let Some(plan) = terminal_mouse_forward_plan_for_hit(
+            &self.core.tree,
+            hit,
+            mouse,
+            self.mouse.sub_cell.get(),
+        ) else {
+            return false;
+        };
+        self.apply_terminal_mouse_forward(plan, mouse, 1)
+    }
+
     /// Forward a mouse event to a tracking terminal, replaying it `ticks` times.
     ///
     /// Only wheel events arrive with `ticks > 1`: the runner coalesces a burst of same-direction
@@ -700,6 +728,16 @@ impl<C: Component> AppRunner<C> {
         else {
             return false;
         };
+        self.apply_terminal_mouse_forward(plan, mouse, ticks)
+    }
+
+    #[cfg(feature = "terminal")]
+    fn apply_terminal_mouse_forward(
+        &mut self,
+        plan: TerminalMouseForward,
+        mouse: MouseEvent,
+        ticks: u16,
+    ) -> bool {
         // A press the child gets is a click on the terminal, so it ends a Shift+drag selection
         // there as a host terminal's does; otherwise only Esc would clear it.
         if matches!(mouse.kind, MouseKind::Down(_)) {
@@ -1066,6 +1104,14 @@ impl<C: Component> AppRunner<C> {
                 }
                 false
             }
+            NodeKind::Frame(frame) if frame.has_hoverable_labels() => {
+                let target = self.frame_label_hover_target(id, x, y);
+                if target != self.mouse.hover_paint_target {
+                    self.mouse.hover_paint_target = target;
+                    return true;
+                }
+                false
+            }
             _ => false,
         }
     }
@@ -1281,8 +1327,26 @@ pub(crate) fn terminal_mouse_forward_plan(
         return None;
     }
 
-    let hit = tree.hit_test(mouse.x as i16, mouse.y as i16)?;
-    if !tree.is_valid(hit) {
+    let hit = match mouse.kind {
+        MouseKind::Down(button @ (MouseButton::Right | MouseButton::Middle))
+        | MouseKind::Drag(button @ (MouseButton::Right | MouseButton::Middle))
+        | MouseKind::Up(button @ (MouseButton::Right | MouseButton::Middle)) => {
+            tree.secondary_hit_test(mouse.x as i16, mouse.y as i16, button, mouse.mods)?
+        }
+        _ => tree.hit_test(mouse.x as i16, mouse.y as i16)?,
+    };
+    terminal_mouse_forward_plan_for_hit(tree, hit, mouse, sub_cell)
+}
+
+#[cfg(feature = "terminal")]
+pub(crate) fn terminal_mouse_forward_plan_for_hit(
+    tree: &crate::core::node::NodeTree,
+    hit: NodeId,
+    mouse: MouseEvent,
+    sub_cell: Option<(u16, u16)>,
+) -> Option<TerminalMouseForward> {
+    // Shift is the escape hatch for local selection over a tracking terminal.
+    if mouse.mods.shift || !tree.is_valid(hit) {
         return None;
     }
     // Right presses retain their owner through release. Other events are picked
