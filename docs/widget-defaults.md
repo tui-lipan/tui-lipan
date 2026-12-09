@@ -772,6 +772,7 @@ Source: `src/widgets/pan_view/mod.rs` (`PanView`).
 | `clamp` | `true` |
 | `center_content` | `false` |
 | `fill_content` | `false` |
+| `fit_content` | `false` |
 | `free_pan_margin` | `None` |
 | `drag_to_pan` | `true` |
 | `wheel_to_pan` | `true` |

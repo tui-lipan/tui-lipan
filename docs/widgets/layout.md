@@ -617,6 +617,7 @@ Single-child two-dimensional viewport for wide/tall content such as diagrams.
 |------|------|-------------|
 | `child` | `impl Into<Element>` | Content rendered at its natural size |
 | `fill_content` | `bool` | Give the child at least the viewport width and height (default `false`) |
+| `fit_content` | `bool` | Give the child exactly the viewport width and height, so the view only clips and offsets it (default `false`) |
 | `offset` | `(i32, i32)` | Controlled `(x, y)` pan offset; negative offsets are allowed when unclamped |
 | `on_pan` | `Callback<PanEvent>` | Fired after drag or keyboard panning changes the offset |
 | `clamp` | `bool` | Clamp offsets to content bounds (default `true`) |

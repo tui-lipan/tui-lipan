@@ -222,6 +222,7 @@ pub struct PanView {
     pub(crate) clamp: bool,
     pub(crate) center_content: bool,
     pub(crate) fill_content: bool,
+    pub(crate) fit_content: bool,
     pub(crate) free_pan_margin: Option<(u16, u16)>,
     pub(crate) drag_to_pan: bool,
     pub(crate) wheel_to_pan: bool,
@@ -245,6 +246,7 @@ impl Default for PanView {
             clamp: true,
             center_content: false,
             fill_content: false,
+            fit_content: false,
             free_pan_margin: None,
             drag_to_pan: true,
             wheel_to_pan: true,
@@ -289,6 +291,15 @@ impl PanView {
     /// Larger content remains pannable. By default the child uses its measured dimensions.
     pub fn fill_content(mut self, enabled: bool) -> Self {
         self.fill_content = enabled;
+        self
+    }
+
+    /// Allocate the child exactly the viewport on each axis, whatever it measures.
+    ///
+    /// The view then only clips and offsets its child: a frame inside truncates its border labels
+    /// rather than growing past the viewport. Takes precedence over [`PanView::fill_content`].
+    pub fn fit_content(mut self, enabled: bool) -> Self {
+        self.fit_content = enabled;
         self
     }
 
@@ -424,6 +435,7 @@ impl crate::layout::hash::LayoutHash for PanView {
         self.clamp.hash(hasher);
         self.center_content.hash(hasher);
         self.fill_content.hash(hasher);
+        self.fit_content.hash(hasher);
         self.free_pan_margin.hash(hasher);
         self.drag_to_pan.hash(hasher);
         self.wheel_to_pan.hash(hasher);
