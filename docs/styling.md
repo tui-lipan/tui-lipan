@@ -289,6 +289,7 @@ the sentinel match:
 | `Color::to_rgb_or(fallback)` | Returns RGB or resolves against the supplied fallback `Color` |
 | `Style::resolved_fg()` / `Style::resolved_bg()` | Extracts an optional channel color without compositing alpha |
 | `Theme::concretize_backdrop(host_bg)` | Preserves a concrete backdrop, otherwise prefers the host background and then the panel surface |
+| `Theme::scrim(host_bg)` | Color to fade content toward behind a modal: the backdrop on dark themes, a darkened backdrop on light ones |
 
 Named colors: `Black`, `Red`, `Green`, `Yellow`, `Blue`, `Magenta`, `Cyan`, `White`, `Gray`, `DarkGray`, `LightRed`, `LightGreen`, `LightYellow`, `LightBlue`, `LightMagenta`, `LightCyan`.
 

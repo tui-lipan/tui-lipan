@@ -206,7 +206,11 @@ pub(crate) fn apply_color_transforms_to_cell(
             cell.bg
         };
         let (bg, dim) = transform_ratatui_color(bg_source, transform, terminal_bg, true);
-        cell.bg = bg;
+        // A transparent cell the transform leaves at the terminal's own background stays
+        // transparent, rather than turning into an opaque copy of that color.
+        if !(cell.bg == RColor::Reset && Some(bg) == terminal_bg) {
+            cell.bg = bg;
+        }
         dim_cell |= dim;
     }
     if let Some(transform) = fg_transform {
@@ -287,7 +291,11 @@ pub(crate) fn apply_effect_style_clipped(
                     let mut dim_cell = false;
                     if let Some(bg) = bg_source {
                         let (tinted, dim) = cache.tint(bg, tint, alpha);
-                        cell.bg = tinted;
+                        // As in `apply_color_transforms_to_cell`: a transparent cell left at the
+                        // terminal's background stays transparent.
+                        if !(cell.bg == RColor::Reset && Some(tinted) == terminal_bg) {
+                            cell.bg = tinted;
+                        }
                         dim_cell |= dim;
                     }
                     if cell.fg != RColor::Reset {

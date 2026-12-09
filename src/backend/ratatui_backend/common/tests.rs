@@ -1198,3 +1198,54 @@ fn a_clip_limits_crt_refresh_waves_without_moving_them() {
         }
     }
 }
+
+#[test]
+fn scrim_over_a_transparent_dark_theme_dims_text_and_keeps_the_background_transparent() {
+    use crate::style::{Style, Theme};
+
+    let host_bg = Color::Rgb(0x13, 0x14, 0x1a);
+    let mut theme = Theme::default();
+    theme.surface.backdrop = Color::Backdrop;
+    let scrim = theme.scrim(Some(host_bg));
+    let fade = ColorTransform::opacity_toward(0.5, scrim);
+
+    // Both ways an app dims toward the scrim; a tint takes its own path through the renderer.
+    for (api, style) in [
+        (
+            "opacity",
+            Style::new().transform_fg(fade).transform_bg(fade),
+        ),
+        ("tint", Style::new().tint_by(scrim, 0.5)),
+    ] {
+        let mut term = Terminal::new(TestBackend::new(1, 1)).unwrap();
+        term.draw(|f| {
+            let cell = f.buffer_mut().cell_mut((0, 0)).unwrap();
+            cell.fg = RColor::Rgb(200, 200, 200);
+            cell.bg = RColor::Reset;
+            apply_effect_style_clipped(
+                f,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1,
+                    h: 1,
+                },
+                style,
+                None,
+                Some(RColor::Rgb(0x13, 0x14, 0x1a)),
+            );
+            let cell = f.buffer_mut().cell((0, 0)).unwrap();
+            assert_ne!(
+                cell.fg,
+                RColor::Rgb(200, 200, 200),
+                "{api}: text should dim"
+            );
+            assert_eq!(
+                cell.bg,
+                RColor::Reset,
+                "{api}: background should stay transparent"
+            );
+        })
+        .unwrap();
+    }
+}
