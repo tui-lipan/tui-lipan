@@ -291,7 +291,11 @@ pub(crate) fn apply_effect_style_clipped(
                     let mut dim_cell = false;
                     if let Some(bg) = bg_source {
                         let (tinted, dim) = cache.tint(bg, tint, alpha);
-                        cell.bg = tinted;
+                        // As in `apply_color_transforms_to_cell`: a transparent cell left at the
+                        // terminal's background stays transparent.
+                        if !(cell.bg == RColor::Reset && Some(tinted) == terminal_bg) {
+                            cell.bg = tinted;
+                        }
                         dim_cell |= dim;
                     }
                     if cell.fg != RColor::Reset {
