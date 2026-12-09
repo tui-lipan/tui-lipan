@@ -191,6 +191,11 @@ pub trait HostServices {
         false
     }
 
+    /// The [`HostWindowId`] of the window these services belong to, on hosts that manage windows.
+    fn window_id(&self) -> Option<HostWindowId> {
+        None
+    }
+
     /// Open a new OS window described by `request`, answering with its [`HostWindowId`].
     fn open_window(&mut self, _request: WindowRequest, reply: Reply<HostWindowId>) {
         reply.answer(Err(ServiceError::Unsupported));
@@ -303,6 +308,10 @@ impl HostServices for Box<dyn HostServices> {
 
     fn supports_windows(&self) -> bool {
         (**self).supports_windows()
+    }
+
+    fn window_id(&self) -> Option<HostWindowId> {
+        (**self).window_id()
     }
 
     fn open_window(&mut self, request: WindowRequest, reply: Reply<HostWindowId>) {
@@ -667,6 +676,11 @@ impl HostServices for RecordingHost {
 
     fn supports_windows(&self) -> bool {
         true
+    }
+
+    /// The recording host is window 0; the windows it opens count up from 1.
+    fn window_id(&self) -> Option<HostWindowId> {
+        Some(HostWindowId(0))
     }
 
     fn open_window(&mut self, request: WindowRequest, reply: Reply<HostWindowId>) {

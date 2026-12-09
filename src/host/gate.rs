@@ -357,6 +357,15 @@ impl HostHandle {
         self.origin == Origin::App && self.gate.services.borrow().supports_windows()
     }
 
+    /// The [`HostWindowId`] of the window this app runs in, so another window can
+    /// [focus](Self::focus_window) it. `None` for pane callers and hosts without windows.
+    pub fn window_id(&self) -> Option<HostWindowId> {
+        if self.origin != Origin::App {
+            return None;
+        }
+        self.gate.services.borrow().window_id()
+    }
+
     /// Ask the host to open a new OS window described by `request`.
     ///
     /// The assigned [`HostWindowId`] (or [`ServiceError::Unsupported`] on terminal hosts) arrives
