@@ -67,6 +67,9 @@ pub(crate) struct HostSurfacePaint {
     pub(crate) overlays: Vec<PaintedOverlay>,
     /// Caret placed inside a split overlay: `(overlay key, surface-local position, screen position)`.
     pub(crate) overlay_cursor: Option<(OverlaySurfaceKey, Position, Position)>,
+    /// Where that caret comes to rest once its overlay's entry or exit slide ends: a cursor trail
+    /// aims here, so it does not chase the overlay while it slides.
+    pub(crate) caret_settles_at: Option<Position>,
 }
 
 /// Paint surface 0 into `f` and any eligible top-suffix overlays, animating terminal panes, and
@@ -91,6 +94,7 @@ pub(crate) fn render_host_surfaces(
         return HostSurfacePaint {
             overlays: Vec::new(),
             overlay_cursor: None,
+            caret_settles_at: None,
         };
     }
 
@@ -126,6 +130,7 @@ pub(crate) fn render_host_surfaces(
         return HostSurfacePaint {
             overlays: Vec::new(),
             overlay_cursor: None,
+            caret_settles_at: None,
         };
     }
 
@@ -212,6 +217,7 @@ pub(crate) fn render_host_surfaces(
     finish_base_surface(f, ctx, split_start, &promoted_pane_ids);
 
     let mut overlay_cursor = None;
+    let mut caret_settles_at = None;
     let mut overlays_out = Vec::with_capacity(
         painted_panes.len() + painted_rev.len() + usize::from(pixel_scroll.is_some()),
     );
@@ -219,6 +225,7 @@ pub(crate) fn render_host_surfaces(
     for (overlay_index, item) in painted_rev {
         if let Some((local, screen)) = item.cursor {
             overlay_cursor = Some((item.painted.key, local, screen));
+            caret_settles_at = Some(item.caret_settles_at.unwrap_or(screen));
         }
         overlay_indices.push(overlay_index);
         overlays_out.push(item.painted);
@@ -235,6 +242,7 @@ pub(crate) fn render_host_surfaces(
     }
     if overlay_cursor.is_none() {
         overlay_cursor = pane_cursor;
+        caret_settles_at = pane_cursor.map(|(_, _, screen)| screen);
     }
 
     // Splice promoted panes above surface 0 and below all split overlays.
@@ -254,6 +262,7 @@ pub(crate) fn render_host_surfaces(
             && let Some((local, screen)) = scroll_result.cursor
         {
             overlay_cursor = Some((scroll_result.painted.key, local, screen));
+            caret_settles_at = Some(screen);
         }
         let insert_at = if raw_insert_at == 0 {
             0
@@ -266,6 +275,7 @@ pub(crate) fn render_host_surfaces(
     HostSurfacePaint {
         overlays: overlays_out,
         overlay_cursor,
+        caret_settles_at,
     }
 }
 
@@ -339,14 +349,19 @@ fn overlay_is_invisible_noop(tree: &NodeTree, overlay: &OverlayRoot) -> bool {
     overlay_visibility(tree, overlay) <= f32::EPSILON
 }
 
-fn overlay_fractional_offset(tree: &NodeTree, overlay: &OverlayRoot) -> (f32, f32) {
-    let (sx, sy) = overlay_animation_frame(tree, overlay)
+/// How far, in cells, the overlay's entry or exit animation has slid it from where it rests.
+fn overlay_slide_fraction(tree: &NodeTree, overlay: &OverlayRoot) -> (f32, f32) {
+    overlay_animation_frame(tree, overlay)
         .filter(|(recipe, _)| recipe.slides())
         .map(|(recipe, context)| {
             let rect = tree.node(overlay.id).rect;
             recipe.slide_offset_fractional(context.progress, rect.w, rect.h)
         })
-        .unwrap_or((0.0, 0.0));
+        .unwrap_or((0.0, 0.0))
+}
+
+fn overlay_fractional_offset(tree: &NodeTree, overlay: &OverlayRoot) -> (f32, f32) {
+    let (sx, sy) = overlay_slide_fraction(tree, overlay);
     let (ax, ay) = match &tree.node(overlay.id).kind {
         NodeKind::Animated(animated) => animated.visual_position_offset(),
         _ => (0.0, 0.0),
@@ -539,6 +554,8 @@ fn subtree_fits_inside(
 struct LocalOverlayResult {
     painted: PaintedOverlay,
     cursor: Option<(Position, Position)>,
+    /// The caret's screen position once the overlay's slide ends, when it slides.
+    caret_settles_at: Option<Position>,
 }
 
 fn paint_overlay_surface(
@@ -694,6 +711,21 @@ fn paint_overlay_surface(
         clip_surface_cursor(pos, geom.origin, geom.clip, content_rect, cell_size)
             .map(|screen| (pos, screen))
     });
+    let caret_settles_at = raw_local_cursor.and_then(|pos| {
+        let (sx, sy) = overlay_slide_fraction(tree, overlay);
+        let dx = (sx * cell_size.width.max(1) as f32).round() as i32;
+        let dy = (sy * cell_size.height.max(1) as f32).round() as i32;
+        let origin = PixelPoint {
+            x: geom.origin.x - dx,
+            y: geom.origin.y - dy,
+        };
+        let clip = PixelRect {
+            x: geom.clip.x - dx,
+            y: geom.clip.y - dy,
+            ..geom.clip
+        };
+        clip_surface_cursor(pos, origin, clip, content_rect, cell_size)
+    });
 
     Some(LocalOverlayResult {
         painted: PaintedOverlay {
@@ -715,6 +747,7 @@ fn paint_overlay_surface(
             images: local_images,
         },
         cursor,
+        caret_settles_at,
     })
 }
 
@@ -1327,6 +1360,7 @@ fn paint_pane_surface(
             images: local_images,
         },
         cursor,
+        caret_settles_at: None,
     };
     let mut surfaces = Vec::with_capacity(1 + chrome.edges().count());
     surfaces.push(body);
@@ -1336,6 +1370,7 @@ fn paint_pane_surface(
         surfaces.push(LocalOverlayResult {
             painted,
             cursor: None,
+            caret_settles_at: None,
         });
     }
     Some(surfaces)
@@ -2035,6 +2070,7 @@ fn paint_scroll_surface(
             images: local_images,
         },
         cursor,
+        caret_settles_at: None,
     })
 }
 

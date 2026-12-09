@@ -351,7 +351,7 @@ impl<C: Component> AppRunner<C> {
 
     /// The focused widget (by key when it has one, so a rebuilt node is still the same widget),
     /// where it paints - its layout rectangle moved by the render-only
-    /// offsets of `Animated` wrappers and overlay slides - and its size, so the trail can tell a
+    /// offsets of `Animated` wrappers, with any overlay slide settled - and its size, so the trail can tell a
     /// caret that jumped from one its widget carried or reflowed.
     pub(in crate::app::runner) fn caret_owner(
         &self,
@@ -362,7 +362,8 @@ impl<C: Component> AppRunner<C> {
             .filter(|&id| self.core.tree.is_valid(id))?;
         let tree = &self.core.tree;
         let rect = tree.node(id).rect;
-        let (dx, dy) = crate::backend::ratatui_backend::render::node_paint_offset(tree, id).cells();
+        let (dx, dy) =
+            crate::backend::ratatui_backend::render::node_resting_paint_offset(tree, id).cells();
         Some(crate::app::cursor_trail::CaretOwner {
             id: crate::app::cursor_trail::CaretOwnerId::of(id, tree.node(id).key.as_ref()),
             origin: (i32::from(rect.x) + dx, i32::from(rect.y) + dy),
@@ -1633,9 +1634,12 @@ impl TrailPass {
         native_panes: bool,
     ) {
         {
-            let _deferred = crate::backend::ratatui_backend::common::defer_host_caret();
+            use crate::backend::ratatui_backend::common::{caret_settles_at, defer_host_caret};
+            let _deferred = defer_host_caret();
+            crate::backend::ratatui_backend::common::forget_caret_slide();
             render_whole_then(f, ctx, native_panes, |f| {
-                self.paint(f, cursor_position.get());
+                // Aim at where the caret comes to rest, not where a sliding picker carries it.
+                self.paint(f, cursor_position.get().map(caret_settles_at));
             });
         }
         if let Some(position) = cursor_position.get()

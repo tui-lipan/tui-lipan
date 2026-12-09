@@ -9,6 +9,38 @@ use crate::core::node::{NodeId, NodeTree};
 thread_local! {
     static DEFERRED: StdCell<bool> = const { StdCell::new(false) };
     static SURFACE_ORIGIN: StdCell<Option<(i32, i32)>> = const { StdCell::new(None) };
+    static SLIDE: StdCell<(i32, i32)> = const { StdCell::new((0, 0)) };
+    static PLACED_SLIDE: StdCell<(i32, i32)> = const { StdCell::new((0, 0)) };
+}
+
+/// While alive, carets placed are being carried `(dx, dy)` cells from where they rest by an
+/// overlay's entry or exit slide.
+pub(crate) struct CaretSlide {
+    previous: (i32, i32),
+}
+
+pub(crate) fn push_caret_slide(dx: i32, dy: i32) -> CaretSlide {
+    CaretSlide {
+        previous: SLIDE.replace((dx, dy)),
+    }
+}
+
+impl Drop for CaretSlide {
+    fn drop(&mut self) {
+        SLIDE.set(self.previous);
+    }
+}
+
+/// Where `caret`, placed during the paint that just ran, comes to rest once the slide carrying
+/// it ends. Call [`forget_caret_slide`] before the paint.
+pub(crate) fn caret_settles_at(caret: Position) -> Position {
+    let (dx, dy) = PLACED_SLIDE.get();
+    let settle = |at: u16, by: i32| (i32::from(at) - by).clamp(0, i32::from(u16::MAX)) as u16;
+    Position::new(settle(caret.x, dx), settle(caret.y, dy))
+}
+
+pub(crate) fn forget_caret_slide() {
+    PLACED_SLIDE.set((0, 0));
 }
 
 /// While alive, [`CursorPlacement::place`] translates surface-local cell coordinates by `(dx, dy)`
@@ -94,6 +126,7 @@ impl<'a> CursorPlacement<'a> {
         }
         if let Some(sink) = self.sink {
             sink.set(Some(position));
+            PLACED_SLIDE.set(SLIDE.get());
         }
     }
 

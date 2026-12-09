@@ -180,6 +180,7 @@ impl<C: Component> AppRunner<C> {
             // The whole tree paints: every slot with a reader on screen is read now.
             self.core.ctx.env().animations.begin_paint();
             if split_surfaces {
+                crate::backend::ratatui_backend::common::forget_caret_slide();
                 let mut painted = render_host_surfaces(
                     &mut frame,
                     ctx,
@@ -187,10 +188,12 @@ impl<C: Component> AppRunner<C> {
                     screen.cell,
                     pixel_scroll,
                 );
-                let screen_caret = painted
-                    .overlay_cursor
-                    .map(|(_, _, screen_pos)| screen_pos)
-                    .or_else(|| cursor_position.get());
+                // Aim at where the caret comes to rest, not where a sliding picker carries it.
+                let screen_caret = painted.caret_settles_at.or_else(|| {
+                    cursor_position
+                        .get()
+                        .map(crate::backend::ratatui_backend::common::caret_settles_at)
+                });
                 trail.advance_frame(screen_caret);
                 if let Some(trail_frame) = trail.painted.as_ref() {
                     if painted.overlays.is_empty()

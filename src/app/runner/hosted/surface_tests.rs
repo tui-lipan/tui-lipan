@@ -3184,3 +3184,132 @@ fn promoted_pane_inside_a_promoted_pane_keeps_its_own_surface() {
         "the inner pane moves with the page"
     );
 }
+
+/// A caret that jumps into a modal sliding into place trails straight to where the modal comes to
+/// rest. Aimed at where the slide carries it frame by frame, the trail would first shoot past to
+/// the modal's starting place and then follow it back.
+#[test]
+fn cursor_trail_aims_at_where_a_sliding_modal_comes_to_rest() {
+    use crate::app::CursorTrail;
+    use crate::widgets::{Input, Modal};
+
+    struct SlidingModalApp;
+
+    #[derive(Default)]
+    struct SlidingModalState {
+        open: bool,
+    }
+
+    impl Component for SlidingModalApp {
+        type Message = ();
+        type Properties = ();
+        type State = SlidingModalState;
+
+        fn create_state(&self, _: &()) -> SlidingModalState {
+            SlidingModalState::default()
+        }
+
+        fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+            ctx.request_focus("base-input");
+            Update::none()
+        }
+
+        fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+            ctx.state.open = true;
+            ctx.request_focus("modal-input");
+            Update::full()
+        }
+
+        fn on_key(&mut self, _: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            ctx.link().send(());
+            KeyUpdate::handled(Update::none())
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut root = ZStack::new().child(
+                VStack::new()
+                    .child(Input::new("").placeholder("base").key("base-input"))
+                    .child(Spacer::new()),
+            );
+            if ctx.state.open {
+                let rise = VisibilityAnimation::new()
+                    .enter(TransitionConfig {
+                        duration: Duration::from_millis(400),
+                        easing: Easing::Linear,
+                    })
+                    .slide(0.0, 1.0);
+                root = root.child(
+                    Modal::new()
+                        .width(Length::Px(24))
+                        .height(Length::Px(5))
+                        .frame_style(Style::new().bg(Color::Rgb(30, 34, 44)))
+                        .animation(rise)
+                        .child(Input::new("").placeholder("modal").key("modal-input")),
+                );
+            }
+            root.into()
+        }
+    }
+
+    let mut profile = HostProfile::new(40, 24, CELL);
+    profile.max_surfaces = 8;
+    profile.clock = ClockMode::Controlled;
+    let mut host = HostedApp::new(
+        App::new().cursor_trail(CursorTrail::new()),
+        SlidingModalApp,
+        (),
+        profile,
+        (),
+    )
+    .expect("mount");
+    let present = |host: &mut HostedApp<SlidingModalApp>| {
+        let mut lowest_trail_row = None;
+        let mut caret_row = None;
+        if let Some(frame) = host.frame().unwrap() {
+            for surface in &frame.surfaces {
+                if !surface
+                    .cells
+                    .rows()
+                    .flatten()
+                    .any(|cell| cell.is_transparent())
+                {
+                    continue;
+                }
+                let top = surface.origin.y / CELL.height as i32;
+                for (row, mut line) in surface.cells.rows().enumerate() {
+                    if line.any(|cell| !cell.is_transparent()) {
+                        lowest_trail_row = Some(top + row as i32);
+                    }
+                }
+            }
+            caret_row = frame.cursor.and_then(|cursor| {
+                let surface = frame.surfaces.iter().find(|s| s.id == cursor.surface)?;
+                Some(surface.origin.y / CELL.height as i32 + i32::from(cursor.row))
+            });
+            let generation = frame.generation;
+            drop(frame);
+            host.presented(generation, PresentOutcome::Presented);
+        }
+        (lowest_trail_row, caret_row)
+    };
+
+    let _ = host.advance().unwrap();
+    present(&mut host);
+    host.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(2), KeyMods::NONE)));
+    let mut lowest = None;
+    let mut settled = None;
+    for _ in 0..40 {
+        let _ = host.advance().unwrap();
+        let (trail, caret) = present(&mut host);
+        lowest = lowest.max(trail);
+        settled = caret.or(settled);
+        host.advance_clock(Duration::from_millis(20));
+    }
+    let settled = settled.expect("the modal's caret shows once everything settles");
+    assert!(lowest.is_some(), "the jump drew a trail");
+    // The trail's soft edge may spill into the row under the caret; the modal starts 5 rows lower.
+    assert!(
+        lowest <= Some(settled + 1),
+        "the trail reached row {lowest:?}, below the caret's resting row {settled}"
+    );
+}

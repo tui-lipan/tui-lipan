@@ -435,7 +435,11 @@ fn paint_with_overlay_limit_and_skips(
             state.f.render_widget(Clear, clear_rect);
         }
         // The subtree applies a wrapping `Animated` root's own move; only the slide comes from here.
+        let (slide_x, slide_y) = slide_offset.cells();
+        let caret_slide =
+            crate::backend::ratatui_backend::common::push_caret_slide(slide_x, slide_y);
         render_subtree(&mut state, overlay.id, Some(content_rect), slide_offset);
+        drop(caret_slide);
         apply_overlay_ancestor_effect_scopes(&mut state, overlay.id, overlay_rect, content_rect);
 
         // A translucent surface blended against the cleared region, not against what the overlay
@@ -869,24 +873,11 @@ pub(crate) fn overlay_paint_offset(
     }
 }
 
-/// How far from its layout rectangle a node paints: the moves of the `Animated` wrappers above it
-/// and, inside an overlay, that overlay's visibility slide. These are the offsets the paint
-/// applies, so anything placed by the paint, such as the caret, moves by exactly this much.
-pub(crate) fn node_paint_offset(tree: &NodeTree, id: NodeId) -> RenderOffset {
-    // `render_offset_for_node` already includes an `Animated` overlay root's own move, so only
-    // the slide is added here.
-    let offset = render_offset_for_node(tree, id);
-    let mut current = Some(id);
-    while let Some(node_id) = current.filter(|&node_id| tree.is_valid(node_id)) {
-        if let Some(overlay) = tree.overlay_roots().iter().find(|root| root.id == node_id) {
-            return offset.add(overlay_slide_offset(tree, overlay));
-        }
-        if node_id == tree.root {
-            break;
-        }
-        current = tree.node(node_id).parent;
-    }
-    offset
+/// How far from its layout rectangle a node paints once any overlay holding it has slid into
+/// place: the moves of the `Animated` wrappers above it. An overlay's entry or exit slide is left
+/// out, as the cursor trail aims at where a sliding caret comes to rest.
+pub(crate) fn node_resting_paint_offset(tree: &NodeTree, id: NodeId) -> RenderOffset {
+    render_offset_for_node(tree, id)
 }
 
 fn overlay_visibility(tree: &NodeTree, overlay: &crate::core::node::OverlayRoot) -> f32 {
