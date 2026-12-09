@@ -464,6 +464,63 @@ fn paint_cursor_trail_surface(
     if area.width == 0 || area.height == 0 {
         return None;
     }
+    let seeded = seed_under_trail(base, overlays, host, cell_size);
+
+    let mut trail_buf = seeded.clone();
+    trail_frame.paint(&mut trail_buf, host);
+
+    let mut any_opaque = false;
+    let transparent: Vec<bool> = trail_buf
+        .content
+        .iter()
+        .zip(seeded.content.iter())
+        .map(|(after, before)| {
+            let unchanged = after == before;
+            if !unchanged {
+                any_opaque = true;
+            }
+            unchanged
+        })
+        .collect();
+    if !any_opaque {
+        return None;
+    }
+
+    Some(PaintedOverlay {
+        key: OverlaySurfaceKey::CursorTrail,
+        origin: PixelPoint { x: 0, y: 0 },
+        clip: PixelRect {
+            x: 0,
+            y: 0,
+            width: u32::from(area.width).saturating_mul(cell_size.width.max(1)),
+            height: u32::from(area.height).saturating_mul(cell_size.height.max(1)),
+        },
+        opacity: 1.0,
+        backdrop: None,
+        backdrop_channels: crate::host::BackdropChannels::Background,
+        corner_radius: 0.0,
+        shadow: None,
+        shadow_clip: None,
+        chrome_box: None,
+        scroll_meta: None,
+        local_cursor: None,
+        cells: trail_buf,
+        extras: CellExtras::default(),
+        transparent: Some(transparent),
+        images: ImageTarget::host(cell_size),
+    })
+}
+
+/// What the screen shows under a cursor trail: the base cells with every split overlay's cells
+/// over them, and each overlay's backdrop applied to what lies beneath it, as the host
+/// composites it. The trail blends into these, so it matches a dimmed screen behind a dialog.
+fn seed_under_trail(
+    base: &Buffer,
+    overlays: &[PaintedOverlay],
+    host: Option<HostTerminalColors>,
+    cell_size: PixelSize,
+) -> Buffer {
+    let area = base.area;
     let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
     let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
 
@@ -472,6 +529,10 @@ fn paint_cursor_trail_surface(
         if overlay.opacity <= f32::EPSILON {
             continue;
         }
+        if let Some(backdrop) = overlay.backdrop {
+            apply_backdrop(&mut seeded, backdrop, overlay.backdrop_channels, host);
+        }
+
         let ow = overlay.cells.area.width;
         let oh = overlay.cells.area.height;
         if ow == 0 || oh == 0 {
@@ -518,50 +579,71 @@ fn paint_cursor_trail_surface(
             }
         }
     }
+    seeded
+}
 
-    let mut trail_buf = seeded.clone();
-    trail_frame.paint(&mut trail_buf, host);
-
-    let mut any_opaque = false;
-    let transparent: Vec<bool> = trail_buf
-        .content
-        .iter()
-        .zip(seeded.content.iter())
-        .map(|(after, before)| {
-            let unchanged = after == before;
-            if !unchanged {
-                any_opaque = true;
-            }
-            unchanged
+/// Apply `backdrop` to every cell of `buffer`, as the host applies it to the surfaces below one
+/// that carries it.
+fn apply_backdrop(
+    buffer: &mut Buffer,
+    backdrop: crate::host::BackdropTransform,
+    channels: crate::host::BackdropChannels,
+    host: Option<HostTerminalColors>,
+) {
+    use ratatui::style::Color as RColor;
+    let rgb = |color: RColor| match color {
+        RColor::Rgb(r, g, b) => Some((r, g, b)),
+        _ => None,
+    };
+    let host_rgb = |pick: fn(&HostTerminalColors) -> crate::style::Color| {
+        host.and_then(|host| {
+            rgb(crate::backend::ratatui_backend::common::to_ratatui_color(
+                pick(&host),
+            ))
         })
-        .collect();
-    if !any_opaque {
-        return None;
+    };
+    let (host_bg, host_fg) = (host_rgb(|host| host.bg), host_rgb(|host| host.fg));
+    let transform = |(r, g, b): (u8, u8, u8)| -> Option<RColor> {
+        let channel = |c: u8, to: f32, amount: f32| {
+            (f32::from(c) + (to - f32::from(c)) * amount.clamp(0.0, 1.0))
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
+        Some(match backdrop {
+            crate::host::BackdropTransform::Dim(amount) => RColor::Rgb(
+                channel(r, 0.0, amount),
+                channel(g, 0.0, amount),
+                channel(b, 0.0, amount),
+            ),
+            crate::host::BackdropTransform::Tint { color, amount } => {
+                let to = match color {
+                    crate::style::Color::Reset | crate::style::Color::Backdrop => host_bg,
+                    other => rgb(crate::backend::ratatui_backend::common::to_ratatui_color(
+                        other,
+                    )),
+                }?;
+                RColor::Rgb(
+                    channel(r, f32::from(to.0), amount),
+                    channel(g, f32::from(to.1), amount),
+                    channel(b, f32::from(to.2), amount),
+                )
+            }
+        })
+    };
+    let resolve = |color: RColor, default: Option<(u8, u8, u8)>| match color {
+        RColor::Reset => default,
+        other => rgb(other),
+    };
+    for cell in &mut buffer.content {
+        if let Some(bg) = resolve(cell.bg, host_bg).and_then(transform) {
+            cell.bg = bg;
+        }
+        if channels == crate::host::BackdropChannels::All
+            && let Some(fg) = resolve(cell.fg, host_fg).and_then(transform)
+        {
+            cell.fg = fg;
+        }
     }
-
-    Some(PaintedOverlay {
-        key: OverlaySurfaceKey::CursorTrail,
-        origin: PixelPoint { x: 0, y: 0 },
-        clip: PixelRect {
-            x: 0,
-            y: 0,
-            width: u32::from(area.width).saturating_mul(cell_size.width.max(1)),
-            height: u32::from(area.height).saturating_mul(cell_size.height.max(1)),
-        },
-        opacity: 1.0,
-        backdrop: None,
-        backdrop_channels: crate::host::BackdropChannels::Background,
-        corner_radius: 0.0,
-        shadow: None,
-        shadow_clip: None,
-        chrome_box: None,
-        scroll_meta: None,
-        local_cursor: None,
-        cells: trail_buf,
-        extras: CellExtras::default(),
-        transparent: Some(transparent),
-        images: ImageTarget::host(cell_size),
-    })
 }
 
 /// A backend that shows nothing: the frame is read from where it was painted.
@@ -635,5 +717,67 @@ impl Backend for Nowhere {
         _line_count: u16,
     ) -> std::result::Result<(), Infallible> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod trail_seed_tests {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect as RatatuiRect;
+    use ratatui::style::Color as RColor;
+
+    use super::seed_under_trail;
+    use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
+    use crate::backend::ratatui_backend::cell_extras::CellExtras;
+    use crate::backend::ratatui_backend::image_target::ImageTarget;
+    use crate::host::{BackdropChannels, BackdropTransform, PixelPoint, PixelRect, PixelSize};
+
+    #[test]
+    fn a_trail_blends_into_the_screen_a_dialog_backdrop_dims() {
+        let cell = PixelSize {
+            width: 10,
+            height: 20,
+        };
+        let mut base = Buffer::empty(RatatuiRect::new(0, 0, 4, 1));
+        for column in 0..4 {
+            base[(column, 0)].set_bg(RColor::Rgb(200, 100, 40));
+        }
+        let mut dialog_cells = Buffer::empty(RatatuiRect::new(0, 0, 1, 1));
+        dialog_cells[(0, 0)].set_bg(RColor::Rgb(10, 20, 30));
+        let dialog = PaintedOverlay {
+            key: OverlaySurfaceKey::CursorTrail,
+            origin: PixelPoint { x: 30, y: 0 },
+            clip: PixelRect {
+                x: 30,
+                y: 0,
+                width: 10,
+                height: 20,
+            },
+            opacity: 1.0,
+            backdrop: Some(BackdropTransform::Dim(0.5)),
+            backdrop_channels: BackdropChannels::All,
+            corner_radius: 0.0,
+            shadow: None,
+            shadow_clip: None,
+            chrome_box: None,
+            scroll_meta: None,
+            local_cursor: None,
+            cells: dialog_cells,
+            extras: CellExtras::default(),
+            transparent: None,
+            images: ImageTarget::host(cell),
+        };
+
+        let seeded = seed_under_trail(&base, &[dialog], None, cell);
+        assert_eq!(
+            seeded[(0, 0)].bg,
+            RColor::Rgb(100, 50, 20),
+            "dimmed like the screen"
+        );
+        assert_eq!(
+            seeded[(3, 0)].bg,
+            RColor::Rgb(10, 20, 30),
+            "the dialog itself is not"
+        );
     }
 }
