@@ -1016,6 +1016,32 @@ mod tests {
     }
 
     #[test]
+    fn scrim_dims_light_backdrops_and_keeps_dark_ones() {
+        let light = Theme::custom(
+            Color::Rgb(40, 40, 40),
+            Color::Rgb(240, 240, 240),
+            Color::Blue,
+        );
+        let scrim = light.scrim(None);
+        assert!(scrim.is_dark(), "{scrim:?} should dim a light backdrop");
+
+        let dark = Theme::custom(
+            Color::Rgb(220, 220, 220),
+            Color::Rgb(20, 20, 30),
+            Color::Blue,
+        );
+        assert_eq!(dark.scrim(None), Color::Rgb(20, 20, 30));
+
+        let mut following = dark.clone();
+        following.surface.backdrop = Color::Backdrop;
+        assert_eq!(
+            following.scrim(Some(Color::Rgb(10, 10, 10))),
+            Color::Backdrop
+        );
+        assert!(following.scrim(Some(Color::Rgb(250, 250, 250))).is_dark());
+    }
+
+    #[test]
     fn concretize_backdrop_uses_reset_without_primary_background() {
         let mut theme = Theme::default();
         theme.surface.backdrop = Color::Backdrop;
@@ -2308,6 +2334,21 @@ impl Theme {
         host_bg
             .filter(|color| !color.is_sentinel())
             .unwrap_or_else(|| self.surface.panel.resolve(Color::Reset))
+    }
+
+    /// The color to fade content toward behind a modal layer, so the layer stands out.
+    ///
+    /// A dark backdrop is returned as authored, sentinels included, so a scrim over a
+    /// transparent terminal stays transparent. A light backdrop would wash content out
+    /// instead of dimming it, so it is darkened. `host_bg` resolves a sentinel backdrop as
+    /// [`Self::concretize_backdrop`] does.
+    pub fn scrim(&self, host_bg: Option<Color>) -> Color {
+        let backdrop = self.concretize_backdrop(host_bg);
+        if backdrop.is_dark() {
+            self.surface.backdrop
+        } else {
+            backdrop.blend_toward(Color::Black, 0.6)
+        }
     }
 
     /// Create a theme from the three core colors most apps care about.
