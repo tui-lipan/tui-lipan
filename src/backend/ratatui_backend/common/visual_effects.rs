@@ -206,7 +206,11 @@ pub(crate) fn apply_color_transforms_to_cell(
             cell.bg
         };
         let (bg, dim) = transform_ratatui_color(bg_source, transform, terminal_bg, true);
-        cell.bg = bg;
+        // A transparent cell the transform leaves at the terminal's own background stays
+        // transparent, rather than turning into an opaque copy of that color.
+        if !(cell.bg == RColor::Reset && Some(bg) == terminal_bg) {
+            cell.bg = bg;
+        }
         dim_cell |= dim;
     }
     if let Some(transform) = fg_transform {

@@ -1036,7 +1036,7 @@ mod tests {
         following.surface.backdrop = Color::Backdrop;
         assert_eq!(
             following.scrim(Some(Color::Rgb(10, 10, 10))),
-            Color::Backdrop
+            Color::Rgb(10, 10, 10)
         );
         assert!(following.scrim(Some(Color::Rgb(250, 250, 250))).is_dark());
     }
@@ -2338,14 +2338,16 @@ impl Theme {
 
     /// The color to fade content toward behind a modal layer, so the layer stands out.
     ///
-    /// A dark backdrop is returned as authored, sentinels included, so a scrim over a
-    /// transparent terminal stays transparent. A light backdrop would wash content out
-    /// instead of dimming it, so it is darkened. `host_bg` resolves a sentinel backdrop as
-    /// [`Self::concretize_backdrop`] does.
+    /// A dark backdrop is the scrim itself. A light one would wash content out instead of
+    /// dimming it, so it is darkened. `host_bg` resolves a sentinel backdrop as
+    /// [`Self::concretize_backdrop`] does; with neither known, the scrim is black. The
+    /// result is always concrete, since a fade toward a sentinel changes nothing.
     pub fn scrim(&self, host_bg: Option<Color>) -> Color {
         let backdrop = self.concretize_backdrop(host_bg);
-        if backdrop.is_dark() {
-            self.surface.backdrop
+        if backdrop.is_sentinel() {
+            Color::Black
+        } else if backdrop.is_dark() {
+            backdrop
         } else {
             backdrop.blend_toward(Color::Black, 0.6)
         }
