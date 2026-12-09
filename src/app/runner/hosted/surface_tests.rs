@@ -3313,3 +3313,67 @@ fn cursor_trail_aims_at_where_a_sliding_modal_comes_to_rest() {
         "the trail reached row {lowest:?}, below the caret's resting row {settled}"
     );
 }
+
+/// A sparse layer moved by a sub-cell offset is promoted to a surface the size of its area. Seen
+/// through, what lies beneath shows wherever the layer paints nothing, as it does while the layer
+/// is not promoted; otherwise the surface hides all of it behind its own background.
+#[test]
+fn a_see_through_surface_shows_what_lies_beneath_its_unpainted_cells() {
+    struct SparseLayer {
+        see_through: bool,
+    }
+
+    impl Component for SparseLayer {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let panel = Text::new("panel").style(Style::new().bg(Color::Rgb(40, 40, 60)));
+            let layer = Canvas::new().child_at(
+                Rect {
+                    x: 4,
+                    y: 2,
+                    w: 5,
+                    h: 1,
+                },
+                panel,
+            );
+            ZStack::new()
+                .style(Style::new().bg(Color::Rgb(90, 20, 20)))
+                .child(Text::new("under"))
+                .child(
+                    Animated::new(layer)
+                        .surface_offset(0.0, 0.5)
+                        .surface_see_through(self.see_through)
+                        .key("layer"),
+                )
+                .into()
+        }
+    }
+
+    for see_through in [true, false] {
+        let mut host = make_host(SparseLayer { see_through }, 20, 6, 4);
+        let _ = host.advance().unwrap();
+        let frame = host.frame().unwrap().expect("first frame");
+        let layer = frame.surfaces.last().expect("the layer surface");
+        assert_ne!(layer.id, SurfaceId::FRAME, "the offset layer is promoted");
+        let (panel_x, panel_y) = (4 - layer.origin.x / CELL.width as i32, 2);
+        let panel = layer
+            .cells
+            .cell(panel_x as u16, panel_y)
+            .expect("panel cell");
+        assert!(!panel.is_transparent(), "the panel itself paints");
+        assert_eq!(
+            layer.cells.cell(0, 0).unwrap().is_transparent(),
+            see_through,
+            "see_through={see_through}: an unpainted cell"
+        );
+    }
+}

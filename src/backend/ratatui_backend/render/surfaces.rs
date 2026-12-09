@@ -1289,6 +1289,7 @@ fn paint_pane_surface(
     };
 
     let seed_bg = inherited_surface_bg(tree, pane_id, ctx.terminal_bg);
+    let see_through = animated.surface_see_through;
     let mut terminal = scratch_terminal(local_area);
     let (cells, extras) = {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
@@ -1297,7 +1298,7 @@ fn paint_pane_surface(
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
         let mut frame = terminal.get_frame();
         frame.buffer_mut().reset();
-        if seed_bg != RColor::Reset {
+        if seed_bg != RColor::Reset && !see_through {
             for cell in &mut frame.buffer_mut().content {
                 cell.set_bg(seed_bg);
             }
@@ -1330,6 +1331,26 @@ fn paint_pane_surface(
         (buf, extras)
     };
 
+    // A see-through surface leaves every cell nothing painted transparent, and gives a cell
+    // painted without a background of its own the inherited one.
+    let mut cells = cells;
+    let transparent = see_through.then(|| {
+        let blank = ratatui::buffer::Cell::default();
+        cells
+            .content
+            .iter_mut()
+            .map(|cell| {
+                if *cell == blank {
+                    return true;
+                }
+                if cell.bg == RColor::Reset {
+                    cell.set_bg(seed_bg);
+                }
+                false
+            })
+            .collect::<Vec<_>>()
+    });
+
     let whole = compute_pane_geometry(tree, pane_id, content_rect, cell_size)?;
     let chrome = Chrome::for_pane(tree, pane_id);
     let visual_size = animated.surface_visual_size((base_rect.w, base_rect.h));
@@ -1356,7 +1377,7 @@ fn paint_pane_surface(
             local_cursor: raw_local_cursor,
             cells,
             extras,
-            transparent: None,
+            transparent,
             images: local_images,
         },
         cursor,

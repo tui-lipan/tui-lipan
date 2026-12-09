@@ -1080,6 +1080,7 @@ Wrapper for opacity, fg/bg color, height, and opt-in x/y position transitions. `
 | `position_transition` | `bool` | Animates changes to the layout origin of a keyed `Animated` node, including moves during content-driven inline viewport changes. A terminal resize or a zero-duration transition settles the move immediately. |
 | `size_transition` | `bool` | Animates visual width/height changes when the same keyed `Animated` node resizes. Descendant `Terminal` panes defer `on_resize` until motion settles. A terminal resize or a zero-duration transition settles it immediately. |
 | `motion_from` | `Option<Rect>` | Where a newly mounted wrapper starts its position and size transitions, for one that replaces a wrapper elsewhere in the tree. Ignored once mounted. |
+| `surface_see_through` | `bool` | On multi-surface hosts, lets what lies beneath show through the cells the subtree leaves unpainted while it is promoted to its own surface, instead of filling them with the inherited background. |
 | `on_opacity_transition_end` | `Callback<()>` | Fires once when an opacity transition reaches its target (including zero-duration jumps) |
 | `on_height_transition_end` | `Callback<()>` | Fires once when a height transition reaches its target (including zero-duration jumps) |
 | `on_position_transition_end` | `Callback<()>` | Fires once when a position transition reaches its final layout position (including zero-duration jumps) |

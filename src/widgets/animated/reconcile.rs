@@ -66,6 +66,7 @@ pub(crate) fn reconcile_animated(
         next.surface_offset = animated.surface_offset;
         next.surface_size_delta = animated.surface_size_delta;
         next.surface_chrome = animated.surface_chrome;
+        next.surface_see_through = animated.surface_see_through;
         next.auto_exit = animated.auto_exit;
 
         retarget_height(&mut next, animated, rect, overlay_state);

@@ -41,6 +41,7 @@ pub struct Animated {
     pub(crate) surface_offset: (f32, f32),
     pub(crate) surface_size_delta: (f32, f32),
     pub(crate) surface_chrome: Option<OverlayChrome>,
+    pub(crate) surface_see_through: bool,
     pub(crate) auto_exit: Option<ExitAnimation>,
     pub(crate) on_opacity_transition_end: Option<Callback<()>>,
     pub(crate) on_height_transition_end: Option<Callback<()>>,
@@ -71,6 +72,7 @@ impl Default for Animated {
             surface_offset: (0.0, 0.0),
             surface_size_delta: (0.0, 0.0),
             surface_chrome: None,
+            surface_see_through: false,
             on_opacity_transition_end: None,
             on_height_transition_end: None,
             on_position_transition_end: None,
@@ -405,6 +407,17 @@ impl Animated {
         self.surface_chrome = chrome;
         self
     }
+
+    /// Let what lies beneath show through the cells this subtree leaves unpainted when it is
+    /// rendered as a promoted surface, as it does while not promoted. Off, the surface fills them
+    /// with the background it inherits. Suits a sparse layer, such as a few panels spread across a
+    /// wide area, that moves as one.
+    ///
+    /// Ignored on single-surface terminal hosts.
+    pub fn surface_see_through(mut self, see_through: bool) -> Self {
+        self.surface_see_through = see_through;
+        self
+    }
 }
 
 impl From<Animated> for Element {
@@ -451,6 +464,7 @@ impl LayoutHash for Animated {
         self.surface_size_delta.0.to_bits().hash(hasher);
         self.surface_size_delta.1.to_bits().hash(hasher);
         self.surface_chrome.is_some().hash(hasher);
+        self.surface_see_through.hash(hasher);
         recurse(self.child.as_ref())?.hash(hasher);
         Some(())
     }
