@@ -40,6 +40,7 @@ pub struct AnimatedNode {
     pub(crate) surface_size_delta: (f32, f32),
     pub(crate) surface_chrome: Option<OverlayChrome>,
     pub(crate) surface_see_through: bool,
+    pub(crate) caret_rest_offset: (i16, i16),
     /// What this widget animates to when its keyed element disappears from its parent container.
     /// `None` opts out.
     pub auto_exit: Option<ExitAnimation>,
@@ -714,6 +715,7 @@ impl From<Animated> for AnimatedNode {
             surface_size_delta: value.surface_size_delta,
             surface_chrome: value.surface_chrome,
             surface_see_through: value.surface_see_through,
+            caret_rest_offset: value.caret_rest_offset,
             current_x_offset: 0.0,
             current_y_offset: 0.0,
             x_position_anim: None,

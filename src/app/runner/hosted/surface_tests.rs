@@ -3377,3 +3377,141 @@ fn a_see_through_surface_shows_what_lies_beneath_its_unpainted_cells() {
         );
     }
 }
+
+/// A caret that jumps into a panel the app slides up itself, a row per frame, trails straight to
+/// where the panel stops when the panel says how far it has left to go.
+#[test]
+fn cursor_trail_aims_at_where_an_app_moved_panel_comes_to_rest() {
+    use crate::app::CursorTrail;
+    use crate::widgets::Input;
+
+    const REST_ROW: u16 = 10;
+    const TRAVEL: u16 = 6;
+
+    #[derive(Clone, Copy)]
+    struct RisingPanelApp {
+        declares_rest: bool,
+    }
+
+    struct RisingPanelState {
+        open: bool,
+        left: u16,
+    }
+
+    impl Component for RisingPanelApp {
+        type Message = KeyCode;
+        type Properties = ();
+        type State = RisingPanelState;
+
+        fn create_state(&self, _: &()) -> RisingPanelState {
+            RisingPanelState {
+                open: false,
+                left: TRAVEL,
+            }
+        }
+
+        fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+            ctx.request_focus("base-input");
+            Update::none()
+        }
+
+        fn update(&mut self, code: KeyCode, ctx: &mut Context<Self>) -> Update {
+            if code == KeyCode::F(2) {
+                ctx.state.open = true;
+                ctx.request_focus("panel-input");
+            } else {
+                ctx.state.left = ctx.state.left.saturating_sub(1);
+            }
+            Update::full()
+        }
+
+        fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            ctx.link().send(key.code);
+            KeyUpdate::handled(Update::none())
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut canvas = Canvas::new().child_at(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 20,
+                    h: 1,
+                },
+                Input::new("").placeholder("base").key("base-input"),
+            );
+            if ctx.state.open {
+                let left = ctx.state.left;
+                canvas = canvas.child_at(
+                    Rect {
+                        x: 10,
+                        y: (REST_ROW + left) as i16,
+                        w: 20,
+                        h: 1,
+                    },
+                    Input::new("").placeholder("panel").key("panel-input"),
+                );
+                let rest = if self.declares_rest {
+                    -(left as i16)
+                } else {
+                    0
+                };
+                return Animated::new(canvas)
+                    .caret_rest_offset(0, rest)
+                    .key("panel-layer");
+            }
+            Animated::new(canvas).key("panel-layer")
+        }
+    }
+
+    // The lowest row a cursor trail drew on.
+    let lowest_trail_row = |declares_rest| {
+        let mut host = make_host_with(
+            App::new().cursor_trail(CursorTrail::new()),
+            RisingPanelApp { declares_rest },
+            40,
+            24,
+            1,
+        );
+        let mut lowest = 0;
+        let step_frame = |host: &mut HostedApp<RisingPanelApp>, lowest: &mut usize| {
+            let _ = host.advance().unwrap();
+            if let Some(frame) = host.frame().unwrap() {
+                let base = &frame.surfaces[0];
+                for (row, cells) in base.cells.rows().enumerate() {
+                    // Trail cells are block glyphs, or blanks it tinted.
+                    let row_has_trail = cells.into_iter().any(|cell| {
+                        !cell.symbol().is_ascii()
+                            || cell.symbol() == " " && cell.bg() != Color::Reset
+                    });
+                    if row_has_trail {
+                        *lowest = (*lowest).max(row);
+                    }
+                }
+                let generation = frame.generation;
+                drop(frame);
+                host.presented(generation, PresentOutcome::Presented);
+            }
+            host.advance_clock(Duration::from_millis(16));
+        };
+        step_frame(&mut host, &mut lowest);
+        host.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(2), KeyMods::NONE)));
+        for step in 0..30 {
+            if (1..=usize::from(TRAVEL)).contains(&step) {
+                host.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(3), KeyMods::NONE)));
+            }
+            step_frame(&mut host, &mut lowest);
+        }
+        lowest
+    };
+    let declared = lowest_trail_row(true);
+    assert!(declared > 0, "the jump drew a trail");
+    assert!(
+        declared <= usize::from(REST_ROW) + 1,
+        "the trail reached row {declared}, below the panel's resting row {REST_ROW}"
+    );
+    assert!(
+        lowest_trail_row(false) > usize::from(REST_ROW) + 1,
+        "without the offset the trail chases the panel, which this test must tell apart"
+    );
+}

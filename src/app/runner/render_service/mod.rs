@@ -364,12 +364,35 @@ impl<C: Component> AppRunner<C> {
         let rect = tree.node(id).rect;
         let (dx, dy) =
             crate::backend::ratatui_backend::render::node_resting_paint_offset(tree, id).cells();
+        let (rest_x, rest_y) = self.caret_rest_offset();
         Some(crate::app::cursor_trail::CaretOwner {
             id: crate::app::cursor_trail::CaretOwnerId::of(id, tree.node(id).key.as_ref()),
-            origin: (i32::from(rect.x) + dx, i32::from(rect.y) + dy),
+            origin: (
+                i32::from(rect.x) + dx + rest_x,
+                i32::from(rect.y) + dy + rest_y,
+            ),
             size: (rect.w, rect.h),
             grid: caret_grid(tree, id),
         })
+    }
+
+    /// How far the focused widget still has to travel with the `Animated` wrappers above it that
+    /// declare a [`caret_rest_offset`](crate::widgets::Animated::caret_rest_offset).
+    fn caret_rest_offset(&self) -> (i32, i32) {
+        let tree = &self.core.tree;
+        let mut offset = (0, 0);
+        let mut current = self.focus.focused;
+        while let Some(id) = current.filter(|&id| tree.is_valid(id)) {
+            if let crate::core::node::NodeKind::Animated(animated) = &tree.node(id).kind {
+                offset.0 += i32::from(animated.caret_rest_offset.0);
+                offset.1 += i32::from(animated.caret_rest_offset.1);
+            }
+            if id == tree.root {
+                break;
+            }
+            current = tree.node(id).parent;
+        }
+        offset
     }
 
     /// Apply a [`Context::skip_cursor_trail`](crate::Context::skip_cursor_trail) before the next
@@ -391,6 +414,7 @@ impl<C: Component> AppRunner<C> {
         let look = self.caret_look();
         self.cursor_trail.set_cell_size(self.known_cell_size());
         let owner = self.caret_owner();
+        let position = position.map(|position| rest_at(position, self.caret_rest_offset()));
         self.cursor_trail
             .observe(config, position, owner, look, now);
     }
@@ -418,6 +442,7 @@ impl<C: Component> AppRunner<C> {
             host: self.cursor_trail_host_colors(),
             look: self.caret_look(),
             owner: self.caret_owner(),
+            rest: self.caret_rest_offset(),
             enabled: !self.surface.is_inline(),
             state: std::mem::take(&mut self.cursor_trail),
             painted: None,
@@ -1607,12 +1632,20 @@ fn caret_grid(_tree: &crate::core::node::NodeTree, _id: NodeId) -> Option<(u16, 
     None
 }
 
+/// Where `caret` comes to rest after travelling `(dx, dy)` more cells.
+fn rest_at(caret: Position, (dx, dy): (i32, i32)) -> Position {
+    let at = |cell: u16, by: i32| (i32::from(cell) + by).clamp(0, i32::from(u16::MAX)) as u16;
+    Position::new(at(caret.x, dx), at(caret.y, dy))
+}
+
 /// The cursor trail's part in one full draw, holding the trail state while the frame is painted.
 struct TrailPass {
     state: crate::app::cursor_trail::CursorTrailState,
     config: Option<crate::app::CursorTrail>,
     look: crate::app::cursor_trail::CaretLook,
     owner: Option<crate::app::cursor_trail::CaretOwner>,
+    /// How far the caret still has to travel with a widget the app moves itself.
+    rest: (i32, i32),
     now: web_time::Instant,
     host: Option<crate::style::HostTerminalColors>,
     enabled: bool,
@@ -1656,6 +1689,7 @@ impl TrailPass {
             return;
         }
         self.ran = true;
+        let caret = caret.map(|caret| rest_at(caret, self.rest));
         self.state
             .observe(self.config, caret, self.owner, self.look, self.now);
         self.state.advance(self.config, self.now);

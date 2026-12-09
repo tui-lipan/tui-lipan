@@ -42,6 +42,7 @@ pub struct Animated {
     pub(crate) surface_size_delta: (f32, f32),
     pub(crate) surface_chrome: Option<OverlayChrome>,
     pub(crate) surface_see_through: bool,
+    pub(crate) caret_rest_offset: (i16, i16),
     pub(crate) auto_exit: Option<ExitAnimation>,
     pub(crate) on_opacity_transition_end: Option<Callback<()>>,
     pub(crate) on_height_transition_end: Option<Callback<()>>,
@@ -73,6 +74,7 @@ impl Default for Animated {
             surface_size_delta: (0.0, 0.0),
             surface_chrome: None,
             surface_see_through: false,
+            caret_rest_offset: (0, 0),
             on_opacity_transition_end: None,
             on_height_transition_end: None,
             on_position_transition_end: None,
@@ -418,6 +420,14 @@ impl Animated {
         self.surface_see_through = see_through;
         self
     }
+
+    /// How many cells `(dx, dy)` the subtree still has to travel, for one the app moves itself
+    /// frame by frame rather than through a transition. A cursor trail aims at where a caret
+    /// inside will come to rest, so it does not chase the subtree there. Zero once it has arrived.
+    pub fn caret_rest_offset(mut self, dx: i16, dy: i16) -> Self {
+        self.caret_rest_offset = (dx, dy);
+        self
+    }
 }
 
 impl From<Animated> for Element {
@@ -465,6 +475,7 @@ impl LayoutHash for Animated {
         self.surface_size_delta.1.to_bits().hash(hasher);
         self.surface_chrome.is_some().hash(hasher);
         self.surface_see_through.hash(hasher);
+        self.caret_rest_offset.hash(hasher);
         recurse(self.child.as_ref())?.hash(hasher);
         Some(())
     }
