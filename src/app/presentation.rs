@@ -15,9 +15,9 @@ use crate::backend::ratatui_backend::cell_extras::{CellExtras, embed};
 use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::core::node::NodeId;
 use crate::host::{
-    BackdropTransform, CellGrid, Cursor, Damage, ImageScene, PixelPoint, PixelRect, PixelSize,
-    PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface, SurfaceId, SurfaceShadow,
-    cell_width,
+    BackdropChannels, BackdropTransform, CellGrid, Cursor, Damage, ImageScene, PixelPoint,
+    PixelRect, PixelSize, PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface,
+    SurfaceId, SurfaceShadow, cell_width,
 };
 use crate::overlay::OverlayId;
 use crate::style::{Color, Rect};
@@ -326,15 +326,13 @@ pub(crate) enum OverlaySurfaceKey {
     /// A scroll view (`ScrollView`, `List`, `DocumentView`, or `TextArea`) promoted to its own
     /// surface while pixel-scrolling at a non-zero sub-cell offset.
     Scroll(NodeId),
-    /// An animating `Animated` pane subtree (containing a `Terminal`) promoted to its own surface
-    /// while moving or resizing.
-    #[cfg(feature = "terminal")]
+    /// An animating or explicitly promoted `Animated` subtree promoted to its own surface.
     Pane(NodeId),
-    #[cfg(feature = "terminal")]
     PaneEdge(NodeId, PaneEdge),
+    /// Transparent topmost surface carrying an active cursor trail over split surfaces.
+    CursorTrail,
 }
 
-#[cfg(feature = "terminal")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PaneEdge {
     Right,
@@ -349,8 +347,11 @@ pub(crate) struct SurfaceGeometry {
     pub(crate) clip: PixelRect,
     pub(crate) opacity: f32,
     pub(crate) backdrop: Option<BackdropTransform>,
+    pub(crate) backdrop_channels: BackdropChannels,
     pub(crate) corner_radius: f32,
     pub(crate) shadow: Option<SurfaceShadow>,
+    pub(crate) shadow_clip: Option<PixelRect>,
+    pub(crate) chrome_box: Option<PixelRect>,
 }
 
 /// Viewport and overscan layout baked into a painted pixel-scroll surface's cell buffer.
@@ -384,8 +385,11 @@ pub(crate) struct PaintedOverlay {
     pub(crate) clip: PixelRect,
     pub(crate) opacity: f32,
     pub(crate) backdrop: Option<BackdropTransform>,
+    pub(crate) backdrop_channels: BackdropChannels,
     pub(crate) corner_radius: f32,
     pub(crate) shadow: Option<SurfaceShadow>,
+    pub(crate) shadow_clip: Option<PixelRect>,
+    pub(crate) chrome_box: Option<PixelRect>,
     pub(crate) scroll_meta: Option<ScrollSurfaceMeta>,
     pub(crate) local_cursor: Option<Position>,
     pub(crate) cells: Buffer,
@@ -402,8 +406,11 @@ struct RetainedOverlay {
     clip: PixelRect,
     opacity: f32,
     backdrop: Option<BackdropTransform>,
+    backdrop_channels: BackdropChannels,
     corner_radius: f32,
     shadow: Option<SurfaceShadow>,
+    shadow_clip: Option<PixelRect>,
+    chrome_box: Option<PixelRect>,
     scroll_meta: Option<ScrollSurfaceMeta>,
     local_cursor: Option<Position>,
     frame: RetainedFrame,
@@ -575,11 +582,13 @@ impl Presentation {
     /// Whether any dynamic motion surfaces (pixel-scrolling viewports or animating panes) are
     /// active above surface 0.
     pub(crate) fn has_dynamic_surfaces(&self) -> bool {
-        self.overlays.iter().any(|overlay| match overlay.key {
-            OverlaySurfaceKey::Scroll(_) => true,
-            #[cfg(feature = "terminal")]
-            OverlaySurfaceKey::Pane(_) => true,
-            _ => false,
+        self.overlays.iter().any(|overlay| {
+            matches!(
+                overlay.key,
+                OverlaySurfaceKey::Scroll(_)
+                    | OverlaySurfaceKey::Pane(_)
+                    | OverlaySurfaceKey::CursorTrail
+            )
         })
     }
 
@@ -625,15 +634,21 @@ impl Presentation {
                 || overlay.clip != geom.clip
                 || overlay.opacity.to_bits() != geom.opacity.to_bits()
                 || !same_backdrop(overlay.backdrop, geom.backdrop)
+                || overlay.backdrop_channels != geom.backdrop_channels
                 || overlay.corner_radius.to_bits() != geom.corner_radius.to_bits()
                 || !same_shadow(overlay.shadow, geom.shadow)
+                || overlay.shadow_clip != geom.shadow_clip
+                || overlay.chrome_box != geom.chrome_box
             {
                 overlay.origin = geom.origin;
                 overlay.clip = geom.clip;
                 overlay.opacity = geom.opacity;
                 overlay.backdrop = geom.backdrop;
+                overlay.backdrop_channels = geom.backdrop_channels;
                 overlay.corner_radius = geom.corner_radius;
                 overlay.shadow = geom.shadow;
+                overlay.shadow_clip = geom.shadow_clip;
+                overlay.chrome_box = geom.chrome_box;
                 structure_changed = true;
             }
         }
@@ -686,15 +701,21 @@ impl Presentation {
                     || existing.clip != item.clip
                     || existing.opacity.to_bits() != item.opacity.to_bits()
                     || !same_backdrop(existing.backdrop, item.backdrop)
+                    || existing.backdrop_channels != item.backdrop_channels
                     || existing.corner_radius.to_bits() != item.corner_radius.to_bits()
                     || !same_shadow(existing.shadow, item.shadow)
+                    || existing.shadow_clip != item.shadow_clip
+                    || existing.chrome_box != item.chrome_box
                 {
                     existing.origin = item.origin;
                     existing.clip = item.clip;
                     existing.opacity = item.opacity;
                     existing.backdrop = item.backdrop;
+                    existing.backdrop_channels = item.backdrop_channels;
                     existing.corner_radius = item.corner_radius;
                     existing.shadow = item.shadow;
+                    existing.shadow_clip = item.shadow_clip;
+                    existing.chrome_box = item.chrome_box;
                     structure_changed = true;
                 }
                 existing.scroll_meta = item.scroll_meta;
@@ -726,8 +747,11 @@ impl Presentation {
                     clip: item.clip,
                     opacity: item.opacity,
                     backdrop: item.backdrop,
+                    backdrop_channels: item.backdrop_channels,
                     corner_radius: item.corner_radius,
                     shadow: item.shadow,
+                    shadow_clip: item.shadow_clip,
+                    chrome_box: item.chrome_box,
                     scroll_meta: item.scroll_meta,
                     local_cursor: item.local_cursor,
                     frame: RetainedFrame::new_with_transparency(
@@ -946,8 +970,11 @@ impl Presentation {
                 clip: overlay.clip,
                 opacity: overlay.opacity,
                 backdrop: overlay.backdrop,
+                backdrop_channels: overlay.backdrop_channels,
                 corner_radius: overlay.corner_radius,
                 shadow: overlay.shadow,
+                shadow_clip: overlay.shadow_clip,
+                chrome_box: overlay.chrome_box,
                 cells: overlay.frame.cell_grid(),
                 images: ImageScene::new(&overlay.scene),
                 damage,
@@ -1021,8 +1048,9 @@ impl Presentation {
                         ColorTransform::tint(color, amount)
                     }
                 };
+                let fg = (overlay.backdrop_channels == BackdropChannels::All).then_some(transform);
                 for cell in &mut flat.cells.content {
-                    apply_color_transforms_to_cell(cell, None, Some(transform), terminal_bg);
+                    apply_color_transforms_to_cell(cell, fg, Some(transform), terminal_bg);
                 }
             }
             let ox = overlay.origin.x / cw;

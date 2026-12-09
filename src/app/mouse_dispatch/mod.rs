@@ -35,6 +35,9 @@ pub(crate) struct TextareaVimExternalSelectionParams<'a> {
 pub(crate) trait MouseDispatchCtx<C: Component> {
     fn adjust_mouse(&mut self, mouse: MouseEvent) -> MouseEvent;
     fn mouse_state(&mut self) -> &mut crate::app::interaction_state::MouseTrackingState;
+    fn host_cell_size(&self) -> Option<crate::host::PixelSize> {
+        None
+    }
     fn drag_state(&mut self) -> &mut crate::app::interaction_state::DragState;
     fn tree(&self) -> &crate::core::node::NodeTree;
     fn tree_mut(&mut self) -> &mut crate::core::node::NodeTree;
@@ -460,8 +463,9 @@ fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
     {
         ctx.mouse_state().mouse_region_drag = None;
         if accepts_drag {
+            let sub_cell = ctx.mouse_state().sub_cell.get();
             ctx.mouse_state().mouse_region_drag =
-                pending_mouse_region_drag(ctx.tree(), hit_id, MouseButton::Left, x, y);
+                pending_mouse_region_drag(ctx.tree(), hit_id, MouseButton::Left, x, y, sub_cell);
             ctx.mouse_state().pending_click_through = Some(adjusted_mouse);
             return hover_dirty;
         }
@@ -491,7 +495,9 @@ fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
             && let Some(target) =
                 find_ancestor_mouse_region_drag_target(ctx.tree(), start, MouseButton::Left, mouse)
         {
-            let drag = pending_mouse_region_drag(ctx.tree(), target, MouseButton::Left, x, y);
+            let sub_cell = ctx.mouse_state().sub_cell.get();
+            let drag =
+                pending_mouse_region_drag(ctx.tree(), target, MouseButton::Left, x, y, sub_cell);
             ctx.mouse_state().mouse_region_drag = drag;
         }
     }
@@ -556,7 +562,9 @@ fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
             find_ancestor_mouse_region_drag_target(ctx.tree(), hit, MouseButton::Left, mouse)
         };
         if let Some(target) = drag_target {
-            let drag = pending_mouse_region_drag(ctx.tree(), target, MouseButton::Left, x, y);
+            let sub_cell = ctx.mouse_state().sub_cell.get();
+            let drag =
+                pending_mouse_region_drag(ctx.tree(), target, MouseButton::Left, x, y, sub_cell);
             ctx.mouse_state().mouse_region_drag = drag;
         }
         if let Some(pan_id) = nearest_pan_view(ctx.tree(), hit) {
@@ -603,6 +611,10 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
 
     fn mouse_state(&mut self) -> &mut crate::app::interaction_state::MouseTrackingState {
         &mut self.mouse
+    }
+
+    fn host_cell_size(&self) -> Option<crate::host::PixelSize> {
+        self.core.ctx.env().host_cell.get()
     }
 
     fn drag_state(&mut self) -> &mut crate::app::interaction_state::DragState {

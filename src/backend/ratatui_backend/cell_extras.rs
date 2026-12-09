@@ -271,7 +271,6 @@ pub(crate) struct CellExtras {
 }
 
 impl CellExtras {
-    #[cfg(feature = "terminal")]
     pub(crate) fn crop(&self, rect: RRect) -> Self {
         let mut cropped = Self::default();
         for y in rect.y..rect.bottom() {

@@ -170,6 +170,8 @@ impl<C: Component> AppRunner<C> {
         dirty: &mut DirtyTracker,
     ) -> Result<bool> {
         crate::debug::increment_mouse_events();
+        self.mouse.sub_cell.set(pointer.sub_cell);
+        self.mouse.pointer_outside.set(pointer.outside);
         let motion_only = match self.convert_pointer(pointer) {
             CoalescedPointer::Ignored => false,
             CoalescedPointer::OutsideViewport => {
@@ -212,12 +214,14 @@ impl<C: Component> AppRunner<C> {
             kind => kind,
         };
         let sub_cell = self.mouse.sub_cell.get();
-        let burst = PointerBurst::gather(mouse, sub_cell, input, |pointer| {
+        let outside = self.mouse.pointer_outside.get();
+        let burst = PointerBurst::gather(mouse, sub_cell, outside, input, |pointer| {
             self.convert_pointer(pointer)
         })?;
         // Forwarded with the report that is kept: stale pixels within the right cell are a pointer
         // that jitters where it should glide.
         self.mouse.sub_cell.set(burst.sub_cell);
+        self.mouse.pointer_outside.set(burst.outside);
         let motion_only = !matches!(burst.end, BurstEnd::Then(..));
         match kind {
             MouseKind::Moved => self.finish_motion(burst, dirty),
@@ -233,8 +237,9 @@ impl<C: Component> AppRunner<C> {
         match burst.end {
             BurstEnd::Drained => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
-            BurstEnd::Then(next, sub_cell) => {
+            BurstEnd::Then(next, sub_cell, outside) => {
                 self.mouse.sub_cell.set(sub_cell);
+                self.mouse.pointer_outside.set(outside);
                 self.dispatch_pointer_drag(next, "input:drag", dirty);
             }
         }
@@ -248,8 +253,9 @@ impl<C: Component> AppRunner<C> {
         if self.dispatch_mouse(burst.mouse) {
             apply_dirty_level(dirty, self.motion_hover_dirty_level());
         }
-        if let BurstEnd::Then(next, sub_cell) = burst.end {
+        if let BurstEnd::Then(next, sub_cell, outside) = burst.end {
             self.mouse.sub_cell.set(sub_cell);
+            self.mouse.pointer_outside.set(outside);
             let before = active_drag_dirty_level(&self.drag.active);
             if self.dispatch_mouse(next) {
                 let after = active_drag_dirty_level(&self.drag.active);
@@ -267,8 +273,9 @@ impl<C: Component> AppRunner<C> {
         match burst.end {
             BurstEnd::Drained => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
-            BurstEnd::Then(next, sub_cell) => {
+            BurstEnd::Then(next, sub_cell, outside) => {
                 self.mouse.sub_cell.set(sub_cell);
+                self.mouse.pointer_outside.set(outside);
                 if self.dispatch_mouse(next) {
                     self.mark_input_dirty(dirty, DirtyLevel::Full, "input:mouse");
                 }
@@ -276,13 +283,13 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    /// Turn the wheel over what the pointer is at.
+    /// Turn the wheel over what the pointer is at. Returns whether a widget consumed the scroll.
     pub(super) fn scroll_wheel(
         &mut self,
         mouse: MouseEvent,
         wheel: Wheel,
         dirty: &mut DirtyTracker,
-    ) {
+    ) -> bool {
         let level = self.dispatch_wheel(mouse, wheel);
         if level.is_dirty() {
             apply_dirty_level(dirty, level);
@@ -291,6 +298,9 @@ impl<C: Component> AppRunner<C> {
                 crate::devtools::state::UpdateSource::Input("input:scroll"),
                 level,
             );
+            true
+        } else {
+            false
         }
     }
 

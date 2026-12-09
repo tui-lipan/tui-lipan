@@ -128,7 +128,102 @@ pub struct MouseDragEvent {
     pub target_w: u16,
     /// Target widget height in cells.
     pub target_h: u16,
+    /// Sub-cell physical pixel offset where the drag started, when the host reports pixels.
+    pub from_sub_cell: Option<(u16, u16)>,
+    /// Sub-cell physical pixel offset at the current pointer position, when the host reports pixels.
+    pub sub_cell: Option<(u16, u16)>,
+    /// Sub-cell physical pixel offset at the previous drag tick, when the host reports pixels.
+    pub prev_sub_cell: Option<(u16, u16)>,
+    /// Host cell size in physical pixels, when known.
+    pub cell_size: Option<crate::host::PixelSize>,
+    /// Whether the pointer is outside the host window bounds during this drag or release.
+    pub outside: bool,
     /// Modifiers for the drag event.
+    pub mods: KeyMods,
+}
+
+impl MouseDragEvent {
+    fn sub_cell_fraction(
+        sub_cell: Option<(u16, u16)>,
+        cell_size: Option<crate::host::PixelSize>,
+    ) -> (f32, f32) {
+        match (sub_cell, cell_size) {
+            (Some((sx, sy)), Some(cell)) if cell.width > 0 && cell.height > 0 => (
+                f32::from(sx) / cell.width as f32,
+                f32::from(sy) / cell.height as f32,
+            ),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// Current global X coordinate in fractional cells when the host reports sub-cell pixels.
+    pub fn exact_x(&self) -> f32 {
+        let (fx, _) = Self::sub_cell_fraction(self.sub_cell, self.cell_size);
+        f32::from(self.x) + fx
+    }
+
+    /// Current global Y coordinate in fractional cells when the host reports sub-cell pixels.
+    pub fn exact_y(&self) -> f32 {
+        let (_, fy) = Self::sub_cell_fraction(self.sub_cell, self.cell_size);
+        f32::from(self.y) + fy
+    }
+
+    /// Starting global X coordinate in fractional cells when the host reports sub-cell pixels.
+    pub fn exact_from_x(&self) -> f32 {
+        let (fx, _) = Self::sub_cell_fraction(self.from_sub_cell, self.cell_size);
+        f32::from(self.from_x) + fx
+    }
+
+    /// Starting global Y coordinate in fractional cells when the host reports sub-cell pixels.
+    pub fn exact_from_y(&self) -> f32 {
+        let (_, fy) = Self::sub_cell_fraction(self.from_sub_cell, self.cell_size);
+        f32::from(self.from_y) + fy
+    }
+
+    /// X delta since the previous drag tick in fractional cells.
+    pub fn exact_delta_x(&self) -> f32 {
+        let (cur_fx, _) = Self::sub_cell_fraction(self.sub_cell, self.cell_size);
+        let (prev_fx, _) = Self::sub_cell_fraction(self.prev_sub_cell, self.cell_size);
+        f32::from(self.delta_x) + (cur_fx - prev_fx)
+    }
+
+    /// Y delta since the previous drag tick in fractional cells.
+    pub fn exact_delta_y(&self) -> f32 {
+        let (_, cur_fy) = Self::sub_cell_fraction(self.sub_cell, self.cell_size);
+        let (_, prev_fy) = Self::sub_cell_fraction(self.prev_sub_cell, self.cell_size);
+        f32::from(self.delta_y) + (cur_fy - prev_fy)
+    }
+
+    /// Total X travel since drag start in fractional cells.
+    pub fn total_delta_x(&self) -> f32 {
+        self.exact_x() - self.exact_from_x()
+    }
+
+    /// Total Y travel since drag start in fractional cells.
+    pub fn total_delta_y(&self) -> f32 {
+        self.exact_y() - self.exact_from_y()
+    }
+}
+
+/// A scroll event whose axis was not consumed by any scrollable widget under the pointer.
+///
+/// Delivered to [`Component::on_unhandled_scroll`](crate::Component::on_unhandled_scroll) on the
+/// root component so apps can handle custom pan gestures such as horizontal trackpad swipes across
+/// a scrollable workspace strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct UnhandledScrollEvent {
+    /// Content-space X coordinate (column) under the pointer.
+    pub x: u16,
+    /// Content-space Y coordinate (row) under the pointer.
+    pub y: u16,
+    /// Unhandled horizontal scroll delta in fractional cells (positive towards the left / start).
+    pub delta_x: f32,
+    /// Unhandled vertical scroll delta in fractional cells (positive towards the top / start).
+    pub delta_y: f32,
+    /// `true` when the scroll originated from a precision pixel source (such as a trackpad).
+    pub by_pixels: bool,
+    /// Modifiers held during the scroll event.
     pub mods: KeyMods,
 }
 

@@ -1645,9 +1645,9 @@ impl TrailPass {
         }
     }
 
-    /// After the tree has painted and placed the caret: see where it went, move the trail on, and
-    /// paint it over the frame.
-    fn paint(&mut self, f: &mut ratatui::Frame<'_>, caret: Option<Position>) {
+    /// Observe where the caret landed, advance the trail physics, and prepare the frame to paint
+    /// without painting it into a buffer yet.
+    fn advance_frame(&mut self, caret: Option<Position>) {
         if !self.enabled {
             return;
         }
@@ -1656,6 +1656,12 @@ impl TrailPass {
             .observe(self.config, caret, self.owner, self.look, self.now);
         self.state.advance(self.config, self.now);
         self.painted = self.state.frame(self.config);
+    }
+
+    /// After the tree has painted and placed the caret: see where it went, move the trail on, and
+    /// paint it over the frame.
+    fn paint(&mut self, f: &mut ratatui::Frame<'_>, caret: Option<Position>) {
+        self.advance_frame(caret);
         if let Some(frame) = self.painted.as_ref() {
             frame.paint(f.buffer_mut(), self.host);
         }

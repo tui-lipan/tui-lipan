@@ -26,8 +26,12 @@ impl Chrome {
             return Self::default();
         };
         let (width, height) = pane_backing_size(animated, pane.rect);
-        let resizing_width = animated.size_layout_w.is_some() && width > 1;
-        let resizing_height = animated.size_layout_h.is_some() && height > 1;
+        let resizing_width = (animated.size_layout_w.is_some()
+            || animated.surface_size_delta.0.abs() > 1e-4)
+            && width > 1;
+        let resizing_height = (animated.size_layout_h.is_some()
+            || animated.surface_size_delta.1.abs() > 1e-4)
+            && height > 1;
         if !resizing_width && !resizing_height {
             return Self::default();
         }
@@ -77,14 +81,37 @@ impl Chrome {
     ) -> SurfaceGeometry {
         let cw = cell_size.width.max(1) as f32;
         let ch = cell_size.height.max(1) as f32;
-        let right = whole
+        let cw_i = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
+        let ch_i = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
+        let clip_right = whole
+            .clip
+            .x
+            .saturating_add(i32::try_from(whole.clip.width).unwrap_or(i32::MAX));
+        let clip_bottom = whole
+            .clip
+            .y
+            .saturating_add(i32::try_from(whole.clip.height).unwrap_or(i32::MAX));
+        let raw_right = whole
             .origin
             .x
             .saturating_add(((visual_size.0 - 1.0) * cw).round().max(0.0) as i32);
-        let bottom = whole
+        let raw_bottom = whole
             .origin
             .y
             .saturating_add(((visual_size.1 - 1.0) * ch).round().max(0.0) as i32);
+        // When the trailing edge is unclipped, anchor its 1-cell border strip flush with the exact
+        // `whole.clip` trailing pixel so resizing the top/left edge never introduces 1px rounding
+        // jitter between `origin + (vis - 1)*cell` and `clip_end - cell`.
+        let right = if (clip_right - cw_i - raw_right).abs() <= 1 {
+            clip_right - cw_i
+        } else {
+            raw_right
+        };
+        let bottom = if (clip_bottom - ch_i - raw_bottom).abs() <= 1 {
+            clip_bottom - ch_i
+        } else {
+            raw_bottom
+        };
         let on_right = matches!(edge, Some(PaneEdge::Right | PaneEdge::Corner));
         let on_bottom = matches!(edge, Some(PaneEdge::Bottom | PaneEdge::Corner));
         let clip = whole.clip;
@@ -114,6 +141,7 @@ impl Chrome {
                 width: (end_x - x) as u32,
                 height: (end_y - y) as u32,
             },
+            shadow: if edge.is_some() { None } else { whole.shadow },
             ..whole
         }
     }
@@ -150,8 +178,12 @@ impl Chrome {
             clip: geometry.clip,
             opacity: geometry.opacity,
             backdrop: None,
-            corner_radius: 0.0,
+            backdrop_channels: crate::host::BackdropChannels::Background,
+            // The strips are corners of the same pane: they round on the pane's box, not their own.
+            corner_radius: geometry.corner_radius,
             shadow: None,
+            shadow_clip: None,
+            chrome_box: geometry.chrome_box,
             scroll_meta: None,
             local_cursor: None,
             cells,
@@ -166,9 +198,23 @@ pub(super) fn pane_backing_size(
     animated: &crate::widgets::internal::AnimatedNode,
     rect: Rect,
 ) -> (u16, u16) {
+    let extra_w = if animated.surface_size_delta.0 > 1e-4 {
+        animated.surface_size_delta.0.ceil() as u16
+    } else {
+        0
+    };
+    let extra_h = if animated.surface_size_delta.1 > 1e-4 {
+        animated.surface_size_delta.1.ceil() as u16
+    } else {
+        0
+    };
     (
-        rect.w.max(animated.size_layout_w.unwrap_or(0)),
-        rect.h.max(animated.size_layout_h.unwrap_or(0)),
+        rect.w
+            .saturating_add(extra_w)
+            .max(animated.size_layout_w.unwrap_or(0)),
+        rect.h
+            .saturating_add(extra_h)
+            .max(animated.size_layout_h.unwrap_or(0)),
     )
 }
 

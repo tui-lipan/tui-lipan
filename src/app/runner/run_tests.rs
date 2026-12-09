@@ -16745,3 +16745,154 @@ fn every_deadline_is_moved_past_by_the_tick_it_is_for() {
         "waking without anything to do: {ticked:?}"
     );
 }
+
+#[derive(Clone)]
+struct AnimatedOpacityTimelineSmoke {
+    dimmed: Rc<Cell<bool>>,
+}
+
+impl Component for AnimatedOpacityTimelineSmoke {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+    fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        Animated::new(Text::new("pane"))
+            .opacity(if self.dimmed.get() { 0.5 } else { 1.0 })
+            .transition(TransitionConfig {
+                duration: Duration::ZERO,
+                easing: Easing::Linear,
+            })
+            .opacity_transition(TransitionConfig {
+                duration: Duration::from_millis(200),
+                easing: Easing::Linear,
+            })
+            .key("pane")
+    }
+}
+
+#[test]
+fn opacity_transition_fades_on_its_own_timeline() {
+    let dimmed = Rc::new(Cell::new(false));
+    let app = AnimatedOpacityTimelineSmoke {
+        dimmed: dimmed.clone(),
+    };
+    let mut runner = AppRunner::new(App::new().mouse(false), app.clone(), ());
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 4,
+    };
+    init_runner(&mut runner, app, viewport);
+
+    dimmed.set(true);
+    runner.core.render_element(viewport, None, None, None);
+    runner.update_animated_widgets(Duration::from_millis(100));
+
+    let id = node_id_by_key(&runner.core.tree, "pane");
+    let NodeKind::Animated(node) = &runner.core.tree.node(id).kind else {
+        panic!("expected an Animated node");
+    };
+    assert!(
+        (node.opacity - 0.75).abs() < 0.02,
+        "halfway through the opacity transition, got {}",
+        node.opacity
+    );
+}
+
+#[derive(Clone)]
+struct AnimatedMotionFromSmoke {
+    moved: Rc<Cell<bool>>,
+}
+
+impl Component for AnimatedMotionFromSmoke {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+    fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        let old = Rect {
+            x: 2,
+            y: 1,
+            w: 10,
+            h: 4,
+        };
+        let new = Rect {
+            x: 20,
+            y: 6,
+            w: 6,
+            h: 3,
+        };
+        let moved = self.moved.get();
+        let layer = |rect: Rect, from: Option<Rect>| {
+            crate::widgets::Canvas::new().child_at(
+                rect,
+                Animated::new(Text::new("pane"))
+                    .position_transition(true)
+                    .size_transition(true)
+                    .motion_from(from)
+                    .transition(TransitionConfig {
+                        duration: Duration::from_millis(200),
+                        easing: Easing::Linear,
+                    })
+                    .key("pane"),
+            )
+        };
+        // The pane leaves the first layer for the second, so its wrapper mounts afresh there.
+        crate::widgets::ZStack::new()
+            .child(if moved {
+                crate::widgets::Canvas::new().key("first")
+            } else {
+                layer(old, None).key("first")
+            })
+            .child(if moved {
+                layer(new, Some(old)).key("second")
+            } else {
+                crate::widgets::Canvas::new().key("second")
+            })
+            .into()
+    }
+}
+
+#[test]
+fn motion_from_starts_a_remounted_wrapper_where_its_predecessor_was() {
+    let moved = Rc::new(Cell::new(false));
+    let app = AnimatedMotionFromSmoke {
+        moved: moved.clone(),
+    };
+    let mut runner = AppRunner::new(App::new().mouse(false), app.clone(), ());
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 12,
+    };
+    init_runner(&mut runner, app, viewport);
+
+    moved.set(true);
+    runner.core.render_element(viewport, None, None, None);
+
+    let id = node_id_by_key(&runner.core.tree, "pane");
+    let NodeKind::Animated(node) = &runner.core.tree.node(id).kind else {
+        panic!("expected an Animated node");
+    };
+    assert!(node.x_position_anim.is_some() && node.y_position_anim.is_some());
+    assert_eq!(
+        (node.current_x_offset, node.current_y_offset),
+        (-18.0, -5.0)
+    );
+    assert_eq!(node.current_size_w, Some(10.0));
+}

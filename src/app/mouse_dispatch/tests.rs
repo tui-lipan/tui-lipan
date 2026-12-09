@@ -868,12 +868,21 @@ fn mouse_drag_event_keeps_captured_local_origin_after_rect_shift() {
         MouseButton::Left,
         origin.0,
         origin.1,
+        None,
     )
     .expect("pending drag");
     assert_eq!(state.origin_local, (2, 1));
 
     state.target.rect.x += 8;
-    let event = mouse_region_drag_event(&state, origin.0.saturating_add(4), origin.1, KeyMods::ALT);
+    let event = mouse_region_drag_event(
+        &state,
+        origin.0.saturating_add(4),
+        origin.1,
+        None,
+        None,
+        false,
+        KeyMods::ALT,
+    );
 
     assert_eq!(event.from_local_x, 2);
     assert_eq!(event.from_local_y, 1);

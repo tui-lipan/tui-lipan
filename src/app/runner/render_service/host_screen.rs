@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::Cell;
+use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Rect as RatatuiRect, Size};
 use ratatui::{Terminal as RatatuiTerminal, TerminalOptions, Viewport};
 #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
@@ -15,8 +15,11 @@ use super::row_damage::{self, RowDamagePlan};
 use super::{DrawMode, Screen};
 use crate::Result;
 use crate::app::AppRunner;
+use crate::app::cursor_trail::CursorTrailFrame;
 use crate::app::interaction_state::ActiveDrag;
+use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
 use crate::app::runner::pass::Redraw;
+use crate::backend::ratatui_backend::cell_extras::CellExtras;
 use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::backend::ratatui_backend::render::{
     SurfaceMotionInput, compute_surface_motion_updates, render_host_surfaces,
@@ -26,8 +29,8 @@ use crate::core::component::Component;
 use crate::core::node::LiveTerminalRefresh;
 #[cfg(any(feature = "terminal", feature = "image"))]
 use crate::core::node::NodeKind;
-use crate::host::{HostSize, PixelSize, SurfaceId};
-use crate::style::Rect;
+use crate::host::{HostSize, PixelPoint, PixelRect, PixelSize, SurfaceId};
+use crate::style::{HostTerminalColors, Rect};
 
 /// The frame of a host that presents it itself.
 pub(crate) struct HostScreen {
@@ -170,20 +173,40 @@ impl<C: Component> AppRunner<C> {
         let mut frame = screen.terminal.get_frame();
         let area = frame.area();
         frame.buffer_mut().reset();
-        let split_surfaces = screen.max_surfaces > 1 && trail.config.is_none();
+        let split_surfaces = screen.max_surfaces > 1;
         let pixel_scroll = split_surfaces.then(|| self.active_pixel_scroll()).flatten();
         let mut overlay_cursor = None;
         self.with_render_context(&cursor_position, |ctx| {
             // The whole tree paints: every slot with a reader on screen is read now.
             self.core.ctx.env().animations.begin_paint();
             if split_surfaces {
-                let painted = render_host_surfaces(
+                let mut painted = render_host_surfaces(
                     &mut frame,
                     ctx,
                     screen.max_surfaces,
                     screen.cell,
                     pixel_scroll,
                 );
+                let screen_caret = painted
+                    .overlay_cursor
+                    .map(|(_, _, screen_pos)| screen_pos)
+                    .or_else(|| cursor_position.get());
+                trail.advance_frame(screen_caret);
+                if let Some(trail_frame) = trail.painted.as_ref() {
+                    if painted.overlays.is_empty()
+                        || painted.overlays.len() + 1 >= screen.max_surfaces
+                    {
+                        trail_frame.paint(frame.buffer_mut(), trail.host);
+                    } else if let Some(trail_surface) = paint_cursor_trail_surface(
+                        frame.buffer_mut(),
+                        &painted.overlays,
+                        trail_frame,
+                        trail.host,
+                        screen.cell,
+                    ) {
+                        painted.overlays.push(trail_surface);
+                    }
+                }
                 presentation.painted(frame.buffer_mut(), ctx.extras.take());
                 presentation.set_overlays(painted.overlays);
                 overlay_cursor = painted.overlay_cursor;
@@ -199,6 +222,7 @@ impl<C: Component> AppRunner<C> {
         if let Some((key, local, screen_pos)) = overlay_cursor
             && let Some(surface_id) = self.presentation.overlay_surface_id(key)
         {
+            let caret = (!trail.hides_caret()).then_some(local);
             self.recorded_caret = Some(screen_pos);
             self.finish_trail_pass(trail, Some(screen_pos));
             self.set_viewport_metrics(area);
@@ -206,7 +230,7 @@ impl<C: Component> AppRunner<C> {
             self.set_presented_cursor_on(
                 surface_id,
                 RatatuiRect::new(0, 0, u16::MAX, u16::MAX),
-                Some(local),
+                caret,
             );
         } else {
             self.recorded_caret = cursor_position.get();
@@ -285,7 +309,7 @@ impl<C: Component> AppRunner<C> {
         if screen.max_surfaces <= 1
             || self.presentation.frame.is_none()
             || !self.presentation.has_overlays()
-            || self.core.ctx.env().cursor_trail.get().is_some()
+            || self.cursor_trail_requires_full_draw()
             || !matches!(self.drag.active, ActiveDrag::None)
             || self.focused_preedit().is_some()
             || self.highlight().is_some()
@@ -425,6 +449,119 @@ impl<C: Component> AppRunner<C> {
             .collect();
         self.plan_graphics_rows(rows?, frame_area)
     }
+}
+
+/// Paint an active cursor trail onto its own topmost transparent surface so split overlays and
+/// GPU-composited panes stay split while a smear or sparks travel across them.
+fn paint_cursor_trail_surface(
+    base: &Buffer,
+    overlays: &[PaintedOverlay],
+    trail_frame: &CursorTrailFrame,
+    host: Option<HostTerminalColors>,
+    cell_size: PixelSize,
+) -> Option<PaintedOverlay> {
+    let area = base.area;
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
+    let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
+
+    let mut seeded = base.clone();
+    for overlay in overlays {
+        if overlay.opacity <= f32::EPSILON {
+            continue;
+        }
+        let ow = overlay.cells.area.width;
+        let oh = overlay.cells.area.height;
+        if ow == 0 || oh == 0 {
+            continue;
+        }
+        let ox = (overlay.origin.x as f32 / cw as f32).round() as i32;
+        let oy = (overlay.origin.y as f32 / ch as f32).round() as i32;
+        let clip_l = overlay.clip.x;
+        let clip_t = overlay.clip.y;
+        let clip_r = clip_l.saturating_add(i32::try_from(overlay.clip.width).unwrap_or(i32::MAX));
+        let clip_b = clip_t.saturating_add(i32::try_from(overlay.clip.height).unwrap_or(i32::MAX));
+        for row in 0..oh {
+            let dy = oy + i32::from(row);
+            if dy < i32::from(area.y) || dy >= i32::from(area.y + area.height) {
+                continue;
+            }
+            let py_mid = overlay.origin.y + i32::from(row) * ch + ch / 2;
+            if py_mid < clip_t || py_mid >= clip_b {
+                continue;
+            }
+            for col in 0..ow {
+                let dx = ox + i32::from(col);
+                if dx < i32::from(area.x) || dx >= i32::from(area.x + area.width) {
+                    continue;
+                }
+                let px_mid = overlay.origin.x + i32::from(col) * cw + cw / 2;
+                if px_mid < clip_l || px_mid >= clip_r {
+                    continue;
+                }
+                let src_idx = usize::from(row) * usize::from(ow) + usize::from(col);
+                if overlay
+                    .transparent
+                    .as_ref()
+                    .is_some_and(|mask| mask.get(src_idx).copied().unwrap_or(false))
+                {
+                    continue;
+                }
+                if let (Some(src), Some(dst)) = (
+                    overlay.cells.cell((col, row)),
+                    seeded.cell_mut((dx as u16, dy as u16)),
+                ) {
+                    *dst = src.clone();
+                }
+            }
+        }
+    }
+
+    let mut trail_buf = seeded.clone();
+    trail_frame.paint(&mut trail_buf, host);
+
+    let mut any_opaque = false;
+    let transparent: Vec<bool> = trail_buf
+        .content
+        .iter()
+        .zip(seeded.content.iter())
+        .map(|(after, before)| {
+            let unchanged = after == before;
+            if !unchanged {
+                any_opaque = true;
+            }
+            unchanged
+        })
+        .collect();
+    if !any_opaque {
+        return None;
+    }
+
+    Some(PaintedOverlay {
+        key: OverlaySurfaceKey::CursorTrail,
+        origin: PixelPoint { x: 0, y: 0 },
+        clip: PixelRect {
+            x: 0,
+            y: 0,
+            width: u32::from(area.width).saturating_mul(cell_size.width.max(1)),
+            height: u32::from(area.height).saturating_mul(cell_size.height.max(1)),
+        },
+        opacity: 1.0,
+        backdrop: None,
+        backdrop_channels: crate::host::BackdropChannels::Background,
+        corner_radius: 0.0,
+        shadow: None,
+        shadow_clip: None,
+        chrome_box: None,
+        scroll_meta: None,
+        local_cursor: None,
+        cells: trail_buf,
+        extras: CellExtras::default(),
+        transparent: Some(transparent),
+        images: ImageTarget::host(cell_size),
+    })
 }
 
 /// A backend that shows nothing: the frame is read from where it was painted.
