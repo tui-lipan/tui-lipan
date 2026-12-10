@@ -1423,21 +1423,12 @@ fn compute_pane_geometry(
         })
         .cells();
     let (mut fx, mut fy) = animated.surface_visual_position_offset();
-    // A pane inside another promoted pane moves with that pane's surface too. The ancestor
-    // offsets above already hold its whole-cell motion; add what its surface moves beyond that.
-    let mut ancestor = node.parent;
-    while let Some(id) = ancestor {
-        let parent = tree.node(id);
-        if let NodeKind::Animated(outer) = &parent.kind
-            && outer.has_explicit_surface()
-        {
-            let (dx, dy) = outer.surface_visual_position_offset();
-            let (cells_x, cells_y) = outer.visual_position_offset_cells();
-            fx += dx - f32::from(cells_x);
-            fy += dy - f32::from(cells_y);
-        }
-        ancestor = parent.parent;
-    }
+    // A pane inside another promoted pane moves with that pane's surface too.
+    let (sx, sy) = node
+        .parent
+        .map_or((0.0, 0.0), |parent| promoted_surface_shift(tree, parent));
+    fx += sx;
+    fy += sy;
     let origin_x_cells = (i32::from(base_rect.x) + anc_dx - i32::from(content_rect.x)) as f32 + fx;
     let origin_y_cells = (i32::from(base_rect.y) + anc_dy - i32::from(content_rect.y)) as f32 + fy;
     let ox_px = (origin_x_cells * cw as f32).round() as i32;
@@ -1454,11 +1445,8 @@ fn compute_pane_geometry(
     let pane_r = pane_r.max(pane_l);
     let pane_b = pane_b.max(pane_t);
 
-    let anc_clip = clip_pane_to_ancestors(tree, pane_id, content_rect);
-    let anc_l = (i64::from(anc_clip.x) - i64::from(content_rect.x)) * i64::from(cw);
-    let anc_t = (i64::from(anc_clip.y) - i64::from(content_rect.y)) * i64::from(ch);
-    let anc_r = anc_l + i64::from(anc_clip.w) * i64::from(cw);
-    let anc_b = anc_t + i64::from(anc_clip.h) * i64::from(ch);
+    let [anc_l, anc_t, anc_r, anc_b] =
+        pane_ancestor_clip_px(tree, pane_id, content_rect, [cw as f32, ch as f32]);
 
     let clip_l = pane_l.clamp(anc_l, anc_r);
     let clip_t = pane_t.clamp(anc_t, anc_b);
@@ -1500,19 +1488,81 @@ fn compute_pane_geometry(
     })
 }
 
+/// How far, in cells, the promoted surfaces that `id` and its ancestors draw on carry it beyond
+/// the whole-cell offsets the layout already holds.
+fn promoted_surface_shift(tree: &NodeTree, id: NodeId) -> (f32, f32) {
+    let (mut fx, mut fy) = (0.0, 0.0);
+    let mut ancestor = Some(id);
+    while let Some(id) = ancestor {
+        let node = tree.node(id);
+        if let NodeKind::Animated(outer) = &node.kind
+            && outer.has_explicit_surface()
+        {
+            let (dx, dy) = outer.surface_visual_position_offset();
+            let (cells_x, cells_y) = outer.visual_position_offset_cells();
+            fx += dx - f32::from(cells_x);
+            fy += dy - f32::from(cells_y);
+        }
+        ancestor = node.parent;
+    }
+    (fx, fy)
+}
+
+/// The clipping containers around pane `pane_id` as `[left, top, right, bottom]` pixels from
+/// `content_rect`'s corner. A container inside a promoted surface moves with it, by part of a
+/// cell too, as the pane does.
+fn pane_ancestor_clip_px(
+    tree: &NodeTree,
+    pane_id: NodeId,
+    content_rect: Rect,
+    cell: [f32; 2],
+) -> [i64; 4] {
+    let mut clip = [
+        0,
+        0,
+        i64::from(content_rect.w) * cell[0] as i64,
+        i64::from(content_rect.h) * cell[1] as i64,
+    ];
+    let mut parent = tree.node(pane_id).parent;
+    while let Some(id) = parent {
+        let node = tree.node(id);
+        if let Some(bounds) = clip_bounds(node) {
+            let bounds = render_offset_for_node(tree, id).apply_to_rect(bounds);
+            let (sx, sy) = promoted_surface_shift(tree, id);
+            let px = |cells: i32, shift: f32, size: f32| -> i64 {
+                ((cells as f32 + shift) * size).round() as i64
+            };
+            let left = i32::from(bounds.x) - i32::from(content_rect.x);
+            let top = i32::from(bounds.y) - i32::from(content_rect.y);
+            clip[0] = clip[0].max(px(left, sx, cell[0]));
+            clip[1] = clip[1].max(px(top, sy, cell[1]));
+            clip[2] = clip[2].min(px(left + i32::from(bounds.w), sx, cell[0]));
+            clip[3] = clip[3].min(px(top + i32::from(bounds.h), sy, cell[1]));
+        }
+        parent = node.parent;
+    }
+    clip[2] = clip[2].max(clip[0]);
+    clip[3] = clip[3].max(clip[1]);
+    clip
+}
+
+/// The cells a clipping container keeps its children within, in layout coordinates.
+fn clip_bounds(node: &crate::core::node::Node) -> Option<Rect> {
+    match &node.kind {
+        NodeKind::Canvas(_) | NodeKind::PanView(_) => Some(node.rect),
+        NodeKind::Frame(frame) => Some(node.rect.inner(frame.border, frame.padding)),
+        NodeKind::ScrollView(scroll) => {
+            Some(node.rect.inner(scroll.props.border, scroll.props.padding))
+        }
+        _ => None,
+    }
+}
+
 fn clip_pane_to_ancestors(tree: &NodeTree, pane_id: NodeId, mut clip: Rect) -> Rect {
     let mut parent = tree.node(pane_id).parent;
     while let Some(id) = parent {
         let node = tree.node(id);
-        let bounds = match &node.kind {
-            NodeKind::Canvas(_) | NodeKind::PanView(_) => Some(node.rect),
-            NodeKind::Frame(frame) => Some(node.rect.inner(frame.border, frame.padding)),
-            NodeKind::ScrollView(scroll) => {
-                Some(node.rect.inner(scroll.props.border, scroll.props.padding))
-            }
-            _ => None,
-        };
-        if let Some(bounds) = bounds {
+        if let Some(bounds) = clip_bounds(node) {
             let bounds = render_offset_for_node(tree, id).apply_to_rect(bounds);
             clip = clip.intersection(&bounds);
         }
