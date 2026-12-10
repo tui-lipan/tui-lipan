@@ -2948,6 +2948,73 @@ fn unhandled_horizontal_pixel_scroll_delivers_exact_delta_to_root_component() {
     assert_eq!(events[0].delta_y, 0.0);
 }
 
+/// A horizontal swipe that nothing scrolls reaches the app even when it also moves the pointer onto
+/// something that highlights: a repaint for hover is not the swipe being taken.
+#[test]
+fn a_swipe_that_only_changes_hover_still_reaches_the_app() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::core::event::UnhandledScrollEvent;
+    use crate::host::{HostEvent, HostScroll, ScrollDelta};
+    use crate::widgets::MouseRegion;
+
+    let received: Rc<RefCell<Vec<UnhandledScrollEvent>>> = Rc::new(RefCell::new(Vec::new()));
+
+    struct HoverApp {
+        received: Rc<RefCell<Vec<UnhandledScrollEvent>>>,
+    }
+
+    impl Component for HoverApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn on_unhandled_scroll(
+            &mut self,
+            event: UnhandledScrollEvent,
+            _: &mut Context<Self>,
+        ) -> Update {
+            self.received.borrow_mut().push(event);
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            MouseRegion::new()
+                .hover_style(Style::default().bg(Color::Rgb(40, 40, 60)))
+                .child(Frame::new().child(Text::new("hover me")))
+                .into()
+        }
+    }
+
+    let mut host = make_host(
+        HoverApp {
+            received: Rc::clone(&received),
+        },
+        20,
+        10,
+        4,
+    );
+    let _ = host.advance().unwrap();
+
+    host.dispatch(HostEvent::Scroll(HostScroll::new(
+        ScrollDelta::Pixels { x: -40.0, y: 0.0 },
+        5,
+        5,
+    )));
+    let _ = host.advance().unwrap();
+
+    let events = received.borrow();
+    assert_eq!(events.len(), 1, "the app hears the swipe");
+    assert!(events[0].delta_x < 0.0);
+}
+
 #[test]
 fn cursor_trail_keeps_overlays_split_and_composites_active_trail_on_top() {
     use crate::app::CursorTrail;

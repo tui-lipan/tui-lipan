@@ -290,7 +290,7 @@ impl<C: Component> AppRunner<C> {
         wheel: Wheel,
         dirty: &mut DirtyTracker,
     ) -> bool {
-        let level = self.dispatch_wheel(mouse, wheel);
+        let (level, consumed) = self.dispatch_wheel_consumed(mouse, wheel);
         if level.is_dirty() {
             apply_dirty_level(dirty, level);
             #[cfg(feature = "devtools")]
@@ -298,10 +298,8 @@ impl<C: Component> AppRunner<C> {
                 crate::devtools::state::UpdateSource::Input("input:scroll"),
                 level,
             );
-            true
-        } else {
-            false
         }
+        consumed
     }
 
     /// Dispatch a report that may start, move or end a drag.

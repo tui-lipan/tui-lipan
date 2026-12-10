@@ -1169,6 +1169,16 @@ impl<C: Component> AppRunner<C> {
         mouse: MouseEvent,
         wheel: mouse::Wheel,
     ) -> super::DirtyLevel {
+        self.dispatch_wheel_consumed(mouse, wheel).0
+    }
+
+    /// [`dispatch_wheel`](Self::dispatch_wheel), and whether something took the wheel: a view
+    /// scrolled or a terminal program was sent it. A repaint for hover alone takes nothing.
+    pub(crate) fn dispatch_wheel_consumed(
+        &mut self,
+        mouse: MouseEvent,
+        wheel: mouse::Wheel,
+    ) -> (super::DirtyLevel, bool) {
         self.note_pointer_for_trail(mouse);
         let (x, y) = self.to_content_coords(mouse.x, mouse.y);
         let adjusted_mouse = MouseEvent { x, y, ..mouse };
@@ -1188,15 +1198,16 @@ impl<C: Component> AppRunner<C> {
         if wheel.horizontal {
             // A program that has the mouse has all of it, and is not told of a horizontal wheel.
             if terminal_mouse_forward_plan(&self.core.tree, adjusted_mouse, None).is_some() {
-                return if self.revalidate_terminal_link_hover() {
+                let level = if self.revalidate_terminal_link_hover() {
                     super::DirtyLevel::PaintOnly
                 } else {
                     super::DirtyLevel::None
                 };
+                return (level, false);
             }
         } else if self.forward_terminal_mouse_ticks(adjusted_mouse, wheel.steps) {
             let _ = self.revalidate_terminal_link_hover();
-            return super::DirtyLevel::LayoutOnly;
+            return (super::DirtyLevel::LayoutOnly, true);
         }
 
         let fallback_multiplier = self.core.ctx.env().scroll_multiplier.get().discrete;
@@ -1219,16 +1230,18 @@ impl<C: Component> AppRunner<C> {
         #[cfg(not(feature = "terminal"))]
         let link_hover_dirty = false;
 
+        let consumed = scrolled != mouse::WheelScroll::None;
         if toast_hover_dirty || hover_dirty || selection_dirty {
-            return super::DirtyLevel::LayoutOnly;
+            return (super::DirtyLevel::LayoutOnly, consumed);
         }
-        match scrolled {
+        let level = match scrolled {
             mouse::WheelScroll::None if link_hover_dirty => super::DirtyLevel::PaintOnly,
             mouse::WheelScroll::None => super::DirtyLevel::None,
             #[cfg(feature = "terminal")]
             mouse::WheelScroll::Paint => super::DirtyLevel::PaintOnly,
             mouse::WheelScroll::Layout => super::DirtyLevel::LayoutOnly,
-        }
+        };
+        (level, consumed)
     }
 
     pub(crate) fn to_content_coords(&self, x: u16, y: u16) -> (u16, u16) {
