@@ -1350,6 +1350,11 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
             let fit = DescriptionFit {
                 truncation: description_truncation,
                 drop_bare_ellipsis: description_gap > 0,
+                fallback_suffix: if sub_line == 0 {
+                    item.primary_description_fallback_suffix
+                } else {
+                    None
+                },
             };
 
             // The width the label, gap, and description share on this line.
@@ -1888,6 +1893,7 @@ fn render_list_node_inner(
 #[derive(Clone, Copy)]
 struct DescriptionFit {
     truncation: ListTruncation,
+    fallback_suffix: Option<usize>,
     /// Hide a description that would keep nothing but its ellipsis. Set together with a gap:
     /// a lone `…` held off the label says nothing, and read against the label it looks like the
     /// label was cut.
@@ -1895,9 +1901,17 @@ struct DescriptionFit {
 }
 
 impl DescriptionFit {
-    fn apply<'a>(self, spans: Vec<Span<'a>>, max_width: usize) -> Vec<Span<'a>> {
+    fn apply<'a>(self, mut spans: Vec<Span<'a>>, max_width: usize) -> Vec<Span<'a>> {
         let natural = spans_width(&spans);
         if natural <= max_width {
+            return spans;
+        }
+        if let Some(count) = self.fallback_suffix {
+            let start = spans.len().saturating_sub(count);
+            if spans_width(&spans[start..]) > max_width {
+                return Vec::new();
+            }
+            spans.drain(..start);
             return spans;
         }
         let fitted = match self.truncation {

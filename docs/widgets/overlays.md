@@ -1041,6 +1041,9 @@ A popup menu backed by `Popover` + `List`. Typically triggered by right-click or
 | `scrollbar` | `bool` | `false` | Show scrollbar |
 | `scrollbar_config` | `ScrollbarConfig` | default | Scrollbar configuration |
 
+With trailing checkmarks, narrow menus drop shortcut details first. Checkmarks and submenu arrows
+stay visible when they fit beside the full action label.
+
 ```rust
 ContextMenu::new(
     Button::new("Options").on_click(ctx.link().callback(|_| Msg::ToggleMenu))

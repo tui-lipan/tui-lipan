@@ -721,18 +721,35 @@ fn trailing_checks_keep_labels_aligned_and_share_the_submenu_indicator_column() 
 }
 
 #[test]
-fn trailing_check_survives_shortcut_truncation() {
+fn narrow_trailing_check_menu_preserves_label_before_indicator_and_shortcut() {
     let mut backend = TestBackend::new(TrailingCheckMenu);
-    backend.set_viewport(Rect {
-        x: 0,
-        y: 0,
-        w: 16,
-        h: 12,
-    });
-    backend.render();
-    let frame = backend.capture_frame().plain_text();
-    assert!(!frame.contains("Alt+Shift+S"), "{frame}");
-    assert!(frame.contains("✓)"), "{frame}");
+    for (width, indicator_fits) in [(18, true), (16, false)] {
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: 12,
+        });
+        backend.render();
+        let frame = backend.capture_frame().plain_text();
+        let action = frame
+            .lines()
+            .find_map(|line| line.split_once("(Synchronize"))
+            .map(|(_, tail)| tail)
+            .unwrap_or_else(|| panic!("action label must remain readable:\n{frame}"));
+        let indicator = action.trim_end_matches([')', '│', ' ']).trim_start();
+        assert_eq!(indicator, if indicator_fits { "✓" } else { "" }, "{frame}");
+        assert!(
+            frame.contains("Rename") && !frame.contains("Alt+R"),
+            "{frame}"
+        );
+        assert!(
+            frame
+                .lines()
+                .any(|line| line.contains("Layout") && line.contains('›')),
+            "{frame}"
+        );
+    }
 }
 
 #[test]

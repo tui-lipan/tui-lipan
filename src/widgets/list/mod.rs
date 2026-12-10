@@ -647,6 +647,7 @@ pub struct ListItem {
     pub(crate) primary_max_description_width: Option<u16>,
     pub(crate) primary_min_label_width: Option<Length>,
     pub(crate) primary_description_truncation: ListTruncation,
+    pub(crate) primary_description_fallback_suffix: Option<usize>,
     pub(crate) primary_description_gap: u16,
     pub(crate) symbol_line: usize,
     /// When set, the row is drawn as a horizontal rule in this style with the label centered on
@@ -1019,6 +1020,7 @@ impl ListItem {
             primary_max_description_width: None,
             primary_min_label_width: None,
             primary_description_truncation: ListTruncation::End,
+            primary_description_fallback_suffix: None,
             primary_description_gap: 0,
             symbol_line: 0,
             rule: None,
@@ -1242,6 +1244,14 @@ impl ListItem {
     /// Prefer truncating primary description content before primary label content.
     pub fn primary_truncate_description_first(mut self, truncate: bool) -> Self {
         self.primary_truncate_description_first = truncate;
+        self
+    }
+
+    /// Keep the full label before fitting the description. If the description does not fit,
+    /// keep only the last `spans` display spans, and only if they fit in full.
+    pub(crate) fn primary_description_fallback_suffix(mut self, spans: usize) -> Self {
+        self.primary_truncate_description_first = true;
+        self.primary_description_fallback_suffix = Some(spans);
         self
     }
 
@@ -2605,6 +2615,7 @@ fn hash_list_item_layout(item: &ListItem, hasher: &mut impl std::hash::Hasher) {
     item.primary_max_description_width.hash(hasher);
     item.primary_min_label_width.hash(hasher);
     item.primary_description_truncation.hash(hasher);
+    item.primary_description_fallback_suffix.hash(hasher);
     item.primary_description_gap.hash(hasher);
     item.symbol_line.hash(hasher);
     // Slot widths only: they are constant per spinner style, so an animating frame

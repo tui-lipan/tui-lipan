@@ -14,8 +14,7 @@ use crate::style::{
 use crate::widgets::hover_reveal::{HoverDelay, HoverReveal, RevealStep};
 use crate::widgets::scroll::{ScrollAction, ScrollKeymap, scroll_action_from_key};
 use crate::widgets::{
-    List, ListHoverEvent, ListItem, ListItemGutter, ListTruncation, Popover, PopoverOffset,
-    PopoverPlacement,
+    List, ListHoverEvent, ListItem, ListItemGutter, Popover, PopoverOffset, PopoverPlacement,
 };
 
 /// Where a structured context menu draws checkmarks.
@@ -1686,15 +1685,15 @@ fn with_action_description(
         } else {
             spans.push(Span::new(" ".repeat(indicator_width)));
         }
-        // Shorten the shortcut from the left in a narrow popup, keeping the indicator.
-        row = row
-            .primary_min_label_width(Length::Px(1))
-            .primary_description_truncation(ListTruncation::Start);
     }
 
     if spans.is_empty() {
         row
     } else {
+        if cfg.check_placement == CheckPlacement::Trailing {
+            // Drop the shortcut and its padding before sacrificing the label or the checkmark.
+            row = row.primary_description_fallback_suffix(usize::from(item.checked == Some(true)));
+        }
         row.description_spans(spans)
             .primary_description_gap(cfg.detail_gap)
     }
@@ -1878,6 +1877,9 @@ fn entry_to_list_item(
                 ListItem::from_spans([Span::new(sub.label.clone()).style(label_style)])
                     .description_spans(description)
                     .primary_description_gap(cfg.detail_gap);
+            if cfg.check_placement == CheckPlacement::Trailing {
+                list_item = list_item.primary_description_fallback_suffix(1);
+            }
             if disabled {
                 list_item = list_item.disabled(true);
             }
