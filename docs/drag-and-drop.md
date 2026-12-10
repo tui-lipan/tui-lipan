@@ -136,7 +136,7 @@ A `HostDrag` carries files, text, or both:
 | `.operations(ops)` | What a drop target may do; copy unless set |
 | `.label(text)` | The text shown beside the pointer; defaults to the file name, `N files`, or the text |
 | `.image(image)` | What is shown beside the pointer: a `DragImage` |
-| `.on_finished(callback)` | Hear the outcome as a `HostDragFinished`: the operation, `None` when canceled |
+| `.on_finished(callback)` | Hear the outcome as a `HostDragFinished`: the operation, `None` when canceled or not taken |
 
 The host terminal draws a text label in its own font, at its normal size on an opaque background.
 A `DragImage` changes that:

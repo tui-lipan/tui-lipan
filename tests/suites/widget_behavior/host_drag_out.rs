@@ -193,7 +193,10 @@ fn a_drag_begun_on_a_row_offers_that_rows_file() {
     host(&mut backend, TerminalEvent::DragAccepted { mime_index: 0 });
     host(
         &mut backend,
-        TerminalEvent::DragFinished { canceled: false },
+        TerminalEvent::DragFinished {
+            canceled: false,
+            operation: None,
+        },
     );
     backend.pump().unwrap();
     assert_eq!(*finished.borrow(), [DropOperation::Copy]);

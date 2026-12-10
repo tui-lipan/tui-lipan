@@ -1142,7 +1142,10 @@ mod tests {
             )]
         );
         router.host_event(
-            event(TerminalEvent::DragFinished { canceled: false }),
+            event(TerminalEvent::DragFinished {
+                canceled: false,
+                operation: None,
+            }),
             layout(a.clone()),
         );
         assert!(!router.busy());

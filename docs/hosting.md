@@ -120,7 +120,8 @@ A host has no terminal to hand to another program: `terminal_handoff` fails with
 Multi-window hosts implement `HostServices::supports_windows`, `open_window`, `focus_window`, and
 `close_window` (terminals answer `ServiceError::Unsupported`). An app asks through
 `ctx.host().open_window(WindowRequest::component(app, component, props).title("..."), on_opened)`
-(or `WindowRequest::opaque(value)` for custom embedders), then brings a window forward or closes it
+(or `WindowRequest::opaque(value)` for custom embedders; `.at_pointer()` opens it at the pointer
+where the platform can place windows), then brings a window forward or closes it
 with `ctx.host().focus_window(id)` / `ctx.host().close_window(id)`. Each OS window runs its own
 `HostedApp` (type-erased via `BoxedHostedApp`); panes are always refused (`for_pane()`).
 

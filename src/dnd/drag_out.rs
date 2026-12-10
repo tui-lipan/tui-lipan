@@ -476,11 +476,14 @@ impl DragOut {
                     channel.push(&encoded(&ProgramCommand::DragError(error)));
                 }
             }
-            TerminalEvent::DragFinished { canceled } => {
+            TerminalEvent::DragFinished {
+                canceled,
+                operation,
+            } => {
                 let operation = if *canceled {
                     DropOperation::None
                 } else {
-                    session.operation
+                    operation.unwrap_or(session.operation)
                 };
                 self.finish(operation);
             }
@@ -1015,19 +1018,47 @@ mod tests {
             &channel,
         );
         out.host_event(
-            &TerminalEvent::DragFinished { canceled: false },
+            &TerminalEvent::DragFinished {
+                canceled: false,
+                operation: None,
+            },
             |_| None,
             &channel,
         );
         out.host_event(&gesture(), |_| Some(drag.clone()), &channel);
         out.host_event(
-            &TerminalEvent::DragFinished { canceled: true },
+            &TerminalEvent::DragFinished {
+                canceled: true,
+                operation: None,
+            },
+            |_| None,
+            &channel,
+        );
+        // A move the target says it did not perform must not read as a move.
+        out.host_event(&gesture(), |_| Some(drag.clone()), &channel);
+        out.host_event(&TerminalEvent::DragStarted, |_| None, &channel);
+        out.host_event(
+            &TerminalEvent::DragActionChanged {
+                operation: DropOperation::Move,
+            },
+            |_| None,
+            &channel,
+        );
+        out.host_event(
+            &TerminalEvent::DragFinished {
+                canceled: false,
+                operation: Some(DropOperation::None),
+            },
             |_| None,
             &channel,
         );
         assert_eq!(
             *finished.borrow(),
-            [DropOperation::Move, DropOperation::None]
+            [
+                DropOperation::Move,
+                DropOperation::None,
+                DropOperation::None
+            ]
         );
     }
 
