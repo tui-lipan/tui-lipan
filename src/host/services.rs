@@ -409,6 +409,9 @@ pub struct WindowRequest {
     pub title: Option<String>,
     /// Optional initial size hint.
     pub size: Option<WindowSizeHint>,
+    /// Open with the window's top-left corner at the pointer, where the platform allows placing
+    /// windows.
+    pub at_pointer: bool,
     /// What the new window mounts.
     pub content: WindowContent,
 }
@@ -425,6 +428,7 @@ impl WindowRequest {
         Self {
             title: None,
             size: None,
+            at_pointer: false,
             content: WindowContent::Component(Box::new(move |profile, services| {
                 super::HostedApp::new(app, component, props, profile, services)
                     .map(super::BoxedHostedApp::new)
@@ -437,6 +441,7 @@ impl WindowRequest {
         Self {
             title: None,
             size: None,
+            at_pointer: false,
             content: WindowContent::Opaque(Box::new(payload)),
         }
     }
@@ -452,6 +457,14 @@ impl WindowRequest {
     #[must_use]
     pub fn cells(mut self, columns: u16, rows: u16) -> Self {
         self.size = Some(WindowSizeHint::Cells { columns, rows });
+        self
+    }
+
+    /// Open the window with its top-left corner at the pointer, where the platform allows placing
+    /// windows.
+    #[must_use]
+    pub fn at_pointer(mut self) -> Self {
+        self.at_pointer = true;
         self
     }
 
@@ -481,6 +494,7 @@ impl WindowRequest {
         let Self {
             title,
             size,
+            at_pointer,
             content,
         } = self;
         match content {
@@ -489,6 +503,7 @@ impl WindowRequest {
                 Err(original) => Err(Self {
                     title,
                     size,
+                    at_pointer,
                     content: WindowContent::Opaque(original),
                 }),
             },
@@ -496,6 +511,7 @@ impl WindowRequest {
             other => Err(Self {
                 title,
                 size,
+                at_pointer,
                 content: other,
             }),
         }

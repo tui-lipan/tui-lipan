@@ -82,8 +82,11 @@ pub enum TerminalEvent {
     DragDropped,
     /// The drag is over.
     DragFinished {
-        /// The user canceled it.
+        /// The user canceled it. Some platforms also report a drop nothing took as canceled.
         canceled: bool,
+        /// What the drop target reported doing, when the platform confirms it:
+        /// [`DropOperation::None`] when nothing took the drop. `None` when unknown.
+        operation: Option<DropOperation>,
     },
     /// A drop target wants the data of the MIME type at this index.
     DragDataRequested {
@@ -253,6 +256,7 @@ fn text_event(meta: &Metadata, text: Vec<u8>) -> Option<TerminalEvent> {
                 3 => TerminalEvent::DragDropped,
                 4 => TerminalEvent::DragFinished {
                     canceled: meta.y_or_zero() == 1,
+                    operation: meta.o.map(DropOperation::from_code),
                 },
                 5 => TerminalEvent::DragDataRequested { mime_index: index },
                 _ => return None,
@@ -408,8 +412,15 @@ impl TerminalEvent {
                 &[],
             ),
             Self::DragDropped => text(out, drag_event_meta(3), &[]),
-            Self::DragFinished { canceled } => {
-                text(out, drag_event(4, u32::from(*canceled)), &[]);
+            Self::DragFinished {
+                canceled,
+                operation,
+            } => {
+                let meta = Metadata {
+                    o: operation.map(DropOperation::code),
+                    ..drag_event(4, u32::from(*canceled))
+                };
+                text(out, meta, &[]);
             }
             Self::DragDataRequested { mime_index } => text(out, drag_event(5, *mime_index), &[]),
             Self::RemoteEntryRequested { entry } => text(
@@ -516,8 +527,18 @@ mod tests {
                 operation: DropOperation::Move,
             },
             TerminalEvent::DragDropped,
-            TerminalEvent::DragFinished { canceled: true },
-            TerminalEvent::DragFinished { canceled: false },
+            TerminalEvent::DragFinished {
+                canceled: true,
+                operation: None,
+            },
+            TerminalEvent::DragFinished {
+                canceled: false,
+                operation: Some(DropOperation::None),
+            },
+            TerminalEvent::DragFinished {
+                canceled: false,
+                operation: None,
+            },
             TerminalEvent::DragDataRequested { mime_index: 2 },
             TerminalEvent::RemoteEntryRequested { entry: 5 },
         ] {
