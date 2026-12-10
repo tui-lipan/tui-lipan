@@ -105,9 +105,14 @@ fn platform_id() -> Option<Vec<u8>> {
 
 #[cfg(windows)]
 fn platform_id() -> Option<Vec<u8>> {
+    use std::os::windows::process::CommandExt as _;
+    /// Without it, a GUI process that has no console gets a new one for `reg`, and Windows may
+    /// hand it to the default terminal app, which takes seconds.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`, read through `reg` so the framework
     // needs no registry bindings. The 64-bit view holds it even for a 32-bit process.
     let output = std::process::Command::new("reg")
+        .creation_flags(CREATE_NO_WINDOW)
         .args([
             "query",
             r"HKLM\SOFTWARE\Microsoft\Cryptography",
