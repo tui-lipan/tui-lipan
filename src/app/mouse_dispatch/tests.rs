@@ -1062,6 +1062,63 @@ fn mouse_region_drag_outlives_its_region() {
     }
 }
 
+/// A drag the app starts from a gesture, which the host then takes over, takes the pointer: the host
+/// never reports the release. The gesture, its pointer and the key chord it finished end there, as a
+/// release would end them, instead of waiting for a click.
+#[test]
+fn a_host_drag_from_a_gesture_ends_the_gesture() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = TestBackend::new(RemovableRegionRoot {
+        log: Rc::clone(&log),
+        remove_at_x: u16::MAX,
+        mode: PointerMode::Interactive,
+        pointer: None,
+        auto_exit: false,
+    });
+    backend.render();
+    for (kind, x) in [
+        (MouseKind::Down(MouseButton::Left), 0),
+        (MouseKind::Drag(MouseButton::Left), 1),
+    ] {
+        region_mouse(&mut backend, kind, x);
+    }
+    backend
+        .runner
+        .core
+        .ctx
+        .env()
+        .command_chord_pending_since
+        .set(Some(std::time::Instant::now()));
+    assert_eq!(backend.pointer_shape(), Some(PointerShape::Grabbing));
+
+    backend
+        .host_drag_and_drop(crate::dnd::TaggedEvent {
+            client_id: None,
+            event: crate::dnd::TerminalEvent::DragStarted,
+        })
+        .expect("drag started");
+
+    assert_ne!(backend.pointer_shape(), Some(PointerShape::Grabbing));
+    assert_eq!(
+        backend
+            .runner
+            .core
+            .ctx
+            .env()
+            .command_chord_pending_since
+            .get(),
+        None,
+        "the chord the gesture finished is over"
+    );
+    region_mouse(&mut backend, MouseKind::Drag(MouseButton::Left), 2);
+    region_mouse(&mut backend, MouseKind::Up(MouseButton::Left), 2);
+    assert_eq!(
+        *log.borrow(),
+        ["start 1", "drag 1"],
+        "nothing reaches the ended gesture"
+    );
+}
+
 /// The threshold decides when a drag starts, not which of its moves count: once started, every move
 /// reaches the region, including those that come back within the threshold of the press. Dropping
 /// them left whatever the drag was moving parked at the last move delivered.

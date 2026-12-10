@@ -330,9 +330,9 @@ where
     /// Calls [`Component::on_host_drag_and_drop`], runs its command, drains messages already
     /// available, and renders when an update asks for it. Returns whether anything re-rendered.
     pub fn host_drag_and_drop(&mut self, event: crate::dnd::TaggedEvent) -> Result<bool> {
-        let (level, _started) = self.runner.core.on_host_drag_and_drop(event);
+        let (level, started) = self.runner.host_drag_and_drop(event);
         let pump_dirty = self.pump()?;
-        let dirty = !matches!(level, crate::UpdateLevel::None);
+        let dirty = started || !matches!(level, crate::UpdateLevel::None);
         if dirty && !pump_dirty {
             self.render();
         }

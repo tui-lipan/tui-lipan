@@ -50,9 +50,26 @@ impl<C: Component> AppRunner<C> {
         )
     }
 
-    /// The host took over the pointer for a drag a widget offered, and will not report the
-    /// release: end the press and any drag the gesture began here.
-    pub(super) fn end_pointer_gesture_for_host_drag(&mut self) {
+    /// Deliver a drag-and-drop event from the host. Returns the update, and whether a drag that
+    /// started from this app took the pointer from the gesture under it: the host never reports
+    /// that gesture's release, so it ends here, whether a widget offered the drag or the app began
+    /// it itself.
+    pub(crate) fn host_drag_and_drop(
+        &mut self,
+        event: crate::dnd::TaggedEvent,
+    ) -> (crate::UpdateLevel, bool) {
+        let started = event.event == crate::dnd::TerminalEvent::DragStarted;
+        let (level, _) = self.core.on_host_drag_and_drop(event);
+        if started {
+            self.end_pointer_gesture_for_host_drag();
+        }
+        (level, started)
+    }
+
+    /// The host took over the pointer for a drag, and will not report the release: end the press,
+    /// any drag the gesture began here, and the key chord it was finishing, as a release would.
+    fn end_pointer_gesture_for_host_drag(&mut self) {
+        self.reset_command_chord();
         if !self.cancel_drag_drop() && !self.cancel_draggable_tab_bar_drag() {
             self.drag.clear();
         }
