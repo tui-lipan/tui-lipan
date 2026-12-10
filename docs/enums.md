@@ -1493,6 +1493,13 @@ See [modal animation](widgets/overlays.md#animate-a-modal-or-picker).
 
 ## Overlay & Toast
 
+### `CheckPlacement`
+
+| Variant | Position |
+|---------|----------|
+| `CheckPlacement::Leading` | In the icon gutter, taking precedence over the action’s icon **(default)** |
+| `CheckPlacement::Trailing` | After any shortcut detail, aligned with submenu arrows; icons stay on the left |
+
 ### `ToastPlacement`
 
 | Variant | Position |
