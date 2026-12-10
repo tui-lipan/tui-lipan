@@ -605,6 +605,9 @@ pub(crate) struct MouseTrackingState {
     /// forwarding to a child that asked for pixel reports can pass on the precision it was given
     /// rather than the cell corner.
     pub sub_cell: Cell<Option<(u16, u16)>>,
+    /// Whether the most recent host pointer report fell outside the window's content bounds
+    /// during an active drag or release.
+    pub pointer_outside: Cell<bool>,
     /// For double/triple-click detection.
     pub last_click: Option<ClickState>,
     /// Track the node where the left mouse button was pressed to differentiate dragging from clicking.
@@ -762,7 +765,9 @@ pub(crate) struct MouseRegionDragState {
     pub button: MouseButton,
     pub origin: (u16, u16),
     pub origin_local: (u16, u16),
+    pub origin_sub_cell: Option<(u16, u16)>,
     pub last_pos: (u16, u16),
+    pub last_sub_cell: Option<(u16, u16)>,
     pub started: bool,
     /// The region as last seen in the tree. A started gesture belongs to the pointer, not to the
     /// node it began on, so this keeps delivering it if a re-render removes that node.

@@ -8,8 +8,9 @@ use crate::capture::{CellModifiers, CursorShape};
 use crate::core::component::Component;
 use crate::core::event::MouseButton;
 use crate::host::{
-    BackdropTransform, Damage, HostEvent, HostPointer, HostPointerKind, HostProfile, HostScroll,
-    Hyperlink, PixelSize, PresentOutcome, PresentationFrame, ScrollDelta, SurfaceId, Wait,
+    BackdropChannels, BackdropTransform, Damage, HostEvent, HostPointer, HostPointerKind,
+    HostProfile, HostScroll, Hyperlink, PixelSize, PresentOutcome, PresentationFrame, ScrollDelta,
+    SurfaceId, Wait,
 };
 use crate::prelude::*;
 use crate::{CellEffect, EffectCell, EffectContext};
@@ -87,6 +88,9 @@ fn flatten_frame(frame: &PresentationFrame<'_>) -> FlatFrame {
                 };
                 if bg != Color::Reset {
                     cell.bg = transform.apply(bg);
+                }
+                if surface.backdrop_channels == BackdropChannels::All && cell.fg != Color::Reset {
+                    cell.fg = transform.apply(cell.fg);
                 }
             }
         }
@@ -616,8 +620,8 @@ enum StackScenario {
     FullDimBackdropModal,
     CustomBackdropEffectModal,
     TranslucentAlphaModal,
-    MergedModalUnderTwoSolidToasts,
-    OpaqueModalUnderMergedModal,
+    DimAllModalUnderTwoSolidToasts,
+    OpaqueModalUnderDimAllModal,
     OpaqueModalUnderDimBgModal,
     SolidPopover,
 }
@@ -646,7 +650,7 @@ impl Component for ScenarioApp {
     fn create_state(&self, _: &()) {}
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        if matches!(self.scenario, StackScenario::MergedModalUnderTwoSolidToasts)
+        if matches!(self.scenario, StackScenario::DimAllModalUnderTwoSolidToasts)
             && !self.toasts_pushed
         {
             self.toasts_pushed = true;
@@ -728,7 +732,7 @@ impl Component for ScenarioApp {
                         .title("DimAll")
                         .width(Length::Px(30))
                         .backdrop_style(Style::new().dim_by(0.35))
-                        .child(Text::new("Modal dimming fg+bg must merge")),
+                        .child(Text::new("Modal dimming fg+bg")),
                 );
             }
             StackScenario::CustomBackdropEffectModal => {
@@ -759,7 +763,7 @@ impl Component for ScenarioApp {
                         .child(Text::new("Translucent surface")),
                 );
             }
-            StackScenario::MergedModalUnderTwoSolidToasts => {
+            StackScenario::DimAllModalUnderTwoSolidToasts => {
                 root = root.child(
                     Modal::new()
                         .title("DimAll")
@@ -768,7 +772,7 @@ impl Component for ScenarioApp {
                         .child(Text::new("Modal below toasts")),
                 );
             }
-            StackScenario::OpaqueModalUnderMergedModal => {
+            StackScenario::OpaqueModalUnderDimAllModal => {
                 root = root
                     .child(
                         Modal::new()
@@ -834,12 +838,12 @@ fn merge_first_and_surface_limits_flatten_to_single_surface() {
         (StackScenario::DimBackdropModal, 16, 2),
         (StackScenario::SpotlightBackdropModal, 16, 1),
         (StackScenario::TintBackdropModal, 16, 2),
-        (StackScenario::FullDimBackdropModal, 16, 1),
+        (StackScenario::FullDimBackdropModal, 16, 2),
         (StackScenario::CustomBackdropEffectModal, 16, 1),
         (StackScenario::TranslucentAlphaModal, 16, 1),
-        (StackScenario::MergedModalUnderTwoSolidToasts, 16, 3),
-        (StackScenario::MergedModalUnderTwoSolidToasts, 2, 2),
-        (StackScenario::OpaqueModalUnderMergedModal, 16, 1),
+        (StackScenario::DimAllModalUnderTwoSolidToasts, 16, 4),
+        (StackScenario::DimAllModalUnderTwoSolidToasts, 2, 2),
+        (StackScenario::OpaqueModalUnderDimAllModal, 16, 3),
         (StackScenario::OpaqueModalUnderDimBgModal, 16, 3),
         (StackScenario::SolidPopover, 16, 2),
     ];
@@ -2673,4 +2677,1067 @@ fn overlay_chrome_is_opt_in_by_widget_or_theme_and_scales_with_cell_width() {
         .find(|s| s.corner_radius == 0.0)
         .expect("modal should opt out of theme chrome");
     assert!(modal_surface.shadow.is_none());
+}
+
+#[test]
+fn explicit_surface_offset_size_opacity_and_chrome_promote_on_multi_surface_and_noop_on_single() {
+    use crate::style::{OverlayChrome, OverlayShadow};
+    use crate::widgets::Canvas;
+
+    struct ExplicitSurfaceApp;
+
+    impl Component for ExplicitSurfaceApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let lifted = Animated::new(
+                Frame::new()
+                    .title("Lifted")
+                    .border(true)
+                    .style(Style::default().bg(Color::Rgb(28, 32, 44)))
+                    .child(Text::new("pane")),
+            )
+            .promote_surface(true)
+            .surface_offset(0.5, -0.25)
+            .surface_size_delta(-0.4, 0.0)
+            .opacity(0.9)
+            .surface_chrome(Some(
+                OverlayChrome::rounded(0.75).shadow(OverlayShadow::soft()),
+            ))
+            .key("lifted-pane");
+
+            Canvas::new()
+                .child_at(
+                    Rect {
+                        x: 2,
+                        y: 2,
+                        w: 16,
+                        h: 6,
+                    },
+                    lifted,
+                )
+                .into()
+        }
+    }
+
+    // Single-surface host ignores explicit promotion.
+    let mut single = make_host(ExplicitSurfaceApp, 40, 16, 1);
+    let _ = single.advance().unwrap();
+    let single_frame = single.frame().unwrap().expect("single frame");
+    assert_eq!(single_frame.surfaces.len(), 1);
+    drop(single_frame);
+
+    // Multi-surface host promotes with sub-cell origin, visual size edge, opacity, and shadow.
+    let mut multi = make_host(ExplicitSurfaceApp, 40, 16, 8);
+    let _ = multi.advance().unwrap();
+    let frame = multi.frame().unwrap().expect("multi frame");
+    assert!(
+        frame.surfaces.len() >= 2,
+        "expected promoted surface (and right border strip), got {}",
+        frame.surfaces.len()
+    );
+    let body = &frame.surfaces[1];
+    assert_eq!(
+        body.origin.x,
+        2 * CELL.width as i32 + (0.5 * CELL.width as f32).round() as i32
+    );
+    assert_eq!(
+        body.origin.y,
+        2 * CELL.height as i32 - (0.25 * CELL.height as f32).round() as i32
+    );
+    assert!((body.opacity - 0.9).abs() < 1e-4);
+    assert_eq!(body.corner_radius, 0.75 * CELL.width as f32);
+    assert!(body.shadow.is_some());
+}
+
+#[test]
+fn mouse_region_drag_carries_sub_cell_deltas_and_outside_window_flag() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::core::event::{MouseButton, MouseDragEvent};
+    use crate::host::{HostEvent, HostPointer, HostPointerKind};
+    use crate::widgets::MouseRegion;
+
+    let log: Rc<RefCell<Vec<(f32, f32, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+
+    struct DragApp {
+        log: Rc<RefCell<Vec<(f32, f32, bool)>>>,
+    }
+
+    impl Component for DragApp {
+        type Message = MouseDragEvent;
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, ev: MouseDragEvent, _: &mut Context<Self>) -> Update {
+            self.log
+                .borrow_mut()
+                .push((ev.exact_delta_x(), ev.exact_delta_y(), ev.outside));
+            Update::none()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            MouseRegion::new()
+                .drag_threshold(1, 1)
+                .on_drag(ctx.link().callback(|ev| ev))
+                .on_drag_end(ctx.link().callback(|ev| ev))
+                .child(
+                    Text::new("drag me")
+                        .width(Length::Flex(1))
+                        .height(Length::Flex(1)),
+                )
+                .into()
+        }
+    }
+
+    let mut host = make_host(
+        DragApp {
+            log: Rc::clone(&log),
+        },
+        20,
+        10,
+        4,
+    );
+    let _ = host.advance().unwrap();
+
+    let ptr = |kind, col, row, sub, outside| {
+        let mut p = HostPointer::new(kind, col, row);
+        p.sub_cell = Some(sub);
+        p.outside = outside;
+        HostEvent::Pointer(p)
+    };
+
+    host.dispatch(ptr(
+        HostPointerKind::Down(MouseButton::Left),
+        5,
+        5,
+        (2, 4),
+        false,
+    ));
+    let _ = host.advance().unwrap();
+    // Cross 1-cell threshold to start drag: x moves from 5 + 2/8 = 5.25 to 6 + 6/8 = 6.75 (+1.5 cells).
+    host.dispatch(ptr(
+        HostPointerKind::Drag(MouseButton::Left),
+        6,
+        5,
+        (6, 4),
+        false,
+    ));
+    let _ = host.advance().unwrap();
+    // Sub-cell move within cell 6: x moves from 6.75 to 6.875 (+0.125 cells) while still inside.
+    host.dispatch(ptr(
+        HostPointerKind::Drag(MouseButton::Left),
+        6,
+        5,
+        (7, 4),
+        false,
+    ));
+    let _ = host.advance().unwrap();
+    // Drag outside window and release outside.
+    host.dispatch(ptr(
+        HostPointerKind::Drag(MouseButton::Left),
+        19,
+        5,
+        (7, 4),
+        true,
+    ));
+    let _ = host.advance().unwrap();
+    host.dispatch(ptr(
+        HostPointerKind::Up(MouseButton::Left),
+        19,
+        5,
+        (7, 4),
+        true,
+    ));
+    let _ = host.advance().unwrap();
+
+    let entries = log.borrow();
+    assert_eq!(
+        entries.len(),
+        4,
+        "expected 3 drag ticks + 1 end: {entries:?}"
+    );
+    let expected_first = 1.0 + 4.0 / CELL.width as f32;
+    let expected_second = 1.0 / CELL.width as f32;
+    assert!(
+        (entries[0].0 - expected_first).abs() < 1e-4 && !entries[0].2,
+        "got {:?}",
+        entries[0]
+    );
+    assert!(
+        (entries[1].0 - expected_second).abs() < 1e-4 && !entries[1].2,
+        "got {:?}",
+        entries[1]
+    );
+    assert!(entries[2].2, "drag outside should report outside=true");
+    assert!(entries[3].2, "release outside should report outside=true");
+}
+
+#[test]
+fn unhandled_horizontal_pixel_scroll_delivers_exact_delta_to_root_component() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::core::event::UnhandledScrollEvent;
+    use crate::host::{HostEvent, HostScroll, ScrollDelta};
+
+    let received: Rc<RefCell<Vec<UnhandledScrollEvent>>> = Rc::new(RefCell::new(Vec::new()));
+
+    struct ScrollApp {
+        received: Rc<RefCell<Vec<UnhandledScrollEvent>>>,
+    }
+
+    impl Component for ScrollApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn on_unhandled_scroll(
+            &mut self,
+            event: UnhandledScrollEvent,
+            _: &mut Context<Self>,
+        ) -> Update {
+            self.received.borrow_mut().push(event);
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            Text::new("canvas").into()
+        }
+    }
+
+    let mut host = make_host(
+        ScrollApp {
+            received: Rc::clone(&received),
+        },
+        20,
+        10,
+        4,
+    );
+    let _ = host.advance().unwrap();
+
+    host.dispatch(HostEvent::Scroll(HostScroll::new(
+        ScrollDelta::Pixels { x: -4.0, y: 0.0 },
+        5,
+        5,
+    )));
+    let _ = host.advance().unwrap();
+
+    let events = received.borrow();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].by_pixels);
+    let expected_dx = -4.0 / CELL.width as f32;
+    assert!((events[0].delta_x - expected_dx).abs() < 1e-4);
+    assert_eq!(events[0].delta_y, 0.0);
+}
+
+/// A horizontal swipe that nothing scrolls reaches the app even when it also moves the pointer onto
+/// something that highlights: a repaint for hover is not the swipe being taken.
+#[test]
+fn a_swipe_that_only_changes_hover_still_reaches_the_app() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::core::event::UnhandledScrollEvent;
+    use crate::host::{HostEvent, HostScroll, ScrollDelta};
+    use crate::widgets::MouseRegion;
+
+    let received: Rc<RefCell<Vec<UnhandledScrollEvent>>> = Rc::new(RefCell::new(Vec::new()));
+
+    struct HoverApp {
+        received: Rc<RefCell<Vec<UnhandledScrollEvent>>>,
+    }
+
+    impl Component for HoverApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn on_unhandled_scroll(
+            &mut self,
+            event: UnhandledScrollEvent,
+            _: &mut Context<Self>,
+        ) -> Update {
+            self.received.borrow_mut().push(event);
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            MouseRegion::new()
+                .hover_style(Style::default().bg(Color::Rgb(40, 40, 60)))
+                .child(Frame::new().child(Text::new("hover me")))
+                .into()
+        }
+    }
+
+    let mut host = make_host(
+        HoverApp {
+            received: Rc::clone(&received),
+        },
+        20,
+        10,
+        4,
+    );
+    let _ = host.advance().unwrap();
+
+    host.dispatch(HostEvent::Scroll(HostScroll::new(
+        ScrollDelta::Pixels { x: -40.0, y: 0.0 },
+        5,
+        5,
+    )));
+    let _ = host.advance().unwrap();
+
+    let events = received.borrow();
+    assert_eq!(events.len(), 1, "the app hears the swipe");
+    assert!(events[0].delta_x < 0.0);
+}
+
+#[test]
+fn cursor_trail_keeps_overlays_split_and_composites_active_trail_on_top() {
+    use crate::app::CursorTrail;
+    use crate::style::{ColorTransform, OverlayChrome};
+    use crate::widgets::{Input, Modal};
+
+    struct TrailModalApp;
+
+    #[derive(Default)]
+    struct TrailModalState {
+        open: bool,
+    }
+
+    impl Component for TrailModalApp {
+        type Message = ();
+        type Properties = ();
+        type State = TrailModalState;
+
+        fn create_state(&self, _: &()) -> TrailModalState {
+            TrailModalState::default()
+        }
+
+        fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+            ctx.request_focus("base-input");
+            Update::none()
+        }
+
+        fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+            ctx.state.open = !ctx.state.open;
+            if ctx.state.open {
+                ctx.request_focus("modal-input");
+            } else {
+                ctx.request_focus("base-input");
+            }
+            Update::full()
+        }
+
+        fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            if key.code == KeyCode::F(2) {
+                ctx.link().send(());
+                KeyUpdate::handled(Update::none())
+            } else {
+                KeyUpdate::unhandled(Update::none())
+            }
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut root = ZStack::new().child(
+                VStack::new()
+                    .child(Input::new("").placeholder("base").key("base-input"))
+                    .child(Spacer::new()),
+            );
+            if ctx.state.open {
+                root = root.child(
+                    Modal::new()
+                        .width(Length::Px(24))
+                        .height(Length::Px(7))
+                        .frame_style(Style::new().bg(Color::Rgb(30, 34, 44)))
+                        .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
+                        .chrome(OverlayChrome::soft())
+                        .child(Input::new("").placeholder("modal").key("modal-input")),
+                );
+            }
+            root.into()
+        }
+    }
+
+    let mut profile = HostProfile::new(40, 16, CELL);
+    profile.max_surfaces = 8;
+    profile.clock = ClockMode::Controlled;
+    let mut host = HostedApp::new(
+        App::new().cursor_trail(CursorTrail::new()),
+        TrailModalApp,
+        (),
+        profile,
+        (),
+    )
+    .expect("mount");
+
+    let _ = host.advance().unwrap();
+    if let Some(frame) = host.frame().unwrap() {
+        let gen_id = frame.generation;
+        drop(frame);
+        host.presented(gen_id, PresentOutcome::Presented);
+    }
+
+    // Open the modal: caret jumps from base-input at top-left to modal-input in the center,
+    // starting an active cursor trail. The modal must still split with its chrome and backdrop,
+    // and the active trail must composite on a topmost transparent surface above it.
+    host.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(2), KeyMods::NONE)));
+    let _ = host.advance().unwrap();
+    if let Some(frame) = host.frame().unwrap() {
+        let gen_id = frame.generation;
+        drop(frame);
+        host.presented(gen_id, PresentOutcome::Presented);
+    }
+    host.advance_clock(Duration::from_millis(20));
+    let _ = host.advance().unwrap();
+    let frame = host.frame().unwrap().expect("modal + trail frame");
+    assert_eq!(
+        frame.surfaces.len(),
+        3,
+        "modal + active cursor trail must split into 3 surfaces (base, modal, transparent trail)"
+    );
+    let modal = &frame.surfaces[1];
+    assert!(modal.shadow.is_some());
+    assert!(modal.corner_radius > 0.0);
+    assert!(modal.backdrop.is_some());
+    let trail = &frame.surfaces[2];
+    assert!(
+        trail.cells.cell(39, 15).unwrap().is_transparent(),
+        "untouched corner of cursor-trail surface must stay transparent"
+    );
+    let gen_id = frame.generation;
+    drop(frame);
+    host.presented(gen_id, PresentOutcome::Presented);
+
+    // Once the trail settles, the trail surface disappears while the modal stays split.
+    let mut last_settled = None;
+    for _ in 0..30 {
+        host.advance_clock(Duration::from_millis(40));
+        let _ = host.advance().unwrap();
+        if let Some(frame) = host.frame().unwrap() {
+            last_settled = Some((
+                frame.surfaces.len(),
+                frame.surfaces.get(1).is_some_and(|s| s.shadow.is_some()),
+                frame.surfaces.get(1).map_or(0.0, |s| s.corner_radius),
+            ));
+            let gen_id = frame.generation;
+            drop(frame);
+            host.presented(gen_id, PresentOutcome::Presented);
+        }
+    }
+    let (surface_count, has_shadow, corner_radius) =
+        last_settled.expect("trail settle must present a final frame");
+    assert_eq!(
+        surface_count, 2,
+        "settled modal must stay split on surface 1 with no idle trail surface"
+    );
+    assert!(has_shadow);
+    assert!(corner_radius > 0.0);
+}
+
+/// A promoted pane inside another promoted pane, like a floating pane on a sliding workspace,
+/// keeps its own surface and chrome; the outer surface leaves it out of its cells.
+#[test]
+fn promoted_pane_inside_a_promoted_pane_keeps_its_own_surface() {
+    use crate::style::{OverlayChrome, OverlayShadow};
+    use crate::widgets::Canvas;
+
+    struct NestedApp;
+
+    impl Component for NestedApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let inner = Animated::new(
+                Frame::new()
+                    .style(Style::default().bg(Color::Rgb(28, 32, 44)))
+                    .child(Text::new("inner")),
+            )
+            .promote_surface(true)
+            .surface_chrome(Some(
+                OverlayChrome::rounded(0.75).shadow(OverlayShadow::soft()),
+            ))
+            .key("inner-pane");
+            let page = Canvas::new()
+                .child_at(
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        w: 30,
+                        h: 1,
+                    },
+                    Text::new("page"),
+                )
+                .child_at(
+                    Rect {
+                        x: 4,
+                        y: 3,
+                        w: 12,
+                        h: 4,
+                    },
+                    inner,
+                );
+            Animated::new(page)
+                .promote_surface(true)
+                .surface_offset(0.5, 0.0)
+                .key("page")
+        }
+    }
+
+    let mut app = make_host(NestedApp, 40, 12, 8);
+    let _ = app.advance().unwrap();
+    let frame = app.frame().unwrap().expect("frame");
+    let text = |surface: &crate::host::Surface<'_>| -> String {
+        surface
+            .cells
+            .rows()
+            .flatten()
+            .map(|cell| cell.symbol().to_owned())
+            .collect()
+    };
+    let page = frame
+        .surfaces
+        .iter()
+        .position(|s| text(s).contains("page"))
+        .expect("the page has a surface");
+    let inner = frame
+        .surfaces
+        .iter()
+        .position(|s| s.shadow.is_some())
+        .expect("the inner pane keeps its shadowed surface");
+    assert!(
+        page > 0 && inner > page,
+        "the inner pane sits above the page"
+    );
+    assert!(text(&frame.surfaces[inner]).contains("inner"));
+    assert!(
+        !text(&frame.surfaces[page]).contains("inner"),
+        "the page leaves the inner pane out of its own cells"
+    );
+    assert_eq!(
+        frame.surfaces[inner].origin.x,
+        4 * CELL.width as i32 + (0.5 * CELL.width as f32).round() as i32,
+        "the inner pane moves with the page"
+    );
+}
+
+/// A pane flush with the edge of a page that moves by part of a cell is clipped where the page's
+/// edge has moved to, not where it was: it neither loses its last half cell nor shows past the page.
+#[test]
+fn a_nested_pane_is_clipped_where_its_moving_page_is() {
+    use crate::widgets::Canvas;
+
+    struct EdgeApp;
+
+    impl Component for EdgeApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let inner = Animated::new(
+                Frame::new()
+                    .style(Style::default().bg(Color::Rgb(28, 32, 44)))
+                    .child(Text::new("inner")),
+            )
+            .promote_surface(true)
+            .key("inner-pane");
+            let page = Canvas::new().child_at(
+                Rect {
+                    x: 12,
+                    y: 2,
+                    w: 8,
+                    h: 3,
+                },
+                inner,
+            );
+            let page = Animated::new(page)
+                .promote_surface(true)
+                .surface_offset(0.5, 0.0)
+                .key("page");
+            Canvas::new()
+                .child_at(
+                    Rect {
+                        x: 2,
+                        y: 1,
+                        w: 20,
+                        h: 8,
+                    },
+                    page,
+                )
+                .into()
+        }
+    }
+
+    let mut app = make_host(EdgeApp, 40, 12, 8);
+    let _ = app.advance().unwrap();
+    let frame = app.frame().unwrap().expect("frame");
+    let inner = frame
+        .surfaces
+        .iter()
+        .find(|surface| {
+            surface
+                .cells
+                .rows()
+                .flatten()
+                .map(|cell| cell.symbol().to_owned())
+                .collect::<String>()
+                .contains("inner")
+        })
+        .expect("the inner pane has a surface");
+    let cw = CELL.width as f32;
+    let right = (22.5 * cw).round() as i32;
+    assert_eq!(inner.origin.x, (14.5 * cw).round() as i32);
+    assert_eq!(
+        inner.clip.x + inner.clip.width as i32,
+        right,
+        "clipped at the page's moved edge"
+    );
+}
+
+/// Something a promoted page paints after a promoted pane inside it, over that pane, stays on top:
+/// the pane gives up its own surface, which would sit above the page and hide it.
+#[test]
+fn a_later_element_over_a_nested_promoted_pane_stays_on_top() {
+    use crate::widgets::Canvas;
+
+    struct CoveredApp;
+
+    impl Component for CoveredApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let inner = Animated::new(
+                Frame::new()
+                    .style(Style::default().bg(Color::Rgb(28, 32, 44)))
+                    .child(Text::new("inner")),
+            )
+            .promote_surface(true)
+            .key("inner-pane");
+            let page = Canvas::new()
+                .child_at(
+                    Rect {
+                        x: 4,
+                        y: 3,
+                        w: 12,
+                        h: 4,
+                    },
+                    inner,
+                )
+                .child_at(
+                    Rect {
+                        x: 6,
+                        y: 4,
+                        w: 5,
+                        h: 1,
+                    },
+                    Text::new("float"),
+                );
+            Animated::new(page)
+                .promote_surface(true)
+                .surface_offset(0.5, 0.0)
+                .key("page")
+        }
+    }
+
+    let mut app = make_host(CoveredApp, 40, 12, 8);
+    let _ = app.advance().unwrap();
+    let frame = app.frame().unwrap().expect("frame");
+    let text = |surface: &crate::host::Surface<'_>| -> String {
+        surface
+            .cells
+            .rows()
+            .flatten()
+            .map(|cell| cell.symbol().to_owned())
+            .collect()
+    };
+    let float = frame
+        .surfaces
+        .iter()
+        .rposition(|s| text(s).contains("float"))
+        .expect("the floating text is drawn");
+    assert!(
+        frame
+            .surfaces
+            .iter()
+            .skip(float + 1)
+            .all(|s| !text(s).contains("inner")),
+        "no surface with the inner pane sits above the floating text"
+    );
+}
+
+/// A caret that jumps into a modal sliding into place trails straight to where the modal comes to
+/// rest. Aimed at where the slide carries it frame by frame, the trail would first shoot past to
+/// the modal's starting place and then follow it back.
+#[test]
+fn cursor_trail_aims_at_where_a_sliding_modal_comes_to_rest() {
+    use crate::app::CursorTrail;
+    use crate::widgets::{Input, Modal};
+
+    struct SlidingModalApp;
+
+    #[derive(Default)]
+    struct SlidingModalState {
+        open: bool,
+    }
+
+    impl Component for SlidingModalApp {
+        type Message = ();
+        type Properties = ();
+        type State = SlidingModalState;
+
+        fn create_state(&self, _: &()) -> SlidingModalState {
+            SlidingModalState::default()
+        }
+
+        fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+            ctx.request_focus("base-input");
+            Update::none()
+        }
+
+        fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+            ctx.state.open = true;
+            ctx.request_focus("modal-input");
+            Update::full()
+        }
+
+        fn on_key(&mut self, _: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            ctx.link().send(());
+            KeyUpdate::handled(Update::none())
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut root = ZStack::new().child(
+                VStack::new()
+                    .child(Input::new("").placeholder("base").key("base-input"))
+                    .child(Spacer::new()),
+            );
+            if ctx.state.open {
+                let rise = VisibilityAnimation::new()
+                    .enter(TransitionConfig {
+                        duration: Duration::from_millis(400),
+                        easing: Easing::Linear,
+                    })
+                    .slide(0.0, 1.0);
+                root = root.child(
+                    Modal::new()
+                        .width(Length::Px(24))
+                        .height(Length::Px(5))
+                        .frame_style(Style::new().bg(Color::Rgb(30, 34, 44)))
+                        .animation(rise)
+                        .child(Input::new("").placeholder("modal").key("modal-input")),
+                );
+            }
+            root.into()
+        }
+    }
+
+    let mut profile = HostProfile::new(40, 24, CELL);
+    profile.max_surfaces = 8;
+    profile.clock = ClockMode::Controlled;
+    let mut host = HostedApp::new(
+        App::new().cursor_trail(CursorTrail::new()),
+        SlidingModalApp,
+        (),
+        profile,
+        (),
+    )
+    .expect("mount");
+    let present = |host: &mut HostedApp<SlidingModalApp>| {
+        let mut lowest_trail_row = None;
+        let mut caret_row = None;
+        if let Some(frame) = host.frame().unwrap() {
+            for surface in &frame.surfaces {
+                if !surface
+                    .cells
+                    .rows()
+                    .flatten()
+                    .any(|cell| cell.is_transparent())
+                {
+                    continue;
+                }
+                let top = surface.origin.y / CELL.height as i32;
+                for (row, mut line) in surface.cells.rows().enumerate() {
+                    if line.any(|cell| !cell.is_transparent()) {
+                        lowest_trail_row = Some(top + row as i32);
+                    }
+                }
+            }
+            caret_row = frame.cursor.and_then(|cursor| {
+                let surface = frame.surfaces.iter().find(|s| s.id == cursor.surface)?;
+                Some(surface.origin.y / CELL.height as i32 + i32::from(cursor.row))
+            });
+            let generation = frame.generation;
+            drop(frame);
+            host.presented(generation, PresentOutcome::Presented);
+        }
+        (lowest_trail_row, caret_row)
+    };
+
+    let _ = host.advance().unwrap();
+    present(&mut host);
+    host.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(2), KeyMods::NONE)));
+    let mut lowest = None;
+    let mut settled = None;
+    for _ in 0..40 {
+        let _ = host.advance().unwrap();
+        let (trail, caret) = present(&mut host);
+        lowest = lowest.max(trail);
+        settled = caret.or(settled);
+        host.advance_clock(Duration::from_millis(20));
+    }
+    let settled = settled.expect("the modal's caret shows once everything settles");
+    assert!(lowest.is_some(), "the jump drew a trail");
+    // The trail's soft edge may spill into the row under the caret; the modal starts 5 rows lower.
+    assert!(
+        lowest <= Some(settled + 1),
+        "the trail reached row {lowest:?}, below the caret's resting row {settled}"
+    );
+}
+
+/// A sparse layer moved by a sub-cell offset is promoted to a surface the size of its area. Seen
+/// through, what lies beneath shows wherever the layer paints nothing, as it does while the layer
+/// is not promoted; otherwise the surface hides all of it behind its own background.
+#[test]
+fn a_see_through_surface_shows_what_lies_beneath_its_unpainted_cells() {
+    struct SparseLayer {
+        see_through: bool,
+    }
+
+    impl Component for SparseLayer {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let panel = Text::new("panel").style(Style::new().bg(Color::Rgb(40, 40, 60)));
+            let layer = Canvas::new().child_at(
+                Rect {
+                    x: 4,
+                    y: 2,
+                    w: 5,
+                    h: 1,
+                },
+                panel,
+            );
+            ZStack::new()
+                .style(Style::new().bg(Color::Rgb(90, 20, 20)))
+                .child(Text::new("under"))
+                .child(
+                    Animated::new(layer)
+                        .surface_offset(0.0, 0.5)
+                        .surface_see_through(self.see_through)
+                        .key("layer"),
+                )
+                .into()
+        }
+    }
+
+    for see_through in [true, false] {
+        let mut host = make_host(SparseLayer { see_through }, 20, 6, 4);
+        let _ = host.advance().unwrap();
+        let frame = host.frame().unwrap().expect("first frame");
+        let layer = frame.surfaces.last().expect("the layer surface");
+        assert_ne!(layer.id, SurfaceId::FRAME, "the offset layer is promoted");
+        let (panel_x, panel_y) = (4 - layer.origin.x / CELL.width as i32, 2);
+        let panel = layer
+            .cells
+            .cell(panel_x as u16, panel_y)
+            .expect("panel cell");
+        assert!(!panel.is_transparent(), "the panel itself paints");
+        assert_eq!(
+            layer.cells.cell(0, 0).unwrap().is_transparent(),
+            see_through,
+            "see_through={see_through}: an unpainted cell"
+        );
+    }
+}
+
+/// A caret that jumps into a panel the app slides up itself, a row per frame, trails straight to
+/// where the panel stops when the panel says how far it has left to go.
+#[test]
+fn cursor_trail_aims_at_where_an_app_moved_panel_comes_to_rest() {
+    use crate::app::CursorTrail;
+    use crate::widgets::Input;
+
+    const REST_ROW: u16 = 10;
+    const TRAVEL: u16 = 6;
+
+    #[derive(Clone, Copy)]
+    struct RisingPanelApp {
+        declares_rest: bool,
+    }
+
+    struct RisingPanelState {
+        open: bool,
+        left: u16,
+    }
+
+    impl Component for RisingPanelApp {
+        type Message = KeyCode;
+        type Properties = ();
+        type State = RisingPanelState;
+
+        fn create_state(&self, _: &()) -> RisingPanelState {
+            RisingPanelState {
+                open: false,
+                left: TRAVEL,
+            }
+        }
+
+        fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+            ctx.request_focus("base-input");
+            Update::none()
+        }
+
+        fn update(&mut self, code: KeyCode, ctx: &mut Context<Self>) -> Update {
+            if code == KeyCode::F(2) {
+                ctx.state.open = true;
+                ctx.request_focus("panel-input");
+            } else {
+                ctx.state.left = ctx.state.left.saturating_sub(1);
+            }
+            Update::full()
+        }
+
+        fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            ctx.link().send(key.code);
+            KeyUpdate::handled(Update::none())
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut canvas = Canvas::new().child_at(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 20,
+                    h: 1,
+                },
+                Input::new("").placeholder("base").key("base-input"),
+            );
+            if ctx.state.open {
+                let left = ctx.state.left;
+                canvas = canvas.child_at(
+                    Rect {
+                        x: 10,
+                        y: (REST_ROW + left) as i16,
+                        w: 20,
+                        h: 1,
+                    },
+                    Input::new("").placeholder("panel").key("panel-input"),
+                );
+                let rest = if self.declares_rest {
+                    -(left as i16)
+                } else {
+                    0
+                };
+                return Animated::new(canvas)
+                    .caret_rest_offset(0, rest)
+                    .key("panel-layer");
+            }
+            Animated::new(canvas).key("panel-layer")
+        }
+    }
+
+    // The lowest row a cursor trail drew on.
+    let lowest_trail_row = |declares_rest| {
+        let mut host = make_host_with(
+            App::new().cursor_trail(CursorTrail::new()),
+            RisingPanelApp { declares_rest },
+            40,
+            24,
+            1,
+        );
+        let mut lowest = 0;
+        let step_frame = |host: &mut HostedApp<RisingPanelApp>, lowest: &mut usize| {
+            let _ = host.advance().unwrap();
+            if let Some(frame) = host.frame().unwrap() {
+                let base = &frame.surfaces[0];
+                for (row, cells) in base.cells.rows().enumerate() {
+                    // Trail cells are block glyphs, or blanks it tinted.
+                    let row_has_trail = cells.into_iter().any(|cell| {
+                        !cell.symbol().is_ascii()
+                            || cell.symbol() == " " && cell.bg() != Color::Reset
+                    });
+                    if row_has_trail {
+                        *lowest = (*lowest).max(row);
+                    }
+                }
+                let generation = frame.generation;
+                drop(frame);
+                host.presented(generation, PresentOutcome::Presented);
+            }
+            host.advance_clock(Duration::from_millis(16));
+        };
+        step_frame(&mut host, &mut lowest);
+        host.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(2), KeyMods::NONE)));
+        for step in 0..30 {
+            if (1..=usize::from(TRAVEL)).contains(&step) {
+                host.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(3), KeyMods::NONE)));
+            }
+            step_frame(&mut host, &mut lowest);
+        }
+        lowest
+    };
+    let declared = lowest_trail_row(true);
+    assert!(declared > 0, "the jump drew a trail");
+    assert!(
+        declared <= usize::from(REST_ROW) + 1,
+        "the trail reached row {declared}, below the panel's resting row {REST_ROW}"
+    );
+    assert!(
+        lowest_trail_row(false) > usize::from(REST_ROW) + 1,
+        "without the offset the trail chases the panel, which this test must tell apart"
+    );
 }

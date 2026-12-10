@@ -37,7 +37,9 @@ pub(crate) fn reconcile_pan_view(ctx: &mut ReconcileCtx<'_>, args: PanViewReconc
         child_size.0,
         child_size.1,
     );
-    let child_size = if pan.fill_content && pan.child.is_some() {
+    let child_size = if pan.fit_content && pan.child.is_some() {
+        (rect.w, rect.h)
+    } else if pan.fill_content && pan.child.is_some() {
         (child_size.0.max(rect.w), child_size.1.max(rect.h))
     } else {
         child_size

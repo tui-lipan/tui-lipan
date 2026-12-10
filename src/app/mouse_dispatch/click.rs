@@ -193,8 +193,9 @@ pub(crate) fn transition_right_click<C: Component, T: MouseDispatchCtx<C>>(
         if let NodeKind::MouseRegion(region) = &ctx.tree().node(owner).kind
             && region.accepts_drag_press(MouseButton::Right, mods)
         {
+            let sub_cell = ctx.mouse_state().sub_cell.get();
             ctx.mouse_state().mouse_region_drag =
-                pending_mouse_region_drag(ctx.tree(), owner, MouseButton::Right, x, y);
+                pending_mouse_region_drag(ctx.tree(), owner, MouseButton::Right, x, y, sub_cell);
         }
         return Some(hover_dirty);
     }
@@ -212,8 +213,9 @@ pub(crate) fn transition_right_click<C: Component, T: MouseDispatchCtx<C>>(
     let drag_target =
         find_ancestor_mouse_region_drag_target(ctx.tree(), hit, MouseButton::Right, mouse);
     if let Some(target) = drag_target {
+        let sub_cell = ctx.mouse_state().sub_cell.get();
         ctx.mouse_state().mouse_region_drag =
-            pending_mouse_region_drag(ctx.tree(), target, MouseButton::Right, x, y);
+            pending_mouse_region_drag(ctx.tree(), target, MouseButton::Right, x, y, sub_cell);
     }
 
     if ctx.handle_right_click_textarea(hit, mouse) {

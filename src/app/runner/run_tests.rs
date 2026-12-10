@@ -3976,6 +3976,92 @@ fn cancel_drag_drop_emits_leave_and_cancel() {
     assert!(!drop_target_highlighted(&runner, "left"));
 }
 
+/// A tab dragged out of the window tells its bar, so the app can carry it to another window with a
+/// drag of its own, and the host taking the pointer for that drag ends the tab drag as cancelled.
+#[test]
+fn a_tab_dragged_out_of_the_window_reports_it_and_hands_over() {
+    #[derive(Clone)]
+    struct TabOutsideSmoke {
+        log: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Component for TabOutsideSmoke {
+        type State = ();
+        type Message = ();
+        type Properties = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let outside_log = self.log.clone();
+            let end_log = self.log.clone();
+            let bar = crate::widgets::DraggableTabBar::new()
+                .tabs([
+                    crate::widgets::DraggableTab::new("Files"),
+                    crate::widgets::DraggableTab::new("Git"),
+                ])
+                .bar_id("top")
+                .height(Length::Px(1))
+                .on_reorder(Callback::new(
+                    |_: crate::widgets::DraggableTabReorderEvent| {},
+                ))
+                .on_drag_outside(Callback::new(
+                    move |event: crate::widgets::DraggableTabDragOutsideEvent| {
+                        outside_log.borrow_mut().push(format!(
+                            "outside:{}:{}",
+                            event.bar_id.as_deref().unwrap_or(""),
+                            event.index
+                        ));
+                    },
+                ))
+                .on_drag_end(Callback::new(
+                    move |event: crate::widgets::DraggableTabDragEndEvent| {
+                        end_log
+                            .borrow_mut()
+                            .push(format!("end:{}:{}", event.index, event.cancelled));
+                    },
+                ));
+            VStack::new().child(Element::from(bar).key("bar")).into()
+        }
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 3,
+    };
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let component = TabOutsideSmoke { log: log.clone() };
+    let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
+    init_runner(&mut runner, component, viewport);
+
+    runner.dispatch_mouse(MouseEvent {
+        x: 1,
+        y: 0,
+        kind: MouseKind::Down(MouseButton::Left),
+        mods: KeyMods::NONE,
+    });
+    runner.dispatch_active_drag(4, 0);
+    assert!(runner.drag.is_active());
+    assert!(log.borrow().is_empty(), "inside the window it is a reorder");
+
+    // The host reports the pointer past the window's edge, clamped to it.
+    runner.mouse.pointer_outside.set(true);
+    runner.dispatch_active_drag(29, 0);
+    // A live reorder already carried the tab to the last slot on its way out.
+    assert_eq!(log.borrow().clone(), ["outside:top:1"]);
+
+    let _ = runner.host_drag_and_drop(crate::dnd::TaggedEvent {
+        client_id: None,
+        event: crate::dnd::TerminalEvent::DragStarted,
+    });
+    assert_eq!(log.borrow().clone(), ["outside:top:1", "end:1:true"]);
+    assert!(!runner.drag.is_active());
+}
+
 #[test]
 fn cancel_draggable_tab_bar_drag_emits_leave_and_cancelled_end() {
     #[derive(Clone)]
@@ -16744,4 +16830,155 @@ fn every_deadline_is_moved_past_by_the_tick_it_is_for() {
         ticked.iter().filter(|dirty| **dirty).count() >= 30,
         "waking without anything to do: {ticked:?}"
     );
+}
+
+#[derive(Clone)]
+struct AnimatedOpacityTimelineSmoke {
+    dimmed: Rc<Cell<bool>>,
+}
+
+impl Component for AnimatedOpacityTimelineSmoke {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+    fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        Animated::new(Text::new("pane"))
+            .opacity(if self.dimmed.get() { 0.5 } else { 1.0 })
+            .transition(TransitionConfig {
+                duration: Duration::ZERO,
+                easing: Easing::Linear,
+            })
+            .opacity_transition(TransitionConfig {
+                duration: Duration::from_millis(200),
+                easing: Easing::Linear,
+            })
+            .key("pane")
+    }
+}
+
+#[test]
+fn opacity_transition_fades_on_its_own_timeline() {
+    let dimmed = Rc::new(Cell::new(false));
+    let app = AnimatedOpacityTimelineSmoke {
+        dimmed: dimmed.clone(),
+    };
+    let mut runner = AppRunner::new(App::new().mouse(false), app.clone(), ());
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 20,
+        h: 4,
+    };
+    init_runner(&mut runner, app, viewport);
+
+    dimmed.set(true);
+    runner.core.render_element(viewport, None, None, None);
+    runner.update_animated_widgets(Duration::from_millis(100));
+
+    let id = node_id_by_key(&runner.core.tree, "pane");
+    let NodeKind::Animated(node) = &runner.core.tree.node(id).kind else {
+        panic!("expected an Animated node");
+    };
+    assert!(
+        (node.opacity - 0.75).abs() < 0.02,
+        "halfway through the opacity transition, got {}",
+        node.opacity
+    );
+}
+
+#[derive(Clone)]
+struct AnimatedMotionFromSmoke {
+    moved: Rc<Cell<bool>>,
+}
+
+impl Component for AnimatedMotionFromSmoke {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+    fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        let old = Rect {
+            x: 2,
+            y: 1,
+            w: 10,
+            h: 4,
+        };
+        let new = Rect {
+            x: 20,
+            y: 6,
+            w: 6,
+            h: 3,
+        };
+        let moved = self.moved.get();
+        let layer = |rect: Rect, from: Option<Rect>| {
+            crate::widgets::Canvas::new().child_at(
+                rect,
+                Animated::new(Text::new("pane"))
+                    .position_transition(true)
+                    .size_transition(true)
+                    .motion_from(from)
+                    .transition(TransitionConfig {
+                        duration: Duration::from_millis(200),
+                        easing: Easing::Linear,
+                    })
+                    .key("pane"),
+            )
+        };
+        // The pane leaves the first layer for the second, so its wrapper mounts afresh there.
+        crate::widgets::ZStack::new()
+            .child(if moved {
+                crate::widgets::Canvas::new().key("first")
+            } else {
+                layer(old, None).key("first")
+            })
+            .child(if moved {
+                layer(new, Some(old)).key("second")
+            } else {
+                crate::widgets::Canvas::new().key("second")
+            })
+            .into()
+    }
+}
+
+#[test]
+fn motion_from_starts_a_remounted_wrapper_where_its_predecessor_was() {
+    let moved = Rc::new(Cell::new(false));
+    let app = AnimatedMotionFromSmoke {
+        moved: moved.clone(),
+    };
+    let mut runner = AppRunner::new(App::new().mouse(false), app.clone(), ());
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 12,
+    };
+    init_runner(&mut runner, app, viewport);
+
+    moved.set(true);
+    runner.core.render_element(viewport, None, None, None);
+
+    let id = node_id_by_key(&runner.core.tree, "pane");
+    let NodeKind::Animated(node) = &runner.core.tree.node(id).kind else {
+        panic!("expected an Animated node");
+    };
+    assert!(node.x_position_anim.is_some() && node.y_position_anim.is_some());
+    assert_eq!(
+        (node.current_x_offset, node.current_y_offset),
+        (-18.0, -5.0)
+    );
+    assert_eq!(node.current_size_w, Some(10.0));
 }

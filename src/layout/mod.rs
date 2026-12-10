@@ -376,6 +376,41 @@ mod tests {
     }
 
     #[test]
+    fn fitting_pan_view_keeps_a_long_titled_frame_inside_it() {
+        use crate::widgets::{BorderLabels, Frame, PanView, Text};
+        let el: Element = PanView::new()
+            .width(Length::Flex(1))
+            .height(Length::Flex(1))
+            .fit_content(true)
+            .child(
+                Frame::new()
+                    .titles(
+                        BorderLabels::new()
+                            .left("a title far longer than the frame it sits on")
+                            .right("floating")
+                            .padding(1),
+                    )
+                    .child(Text::new("body"))
+                    .key("frame"),
+            )
+            .into();
+        let mut tree = NodeTree::new();
+        LayoutEngine::reconcile_with_focus(
+            &mut tree,
+            &el,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 20,
+                h: 6,
+            },
+            None,
+        );
+        let rect = tree.node(find_by_key(&tree, "frame")).rect;
+        assert_eq!((rect.w, rect.h), (20, 6), "the labels truncate instead");
+    }
+
+    #[test]
     fn hstack_percent_width_resolves_against_parent() {
         let mut tree = NodeTree::new();
 

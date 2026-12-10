@@ -19,9 +19,9 @@ pub use event::{
 pub use font::{WindowFont, WindowZoom};
 pub(crate) use frame::cell_width;
 pub use frame::{
-    BackdropTransform, CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink, PixelPoint,
-    PixelRect, PixelSize, PresentOutcome, PresentationFrame, RowDamage, Surface, SurfaceId,
-    SurfaceShadow,
+    BackdropChannels, BackdropTransform, CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink,
+    PixelPoint, PixelRect, PixelSize, PresentOutcome, PresentationFrame, RowDamage, Surface,
+    SurfaceId, SurfaceShadow,
 };
 pub(crate) use gate::HostGate;
 pub use gate::{HostHandle, PanePolicy};

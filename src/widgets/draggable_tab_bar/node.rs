@@ -14,9 +14,9 @@ use std::collections::HashMap;
 use super::{
     DragReorderMode, DraggableTab, DraggableTabActionEvent, DraggableTabBar,
     DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent,
-    DraggableTabDragEndEvent, DraggableTabDragStartEvent, DraggableTabReorderEvent,
-    DraggableTabTransferEvent, OverflowLabels, PositionLabelFormatter, TabDisplayOptions,
-    TabViewportOptions, TabWidthLock,
+    DraggableTabDragEndEvent, DraggableTabDragOutsideEvent, DraggableTabDragStartEvent,
+    DraggableTabReorderEvent, DraggableTabTransferEvent, OverflowLabels, PositionLabelFormatter,
+    TabDisplayOptions, TabViewportOptions, TabWidthLock,
 };
 use crate::utils::file_icons::FileIconOverride;
 use crate::widgets::file_tree::FileIconStyle;
@@ -130,6 +130,7 @@ pub struct DraggableTabBarNode {
     pub on_transfer: Option<Callback<DraggableTabTransferEvent>>,
     pub on_drag_start: Option<Callback<DraggableTabDragStartEvent>>,
     pub on_drag_end: Option<Callback<DraggableTabDragEndEvent>>,
+    pub on_drag_outside: Option<Callback<DraggableTabDragOutsideEvent>>,
     pub on_click: Option<Callback<MouseEvent>>,
     pub on_context_menu: Option<Callback<(Option<usize>, MouseEvent)>>,
     pub on_key: Option<KeyHandler>,
@@ -445,6 +446,7 @@ impl From<DraggableTabBar> for DraggableTabBarNode {
             on_transfer: value.on_transfer,
             on_drag_start: value.on_drag_start,
             on_drag_end: value.on_drag_end,
+            on_drag_outside: value.on_drag_outside,
             on_click: value.on_click,
             on_context_menu: value.on_context_menu,
             on_key: value.on_key,

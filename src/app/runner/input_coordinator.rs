@@ -1798,6 +1798,7 @@ mod tests {
                 column: 7,
                 row: 9,
                 sub_cell: None,
+                outside: false,
                 modifiers: KeyMods::SHIFT,
             }))
         );

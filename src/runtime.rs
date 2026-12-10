@@ -794,6 +794,15 @@ where
         self.run_root_update(update)
     }
 
+    pub(crate) fn on_unhandled_scroll(
+        &mut self,
+        event: crate::core::event::UnhandledScrollEvent,
+    ) -> UpdateLevel {
+        self.ctx.set_active_theme(&self.theme);
+        let update = self.component.on_unhandled_scroll(event, &mut self.ctx);
+        self.run_root_update(update)
+    }
+
     fn deliver_host_drag_and_drop(&mut self, event: crate::dnd::TaggedEvent) -> UpdateLevel {
         self.ctx.set_active_theme(&self.theme);
         #[cfg(unix)]

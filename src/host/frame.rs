@@ -32,22 +32,34 @@ pub struct PresentationFrame<'a> {
     pub cell_size: PixelSize,
 }
 
-/// A per-cell background color transform a [`Surface`] applies to surfaces below it.
+/// A per-cell color transform a [`Surface`] applies to surfaces below it.
 ///
-/// Matches `Style::transform_bg` for the compositable variants (`ColorTransform::Dim` and
-/// `ColorTransform::Tint`), scaled by the overlay's visibility progress while animating.
-/// Text foregrounds on lower surfaces are unaffected.
+/// Matches a backdrop style's compositable `ColorTransform::Dim` or `ColorTransform::Tint`,
+/// scaled by the overlay's visibility progress while animating. Which colors it reaches is
+/// [`Surface::backdrop_channels`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BackdropTransform {
-    /// Scale each background sRGB channel by `(1.0 - amount)` (`amount` in `0.0..=1.0`).
+    /// Scale each sRGB channel by `(1.0 - amount)` (`amount` in `0.0..=1.0`).
     Dim(f32),
-    /// Blend each background sRGB channel toward `color` by `amount` (`amount` in `0.0..=1.0`).
+    /// Blend each sRGB channel toward `color` by `amount` (`amount` in `0.0..=1.0`).
     Tint {
         /// Target tint color, resolved against the host palette when symbolic.
         color: Color,
         /// Blend weight in `0.0..=1.0`.
         amount: f32,
     },
+}
+
+/// Which colors of the surfaces below a [`BackdropTransform`] reaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BackdropChannels {
+    /// Cell backgrounds, the window background and images; text and decorations keep their
+    /// colors. Matches `Style::transform_bg`.
+    #[default]
+    Background,
+    /// Everything below, text and decorations included, as `Style::dim_by` dims a cell.
+    All,
 }
 
 /// A soft drop shadow a host draws beneath a [`Surface`].
@@ -81,12 +93,21 @@ pub struct Surface<'a> {
     pub clip: PixelRect,
     /// From `0.0`, invisible, to `1.0`.
     pub opacity: f32,
-    /// Per-cell background transform applied to surfaces below this one, if any.
+    /// Per-cell color transform applied to surfaces below this one, if any.
     pub backdrop: Option<BackdropTransform>,
+    /// Which colors of the surfaces below [`Self::backdrop`] reaches.
+    pub backdrop_channels: BackdropChannels,
     /// Rounded-rectangle corner clip radius in physical pixels (`0.0` for square corners).
     pub corner_radius: f32,
     /// Soft drop shadow drawn beneath the surface, if opted in.
     pub shadow: Option<SurfaceShadow>,
+    /// The part of the frame [`Self::shadow`] may draw in, or `None` for the whole frame. A pane
+    /// clipped to its container casts no shadow past that container, onto chrome drawn beside it.
+    pub shadow_clip: Option<PixelRect>,
+    /// The box whose corners [`Self::corner_radius`] rounds and that casts [`Self::shadow`], or
+    /// `None` for the surface's own cells at [`Self::origin`]. A widget split across several
+    /// surfaces gives each the widget's whole box, so the pieces round and cast as one shape.
+    pub chrome_box: Option<PixelRect>,
     /// The surface's cells. Those an image covers hold what is under it.
     pub cells: CellGrid<'a>,
     /// The surface's images, over its cells.
@@ -119,8 +140,11 @@ impl<'a> Surface<'a> {
             },
             opacity: 1.0,
             backdrop: None,
+            backdrop_channels: BackdropChannels::Background,
             corner_radius: 0.0,
             shadow: None,
+            shadow_clip: None,
+            chrome_box: None,
             cells,
             images,
             damage,

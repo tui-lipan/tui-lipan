@@ -740,6 +740,18 @@ pub trait Component: Sized + 'static {
         Update::none()
     }
 
+    /// **Root only.** Called when a host scroll event has an unhandled axis (for example a
+    /// horizontal trackpad swipe over a terminal pane that only scrolls vertically).
+    ///
+    /// Return [`Update::none`] to ignore the scroll.
+    fn on_unhandled_scroll(
+        &mut self,
+        _event: crate::core::event::UnhandledScrollEvent,
+        _ctx: &mut Context<Self>,
+    ) -> Update {
+        Update::none()
+    }
+
     /// Called on mounted components when the host terminal/window gains or loses focus.
     ///
     /// This is distinct from widget focus. Parents receive the event before their children.

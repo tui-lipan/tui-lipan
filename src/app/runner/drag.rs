@@ -1773,6 +1773,9 @@ impl<C: Component> AppRunner<C> {
                 let preview_dirty = next_drag.started
                     && (next_drag.preview_label.is_some()
                         || next_drag.preview_snapshot_anchor.is_some());
+                if next_drag.started && self.mouse.pointer_outside.get() {
+                    drag::report_draggable_tab_outside(&self.core.tree, &next_drag);
+                }
                 self.drag.active = ActiveDrag::DraggableTabBar(next_drag);
                 Some(handled || hover_cleared || preview_dirty)
             }

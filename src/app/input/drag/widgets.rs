@@ -738,6 +738,19 @@ pub(crate) fn release_draggable_tab_bar_drag(
     handled || was_started || swap_cleared
 }
 
+/// Tell the bar that started tab drag `drag` that the pointer is outside the window.
+pub(crate) fn report_draggable_tab_outside(tree: &NodeTree, drag: &DraggableTabBarDrag) {
+    if tree.is_valid(drag.source_id)
+        && let NodeKind::DraggableTabBar(bar) = &tree.node(drag.source_id).kind
+        && let Some(cb) = &bar.on_drag_outside
+    {
+        cb.emit(crate::widgets::DraggableTabDragOutsideEvent {
+            bar_id: drag.bar_id.clone(),
+            index: drag.current_index,
+        });
+    }
+}
+
 /// Cancel an active [`DraggableTabBar`] drag (for example via Escape or a host drag handoff).
 pub(crate) fn cancel_draggable_tab_bar_drag(
     tree: &mut NodeTree,

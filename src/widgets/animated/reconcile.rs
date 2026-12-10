@@ -22,8 +22,12 @@ pub(crate) fn reconcile_animated(
     let mut child_rect = rect;
     let (old_children, height_animating) = {
         let node = tree.node_mut(id);
-        let old_rect = node.rect;
-        let was_animated = matches!(node.kind, NodeKind::Animated(_));
+        let mounted = matches!(node.kind, NodeKind::Animated(_));
+        // A fresh wrapper told where its predecessor was drawn moves on from there.
+        let (old_rect, was_animated) = match animated.motion_from {
+            Some(from) if !mounted => (from, true),
+            _ => (node.rect, mounted),
+        };
 
         let mut next = if let NodeKind::Animated(existing) = &node.kind {
             existing.clone()
@@ -58,6 +62,12 @@ pub(crate) fn reconcile_animated(
         next.opacity_target = animated.opacity_target;
         next.position_transition = animated.position_transition;
         next.size_transition = animated.size_transition;
+        next.promote_surface = animated.promote_surface;
+        next.surface_offset = animated.surface_offset;
+        next.surface_size_delta = animated.surface_size_delta;
+        next.surface_chrome = animated.surface_chrome;
+        next.surface_see_through = animated.surface_see_through;
+        next.caret_rest_offset = animated.caret_rest_offset;
         next.auto_exit = animated.auto_exit;
 
         retarget_height(&mut next, animated, rect, overlay_state);
@@ -148,9 +158,10 @@ pub(crate) fn reconcile_animated(
 
 fn retarget_opacity(next: &mut AnimatedNode, animated: &Animated) {
     let target_opacity = animated.opacity.clamp(0.0, 1.0);
+    let transition = animated.opacity_transition.unwrap_or(animated.transition);
     if (next.target_opacity - target_opacity).abs() > f32::EPSILON {
         next.target_opacity = target_opacity;
-        if animated.transition.duration.is_zero() {
+        if transition.duration.is_zero() {
             next.opacity = target_opacity;
             next.opacity_anim = None;
             if let Some(cb) = &animated.on_opacity_transition_end {
@@ -160,8 +171,8 @@ fn retarget_opacity(next: &mut AnimatedNode, animated: &Animated) {
             next.opacity_anim = Some(Transition::new(
                 next.opacity,
                 target_opacity,
-                animated.transition.duration,
-                animated.transition.easing,
+                transition.duration,
+                transition.easing,
             ));
         }
     }

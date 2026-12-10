@@ -188,11 +188,10 @@ impl<C: Component> AppRunner<C> {
                 return Ok(());
             }
             HostEvent::DragAndDrop(event) => {
-                let (level, started) = self.core.on_host_drag_and_drop(event);
+                let (level, started) = self.host_drag_and_drop(event);
                 self.apply_root_update(&mut pass.dirty, level);
                 if started {
-                    self.end_pointer_gesture_for_host_drag();
-                    pass.dirty.mark_paint();
+                    pass.dirty.mark_full();
                 }
                 return Ok(());
             }

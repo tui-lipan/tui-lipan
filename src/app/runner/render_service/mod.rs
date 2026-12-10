@@ -351,7 +351,7 @@ impl<C: Component> AppRunner<C> {
 
     /// The focused widget (by key when it has one, so a rebuilt node is still the same widget),
     /// where it paints - its layout rectangle moved by the render-only
-    /// offsets of `Animated` wrappers and overlay slides - and its size, so the trail can tell a
+    /// offsets of `Animated` wrappers, with any overlay slide settled - and its size, so the trail can tell a
     /// caret that jumped from one its widget carried or reflowed.
     pub(in crate::app::runner) fn caret_owner(
         &self,
@@ -362,13 +362,37 @@ impl<C: Component> AppRunner<C> {
             .filter(|&id| self.core.tree.is_valid(id))?;
         let tree = &self.core.tree;
         let rect = tree.node(id).rect;
-        let (dx, dy) = crate::backend::ratatui_backend::render::node_paint_offset(tree, id).cells();
+        let (dx, dy) =
+            crate::backend::ratatui_backend::render::node_resting_paint_offset(tree, id).cells();
+        let (rest_x, rest_y) = self.caret_rest_offset();
         Some(crate::app::cursor_trail::CaretOwner {
             id: crate::app::cursor_trail::CaretOwnerId::of(id, tree.node(id).key.as_ref()),
-            origin: (i32::from(rect.x) + dx, i32::from(rect.y) + dy),
+            origin: (
+                i32::from(rect.x) + dx + rest_x,
+                i32::from(rect.y) + dy + rest_y,
+            ),
             size: (rect.w, rect.h),
             grid: caret_grid(tree, id),
         })
+    }
+
+    /// How far the focused widget still has to travel with the `Animated` wrappers above it that
+    /// declare a [`caret_rest_offset`](crate::widgets::Animated::caret_rest_offset).
+    fn caret_rest_offset(&self) -> (i32, i32) {
+        let tree = &self.core.tree;
+        let mut offset = (0, 0);
+        let mut current = self.focus.focused;
+        while let Some(id) = current.filter(|&id| tree.is_valid(id)) {
+            if let crate::core::node::NodeKind::Animated(animated) = &tree.node(id).kind {
+                offset.0 += i32::from(animated.caret_rest_offset.0);
+                offset.1 += i32::from(animated.caret_rest_offset.1);
+            }
+            if id == tree.root {
+                break;
+            }
+            current = tree.node(id).parent;
+        }
+        offset
     }
 
     /// Apply a [`Context::skip_cursor_trail`](crate::Context::skip_cursor_trail) before the next
@@ -390,6 +414,7 @@ impl<C: Component> AppRunner<C> {
         let look = self.caret_look();
         self.cursor_trail.set_cell_size(self.known_cell_size());
         let owner = self.caret_owner();
+        let position = position.map(|position| rest_at(position, self.caret_rest_offset()));
         self.cursor_trail
             .observe(config, position, owner, look, now);
     }
@@ -417,6 +442,7 @@ impl<C: Component> AppRunner<C> {
             host: self.cursor_trail_host_colors(),
             look: self.caret_look(),
             owner: self.caret_owner(),
+            rest: self.caret_rest_offset(),
             enabled: !self.surface.is_inline(),
             state: std::mem::take(&mut self.cursor_trail),
             painted: None,
@@ -1606,12 +1632,20 @@ fn caret_grid(_tree: &crate::core::node::NodeTree, _id: NodeId) -> Option<(u16, 
     None
 }
 
+/// Where `caret` comes to rest after travelling `(dx, dy)` more cells.
+fn rest_at(caret: Position, (dx, dy): (i32, i32)) -> Position {
+    let at = |cell: u16, by: i32| (i32::from(cell) + by).clamp(0, i32::from(u16::MAX)) as u16;
+    Position::new(at(caret.x, dx), at(caret.y, dy))
+}
+
 /// The cursor trail's part in one full draw, holding the trail state while the frame is painted.
 struct TrailPass {
     state: crate::app::cursor_trail::CursorTrailState,
     config: Option<crate::app::CursorTrail>,
     look: crate::app::cursor_trail::CaretLook,
     owner: Option<crate::app::cursor_trail::CaretOwner>,
+    /// How far the caret still has to travel with a widget the app moves itself.
+    rest: (i32, i32),
     now: web_time::Instant,
     host: Option<crate::style::HostTerminalColors>,
     enabled: bool,
@@ -1633,9 +1667,12 @@ impl TrailPass {
         native_panes: bool,
     ) {
         {
-            let _deferred = crate::backend::ratatui_backend::common::defer_host_caret();
+            use crate::backend::ratatui_backend::common::{caret_settles_at, defer_host_caret};
+            let _deferred = defer_host_caret();
+            crate::backend::ratatui_backend::common::forget_caret_slide();
             render_whole_then(f, ctx, native_panes, |f| {
-                self.paint(f, cursor_position.get());
+                // Aim at where the caret comes to rest, not where a sliding picker carries it.
+                self.paint(f, cursor_position.get().map(caret_settles_at));
             });
         }
         if let Some(position) = cursor_position.get()
@@ -1645,17 +1682,24 @@ impl TrailPass {
         }
     }
 
-    /// After the tree has painted and placed the caret: see where it went, move the trail on, and
-    /// paint it over the frame.
-    fn paint(&mut self, f: &mut ratatui::Frame<'_>, caret: Option<Position>) {
+    /// Observe where the caret landed, advance the trail physics, and prepare the frame to paint
+    /// without painting it into a buffer yet.
+    fn advance_frame(&mut self, caret: Option<Position>) {
         if !self.enabled {
             return;
         }
         self.ran = true;
+        let caret = caret.map(|caret| rest_at(caret, self.rest));
         self.state
             .observe(self.config, caret, self.owner, self.look, self.now);
         self.state.advance(self.config, self.now);
         self.painted = self.state.frame(self.config);
+    }
+
+    /// After the tree has painted and placed the caret: see where it went, move the trail on, and
+    /// paint it over the frame.
+    fn paint(&mut self, f: &mut ratatui::Frame<'_>, caret: Option<Position>) {
+        self.advance_frame(caret);
         if let Some(frame) = self.painted.as_ref() {
             frame.paint(f.buffer_mut(), self.host);
         }

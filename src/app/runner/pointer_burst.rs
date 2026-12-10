@@ -21,6 +21,7 @@ pub(super) struct PointerBurst {
     /// The newest of them.
     pub(super) mouse: MouseEvent,
     pub(super) sub_cell: SubCell,
+    pub(super) outside: bool,
     /// How many there were.
     pub(super) count: u16,
     pub(super) end: BurstEnd,
@@ -34,7 +35,7 @@ pub(super) enum BurstEnd {
     /// The pointer left the viewport.
     Left,
     /// The pointer did something else.
-    Then(MouseEvent, SubCell),
+    Then(MouseEvent, SubCell, bool),
 }
 
 impl PointerBurst {
@@ -46,12 +47,14 @@ impl PointerBurst {
     pub(super) fn gather<S: EventSource>(
         mouse: MouseEvent,
         sub_cell: SubCell,
+        outside: bool,
         input: &mut InputQueue<S>,
         mut classify: impl FnMut(HostPointer) -> CoalescedPointer,
     ) -> Result<Self> {
         let mut burst = Self {
             mouse,
             sub_cell,
+            outside,
             count: 1,
             end: BurstEnd::Drained,
         };
@@ -60,10 +63,11 @@ impl PointerBurst {
                 CoalescedPointer::Inside(next) if carries_on(burst.mouse.kind, next.kind) => {
                     burst.mouse = next;
                     burst.sub_cell = pointer.sub_cell;
+                    burst.outside = pointer.outside;
                     burst.count = burst.count.saturating_add(1);
                 }
                 CoalescedPointer::Inside(next) => {
-                    burst.end = BurstEnd::Then(next, pointer.sub_cell);
+                    burst.end = BurstEnd::Then(next, pointer.sub_cell, pointer.outside);
                     break;
                 }
                 CoalescedPointer::OutsideViewport => {
@@ -131,7 +135,8 @@ mod tests {
     ) -> (PointerBurst, usize) {
         let mut queue = queue(behind);
         let burst =
-            PointerBurst::gather(mouse(first, 1), Some((1, 0)), &mut queue, classify).unwrap();
+            PointerBurst::gather(mouse(first, 1), Some((1, 0)), false, &mut queue, classify)
+                .unwrap();
         let mut left = 0;
         while queue.wait(std::time::Duration::ZERO).unwrap().is_some() {
             left += 1;
@@ -157,6 +162,7 @@ mod tests {
                 PointerBurst {
                     mouse: mouse(kind, 3),
                     sub_cell: Some((3, 0)),
+                    outside: false,
                     count: 3,
                     end: BurstEnd::Drained,
                 }
@@ -197,7 +203,10 @@ mod tests {
             );
             assert_eq!(burst.count, 2);
             assert_eq!((burst.mouse.x, burst.sub_cell), (2, Some((2, 0))));
-            assert_eq!(burst.end, BurstEnd::Then(mouse(next, 3), Some((3, 0))));
+            assert_eq!(
+                burst.end,
+                BurstEnd::Then(mouse(next, 3), Some((3, 0)), false)
+            );
             assert_eq!(left, 1);
         }
     }
@@ -250,7 +259,7 @@ mod tests {
         assert_eq!(left, 0);
         assert_eq!(
             burst.end,
-            BurstEnd::Then(mouse(MouseKind::Down(LEFT), 2), Some((2, 0)))
+            BurstEnd::Then(mouse(MouseKind::Down(LEFT), 2), Some((2, 0)), false)
         );
     }
 }

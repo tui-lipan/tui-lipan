@@ -37,7 +37,9 @@ use crate::backend::ratatui_backend::renderers::text_area::{
     TextAreaContentOverride, render_text_area_content_only,
 };
 use crate::core::node::{NodeId, NodeKind, NodeTree, OverlayAnimationSource, OverlayRoot};
-use crate::host::{BackdropTransform, Cursor, PixelPoint, PixelRect, PixelSize, SurfaceShadow};
+use crate::host::{
+    BackdropChannels, BackdropTransform, Cursor, PixelPoint, PixelRect, PixelSize, SurfaceShadow,
+};
 use crate::overlay::{OverlayId, OverlayLayer};
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Color, ColorTransform, Rect, ScrollbarVariant, Style};
@@ -52,12 +54,11 @@ use super::{
     collect_overlay_nodes, extra_root_wrapper_children, overlay_animation_frame,
     overlay_paint_offset, overlay_slide_offset, overlay_visibility,
     paint_with_overlay_limit_and_skips, preedit, render_offset_for_node, render_subtree,
+    render_subtree_skipping,
 };
 
-#[cfg(feature = "terminal")]
 mod pane_chrome;
 
-#[cfg(feature = "terminal")]
 use pane_chrome::{Chrome, pane_backing_size};
 
 /// Result of painting one frame for a multi-surface host.
@@ -66,6 +67,9 @@ pub(crate) struct HostSurfacePaint {
     pub(crate) overlays: Vec<PaintedOverlay>,
     /// Caret placed inside a split overlay: `(overlay key, surface-local position, screen position)`.
     pub(crate) overlay_cursor: Option<(OverlaySurfaceKey, Position, Position)>,
+    /// Where that caret comes to rest once its overlay's entry or exit slide ends: a cursor trail
+    /// aims here, so it does not chase the overlay while it slides.
+    pub(crate) caret_settles_at: Option<Position>,
 }
 
 /// Paint surface 0 into `f` and any eligible top-suffix overlays, animating terminal panes, and
@@ -79,20 +83,18 @@ pub(crate) fn render_host_surfaces(
 ) -> HostSurfacePaint {
     let tree = ctx.tree;
     let total_overlays = tree.overlay_roots().len();
-    #[cfg(feature = "terminal")]
     let pane_candidates = if max_surfaces > 1 {
         collect_animating_pane_candidates(tree, pixel_scroll.map(|ps| ps.node))
     } else {
         Vec::new()
     };
-    #[cfg(not(feature = "terminal"))]
-    let pane_candidates: Vec<NodeId> = Vec::new();
 
     if !can_split_frame(ctx, max_surfaces, pixel_scroll, !pane_candidates.is_empty()) {
         finish_base_surface(f, ctx, total_overlays, &[]);
         return HostSurfacePaint {
             overlays: Vec::new(),
             overlay_cursor: None,
+            caret_settles_at: None,
         };
     }
 
@@ -128,6 +130,7 @@ pub(crate) fn render_host_surfaces(
         return HostSurfacePaint {
             overlays: Vec::new(),
             overlay_cursor: None,
+            caret_settles_at: None,
         };
     }
 
@@ -153,9 +156,7 @@ pub(crate) fn render_host_surfaces(
     // Promote animating base-tree panes when no merged overlay sits above surface 0.
     #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
     let mut promoted_pane_ids: Vec<NodeId> = Vec::new();
-    #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
     let mut painted_panes: Vec<LocalOverlayResult> = Vec::new();
-    #[cfg(feature = "terminal")]
     if split_start == 0 && !pane_candidates.is_empty() {
         let budget = max_extra
             .saturating_sub(painted_rev.len())
@@ -181,7 +182,7 @@ pub(crate) fn render_host_surfaces(
                 let before = eligible.len();
                 let snapshot = eligible.clone();
                 eligible.retain(|&pane_id| {
-                    let vis_rect = pane_visual_cell_rect(tree, pane_id);
+                    let vis_rect = pane_visual_cell_rect(tree, pane_id, content_rect);
                     !has_later_overlapping_node_skipping(
                         tree, tree.root, pane_id, vis_rect, &snapshot,
                     )
@@ -190,13 +191,25 @@ pub(crate) fn render_host_surfaces(
                     break;
                 }
             }
-            for pane_id in eligible {
-                if let Some(mut results) =
-                    paint_pane_surface(pane_id, ctx, &focus_chain, content_rect, cell_size)
+            // Deepest first: a pane that holds another promoted pane leaves it out of its own
+            // cells, which it can only do once it knows the inner one got a surface.
+            let mut painted = Vec::with_capacity(eligible.len());
+            for &pane_id in eligible.iter().rev() {
+                let inner: Vec<NodeId> = promoted_pane_ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| subtree_contains_node(tree, pane_id, id))
+                    .collect();
+                if let Some(results) =
+                    paint_pane_surface(pane_id, ctx, &focus_chain, content_rect, cell_size, &inner)
                 {
                     promoted_pane_ids.push(pane_id);
-                    painted_panes.append(&mut results);
+                    painted.push(results);
                 }
+            }
+            // Back to tree order, so a pane's surfaces sit above the pane that holds it.
+            for mut results in painted.into_iter().rev() {
+                painted_panes.append(&mut results);
             }
         }
     }
@@ -204,6 +217,7 @@ pub(crate) fn render_host_surfaces(
     finish_base_surface(f, ctx, split_start, &promoted_pane_ids);
 
     let mut overlay_cursor = None;
+    let mut caret_settles_at = None;
     let mut overlays_out = Vec::with_capacity(
         painted_panes.len() + painted_rev.len() + usize::from(pixel_scroll.is_some()),
     );
@@ -211,6 +225,7 @@ pub(crate) fn render_host_surfaces(
     for (overlay_index, item) in painted_rev {
         if let Some((local, screen)) = item.cursor {
             overlay_cursor = Some((item.painted.key, local, screen));
+            caret_settles_at = Some(item.caret_settles_at.unwrap_or(screen));
         }
         overlay_indices.push(overlay_index);
         overlays_out.push(item.painted);
@@ -227,6 +242,7 @@ pub(crate) fn render_host_surfaces(
     }
     if overlay_cursor.is_none() {
         overlay_cursor = pane_cursor;
+        caret_settles_at = pane_cursor.map(|(_, _, screen)| screen);
     }
 
     // Splice promoted panes above surface 0 and below all split overlays.
@@ -246,6 +262,7 @@ pub(crate) fn render_host_surfaces(
             && let Some((local, screen)) = scroll_result.cursor
         {
             overlay_cursor = Some((scroll_result.painted.key, local, screen));
+            caret_settles_at = Some(screen);
         }
         let insert_at = if raw_insert_at == 0 {
             0
@@ -258,6 +275,7 @@ pub(crate) fn render_host_surfaces(
     HostSurfacePaint {
         overlays: overlays_out,
         overlay_cursor,
+        caret_settles_at,
     }
 }
 
@@ -331,14 +349,19 @@ fn overlay_is_invisible_noop(tree: &NodeTree, overlay: &OverlayRoot) -> bool {
     overlay_visibility(tree, overlay) <= f32::EPSILON
 }
 
-fn overlay_fractional_offset(tree: &NodeTree, overlay: &OverlayRoot) -> (f32, f32) {
-    let (sx, sy) = overlay_animation_frame(tree, overlay)
+/// How far, in cells, the overlay's entry or exit animation has slid it from where it rests.
+fn overlay_slide_fraction(tree: &NodeTree, overlay: &OverlayRoot) -> (f32, f32) {
+    overlay_animation_frame(tree, overlay)
         .filter(|(recipe, _)| recipe.slides())
         .map(|(recipe, context)| {
             let rect = tree.node(overlay.id).rect;
             recipe.slide_offset_fractional(context.progress, rect.w, rect.h)
         })
-        .unwrap_or((0.0, 0.0));
+        .unwrap_or((0.0, 0.0))
+}
+
+fn overlay_fractional_offset(tree: &NodeTree, overlay: &OverlayRoot) -> (f32, f32) {
+    let (sx, sy) = overlay_slide_fraction(tree, overlay);
     let (ax, ay) = match &tree.node(overlay.id).kind {
         NodeKind::Animated(animated) => animated.visual_position_offset(),
         _ => (0.0, 0.0),
@@ -360,16 +383,31 @@ fn overlay_content_opacity(tree: &NodeTree, overlay: &OverlayRoot) -> f32 {
 fn compositable_backdrop(
     tree: &NodeTree,
     overlay: &OverlayRoot,
-) -> Option<Option<BackdropTransform>> {
+) -> Option<(Option<BackdropTransform>, BackdropChannels)> {
     let Some(style) = overlay.backdrop.filter(|style| !style.is_empty()) else {
-        return Some(None);
+        return Some((None, BackdropChannels::Background));
     };
     if !overlay.backdrop_spotlight.is_empty() {
         return None;
     }
+    // `transform_bg` reaches backgrounds only; `dim_by` (or the same transform on both channels)
+    // reaches text too.
+    let bg_transform = style.bg_transform?;
+    let channels = match style.fg_transform {
+        None if style.dim_amount.is_none() => BackdropChannels::Background,
+        Some(fg) if fg == bg_transform => match (bg_transform.resolved(), style.dim_amount) {
+            (_, None) => BackdropChannels::All,
+            (ColorTransform::Dim(amount), Some(dim))
+                if (amount.resolved() - dim).abs() <= f32::EPSILON =>
+            {
+                BackdropChannels::All
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
     if style.fg.is_some()
         || style.bg.is_some()
-        || style.fg_transform.is_some()
         || style.contrast_policy.is_some()
         || style.bold.is_some()
         || style.dim.is_some()
@@ -378,25 +416,30 @@ fn compositable_backdrop(
         || style.reverse.is_some()
         || style.strikethrough.is_some()
         || style.underline_color.is_some()
-        || style.dim_amount.is_some()
         || style.tint.is_some()
     {
         return None;
     }
-    let transform = style.bg_transform?.resolved();
+    let transform = bg_transform.resolved();
     let overlay_opacity = overlay_visibility(tree, overlay).clamp(0.0, 1.0);
     let scaled = scale_transform_for_opacity(transform, overlay_opacity);
     match scaled {
         ColorTransform::Dim(amount) => {
             let amount = amount.resolved().clamp(0.0, 1.0);
-            Some((amount > 0.0).then_some(BackdropTransform::Dim(amount)))
+            Some((
+                (amount > 0.0).then_some(BackdropTransform::Dim(amount)),
+                channels,
+            ))
         }
         ColorTransform::Tint(color, amount) => {
             if matches!(color, Color::Reset | Color::Backdrop | Color::Transparent) {
-                return Some(None);
+                return Some((None, channels));
             }
             let amount = amount.resolved().clamp(0.0, 1.0);
-            Some((amount > 0.0).then_some(BackdropTransform::Tint { color, amount }))
+            Some((
+                (amount > 0.0).then_some(BackdropTransform::Tint { color, amount }),
+                channels,
+            ))
         }
         _ => None,
     }
@@ -511,6 +554,8 @@ fn subtree_fits_inside(
 struct LocalOverlayResult {
     painted: PaintedOverlay,
     cursor: Option<(Position, Position)>,
+    /// The caret's screen position once the overlay's slide ends, when it slides.
+    caret_settles_at: Option<Position>,
 }
 
 fn paint_overlay_surface(
@@ -666,6 +711,21 @@ fn paint_overlay_surface(
         clip_surface_cursor(pos, geom.origin, geom.clip, content_rect, cell_size)
             .map(|screen| (pos, screen))
     });
+    let caret_settles_at = raw_local_cursor.and_then(|pos| {
+        let (sx, sy) = overlay_slide_fraction(tree, overlay);
+        let dx = (sx * cell_size.width.max(1) as f32).round() as i32;
+        let dy = (sy * cell_size.height.max(1) as f32).round() as i32;
+        let origin = PixelPoint {
+            x: geom.origin.x - dx,
+            y: geom.origin.y - dy,
+        };
+        let clip = PixelRect {
+            x: geom.clip.x - dx,
+            y: geom.clip.y - dy,
+            ..geom.clip
+        };
+        clip_surface_cursor(pos, origin, clip, content_rect, cell_size)
+    });
 
     Some(LocalOverlayResult {
         painted: PaintedOverlay {
@@ -674,8 +734,11 @@ fn paint_overlay_surface(
             clip: geom.clip,
             opacity: geom.opacity,
             backdrop: geom.backdrop,
+            backdrop_channels: geom.backdrop_channels,
             corner_radius: geom.corner_radius,
             shadow: geom.shadow,
+            shadow_clip: geom.shadow_clip,
+            chrome_box: geom.chrome_box,
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
@@ -684,6 +747,7 @@ fn paint_overlay_surface(
             images: local_images,
         },
         cursor,
+        caret_settles_at,
     })
 }
 
@@ -720,7 +784,7 @@ fn compute_overlay_geometry(
     if !tree.is_valid(overlay.id) {
         return None;
     }
-    let backdrop = compositable_backdrop(tree, overlay)?;
+    let (backdrop, backdrop_channels) = compositable_backdrop(tree, overlay)?;
     let base_rect = tree.node(overlay.id).rect;
     let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
     let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
@@ -757,24 +821,18 @@ fn compute_overlay_geometry(
         clip,
         opacity: overlay_content_opacity(tree, overlay),
         backdrop,
+        backdrop_channels,
         corner_radius,
         shadow,
+        shadow_clip: None,
+        chrome_box: None,
     })
 }
 
-fn resolve_overlay_chrome(
-    tree: &NodeTree,
-    overlay: &OverlayRoot,
+fn scale_overlay_chrome(
+    chrome: Option<crate::style::OverlayChrome>,
     cell_size: PixelSize,
 ) -> (f32, Option<SurfaceShadow>) {
-    let chrome = overlay.chrome.or_else(|| {
-        let theme = tree.node(overlay.id).active_theme();
-        match overlay.layer {
-            OverlayLayer::Modal => theme.overlay_chrome.modal,
-            OverlayLayer::Popover => theme.overlay_chrome.popover,
-            OverlayLayer::Toast => theme.overlay_chrome.toast,
-        }
-    });
     let Some(chrome) = chrome else {
         return (0.0, None);
     };
@@ -792,6 +850,22 @@ fn resolve_overlay_chrome(
             opacity: s.opacity.clamp(0.0, 1.0),
         });
     (corner_radius, shadow)
+}
+
+fn resolve_overlay_chrome(
+    tree: &NodeTree,
+    overlay: &OverlayRoot,
+    cell_size: PixelSize,
+) -> (f32, Option<SurfaceShadow>) {
+    let chrome = overlay.chrome.or_else(|| {
+        let theme = tree.node(overlay.id).active_theme();
+        match overlay.layer {
+            OverlayLayer::Modal => theme.overlay_chrome.modal,
+            OverlayLayer::Popover => theme.overlay_chrome.popover,
+            OverlayLayer::Toast => theme.overlay_chrome.toast,
+        }
+    });
+    scale_overlay_chrome(chrome, cell_size)
 }
 
 /// Decide where an active pixel-scroll surface sits in `overlays_out` (and which root owns it),
@@ -921,7 +995,10 @@ fn has_later_overlapping_node_skipping(
             *after_target = true;
             return false;
         }
-        if skip_nodes.contains(&id) {
+        // A skipped node draws on a surface of its own, which composites in its own order. One that
+        // holds the target is the surface the target's would sit on: what it paints after the
+        // target still counts.
+        if skip_nodes.contains(&id) && !subtree_contains_node(tree, id, target) {
             return false;
         }
         let node = tree.node(id);
@@ -930,11 +1007,32 @@ fn has_later_overlapping_node_skipping(
                 NodeKind::Canvas(canvas) => {
                     canvas_paints_cells(resolve_base_style(node.active_theme(), canvas.style))
                 }
+                NodeKind::ZStack(zstack) => {
+                    canvas_paints_cells(resolve_base_style(node.active_theme(), zstack.style))
+                }
+                NodeKind::Center(center) => {
+                    canvas_paints_cells(resolve_base_style(node.active_theme(), center.style))
+                }
+                NodeKind::Text(text) => {
+                    text.source.is_some()
+                        || text.spans.iter().any(|span| !span.content.is_empty())
+                        || canvas_paints_cells(resolve_base_style(node.active_theme(), text.style))
+                }
+                NodeKind::MouseRegion(region) => {
+                    region.hover_style.explicit_style().is_some()
+                        || !region.hover_effects.is_empty()
+                }
+                NodeKind::EffectScope(scope) => !scope.effects.is_empty(),
+                NodeKind::Animated(animated) => {
+                    animated.current_bg.is_some() || animated.current_fg.is_some()
+                }
                 NodeKind::Popover(_)
                 | NodeKind::Portal(_)
                 | NodeKind::Group(_)
                 | NodeKind::Spacer(_)
-                | NodeKind::KeyCapture(_) => false,
+                | NodeKind::KeyCapture(_)
+                | NodeKind::PanView(_)
+                | NodeKind::CenterPin(_) => false,
                 _ => true,
             };
             if paints_cells {
@@ -972,7 +1070,6 @@ fn has_later_overlapping_node_skipping(
     )
 }
 
-#[cfg(feature = "terminal")]
 fn subtree_contains_node(tree: &NodeTree, root: NodeId, needle: NodeId) -> bool {
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -987,65 +1084,59 @@ fn subtree_contains_node(tree: &NodeTree, root: NodeId, needle: NodeId) -> bool 
     false
 }
 
-#[cfg(feature = "terminal")]
-fn subtree_contains_terminal(tree: &NodeTree, root: NodeId) -> bool {
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        if !tree.is_valid(id) {
-            continue;
-        }
-        let node = tree.node(id);
-        if matches!(node.kind, NodeKind::Terminal(_)) {
-            return true;
-        }
-        stack.extend(node.children.iter().copied());
-    }
-    false
-}
-
-pub(super) fn is_moving_pane(
+fn subtree_contains_terminal(
     #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] tree: &NodeTree,
-    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] id: NodeId,
+    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] root: NodeId,
 ) -> bool {
     #[cfg(feature = "terminal")]
     {
-        matches!(&tree.node(id).kind, NodeKind::Animated(animated) if animated.motion_is_animating())
-            && subtree_contains_terminal(tree, id)
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if !tree.is_valid(id) {
+                continue;
+            }
+            let node = tree.node(id);
+            if matches!(node.kind, NodeKind::Terminal(_)) {
+                return true;
+            }
+            stack.extend(node.children.iter().copied());
+        }
     }
-    #[cfg(not(feature = "terminal"))]
     false
 }
 
+pub(super) fn is_moving_pane(tree: &NodeTree, id: NodeId) -> bool {
+    matches!(&tree.node(id).kind, NodeKind::Animated(animated) if animated.motion_is_animating())
+        && subtree_contains_terminal(tree, id)
+}
+
 pub(super) fn native_pane_paint_rect(
-    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] tree: &NodeTree,
-    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] node: &crate::core::node::Node,
+    tree: &NodeTree,
+    node: &crate::core::node::Node,
     rect: Rect,
 ) -> Rect {
-    #[cfg(feature = "terminal")]
+    if let NodeKind::Animated(animated) = &node.kind
+        && animated.size_is_animating()
+        && is_moving_pane(tree, node.id)
     {
-        if let NodeKind::Animated(animated) = &node.kind
-            && animated.size_is_animating()
-            && is_moving_pane(tree, node.id)
-        {
-            let (w, h) = animated.visual_size_cells((rect.w, rect.h));
-            return Rect { w, h, ..rect };
-        }
-        if let NodeKind::Frame(frame) = &node.kind
-            && frame.border
-        {
-            return pane_chrome::merged_frame_rect(tree, node, rect);
-        }
+        let (w, h) = animated.visual_size_cells((rect.w, rect.h));
+        return Rect { w, h, ..rect };
+    }
+    if let NodeKind::Frame(frame) = &node.kind
+        && frame.border
+    {
+        return pane_chrome::merged_frame_rect(tree, node, rect);
     }
     rect
 }
 
-#[cfg(feature = "terminal")]
 fn pane_animated_eligible(tree: &NodeTree, id: NodeId, pixel_scroll_node: Option<NodeId>) -> bool {
     let node = tree.node(id);
     let NodeKind::Animated(animated) = &node.kind else {
         return false;
     };
-    if !animated.motion_is_animating() {
+    let explicit = animated.has_explicit_surface();
+    if !explicit && !animated.motion_is_animating() {
         return false;
     }
     if animated.opacity_fg_only
@@ -1073,10 +1164,9 @@ fn pane_animated_eligible(tree: &NodeTree, id: NodeId, pixel_scroll_node: Option
     if paint_w == 0 || paint_h == 0 {
         return false;
     }
-    subtree_contains_terminal(tree, id)
+    explicit || subtree_contains_terminal(tree, id)
 }
 
-#[cfg(feature = "terminal")]
 fn collect_animating_pane_candidates(
     tree: &NodeTree,
     pixel_scroll_node: Option<NodeId>,
@@ -1096,9 +1186,10 @@ fn collect_animating_pane_candidates(
         if !tree.is_valid(id) || overlay_nodes.contains(&id) {
             return;
         }
+        // A promoted pane can hold another, such as a floating pane on a sliding workspace: the
+        // inner one keeps its own surface, chrome and all, instead of flattening into the outer.
         if pane_animated_eligible(tree, id, pixel_scroll_node) {
             out.push(id);
-            return;
         }
         for &child in &tree.node(id).children {
             visit(tree, child, overlay_nodes, pixel_scroll_node, out);
@@ -1108,28 +1199,34 @@ fn collect_animating_pane_candidates(
     out
 }
 
-#[cfg(feature = "terminal")]
-fn pane_visual_cell_rect(tree: &NodeTree, id: NodeId) -> Rect {
+fn pane_visual_cell_rect(tree: &NodeTree, id: NodeId, content_rect: Rect) -> Rect {
     let node = tree.node(id);
     let offset = render_offset_for_node(tree, id);
     let mut rect = offset.apply_to_rect(node.rect);
-    if let NodeKind::Animated(animated) = &node.kind
-        && animated.size_is_animating()
-    {
-        let (vw, vh) = animated.visual_size_cells((rect.w, rect.h));
-        rect.w = vw;
-        rect.h = vh;
+    if let NodeKind::Animated(animated) = &node.kind {
+        let sx = animated.surface_offset.0.round() as i32;
+        let sy = animated.surface_offset.1.round() as i32;
+        rect.x = (i32::from(rect.x) + sx).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        rect.y = (i32::from(rect.y) + sy).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        if animated.size_is_animating()
+            || animated.surface_size_delta.0.abs() > 1e-4
+            || animated.surface_size_delta.1.abs() > 1e-4
+        {
+            let (vw, vh) = animated.surface_visual_size((rect.w, rect.h));
+            rect.w = vw.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+            rect.h = vh.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
+        }
     }
-    rect
+    rect.intersection(&clip_pane_to_ancestors(tree, id, content_rect))
 }
 
-#[cfg(feature = "terminal")]
 fn paint_pane_surface(
     pane_id: NodeId,
     ctx: &RenderContext<'_>,
     focus_chain: &[NodeId],
     content_rect: Rect,
     cell_size: PixelSize,
+    inner_panes: &[NodeId],
 ) -> Option<Vec<LocalOverlayResult>> {
     let tree = ctx.tree;
     if !tree.is_valid(pane_id) {
@@ -1195,6 +1292,7 @@ fn paint_pane_surface(
     };
 
     let seed_bg = inherited_surface_bg(tree, pane_id, ctx.terminal_bg);
+    let see_through = animated.surface_see_through;
     let mut terminal = scratch_terminal(local_area);
     let (cells, extras) = {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
@@ -1203,7 +1301,7 @@ fn paint_pane_surface(
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
         let mut frame = terminal.get_frame();
         frame.buffer_mut().reset();
-        if seed_bg != RColor::Reset {
+        if seed_bg != RColor::Reset && !see_through {
             for cell in &mut frame.buffer_mut().content {
                 cell.set_bg(seed_bg);
             }
@@ -1219,7 +1317,13 @@ fn paint_pane_surface(
         };
         for &child_id in &node.children {
             if tree.is_valid(child_id) {
-                render_subtree(&mut state, child_id, Some(local_bounds), local_offset);
+                render_subtree_skipping(
+                    &mut state,
+                    child_id,
+                    Some(local_bounds),
+                    local_offset,
+                    inner_panes,
+                );
             }
         }
         #[cfg(feature = "image")]
@@ -1230,9 +1334,29 @@ fn paint_pane_surface(
         (buf, extras)
     };
 
+    // A see-through surface leaves every cell nothing painted transparent, and gives a cell
+    // painted without a background of its own the inherited one.
+    let mut cells = cells;
+    let transparent = see_through.then(|| {
+        let blank = ratatui::buffer::Cell::default();
+        cells
+            .content
+            .iter_mut()
+            .map(|cell| {
+                if *cell == blank {
+                    return true;
+                }
+                if cell.bg == RColor::Reset {
+                    cell.set_bg(seed_bg);
+                }
+                false
+            })
+            .collect::<Vec<_>>()
+    });
+
     let whole = compute_pane_geometry(tree, pane_id, content_rect, cell_size)?;
     let chrome = Chrome::for_pane(tree, pane_id);
-    let visual_size = animated.visual_size((base_rect.w, base_rect.h));
+    let visual_size = animated.surface_visual_size((base_rect.w, base_rect.h));
     let geom = chrome.geometry(whole, visual_size, cell_size, None);
     let raw_local_cursor = local_cursor.get();
     let cursor = raw_local_cursor.and_then(|pos| {
@@ -1247,16 +1371,20 @@ fn paint_pane_surface(
             clip: geom.clip,
             opacity: geom.opacity,
             backdrop: geom.backdrop,
+            backdrop_channels: geom.backdrop_channels,
             corner_radius: geom.corner_radius,
             shadow: geom.shadow,
+            shadow_clip: geom.shadow_clip,
+            chrome_box: geom.chrome_box,
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
             extras,
-            transparent: None,
+            transparent,
             images: local_images,
         },
         cursor,
+        caret_settles_at: None,
     };
     let mut surfaces = Vec::with_capacity(1 + chrome.edges().count());
     surfaces.push(body);
@@ -1266,12 +1394,12 @@ fn paint_pane_surface(
         surfaces.push(LocalOverlayResult {
             painted,
             cursor: None,
+            caret_settles_at: None,
         });
     }
     Some(surfaces)
 }
 
-#[cfg(feature = "terminal")]
 fn compute_pane_geometry(
     tree: &NodeTree,
     pane_id: NodeId,
@@ -1294,29 +1422,31 @@ fn compute_pane_geometry(
             render_offset_for_node(tree, parent)
         })
         .cells();
-    let (fx, fy) = animated.visual_position_offset();
-    let ox_px = (i32::from(base_rect.x) + anc_dx - i32::from(content_rect.x))
-        .saturating_mul(cw)
-        .saturating_add((fx * cw as f32).round() as i32);
-    let oy_px = (i32::from(base_rect.y) + anc_dy - i32::from(content_rect.y))
-        .saturating_mul(ch)
-        .saturating_add((fy * ch as f32).round() as i32);
+    let (mut fx, mut fy) = animated.surface_visual_position_offset();
+    // A pane inside another promoted pane moves with that pane's surface too.
+    let (sx, sy) = node
+        .parent
+        .map_or((0.0, 0.0), |parent| promoted_surface_shift(tree, parent));
+    fx += sx;
+    fy += sy;
+    let origin_x_cells = (i32::from(base_rect.x) + anc_dx - i32::from(content_rect.x)) as f32 + fx;
+    let origin_y_cells = (i32::from(base_rect.y) + anc_dy - i32::from(content_rect.y)) as f32 + fy;
+    let ox_px = (origin_x_cells * cw as f32).round() as i32;
+    let oy_px = (origin_y_cells * ch as f32).round() as i32;
     let origin = PixelPoint { x: ox_px, y: oy_px };
 
-    let (vis_w, vis_h) = animated.visual_size((base_rect.w, base_rect.h));
-    let vis_w_px = (vis_w * cw as f32).round().max(0.0) as i64;
-    let vis_h_px = (vis_h * ch as f32).round().max(0.0) as i64;
-
-    let anc_clip = clip_pane_to_ancestors(tree, pane_id, content_rect);
-    let anc_l = (i64::from(anc_clip.x) - i64::from(content_rect.x)) * i64::from(cw);
-    let anc_t = (i64::from(anc_clip.y) - i64::from(content_rect.y)) * i64::from(ch);
-    let anc_r = anc_l + i64::from(anc_clip.w) * i64::from(cw);
-    let anc_b = anc_t + i64::from(anc_clip.h) * i64::from(ch);
-
+    let (vis_w, vis_h) = animated.surface_visual_size((base_rect.w, base_rect.h));
     let pane_l = i64::from(ox_px);
     let pane_t = i64::from(oy_px);
-    let pane_r = pane_l + vis_w_px;
-    let pane_b = pane_t + vis_h_px;
+    // Compute trailing edges from the exact end coordinate rather than `round(origin) + round(size)`
+    // so dragging the top or left edge keeps the opposite edge rock-solid to the pixel.
+    let pane_r = ((origin_x_cells + vis_w) * cw as f32).round() as i64;
+    let pane_b = ((origin_y_cells + vis_h) * ch as f32).round() as i64;
+    let pane_r = pane_r.max(pane_l);
+    let pane_b = pane_b.max(pane_t);
+
+    let [anc_l, anc_t, anc_r, anc_b] =
+        pane_ancestor_clip_px(tree, pane_id, content_rect, [cw as f32, ch as f32]);
 
     let clip_l = pane_l.clamp(anc_l, anc_r);
     let clip_t = pane_t.clamp(anc_t, anc_b);
@@ -1329,30 +1459,110 @@ fn compute_pane_geometry(
         height: (clip_b - clip_t).max(0) as u32,
     };
 
+    let (corner_radius, shadow) = scale_overlay_chrome(animated.surface_chrome, cell_size);
+    // While the pane's size animates, its cells keep their old extent and the clip follows the
+    // visual size. Its corners and shadow must follow the visual size too.
+    let chrome_box = (corner_radius > 0.0 || shadow.is_some()).then(|| PixelRect {
+        x: ox_px,
+        y: oy_px,
+        width: (pane_r - pane_l).max(0) as u32,
+        height: (pane_b - pane_t).max(0) as u32,
+    });
+    let shadow_clip = shadow.map(|_| PixelRect {
+        x: anc_l as i32,
+        y: anc_t as i32,
+        width: (anc_r - anc_l).max(0) as u32,
+        height: (anc_b - anc_t).max(0) as u32,
+    });
+
     Some(SurfaceGeometry {
         origin,
         clip,
         opacity: animated.effective_opacity().clamp(0.0, 1.0),
         backdrop: None,
-        corner_radius: 0.0,
-        shadow: None,
+        backdrop_channels: BackdropChannels::Background,
+        corner_radius,
+        shadow,
+        shadow_clip,
+        chrome_box,
     })
 }
 
-#[cfg(feature = "terminal")]
+/// How far, in cells, the promoted surfaces that `id` and its ancestors draw on carry it beyond
+/// the whole-cell offsets the layout already holds.
+fn promoted_surface_shift(tree: &NodeTree, id: NodeId) -> (f32, f32) {
+    let (mut fx, mut fy) = (0.0, 0.0);
+    let mut ancestor = Some(id);
+    while let Some(id) = ancestor {
+        let node = tree.node(id);
+        if let NodeKind::Animated(outer) = &node.kind
+            && outer.has_explicit_surface()
+        {
+            let (dx, dy) = outer.surface_visual_position_offset();
+            let (cells_x, cells_y) = outer.visual_position_offset_cells();
+            fx += dx - f32::from(cells_x);
+            fy += dy - f32::from(cells_y);
+        }
+        ancestor = node.parent;
+    }
+    (fx, fy)
+}
+
+/// The clipping containers around pane `pane_id` as `[left, top, right, bottom]` pixels from
+/// `content_rect`'s corner. A container inside a promoted surface moves with it, by part of a
+/// cell too, as the pane does.
+fn pane_ancestor_clip_px(
+    tree: &NodeTree,
+    pane_id: NodeId,
+    content_rect: Rect,
+    cell: [f32; 2],
+) -> [i64; 4] {
+    let mut clip = [
+        0,
+        0,
+        i64::from(content_rect.w) * cell[0] as i64,
+        i64::from(content_rect.h) * cell[1] as i64,
+    ];
+    let mut parent = tree.node(pane_id).parent;
+    while let Some(id) = parent {
+        let node = tree.node(id);
+        if let Some(bounds) = clip_bounds(node) {
+            let bounds = render_offset_for_node(tree, id).apply_to_rect(bounds);
+            let (sx, sy) = promoted_surface_shift(tree, id);
+            let px = |cells: i32, shift: f32, size: f32| -> i64 {
+                ((cells as f32 + shift) * size).round() as i64
+            };
+            let left = i32::from(bounds.x) - i32::from(content_rect.x);
+            let top = i32::from(bounds.y) - i32::from(content_rect.y);
+            clip[0] = clip[0].max(px(left, sx, cell[0]));
+            clip[1] = clip[1].max(px(top, sy, cell[1]));
+            clip[2] = clip[2].min(px(left + i32::from(bounds.w), sx, cell[0]));
+            clip[3] = clip[3].min(px(top + i32::from(bounds.h), sy, cell[1]));
+        }
+        parent = node.parent;
+    }
+    clip[2] = clip[2].max(clip[0]);
+    clip[3] = clip[3].max(clip[1]);
+    clip
+}
+
+/// The cells a clipping container keeps its children within, in layout coordinates.
+fn clip_bounds(node: &crate::core::node::Node) -> Option<Rect> {
+    match &node.kind {
+        NodeKind::Canvas(_) | NodeKind::PanView(_) => Some(node.rect),
+        NodeKind::Frame(frame) => Some(node.rect.inner(frame.border, frame.padding)),
+        NodeKind::ScrollView(scroll) => {
+            Some(node.rect.inner(scroll.props.border, scroll.props.padding))
+        }
+        _ => None,
+    }
+}
+
 fn clip_pane_to_ancestors(tree: &NodeTree, pane_id: NodeId, mut clip: Rect) -> Rect {
     let mut parent = tree.node(pane_id).parent;
     while let Some(id) = parent {
         let node = tree.node(id);
-        let bounds = match &node.kind {
-            NodeKind::Canvas(_) | NodeKind::PanView(_) => Some(node.rect),
-            NodeKind::Frame(frame) => Some(node.rect.inner(frame.border, frame.padding)),
-            NodeKind::ScrollView(scroll) => {
-                Some(node.rect.inner(scroll.props.border, scroll.props.padding))
-            }
-            _ => None,
-        };
-        if let Some(bounds) = bounds {
+        if let Some(bounds) = clip_bounds(node) {
             let bounds = render_offset_for_node(tree, id).apply_to_rect(bounds);
             clip = clip.intersection(&bounds);
         }
@@ -1705,8 +1915,11 @@ fn compute_scroll_geometry_from_plan(
         },
         opacity: 1.0,
         backdrop: None,
+        backdrop_channels: BackdropChannels::Background,
         corner_radius: 0.0,
         shadow: None,
+        shadow_clip: None,
+        chrome_box: None,
     }
 }
 
@@ -1918,8 +2131,11 @@ fn paint_scroll_surface(
             clip: geom.clip,
             opacity: geom.opacity,
             backdrop: geom.backdrop,
+            backdrop_channels: geom.backdrop_channels,
             corner_radius: geom.corner_radius,
             shadow: geom.shadow,
+            shadow_clip: geom.shadow_clip,
+            chrome_box: geom.chrome_box,
             scroll_meta: Some(plan),
             local_cursor: raw_local_cursor,
             cells,
@@ -1928,6 +2144,7 @@ fn paint_scroll_surface(
             images: local_images,
         },
         cursor,
+        caret_settles_at: None,
     })
 }
 
@@ -2003,10 +2220,7 @@ pub(crate) fn compute_surface_motion_updates(
         }
         let covered = match &tree.node(nid).kind {
             NodeKind::Animated(anim) => {
-                #[cfg(feature = "terminal")]
                 let is_pane = has_key(OverlaySurfaceKey::Pane(nid));
-                #[cfg(not(feature = "terminal"))]
-                let is_pane = false;
                 is_pane
                     || (!anim.size_is_animating()
                         && overlays
@@ -2024,7 +2238,6 @@ pub(crate) fn compute_surface_motion_updates(
         }
     }
 
-    #[cfg(feature = "terminal")]
     let pane_ids: Vec<NodeId> = input
         .existing
         .iter()
@@ -2036,7 +2249,6 @@ pub(crate) fn compute_surface_motion_updates(
 
     let mut updates = Vec::with_capacity(input.existing.len());
     let mut recorded_caret = None;
-    #[cfg(feature = "terminal")]
     let mut pane_motion = None;
 
     for info in input.existing {
@@ -2061,7 +2273,6 @@ pub(crate) fn compute_surface_motion_updates(
                 }
                 compute_overlay_geometry(tree, overlay, input.content_rect, input.cell_size)?
             }
-            #[cfg(feature = "terminal")]
             OverlaySurfaceKey::Pane(pid) => {
                 if !tree.is_valid(pid)
                     || !pane_animated_eligible(tree, pid, input.pixel_scroll.map(|p| p.node))
@@ -2083,18 +2294,17 @@ pub(crate) fn compute_surface_motion_updates(
                         tree,
                         tree.root,
                         pid,
-                        pane_visual_cell_rect(tree, pid),
+                        pane_visual_cell_rect(tree, pid, input.content_rect),
                         &pane_ids,
                     )
                 {
                     return None;
                 }
                 let whole = compute_pane_geometry(tree, pid, input.content_rect, input.cell_size)?;
-                let size = animated.visual_size((node.rect.w, node.rect.h));
+                let size = animated.surface_visual_size((node.rect.w, node.rect.h));
                 pane_motion = Some((pid, chrome, whole, size));
                 chrome.geometry(whole, size, input.cell_size, None)
             }
-            #[cfg(feature = "terminal")]
             OverlaySurfaceKey::PaneEdge(pid, edge) => {
                 // A pane body is immediately followed by its moving edges.
                 let (_, chrome, whole, size) = pane_motion.filter(|(id, chrome, _, _)| {
@@ -2102,6 +2312,7 @@ pub(crate) fn compute_surface_motion_updates(
                 })?;
                 chrome.geometry(whole, size, input.cell_size, Some(edge))
             }
+            OverlaySurfaceKey::CursorTrail => return None,
             OverlaySurfaceKey::Scroll(sid) => {
                 let ps = input.pixel_scroll.filter(|p| p.node == sid)?;
                 if scroll_owner_overlay_is_moving(tree, overlays, sid) {

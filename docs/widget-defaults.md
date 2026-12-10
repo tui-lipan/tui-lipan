@@ -772,6 +772,7 @@ Source: `src/widgets/pan_view/mod.rs` (`PanView`).
 | `clamp` | `true` |
 | `center_content` | `false` |
 | `fill_content` | `false` |
+| `fit_content` | `false` |
 | `free_pan_margin` | `None` |
 | `drag_to_pan` | `true` |
 | `wheel_to_pan` | `true` |
@@ -972,6 +973,7 @@ Source: `src/widgets/draggable_tab_bar/mod.rs` (`DraggableTabBar`).
 | `on_transfer` | `None` |
 | `on_drag_start` | `None` |
 | `on_drag_end` | `None` |
+| `on_drag_outside` | `None` |
 | `on_click` | `None` |
 | `on_context_menu` | `None` |
 | `on_key` | `None` |

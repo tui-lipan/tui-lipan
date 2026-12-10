@@ -15,7 +15,7 @@ use crate::animation::{ExitAnimation, TransitionConfig, VisibilityAnimation};
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
 use crate::layout::hash::LayoutHash;
-use crate::style::{Color, Length};
+use crate::style::{Color, Length, OverlayChrome, Rect};
 use crate::widgets::Spacer;
 
 /// Animate child opacity, revealed height, colors, and optional visual position changes.
@@ -31,10 +31,18 @@ pub struct Animated {
     pub(crate) fg: Option<Color>,
     pub(crate) bg: Option<Color>,
     pub(crate) transition: TransitionConfig,
+    pub(crate) opacity_transition: Option<TransitionConfig>,
     pub(crate) height: Option<Length>,
     pub(crate) layout_height: Option<Length>,
     pub(crate) position_transition: bool,
     pub(crate) size_transition: bool,
+    pub(crate) motion_from: Option<Rect>,
+    pub(crate) promote_surface: bool,
+    pub(crate) surface_offset: (f32, f32),
+    pub(crate) surface_size_delta: (f32, f32),
+    pub(crate) surface_chrome: Option<OverlayChrome>,
+    pub(crate) surface_see_through: bool,
+    pub(crate) caret_rest_offset: (i16, i16),
     pub(crate) auto_exit: Option<ExitAnimation>,
     pub(crate) on_opacity_transition_end: Option<Callback<()>>,
     pub(crate) on_height_transition_end: Option<Callback<()>>,
@@ -55,10 +63,18 @@ impl Default for Animated {
             fg: None,
             bg: None,
             transition: TransitionConfig::default(),
+            opacity_transition: None,
             height: None,
             layout_height: None,
             position_transition: false,
             size_transition: false,
+            motion_from: None,
+            promote_surface: false,
+            surface_offset: (0.0, 0.0),
+            surface_size_delta: (0.0, 0.0),
+            surface_chrome: None,
+            surface_see_through: false,
+            caret_rest_offset: (0, 0),
             on_opacity_transition_end: None,
             on_height_transition_end: None,
             on_position_transition_end: None,
@@ -139,6 +155,26 @@ impl Animated {
     /// Configure transition timing for this wrapper.
     pub fn transition(mut self, transition: TransitionConfig) -> Self {
         self.transition = transition;
+        self
+    }
+
+    /// Where a newly mounted wrapper starts its position and size transitions, in the same
+    /// coordinates as its layout rect.
+    ///
+    /// A wrapper normally mounts where it is laid out. One that replaces another elsewhere in the
+    /// tree, such as a pane moving to a different layer, can name where the old one was drawn and
+    /// travel from there. Ignored once the wrapper is mounted.
+    pub fn motion_from(mut self, rect: Option<Rect>) -> Self {
+        self.motion_from = rect;
+        self
+    }
+
+    /// Time [`Animated::opacity`] changes on their own, instead of with [`Animated::transition`].
+    ///
+    /// Lets a wrapper fade on one timeline while its position and size follow another, such as a
+    /// pane that dims as focus leaves it but moves at the speed of the layout.
+    pub fn opacity_transition(mut self, transition: TransitionConfig) -> Self {
+        self.opacity_transition = Some(transition);
         self
     }
 
@@ -331,6 +367,67 @@ impl Animated {
     pub fn on_exit_complete(self, cb: Callback<()>) -> Self {
         self.on_height_transition_end(cb)
     }
+
+    /// Promote this subtree to its own presentation surface on multi-surface hosts
+    /// (`max_surfaces > 1`), even when no transition is currently running.
+    ///
+    /// Ignored on single-surface terminal hosts.
+    pub fn promote_surface(mut self, promote: bool) -> Self {
+        self.promote_surface = promote;
+        self
+    }
+
+    /// Apply an explicit sub-cell visual offset `(dx, dy)` in fractional cells on multi-surface
+    /// hosts, promoting this subtree to its own surface while non-zero.
+    ///
+    /// Ignored on single-surface terminal hosts.
+    pub fn surface_offset(mut self, dx: f32, dy: f32) -> Self {
+        self.surface_offset = (
+            if dx.is_finite() { dx } else { 0.0 },
+            if dy.is_finite() { dy } else { 0.0 },
+        );
+        self
+    }
+
+    /// Apply an explicit sub-cell visual size adjustment `(dw, dh)` in fractional cells on
+    /// multi-surface hosts while keeping child layout on integer cells.
+    ///
+    /// Ignored on single-surface terminal hosts.
+    pub fn surface_size_delta(mut self, dw: f32, dh: f32) -> Self {
+        self.surface_size_delta = (
+            if dw.is_finite() { dw } else { 0.0 },
+            if dh.is_finite() { dh } else { 0.0 },
+        );
+        self
+    }
+
+    /// Optional host-drawn rounded corners and soft drop shadow when rendered as a promoted
+    /// surface on multi-surface hosts.
+    ///
+    /// Ignored on single-surface terminal hosts.
+    pub fn surface_chrome(mut self, chrome: Option<OverlayChrome>) -> Self {
+        self.surface_chrome = chrome;
+        self
+    }
+
+    /// Let what lies beneath show through the cells this subtree leaves unpainted when it is
+    /// rendered as a promoted surface, as it does while not promoted. Off, the surface fills them
+    /// with the background it inherits. Suits a sparse layer, such as a few panels spread across a
+    /// wide area, that moves as one.
+    ///
+    /// Ignored on single-surface terminal hosts.
+    pub fn surface_see_through(mut self, see_through: bool) -> Self {
+        self.surface_see_through = see_through;
+        self
+    }
+
+    /// How many cells `(dx, dy)` the subtree still has to travel, for one the app moves itself
+    /// frame by frame rather than through a transition. A cursor trail aims at where a caret
+    /// inside will come to rest, so it does not chase the subtree there. Zero once it has arrived.
+    pub fn caret_rest_offset(mut self, dx: i16, dy: i16) -> Self {
+        self.caret_rest_offset = (dx, dy);
+        self
+    }
 }
 
 impl From<Animated> for Element {
@@ -363,10 +460,22 @@ impl LayoutHash for Animated {
         self.opacity_target.hash(hasher);
         self.transition.duration.hash(hasher);
         self.transition.easing.hash(hasher);
+        self.opacity_transition
+            .map(|transition| (transition.duration, transition.easing))
+            .hash(hasher);
         self.height.hash(hasher);
         self.layout_height.hash(hasher);
         self.position_transition.hash(hasher);
         self.size_transition.hash(hasher);
+        self.motion_from.hash(hasher);
+        self.promote_surface.hash(hasher);
+        self.surface_offset.0.to_bits().hash(hasher);
+        self.surface_offset.1.to_bits().hash(hasher);
+        self.surface_size_delta.0.to_bits().hash(hasher);
+        self.surface_size_delta.1.to_bits().hash(hasher);
+        self.surface_chrome.is_some().hash(hasher);
+        self.surface_see_through.hash(hasher);
+        self.caret_rest_offset.hash(hasher);
         recurse(self.child.as_ref())?.hash(hasher);
         Some(())
     }

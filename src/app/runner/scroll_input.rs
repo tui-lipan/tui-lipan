@@ -328,9 +328,17 @@ impl<C: Component> AppRunner<C> {
             }
             CoalescedPointer::Ignored => return Ok(false),
         };
+        let mut raw_x = 0.0_f64;
+        let mut raw_y = 0.0_f64;
+        let (dx0, dy0) = self.scroll_delta_cells(scroll.delta);
+        raw_x += dx0;
+        raw_y += dy0;
         let (mut x, mut y) = self.add_scroll(&scroll, mouse);
         let mut last = scroll;
         while let Some(next) = input.next_scroll(&last)? {
+            let (dx, dy) = self.scroll_delta_cells(next.delta);
+            raw_x += dx;
+            raw_y += dy;
             let (more_x, more_y) = self.add_scroll(&next, mouse);
             x = x.saturating_add(more_x);
             y = y.saturating_add(more_y);
@@ -345,8 +353,8 @@ impl<C: Component> AppRunner<C> {
         if by_pixels {
             self.discrete_scroll_left.clear();
         }
-        self.scroll_by(mouse, y, by_pixels, false, dirty);
-        self.scroll_by(mouse, x, by_pixels, true, dirty);
+        let y_handled = self.scroll_by(mouse, y, by_pixels, false, dirty);
+        let x_handled = self.scroll_by(mouse, x, by_pixels, true, dirty);
         #[cfg(feature = "terminal")]
         if x == 0 && y == 0 {
             let (cx, cy) = self.to_content_coords(mouse.x, mouse.y);
@@ -363,6 +371,15 @@ impl<C: Component> AppRunner<C> {
             self.pixel_scroll = PixelScrollState::default();
             dirty.mark_paint();
         }
+        self.dispatch_unhandled_scroll(
+            mouse,
+            raw_x as f32,
+            raw_y as f32,
+            x_handled,
+            y_handled,
+            by_pixels,
+            dirty,
+        );
         self.sync_pointer_modifiers(dirty);
         Ok(true)
     }
@@ -576,7 +593,102 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    /// Scroll by `steps`, positive towards the start.
+    fn scroll_delta_cells(&self, delta: ScrollDelta) -> (f64, f64) {
+        match delta {
+            ScrollDelta::Notches { x, y } => (
+                if x.is_finite() { x } else { 0.0 },
+                if y.is_finite() { y } else { 0.0 },
+            ),
+            ScrollDelta::Pixels { x, y } => {
+                let cell = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
+                    width: 8,
+                    height: 16,
+                });
+                let precision = f64::from(self.core.ctx.env().scroll_multiplier.get().precision);
+                (
+                    if x.is_finite() {
+                        (x * precision) / f64::from(cell.width.max(1))
+                    } else {
+                        0.0
+                    },
+                    if y.is_finite() {
+                        (y * precision) / f64::from(cell.height.max(1))
+                    } else {
+                        0.0
+                    },
+                )
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_unhandled_scroll(
+        &mut self,
+        mouse: MouseEvent,
+        raw_x: f32,
+        raw_y: f32,
+        x_handled: bool,
+        y_handled: bool,
+        by_pixels: bool,
+        dirty: &mut DirtyTracker,
+    ) {
+        let (cx, cy) = self.to_content_coords(mouse.x, mouse.y);
+        #[cfg(feature = "terminal")]
+        {
+            let adjusted = MouseEvent {
+                x: cx,
+                y: cy,
+                ..mouse
+            };
+            if crate::app::runner::events::terminal_mouse_forward_plan(
+                &self.core.tree,
+                adjusted,
+                None,
+            )
+            .is_some()
+            {
+                return;
+            }
+        }
+        let bounds = self
+            .scroll_left
+            .of
+            .and_then(|of| of.node)
+            .and_then(|id| scroll_bounds_for_node(&self.core.tree, id));
+        let active_ps = self.pixel_scroll.active;
+        let x_taken = x_handled
+            || active_ps.is_some_and(|ps| ps.offset_x.abs() > 1e-6)
+            || bounds.is_some_and(|b| b.can_left || b.can_right || b.remaps_v_to_h);
+        let y_taken = y_handled
+            || active_ps.is_some_and(|ps| ps.offset_y.abs() > 1e-6)
+            || bounds.is_some_and(|b| b.can_up || b.can_down);
+        let delta_x = if !x_taken && raw_x.abs() > 1e-6 {
+            raw_x
+        } else {
+            0.0
+        };
+        let delta_y = if !y_taken && raw_y.abs() > 1e-6 {
+            raw_y
+        } else {
+            0.0
+        };
+        if delta_x == 0.0 && delta_y == 0.0 {
+            return;
+        }
+        let level = self
+            .core
+            .on_unhandled_scroll(crate::core::event::UnhandledScrollEvent {
+                x: cx,
+                y: cy,
+                delta_x,
+                delta_y,
+                by_pixels,
+                mods: mouse.mods,
+            });
+        self.apply_root_update(dirty, level);
+    }
+
+    /// Scroll by `steps`, positive towards the start. Returns whether a widget consumed the scroll.
     fn scroll_by(
         &mut self,
         mouse: MouseEvent,
@@ -584,9 +696,9 @@ impl<C: Component> AppRunner<C> {
         lines: bool,
         horizontal: bool,
         dirty: &mut DirtyTracker,
-    ) {
+    ) -> bool {
         if steps == 0 {
-            return;
+            return false;
         }
         let kind = if steps > 0 {
             MouseKind::ScrollUp
@@ -598,6 +710,6 @@ impl<C: Component> AppRunner<C> {
             lines,
             horizontal,
         };
-        self.scroll_wheel(MouseEvent { kind, ..mouse }, wheel, dirty);
+        self.scroll_wheel(MouseEvent { kind, ..mouse }, wheel, dirty)
     }
 }

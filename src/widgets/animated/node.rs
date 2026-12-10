@@ -5,7 +5,7 @@ use crate::animation::{Easing, ExitAnimation, Transition};
 use crate::callback::Callback;
 use crate::core::node::{NodeKind, WidgetNode};
 use crate::layout::axis::Axis;
-use crate::style::Color;
+use crate::style::{Color, OverlayChrome};
 
 #[derive(Clone)]
 pub struct AnimatedNode {
@@ -35,6 +35,12 @@ pub struct AnimatedNode {
     pub height_anim: Option<Transition<f32>>,
     pub position_transition: bool,
     pub size_transition: bool,
+    pub(crate) promote_surface: bool,
+    pub(crate) surface_offset: (f32, f32),
+    pub(crate) surface_size_delta: (f32, f32),
+    pub(crate) surface_chrome: Option<OverlayChrome>,
+    pub(crate) surface_see_through: bool,
+    pub(crate) caret_rest_offset: (i16, i16),
     /// What this widget animates to when its keyed element disappears from its parent container.
     /// `None` opts out.
     pub auto_exit: Option<ExitAnimation>,
@@ -327,8 +333,32 @@ impl AnimatedNode {
         self.position_is_animating() || self.size_is_animating()
     }
 
+    pub(crate) fn has_explicit_surface(&self) -> bool {
+        self.promote_surface
+            || self.surface_offset.0.abs() > 1e-4
+            || self.surface_offset.1.abs() > 1e-4
+            || self.surface_size_delta.0.abs() > 1e-4
+            || self.surface_size_delta.1.abs() > 1e-4
+            || self.surface_chrome.is_some()
+    }
+
     pub(crate) fn visual_position_offset(&self) -> (f32, f32) {
         (self.current_x_offset, self.current_y_offset)
+    }
+
+    pub(crate) fn surface_visual_position_offset(&self) -> (f32, f32) {
+        (
+            self.current_x_offset + self.surface_offset.0,
+            self.current_y_offset + self.surface_offset.1,
+        )
+    }
+
+    pub(crate) fn surface_visual_size(&self, fallback: (u16, u16)) -> (f32, f32) {
+        let (w, h) = self.visual_size(fallback);
+        (
+            (w + self.surface_size_delta.0).max(0.0),
+            (h + self.surface_size_delta.1).max(0.0),
+        )
     }
 
     pub(crate) fn visual_position_offset_cells(&self) -> (i16, i16) {
@@ -680,6 +710,12 @@ impl From<Animated> for AnimatedNode {
             height_anim: None,
             position_transition: value.position_transition,
             size_transition: value.size_transition,
+            promote_surface: value.promote_surface,
+            surface_offset: value.surface_offset,
+            surface_size_delta: value.surface_size_delta,
+            surface_chrome: value.surface_chrome,
+            surface_see_through: value.surface_see_through,
+            caret_rest_offset: value.caret_rest_offset,
             current_x_offset: 0.0,
             current_y_offset: 0.0,
             x_position_anim: None,

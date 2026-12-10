@@ -180,6 +180,11 @@ pub struct HostPointer {
     pub row: u16,
     /// Where in the cell it is, in pixels from the top-left, when the host knows.
     pub sub_cell: Option<(u16, u16)>,
+    /// Whether the pointer lies outside the host window's content bounds during a drag or release.
+    ///
+    /// When `true`, `column`, `row`, and `sub_cell` are clamped to the nearest edge of the content
+    /// area while the host still delivers the gesture under an active pointer grab.
+    pub outside: bool,
     /// The modifiers held.
     pub modifiers: KeyMods,
 }
@@ -192,6 +197,7 @@ impl HostPointer {
             column,
             row,
             sub_cell: None,
+            outside: false,
             modifiers: KeyMods::NONE,
         }
     }

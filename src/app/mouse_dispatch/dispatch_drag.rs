@@ -113,6 +113,9 @@ pub(crate) fn mouse_region_drag_event(
     state: &MouseRegionDragState,
     x: u16,
     y: u16,
+    sub_cell: Option<(u16, u16)>,
+    cell_size: Option<crate::host::PixelSize>,
+    outside: bool,
     mods: KeyMods,
 ) -> MouseDragEvent {
     let rect = state.target.rect;
@@ -129,6 +132,11 @@ pub(crate) fn mouse_region_drag_event(
         delta_y: drag_delta(y, state.last_pos.1),
         target_w: rect.w,
         target_h: rect.h,
+        from_sub_cell: state.origin_sub_cell,
+        sub_cell,
+        prev_sub_cell: state.last_sub_cell,
+        cell_size,
+        outside,
         mods,
     }
 }
@@ -159,6 +167,7 @@ pub(crate) fn pending_mouse_region_drag(
     button: MouseButton,
     x: u16,
     y: u16,
+    sub_cell: Option<(u16, u16)>,
 ) -> Option<MouseRegionDragState> {
     let origin_local = mouse_region_local_position(tree, node_id, x, y)?;
     let RegionLookup::Alive(target) = mouse_region_drag_target(tree, node_id, button) else {
@@ -169,7 +178,9 @@ pub(crate) fn pending_mouse_region_drag(
         button,
         origin: (x, y),
         origin_local,
+        origin_sub_cell: sub_cell,
         last_pos: (x, y),
+        last_sub_cell: sub_cell,
         started: false,
         target,
     })
@@ -468,7 +479,11 @@ pub(crate) fn transition_mouse_region_drag<C: Component, T: MouseDispatchCtx<C>>
                 ctx.mouse_state().mouse_region_drag = None;
                 return None;
             };
-            let event = mouse_region_drag_event(&state, x, y, mouse.mods);
+            let sub_cell = ctx.mouse_state().sub_cell.get();
+            let outside = ctx.mouse_state().pointer_outside.get();
+            let cell_size = ctx.host_cell_size();
+            let event =
+                mouse_region_drag_event(&state, x, y, sub_cell, cell_size, outside, mouse.mods);
 
             if !state.started {
                 ctx.mouse_state().pending_click_through = None;
@@ -481,6 +496,7 @@ pub(crate) fn transition_mouse_region_drag<C: Component, T: MouseDispatchCtx<C>>
             }
             ctx.mouse_state().mouse_region_drag = Some(MouseRegionDragState {
                 last_pos: (x, y),
+                last_sub_cell: sub_cell,
                 started: true,
                 ..state
             });
@@ -492,10 +508,15 @@ pub(crate) fn transition_mouse_region_drag<C: Component, T: MouseDispatchCtx<C>>
                 return None;
             }
             if state.started {
+                let sub_cell = ctx.mouse_state().sub_cell.get();
+                let outside = ctx.mouse_state().pointer_outside.get();
+                let cell_size = ctx.host_cell_size();
                 if let Some(state) = refreshed_mouse_region_drag(ctx.tree(), state)
                     && let Some(cb) = &state.target.on_drag_end
                 {
-                    cb.emit(mouse_region_drag_event(&state, x, y, mouse.mods));
+                    cb.emit(mouse_region_drag_event(
+                        &state, x, y, sub_cell, cell_size, outside, mouse.mods,
+                    ));
                 }
                 clear_mouse_region_drag(ctx);
                 Some(true)
