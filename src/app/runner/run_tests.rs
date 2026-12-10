@@ -3976,6 +3976,92 @@ fn cancel_drag_drop_emits_leave_and_cancel() {
     assert!(!drop_target_highlighted(&runner, "left"));
 }
 
+/// A tab dragged out of the window tells its bar, so the app can carry it to another window with a
+/// drag of its own, and the host taking the pointer for that drag ends the tab drag as cancelled.
+#[test]
+fn a_tab_dragged_out_of_the_window_reports_it_and_hands_over() {
+    #[derive(Clone)]
+    struct TabOutsideSmoke {
+        log: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Component for TabOutsideSmoke {
+        type State = ();
+        type Message = ();
+        type Properties = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let outside_log = self.log.clone();
+            let end_log = self.log.clone();
+            let bar = crate::widgets::DraggableTabBar::new()
+                .tabs([
+                    crate::widgets::DraggableTab::new("Files"),
+                    crate::widgets::DraggableTab::new("Git"),
+                ])
+                .bar_id("top")
+                .height(Length::Px(1))
+                .on_reorder(Callback::new(
+                    |_: crate::widgets::DraggableTabReorderEvent| {},
+                ))
+                .on_drag_outside(Callback::new(
+                    move |event: crate::widgets::DraggableTabDragOutsideEvent| {
+                        outside_log.borrow_mut().push(format!(
+                            "outside:{}:{}",
+                            event.bar_id.as_deref().unwrap_or(""),
+                            event.index
+                        ));
+                    },
+                ))
+                .on_drag_end(Callback::new(
+                    move |event: crate::widgets::DraggableTabDragEndEvent| {
+                        end_log
+                            .borrow_mut()
+                            .push(format!("end:{}:{}", event.index, event.cancelled));
+                    },
+                ));
+            VStack::new().child(Element::from(bar).key("bar")).into()
+        }
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 3,
+    };
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let component = TabOutsideSmoke { log: log.clone() };
+    let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
+    init_runner(&mut runner, component, viewport);
+
+    runner.dispatch_mouse(MouseEvent {
+        x: 1,
+        y: 0,
+        kind: MouseKind::Down(MouseButton::Left),
+        mods: KeyMods::NONE,
+    });
+    runner.dispatch_active_drag(4, 0);
+    assert!(runner.drag.is_active());
+    assert!(log.borrow().is_empty(), "inside the window it is a reorder");
+
+    // The host reports the pointer past the window's edge, clamped to it.
+    runner.mouse.pointer_outside.set(true);
+    runner.dispatch_active_drag(29, 0);
+    // A live reorder already carried the tab to the last slot on its way out.
+    assert_eq!(log.borrow().clone(), ["outside:top:1"]);
+
+    let _ = runner.host_drag_and_drop(crate::dnd::TaggedEvent {
+        client_id: None,
+        event: crate::dnd::TerminalEvent::DragStarted,
+    });
+    assert_eq!(log.borrow().clone(), ["outside:top:1", "end:1:true"]);
+    assert!(!runner.drag.is_active());
+}
+
 #[test]
 fn cancel_draggable_tab_bar_drag_emits_leave_and_cancelled_end() {
     #[derive(Clone)]

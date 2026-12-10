@@ -170,6 +170,7 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `on_transfer` | `Callback<DraggableTabTransferEvent>` | Tab transferred to another bar |
 | `on_drag_start` | `Callback<DraggableTabDragStartEvent>` | Tab drag crossed its threshold and began. This bar keeps the lifecycle for the whole gesture |
 | `on_drag_end` | `Callback<DraggableTabDragEndEvent>` | That same bar is told when the drag ends, after any drop or cancel. `Esc` cancels |
+| `on_drag_outside` | `Callback<DraggableTabDragOutsideEvent>` | That same bar is told of each move with the pointer outside the window, where an app can start a host drag to carry the tab on |
 | `on_click` | `Callback<MouseEvent>` | Raw tab bar click |
 | `on_key` | `KeyHandler` | Key handler |
 

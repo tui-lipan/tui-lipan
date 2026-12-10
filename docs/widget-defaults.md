@@ -973,6 +973,7 @@ Source: `src/widgets/draggable_tab_bar/mod.rs` (`DraggableTabBar`).
 | `on_transfer` | `None` |
 | `on_drag_start` | `None` |
 | `on_drag_end` | `None` |
+| `on_drag_outside` | `None` |
 | `on_click` | `None` |
 | `on_context_menu` | `None` |
 | `on_key` | `None` |

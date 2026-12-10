@@ -976,6 +976,20 @@ Delivered to the bar that started the drag, including after a live transfer.
 when `on_reorder` or `on_transfer` runs. `cancelled` is set for Escape, a host
 drag handoff, or a release after the holding bar or tab disappeared.
 
+### `DraggableTabDragOutsideEvent`
+
+Emitted by: `DraggableTabBar::on_drag_outside`
+
+```rust
+pub struct DraggableTabDragOutsideEvent {
+    pub bar_id: Option<Arc<str>>,
+    pub index: usize,
+}
+```
+
+Sent on every move while a tab drag has the pointer outside the window. To carry the tab to another
+window, start a host drag here; the host taking the pointer ends the tab drag as cancelled.
+
 ### `DraggableTabDragPayload`
 
 Delivered as the `DragPayload` inside `DragOverEvent`, `DragLeaveEvent`, and `DropEvent` on any
@@ -1142,6 +1156,7 @@ Quick lookup - which callbacks does each widget support?
 | `on_transfer` | `DraggableTabTransferEvent` | Tab transferred to another bar; destination `on_select` follows |
 | `on_drag_start` | `DraggableTabDragStartEvent` | Tab drag crossed its threshold and began |
 | `on_drag_end` | `DraggableTabDragEndEvent` | Drag ended on the bar that started it (after any drop or cancel) |
+| `on_drag_outside` | `DraggableTabDragOutsideEvent` | Tab drag moved with the pointer outside the window |
 | `on_context_menu` | `(Option<usize>, MouseEvent)` | Right-button press and hit tab index without switching tabs; empty space, border/padding and overflow controls report `None` |
 | `on_click` | `MouseEvent` | Raw mouse click on tab bar |
 

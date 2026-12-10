@@ -173,6 +173,20 @@ pub struct DraggableTabDragEndEvent {
     pub cancelled: bool,
 }
 
+/// Event emitted while a tab drag has the pointer outside the window.
+///
+/// Comes on every move out there, from the bar that started the drag. An app that carries the tab
+/// to another window starts a drag of its own with the host here; the host taking the pointer
+/// cancels the tab drag.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DraggableTabDragOutsideEvent {
+    /// Bar that holds the dragged tab.
+    pub bar_id: Option<Arc<str>>,
+    /// Index of the dragged tab.
+    pub index: usize,
+}
+
 /// Typed drag payload delivered to compatible [`DropTarget`](crate::widgets::DropTarget) widgets
 /// while dragging a tab from a [`DraggableTabBar`].
 ///
@@ -714,6 +728,7 @@ pub struct DraggableTabBar {
     pub(crate) on_transfer: Option<Callback<DraggableTabTransferEvent>>,
     pub(crate) on_drag_start: Option<Callback<DraggableTabDragStartEvent>>,
     pub(crate) on_drag_end: Option<Callback<DraggableTabDragEndEvent>>,
+    pub(crate) on_drag_outside: Option<Callback<DraggableTabDragOutsideEvent>>,
     pub(crate) on_click: Option<Callback<MouseEvent>>,
     pub(crate) on_context_menu: Option<Callback<(Option<usize>, MouseEvent)>>,
     pub(crate) on_key: Option<KeyHandler>,
@@ -782,6 +797,7 @@ impl Default for DraggableTabBar {
             on_transfer: None,
             on_drag_start: None,
             on_drag_end: None,
+            on_drag_outside: None,
             on_click: None,
             on_context_menu: None,
             on_key: None,
@@ -1291,6 +1307,13 @@ impl DraggableTabBar {
     /// Stays on the bar that started the drag. The event reports the tab's current bar and index.
     pub fn on_drag_end(mut self, cb: Callback<DraggableTabDragEndEvent>) -> Self {
         self.on_drag_end = Some(cb);
+        self
+    }
+
+    /// Callback fired on each move of a tab drag while the pointer is outside the window, where a
+    /// host with windows can carry the tab on. See [`DraggableTabDragOutsideEvent`].
+    pub fn on_drag_outside(mut self, cb: Callback<DraggableTabDragOutsideEvent>) -> Self {
+        self.on_drag_outside = Some(cb);
         self
     }
 
