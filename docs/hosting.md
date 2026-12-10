@@ -97,6 +97,8 @@ fn finished<C: Component>(
 ```
 
 `Ok` means the request was let through. What came of it goes to `on_done`.
+`notify_clickable` also takes a callback for when the user clicks the notification. The host brings
+the window forward first. A terminal never reports clicks.
 `ctx.host().read_clipboard(..)` reads the clipboard on any host; `ctx.clipboard().read()` only where
 the answer comes at once, as in a terminal. Use `read_clipboard_content` when you can use
 files or images as well as text. It checks files first, then an image, then text.

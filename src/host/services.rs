@@ -123,6 +123,14 @@ pub trait HostServices {
         reply.answer(Err(ServiceError::Unsupported));
     }
 
+    /// Notify the user, and answer `clicked` if they click the notification. A host brings the
+    /// window forward when it is clicked. One that cannot tell of clicks notifies as
+    /// [`notify`](Self::notify) does and leaves `clicked` unanswered.
+    fn notify_clickable(&mut self, notification: &Notification, reply: Reply, clicked: Reply) {
+        drop(clicked);
+        self.notify(notification, reply);
+    }
+
     /// Open `url` in what the user opens such with.
     fn open_url(&mut self, _url: &str, reply: Reply) {
         reply.answer(Err(ServiceError::Unsupported));
@@ -256,6 +264,10 @@ impl HostServices for Box<dyn HostServices> {
 
     fn notify(&mut self, notification: &Notification, reply: Reply) {
         (**self).notify(notification, reply);
+    }
+
+    fn notify_clickable(&mut self, notification: &Notification, reply: Reply, clicked: Reply) {
+        (**self).notify_clickable(notification, reply, clicked);
     }
 
     fn open_url(&mut self, url: &str, reply: Reply) {
@@ -586,10 +598,11 @@ pub enum HostCall {
 }
 
 /// A host for tests, which does all it is asked by writing it down, and keeps what is copied to
-/// paste. Clones share both.
+/// paste and the notifications that can be clicked. Clones share them.
 #[derive(Clone, Debug, Default)]
 pub struct RecordingHost {
     calls: Rc<RefCell<Vec<HostCall>>>,
+    clickable: Rc<RefCell<Vec<Option<Reply>>>>,
     copied: Rc<RefCell<Vec<(ClipboardSelection, ClipboardContent)>>>,
     next_window_id: Rc<Cell<u64>>,
 }
@@ -598,6 +611,17 @@ impl RecordingHost {
     /// What the host was asked for since the last call, in order.
     pub fn take(&self) -> Vec<HostCall> {
         self.calls.take()
+    }
+
+    /// Click the `nth` clickable notification, counting from 0 in the order they came. Whether
+    /// there was one not clicked yet.
+    pub fn click_notification(&self, nth: usize) -> bool {
+        let clicked = self
+            .clickable
+            .borrow_mut()
+            .get_mut(nth)
+            .and_then(Option::take);
+        clicked.map(|reply| reply.answer(Ok(()))).is_some()
     }
 
     fn record(&self, call: HostCall) -> ServiceResult {
@@ -628,6 +652,11 @@ impl HostServices for RecordingHost {
 
     fn notify(&mut self, notification: &Notification, reply: Reply) {
         reply.answer(self.record(HostCall::Notify(notification.clone())));
+    }
+
+    fn notify_clickable(&mut self, notification: &Notification, reply: Reply, clicked: Reply) {
+        self.clickable.borrow_mut().push(Some(clicked));
+        self.notify(notification, reply);
     }
 
     fn open_url(&mut self, url: &str, reply: Reply) {

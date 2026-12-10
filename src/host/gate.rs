@@ -256,12 +256,34 @@ impl HostHandle {
     /// Notify the user. Control characters are dropped, and a long text is cut.
     pub fn notify(&self, notification: &Notification) -> ServiceResult {
         self.require(|panes| panes.notifications)?;
-        let notification = Notification {
-            title: plain(&notification.title, MAX_TITLE),
-            body: plain(&notification.body, MAX_BODY),
-        };
         let reply = self.reply();
-        self.gate.services.borrow_mut().notify(&notification, reply);
+        self.gate
+            .services
+            .borrow_mut()
+            .notify(&clean_notification(notification), reply);
+        Ok(())
+    }
+
+    /// Notify the user as [`notify`](Self::notify) does, and emit `clicked` if they click the
+    /// notification. The host brings the window forward first. Hosts that cannot tell of clicks
+    /// never emit it, as in a terminal.
+    pub fn notify_clickable(
+        &self,
+        notification: &Notification,
+        clicked: Callback<()>,
+    ) -> ServiceResult {
+        self.require(|panes| panes.notifications)?;
+        let reply = self.reply();
+        let clicked = self.gate.reply(move |result: ServiceResult| {
+            if result.is_ok() {
+                clicked.emit(());
+            }
+        });
+        self.gate.services.borrow_mut().notify_clickable(
+            &clean_notification(notification),
+            reply,
+            clicked,
+        );
         Ok(())
     }
 
@@ -484,6 +506,13 @@ impl HostHandle {
                 done.emit(result);
             }
         })
+    }
+}
+
+fn clean_notification(notification: &Notification) -> Notification {
+    Notification {
+        title: plain(&notification.title, MAX_TITLE),
+        body: plain(&notification.body, MAX_BODY),
     }
 }
 
@@ -753,6 +782,39 @@ mod tests {
         assert_eq!(
             outcome.borrow().last(),
             Some(&Ok(ActivationOutcome::Activated))
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_notification_reaches_the_app_only_when_it_comes() {
+        let gate = Rc::new(HostGate::default());
+        let provider = crate::clipboard::test_clipboard();
+        let clipboard =
+            ClipboardHandle::new(provider, Rc::new(RefCell::new(ClipboardConfig::default())));
+        let host = HostHandle::new(gate.clone(), clipboard, Rc::default());
+        let clicks = Rc::new(Cell::new(0));
+        let counted = clicks.clone();
+        let clicked = Callback::new(move |()| counted.set(counted.get() + 1));
+        let notification = Notification::new("Build", "Finished");
+
+        // A host that cannot tell of clicks still notifies and never reports one.
+        host.notify_clickable(&notification, clicked.clone())
+            .unwrap();
+        gate.deliver();
+        assert_eq!(clicks.get(), 0);
+
+        let record = super::super::RecordingHost::default();
+        gate.set_services(Box::new(record.clone()));
+        host.notify_clickable(&notification, clicked).unwrap();
+        gate.deliver();
+        assert_eq!(record.take(), [HostCall::Notify(notification)]);
+        assert_eq!(clicks.get(), 0, "sending is not a click");
+        assert!(record.click_notification(0));
+        gate.deliver();
+        assert_eq!(clicks.get(), 1);
+        assert!(
+            !record.click_notification(0),
+            "a notification is clicked once"
         );
     }
 

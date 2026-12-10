@@ -239,6 +239,13 @@ where
         self.host.take()
     }
 
+    /// Click the `nth` notification the app sent with
+    /// [`notify_clickable`](crate::host::HostHandle::notify_clickable), counting from 0. Whether
+    /// there was one not clicked yet. The app hears of it at the next dispatch or tick.
+    pub fn click_notification(&self, nth: usize) -> bool {
+        self.host.click_notification(nth)
+    }
+
     /// The [`CursorTrail`](crate::CursorTrail) the runner would draw, as set by
     /// [`App::cursor_trail`] or [`Context::set_cursor_trail`](crate::Context::set_cursor_trail).
     /// Headless rendering draws no trail; this reports what the app asked for.
