@@ -995,7 +995,10 @@ fn has_later_overlapping_node_skipping(
             *after_target = true;
             return false;
         }
-        if skip_nodes.contains(&id) {
+        // A skipped node draws on a surface of its own, which composites in its own order. One that
+        // holds the target is the surface the target's would sit on: what it paints after the
+        // target still counts.
+        if skip_nodes.contains(&id) && !subtree_contains_node(tree, id, target) {
             return false;
         }
         let node = tree.node(id);

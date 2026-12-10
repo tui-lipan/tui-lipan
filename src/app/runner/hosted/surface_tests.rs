@@ -3185,6 +3185,85 @@ fn promoted_pane_inside_a_promoted_pane_keeps_its_own_surface() {
     );
 }
 
+/// Something a promoted page paints after a promoted pane inside it, over that pane, stays on top:
+/// the pane gives up its own surface, which would sit above the page and hide it.
+#[test]
+fn a_later_element_over_a_nested_promoted_pane_stays_on_top() {
+    use crate::widgets::Canvas;
+
+    struct CoveredApp;
+
+    impl Component for CoveredApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let inner = Animated::new(
+                Frame::new()
+                    .style(Style::default().bg(Color::Rgb(28, 32, 44)))
+                    .child(Text::new("inner")),
+            )
+            .promote_surface(true)
+            .key("inner-pane");
+            let page = Canvas::new()
+                .child_at(
+                    Rect {
+                        x: 4,
+                        y: 3,
+                        w: 12,
+                        h: 4,
+                    },
+                    inner,
+                )
+                .child_at(
+                    Rect {
+                        x: 6,
+                        y: 4,
+                        w: 5,
+                        h: 1,
+                    },
+                    Text::new("float"),
+                );
+            Animated::new(page)
+                .promote_surface(true)
+                .surface_offset(0.5, 0.0)
+                .key("page")
+        }
+    }
+
+    let mut app = make_host(CoveredApp, 40, 12, 8);
+    let _ = app.advance().unwrap();
+    let frame = app.frame().unwrap().expect("frame");
+    let text = |surface: &crate::host::Surface<'_>| -> String {
+        surface
+            .cells
+            .rows()
+            .flatten()
+            .map(|cell| cell.symbol().to_owned())
+            .collect()
+    };
+    let float = frame
+        .surfaces
+        .iter()
+        .rposition(|s| text(s).contains("float"))
+        .expect("the floating text is drawn");
+    assert!(
+        frame
+            .surfaces
+            .iter()
+            .skip(float + 1)
+            .all(|s| !text(s).contains("inner")),
+        "no surface with the inner pane sits above the floating text"
+    );
+}
+
 /// A caret that jumps into a modal sliding into place trails straight to where the modal comes to
 /// rest. Aimed at where the slide carries it frame by frame, the trail would first shoot past to
 /// the modal's starting place and then follow it back.
