@@ -2447,6 +2447,7 @@ mod tests {
             crate::KeyMods::NONE,
         )));
         let _ = themed.advance().unwrap();
+        let _ = themed.frame().unwrap();
         assert_eq!(
             themed_host.render_palette(),
             crate::HostTerminalColors::from_theme(&Theme::catppuccin_latte())
@@ -2458,7 +2459,90 @@ mod tests {
             crate::KeyMods::NONE,
         )));
         let _ = themed.advance().unwrap();
+        let _ = themed.frame().unwrap();
         assert_eq!(themed_host.render_palette(), None);
         assert_eq!(themed_host.render_palette_updates(), initial_updates + 2);
+    }
+
+    #[test]
+    fn hosted_app_render_palette_follows_a_root_theme_provider() {
+        use crate::host::{HostProfile, PixelSize, RecordingHost};
+
+        struct RootProvider;
+        impl Component for RootProvider {
+            type Message = ();
+            type Properties = ();
+            type State = bool;
+
+            fn create_state(&self, _props: &()) -> bool {
+                false
+            }
+
+            fn update(&mut self, _msg: (), ctx: &mut Context<Self>) -> Update {
+                ctx.state = !ctx.state;
+                Update::full()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let theme = if ctx.state {
+                    Theme::catppuccin_latte()
+                } else {
+                    Theme::dracula()
+                };
+                ThemeProvider::new(theme).child(Text::new("hi")).into()
+            }
+
+            fn on_key(
+                &mut self,
+                key: crate::KeyEvent,
+                ctx: &mut Context<Self>,
+            ) -> crate::KeyUpdate {
+                if key.code == crate::KeyCode::Char('t') {
+                    return crate::KeyUpdate::handled(self.update((), ctx));
+                }
+                crate::KeyUpdate::unhandled(Update::none())
+            }
+        }
+
+        let host = RecordingHost::default();
+        let mut app = HostedApp::new(
+            App::new().background(ScreenBackground::Theme),
+            RootProvider,
+            (),
+            HostProfile::new(
+                20,
+                4,
+                PixelSize {
+                    width: 8,
+                    height: 16,
+                },
+            ),
+            host.clone(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            host.render_palette(),
+            crate::HostTerminalColors::from_theme(&Theme::dracula()),
+            "a root ThemeProvider supplies the rendered palette"
+        );
+        assert_ne!(
+            host.render_palette(),
+            crate::HostTerminalColors::from_theme(&Theme::default())
+        );
+        let initial_updates = host.render_palette_updates();
+
+        app.dispatch(HostEvent::Key(crate::KeyEvent::new(
+            crate::KeyCode::Char('t'),
+            crate::KeyMods::NONE,
+        )));
+        let _ = app.advance().unwrap();
+        let _ = app.frame().unwrap();
+        assert_eq!(
+            host.render_palette(),
+            crate::HostTerminalColors::from_theme(&Theme::catppuccin_latte()),
+            "switching the root provider between dark and light republishes the palette"
+        );
+        assert_eq!(host.render_palette_updates(), initial_updates + 1);
     }
 }

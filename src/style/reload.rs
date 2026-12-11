@@ -1249,43 +1249,56 @@ impl WatchPlan {
     fn for_path(path: &Path) -> Self {
         let mut plan = Self::default();
         let mut seen = HashSet::new();
-        let mut current = path.to_path_buf();
+        plan.follow(&mut seen, path, 0);
+        plan
+    }
 
-        for _ in 0..MAX_SYMLINK_HOPS {
-            if !seen.insert(current.clone()) {
-                break;
-            }
-            plan.record_entry(&current);
-
-            if let Some(parent) = non_empty_parent(&current) {
-                // Watch the parent's parent for directory swaps (e.g. `rm -rf theme && mv next theme`
-                // or replacing a symlinked directory).
-                plan.record_entry(parent);
-
-                if std::fs::symlink_metadata(parent)
-                    .map(|meta| meta.file_type().is_symlink())
-                    .unwrap_or(false)
-                    && let Ok(link_target) = std::fs::read_link(parent)
-                    && let Some(file_name) = current.file_name()
-                {
-                    let resolved_parent = resolve_link_target(parent, &link_target);
-                    let next = resolved_parent.join(file_name);
-                    if !seen.contains(&next) {
-                        plan.record_entry(&next);
-                        if let Some(next_parent) = non_empty_parent(&next) {
-                            plan.record_entry(next_parent);
-                        }
-                    }
-                }
-            }
-
-            let Ok(link_target) = std::fs::read_link(&current) else {
-                break;
-            };
-            current = resolve_link_target(&current, &link_target);
+    /// Watch `path`, following a symlink at every component.
+    ///
+    /// A theme file may be a symlink whose target lives under another symlink
+    /// (`themes/app.toml -> state/current/theme/app.toml`, and `state/current ->
+    /// generation-1`). Replacing `current` only notifies the directory that contains
+    /// that link, so each symlink's parent is watched, not only the file's immediate parent.
+    fn follow(&mut self, seen: &mut HashSet<PathBuf>, path: &Path, hops: usize) {
+        if hops > MAX_SYMLINK_HOPS {
+            return;
+        }
+        let path = normalize_lexical(path);
+        if path.as_os_str().is_empty() || !seen.insert(path.clone()) {
+            return;
         }
 
-        plan
+        // The entry itself, plus its parent, so a directory swap of that parent is visible.
+        self.record_entry(&path);
+        if let Some(parent) = non_empty_parent(&path) {
+            self.record_entry(parent);
+        }
+
+        if let Ok(link_target) = std::fs::read_link(&path) {
+            self.follow(seen, &resolve_link_target(&path, &link_target), hops + 1);
+            return;
+        }
+
+        let mut prefix = PathBuf::new();
+        let components: Vec<std::path::Component<'_>> = path.components().collect();
+        for (index, component) in components.iter().enumerate() {
+            prefix.push(component.as_os_str());
+            if !matches!(component, std::path::Component::Normal(_))
+                || index + 1 == components.len()
+            {
+                continue;
+            }
+            let Ok(link_target) = std::fs::read_link(&prefix) else {
+                continue;
+            };
+            self.record_entry(&prefix);
+            let mut resolved = resolve_link_target(&prefix, &link_target);
+            for rest in components.iter().skip(index + 1) {
+                resolved.push(rest.as_os_str());
+            }
+            self.follow(seen, &resolved, hops + 1);
+            return;
+        }
     }
 
     fn record_entry(&mut self, entry: &Path) {
@@ -1334,6 +1347,26 @@ fn resolve_link_target(link_path: &Path, target: &Path) -> PathBuf {
     }
 }
 
+/// Collapse `.` and `..` without resolving symlinks, so a joined link target such as
+/// `themes/../state/current` is watched as `state/current`.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                _ => out.push(component),
+            },
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn is_relevant_kind(kind: &EventKind) -> bool {
     matches!(
         kind,
@@ -1360,10 +1393,10 @@ type ThemeFileLoader = dyn Fn(&Path) -> crate::Result<Theme>;
 
 /// File watcher that emits updated [`Theme`] values on relevant file changes.
 ///
-/// Handles in-place writes, atomic replacements, symlink target changes, and parent directory
-/// swaps. Coalesces bursts of filesystem events with a trailing-edge debounce, re-establishes
-/// watches when symlink chains or parent directories change, and tolerates brief missing/empty
-/// states during incomplete updates.
+/// Handles in-place writes, atomic replacements, symlink target changes, parent directory
+/// swaps, and replacement of a symlinked ancestor directory. Coalesces bursts of filesystem
+/// events with a trailing-edge debounce, re-establishes watches when symlink chains or parent
+/// directories change, and tolerates brief missing/empty states during incomplete updates.
 pub struct ThemeWatcher {
     watcher: RefCell<notify::RecommendedWatcher>,
     watched_dirs: RefCell<HashMap<PathBuf, Option<DirIdentity>>>,
@@ -2269,6 +2302,59 @@ ansi = ["#000000", "#ff0000"]
         assert_eq!(
             second.accent.fg,
             Some(Paint::Solid(Color::Rgb(0x10, 0x20, 0x30)))
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn theme_watcher_follows_ancestor_symlink_replacement() {
+        use std::os::unix::fs::symlink;
+
+        let dir = unique_temp_dir("theme-reload-ancestor-symlink");
+        let themes_dir = dir.join("themes");
+        let state_dir = dir.join("state");
+        let generation_1 = state_dir.join("generation-1").join("theme");
+        let generation_2 = state_dir.join("generation-2").join("theme");
+        fs::create_dir_all(&themes_dir).expect("themes dir");
+        fs::create_dir_all(&generation_1).expect("generation 1");
+        fs::create_dir_all(&generation_2).expect("generation 2");
+        fs::write(
+            generation_1.join("rozi.toml"),
+            "[accent]\nfg = \"#112233\"\n",
+        )
+        .expect("generation 1 theme");
+        fs::write(
+            generation_2.join("rozi.toml"),
+            "[accent]\nfg = \"#abcdef\"\n",
+        )
+        .expect("generation 2 theme");
+
+        let current = state_dir.join("current");
+        symlink("generation-1", &current).expect("current generation symlink");
+        let link_path = themes_dir.join("omarchy.toml");
+        symlink("../state/current/theme/rozi.toml", &link_path).expect("theme symlink");
+
+        let plan = WatchPlan::for_path(&link_path);
+        assert!(
+            plan.dirs.iter().any(|watched| watched == &state_dir),
+            "the directory containing the ancestor symlink should be watched, got {:?}",
+            plan.dirs
+        );
+
+        let watcher = ThemeWatcher::new(link_path, Theme::one_dark()).expect("watcher");
+        thread::sleep(Duration::from_millis(60));
+
+        // Atomically retarget `current` at generation-2. The theme filename does not change.
+        let replacement = state_dir.join("current.next");
+        symlink("generation-2", &replacement).expect("replacement symlink");
+        fs::rename(&replacement, &current).expect("swap ancestor symlink");
+
+        let theme = wait_for_watcher_theme(&watcher, Duration::from_secs(5));
+        assert_eq!(
+            theme.accent.fg,
+            Some(Paint::Solid(Color::Rgb(0xab, 0xcd, 0xef)))
         );
 
         let _ = fs::remove_dir_all(&dir);

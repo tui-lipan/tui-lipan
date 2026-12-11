@@ -899,7 +899,7 @@ The built-in catalog includes `flexoki-dark`, `flexoki-light`, and
 
 Watcher wiring in the example is intentionally simple:
 
-- `ThemeWatcher` monitors the theme file for on-disk updates, including atomic renames, symlink target swaps, and parent directory replacements, debouncing bursts and keeping the last valid theme during incomplete writes.
+- `ThemeWatcher` monitors the theme file for on-disk updates, including atomic renames, symlink target swaps, parent directory replacements, and a symlinked ancestor directory being replaced, debouncing bursts and keeping the last valid theme during incomplete writes.
 - `load_theme_from_toml` rebuilds a `Theme` from the current TOML file.
 - A periodic app message drives polling; when a change is detected, the app reloads and applies the new theme.
 
