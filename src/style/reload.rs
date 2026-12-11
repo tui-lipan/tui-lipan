@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use notify::event::{CreateKind, DataChange, EventKind, ModifyKind};
+use notify::event::{CreateKind, DataChange, EventKind, ModifyKind, RemoveKind};
 use notify::{RecursiveMode, Watcher};
 use serde::Deserialize;
 
@@ -14,8 +14,9 @@ use crate::style::{
     CaretPalette, CaretShape, Color, DiffPalette, DocumentPalette, DocumentViewPalette,
     FileIconPalette, GitStatusPalette, HexAreaPalette, InputPalette, Paint, ScrollbarPalette,
     SplitterPalette, StatusPalette, Style, SurfacePalette, SyntaxPalette, TerminalAnsiPalette,
-    TerminalPalette, TextAreaPalette, Theme,
+    TerminalPalette, TextAreaPalette, Theme, ThemePalette,
 };
+use crate::utils::color_contrast::readable_text_color;
 
 fn supported_preset_names_list() -> String {
     PRESET_NAMES
@@ -871,11 +872,100 @@ impl TomlSplitterPalette {
     }
 }
 
+/// Raw terminal palette used to derive a complete semantic [`Theme`] in TOML.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TomlPalette {
+    background: ColorSpec,
+    foreground: ColorSpec,
+    accent: Option<ColorSpec>,
+    cursor: Option<ColorSpec>,
+    selection: Option<ColorSpec>,
+    selection_foreground: Option<ColorSpec>,
+    border: Option<ColorSpec>,
+    muted: Option<ColorSpec>,
+    ansi: Option<Vec<ColorSpec>>,
+}
+
+impl TomlPalette {
+    fn into_theme(self) -> crate::Result<Theme> {
+        let background: Color = self.background.into();
+        let foreground: Color = self.foreground.into();
+        let ansi: Option<[Color; 16]> = match self.ansi {
+            Some(slots) => {
+                if slots.len() != 16 {
+                    return Err(theme_reload_error(format!(
+                        "[palette].ansi must contain exactly 16 colors, got {}",
+                        slots.len()
+                    )));
+                }
+                let mut resolved = [Color::Reset; 16];
+                for (slot, spec) in resolved.iter_mut().zip(slots) {
+                    *slot = spec.into();
+                }
+                Some(resolved)
+            }
+            None => None,
+        };
+
+        let accent = self
+            .accent
+            .map(Color::from)
+            .or_else(|| ansi.map(|slots| slots[4]))
+            .unwrap_or_else(|| {
+                if background.is_dark() {
+                    Color::hex_u24(0x7DCFFF)
+                } else {
+                    Color::hex_u24(0x2563EB)
+                }
+            });
+
+        let mut palette = ThemePalette::new(foreground, background, accent);
+        if let Some(slots) = ansi {
+            palette = palette
+                .error(slots[1])
+                .success(slots[2])
+                .warning(slots[3])
+                .info(slots[4]);
+        }
+        if let Some(border) = self.border {
+            palette = palette.border(border.into());
+        }
+        if let Some(muted) = self.muted {
+            palette = palette.muted(muted.into());
+        }
+        if let Some(cursor) = self.cursor {
+            palette = palette.caret_color(Color::from(cursor));
+        }
+
+        let mut theme = palette.into_theme();
+        if let Some(slots) = ansi {
+            theme.file_icons.blue = slots[4];
+            theme.file_icons.purple = slots[5];
+            theme.file_icons.cyan = slots[6];
+            theme = theme.with_extension(TerminalAnsiPalette(slots.map(Some)));
+        }
+        if let Some(selection) = self.selection {
+            let selection_bg: Color = selection.into();
+            let selection_fg = self
+                .selection_foreground
+                .map(Color::from)
+                .unwrap_or_else(|| readable_text_color(Some(foreground), selection_bg));
+            let style = Style::new().fg(selection_fg).bg(selection_bg);
+            theme.selection = style;
+            theme.text_selection = style;
+        }
+
+        Ok(theme)
+    }
+}
+
 /// TOML overlay definition for theme reload.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TomlTheme {
     extends: Option<String>,
+    palette: Option<TomlPalette>,
 
     primary: Option<TomlStyle>,
     accent: Option<TomlStyle>,
@@ -909,7 +999,7 @@ struct TomlTheme {
 impl TomlTheme {
     /// Convert a TOML theme overlay into a concrete [`Theme`].
     ///
-    /// Precedence: explicit fields in TOML > `extends` preset > `fallback`.
+    /// Precedence: explicit fields in TOML > `[palette]` or `extends` preset > `fallback`.
     #[cfg(test)]
     fn into_theme(self, fallback: Theme) -> crate::Result<Theme> {
         self.resolve(fallback, |_| None)
@@ -920,7 +1010,15 @@ impl TomlTheme {
         fallback: Theme,
         app_preset: impl FnOnce(&str) -> Option<Theme>,
     ) -> crate::Result<Theme> {
-        let mut theme = if let Some(extends) = self.extends.as_deref() {
+        if self.extends.is_some() && self.palette.is_some() {
+            return Err(theme_reload_error(
+                "theme cannot specify both `extends` and `[palette]`",
+            ));
+        }
+
+        let mut theme = if let Some(palette) = self.palette {
+            palette.into_theme()?
+        } else if let Some(extends) = self.extends.as_deref() {
             app_preset(extends)
                 .or_else(|| preset_by_name(extends))
                 .ok_or_else(|| {
@@ -1109,6 +1207,133 @@ pub fn parse_theme_color(value: &str) -> crate::Result<Color> {
     value.parse::<ColorSpec>().map(Color::from)
 }
 
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(50);
+const TRANSIENT_MISSING_GRACE: Duration = Duration::from_millis(250);
+const MAX_SYMLINK_HOPS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DirIdentity {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn dir_identity(path: &Path) -> Option<DirIdentity> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(DirIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(DirIdentity {})
+    }
+}
+
+/// Directories to watch and the exact paths/entry names inside them that matter for `path`.
+#[derive(Debug, Default)]
+struct WatchPlan {
+    dirs: Vec<PathBuf>,
+    targets: HashSet<PathBuf>,
+}
+
+impl WatchPlan {
+    fn for_path(path: &Path) -> Self {
+        let mut plan = Self::default();
+        let mut seen = HashSet::new();
+        let mut current = path.to_path_buf();
+
+        for _ in 0..MAX_SYMLINK_HOPS {
+            if !seen.insert(current.clone()) {
+                break;
+            }
+            plan.record_entry(&current);
+
+            if let Some(parent) = non_empty_parent(&current) {
+                // Watch the parent's parent for directory swaps (e.g. `rm -rf theme && mv next theme`
+                // or replacing a symlinked directory).
+                plan.record_entry(parent);
+
+                if std::fs::symlink_metadata(parent)
+                    .map(|meta| meta.file_type().is_symlink())
+                    .unwrap_or(false)
+                    && let Ok(link_target) = std::fs::read_link(parent)
+                    && let Some(file_name) = current.file_name()
+                {
+                    let resolved_parent = resolve_link_target(parent, &link_target);
+                    let next = resolved_parent.join(file_name);
+                    if !seen.contains(&next) {
+                        plan.record_entry(&next);
+                        if let Some(next_parent) = non_empty_parent(&next) {
+                            plan.record_entry(next_parent);
+                        }
+                    }
+                }
+            }
+
+            let Ok(link_target) = std::fs::read_link(&current) else {
+                break;
+            };
+            current = resolve_link_target(&current, &link_target);
+        }
+
+        plan
+    }
+
+    fn record_entry(&mut self, entry: &Path) {
+        self.targets.insert(entry.to_path_buf());
+        if let Some(parent) = non_empty_parent(entry)
+            && !self.dirs.iter().any(|existing| existing == parent)
+        {
+            self.dirs.push(parent.to_path_buf());
+        }
+    }
+
+    fn matches_event(&self, event: &notify::Event) -> bool {
+        event.paths.iter().any(|event_path| {
+            if self.targets.contains(event_path) {
+                return true;
+            }
+            let Some(event_name) = event_path.file_name() else {
+                return false;
+            };
+            let event_parent = non_empty_parent(event_path);
+            self.targets.iter().any(|target| {
+                target.file_name() == Some(event_name)
+                    && match (event_parent, non_empty_parent(target)) {
+                        (Some(left), Some(right)) => {
+                            left == right || left.file_name() == right.file_name()
+                        }
+                        _ => true,
+                    }
+            })
+        })
+    }
+}
+
+fn non_empty_parent(path: &Path) -> Option<&Path> {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+}
+
+fn resolve_link_target(link_path: &Path, target: &Path) -> PathBuf {
+    if target.is_absolute() {
+        target.to_path_buf()
+    } else if let Some(parent) = non_empty_parent(link_path) {
+        parent.join(target)
+    } else {
+        target.to_path_buf()
+    }
+}
+
 fn is_relevant_kind(kind: &EventKind) -> bool {
     matches!(
         kind,
@@ -1119,38 +1344,45 @@ fn is_relevant_kind(kind: &EventKind) -> bool {
             | EventKind::Modify(ModifyKind::Name(_))
             | EventKind::Create(CreateKind::Any)
             | EventKind::Create(_)
+            | EventKind::Remove(RemoveKind::Any)
+            | EventKind::Remove(_)
     )
 }
 
-fn event_matches_target(event: &notify::Event, target: &Path) -> bool {
-    if event.paths.iter().any(|p| p == target) {
-        return true;
+fn is_transient_incomplete_file(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(meta) => meta.is_file() && meta.len() == 0,
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     }
-
-    let Some(target_file_name) = target.file_name() else {
-        return false;
-    };
-
-    event.paths.iter().any(|path| {
-        path.file_name()
-            .is_some_and(|file_name| file_name == target_file_name)
-    })
 }
 
 type ThemeFileLoader = dyn Fn(&Path) -> crate::Result<Theme>;
 
 /// File watcher that emits updated [`Theme`] values on relevant file changes.
+///
+/// Handles in-place writes, atomic replacements, symlink target changes, and parent directory
+/// swaps. Coalesces bursts of filesystem events with a trailing-edge debounce, re-establishes
+/// watches when symlink chains or parent directories change, and tolerates brief missing/empty
+/// states during incomplete updates.
 pub struct ThemeWatcher {
-    _watcher: notify::RecommendedWatcher,
+    watcher: RefCell<notify::RecommendedWatcher>,
+    watched_dirs: RefCell<HashMap<PathBuf, Option<DirIdentity>>>,
+    watch_plan: RefCell<WatchPlan>,
     event_rx: Receiver<notify::Result<notify::Event>>,
     path: PathBuf,
     load: Box<ThemeFileLoader>,
-    last_emit: Cell<Option<Instant>>,
+    pending_reload_at: Cell<Option<Instant>>,
+    transient_since: Cell<Option<Instant>>,
     pending_themes: RefCell<VecDeque<Theme>>,
     pending_errors: RefCell<VecDeque<String>>,
 }
 
 impl ThemeWatcher {
+    /// The theme file this watcher reloads.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Start watching a TOML theme file.
     pub fn new(path: impl Into<PathBuf>, base: Theme) -> crate::Result<Self> {
         Self::with_loader(path, move |path| load_theme_from_toml(path, base.clone()))
@@ -1162,9 +1394,7 @@ impl ThemeWatcher {
         load: impl Fn(&Path) -> crate::Result<Theme> + 'static,
     ) -> crate::Result<Self> {
         let path = path.into();
-        let watch_target = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
+        let primary_dir = non_empty_parent(&path)
             .map(Path::to_path_buf)
             .unwrap_or_else(|| path.clone());
 
@@ -1174,26 +1404,73 @@ impl ThemeWatcher {
         })?;
 
         watcher
-            .watch(&watch_target, RecursiveMode::NonRecursive)
+            .watch(&primary_dir, RecursiveMode::NonRecursive)
             .map_err(|err| {
                 theme_reload_error(format!(
                     "failed to watch `{}` for theme reload: {err}",
-                    watch_target.display()
+                    primary_dir.display()
                 ))
             })?;
 
-        Ok(Self {
-            _watcher: watcher,
+        let mut watched_dirs = HashMap::new();
+        watched_dirs.insert(primary_dir, dir_identity(path.parent().unwrap_or(&path)));
+
+        let theme_watcher = Self {
+            watcher: RefCell::new(watcher),
+            watched_dirs: RefCell::new(watched_dirs),
+            watch_plan: RefCell::new(WatchPlan::for_path(&path)),
             event_rx,
             path,
             load: Box::new(load),
-            last_emit: Cell::new(None),
+            pending_reload_at: Cell::new(None),
+            transient_since: Cell::new(None),
             pending_themes: RefCell::new(VecDeque::new()),
             pending_errors: RefCell::new(VecDeque::new()),
-        })
+        };
+        theme_watcher.refresh_watches(false);
+        Ok(theme_watcher)
+    }
+
+    fn refresh_watches(&self, force_rebind: bool) {
+        let plan = WatchPlan::for_path(&self.path);
+        let desired_set: HashSet<PathBuf> = plan.dirs.iter().cloned().collect();
+        let mut watcher = self.watcher.borrow_mut();
+        let mut watched = self.watched_dirs.borrow_mut();
+
+        let stale: Vec<PathBuf> = watched
+            .keys()
+            .filter(|dir| !desired_set.contains(*dir))
+            .cloned()
+            .collect();
+        for dir in stale {
+            let _ = watcher.unwatch(&dir);
+            watched.remove(&dir);
+        }
+
+        for dir in &plan.dirs {
+            let Some(current_id) = dir_identity(dir) else {
+                continue;
+            };
+            let needs_watch = match watched.get(dir) {
+                None => true,
+                Some(previous_id) => force_rebind || *previous_id != Some(current_id),
+            };
+            if needs_watch {
+                if watched.contains_key(dir) {
+                    let _ = watcher.unwatch(dir);
+                }
+                if watcher.watch(dir, RecursiveMode::NonRecursive).is_ok() {
+                    watched.insert(dir.clone(), Some(current_id));
+                }
+            }
+        }
+
+        *self.watch_plan.borrow_mut() = plan;
     }
 
     fn drain_events(&self) {
+        let mut matched_any = false;
+        let mut structural_change = false;
         while let Ok(event_result) = self.event_rx.try_recv() {
             let event = match event_result {
                 Ok(event) => event,
@@ -1206,32 +1483,64 @@ impl ThemeWatcher {
                 }
             };
 
-            if !is_relevant_kind(&event.kind) || !event_matches_target(&event, &self.path) {
+            if !is_relevant_kind(&event.kind) || !self.watch_plan.borrow().matches_event(&event) {
                 continue;
             }
 
-            let now = Instant::now();
-            if let Some(last) = self.last_emit.get()
-                && now.duration_since(last) < Duration::from_millis(150)
-            {
-                continue;
+            matched_any = true;
+            if matches!(
+                event.kind,
+                EventKind::Modify(ModifyKind::Name(_))
+                    | EventKind::Create(_)
+                    | EventKind::Remove(_)
+            ) {
+                structural_change = true;
             }
-            self.last_emit.set(Some(now));
+        }
 
-            match (self.load)(&self.path) {
-                Ok(theme) => {
-                    self.pending_themes.borrow_mut().push_back(theme);
-                }
-                Err(err) => {
-                    crate::debug::internal_log!(
-                        "[tui-lipan] theme-reload parse error for `{}`: {err}",
-                        self.path.display()
-                    );
-                    self.pending_errors.borrow_mut().push_back(format!(
-                        "theme parse error for `{}`: {err}",
-                        self.path.display()
-                    ));
-                }
+        let now = Instant::now();
+        if matched_any {
+            if structural_change {
+                self.refresh_watches(true);
+            }
+            self.pending_reload_at.set(Some(now + WATCH_DEBOUNCE));
+            self.transient_since.set(None);
+        }
+
+        let Some(due_at) = self.pending_reload_at.get() else {
+            return;
+        };
+        if now < due_at {
+            return;
+        }
+
+        self.refresh_watches(false);
+
+        if is_transient_incomplete_file(&self.path) {
+            let started = self.transient_since.get().unwrap_or(now);
+            self.transient_since.set(Some(started));
+            if now.duration_since(started) < TRANSIENT_MISSING_GRACE {
+                self.pending_reload_at.set(Some(now + WATCH_DEBOUNCE));
+                return;
+            }
+        }
+
+        self.pending_reload_at.set(None);
+        self.transient_since.set(None);
+
+        match (self.load)(&self.path) {
+            Ok(theme) => {
+                self.pending_themes.borrow_mut().push_back(theme);
+            }
+            Err(err) => {
+                crate::debug::internal_log!(
+                    "[tui-lipan] theme-reload parse error for `{}`: {err}",
+                    self.path.display()
+                );
+                self.pending_errors.borrow_mut().push_back(format!(
+                    "theme parse error for `{}`: {err}",
+                    self.path.display()
+                ));
             }
         }
     }
@@ -1727,5 +2036,241 @@ fg = "#445566"
             theme.accent.fg,
             Some(Paint::Solid(Color::Rgb(0x44, 0x55, 0x66)))
         );
+    }
+
+    #[test]
+    fn toml_palette_derives_dark_and_light_themes_preserving_ansi_and_overrides() {
+        let dark = resolve_theme_table(
+            toml::from_str(
+                r##"
+[palette]
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+accent = "#89b4fa"
+cursor = "#f5e0dc"
+selection = "#45475a"
+ansi = [
+    "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af",
+    "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+    "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af",
+    "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+]
+
+[surface]
+panel = "#181825"
+
+[terminal.ansi]
+"4" = "#123456"
+"##,
+            )
+            .expect("palette TOML should parse"),
+            Theme::default(),
+            |_| None,
+        )
+        .expect("palette theme should resolve");
+
+        assert_eq!(dark.surface.backdrop, Color::Rgb(0x1e, 0x1e, 0x2e));
+        assert_eq!(dark.surface.panel, Color::Rgb(0x18, 0x18, 0x25));
+        assert_eq!(
+            dark.primary.fg,
+            Some(Paint::Solid(Color::Rgb(0xcd, 0xd6, 0xf4)))
+        );
+        assert_eq!(
+            dark.accent.fg,
+            Some(Paint::Solid(Color::Rgb(0x89, 0xb4, 0xfa)))
+        );
+        assert_eq!(dark.caret.color, Some(Color::Rgb(0xf5, 0xe0, 0xdc)));
+        assert_eq!(
+            dark.selection.bg,
+            Some(Paint::Solid(Color::Rgb(0x45, 0x47, 0x5a)))
+        );
+        let sel_fg = dark.selection.resolved_fg().expect("selection fg");
+        assert!(
+            crate::utils::color_contrast::contrast_ratio(sel_fg, Color::Rgb(0x45, 0x47, 0x5a))
+                >= crate::utils::color_contrast::MIN_READABLE_CONTRAST
+        );
+
+        let host_colors = crate::style::HostTerminalColors::from_theme(&dark)
+            .expect("concrete theme should produce host colors");
+        assert_eq!(host_colors.bg, Color::Rgb(0x1e, 0x1e, 0x2e));
+        assert_eq!(host_colors.fg, Color::Rgb(0xcd, 0xd6, 0xf4));
+        assert_eq!(host_colors.ansi[0], Color::Rgb(0x45, 0x47, 0x5a));
+        assert_eq!(host_colors.ansi[1], Color::Rgb(0xf3, 0x8b, 0xa8));
+        assert_eq!(host_colors.ansi[4], Color::Rgb(0x12, 0x34, 0x56));
+        assert_eq!(host_colors.ansi[15], Color::Rgb(0xa6, 0xad, 0xc8));
+        assert_eq!(host_colors.cursor, Some(Color::Rgb(0xf5, 0xe0, 0xdc)));
+
+        let light = resolve_theme_table(
+            toml::from_str(
+                r##"
+[palette]
+background = "#eff1f5"
+foreground = "#4c4f69"
+accent = "#1e66f5"
+"##,
+            )
+            .expect("light palette TOML should parse"),
+            Theme::default(),
+            |_| None,
+        )
+        .expect("light palette theme should resolve");
+        assert!(!light.surface.backdrop.is_dark());
+        assert!(
+            crate::utils::color_contrast::relative_luminance(light.surface.panel)
+                < crate::utils::color_contrast::relative_luminance(light.surface.backdrop),
+            "light palette surfaces should darken slightly for elevation"
+        );
+    }
+
+    #[test]
+    fn toml_palette_rejects_extends_and_invalid_ansi_length() {
+        let both_err = resolve_theme_table(
+            toml::from_str(
+                r##"
+extends = "nord"
+[palette]
+background = "#101010"
+foreground = "#eeeeee"
+"##,
+            )
+            .expect("TOML should parse"),
+            Theme::default(),
+            |_| None,
+        )
+        .expect_err("extends and [palette] must be mutually exclusive");
+        assert!(
+            both_err
+                .to_string()
+                .contains("both `extends` and `[palette]`")
+        );
+
+        let short_ansi_err = resolve_theme_table(
+            toml::from_str(
+                r##"
+[palette]
+background = "#101010"
+foreground = "#eeeeee"
+ansi = ["#000000", "#ff0000"]
+"##,
+            )
+            .expect("TOML should parse"),
+            Theme::default(),
+            |_| None,
+        )
+        .expect_err("short ansi array must fail");
+        assert!(short_ansi_err.to_string().contains("16 colors"));
+    }
+
+    #[test]
+    fn host_colors_from_theme_returns_none_for_symbolic_ansi_theme() {
+        assert_eq!(
+            crate::style::HostTerminalColors::from_theme(&Theme::ansi()),
+            None
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wait_for_watcher_theme(watcher: &ThemeWatcher, timeout: Duration) -> Theme {
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            if let Some(err) = watcher.try_recv_error() {
+                panic!("watcher reported unexpected error: {err}");
+            }
+            if let Some(theme) = watcher.try_recv() {
+                return theme;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("watcher did not emit updated theme within {timeout:?}");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn theme_watcher_handles_atomic_replace_and_incomplete_write() {
+        let dir = unique_temp_dir("theme-reload-atomic");
+        fs::create_dir_all(&dir).expect("temp dir should be created");
+        let path = dir.join("theme.toml");
+        fs::write(&path, "[accent]\nfg = \"#111111\"\n").expect("write initial");
+
+        let watcher = ThemeWatcher::new(path.clone(), Theme::one_dark()).expect("watcher");
+        thread::sleep(Duration::from_millis(60));
+
+        // Atomic rename replacement.
+        let tmp = dir.join("theme.toml.tmp");
+        fs::write(&tmp, "[accent]\nfg = \"#223344\"\n").expect("write tmp");
+        fs::rename(&tmp, &path).expect("atomic rename");
+
+        let renamed = wait_for_watcher_theme(&watcher, Duration::from_secs(5));
+        assert_eq!(
+            renamed.accent.fg,
+            Some(Paint::Solid(Color::Rgb(0x22, 0x33, 0x44)))
+        );
+
+        // Incomplete empty write followed shortly by the completed write must not emit an error
+        // and must deliver the final theme.
+        fs::write(&path, "").expect("truncate");
+        thread::sleep(Duration::from_millis(20));
+        fs::write(&path, "[accent]\nfg = \"#556677\"\n").expect("finish write");
+
+        let completed = wait_for_watcher_theme(&watcher, Duration::from_secs(5));
+        assert_eq!(
+            completed.accent.fg,
+            Some(Paint::Solid(Color::Rgb(0x55, 0x66, 0x77)))
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn theme_watcher_follows_symlink_and_parent_directory_swaps() {
+        use std::os::unix::fs::symlink;
+
+        let dir = unique_temp_dir("theme-reload-symlink-dir-swap");
+        let themes_dir = dir.join("themes");
+        let state_dir = dir.join("state");
+        let current_dir = state_dir.join("theme");
+        fs::create_dir_all(&themes_dir).expect("themes dir");
+        fs::create_dir_all(&current_dir).expect("current dir");
+
+        fs::write(
+            current_dir.join("rozi.toml"),
+            "[accent]\nfg = \"#112233\"\n",
+        )
+        .expect("initial target");
+        let link_path = themes_dir.join("omarchy.toml");
+        symlink(current_dir.join("rozi.toml"), &link_path).expect("symlink");
+
+        let watcher = ThemeWatcher::new(link_path.clone(), Theme::one_dark()).expect("watcher");
+        thread::sleep(Duration::from_millis(60));
+
+        // First parent-directory atomic swap (Omarchy's `rm -rf theme && mv next-theme theme`).
+        let next_dir = state_dir.join("next-theme");
+        fs::create_dir_all(&next_dir).expect("next dir");
+        fs::write(next_dir.join("rozi.toml"), "[accent]\nfg = \"#abcdef\"\n").expect("next target");
+        fs::remove_dir_all(&current_dir).expect("remove old theme dir");
+        fs::rename(&next_dir, &current_dir).expect("swap theme dir");
+
+        let first = wait_for_watcher_theme(&watcher, Duration::from_secs(5));
+        assert_eq!(
+            first.accent.fg,
+            Some(Paint::Solid(Color::Rgb(0xab, 0xcd, 0xef)))
+        );
+
+        // Second swap verifies the watcher re-established its watch on the replaced directory.
+        let next_dir_2 = state_dir.join("next-theme");
+        fs::create_dir_all(&next_dir_2).expect("next dir 2");
+        fs::write(next_dir_2.join("rozi.toml"), "[accent]\nfg = \"#102030\"\n")
+            .expect("next target 2");
+        fs::remove_dir_all(&current_dir).expect("remove theme dir 2");
+        fs::rename(&next_dir_2, &current_dir).expect("swap theme dir 2");
+
+        let second = wait_for_watcher_theme(&watcher, Duration::from_secs(5));
+        assert_eq!(
+            second.accent.fg,
+            Some(Paint::Solid(Color::Rgb(0x10, 0x20, 0x30)))
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

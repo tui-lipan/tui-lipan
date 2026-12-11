@@ -177,7 +177,7 @@ impl<C: Component> HostedApp<C> {
             w: columns,
             h: rows,
         });
-        Ok(Self {
+        let mut hosted = Self {
             screen: HostScreen::new(columns, rows, profile.cell_size, profile.max_surfaces),
             input: InputQueue::new(Inbox::new()),
             turn,
@@ -198,7 +198,9 @@ impl<C: Component> HostedApp<C> {
             #[cfg(feature = "devtools")]
             log_scope_on_drop: None,
             runner,
-        })
+        };
+        hosted.sync_render_palette();
+        Ok(hosted)
     }
 
     /// Have `wake` called, from any thread, when the app has something to do that no event told the
@@ -316,6 +318,7 @@ impl<C: Component> HostedApp<C> {
             }
             // The frame is not kept waiting. The host advances again after it.
             if self.ready {
+                self.sync_render_palette();
                 return Ok(Wait::Now);
             }
             // What a pass asked for is taken up when the next one starts.
@@ -513,6 +516,7 @@ impl<C: Component> HostedApp<C> {
 
     /// Tell the host what can change without a new frame, where that changed.
     fn tell_host_immediate(&mut self) {
+        self.sync_render_palette();
         let host = &self.runner.core.ctx.env().host;
         if self.told.title != self.runner.title {
             self.told.title = self.runner.title.clone();
@@ -525,6 +529,18 @@ impl<C: Component> HostedApp<C> {
             self.told.pointer = pointer;
             host.ask("pointer", |host| host.set_pointer(pointer));
         }
+    }
+
+    fn sync_render_palette(&mut self) {
+        let Some(palette) = self.runner.effective_render_palette() else {
+            return;
+        };
+        if self.told.render_palette == Some(palette) {
+            return;
+        }
+        self.told.render_palette = Some(palette);
+        let host = &self.runner.core.ctx.env().host;
+        host.ask("render palette", |host| host.set_render_palette(palette));
     }
 
     /// A host reports all keys, and the app hears of those it asked for.
@@ -603,6 +619,7 @@ struct Told {
     title: Option<String>,
     pointer: Option<PointerShape>,
     caret: Option<Rect>,
+    render_palette: Option<Option<crate::style::HostTerminalColors>>,
     drag_and_drop: crate::dnd::CommandDecoder,
 }
 
@@ -2343,5 +2360,105 @@ mod tests {
         let frame = boxed.frame().unwrap().expect("initial frame");
         let text: String = frame.surfaces[0].cells.row(0).map(|c| c.symbol()).collect();
         assert!(text.starts_with("mounted"), "got {text:?}");
+    }
+
+    #[test]
+    fn hosted_app_syncs_effective_render_palette_without_touching_unthemed_apps() {
+        use crate::host::{HostProfile, PixelSize, RecordingHost};
+
+        struct ThemeSwitcher;
+        impl Component for ThemeSwitcher {
+            type Message = ();
+            type Properties = ();
+            type State = u8;
+
+            fn create_state(&self, _props: &()) -> u8 {
+                0
+            }
+
+            fn update(&mut self, _msg: (), ctx: &mut Context<Self>) -> Update {
+                ctx.state += 1;
+                match ctx.state {
+                    1 => ctx.set_theme(Theme::catppuccin_latte()),
+                    _ => ctx.set_theme(Theme::ansi()),
+                }
+                Update::full()
+            }
+
+            fn view(&self, _ctx: &Context<Self>) -> Element {
+                Text::new("hi").into()
+            }
+
+            fn on_key(
+                &mut self,
+                key: crate::KeyEvent,
+                ctx: &mut Context<Self>,
+            ) -> crate::KeyUpdate {
+                if key.code == crate::KeyCode::Char('t') {
+                    return crate::KeyUpdate::handled(self.update((), ctx));
+                }
+                crate::KeyUpdate::unhandled(Update::none())
+            }
+        }
+
+        let make_profile = || {
+            HostProfile::new(
+                20,
+                4,
+                PixelSize {
+                    width: 8,
+                    height: 16,
+                },
+            )
+        };
+
+        // Unthemed default app leaves host palette untouched.
+        let unthemed_host = RecordingHost::default();
+        let mut unthemed = HostedApp::new(
+            App::new(),
+            ThemeSwitcher,
+            (),
+            make_profile(),
+            unthemed_host.clone(),
+        )
+        .unwrap();
+        let _ = unthemed.advance().unwrap();
+        assert_eq!(unthemed_host.render_palette_updates(), 0);
+        assert_eq!(unthemed_host.render_palette(), None);
+
+        // Explicitly themed app pushes its palette on mount, updates on switch, and clears on ANSI.
+        let themed_host = RecordingHost::default();
+        let mut themed = HostedApp::new(
+            App::new().theme(Theme::nord()),
+            ThemeSwitcher,
+            (),
+            make_profile(),
+            themed_host.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            themed_host.render_palette(),
+            crate::HostTerminalColors::from_theme(&Theme::nord())
+        );
+        let initial_updates = themed_host.render_palette_updates();
+
+        themed.dispatch(HostEvent::Key(crate::KeyEvent::new(
+            crate::KeyCode::Char('t'),
+            crate::KeyMods::NONE,
+        )));
+        let _ = themed.advance().unwrap();
+        assert_eq!(
+            themed_host.render_palette(),
+            crate::HostTerminalColors::from_theme(&Theme::catppuccin_latte())
+        );
+        assert_eq!(themed_host.render_palette_updates(), initial_updates + 1);
+
+        themed.dispatch(HostEvent::Key(crate::KeyEvent::new(
+            crate::KeyCode::Char('t'),
+            crate::KeyMods::NONE,
+        )));
+        let _ = themed.advance().unwrap();
+        assert_eq!(themed_host.render_palette(), None);
+        assert_eq!(themed_host.render_palette_updates(), initial_updates + 2);
     }
 }

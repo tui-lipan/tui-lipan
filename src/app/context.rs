@@ -502,6 +502,7 @@ pub struct App {
     pub(crate) require_utf8: bool,
     pub(crate) scroll_multiplier: ScrollMultiplier,
     pub(crate) theme: Theme,
+    pub(crate) theme_explicit: bool,
     pub(crate) toast_placement: ToastPlacement,
     pub(crate) toast_gap: u16,
     pub(crate) toast_margin: Padding,
@@ -544,6 +545,7 @@ impl Default for App {
             require_utf8: false,
             scroll_multiplier: ScrollMultiplier::default(),
             theme,
+            theme_explicit: false,
             toast_placement: ToastPlacement::default(),
             toast_gap: 1,
             toast_margin: Padding::BORDER,
@@ -698,6 +700,7 @@ impl App {
     /// Use `ThemeProvider` to override a specific subtree.
     pub fn theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
+        self.theme_explicit = true;
         self
     }
 

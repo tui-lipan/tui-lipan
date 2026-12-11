@@ -153,6 +153,13 @@ pub trait HostServices {
         Err(ServiceError::Unsupported)
     }
 
+    /// Set the effective rendering palette the host uses for symbolic colors, native overlays,
+    /// and drag previews without overwriting its observed host palette. Passing `None` reverts to
+    /// the host's observed palette. Terminal hosts leave this unsupported.
+    fn set_render_palette(&mut self, _palette: Option<HostTerminalColors>) -> ServiceResult {
+        Err(ServiceError::Unsupported)
+    }
+
     /// Whether drags and drops can reach the app. Asked for once, when it starts.
     fn supports_drag_and_drop(&self) -> bool {
         false
@@ -284,6 +291,10 @@ impl HostServices for Box<dyn HostServices> {
 
     fn palette(&mut self) -> ServiceResult<HostTerminalColors> {
         (**self).palette()
+    }
+
+    fn set_render_palette(&mut self, palette: Option<HostTerminalColors>) -> ServiceResult {
+        (**self).set_render_palette(palette)
     }
 
     fn supports_drag_and_drop(&self) -> bool {
@@ -621,12 +632,24 @@ pub struct RecordingHost {
     clickable: Rc<RefCell<Vec<Option<Reply>>>>,
     copied: Rc<RefCell<Vec<(ClipboardSelection, ClipboardContent)>>>,
     next_window_id: Rc<Cell<u64>>,
+    render_palette: Rc<Cell<Option<HostTerminalColors>>>,
+    render_palette_updates: Rc<Cell<usize>>,
 }
 
 impl RecordingHost {
     /// What the host was asked for since the last call, in order.
     pub fn take(&self) -> Vec<HostCall> {
         self.calls.take()
+    }
+
+    /// The latest effective rendering palette sent via [`HostServices::set_render_palette`].
+    pub fn render_palette(&self) -> Option<HostTerminalColors> {
+        self.render_palette.get()
+    }
+
+    /// How many times [`HostServices::set_render_palette`] was called.
+    pub fn render_palette_updates(&self) -> usize {
+        self.render_palette_updates.get()
     }
 
     /// Click the `nth` clickable notification, counting from 0 in the order they came. Whether
@@ -762,5 +785,12 @@ impl HostServices for RecordingHost {
 
     fn set_fullscreen(&mut self, fullscreen: WindowFullscreen) -> ServiceResult {
         self.record(HostCall::Fullscreen(fullscreen))
+    }
+
+    fn set_render_palette(&mut self, palette: Option<HostTerminalColors>) -> ServiceResult {
+        self.render_palette.set(palette);
+        self.render_palette_updates
+            .set(self.render_palette_updates.get().saturating_add(1));
+        Ok(())
     }
 }

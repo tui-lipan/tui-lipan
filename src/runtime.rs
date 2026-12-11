@@ -111,6 +111,7 @@ pub(crate) struct RuntimeCore<C: Component> {
     pub(crate) component: C,
     pub(crate) surface_mode: SurfaceMode,
     pub(crate) theme: Theme,
+    pub(crate) theme_explicit: bool,
     pub(crate) system_theme: bool,
     pub(crate) ctx: Context<C>,
     pub(crate) queue: MsgQueue,
@@ -160,6 +161,7 @@ pub(crate) struct RuntimeCore<C: Component> {
 pub(crate) struct RuntimeCoreConfig {
     pub viewport: Rect,
     pub theme: Theme,
+    pub theme_explicit: bool,
     pub system_theme: bool,
     pub surface_mode: SurfaceMode,
     pub clock_mode: crate::automation::ClockMode,
@@ -175,6 +177,7 @@ where
 {
     /// Make `theme` the app-wide theme. Returns whether it changed.
     pub(crate) fn set_app_theme(&mut self, theme: Theme, request_repaint: bool) -> bool {
+        self.theme_explicit = true;
         if self.theme == theme {
             return false;
         }
@@ -236,6 +239,7 @@ where
         let RuntimeCoreConfig {
             viewport,
             theme,
+            theme_explicit,
             system_theme,
             surface_mode,
             clock_mode,
@@ -394,6 +398,7 @@ where
             component,
             surface_mode,
             theme,
+            theme_explicit,
             system_theme,
             ctx,
             queue,
@@ -514,6 +519,7 @@ where
             RuntimeCoreConfig {
                 viewport,
                 theme,
+                theme_explicit: false,
                 system_theme: false,
                 surface_mode,
                 clock_mode,
@@ -539,6 +545,7 @@ where
             RuntimeCoreConfig {
                 viewport,
                 theme,
+                theme_explicit: false,
                 system_theme: false,
                 surface_mode: SurfaceMode::InlineTranscript {
                     height: crate::app::context::InlineHeight::Fixed(8),

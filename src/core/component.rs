@@ -1657,6 +1657,15 @@ impl<C: Component> Context<C> {
         self.env.host_color_scheme()
     }
 
+    /// Return the platform-independent appearance reported by the host, including light/dark
+    /// preference and any optional accent color.
+    pub fn host_appearance(&self) -> crate::style::HostAppearance {
+        crate::style::HostAppearance {
+            color_scheme: self.env.host_color_scheme(),
+            accent: None,
+        }
+    }
+
     /// Ask the runner to refresh host terminal colors on the UI thread.
     ///
     /// This is a no-op unless `App::system_theme()` or
