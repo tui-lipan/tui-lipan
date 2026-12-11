@@ -30,6 +30,7 @@ exclude = [
     "docs/public/",
     "assets/",
     "AGENTS.md",
+    "CLAUDE.md",
 ]
 
 # Build API docs with every feature-gated widget visible.

@@ -29,7 +29,8 @@ __pycache__/
 *.py[cod]
 
 # Agent / planning artifacts
-.claude/
+**/.claude/*
+!/.claude/skills
 plans/
 vendor/
 athena-plans/
