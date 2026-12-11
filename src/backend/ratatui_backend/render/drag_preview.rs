@@ -1,6 +1,6 @@
 use crate::backend::ratatui_backend::cell_extras::detach;
-use ratatui::style::{Color as RColor, Style as RStyle};
-use ratatui::widgets::Paragraph;
+use crate::render::primitives::Paragraph;
+use crate::render::style::{Color as RColor, Style as RStyle};
 
 use super::{RenderContext, RenderState};
 
@@ -8,7 +8,7 @@ pub(crate) fn drag_preview_origin(
     ctx: &RenderContext<'_>,
     x: u16,
     y: u16,
-    area: ratatui::layout::Rect,
+    area: crate::render::layout::Rect,
     preview_w: u16,
     preview_h: u16,
 ) -> (u16, u16) {
@@ -70,7 +70,7 @@ pub(crate) fn render_drag_preview(
         label.to_owned()
     };
 
-    let rect = ratatui::layout::Rect::new(px, py, preview_text.chars().count() as u16, 1);
+    let rect = crate::render::layout::Rect::new(px, py, preview_text.chars().count() as u16, 1);
     state.f.render_widget(
         Paragraph::new(preview_text).style(RStyle::default().fg(RColor::Black).bg(RColor::Gray)),
         rect,
@@ -82,7 +82,7 @@ pub(crate) fn render_drag_preview(
 pub(crate) fn render_drag_snapshot_preview(
     state: &mut RenderState<'_, '_, '_>,
     ctx: &RenderContext<'_>,
-    src_rect: ratatui::layout::Rect,
+    src_rect: crate::render::layout::Rect,
     cursor_x: u16,
     cursor_y: u16,
 ) {
@@ -95,14 +95,14 @@ pub(crate) fn render_drag_snapshot_preview(
         let mut cache = ctx.dnd_snapshot_cells.borrow_mut();
         if cache.is_none() {
             let buf = state.f.buffer_mut();
-            let mut cells: Vec<ratatui::buffer::Cell> =
+            let mut cells: Vec<crate::render::buffer::Cell> =
                 Vec::with_capacity((src_rect.width as usize) * (src_rect.height as usize));
             for dy in 0..src_rect.height {
                 for dx in 0..src_rect.width {
                     let sx = src_rect.x + dx;
                     let sy = src_rect.y + dy;
                     let cell = buf
-                        .cell(ratatui::layout::Position::new(sx, sy))
+                        .cell(crate::render::layout::Position::new(sx, sy))
                         .cloned()
                         .unwrap_or_default();
                     cells.push(cell);
@@ -148,9 +148,10 @@ pub(crate) fn render_drag_snapshot_preview(
             if dst_x < left || dst_y < top || dst_x >= right || dst_y >= bottom {
                 continue;
             }
-            if let Some(dst) =
-                buf.cell_mut(ratatui::layout::Position::new(dst_x as u16, dst_y as u16))
-            {
+            if let Some(dst) = buf.cell_mut(crate::render::layout::Position::new(
+                dst_x as u16,
+                dst_y as u16,
+            )) {
                 let src_i = (dy as usize) * (src_w as usize) + (dx as usize);
                 write_snapshot_cell(
                     dst,
@@ -167,8 +168,8 @@ pub(crate) fn render_drag_snapshot_preview(
 pub(crate) fn render_drag_snapshot_at_target(
     state: &mut RenderState<'_, '_, '_>,
     ctx: &RenderContext<'_>,
-    src_rect: ratatui::layout::Rect,
-    target_rect: ratatui::layout::Rect,
+    src_rect: crate::render::layout::Rect,
+    target_rect: crate::render::layout::Rect,
 ) {
     let area = state.f.area();
     if area.width == 0 || area.height == 0 || src_rect.width == 0 || src_rect.height == 0 {
@@ -179,12 +180,12 @@ pub(crate) fn render_drag_snapshot_at_target(
         let mut cache = ctx.dnd_snapshot_cells.borrow_mut();
         if cache.is_none() {
             let buf = state.f.buffer_mut();
-            let mut cells: Vec<ratatui::buffer::Cell> =
+            let mut cells: Vec<crate::render::buffer::Cell> =
                 Vec::with_capacity((src_rect.width as usize) * (src_rect.height as usize));
             for dy in 0..src_rect.height {
                 for dx in 0..src_rect.width {
                     let cell = buf
-                        .cell(ratatui::layout::Position::new(
+                        .cell(crate::render::layout::Position::new(
                             src_rect.x + dx,
                             src_rect.y + dy,
                         ))
@@ -217,7 +218,7 @@ pub(crate) fn render_drag_snapshot_at_target(
             if dst_x >= area.right() || dst_y >= area.bottom() {
                 continue;
             }
-            if let Some(dst) = buf.cell_mut(ratatui::layout::Position::new(dst_x, dst_y)) {
+            if let Some(dst) = buf.cell_mut(crate::render::layout::Position::new(dst_x, dst_y)) {
                 let src_i = (dy as usize) * (src_w as usize) + (dx as usize);
                 write_snapshot_cell(
                     dst,
@@ -230,8 +231,8 @@ pub(crate) fn render_drag_snapshot_at_target(
 }
 
 fn write_snapshot_cell(
-    dst: &mut ratatui::buffer::Cell,
-    src: &ratatui::buffer::Cell,
+    dst: &mut crate::render::buffer::Cell,
+    src: &crate::render::buffer::Cell,
     punch_bg: bool,
 ) {
     if punch_bg {
@@ -248,7 +249,11 @@ fn write_snapshot_cell(
 /// background when floated. Powerline caps and FrameLine accents use the strip as `bg` and
 /// the tab fill as `fg`; copying that strip `bg` onto the preview turns the pill into a
 /// rectangle.
-fn snapshot_punch_mask(width: u16, height: u16, cells: &[ratatui::buffer::Cell]) -> Vec<bool> {
+fn snapshot_punch_mask(
+    width: u16,
+    height: u16,
+    cells: &[crate::render::buffer::Cell],
+) -> Vec<bool> {
     let w = width as usize;
     let h = height as usize;
     let mut mask = vec![false; w.saturating_mul(h)];
@@ -275,8 +280,8 @@ fn snapshot_punch_mask(width: u16, height: u16, cells: &[ratatui::buffer::Cell])
 
 #[cfg(test)]
 mod tests {
-    use ratatui::buffer::Cell;
-    use ratatui::style::Color as RColor;
+    use crate::render::buffer::Cell;
+    use crate::render::style::Color as RColor;
 
     use super::{drag_snapshot_preview_origin, snapshot_punch_mask, write_snapshot_cell};
 

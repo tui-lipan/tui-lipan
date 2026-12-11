@@ -217,11 +217,11 @@ struct SplitterCellDrawCtx<'a> {
 
 #[inline]
 fn draw_splitter_cell(
-    buf: &mut ratatui::buffer::Buffer,
+    buf: &mut crate::render::buffer::Buffer,
     x: i32,
     y: i32,
     symbol: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     ctx: SplitterCellDrawCtx<'_>,
 ) {
     let SplitterCellDrawCtx {
@@ -249,7 +249,7 @@ fn draw_splitter_cell(
 }
 
 pub(crate) fn render_splitter_handles(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     render: SplitterHandleRender<'_>,
 ) {
     if render.handle_rects.is_empty() {

@@ -1,8 +1,8 @@
 #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
 use web_time::Instant;
 
-use ratatui::buffer::Cell;
-use ratatui::layout::Position;
+use crate::render::buffer::Cell;
+use crate::render::layout::Position;
 use std::cell::Cell as StdCell;
 use std::collections::HashSet;
 #[cfg(feature = "profiling-tracing")]
@@ -196,7 +196,7 @@ impl<C: Component> AppRunner<C> {
         let Some(prev) = self.presentation.frame.as_ref() else {
             return;
         };
-        let src_rect = ratatui::layout::Rect::new(
+        let src_rect = crate::render::layout::Rect::new(
             anchor.x.max(0) as u16,
             anchor.y.max(0) as u16,
             anchor.w,
@@ -207,7 +207,7 @@ impl<C: Component> AppRunner<C> {
         }
         let mut cells: Vec<Cell> =
             Vec::with_capacity((src_rect.width as usize) * (src_rect.height as usize));
-        let area = prev.area();
+        let area = prev.area;
         for dy in 0..src_rect.height {
             for dx in 0..src_rect.width {
                 let sx = src_rect.x + dx;
@@ -488,7 +488,7 @@ impl<C: Component> AppRunner<C> {
         let scroll_clip = crate::backend::ratatui_backend::render::scroll_view_clip_rect(
             &self.core.tree,
             node.parent,
-            ratatui::layout::Rect::new(0, 0, 0, 0),
+            crate::render::layout::Rect::new(0, 0, 0, 0),
         );
 
         match &node.kind {
@@ -1221,7 +1221,7 @@ impl<C: Component> AppRunner<C> {
         let full = self.with_render_context(&StdCell::new(None), |ctx| {
             crate::backend::ratatui_backend::capture_render::paint_offscreen(frame.area, ctx)
         });
-        let full = crate::app::presentation::RetainedFrame::new(full.buffer, full.extras);
+        let full = crate::app::presentation::RetainedFrame::new(full.buffer);
         if self.presentation.has_overlays() {
             let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
             let cell_size = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
@@ -1259,7 +1259,11 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Put the caret a draw placed into the frame, in the frame's own coordinates.
-    fn set_presented_cursor(&mut self, frame_area: ratatui::layout::Rect, caret: Option<Position>) {
+    fn set_presented_cursor(
+        &mut self,
+        frame_area: crate::render::layout::Rect,
+        caret: Option<Position>,
+    ) {
         self.set_presented_cursor_on(crate::host::SurfaceId::FRAME, frame_area, caret);
     }
 
@@ -1267,7 +1271,7 @@ impl<C: Component> AppRunner<C> {
     fn set_presented_cursor_on(
         &mut self,
         surface: crate::host::SurfaceId,
-        surface_area: ratatui::layout::Rect,
+        surface_area: crate::render::layout::Rect,
         caret: Option<Position>,
     ) {
         let cursor = caret.and_then(|caret| {
@@ -1368,14 +1372,18 @@ impl<C: Component> AppRunner<C> {
                         let rect = drag
                             .preview_snapshot_anchor
                             .filter(|r| !r.is_empty() && r.x >= 0 && r.y >= 0)
-                            .map(|r| ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h))
+                            .map(|r| {
+                                crate::render::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h)
+                            })
                             .or_else(|| {
                                 if !self.core.tree.is_valid(drag.source_id) {
                                     return None;
                                 }
                                 let r = self.core.tree.node(drag.source_id).rect;
                                 (r.x >= 0 && r.y >= 0).then(|| {
-                                    ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h)
+                                    crate::render::layout::Rect::new(
+                                        r.x as u16, r.y as u16, r.w, r.h,
+                                    )
                                 })
                             });
                         (None, rect, None)
@@ -1405,7 +1413,7 @@ impl<C: Component> AppRunner<C> {
             drag_preview_snapshot_rect = d
                 .preview_snapshot_anchor
                 .filter(|r| !r.is_empty() && r.x >= 0 && r.y >= 0)
-                .map(|r| ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h));
+                .map(|r| crate::render::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h));
         }
         if drag_preview_label_owned.is_none() {
             drag_preview_label_owned = tab_drag_preview_label;
@@ -1449,7 +1457,7 @@ impl<C: Component> AppRunner<C> {
             }
             let r = node.rect;
             (r.x >= 0 && r.y >= 0)
-                .then(|| ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h))
+                .then(|| crate::render::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h))
         });
         let drag_preview_grab_offset = match &self.drag.active {
             ActiveDrag::DragDrop(d) if d.started => d.preview_snapshot_anchor.and_then(|r| {
@@ -1508,7 +1516,6 @@ impl<C: Component> AppRunner<C> {
             paint_glyph_caches: Some(self.paint_glyph_caches.clone()),
             copy_feedback: Some(&self.copy_feedback),
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
-            extras: Default::default(),
             images: self.frame_images(),
         };
 
@@ -1660,7 +1667,7 @@ impl TrailPass {
     /// takes several surfaces: the trail keeps the frame whole, so moving panes paint in it.
     fn draw(
         &mut self,
-        f: &mut ratatui::Frame<'_>,
+        f: &mut crate::render::Frame<'_>,
         ctx: &RenderContext<'_>,
         cursor_position: &StdCell<Option<Position>>,
         native_panes: bool,
@@ -1697,7 +1704,7 @@ impl TrailPass {
 
     /// After the tree has painted and placed the caret: see where it went, move the trail on, and
     /// paint it over the frame.
-    fn paint(&mut self, f: &mut ratatui::Frame<'_>, caret: Option<Position>) {
+    fn paint(&mut self, f: &mut crate::render::Frame<'_>, caret: Option<Position>) {
         self.advance_frame(caret);
         if let Some(frame) = self.painted.as_ref() {
             frame.paint(f.buffer_mut(), self.host);
@@ -1723,10 +1730,10 @@ mod tests {
 
     use crate::app::context::SurfaceMode;
     use crate::backend::terminal::Terminal;
-    use ratatui::backend::TestBackend;
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Position;
-    use ratatui::widgets::{Paragraph, Widget};
+    use crate::backend::terminal::TestBackend;
+    use crate::render::buffer::Buffer;
+    use crate::render::layout::Position;
+    use crate::render::primitives::{Paragraph, Widget};
 
     use super::inline::{
         clear_inline_transcript_surface, reanchor_inline_viewport_to_top,
@@ -2419,7 +2426,7 @@ mod tests {
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &[],
                 )
                 .is_none()
@@ -2480,13 +2487,17 @@ mod tests {
             scroll_offset: current[0].scroll_offset + 1,
             ..current[0].clone()
         }];
-        runner.presentation.frame =
-            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
+        runner.presentation.frame = Some(
+            Buffer::empty(crate::render::layout::Rect::new(
+                0, 0, viewport.w, viewport.h,
+            ))
+            .into(),
+        );
 
         let plan = runner
             .prepare_incremental_scroll_plan(
                 DrawMode::LayoutOnly,
-                ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                 &current,
             )
             .expect("a pure scroll takes the fast path");
@@ -2533,14 +2544,18 @@ mod tests {
         };
 
         runner.last_scroll_frames = vec![previous.clone()];
-        runner.presentation.frame =
-            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
+        runner.presentation.frame = Some(
+            Buffer::empty(crate::render::layout::Rect::new(
+                0, 0, viewport.w, viewport.h,
+            ))
+            .into(),
+        );
 
         assert!(
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &current_frames,
                 )
                 .is_some(),
@@ -2556,7 +2571,7 @@ mod tests {
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &current_frames,
                 )
                 .is_none(),
@@ -2731,8 +2746,12 @@ mod tests {
         };
 
         runner.last_scroll_frames = vec![previous];
-        runner.presentation.frame =
-            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
+        runner.presentation.frame = Some(
+            Buffer::empty(crate::render::layout::Rect::new(
+                0, 0, viewport.w, viewport.h,
+            ))
+            .into(),
+        );
         runner
             .mouse
             .last_mouse
@@ -2742,7 +2761,7 @@ mod tests {
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &current_frames,
                 )
                 .is_none()
@@ -4190,7 +4209,7 @@ mod tests {
         let before_scroll = terminal.backend().test_output().len();
         runner.core.ctx.state = 1;
         runner.core.render_element(bounds, None, None, None);
-        let frame_area = ratatui::layout::Rect::new(0, 0, 8, 4);
+        let frame_area = crate::render::layout::Rect::new(0, 0, 8, 4);
         let current_scroll_frames = capture_scroll_frames(&runner.core.tree);
         assert!(
             runner

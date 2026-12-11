@@ -2,18 +2,18 @@ use crate::backend::ratatui_backend::common::{
     ClipBounds, DrawCellStyledCtx, draw_cell_styled, style_has_alpha_paint,
     to_ratatui_style_with_terminal_bg, truncate_spans, truncate_spans_start,
 };
+use crate::render::buffer::Buffer;
+use crate::render::layout::Alignment;
+use crate::render::primitives::{Paragraph, Widget};
+use crate::render::text::Line;
 use crate::style::{Color, Rect, Span as LipanSpan, Style};
 use crate::utils::spans::{self, display_width};
 use crate::widgets::Overflow;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Alignment;
-use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Widget};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) struct TextRenderCtx {
     pub rect: Rect,
-    pub rrect: ratatui::layout::Rect,
+    pub rrect: crate::render::layout::Rect,
     pub clip_rect: Option<Rect>,
     pub terminal_bg: Option<Color>,
 }
@@ -27,7 +27,7 @@ struct LipanLineRenderCtx<'a> {
 }
 
 pub(crate) fn render_text(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     spans: &[crate::style::Span],
     style: crate::style::Style,
     overflow: Overflow,
@@ -170,7 +170,7 @@ fn render_text_into(
 
                     if !has_ellipsis {
                         let ell = "…";
-                        truncated.push(ratatui::text::Span::raw(ell));
+                        truncated.push(crate::render::text::Span::raw(ell));
                         truncated = truncate_spans(truncated, ctx.rect.w);
                     }
                 }
@@ -203,7 +203,7 @@ pub(crate) fn clear_opaque_text_background(
     backdrop_effect: Option<&crate::VisualEffect>,
 ) {
     use crate::backend::ratatui_backend::common::paint_replaces_background;
-    use ratatui::style::Color as RColor;
+    use crate::render::style::Color as RColor;
 
     let coverage_spans: Vec<_> = spans
         .iter()
@@ -252,7 +252,7 @@ pub(crate) fn clear_opaque_text_background(
                 )
             });
             if buffer[(x, y)].bg != RColor::Blue && !can_restore {
-                mask.clear_rect(ratatui::layout::Rect::new(x, y, 1, 1));
+                mask.clear_rect(crate::render::layout::Rect::new(x, y, 1, 1));
             }
         }
     }
@@ -276,7 +276,7 @@ fn render_text_cell_aware(
     style: Style,
     overflow: Overflow,
     rect: Rect,
-    effective_rrect: ratatui::layout::Rect,
+    effective_rrect: crate::render::layout::Rect,
     terminal_bg: Option<Color>,
 ) {
     let clip_rect = rect_from_ratatui(effective_rrect);
@@ -365,7 +365,7 @@ fn render_text_cell_aware(
     }
 }
 
-fn rect_from_ratatui(rect: ratatui::layout::Rect) -> Rect {
+fn rect_from_ratatui(rect: crate::render::layout::Rect) -> Rect {
     Rect {
         x: rect.x.min(i16::MAX as u16) as i16,
         y: rect.y.min(i16::MAX as u16) as i16,
@@ -589,11 +589,11 @@ fn wrap_text_spans(
         let visual_lines =
             crate::utils::text::wrap_spans_for_budgets(&logical_line, wrap_width, wrap_width);
         for vline in visual_lines {
-            let rat_spans: Vec<ratatui::text::Span<'static>> = vline
+            let rat_spans: Vec<crate::render::text::Span<'static>> = vline
                 .into_iter()
                 .map(|s| {
                     let content = crate::utils::text::strip_controls(s.content.as_ref());
-                    ratatui::text::Span::styled(
+                    crate::render::text::Span::styled(
                         content.into_owned(),
                         to_ratatui_style_with_terminal_bg(base_style.patch(s.style), terminal_bg),
                     )
@@ -616,7 +616,7 @@ fn render_wrapped_text_via_temp_buffer(
     main_buf: &mut Buffer,
     wrapped_lines: Vec<Line<'static>>,
     width: u16,
-    effective_rrect: ratatui::layout::Rect,
+    effective_rrect: crate::render::layout::Rect,
     dy: u16,
     dx: u16,
 ) {
@@ -625,7 +625,7 @@ fn render_wrapped_text_via_temp_buffer(
         return;
     }
 
-    let temp_area = ratatui::layout::Rect::new(0, 0, width, temp_h);
+    let temp_area = crate::render::layout::Rect::new(0, 0, width, temp_h);
     let mut temp_buf = Buffer::empty(temp_area);
     // Paragraph leaves cells outside its graphemes untouched. Mark those cells so copying the
     // clipped result preserves the same transparency instead of replacing the underlay with the
@@ -649,7 +649,7 @@ fn render_wrapped_text_via_temp_buffer(
             {
                 let saved_bg = dst_cell.bg;
                 *dst_cell = cell.clone();
-                if dst_cell.bg == ratatui::style::Color::Reset {
+                if dst_cell.bg == crate::render::style::Color::Reset {
                     dst_cell.bg = saved_bg;
                 }
             }
@@ -663,7 +663,7 @@ fn split_styled_lines<'a>(
     spans: &'a [crate::style::Span],
     style: crate::style::Style,
     terminal_bg: Option<Color>,
-) -> Vec<Vec<ratatui::text::Span<'a>>> {
+) -> Vec<Vec<crate::render::text::Span<'a>>> {
     let mut lines = Vec::new();
     let mut current_line = Vec::new();
 
@@ -682,7 +682,7 @@ fn split_styled_lines<'a>(
                         continue;
                     }
                     if segment_start < byte {
-                        current_line.push(ratatui::text::Span::styled(
+                        current_line.push(crate::render::text::Span::styled(
                             &part[segment_start..byte],
                             to_ratatui_style_with_terminal_bg(cell_style, terminal_bg),
                         ));
@@ -690,7 +690,7 @@ fn split_styled_lines<'a>(
                     segment_start = byte + ch.len_utf8();
                 }
                 if segment_start < part.len() {
-                    current_line.push(ratatui::text::Span::styled(
+                    current_line.push(crate::render::text::Span::styled(
                         &part[segment_start..],
                         to_ratatui_style_with_terminal_bg(cell_style, terminal_bg),
                     ));
@@ -704,9 +704,9 @@ fn split_styled_lines<'a>(
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-    use ratatui::style::Color as RColor;
+    use crate::backend::terminal::Terminal;
+    use crate::backend::terminal::TestBackend;
+    use crate::render::style::Color as RColor;
 
     use super::{TextRenderCtx, render_text, split_styled_lines};
     use crate::backend::ratatui_backend::common::{blend_paint_over_ratatui, to_ratatui_rect};

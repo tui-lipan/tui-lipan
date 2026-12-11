@@ -4993,7 +4993,7 @@ mod tests {
                 3,
                 24,
                 7,
-                ratatui::layout::Size::new(6, 2),
+                crate::render::layout::Size::new(6, 2),
             );
             frame.handed_over();
             let (_, commands) = scan_all(&mut scanner, transmit.as_bytes());
@@ -5289,7 +5289,7 @@ mod tests {
             30,
             40,
             33,
-            ratatui::layout::Size::new(5, 4),
+            crate::render::layout::Size::new(5, 4),
             false,
         );
 

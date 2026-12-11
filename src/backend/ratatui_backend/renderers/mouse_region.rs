@@ -1,4 +1,4 @@
-use ratatui::widgets::Block;
+use crate::render::primitives::Block;
 
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::common::{
@@ -8,7 +8,7 @@ use crate::style::{Rect, Theme, ThemeRole, resolve_slot};
 use crate::widgets::internal::MouseRegionNode;
 
 pub(crate) fn render_mouse_region(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &MouseRegionNode,
     rect: Rect,
     clip_rect: Option<Rect>,

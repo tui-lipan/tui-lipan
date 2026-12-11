@@ -33,14 +33,14 @@ use super::{CaptureImageDraw, CommittedPlans, DesiredScene, uncovered_x_spans};
 pub(crate) struct ImagePaintState {
     backdrops: Vec<ImageBackdrop>,
     pending_effects: Vec<PendingImageEffect>,
-    pending_occlusions: Vec<(NodeId, ratatui::layout::Rect)>,
+    pending_occlusions: Vec<(NodeId, crate::render::layout::Rect)>,
     layer_draws_images: bool,
     #[cfg(feature = "terminal-images")]
-    occlusions: Vec<ratatui::layout::Rect>,
+    occlusions: Vec<crate::render::layout::Rect>,
     #[cfg(feature = "terminal-images")]
-    painted_occlusions: Vec<ratatui::layout::Rect>,
+    painted_occlusions: Vec<crate::render::layout::Rect>,
     #[cfg(feature = "terminal-images")]
-    uncertain_layers: Vec<ratatui::layout::Rect>,
+    uncertain_layers: Vec<crate::render::layout::Rect>,
     #[cfg(feature = "terminal-images")]
     placeholders_painted: bool,
     #[cfg(feature = "terminal-images")]
@@ -128,7 +128,7 @@ impl ImagePaintState {
 
     /// Leave what the paint made of its images with `target`, and `buffer` as it would be without
     /// them.
-    pub(crate) fn finish(self, target: &ImageTarget, buffer: &mut ratatui::buffer::Buffer) {
+    pub(crate) fn finish(self, target: &ImageTarget, buffer: &mut crate::render::buffer::Buffer) {
         if let Some(host) = self.host {
             target.finish_host(host.finish(buffer));
             return;
@@ -156,10 +156,10 @@ impl ImagePaintState {
     /// is known to cover.
     pub(super) fn record_host_image(
         &mut self,
-        buffer: &mut ratatui::buffer::Buffer,
+        buffer: &mut crate::render::buffer::Buffer,
         owner: NodeId,
         image: HostImage,
-        clip: ratatui::layout::Rect,
+        clip: crate::render::layout::Rect,
         keeps_text: bool,
     ) {
         let Some(mut host) = self.host.take() else {
@@ -177,7 +177,7 @@ impl ImagePaintState {
         #[cfg(feature = "terminal-images")]
         let holes = self.combined_occlusions();
         #[cfg(not(feature = "terminal-images"))]
-        let holes: [ratatui::layout::Rect; 0] = [];
+        let holes: [crate::render::layout::Rect; 0] = [];
         host.begin_owner(owner);
         host.record(buffer, owner, image, recolor, clip, &holes, keeps_text);
         self.host = Some(host);
@@ -210,12 +210,12 @@ impl ImagePaintState {
     }
 
     #[cfg(feature = "terminal-images")]
-    pub(crate) fn set_uncertain_layers(&mut self, layers: Vec<ratatui::layout::Rect>) {
+    pub(crate) fn set_uncertain_layers(&mut self, layers: Vec<crate::render::layout::Rect>) {
         self.uncertain_layers = layers;
     }
 
     #[cfg(feature = "terminal-images")]
-    pub(super) fn uncertain_layers(&self) -> &[ratatui::layout::Rect] {
+    pub(super) fn uncertain_layers(&self) -> &[crate::render::layout::Rect] {
         &self.uncertain_layers
     }
 
@@ -306,7 +306,7 @@ impl ImagePaintState {
 
     /// Rects that `Local` modals still to draw in this layer will cover.
     #[cfg(all(test, feature = "terminal-images"))]
-    pub(crate) fn pending_occlusions(&self) -> Vec<ratatui::layout::Rect> {
+    pub(crate) fn pending_occlusions(&self) -> Vec<crate::render::layout::Rect> {
         self.pending_occlusions
             .iter()
             .map(|&(_, rect)| rect)
@@ -331,7 +331,7 @@ impl ImagePaintState {
             let right = x1.min(i32::from(backdrop.rect.right()));
             let bottom = y1.min(i32::from(backdrop.rect.bottom()));
             if left < right && top < bottom {
-                let covered = ratatui::layout::Rect::new(
+                let covered = crate::render::layout::Rect::new(
                     (left - x0) as u16,
                     (top - y0) as u16,
                     (right - left) as u16,
@@ -344,7 +344,7 @@ impl ImagePaintState {
                     let hr = right.min(i32::from(hole.right()));
                     let hb = bottom.min(i32::from(hole.bottom()));
                     if hl < hr && ht < hb {
-                        exclusions.push(ratatui::layout::Rect::new(
+                        exclusions.push(crate::render::layout::Rect::new(
                             (hl - x0) as u16,
                             (ht - y0) as u16,
                             (hr - hl) as u16,
@@ -416,7 +416,7 @@ impl ImagePaintState {
 
     /// Install the frame's initial occlusion list and reset painted-placeholder tracking.
     #[cfg(feature = "terminal-images")]
-    pub(crate) fn set_occlusions(&mut self, rects: Vec<ratatui::layout::Rect>) {
+    pub(crate) fn set_occlusions(&mut self, rects: Vec<crate::render::layout::Rect>) {
         self.occlusions = rects;
         self.painted_occlusions.clear();
         self.placeholders_painted = false;
@@ -424,7 +424,7 @@ impl ImagePaintState {
 
     /// Replace active occlusions mid-frame while preserving painted-placeholder bookkeeping.
     #[cfg(feature = "terminal-images")]
-    pub(crate) fn replace_occlusions(&mut self, rects: Vec<ratatui::layout::Rect>) {
+    pub(crate) fn replace_occlusions(&mut self, rects: Vec<crate::render::layout::Rect>) {
         self.occlusions = rects;
     }
 
@@ -432,7 +432,7 @@ impl ImagePaintState {
     #[cfg(feature = "terminal-images")]
     pub(crate) fn push_occlusions(
         &mut self,
-        rects: impl IntoIterator<Item = ratatui::layout::Rect>,
+        rects: impl IntoIterator<Item = crate::render::layout::Rect>,
     ) -> usize {
         let original_len = self.occlusions.len();
         self.occlusions.extend(rects);
@@ -447,7 +447,7 @@ impl ImagePaintState {
 
     /// Active occlusions combined with any `Local` modals still to draw in this layer.
     #[cfg(feature = "terminal-images")]
-    pub(crate) fn combined_occlusions(&self) -> Cow<'_, [ratatui::layout::Rect]> {
+    pub(crate) fn combined_occlusions(&self) -> Cow<'_, [crate::render::layout::Rect]> {
         if self.pending_occlusions.is_empty() {
             return Cow::Borrowed(&self.occlusions);
         }
@@ -459,7 +459,7 @@ impl ImagePaintState {
 
     /// Whether every cell of `area` is covered by active or pending occlusions.
     #[cfg(feature = "terminal-images")]
-    pub(crate) fn area_fully_occluded(&self, area: ratatui::layout::Rect) -> bool {
+    pub(crate) fn area_fully_occluded(&self, area: crate::render::layout::Rect) -> bool {
         if area.width == 0 || area.height == 0 {
             return false;
         }
@@ -485,8 +485,8 @@ impl ImagePaintState {
     #[cfg(feature = "terminal-images")]
     pub(crate) fn record_painted_holes(
         &mut self,
-        area: ratatui::layout::Rect,
-        holes: &[ratatui::layout::Rect],
+        area: crate::render::layout::Rect,
+        holes: &[crate::render::layout::Rect],
     ) {
         for &hole in holes {
             let intersection = area.intersection(hole);
@@ -500,7 +500,7 @@ impl ImagePaintState {
     }
 
     #[cfg(feature = "terminal-images")]
-    pub(crate) fn painted_occlusions(&self) -> &[ratatui::layout::Rect] {
+    pub(crate) fn painted_occlusions(&self) -> &[crate::render::layout::Rect] {
         &self.painted_occlusions
     }
 
@@ -512,7 +512,7 @@ impl ImagePaintState {
     #[cfg(feature = "terminal-images")]
     pub(super) fn push_capture_draw(
         &mut self,
-        area: ratatui::layout::Rect,
+        area: crate::render::layout::Rect,
         pixels: Arc<image::DynamicImage>,
         z_index: i32,
     ) -> Option<usize> {

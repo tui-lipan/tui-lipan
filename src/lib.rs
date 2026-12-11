@@ -4,8 +4,7 @@
 
 //! tui-lipan: opinionated, component-based, modern TUI framework.
 //!
-//! This crate is built on top of `ratatui` + `crossterm` internally, but the
-//! public API is backend-agnostic (no `ratatui` types leak).
+//! All hosts share the same cell renderer. Presentation stays internal.
 
 #[cfg(all(target_arch = "wasm32", any(feature = "image", feature = "terminal")))]
 compile_error!(
@@ -64,6 +63,7 @@ pub mod callbacks;
 mod layout;
 mod mockup;
 mod overlay;
+mod render;
 mod runtime;
 mod session;
 mod ui;

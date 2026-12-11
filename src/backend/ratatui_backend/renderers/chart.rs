@@ -1,4 +1,4 @@
-use ratatui::widgets::{Block, Borders};
+use crate::render::primitives::{Block, Borders};
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_style,
@@ -12,7 +12,7 @@ use crate::widgets::ChartSeriesMode;
 use crate::widgets::internal::ChartNode;
 
 pub(crate) fn render_chart(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     theme: &Theme,
     rect: Rect,
@@ -107,7 +107,7 @@ pub(crate) fn render_chart(
 }
 
 fn render_legend(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     inner: Rect,
     clip: &ClipBounds,
@@ -136,7 +136,7 @@ fn render_legend(
 }
 
 fn render_grid(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     plot_rect: Rect,
     clip: &ClipBounds,
@@ -165,7 +165,7 @@ fn render_grid(
 }
 
 fn render_thresholds(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     plot_rect: Rect,
     clip: &ClipBounds,
@@ -192,7 +192,7 @@ fn render_thresholds(
 }
 
 fn render_series(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     plot_rect: Rect,
     clip: &ClipBounds,
@@ -246,10 +246,10 @@ fn render_series(
 }
 
 fn render_braille_series(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     plot_rect: Rect,
     points: &[(f64, f64)],
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     clip: &ClipBounds,
     bounds: &ClipBounds,
 ) {
@@ -308,7 +308,7 @@ fn set_braille_dot(cells: &mut [u8], width: u16, x: i32, y: i32) {
 }
 
 fn render_axes(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     inner: Rect,
     plot_rect: Rect,
@@ -450,10 +450,15 @@ struct LineDrawCtx {
     x1: i16,
     y1: i16,
     ch: char,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 }
 
-fn draw_line(f: &mut ratatui::Frame<'_>, clip: &ClipBounds, bounds: &ClipBounds, ctx: LineDrawCtx) {
+fn draw_line(
+    f: &mut crate::render::Frame<'_>,
+    clip: &ClipBounds,
+    bounds: &ClipBounds,
+    ctx: LineDrawCtx,
+) {
     let LineDrawCtx {
         x0,
         y0,
@@ -488,11 +493,11 @@ fn draw_line(f: &mut ratatui::Frame<'_>, clip: &ClipBounds, bounds: &ClipBounds,
 }
 
 fn draw_text(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     mut x: i16,
     y: i16,
     text: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     clip: &ClipBounds,
     bounds: &ClipBounds,
 ) -> i16 {
@@ -504,11 +509,11 @@ fn draw_text(
 }
 
 fn draw_char(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     x: i16,
     y: i16,
     ch: char,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     clip: &ClipBounds,
     bounds: &ClipBounds,
 ) {

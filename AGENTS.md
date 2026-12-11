@@ -3,15 +3,14 @@
 Rust TUI framework with a declarative `Element` tree. Design the builder API first.
 Keep `ui!` and `rsx!` as syntax sugar and support mounting component instances for DI.
 Keep UI state single-threaded (`Rc`/`RefCell`). Background work sends messages through
-`Command` and `CommandLink`. Never expose `ratatui` types in public APIs.
+`Command` and `CommandLink`. Keep render internals out of public APIs.
 
 ## Protect the workspace
 
 - Headless apps can still write real user data. Isolate stateful captures in a child
   process as described in the visual skill. Use a private socket for control sessions.
-- CI has no TTY. In-memory terminals must never query the host. For a fixed viewport
-  recreate the scratch terminal on size changes. `Terminal::resize` calls `backend.size()`.
-  Follow `new_inline_commit_scratch` in `src/app/runner/render_service/inline.rs`.
+- CI has no TTY. Paint offscreen with a native `Buffer` and `Frame` without terminal queries.
+  See `render_inline_element_commit_buffer` in `src/app/runner/render_service/inline.rs`.
 - Regenerate vendored Ghostty sources with `scripts/package-ghostty-src.sh`.
   `scripts/bump_version.py` creates a commit and tag with `--commit`. Use `--dry-run` for previews.
 
@@ -24,7 +23,7 @@ Keep UI state single-threaded (`Rc`/`RefCell`). Background work sends messages t
   Check the native runner and `TestBackend` when changing shared event routing.
 - For public changes check affected feature combinations and follow the API guide
   below for exports, compatibility, tests and documentation.
-- Keep new `ratatui` and `crossterm` integration in `src/backend/` or `src/app/`.
+- Keep `crossterm` integration in `src/backend/` or `src/app/`.
   Use `Arc<str>` for shared labels, `Callback<T>` for events and typed messages.
   Prefer `thiserror` and the crate's `Result<T>` over panics in library code.
 

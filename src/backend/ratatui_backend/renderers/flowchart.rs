@@ -1,4 +1,4 @@
-use ratatui::widgets::Borders;
+use crate::render::primitives::Borders;
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_style,
@@ -9,7 +9,7 @@ use crate::widgets::internal::{FlowchartNode, flowchart_local_content_point};
 use crate::widgets::{EdgeArrow, EdgeStyle, FlowDirection, FlowchartItemPath, NodeShape};
 
 pub(crate) fn render_flowchart(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &FlowchartNode,
     theme: &Theme,
     rect: Rect,
@@ -202,7 +202,7 @@ fn flowchart_hover_style(style: Style) -> Option<Style> {
 }
 
 struct PaintCtx<'a, 'b, 'c> {
-    f: &'a mut ratatui::Frame<'b>,
+    f: &'a mut crate::render::Frame<'b>,
     clip: &'c ClipBounds,
     bounds: &'c ClipBounds,
 }
@@ -262,7 +262,7 @@ fn translate(rect: Rect, dx: i16, dy: i16) -> Rect {
     }
 }
 
-fn fill_rect(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn fill_rect(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: crate::render::style::Style) {
     for y in rect.y..rect.y.saturating_add(rect.h as i16) {
         for x in rect.x..rect.x.saturating_add(rect.w as i16) {
             draw_char(paint, x, y, ' ', style);
@@ -326,7 +326,7 @@ fn render_node_shape(
     shape: NodeShape,
     label_lines: &[std::sync::Arc<str>],
     border_style: crate::style::BorderStyle,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     ascii: bool,
 ) {
     fill_rect(paint, rect, style);
@@ -365,7 +365,11 @@ fn edge_glyph_char(source: char, horizontal: char, vertical: char, ascii: bool) 
     }
 }
 
-fn draw_ascii_box(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn draw_ascii_box(
+    paint: &mut PaintCtx<'_, '_, '_>,
+    rect: Rect,
+    style: crate::render::style::Style,
+) {
     if rect.w < 2 || rect.h < 2 {
         return;
     }
@@ -391,7 +395,7 @@ fn draw_box(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     border_style: crate::style::BorderStyle,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if rect.w < 2 || rect.h < 2 {
         return;
@@ -419,7 +423,7 @@ fn draw_subroutine(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     border_style: crate::style::BorderStyle,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     draw_box(paint, rect, border_style, style);
     if rect.w <= 4 || rect.h <= 2 {
@@ -434,7 +438,7 @@ fn draw_subroutine(
     }
 }
 
-fn draw_cylinder(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn draw_cylinder(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: crate::render::style::Style) {
     draw_box(paint, rect, crate::style::BorderStyle::Rounded, style);
     if rect.w <= 4 || rect.h <= 2 {
         return;
@@ -459,7 +463,7 @@ fn draw_circle_like(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     shape: NodeShape,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     draw_box(paint, rect, crate::style::BorderStyle::Rounded, style);
     if matches!(shape, NodeShape::DoubleCircle) && rect.w > 4 && rect.h > 4 {
@@ -477,7 +481,7 @@ fn draw_circle_like(
     }
 }
 
-fn draw_diamond(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn draw_diamond(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: crate::render::style::Style) {
     let cx = rect.x.saturating_add(rect.w as i16 / 2);
     let top = rect.y;
     let bottom = rect.y.saturating_add(rect.h as i16).saturating_sub(1);
@@ -496,7 +500,7 @@ fn draw_diamond(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::st
     draw_char(paint, cx.saturating_add(1), bottom, '╱', style);
 }
 
-fn draw_hexagon(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn draw_hexagon(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: crate::render::style::Style) {
     draw_slanted(paint, rect, NodeShape::Parallelogram, style);
     let top = rect.y;
     let bottom = rect.y.saturating_add(rect.h as i16).saturating_sub(1);
@@ -506,7 +510,11 @@ fn draw_hexagon(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::st
     }
 }
 
-fn draw_asymmetric(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn draw_asymmetric(
+    paint: &mut PaintCtx<'_, '_, '_>,
+    rect: Rect,
+    style: crate::render::style::Style,
+) {
     draw_box(paint, rect, crate::style::BorderStyle::Plain, style);
     if rect.h > 1 {
         draw_char(paint, rect.x, rect.y, '>', style);
@@ -517,7 +525,7 @@ fn draw_slanted(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     shape: NodeShape,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if rect.w < 2 || rect.h < 2 {
         return;
@@ -548,7 +556,7 @@ fn draw_centered_lines(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     lines: &[std::sync::Arc<str>],
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let content_h = rect.h.saturating_sub(2);
     let start_y = rect
@@ -577,7 +585,7 @@ fn draw_arrow(
     arrow: EdgeArrow,
     pos: Option<(i16, i16, FlowDirection)>,
     inner: Rect,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if matches!(arrow, EdgeArrow::None) {
         return;
@@ -607,7 +615,7 @@ fn draw_text_clipped(
     y: i16,
     text: &str,
     available: usize,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     for ch in text.chars().take(available) {
         draw_char(paint, x, y, ch, style);
@@ -620,7 +628,7 @@ fn draw_char(
     x: i16,
     y: i16,
     ch: char,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let x = i32::from(x);
     let y = i32::from(y);
@@ -638,7 +646,7 @@ fn draw_symbol(
     x: i16,
     y: i16,
     symbol: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let x = i32::from(x);
     let y = i32::from(y);

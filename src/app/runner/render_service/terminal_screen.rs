@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
+use crate::backend::terminal::Backend as _;
+use crate::render::layout::{Rect as RatatuiRect, Size};
 use crossterm::{cursor::MoveTo, execute, style::Print};
-use ratatui::backend::Backend as _;
-use ratatui::layout::{Rect as RatatuiRect, Size};
 
 use super::inline::host_terminal_erase_scrollback_and_visible;
 use super::row_damage::{RowDamagePlan, paint_plan};
@@ -15,7 +15,6 @@ use crate::app::runner::scroll_optimize::{
     IncrementalScrollPlan, apply_rendered_scroll, apply_terminal_scroll,
 };
 use crate::app::runner::terminal_loop::invalidate_previous_frame;
-use crate::backend::ratatui_backend::common::to_ratatui_rect;
 use crate::backend::ratatui_backend::{
     SolidBackgroundMask, Terminal, create_inline_terminal, render_regions,
 };
@@ -33,7 +32,7 @@ fn invalidate_previous_frame_mask(
 
 impl Screen for Terminal {
     fn size(&self) -> Result<Size> {
-        Ok(ratatui::Terminal::size(self)?)
+        Ok(crate::backend::terminal::Terminal::size(self)?)
     }
 
     fn fit(&mut self) -> Result<()> {
@@ -50,7 +49,7 @@ impl Screen for Terminal {
     }
 
     fn area(&mut self) -> RatatuiRect {
-        self.area()
+        Terminal::area(self)
     }
 
     fn draw_tree<C: Component>(
@@ -216,7 +215,7 @@ impl<C: Component> AppRunner<C> {
         } else {
             self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames)
                 .filter(|plan| {
-                    let band = ratatui::layout::Rect::new(
+                    let band = crate::render::layout::Rect::new(
                         frame_area.x,
                         plan.scroll_rows.start,
                         frame_area.width,
@@ -249,7 +248,7 @@ impl<C: Component> AppRunner<C> {
                     match terminal.draw(|f| {
                         trail.draw(f, ctx, &cursor_position, false);
                     }) {
-                        Ok(completed) => presentation.painted(completed, ctx.extras.take()),
+                        Ok(completed) => presentation.painted(completed),
                         #[cfg(feature = "terminal-images")]
                         Err(error) if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(&error) => {
                             // Preparation failed before any native commands were written. Retry
@@ -258,7 +257,7 @@ impl<C: Component> AppRunner<C> {
                             let completed = terminal.draw(|f| {
                                 trail.draw(f, ctx, &cursor_position, false);
                             })?;
-                            presentation.painted(completed, ctx.extras.take());
+                            presentation.painted(completed);
                         }
                         Err(error) => return Err(error.into()),
                     }
@@ -632,25 +631,13 @@ impl<C: Component> AppRunner<C> {
         };
         {
             let mut frame = terminal.get_frame();
-            let mut extras = retained.extras().clone();
-            extras.scroll(&plan.scroll_rows, plan.delta_rows);
-            let regions = plan.repaint_regions.iter();
-            let regions: Vec<_> = regions.map(|region| to_ratatui_rect(*region)).collect();
             {
                 let rendered = frame.buffer_mut();
                 rendered.clone_from(retained);
                 apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows, &exposed_rows);
-                // The regions are painted over what they hold, which may stay.
-                for &region in &regions {
-                    extras.embed(rendered, region, &ctx.extras);
-                }
             }
             render_regions(&mut frame, ctx, &plan.repaint_regions);
-            let painted = ctx.extras.take();
-            for &region in &regions {
-                extras.replace_area(region, &painted);
-            }
-            retained.replace(frame.buffer_mut(), extras);
+            retained.replace(frame.buffer_mut());
         }
 
         if plan.delta_rows > 0 {

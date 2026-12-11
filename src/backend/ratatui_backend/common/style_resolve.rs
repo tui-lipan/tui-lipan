@@ -1,7 +1,7 @@
 use std::cell::Cell as StdCell;
 use std::thread_local;
 
-use ratatui::style::Color as RColor;
+use crate::render::style::Color as RColor;
 
 use crate::app::ContrastPolicy;
 use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
@@ -90,11 +90,11 @@ pub(crate) fn resolve_host_palette_ratatui(color: RColor) -> RColor {
 }
 
 thread_local! {
-    static RENDER_SCREEN_BG: StdCell<Option<ratatui::style::Style>> = const { StdCell::new(None) };
+    static RENDER_SCREEN_BG: StdCell<Option<crate::render::style::Style>> = const { StdCell::new(None) };
 }
 
 /// RAII guard restoring the previous screen-background fill on drop.
-pub(crate) struct ScreenBgScope(Option<ratatui::style::Style>);
+pub(crate) struct ScreenBgScope(Option<crate::render::style::Style>);
 
 impl Drop for ScreenBgScope {
     fn drop(&mut self) {
@@ -107,7 +107,9 @@ impl Drop for ScreenBgScope {
 /// `None` leaves the terminal background untouched (the default). When set, the
 /// render pass fills every otherwise-untouched cell with this style so the UI
 /// reads as a designed surface instead of floating on the host terminal color.
-pub(crate) fn push_render_screen_background(style: Option<ratatui::style::Style>) -> ScreenBgScope {
+pub(crate) fn push_render_screen_background(
+    style: Option<crate::render::style::Style>,
+) -> ScreenBgScope {
     let prev = RENDER_SCREEN_BG.with(|slot| {
         let prev = slot.get();
         slot.set(style);
@@ -117,7 +119,7 @@ pub(crate) fn push_render_screen_background(style: Option<ratatui::style::Style>
 }
 
 /// The resolved root viewport background fill for the current draw, if any.
-pub(crate) fn current_render_screen_background() -> Option<ratatui::style::Style> {
+pub(crate) fn current_render_screen_background() -> Option<crate::render::style::Style> {
     RENDER_SCREEN_BG.with(|slot| slot.get())
 }
 

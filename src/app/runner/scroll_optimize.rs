@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use ratatui::buffer::{Buffer, Cell};
+use crate::render::buffer::{Buffer, Cell};
 
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::{Rect, ScrollbarVariant};
@@ -48,7 +48,7 @@ pub(super) fn collect_scroll_repaint_regions(
     tree: &NodeTree,
     scroll_id: NodeId,
     scroll_band: Rect,
-    frame_area: ratatui::layout::Rect,
+    frame_area: crate::render::layout::Rect,
 ) -> Vec<Rect> {
     let mut allowed = HashSet::new();
     collect_descendants(tree, scroll_id, &mut allowed);
@@ -291,8 +291,8 @@ fn fill_buffer_rows(buf: &mut Buffer, rows: &Range<u16>, fill: &Cell) {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::buffer::{Buffer, Cell};
-    use ratatui::style::{Color, Style};
+    use crate::render::buffer::{Buffer, Cell};
+    use crate::render::style::{Color, Style};
 
     use crate::backend::ratatui_backend::common::push_render_screen_background;
 
@@ -301,7 +301,7 @@ mod tests {
     /// Model one incremental scroll step over an empty surface and return the
     /// cells the diff would push to the backend.
     fn exposed_row_updates(screen_bg: Option<Style>) -> Vec<(u16, u16, Cell)> {
-        let area = ratatui::layout::Rect::new(0, 0, 4, 4);
+        let area = crate::render::layout::Rect::new(0, 0, 4, 4);
         let scroll_rows = 0..4;
         let exposed = 3..4;
         let _scope = push_render_screen_background(screen_bg);

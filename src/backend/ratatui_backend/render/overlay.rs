@@ -1,6 +1,6 @@
-use ratatui::buffer::Cell as BufferCell;
-use ratatui::style::Color as RColor;
-use ratatui::widgets::Block;
+use crate::render::buffer::Cell as BufferCell;
+use crate::render::primitives::Block;
+use crate::render::style::Color as RColor;
 
 use crate::backend::ratatui_backend::cell_extras::{
     is_undecorated_for_terminal, same_terminal_decoration,
@@ -45,7 +45,7 @@ pub(super) fn scale_transform_for_opacity(
 pub(crate) fn clip_overlay_clear_rect(
     content_rect: Rect,
     overlay_rect: Rect,
-) -> ratatui::layout::Rect {
+) -> crate::render::layout::Rect {
     let absolute_overlay_rect = Rect {
         x: content_rect.x.saturating_add(overlay_rect.x),
         y: content_rect.y.saturating_add(overlay_rect.y),
@@ -159,9 +159,9 @@ const KITTY_PLACEHOLDER: char = '\u{10EEEE}';
 /// own pixels are dimmed before they are encoded instead.
 #[cfg(feature = "image")]
 pub(crate) fn kitty_placeholder_foregrounds(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
-) -> Vec<(ratatui::layout::Position, RColor)> {
+) -> Vec<(crate::render::layout::Position, RColor)> {
     let area = f.area().intersection(to_ratatui_rect(rect));
     let buf = f.buffer_mut();
     let mut placeholders = Vec::new();
@@ -173,7 +173,7 @@ pub(crate) fn kitty_placeholder_foregrounds(
                 && cell.symbol().len() >= KITTY_PLACEHOLDER.len_utf8()
                 && cell.symbol().contains(KITTY_PLACEHOLDER)
             {
-                placeholders.push((ratatui::layout::Position::new(x, y), cell.fg));
+                placeholders.push((crate::render::layout::Position::new(x, y), cell.fg));
             }
         }
     }
@@ -184,8 +184,8 @@ pub(crate) fn kitty_placeholder_foregrounds(
 /// still placeholders.
 #[cfg(feature = "image")]
 pub(crate) fn restore_kitty_placeholder_foregrounds(
-    f: &mut ratatui::Frame<'_>,
-    placeholders: Vec<(ratatui::layout::Position, RColor)>,
+    f: &mut crate::render::Frame<'_>,
+    placeholders: Vec<(crate::render::layout::Position, RColor)>,
 ) {
     let buf = f.buffer_mut();
     for (position, fg) in placeholders {
@@ -216,7 +216,7 @@ fn paint_overlay_backdrop(
         if let Some(bg) = overlay_backdrop_background(style, state.ctx.terminal_bg) {
             let block_area = to_ratatui_rect(content_rect).intersection(state.content);
             if !block_area.is_empty() {
-                let block = Block::default().style(ratatui::style::Style::default().bg(bg));
+                let block = Block::default().style(crate::render::style::Style::default().bg(bg));
                 state.f.render_widget(block, block_area);
             }
         }
@@ -277,8 +277,8 @@ pub(crate) fn is_clear_equivalent(cell: &BufferCell) -> bool {
 }
 
 pub(crate) fn composite_overlay_opacity(
-    f: &mut ratatui::Frame<'_>,
-    rect: ratatui::layout::Rect,
+    f: &mut crate::render::Frame<'_>,
+    rect: crate::render::layout::Rect,
     underlay: &[BufferCell],
     terminal_bg: Option<RColor>,
     opacity: f32,
@@ -320,7 +320,7 @@ pub(crate) fn composite_overlay_opacity(
             );
             cell.fg = fg;
             if bg_dim || fg_dim {
-                cell.set_style(cell.style().add_modifier(ratatui::style::Modifier::DIM));
+                cell.modifier.insert(crate::render::style::Modifier::DIM);
             }
         }
     }
@@ -370,7 +370,7 @@ pub(crate) fn blend_ratatui_toward(
 }
 
 pub(crate) fn restore_fully_transparent_animated(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     snapshot: BufferSnapshot,
     fg_only: bool,
 ) {
@@ -451,8 +451,8 @@ pub(crate) fn overlay_surface_alpha(node: &crate::core::node::Node) -> Option<Pa
 /// own background renders a different colour and is left alone, so this cannot repaint content
 /// layered on top of the surface.
 pub(crate) fn composite_overlay_surface_alpha(
-    f: &mut ratatui::Frame<'_>,
-    rect: ratatui::layout::Rect,
+    f: &mut crate::render::Frame<'_>,
+    rect: crate::render::layout::Rect,
     underlay: &[BufferCell],
     terminal_bg: Option<RColor>,
     surface: Paint,
@@ -494,8 +494,8 @@ pub(crate) fn overlay_clear_restore_mode(
 
 #[cfg(all(test, feature = "image"))]
 mod tests {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use crate::backend::terminal::Terminal;
+    use crate::backend::terminal::TestBackend;
 
     use super::*;
 

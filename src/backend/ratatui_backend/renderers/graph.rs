@@ -1,4 +1,4 @@
-use ratatui::widgets::Borders;
+use crate::render::primitives::Borders;
 use unicode_width::UnicodeWidthChar;
 
 use crate::backend::ratatui_backend::common::{
@@ -12,7 +12,7 @@ use crate::style::{Padding, Rect, Theme, ThemeRole};
 use crate::widgets::internal::{GraphRenderNode, graph_local_content_point};
 
 pub(crate) fn render_graph(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &GraphRenderNode,
     theme: &Theme,
     rect: Rect,
@@ -154,12 +154,12 @@ fn graph_node_interactive_style(
 }
 
 struct PaintCtx<'a, 'b, 'c> {
-    f: &'a mut ratatui::Frame<'b>,
+    f: &'a mut crate::render::Frame<'b>,
     clip: &'c ClipBounds,
     bounds: &'c ClipBounds,
 }
 
-fn fill_rect(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn fill_rect(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: crate::render::style::Style) {
     let bottom = rect.y.saturating_add(rect.h as i16);
     let right = rect.x.saturating_add(rect.w as i16);
     for y in rect.y..bottom {
@@ -229,7 +229,7 @@ fn render_node(
     border: bool,
     border_style: crate::style::BorderStyle,
     padding: Padding,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if rect.w == 0 || rect.h == 0 {
         return;
@@ -277,7 +277,7 @@ fn draw_label_lines_clipped(
     lines: &[std::sync::Arc<str>],
     available: usize,
     available_rows: usize,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     for (row, line) in lines.iter().take(available_rows).enumerate() {
         draw_text_clipped(
@@ -295,7 +295,7 @@ fn draw_box(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     border_style: crate::style::BorderStyle,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if rect.w < 2 || rect.h < 2 {
         return;
@@ -327,7 +327,7 @@ fn draw_text_clipped(
     y: i16,
     text: &str,
     available: usize,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let mut used = 0usize;
     for ch in text.chars() {
@@ -346,7 +346,7 @@ fn draw_char(
     x: i16,
     y: i16,
     ch: char,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let x = i32::from(x);
     let y = i32::from(y);
@@ -364,7 +364,7 @@ fn draw_symbol(
     x: i16,
     y: i16,
     symbol: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let x = i32::from(x);
     let y = i32::from(y);

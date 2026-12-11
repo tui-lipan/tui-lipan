@@ -7,9 +7,9 @@
 
 use std::time::Duration;
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Position;
-use ratatui::style::Color as RColor;
+use crate::render::buffer::Buffer;
+use crate::render::layout::Position;
+use crate::render::style::Color as RColor;
 
 use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
 
@@ -219,7 +219,7 @@ pub(crate) fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::layout::Rect;
+    use crate::render::layout::Rect;
 
     fn config() -> CursorTrailParticles {
         CursorTrailParticles::default()

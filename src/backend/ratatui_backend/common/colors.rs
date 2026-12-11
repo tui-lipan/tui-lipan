@@ -1,4 +1,4 @@
-use ratatui::style::Color as RColor;
+use crate::render::style::Color as RColor;
 
 use crate::style::Color;
 
@@ -31,25 +31,5 @@ pub(crate) fn to_ratatui_color(color: Color) -> RColor {
 
 #[inline]
 pub(crate) fn from_ratatui_color(color: RColor) -> Color {
-    match color {
-        RColor::Reset => Color::Reset,
-        RColor::Black => Color::Black,
-        RColor::Red => Color::Red,
-        RColor::Green => Color::Green,
-        RColor::Yellow => Color::Yellow,
-        RColor::Blue => Color::Blue,
-        RColor::Magenta => Color::Magenta,
-        RColor::Cyan => Color::Cyan,
-        RColor::Gray => Color::Gray,
-        RColor::DarkGray => Color::DarkGray,
-        RColor::LightRed => Color::LightRed,
-        RColor::LightGreen => Color::LightGreen,
-        RColor::LightYellow => Color::LightYellow,
-        RColor::LightBlue => Color::LightBlue,
-        RColor::LightMagenta => Color::LightMagenta,
-        RColor::LightCyan => Color::LightCyan,
-        RColor::White => Color::White,
-        RColor::Indexed(i) => Color::Indexed(i),
-        RColor::Rgb(r, g, b) => Color::Rgb(r, g, b),
-    }
+    color.into()
 }

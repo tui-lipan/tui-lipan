@@ -1,5 +1,5 @@
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use crate::render::primitives::{Paragraph, Widget};
+use crate::render::text::{Line, Span};
 
 use crate::backend::ratatui_backend::common::{
     fill_rect_clipped, style_paints_bg, to_ratatui_rect, to_ratatui_style,
@@ -10,7 +10,7 @@ use crate::widgets::GanttRenderRole;
 use crate::widgets::internal::GanttDiagramNode;
 
 pub(crate) fn render_gantt_diagram(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &GanttDiagramNode,
     theme: &Theme,
     rect: Rect,

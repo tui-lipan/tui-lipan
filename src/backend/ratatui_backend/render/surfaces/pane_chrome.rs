@@ -4,8 +4,8 @@
 //! trailing border cells move as narrow sibling surfaces, clipped away from the body and from
 //! each other. Motion updates only geometry until the pane settles.
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect as BufferRect;
+use crate::render::buffer::Buffer;
+use crate::render::layout::Rect as BufferRect;
 
 use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay, PaneEdge, SurfaceGeometry};
 use crate::backend::ratatui_backend::image_target::ImageTarget;
@@ -187,8 +187,6 @@ impl Chrome {
             scroll_meta: None,
             local_cursor: None,
             cells,
-            extras: body.extras.crop(source),
-            transparent: None,
             images: ImageTarget::host(cell_size),
         }
     }

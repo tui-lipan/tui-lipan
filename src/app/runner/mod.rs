@@ -350,7 +350,7 @@ pub struct AppRunner<C: Component> {
         std::cell::RefCell<crate::backend::ratatui_backend::glyph_paint_cache::PaintGlyphCaches>,
     >,
     /// Reusable overlay cell snapshot buffer for transparent overlays.
-    pub(crate) overlay_bg_snapshot: std::cell::RefCell<Vec<ratatui::buffer::Cell>>,
+    pub(crate) overlay_bg_snapshot: std::cell::RefCell<Vec<crate::render::buffer::Cell>>,
     /// Live-control requests waiting to be answered on the UI thread.
     #[cfg(unix)]
     control_queue: control::ControlQueue,
@@ -363,7 +363,7 @@ pub struct AppRunner<C: Component> {
     last_bounds: crate::style::Rect,
     /// Cached terminal cells for `DragPreview::SourceSnapshot` after the source subtree is collapsed.
     pub(crate) dnd_snapshot_cells:
-        std::cell::RefCell<Option<(u16, u16, Vec<ratatui::buffer::Cell>)>>,
+        std::cell::RefCell<Option<(u16, u16, Vec<crate::render::buffer::Cell>)>>,
     frame_rendered: bool,
     /// Reconcile without drawing: more keyboard input is queued, and this pass's frame
     /// is presented together with that input's.
@@ -381,10 +381,10 @@ pub struct AppRunner<C: Component> {
     ///
     /// A repaint of nothing but animation areas changes no content, focus or layout, so the caret
     /// stays where this says, and that repaint re-places it here instead of painting its row.
-    pub(crate) recorded_caret: Option<ratatui::layout::Position>,
+    pub(crate) recorded_caret: Option<crate::render::layout::Position>,
     /// Reusable scratch buffer for inline transcript element commits.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) inline_commit_scratch: Option<ratatui::buffer::Buffer>,
+    pub(crate) inline_commit_scratch: Option<crate::render::buffer::Buffer>,
     /// ScrollView geometry captured from the last presented frame.
     pub(crate) last_scroll_frames: Vec<ScrollFrameSnapshot>,
     /// Tracks the last tree epoch for post-reconcile cache pruning.
@@ -1349,7 +1349,7 @@ impl<C: Component> AppRunner<C> {
     /// the realized root node — so apps that swap themes via a root
     /// `ThemeProvider` (rather than re-building the `App`) keep the backdrop in
     /// sync. Falls back to the startup app theme before the first reconcile.
-    pub(crate) fn resolved_screen_background(&self) -> Option<ratatui::style::Style> {
+    pub(crate) fn resolved_screen_background(&self) -> Option<crate::render::style::Style> {
         let app_root = self.app_content_root_node();
         let theme = if self.core.tree.is_valid(app_root) {
             self.core.tree.node(app_root).active_theme()
@@ -1527,7 +1527,7 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    pub(crate) fn set_viewport_metrics(&mut self, area: ratatui::layout::Rect) {
+    pub(crate) fn set_viewport_metrics(&mut self, area: crate::render::layout::Rect) {
         self.surface.inline.viewport_metrics = ViewportMetrics {
             x: area.x,
             y: area.y,

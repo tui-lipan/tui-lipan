@@ -1,8 +1,8 @@
 use crate::backend::ratatui_backend::common::{border_tabs_title_line, truncate_spans};
+use crate::render::text::Line;
 use crate::style::Style;
 use crate::widgets::internal::FrameProps;
 use crate::widgets::{BorderLabels, TabEdge};
-use ratatui::text::Line;
 
 /// Build the tab strip for the border line named by `props.tab_edge`.
 ///

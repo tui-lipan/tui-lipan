@@ -1,6 +1,6 @@
-use ratatui::buffer::Cell as BufferCell;
-use ratatui::style::Color as RColor;
-use ratatui::style::Modifier;
+use crate::render::buffer::Cell as BufferCell;
+use crate::render::style::Color as RColor;
+use crate::render::style::Modifier;
 use unicode_width::UnicodeWidthStr;
 
 use crate::backend::ratatui_backend::cell_extras::{copy_decoration, same_terminal_decoration};
@@ -13,12 +13,12 @@ use crate::style::{ColorTransform, Rect, Style};
 use crate::widgets::internal::AnimatedNode;
 
 pub(crate) fn render_animated(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &AnimatedNode,
     rect: Rect,
     clip_rect: Option<Rect>,
     underlay: Option<&BufferSnapshot>,
-    terminal_bg: Option<ratatui::style::Color>,
+    terminal_bg: Option<crate::render::style::Color>,
 ) {
     let opacity = node.effective_opacity().clamp(0.0, 1.0);
     let has_fg_override = node.current_fg.is_some() || node.inherited_fg_exit.is_some();
@@ -109,7 +109,7 @@ pub(crate) fn render_animated(
 }
 
 fn composite_opacity_over_underlay(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     fg_only: bool,
     rect: Rect,
     clip_rect: Option<Rect>,
@@ -191,7 +191,7 @@ fn composite_opacity_over_underlay(
             cell.fg = fg;
             dim_cell |= dim;
             if dim_cell {
-                cell.set_style(cell.style().add_modifier(ratatui::style::Modifier::DIM));
+                cell.modifier.insert(crate::render::style::Modifier::DIM);
             }
         }
     }
@@ -227,9 +227,9 @@ fn non_reset(color: RColor) -> Option<RColor> {
 mod tests {
     use std::time::Duration;
 
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-    use ratatui::style::Color as RColor;
+    use crate::backend::terminal::Terminal;
+    use crate::backend::terminal::TestBackend;
+    use crate::render::style::Color as RColor;
 
     use super::render_animated;
     use crate::animation::{Easing, ExitAnimation};

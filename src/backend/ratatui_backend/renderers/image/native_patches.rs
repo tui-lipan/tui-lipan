@@ -228,7 +228,7 @@ impl NativeRegion {
 pub(crate) fn render_native_terminal_images(
     placements: &[TerminalImagePlacement],
     content: Rect,
-    clip: ratatui::layout::Rect,
+    clip: crate::render::layout::Rect,
     paint: &mut ImagePaintState,
 ) -> bool {
     let defer = paint.keeps_committed_owner();
@@ -256,7 +256,7 @@ pub(crate) fn render_native_terminal_images(
 
 fn plan_for_paint(
     content: Rect,
-    damage_clip: ratatui::layout::Rect,
+    damage_clip: crate::render::layout::Rect,
     paint: &ImagePaintState,
 ) -> Option<TerminalGraphicsPlan> {
     if !native_scene_supported(damage_clip, Some(paint)) {
@@ -287,8 +287,8 @@ fn plan_for_paint(
 #[derive(Clone)]
 pub(crate) struct TerminalGraphicsPlan {
     content: Rect,
-    clip: ratatui::layout::Rect,
-    holes: Vec<ratatui::layout::Rect>,
+    clip: crate::render::layout::Rect,
+    holes: Vec<crate::render::layout::Rect>,
     cell: (u16, u16),
 }
 
@@ -331,7 +331,10 @@ impl TerminalGraphicsPlan {
     }
 }
 
-fn native_scene_supported(clip: ratatui::layout::Rect, paint: Option<&ImagePaintState>) -> bool {
+fn native_scene_supported(
+    clip: crate::render::layout::Rect,
+    paint: Option<&ImagePaintState>,
+) -> bool {
     if paint.is_some_and(|paint| paint.capturing_images() || !paint.native_layers())
         || image_support::image_rendering_suspended()
     {
@@ -434,7 +437,7 @@ pub(super) fn encode_native_source(
     id: u32,
     lease: Arc<NativeImageLease>,
 ) -> Option<(Arc<EncodedProtocol>, usize)> {
-    let size = ratatui::layout::Size::new(1, 1);
+    let size = crate::render::layout::Size::new(1, 1);
     let file = p
         .image
         .file_pixels()
@@ -467,8 +470,8 @@ const MAX_NATIVE_REGIONS: usize = 512;
 
 fn native_regions(
     geometry: NativeGeometry,
-    clip: ratatui::layout::Rect,
-    holes: &[ratatui::layout::Rect],
+    clip: crate::render::layout::Rect,
+    holes: &[crate::render::layout::Rect],
 ) -> Vec<NativeRegion> {
     let mut regions: Vec<NativeRegion> = Vec::new();
     let mut before_merge = 0;
@@ -523,7 +526,7 @@ fn vertically_contiguous(top: NativeRegion, bottom: NativeRegion, cell_height: u
 #[cfg(test)]
 fn render_native_regions(
     image: &CompressedKitty,
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     regions: &[NativeRegion],
 ) {
     let mut transmit = image.pending_transmission();
@@ -550,9 +553,9 @@ fn render_native_regions(
 #[cfg(test)]
 fn render_native_image(
     image: &CompressedKitty,
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     geometry: NativeGeometry,
-    clip: ratatui::layout::Rect,
+    clip: crate::render::layout::Rect,
     paint: &ImagePaintState,
 ) {
     let holes = paint.combined_occlusions();
@@ -569,8 +572,8 @@ fn render_native_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::terminal::Backend;
     use crate::widgets::{TerminalCellSize, TerminalScreen};
-    use ratatui::backend::Backend;
 
     fn scene(keys: &str, size: (u32, u32)) -> Vec<TerminalImagePlacement> {
         let mut screen = TerminalScreen::new(6, 8, 0);
@@ -673,13 +676,15 @@ mod tests {
         let geometry = NativeGeometry::new(&p, Rect::default(), (10, 20)).unwrap();
         let encoded = CompressedKitty::new(
             p.image.pixels().unwrap(),
-            ratatui::layout::Size::new(p.cols, p.rows),
+            crate::render::layout::Size::new(p.cols, p.rows),
             77,
             2,
         )
         .unwrap();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(8, 6)).unwrap();
+        let mut terminal = crate::backend::terminal::Terminal::new(
+            crate::backend::terminal::TestBackend::new(8, 6),
+        )
+        .unwrap();
         terminal
             .draw(|f| render_native_image(&encoded, f, geometry, f.area(), &paint))
             .unwrap();
@@ -712,20 +717,22 @@ mod tests {
         let mut p = scene("i=1,z=2", (10, 20)).remove(0);
         let base = CompressedKitty::new(
             p.image.pixels().unwrap(),
-            ratatui::layout::Size::new(1, 1),
+            crate::render::layout::Size::new(1, 1),
             77,
             2,
         )
         .unwrap();
         let patch = CompressedKitty::new(
             p.image.pixels().unwrap(),
-            ratatui::layout::Size::new(1, 1),
+            crate::render::layout::Size::new(1, 1),
             88,
             3,
         )
         .unwrap();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(64, 2)).unwrap();
+        let mut terminal = crate::backend::terminal::Terminal::new(
+            crate::backend::terminal::TestBackend::new(64, 2),
+        )
+        .unwrap();
         terminal
             .draw(|f| {
                 for col in 0..64 {
@@ -767,18 +774,20 @@ mod tests {
     fn native_rows_cut_holes_without_stretching_pixels() {
         begin_kitty_frame();
         let mut paint = ImagePaintState::default();
-        paint.set_occlusions(vec![ratatui::layout::Rect::new(1, 0, 1, 2)]);
+        paint.set_occlusions(vec![crate::render::layout::Rect::new(1, 0, 1, 2)]);
         let p = scene("i=1,z=-1", (30, 40)).remove(0);
         let g = NativeGeometry::new(&p, Rect::default(), (10, 20)).unwrap();
         let encoded = CompressedKitty::new(
             p.image.pixels().unwrap(),
-            ratatui::layout::Size::new(3, 2),
+            crate::render::layout::Size::new(3, 2),
             77,
             -1,
         )
         .unwrap();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(3, 2)).unwrap();
+        let mut terminal = crate::backend::terminal::Terminal::new(
+            crate::backend::terminal::TestBackend::new(3, 2),
+        )
+        .unwrap();
         terminal
             .draw(|f| render_native_image(&encoded, f, g, f.area(), &paint))
             .unwrap();
@@ -797,7 +806,7 @@ mod tests {
         let id = lease.id().unwrap();
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(1, 1),
-            ratatui::layout::Size::new(1, 1),
+            crate::render::layout::Size::new(1, 1),
             id,
             0,
         )
@@ -842,9 +851,11 @@ mod tests {
     fn fully_covered_and_offscreen_images_have_no_native_regions() {
         let p = scene("i=1", (30, 40)).remove(0);
         let g = NativeGeometry::new(&p, Rect::default(), (10, 20)).unwrap();
-        let clip = ratatui::layout::Rect::new(0, 0, 8, 6);
-        assert!(native_regions(g, clip, &[ratatui::layout::Rect::new(0, 0, 3, 2)]).is_empty());
-        assert!(native_regions(g, ratatui::layout::Rect::new(4, 3, 2, 2), &[]).is_empty());
+        let clip = crate::render::layout::Rect::new(0, 0, 8, 6);
+        assert!(
+            native_regions(g, clip, &[crate::render::layout::Rect::new(0, 0, 3, 2)]).is_empty()
+        );
+        assert!(native_regions(g, crate::render::layout::Rect::new(4, 3, 2, 2), &[]).is_empty());
     }
 
     #[test]
@@ -956,8 +967,10 @@ mod tests {
         let EncodedProtocol::CompressedKitty(image) = &*first else {
             panic!("Kitty source")
         };
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(8, 6)).unwrap();
+        let mut terminal = crate::backend::terminal::Terminal::new(
+            crate::backend::terminal::TestBackend::new(8, 6),
+        )
+        .unwrap();
         terminal
             .draw(|f| {
                 render_native_image(
@@ -1018,8 +1031,10 @@ mod tests {
             inner.cache.remove_unattempted_native_images();
         }
         let second = native_protocol(&upper).unwrap();
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(2, 1)).unwrap();
+        let mut terminal = crate::backend::terminal::Terminal::new(
+            crate::backend::terminal::TestBackend::new(2, 1),
+        )
+        .unwrap();
         terminal
             .draw(|f| {
                 for (protocol, placement) in [(&first, &p), (&second, &upper)] {
@@ -1067,7 +1082,10 @@ mod tests {
         let EncodedProtocol::CompressedKitty(image) = &*protocol else {
             unreachable!()
         };
-        let mut frame = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let mut frame = crate::backend::terminal::Terminal::new(
+            crate::backend::terminal::TestBackend::new(1, 1),
+        )
+        .unwrap();
         frame
             .draw(|f| {
                 render_native_image(
@@ -1112,7 +1130,7 @@ mod tests {
         for measured in [false, true] {
             let _host = image_support::test_kitty_host((10, 20), measured);
             begin_kitty_frame();
-            let clip = ratatui::layout::Rect::new(0, 0, 2, 1);
+            let clip = crate::render::layout::Rect::new(0, 0, 2, 1);
             assert_eq!(
                 render_native_terminal_images(&p, Rect::default(), clip, &mut paint),
                 measured
@@ -1129,7 +1147,7 @@ mod tests {
         assert!(
             CompressedKitty::new(
                 p.image.pixels().unwrap(),
-                ratatui::layout::Size::new(30, 15),
+                crate::render::layout::Size::new(30, 15),
                 77,
                 0
             )
@@ -1143,7 +1161,7 @@ mod tests {
         let id = lease.id().unwrap();
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(1, 1),
-            ratatui::layout::Size::new(1, 1),
+            crate::render::layout::Size::new(1, 1),
             id,
             0,
         )
@@ -1225,7 +1243,7 @@ mod rectangle_tests {
                 w: 1024,
                 h: 1,
             },
-            clip: ratatui::layout::Rect::new(0, 0, 1024, 1),
+            clip: crate::render::layout::Rect::new(0, 0, 1024, 1),
             holes: Vec::new(),
             cell: (10, 20),
         };
@@ -1238,7 +1256,11 @@ mod rectangle_tests {
 
     #[test]
     fn unobstructed_pane_compacts_to_one_rectangle() {
-        let regions = native_regions(geometry(), ratatui::layout::Rect::new(0, 0, 80, 50), &[]);
+        let regions = native_regions(
+            geometry(),
+            crate::render::layout::Rect::new(0, 0, 80, 50),
+            &[],
+        );
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].source, geometry().source);
     }
@@ -1247,8 +1269,8 @@ mod rectangle_tests {
     fn rectangular_modal_produces_four_rectangles() {
         let regions = native_regions(
             geometry(),
-            ratatui::layout::Rect::new(0, 0, 80, 50),
-            &[ratatui::layout::Rect::new(20, 10, 40, 20)],
+            crate::render::layout::Rect::new(0, 0, 80, 50),
+            &[crate::render::layout::Rect::new(20, 10, 40, 20)],
         );
         assert_eq!(regions.len(), 4);
         let area: u32 = regions
@@ -1270,11 +1292,15 @@ mod rectangle_tests {
             },
             ..geometry()
         };
-        let regions = native_regions(geometry, ratatui::layout::Rect::new(0, 0, 80, 50), &[]);
+        let regions = native_regions(
+            geometry,
+            crate::render::layout::Rect::new(0, 0, 80, 50),
+            &[],
+        );
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].offset, (3, 7));
         assert_eq!(regions[0].source, geometry.source);
-        let clipped = native_regions(geometry, ratatui::layout::Rect::new(1, 1, 2, 2), &[]);
+        let clipped = native_regions(geometry, crate::render::layout::Rect::new(1, 1, 2, 2), &[]);
         assert_eq!(clipped.len(), 1);
         assert_eq!(
             clipped[0].source,
@@ -1290,9 +1316,15 @@ mod rectangle_tests {
     #[test]
     fn pathological_occlusion_stops_at_region_limit() {
         let holes: Vec<_> = (0..50)
-            .flat_map(|y| (0..40).map(move |x| ratatui::layout::Rect::new(2 * x + y % 2, y, 1, 1)))
+            .flat_map(|y| {
+                (0..40).map(move |x| crate::render::layout::Rect::new(2 * x + y % 2, y, 1, 1))
+            })
             .collect();
-        let regions = native_regions(geometry(), ratatui::layout::Rect::new(0, 0, 80, 50), &holes);
+        let regions = native_regions(
+            geometry(),
+            crate::render::layout::Rect::new(0, 0, 80, 50),
+            &holes,
+        );
         assert_eq!(regions.len(), MAX_NATIVE_REGIONS + 1);
     }
 }

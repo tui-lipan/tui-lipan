@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use crate::render::primitives::{Block, Clear, Paragraph};
+use crate::render::text::{Line, Span};
 
 use crate::backend::ratatui_backend::common::{
     CursorPlacement, DEFAULT_SCROLLBAR_THUMB, IntegratedScrollbarAppearance, ScrollbarAppearance,
@@ -508,7 +508,7 @@ struct SubstituteSentinelsCtx<'a> {
     byte_start: usize,
     hovered_byte: Option<usize>,
     selection_range: Option<(usize, usize)>,
-    selection_style: ratatui::style::Style,
+    selection_style: crate::render::style::Style,
     custom_sentinels: &'a [crate::widgets::TextAreaSentinel],
     inline_virtuals: Vec<(usize, &'a TextAreaVirtualText)>,
     is_focused: bool,
@@ -885,7 +885,7 @@ pub(crate) struct TextAreaInteractionRenderCtx<'a> {
 
 pub(crate) struct TextAreaLayoutRenderCtx {
     pub rect: Rect,
-    pub rrect: ratatui::layout::Rect,
+    pub rrect: crate::render::layout::Rect,
     pub clip_rect: Option<Rect>,
 }
 
@@ -930,7 +930,7 @@ pub(crate) struct TextAreaRenderParts<'a> {
 }
 
 pub(crate) fn render_text_area(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     content: TextAreaContentRenderCtx<'_>,
     parts: TextAreaRenderParts<'_>,
 ) {
@@ -1117,7 +1117,7 @@ pub(crate) fn render_text_area(
 
     if content_width == 0 {
         if let (Some(feedback), Some(y)) = (pending_search_feedback, search_bar_y) {
-            let search_rect = ratatui::layout::Rect {
+            let search_rect = crate::render::layout::Rect {
                 x: inner.x.max(0) as u16,
                 y: y.max(0) as u16,
                 width: inner.w,
@@ -1152,7 +1152,10 @@ pub(crate) fn render_text_area(
                     && cy >= rrect.y as i16
                     && cy < (rrect.y as i32 + rrect.height as i32) as i16
                 {
-                    caret.place(f, ratatui::layout::Position::new(cx as u16, cy as u16));
+                    caret.place(
+                        f,
+                        crate::render::layout::Position::new(cx as u16, cy as u16),
+                    );
                 }
             }
         }
@@ -1320,7 +1323,7 @@ pub(crate) fn render_text_area(
                 TextAreaVimCurrentLineHighlight::Off => (content_x, 0),
             };
             if highlight_width > 0 {
-                let highlight_rect = ratatui::layout::Rect {
+                let highlight_rect = crate::render::layout::Rect {
                     x: highlight_x.max(0) as u16,
                     y: y_pos.max(0) as u16,
                     width: highlight_width,
@@ -1339,7 +1342,7 @@ pub(crate) fn render_text_area(
         // Render Gutter
         if let Some(custom_gutter) = gutter_lines {
             // Custom gutter: render per-logical-line spans (continuation = empty)
-            let gutter_rect = ratatui::layout::Rect {
+            let gutter_rect = crate::render::layout::Rect {
                 x: inner.x.max(0) as u16,
                 y: y_pos.max(0) as u16,
                 width: gutter_width as u16,
@@ -1383,7 +1386,7 @@ pub(crate) fn render_text_area(
                 f.render_widget(Paragraph::new(Line::from(spans)), effective_gutter);
             }
         } else if line_numbers {
-            let gutter_rect = ratatui::layout::Rect {
+            let gutter_rect = crate::render::layout::Rect {
                 x: inner.x.max(0) as u16,
                 y: y_pos.max(0) as u16,
                 width: gutter_width as u16,
@@ -1426,13 +1429,13 @@ pub(crate) fn render_text_area(
         }
 
         // Render Content
-        let content_rect = ratatui::layout::Rect {
+        let content_rect = crate::render::layout::Rect {
             x: content_x.max(0) as u16,
             y: y_pos.max(0) as u16,
             width: content_rect_width,
             height: 1,
         };
-        let content_bg_rect = ratatui::layout::Rect {
+        let content_bg_rect = crate::render::layout::Rect {
             x: content_bg_x.max(0) as u16,
             y: y_pos.max(0) as u16,
             width: content_bg_width,
@@ -1760,7 +1763,7 @@ pub(crate) fn render_text_area(
                     .saturating_add(label_width)
                     <= usize::from(content_rect_width)
             {
-                let suffix_rect = ratatui::layout::Rect {
+                let suffix_rect = crate::render::layout::Rect {
                     x: content_rect
                         .x
                         .saturating_add(visible_text_width.saturating_add(1) as u16),
@@ -1783,7 +1786,7 @@ pub(crate) fn render_text_area(
     }
 
     if let (Some(feedback), Some(y)) = (pending_search_feedback, search_bar_y) {
-        let search_rect = ratatui::layout::Rect {
+        let search_rect = crate::render::layout::Rect {
             x: inner.x.max(0) as u16,
             y: y.max(0) as u16,
             width: inner.w,
@@ -1823,7 +1826,10 @@ pub(crate) fn render_text_area(
                     && cy >= rrect.y as i16
                     && cy < (rrect.y as i32 + rrect.height as i32) as i16
                 {
-                    caret.place(f, ratatui::layout::Position::new(cx as u16, cy as u16));
+                    caret.place(
+                        f,
+                        crate::render::layout::Position::new(cx as u16, cy as u16),
+                    );
                 }
             }
         } else {
@@ -1904,7 +1910,7 @@ pub(crate) fn render_text_area(
                     && cy >= rrect.y as i16
                     && cy < (rrect.y as i32 + rrect.height as i32) as i16
                 {
-                    let position = ratatui::layout::Position::new(cx as u16, cy as u16);
+                    let position = crate::render::layout::Position::new(cx as u16, cy as u16);
                     caret.place(f, position);
                     let content_end = i32::from(content_x) + i32::from(content_rect_width);
                     let end = content_end.min(i32::from(rrect.x) + i32::from(rrect.width));
@@ -2108,7 +2114,7 @@ pub(crate) fn render_text_area_node(
     node: &crate::core::node::Node,
     ta: &crate::widgets::internal::TextAreaNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     render_text_area_node_inner(state, node, ta, rect, rrect, clip_bounds, None);
@@ -2120,7 +2126,7 @@ pub(crate) fn render_text_area_content_only(
     node: &crate::core::node::Node,
     ta: &crate::widgets::internal::TextAreaNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     content_override: TextAreaContentOverride,
 ) {
     render_text_area_node_inner(
@@ -2139,7 +2145,7 @@ fn render_text_area_node_inner(
     node: &crate::core::node::Node,
     ta: &crate::widgets::internal::TextAreaNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
     content_override: Option<TextAreaContentOverride>,
 ) {
@@ -2541,7 +2547,7 @@ pub(crate) fn text_area_cursor_position(
     layout: TextAreaCursorLayout,
     scroll: TextAreaCursorScrollCtx,
     extras: TextAreaCursorExtrasCtx<'_>,
-) -> Option<ratatui::layout::Position> {
+) -> Option<crate::render::layout::Position> {
     let TextAreaCursorInput {
         cursor,
         anchor,
@@ -2650,7 +2656,7 @@ pub(crate) fn text_area_cursor_position(
         {
             return None;
         }
-        return Some(ratatui::layout::Position::new(cx as u16, cy as u16));
+        return Some(crate::render::layout::Position::new(cx as u16, cy as u16));
     }
 
     let content_width = geometry.content_width;
@@ -2795,7 +2801,7 @@ pub(crate) fn text_area_cursor_position(
         return None;
     }
 
-    Some(ratatui::layout::Position::new(cx as u16, cy as u16))
+    Some(crate::render::layout::Position::new(cx as u16, cy as u16))
 }
 
 pub(crate) struct InputCursorDecor<'a> {
@@ -2816,7 +2822,7 @@ pub(crate) fn input_cursor_position(
     anchor: Option<usize>,
     decor: InputCursorDecor<'_>,
     layout: InputCursorLayout,
-) -> Option<ratatui::layout::Position> {
+) -> Option<crate::render::layout::Position> {
     let InputCursorDecor {
         prefix,
         suffix,
@@ -2918,7 +2924,7 @@ pub(crate) fn input_cursor_position(
         return None;
     }
 
-    Some(ratatui::layout::Position::new(cx as u16, cy as u16))
+    Some(crate::render::layout::Position::new(cx as u16, cy as u16))
 }
 
 #[cfg(test)]
@@ -3117,7 +3123,7 @@ mod tests {
         );
 
         assert_eq!(non_vim, None);
-        assert_eq!(vim, Some(ratatui::layout::Position::new(1, 0)));
+        assert_eq!(vim, Some(crate::render::layout::Position::new(1, 0)));
     }
 
     #[test]
@@ -3155,7 +3161,7 @@ mod tests {
             extras,
         );
 
-        assert_eq!(position, Some(ratatui::layout::Position::new(2, 1)));
+        assert_eq!(position, Some(crate::render::layout::Position::new(2, 1)));
     }
 
     #[test]
@@ -3195,7 +3201,7 @@ mod tests {
             extras,
         );
 
-        assert_eq!(position, Some(ratatui::layout::Position::new(0, 1)));
+        assert_eq!(position, Some(crate::render::layout::Position::new(0, 1)));
     }
 
     #[test]
@@ -3235,7 +3241,7 @@ mod tests {
             extras,
         );
 
-        assert_eq!(position, Some(ratatui::layout::Position::new(0, 1)));
+        assert_eq!(position, Some(crate::render::layout::Position::new(0, 1)));
     }
 
     #[test]
@@ -3275,7 +3281,7 @@ mod tests {
             extras,
         );
 
-        assert_eq!(position, Some(ratatui::layout::Position::new(1, 1)));
+        assert_eq!(position, Some(crate::render::layout::Position::new(1, 1)));
     }
 
     #[test]
@@ -3323,7 +3329,7 @@ mod tests {
 
             assert_eq!(
                 position,
-                Some(ratatui::layout::Position::new(expected_x, 1))
+                Some(crate::render::layout::Position::new(expected_x, 1))
             );
         }
     }
@@ -3372,7 +3378,7 @@ mod tests {
             extras,
         );
 
-        assert_eq!(position, Some(ratatui::layout::Position::new(6, 2)));
+        assert_eq!(position, Some(crate::render::layout::Position::new(6, 2)));
     }
 
     #[test]
@@ -3420,7 +3426,7 @@ mod tests {
             extras,
         );
 
-        assert_eq!(position, Some(ratatui::layout::Position::new(3, 1)));
+        assert_eq!(position, Some(crate::render::layout::Position::new(3, 1)));
     }
 
     #[test]

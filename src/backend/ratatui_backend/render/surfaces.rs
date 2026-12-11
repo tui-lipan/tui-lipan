@@ -5,16 +5,15 @@
 //! must merge — along with everything below them so Z-order is preserved — paint into surface 0.
 
 use crate::render::Frame;
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Position, Rect as RatatuiRect};
-use ratatui::style::Color as RColor;
+use crate::render::buffer::Buffer;
+use crate::render::layout::{Position, Rect as RatatuiRect};
+use crate::render::style::Color as RColor;
 use std::cell::Cell as StdCell;
 
 use crate::app::presentation::{
     OverlaySurfaceKey, PaintedOverlay, RetainedOverlayInfo, ScrollSurfaceMeta, SurfaceGeometry,
 };
 use crate::app::runner::scroll_input::{ActivePixelScroll, scroll_bounds_for_node};
-use crate::backend::ratatui_backend::cell_extras::PaintExtras;
 use crate::backend::ratatui_backend::common::{
     apply_effect_style_clipped, apply_visual_effects_over_backdrop, current_render_highlight,
     current_render_screen_background, from_ratatui_color, paint_to_ratatui_bg,
@@ -72,7 +71,7 @@ pub(crate) struct HostSurfacePaint {
 /// Paint surface 0 into `f` and any eligible top-suffix overlays, animating terminal panes, and
 /// active pixel-scrolling viewports into their own local buffers.
 pub(crate) fn render_host_surfaces(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     ctx: &RenderContext<'_>,
     max_surfaces: usize,
     cell_size: PixelSize,
@@ -277,7 +276,7 @@ pub(crate) fn render_host_surfaces(
 }
 
 fn finish_base_surface(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     ctx: &RenderContext<'_>,
     overlay_limit: usize,
     skip_subtrees: &[NodeId],
@@ -294,7 +293,7 @@ fn finish_base_surface(
     #[cfg(feature = "image")]
     images.finish(&ctx.images, f.buffer_mut());
     let area = f.area();
-    ctx.extras.settle(f.buffer_mut(), [area]);
+    f.buffer_mut().normalize(area);
 }
 
 /// Whether the frame as a whole has no post-overlay chrome that must sit above all overlays.
@@ -629,13 +628,12 @@ fn paint_overlay_surface(
         drag_preview_grab_offset: None,
         drop_slot_source_preview_rect: None,
         paint_glyph_caches: ctx.paint_glyph_caches.clone(),
-        extras: PaintExtras::default(),
         images: local_images.clone(),
     };
 
     let local_area = RatatuiRect::new(0, 0, overlay_rect.w, overlay_rect.h);
     let mut cells = Buffer::empty(local_area);
-    let extras = {
+    {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
         let _caret_origin = push_surface_caret_origin(
             i32::from(base_rect.x) + i32::from(anim_x),
@@ -687,9 +685,8 @@ fn paint_overlay_surface(
         }
         #[cfg(feature = "image")]
         state.images.finish(&local_ctx.images, state.f.buffer_mut());
-        local_ctx.extras.settle(state.f.buffer_mut(), [local_area]);
-        local_ctx.extras.take()
-    };
+        state.f.buffer_mut().normalize(local_area);
+    }
 
     // Under PreserveBackgroundOnly, any cell with bg == Reset would inherit the cell beneath it
     // in one-surface mode; reject so this overlay merges cleanly into surface 0.
@@ -736,8 +733,6 @@ fn paint_overlay_surface(
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
-            extras,
-            transparent: None,
             images: local_images,
         },
         cursor,
@@ -1281,20 +1276,23 @@ fn paint_pane_surface(
         drag_preview_grab_offset: None,
         drop_slot_source_preview_rect: None,
         paint_glyph_caches: ctx.paint_glyph_caches.clone(),
-        extras: PaintExtras::default(),
         images: local_images.clone(),
     };
 
     let seed_bg = inherited_surface_bg(tree, pane_id, ctx.terminal_bg);
     let see_through = animated.surface_see_through;
     let mut cells = Buffer::empty(local_area);
-    let extras = {
+    {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
         let _caret_origin =
             push_surface_caret_origin(i32::from(base_rect.x), i32::from(base_rect.y));
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
         let mut frame = Frame::new(&mut cells);
-        if seed_bg != RColor::Reset && !see_through {
+        if see_through {
+            for cell in &mut frame.buffer_mut().content {
+                cell.transparent = true;
+            }
+        } else if seed_bg != RColor::Reset {
             for cell in &mut frame.buffer_mut().content {
                 cell.set_bg(seed_bg);
             }
@@ -1321,29 +1319,18 @@ fn paint_pane_surface(
         }
         #[cfg(feature = "image")]
         state.images.finish(&local_ctx.images, state.f.buffer_mut());
-        local_ctx.extras.settle(state.f.buffer_mut(), [local_area]);
-        local_ctx.extras.take()
-    };
+        state.f.buffer_mut().normalize(local_area);
+    }
 
     // A see-through surface leaves every cell nothing painted transparent, and gives a cell
     // painted without a background of its own the inherited one.
-    let mut cells = cells;
-    let transparent = see_through.then(|| {
-        let blank = ratatui::buffer::Cell::default();
-        cells
-            .content
-            .iter_mut()
-            .map(|cell| {
-                if *cell == blank {
-                    return true;
-                }
-                if cell.bg == RColor::Reset {
-                    cell.set_bg(seed_bg);
-                }
-                false
-            })
-            .collect::<Vec<_>>()
-    });
+    if see_through {
+        for cell in &mut cells.content {
+            if !cell.transparent && cell.bg == RColor::Reset {
+                cell.set_bg(seed_bg);
+            }
+        }
+    }
 
     let whole = compute_pane_geometry(tree, pane_id, content_rect, cell_size)?;
     let chrome = Chrome::for_pane(tree, pane_id);
@@ -1370,8 +1357,6 @@ fn paint_pane_surface(
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
-            extras,
-            transparent,
             images: local_images,
         },
         cursor,
@@ -1983,14 +1968,13 @@ fn paint_scroll_surface(
         drag_preview_grab_offset: None,
         drop_slot_source_preview_rect: None,
         paint_glyph_caches: ctx.paint_glyph_caches.clone(),
-        extras: PaintExtras::default(),
         images: local_images.clone(),
     };
 
     let seed_bg = inherited_surface_bg(tree, ps.node, ctx.terminal_bg);
     let node = tree.node(ps.node);
     let mut cells = Buffer::empty(local_area);
-    let extras = {
+    {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
         let _caret_origin = push_surface_caret_origin(
             i32::from(vp.x) - i32::from(plan.extra_left),
@@ -2101,9 +2085,8 @@ fn paint_scroll_surface(
 
         #[cfg(feature = "image")]
         state.images.finish(&local_ctx.images, state.f.buffer_mut());
-        local_ctx.extras.settle(state.f.buffer_mut(), [local_area]);
-        local_ctx.extras.take()
-    };
+        state.f.buffer_mut().normalize(local_area);
+    }
 
     let geom = compute_scroll_geometry_from_plan(plan, px_x, px_y, content_rect, cell_size);
     let raw_local_cursor = local_cursor.get();
@@ -2127,8 +2110,6 @@ fn paint_scroll_surface(
             scroll_meta: Some(plan),
             local_cursor: raw_local_cursor,
             cells,
-            extras,
-            transparent: None,
             images: local_images,
         },
         cursor,

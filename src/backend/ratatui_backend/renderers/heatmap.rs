@@ -1,5 +1,5 @@
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Paragraph};
+use crate::render::primitives::{Block, Borders, Paragraph};
+use crate::render::text::Line;
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_rect, to_ratatui_span,
@@ -11,7 +11,7 @@ use crate::widgets::internal::HeatmapNode;
 use unicode_width::UnicodeWidthStr;
 
 pub(crate) fn render_heatmap(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &HeatmapNode,
     theme: &Theme,
     rect: Rect,
@@ -110,7 +110,7 @@ pub(crate) fn render_heatmap(
         }
         .intersection(&content_clip);
         if !header_rect.is_empty() {
-            let spans: Vec<ratatui::text::Span<'_>> = header_line
+            let spans: Vec<crate::render::text::Span<'_>> = header_line
                 .iter()
                 .map(|span| to_ratatui_span(span, node.style.patch(node.label_style)))
                 .collect();
@@ -162,7 +162,7 @@ pub(crate) fn render_heatmap(
             }
             .intersection(&content_clip);
             if !row_rect.is_empty() {
-                let spans: Vec<ratatui::text::Span<'_>> = line
+                let spans: Vec<crate::render::text::Span<'_>> = line
                     .iter()
                     .map(|span| to_ratatui_span(span, node.style))
                     .collect();
@@ -187,7 +187,7 @@ pub(crate) fn render_heatmap(
 }
 
 fn render_legend(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &HeatmapNode,
     inner: Rect,
     data_origin_x: i16,
@@ -266,7 +266,7 @@ fn legend_marker_width(node: &HeatmapNode) -> usize {
 }
 
 struct LegendMarkerRender<'a, 'b> {
-    f: &'a mut ratatui::Frame<'b>,
+    f: &'a mut crate::render::Frame<'b>,
     x: i16,
     y: i16,
     node: &'a HeatmapNode,
@@ -336,7 +336,7 @@ struct HeatmapDrawTextCtx<'a> {
 }
 
 fn draw_text(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     x: i16,
     y: i16,
     text: &str,
@@ -367,7 +367,7 @@ fn draw_text(
 
 /// Draw all characters of `text` at `(x, y)` without a width limit.
 fn draw_char_run(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     x: i16,
     y: i16,
     text: &str,

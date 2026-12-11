@@ -1,4 +1,4 @@
-use ratatui::widgets::Paragraph;
+use crate::render::primitives::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
@@ -31,7 +31,7 @@ pub(crate) struct CheckboxRenderCtx {
 }
 
 pub(crate) fn render_checkbox(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     state: CheckboxState,
     label: Option<&str>,
     variant: CheckboxVariant,
@@ -125,14 +125,17 @@ pub(crate) fn render_checkbox(
 
     let mut spans = Vec::new();
 
-    spans.push(ratatui::text::Span::styled(symbol, to_ratatui_style(sym_s)));
+    spans.push(crate::render::text::Span::styled(
+        symbol,
+        to_ratatui_style(sym_s),
+    ));
 
     if let Some(lbl) = label
         && !lbl.is_empty()
         && inner.w as usize > symbol_w + gap as usize
     {
         let gap_str = " ".repeat(gap as usize);
-        spans.push(ratatui::text::Span::styled(
+        spans.push(crate::render::text::Span::styled(
             gap_str,
             to_ratatui_style(Style::default()),
         ));
@@ -159,14 +162,14 @@ pub(crate) fn render_checkbox(
                 truncated.push('…');
                 truncated
             };
-            spans.push(ratatui::text::Span::styled(
+            spans.push(crate::render::text::Span::styled(
                 display_label,
                 to_ratatui_style(lbl_s),
             ));
         }
     }
 
-    let line = ratatui::text::Line::from(spans);
+    let line = crate::render::text::Line::from(spans);
     let inner_rrect = to_ratatui_rect(inner);
     let effective_rrect = if let Some(clip) = clip_rect {
         let r_clip = to_ratatui_rect(clip);
@@ -192,7 +195,7 @@ pub(crate) fn render_checkbox_node(
     node_id: NodeId,
     node: &crate::widgets::internal::CheckboxNode,
     rect: Rect,
-    _rrect: ratatui::layout::Rect,
+    _rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused && !node.disabled;

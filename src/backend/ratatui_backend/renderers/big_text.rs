@@ -1,5 +1,5 @@
-use ratatui::text::Line;
-use ratatui::widgets::Paragraph;
+use crate::render::primitives::Paragraph;
+use crate::render::text::Line;
 
 use crate::backend::ratatui_backend::common::{to_ratatui_color, to_ratatui_rect, to_ratatui_span};
 use crate::style::{Rect, Style};
@@ -7,7 +7,7 @@ use crate::utils::gradient::{ColorGradient, GradientDirection};
 use crate::widgets::Shadow;
 
 pub(crate) struct BigTextRenderCtx {
-    pub rrect: ratatui::layout::Rect,
+    pub rrect: crate::render::layout::Rect,
     pub clip_rect: Option<Rect>,
     pub base_style: Style,
     pub gradient: Option<(ColorGradient, GradientDirection)>,
@@ -15,7 +15,7 @@ pub(crate) struct BigTextRenderCtx {
 }
 
 pub(crate) fn render_big_text(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     lines: &[Vec<crate::style::Span>],
     content_width: u16,
     rect: Rect,
@@ -55,7 +55,7 @@ pub(crate) fn render_big_text(
     if let Some((grad, dir)) = gradient {
         // Gradient path - precompute a ratatui color LUT once, then index per
         // row or column.  All spans are owned so there are no lifetime issues.
-        let lut: Vec<ratatui::style::Color> = match dir {
+        let lut: Vec<crate::render::style::Color> = match dir {
             GradientDirection::Vertical => grad
                 .precompute(lines.len())
                 .into_iter()
@@ -77,14 +77,14 @@ pub(crate) fn render_big_text(
                 GradientDirection::Vertical => {
                     let actual_row = visible_start + offset;
                     let color = lut[actual_row.min(lut.len().saturating_sub(1))];
-                    let spans: Vec<ratatui::text::Span<'static>> = line
+                    let spans: Vec<crate::render::text::Span<'static>> = line
                         .iter()
                         .map(|s| {
                             let mut themed = s.clone();
                             themed.style = base_style.patch(themed.style);
                             let base = to_ratatui_span(&themed, Style::default()).style;
                             let is_shadow = shadow.is_some_and(|sh| sh.style == s.style);
-                            ratatui::text::Span::styled(
+                            crate::render::text::Span::styled(
                                 s.content.to_string(),
                                 if is_shadow { base } else { base.fg(color) },
                             )
@@ -106,12 +106,12 @@ pub(crate) fn render_big_text(
     // Non-gradient path - unchanged, uses borrowed spans for zero-copy.
     let mut output_lines = Vec::new();
     for line in lines.iter().skip(visible_start).take(max_lines) {
-        let spans: Vec<ratatui::text::Span<'_>> = line
+        let spans: Vec<crate::render::text::Span<'_>> = line
             .iter()
             .map(|s| {
                 let mut themed = s.clone();
                 themed.style = base_style.patch(themed.style);
-                ratatui::text::Span::styled(
+                crate::render::text::Span::styled(
                     themed.content.to_string(),
                     to_ratatui_span(&themed, Style::default()).style,
                 )
@@ -130,12 +130,12 @@ pub(crate) fn render_big_text(
 /// over short character runs).
 fn apply_horizontal_gradient(
     line: &[crate::style::Span],
-    col_lut: &[ratatui::style::Color],
+    col_lut: &[crate::render::style::Color],
     base_style: Style,
     shadow: Option<Shadow>,
-) -> Vec<ratatui::text::Span<'static>> {
+) -> Vec<crate::render::text::Span<'static>> {
     let lut_last = col_lut.len().saturating_sub(1);
-    let mut spans: Vec<ratatui::text::Span<'static>> = Vec::new();
+    let mut spans: Vec<crate::render::text::Span<'static>> = Vec::new();
     let mut col = 0usize;
 
     for src_span in line {
@@ -148,7 +148,7 @@ fn apply_horizontal_gradient(
             // Shadow span: keep original style, advance column counter so
             // subsequent non-shadow spans keep the correct gradient position.
             col += src_span.content.chars().count();
-            spans.push(ratatui::text::Span::styled(
+            spans.push(crate::render::text::Span::styled(
                 src_span.content.to_string(),
                 span_style,
             ));
@@ -156,7 +156,7 @@ fn apply_horizontal_gradient(
         }
 
         let mut batch = String::new();
-        let mut batch_color = ratatui::style::Color::Reset;
+        let mut batch_color = crate::render::style::Color::Reset;
 
         for ch in src_span.content.chars() {
             let grad_color = col_lut[col.min(lut_last)];
@@ -170,7 +170,7 @@ fn apply_horizontal_gradient(
                 batch.push(ch);
             } else {
                 // Color changed - flush current batch.
-                spans.push(ratatui::text::Span::styled(
+                spans.push(crate::render::text::Span::styled(
                     std::mem::take(&mut batch),
                     span_style.fg(batch_color),
                 ));
@@ -180,7 +180,7 @@ fn apply_horizontal_gradient(
         }
 
         if !batch.is_empty() {
-            spans.push(ratatui::text::Span::styled(
+            spans.push(crate::render::text::Span::styled(
                 batch,
                 span_style.fg(batch_color),
             ));

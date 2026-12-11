@@ -1,4 +1,4 @@
-use ratatui::style::Color as RColor;
+use crate::render::style::Color as RColor;
 
 use super::{
     DEFAULT_SCROLLBAR_THUMB, IntegratedScrollbarAppearance, InteractiveStyleState,
@@ -11,12 +11,12 @@ use super::{
     tint_ratatui_color_on_palette, to_ratatui_style_with_terminal_bg, truncate_end_with_ellipsis,
 };
 use crate::app::ContrastPolicy;
+use crate::backend::terminal::Terminal;
+use crate::backend::terminal::TestBackend;
 use crate::core::mask::CellMask;
 use crate::style::{
     Color, ColorTransform, Paint, Rect, RetroPreset, RippleRadius, Style, VisualEffect,
 };
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 use std::sync::Arc;
 
 use crate::utils::scrollbar::ScrollbarMetrics;
@@ -260,9 +260,9 @@ fn contrast_policy_prefers_style_backdrop_for_alpha_bg() {
 
 #[test]
 fn tint_scrim_darkens_reset_bg_via_terminal_bg() {
+    use crate::render::buffer::Buffer;
+    use crate::render::layout::Rect as RRect;
     use crate::style::Style;
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect as RRect;
 
     // Two adjacent cells representing a frame body cell (explicit bg) and
     // a decoration cell beneath it (fg only, bg = Reset because the
@@ -274,8 +274,8 @@ fn tint_scrim_darkens_reset_bg_via_terminal_bg() {
     buf.cell_mut((1, 0)).unwrap().fg = RColor::Rgb(0x13, 0x14, 0x1a);
     buf.cell_mut((1, 0)).unwrap().bg = RColor::Reset;
 
-    let backend = ratatui::backend::TestBackend::new(2, 1);
-    let mut term = ratatui::Terminal::new(backend).unwrap();
+    let backend = crate::backend::terminal::TestBackend::new(2, 1);
+    let mut term = crate::backend::terminal::Terminal::new(backend).unwrap();
     term.draw(|f| {
         *f.buffer_mut() = buf.clone();
         apply_effect_style_clipped(
@@ -313,12 +313,12 @@ fn tint_scrim_darkens_reset_bg_via_terminal_bg() {
 
 #[test]
 fn tint_scrim_leaves_reset_bg_when_terminal_bg_unknown() {
+    use crate::render::layout::Rect as RRect;
     use crate::style::Style;
-    use ratatui::layout::Rect as RRect;
 
     let area = RRect::new(0, 0, 1, 1);
-    let backend = ratatui::backend::TestBackend::new(1, 1);
-    let mut term = ratatui::Terminal::new(backend).unwrap();
+    let backend = crate::backend::terminal::TestBackend::new(1, 1);
+    let mut term = crate::backend::terminal::Terminal::new(backend).unwrap();
     term.draw(|f| {
         f.buffer_mut().cell_mut((0, 0)).unwrap().bg = RColor::Reset;
         apply_effect_style_clipped(
@@ -583,7 +583,7 @@ fn transparent_alpha_paint_leaves_ratatui_channel_unset() {
 
 #[test]
 fn transparent_and_backdrop_styles_are_noops_without_terminal_backdrop() {
-    let expected = ratatui::style::Style::default();
+    let expected = crate::render::style::Style::default();
 
     assert_eq!(
         to_ratatui_style_with_terminal_bg(Style::new().fg(Color::Transparent), None),
@@ -1099,7 +1099,7 @@ fn paint_scope(
     scope: Rect,
     phase: u64,
     clip: Option<Rect>,
-) -> ratatui::buffer::Buffer {
+) -> crate::render::buffer::Buffer {
     let (w, h) = (scope.w + 4, scope.h + 2);
     let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("terminal");
     terminal
@@ -1124,7 +1124,7 @@ fn paint_scope(
 /// full paint draws it.
 fn assert_rows_paint_alone_as_in_a_full_paint(effect: &VisualEffect, scope: Rect, phase: u64) {
     let full = paint_scope(effect, scope, phase, None);
-    let area = *full.area();
+    let area = full.area;
     for row in 0..area.height {
         let clip = Rect {
             x: 0,

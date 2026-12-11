@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
-use ratatui::text::Text as RText;
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use crate::render::primitives::{Block, Borders, Clear, Paragraph};
+use crate::render::text::Text as RText;
 
 use crate::backend::ratatui_backend::common::{
     DEFAULT_SCROLLBAR_THUMB, IndicatorDirection, IntegratedScrollbarAppearance,
@@ -46,10 +46,10 @@ pub(crate) struct ScrollViewRenderCtx<'a> {
 }
 
 pub(crate) fn render_scroll_view(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &StackProps,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: ScrollViewRenderCtx<'_>,
 ) {
     let ScrollViewRenderCtx {
@@ -318,7 +318,7 @@ pub(crate) fn render_scroll_view_node(
     node: &crate::core::node::Node,
     scroll_view: &crate::widgets::internal::ScrollViewNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) -> Rect {
     let is_focused = state.focus_chain.contains(&node.id);

@@ -11,8 +11,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::backend::terminal::{Backend, Terminal};
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect as RatatuiRect;
+use crate::render::buffer::Buffer;
+use crate::render::layout::Rect as RatatuiRect;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
@@ -121,7 +121,7 @@ where
 {
     fn validate_damage_surface(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         self.validate_damage_compositing()?;
         self.validate_retained_damage_frame(frame_area)?;
@@ -152,7 +152,7 @@ where
     fn validate_rows_beside_overlays(
         &self,
         rows: &[u16],
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         let tree = &self.core.tree;
         if tree.overlay_roots().is_empty() {
@@ -172,7 +172,7 @@ where
 
     fn validate_retained_damage_frame(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         if !self.core.tree.is_valid(self.core.tree.root) {
             return Err(DamageRejection::NodeMissing);
@@ -182,7 +182,7 @@ where
             .frame
             .as_ref()
             .ok_or(DamageRejection::NoMatchingRetainedFrame)?;
-        if *snapshot.area() != frame_area || frame_area.width == 0 || frame_area.height == 0 {
+        if snapshot.area != frame_area || frame_area.width == 0 || frame_area.height == 0 {
             return Err(DamageRejection::NoMatchingRetainedFrame);
         }
         Ok(())
@@ -191,7 +191,7 @@ where
     #[cfg(feature = "terminal-images")]
     fn validate_damage_images(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         // A host that draws images itself keeps each where the partial paint leaves it.
         if self.images.is_host() {
@@ -218,7 +218,7 @@ where
         &self,
         refresh: &LiveTerminalRefresh,
         damage: &PaintDamage,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         self.validate_damage_surface(frame_area)?;
         if refresh.damage.is_empty()
@@ -246,7 +246,7 @@ where
         rows: &mut Vec<u16>,
         node: NodeId,
         damage: &TerminalDamage,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         let damaged = match damage {
             TerminalDamage::Rows(rows) => rows,
@@ -304,7 +304,7 @@ where
     pub(crate) fn plan_node_damage(
         &self,
         damage: &PaintDamage,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         self.validate_damage_surface(frame_area)?;
         if damage.nodes.is_empty() && damage.areas.is_empty() {
@@ -321,7 +321,7 @@ where
     pub(crate) fn plan_area_damage(
         &self,
         areas: &[crate::style::Rect],
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         self.validate_damage_surface(frame_area)?;
         self.finish_damage_plan(Vec::new(), areas, true, frame_area)
@@ -332,7 +332,7 @@ where
     pub(super) fn plan_graphics_rows(
         &self,
         rows: Vec<u16>,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Option<RowDamagePlan> {
         self.validate_damage_surface(frame_area).ok()?;
         self.finish_damage_plan(rows, &[], true, frame_area).ok()
@@ -342,7 +342,7 @@ where
         &self,
         rows: &mut Vec<u16>,
         nodes: &[NodeId],
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         let frame_top = i32::from(frame_area.y);
         let frame_bottom = frame_top + i32::from(frame_area.height);
@@ -365,7 +365,7 @@ where
         mut rows: Vec<u16>,
         areas: &[crate::style::Rect],
         colours_only: bool,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         let frame_top = i32::from(frame_area.y);
         let frame_bottom = frame_top + i32::from(frame_area.height);
@@ -428,7 +428,7 @@ where
         &self,
         areas: &[crate::style::Rect],
         rows: &mut Vec<u16>,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Vec<RatatuiRect> {
         let frame = crate::style::Rect {
             x: frame_area.x as i16,
@@ -463,7 +463,7 @@ where
     pub(crate) fn prepare_terminal_damage_plan(
         &self,
         refresh: &LiveTerminalRefresh,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Option<RowDamagePlan> {
         match self.plan_live_damage(refresh, &PaintDamage::default(), frame_area) {
             Ok(plan) => Some(plan),
@@ -595,7 +595,10 @@ fn paint_and_send(
         if let Some(background) =
             crate::backend::ratatui_backend::common::current_render_screen_background()
         {
-            frame.render_widget(ratatui::widgets::Block::default().style(background), area);
+            frame.render_widget(
+                crate::render::primitives::Block::default().style(background),
+                area,
+            );
         }
         render_regions(
             &mut frame,
@@ -620,7 +623,7 @@ fn paint_and_send(
 
     terminal.send_patch(snapshot, &next)?;
     // The host has these cells. Recording them cannot wait for the rest of the frame to succeed.
-    snapshot.patch(&next, &ctx.extras.take());
+    snapshot.patch(&next);
     Ok(true)
 }
 

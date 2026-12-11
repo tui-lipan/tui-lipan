@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
+use crate::backend::terminal::Terminal;
+use crate::backend::terminal::TestBackend;
 
 use super::{RenderContext, build_join_index, render};
 use crate::animation::{Easing, TransitionConfig};
@@ -112,7 +112,7 @@ fn render_runtime_with_hover<C: Component>(
     viewport: Rect,
     hovered: Option<NodeId>,
     mouse_pos: Option<(u16, u16)>,
-) -> ratatui::buffer::Buffer {
+) -> crate::render::buffer::Buffer {
     let backend = TestBackend::new(viewport.w, viewport.h);
     let mut terminal = Terminal::new(backend).expect("terminal should init");
     let scrollbar_metrics_cache = RefCell::new(Default::default());
@@ -149,7 +149,6 @@ fn render_runtime_with_hover<C: Component>(
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -518,9 +517,9 @@ fn header_label_padding_uses_border_style() {
 
     let buffer = render_runtime_with_hover(&runtime, viewport, None, None);
 
-    assert_eq!(buffer[(1, 0)].fg, ratatui::style::Color::Red);
-    assert_eq!(buffer[(2, 0)].fg, ratatui::style::Color::Blue);
-    assert_eq!(buffer[(3, 0)].fg, ratatui::style::Color::Red);
+    assert_eq!(buffer[(1, 0)].fg, crate::render::style::Color::Red);
+    assert_eq!(buffer[(2, 0)].fg, crate::render::style::Color::Blue);
+    assert_eq!(buffer[(3, 0)].fg, crate::render::style::Color::Red);
 }
 
 impl Component for EffectScopeRenderComponent {
@@ -1544,7 +1543,6 @@ fn frame_header_renders_on_border_row() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -1615,7 +1613,6 @@ fn effect_scope_applies_post_render_style_effects() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -1625,14 +1622,17 @@ fn effect_scope_applies_post_render_style_effects() {
 
     let buffer = terminal.backend().buffer();
 
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Rgb(50, 60, 70));
+    assert_eq!(
+        buffer[(0, 0)].fg,
+        crate::render::style::Color::Rgb(50, 60, 70)
+    );
 
     let adjusted_fg = match buffer[(0, 1)].fg {
-        ratatui::style::Color::Rgb(r, g, b) => Color::rgb(r, g, b),
+        crate::render::style::Color::Rgb(r, g, b) => Color::rgb(r, g, b),
         other => panic!("expected RGB fg after contrast adjustment, got {other:?}"),
     };
     let adjusted_bg = match buffer[(0, 1)].bg {
-        ratatui::style::Color::Rgb(r, g, b) => Color::rgb(r, g, b),
+        crate::render::style::Color::Rgb(r, g, b) => Color::rgb(r, g, b),
         other => panic!("expected RGB bg after contrast adjustment, got {other:?}"),
     };
     assert!(contrast_ratio(adjusted_fg, adjusted_bg) >= 4.5);
@@ -1688,7 +1688,6 @@ fn visual_effect_color_transform_can_target_foreground_only() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -1697,8 +1696,8 @@ fn visual_effect_color_transform_can_target_foreground_only() {
         .expect("render should succeed");
 
     let cell = &terminal.backend().buffer()[(0, 0)];
-    assert_eq!(cell.fg, ratatui::style::Color::Rgb(50, 60, 70));
-    assert_eq!(cell.bg, ratatui::style::Color::Rgb(10, 20, 30));
+    assert_eq!(cell.fg, crate::render::style::Color::Rgb(50, 60, 70));
+    assert_eq!(cell.bg, crate::render::style::Color::Rgb(10, 20, 30));
 }
 
 #[test]
@@ -1751,7 +1750,6 @@ fn effect_scope_monochrome_remaps_fg_bg() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -1760,8 +1758,14 @@ fn effect_scope_monochrome_remaps_fg_bg() {
         .expect("render should succeed");
 
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Rgb(128, 128, 128));
-    assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Rgb(76, 76, 76));
+    assert_eq!(
+        buffer[(0, 0)].fg,
+        crate::render::style::Color::Rgb(128, 128, 128)
+    );
+    assert_eq!(
+        buffer[(0, 0)].bg,
+        crate::render::style::Color::Rgb(76, 76, 76)
+    );
 }
 
 #[test]
@@ -1814,7 +1818,6 @@ fn effect_scope_palette_quantize_clamps_to_palette() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -1823,8 +1826,11 @@ fn effect_scope_palette_quantize_clamps_to_palette() {
         .expect("render should succeed");
 
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Rgb(0, 0, 0));
-    assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Rgb(255, 0, 0));
+    assert_eq!(buffer[(0, 0)].fg, crate::render::style::Color::Rgb(0, 0, 0));
+    assert_eq!(
+        buffer[(0, 0)].bg,
+        crate::render::style::Color::Rgb(255, 0, 0)
+    );
 }
 
 #[test]
@@ -1878,7 +1884,6 @@ fn effect_scope_rainbow_wave_phase_is_deterministic() {
             paint_glyph_caches: None,
             copy_feedback: None,
             copy_feedback_style: Style::default(),
-            extras: Default::default(),
             images: Default::default(),
         };
         terminal
@@ -1945,7 +1950,6 @@ fn effect_scope_reset_cells_skipped_by_color_remap() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -1954,8 +1958,8 @@ fn effect_scope_reset_cells_skipped_by_color_remap() {
         .expect("render should succeed");
 
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Reset);
-    assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Reset);
+    assert_eq!(buffer[(0, 0)].fg, crate::render::style::Color::Reset);
+    assert_eq!(buffer[(0, 0)].bg, crate::render::style::Color::Reset);
 }
 
 #[test]
@@ -2008,7 +2012,6 @@ fn effect_scope_scanlines_dim_only_matching_rows() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2017,9 +2020,18 @@ fn effect_scope_scanlines_dim_only_matching_rows() {
         .expect("render should succeed");
 
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Rgb(50, 60, 70));
-    assert_eq!(buffer[(0, 1)].fg, ratatui::style::Color::Rgb(100, 120, 140));
-    assert_eq!(buffer[(0, 2)].fg, ratatui::style::Color::Rgb(50, 60, 70));
+    assert_eq!(
+        buffer[(0, 0)].fg,
+        crate::render::style::Color::Rgb(50, 60, 70)
+    );
+    assert_eq!(
+        buffer[(0, 1)].fg,
+        crate::render::style::Color::Rgb(100, 120, 140)
+    );
+    assert_eq!(
+        buffer[(0, 2)].fg,
+        crate::render::style::Color::Rgb(50, 60, 70)
+    );
 }
 
 #[test]
@@ -2080,7 +2092,6 @@ fn effect_scope_ancestor_applies_to_nested_root_portal_overlay() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2092,7 +2103,10 @@ fn effect_scope_ancestor_applies_to_nested_root_portal_overlay() {
     let x = overlay_rect.x as u16;
     let y = overlay_rect.y as u16;
     assert_eq!(buffer[(x, y)].symbol(), "M");
-    assert_eq!(buffer[(x, y)].fg, ratatui::style::Color::Rgb(50, 60, 70));
+    assert_eq!(
+        buffer[(x, y)].fg,
+        crate::render::style::Color::Rgb(50, 60, 70)
+    );
 }
 
 #[test]
@@ -2153,7 +2167,6 @@ fn effect_scope_wrapping_component_root_portal_does_not_affect_backdrop_area() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2163,12 +2176,18 @@ fn effect_scope_wrapping_component_root_portal_does_not_affect_backdrop_area() {
 
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer[(0, 0)].symbol(), "B");
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Rgb(100, 120, 140));
+    assert_eq!(
+        buffer[(0, 0)].fg,
+        crate::render::style::Color::Rgb(100, 120, 140)
+    );
 
     let x = overlay_rect.x as u16;
     let y = overlay_rect.y as u16;
     assert_eq!(buffer[(x, y)].symbol(), "M");
-    assert_eq!(buffer[(x, y)].fg, ratatui::style::Color::Rgb(50, 60, 70));
+    assert_eq!(
+        buffer[(x, y)].fg,
+        crate::render::style::Color::Rgb(50, 60, 70)
+    );
 }
 
 #[test]
@@ -2221,7 +2240,6 @@ fn nested_effect_scope_composition_order_inner_then_outer() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2230,7 +2248,10 @@ fn nested_effect_scope_composition_order_inner_then_outer() {
         .expect("render should succeed");
 
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Rgb(186, 59, 59));
+    assert_eq!(
+        buffer[(0, 0)].fg,
+        crate::render::style::Color::Rgb(186, 59, 59)
+    );
 }
 
 #[test]
@@ -2283,7 +2304,6 @@ fn transparent_modal_overlay_preserves_underlying_cells() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2294,7 +2314,7 @@ fn transparent_modal_overlay_preserves_underlying_cells() {
     let buffer = terminal.backend().buffer();
     let center_cell = &buffer[(4, 2)];
     assert_eq!(center_cell.symbol(), "N");
-    assert_eq!(center_cell.fg, ratatui::style::Color::LightCyan);
+    assert_eq!(center_cell.fg, crate::render::style::Color::LightCyan);
 }
 
 #[test]
@@ -2355,7 +2375,6 @@ fn overlay_clear_is_clipped_when_overlay_extends_below_viewport() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2417,7 +2436,6 @@ fn explicit_overlay_background_paint_is_not_restored() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2428,13 +2446,13 @@ fn explicit_overlay_background_paint_is_not_restored() {
     let buffer = terminal.backend().buffer();
     let painted_cell = &buffer[(4, 1)];
     assert_eq!(painted_cell.symbol(), " ");
-    assert_eq!(painted_cell.bg, ratatui::style::Color::Red);
+    assert_eq!(painted_cell.bg, crate::render::style::Color::Red);
 }
 
 #[test]
 fn toast_occludes_the_caret_of_the_layer_beneath_it() {
     use crate::backend::ratatui_backend::common::caret_occluded;
-    use ratatui::layout::Position;
+    use crate::render::layout::Position;
 
     let viewport = Rect {
         x: 0,
@@ -2501,7 +2519,7 @@ fn toast_transition_blends_against_the_rendered_underlay() {
     let first_frame = render_runtime_with_hover(&runtime, viewport, None, None);
     assert_eq!(
         first_frame[(toast_rect.x as u16, toast_rect.y as u16)].bg,
-        ratatui::style::Color::Rgb(20, 40, 60)
+        crate::render::style::Color::Rgb(20, 40, 60)
     );
 
     overlays[0].opacity = 0.5;
@@ -2509,7 +2527,7 @@ fn toast_transition_blends_against_the_rendered_underlay() {
 
     let backend = TestBackend::new(viewport.w, viewport.h);
     let mut terminal = Terminal::new(backend).expect("terminal should init");
-    let terminal_bg = ratatui::style::Color::Rgb(0, 0, 0);
+    let terminal_bg = crate::render::style::Color::Rgb(0, 0, 0);
     let ctx = RenderContext {
         tree: &runtime.tree,
         focused: None,
@@ -2539,7 +2557,6 @@ fn toast_transition_blends_against_the_rendered_underlay() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2548,7 +2565,7 @@ fn toast_transition_blends_against_the_rendered_underlay() {
         .expect("render should succeed");
 
     let cell = &terminal.backend().buffer()[(toast_rect.x as u16, toast_rect.y as u16)];
-    assert_eq!(cell.bg, ratatui::style::Color::Rgb(120, 40, 60));
+    assert_eq!(cell.bg, crate::render::style::Color::Rgb(120, 40, 60));
     assert_ne!(cell.bg, terminal_bg);
 }
 
@@ -2590,10 +2607,12 @@ fn toast_transition_dims_foreground_only_decorations_over_terminal_background() 
     let decoration = buffer
         .content
         .iter()
-        .find(|cell| cell.fg == ratatui::style::Color::LightBlue && cell.symbol() != " ")
+        .find(|cell| cell.fg == crate::render::style::Color::LightBlue && cell.symbol() != " ")
         .expect("toast decoration should render");
     assert!(
-        decoration.modifier.contains(ratatui::style::Modifier::DIM),
+        decoration
+            .modifier
+            .contains(crate::render::style::Modifier::DIM),
         "foreground-only decoration should participate in partial opacity"
     );
 }
@@ -2648,7 +2667,6 @@ fn explicit_overlay_spaces_with_only_fg_are_restored() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2659,7 +2677,7 @@ fn explicit_overlay_spaces_with_only_fg_are_restored() {
     let buffer = terminal.backend().buffer();
     let restored_cell = &buffer[(4, 1)];
     assert_eq!(restored_cell.symbol(), "E");
-    assert_eq!(restored_cell.fg, ratatui::style::Color::LightCyan);
+    assert_eq!(restored_cell.fg, crate::render::style::Color::LightCyan);
 }
 
 #[test]
@@ -2712,7 +2730,6 @@ fn transparent_modal_border_preserves_underlying_background() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2723,8 +2740,8 @@ fn transparent_modal_border_preserves_underlying_background() {
     let buffer = terminal.backend().buffer();
     let border_cell = &buffer[(2, 1)];
     assert_eq!(border_cell.symbol(), "┌");
-    assert_eq!(border_cell.fg, ratatui::style::Color::Red);
-    assert_eq!(border_cell.bg, ratatui::style::Color::Blue);
+    assert_eq!(border_cell.fg, crate::render::style::Color::Red);
+    assert_eq!(border_cell.bg, crate::render::style::Color::Blue);
 }
 
 #[test]
@@ -2777,7 +2794,6 @@ fn default_modal_clears_underlying_text_and_background() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2788,7 +2804,7 @@ fn default_modal_clears_underlying_text_and_background() {
     let buffer = terminal.backend().buffer();
     let cleared_cell = &buffer[(4, 2)];
     assert_eq!(cleared_cell.symbol(), " ");
-    assert_eq!(cleared_cell.bg, ratatui::style::Color::Reset);
+    assert_eq!(cleared_cell.bg, crate::render::style::Color::Reset);
 }
 
 #[test]
@@ -2820,12 +2836,12 @@ fn frame_hover_uses_overlay_aware_hover_target() {
 
     assert_eq!(
         buffer[(0, 0)].bg,
-        ratatui::style::Color::Green,
+        crate::render::style::Color::Green,
         "underlying frame must not receive hover behind modal backdrop",
     );
     assert_eq!(
         buffer[(4, 2)].bg,
-        ratatui::style::Color::Yellow,
+        crate::render::style::Color::Yellow,
         "top modal frame should still receive hover",
     );
 }
@@ -2859,7 +2875,7 @@ fn button_alpha_hover_renders_from_runtime_hover_target() {
     );
 
     let buffer = render_runtime_with_hover(&runtime, viewport, hovered, Some(mouse_pos));
-    let expected = ratatui::style::Color::Rgb(0x50, 0x50, 0x53);
+    let expected = crate::render::style::Color::Rgb(0x50, 0x50, 0x53);
 
     assert_eq!(buffer[(1, 0)].symbol(), "H");
     assert_eq!(buffer[(1, 0)].fg, expected);
@@ -2915,7 +2931,6 @@ fn transparent_modal_border_preserves_underlying_foreground() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2926,8 +2941,8 @@ fn transparent_modal_border_preserves_underlying_foreground() {
     let buffer = terminal.backend().buffer();
     let border_cell = &buffer[(2, 1)];
     assert_eq!(border_cell.symbol(), "┌");
-    assert_eq!(border_cell.fg, ratatui::style::Color::Yellow);
-    assert_eq!(border_cell.bg, ratatui::style::Color::Blue);
+    assert_eq!(border_cell.fg, crate::render::style::Color::Yellow);
+    assert_eq!(border_cell.bg, crate::render::style::Color::Blue);
 }
 
 #[test]
@@ -2980,7 +2995,6 @@ fn transparent_frame_decoration_preserves_underlying_background() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -2990,8 +3004,8 @@ fn transparent_frame_decoration_preserves_underlying_background() {
 
     let buffer = terminal.backend().buffer();
     let left_decoration_cell = &buffer[(0, 2)];
-    assert_eq!(left_decoration_cell.fg, ratatui::style::Color::Yellow);
-    assert_eq!(left_decoration_cell.bg, ratatui::style::Color::Blue);
+    assert_eq!(left_decoration_cell.fg, crate::render::style::Color::Yellow);
+    assert_eq!(left_decoration_cell.bg, crate::render::style::Color::Blue);
 }
 
 #[test]
@@ -3049,7 +3063,6 @@ fn extra_root_renders_above_app_modal_backdrop_and_effect_scope() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3059,7 +3072,7 @@ fn extra_root_renders_above_app_modal_backdrop_and_effect_scope() {
 
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer[(0, 0)].symbol(), "D");
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Green);
+    assert_eq!(buffer[(0, 0)].fg, crate::render::style::Color::Green);
 }
 
 #[cfg(feature = "devtools")]
@@ -3136,7 +3149,7 @@ fn effect_scope_dim_keeps_case2_resolved_fg_matching_dimmed_backdrop() {
 
     let backend = TestBackend::new(viewport.w, viewport.h);
     let mut terminal = Terminal::new(backend).expect("terminal should init");
-    let terminal_bg = ratatui::style::Color::Rgb(40, 42, 44);
+    let terminal_bg = crate::render::style::Color::Rgb(40, 42, 44);
     let ctx = RenderContext {
         tree: &runtime.tree,
         focused: None,
@@ -3166,7 +3179,6 @@ fn effect_scope_dim_keeps_case2_resolved_fg_matching_dimmed_backdrop() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3207,7 +3219,7 @@ fn animated_opacity_zero_restores_pre_render_cells() {
 
     let backend = TestBackend::new(viewport.w, viewport.h);
     let mut terminal = Terminal::new(backend).expect("terminal should init");
-    let terminal_bg = ratatui::style::Color::Rgb(40, 42, 44);
+    let terminal_bg = crate::render::style::Color::Rgb(40, 42, 44);
     let ctx = RenderContext {
         tree: &runtime.tree,
         focused: None,
@@ -3237,7 +3249,6 @@ fn animated_opacity_zero_restores_pre_render_cells() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3248,8 +3259,8 @@ fn animated_opacity_zero_restores_pre_render_cells() {
     let buffer = terminal.backend().buffer();
     let faded_cell = &buffer[(0, 0)];
     assert_eq!(faded_cell.symbol(), " ");
-    assert_eq!(faded_cell.bg, ratatui::style::Color::Reset);
-    assert_eq!(faded_cell.fg, ratatui::style::Color::Reset);
+    assert_eq!(faded_cell.bg, crate::render::style::Color::Reset);
+    assert_eq!(faded_cell.fg, crate::render::style::Color::Reset);
 }
 
 #[test]
@@ -3289,7 +3300,7 @@ fn animated_opacity_zero_does_not_cover_zstack_content() {
         overlay_bg_snapshot: &RefCell::new(Vec::new()),
         join_index: &build_join_index(&runtime.tree),
         cursor_position: &Cell::new(None),
-        terminal_bg: Some(ratatui::style::Color::Rgb(40, 42, 44)),
+        terminal_bg: Some(crate::render::style::Color::Rgb(40, 42, 44)),
         drag_preview_label: None,
         drag_preview_at_mouse: false,
         drag_preview_snapshot_rect: None,
@@ -3302,7 +3313,6 @@ fn animated_opacity_zero_does_not_cover_zstack_content() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3316,7 +3326,7 @@ fn animated_opacity_zero_does_not_cover_zstack_content() {
     assert_eq!(buffer[(2, 0)].symbol(), "D");
     assert_eq!(buffer[(3, 0)].symbol(), "E");
     assert_eq!(buffer[(4, 0)].symbol(), "R");
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::LightCyan);
+    assert_eq!(buffer[(0, 0)].fg, crate::render::style::Color::LightCyan);
 }
 
 #[test]
@@ -3356,7 +3366,7 @@ fn animated_opacity_zero_fg_only_does_not_cover_zstack_content() {
         overlay_bg_snapshot: &RefCell::new(Vec::new()),
         join_index: &build_join_index(&runtime.tree),
         cursor_position: &Cell::new(None),
-        terminal_bg: Some(ratatui::style::Color::Rgb(40, 42, 44)),
+        terminal_bg: Some(crate::render::style::Color::Rgb(40, 42, 44)),
         drag_preview_label: None,
         drag_preview_at_mouse: false,
         drag_preview_snapshot_rect: None,
@@ -3369,7 +3379,6 @@ fn animated_opacity_zero_fg_only_does_not_cover_zstack_content() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3383,7 +3392,7 @@ fn animated_opacity_zero_fg_only_does_not_cover_zstack_content() {
     assert_eq!(buffer[(2, 0)].symbol(), "D");
     assert_eq!(buffer[(3, 0)].symbol(), "E");
     assert_eq!(buffer[(4, 0)].symbol(), "R");
-    assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::LightCyan);
+    assert_eq!(buffer[(0, 0)].fg, crate::render::style::Color::LightCyan);
 }
 
 #[test]
@@ -3423,7 +3432,7 @@ fn animated_opacity_blends_toward_underlay_not_terminal_bg() {
         overlay_bg_snapshot: &RefCell::new(Vec::new()),
         join_index: &build_join_index(&runtime.tree),
         cursor_position: &Cell::new(None),
-        terminal_bg: Some(ratatui::style::Color::Rgb(0, 0, 0)),
+        terminal_bg: Some(crate::render::style::Color::Rgb(0, 0, 0)),
         drag_preview_label: None,
         drag_preview_at_mouse: false,
         drag_preview_snapshot_rect: None,
@@ -3436,7 +3445,6 @@ fn animated_opacity_blends_toward_underlay_not_terminal_bg() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3447,8 +3455,8 @@ fn animated_opacity_blends_toward_underlay_not_terminal_bg() {
     let buffer = terminal.backend().buffer();
     let cell = &buffer[(0, 0)];
     assert_eq!(cell.symbol(), "X");
-    assert_eq!(cell.bg, ratatui::style::Color::Rgb(60, 70, 80));
-    assert_eq!(cell.fg, ratatui::style::Color::Rgb(130, 135, 140));
+    assert_eq!(cell.bg, crate::render::style::Color::Rgb(60, 70, 80));
+    assert_eq!(cell.fg, crate::render::style::Color::Rgb(130, 135, 140));
 }
 
 #[test]
@@ -3521,7 +3529,6 @@ fn animated_color_targets_override_rendered_cell_channels() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3532,8 +3539,8 @@ fn animated_color_targets_override_rendered_cell_channels() {
     let buffer = terminal.backend().buffer();
     let cell = &buffer[(0, 0)];
     assert_eq!(cell.symbol(), "Z");
-    assert_eq!(cell.fg, ratatui::style::Color::Rgb(60, 70, 80));
-    assert_eq!(cell.bg, ratatui::style::Color::Rgb(80, 90, 100));
+    assert_eq!(cell.fg, crate::render::style::Color::Rgb(60, 70, 80));
+    assert_eq!(cell.bg, crate::render::style::Color::Rgb(80, 90, 100));
 }
 
 #[test]
@@ -3586,7 +3593,6 @@ fn compact_frame_only_paints_the_visible_row() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3595,8 +3601,8 @@ fn compact_frame_only_paints_the_visible_row() {
         .expect("render should succeed");
 
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::DarkGray);
-    assert_eq!(buffer[(0, 1)].bg, ratatui::style::Color::Reset);
+    assert_eq!(buffer[(0, 0)].bg, crate::render::style::Color::DarkGray);
+    assert_eq!(buffer[(0, 1)].bg, crate::render::style::Color::Reset);
 }
 
 #[test]
@@ -3649,7 +3655,6 @@ fn compact_frame_with_footer_right_fills_the_visible_row() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3741,7 +3746,6 @@ fn horizontal_caps_frame_renders_corners_without_vertical_edges() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3842,7 +3846,6 @@ fn integrated_scrollbar_track_uses_parent_frame_border_style() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -3855,7 +3858,7 @@ fn integrated_scrollbar_track_uses_parent_frame_border_style() {
 
     assert_eq!(
         track_cell.fg,
-        ratatui::style::Color::DarkGray,
+        crate::render::style::Color::DarkGray,
         "integrated scrollbar track should inherit frame border fg"
     );
 }
@@ -3966,7 +3969,6 @@ fn frame_border_overlap_merges_symbols_by_default() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -4042,7 +4044,6 @@ fn frame_border_overlap_replace_strategy_keeps_last_symbol() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -4163,7 +4164,6 @@ fn fuzzy_merge_preserves_neighbor_border_title_on_shared_seam() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -4261,7 +4261,6 @@ fn fuzzy_border_still_draws_over_styled_backdrop_spaces() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -4726,7 +4725,6 @@ fn adjacent_frames_without_join_keep_double_seam() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -4791,7 +4789,6 @@ fn adjacent_frames_with_join_collapse_seam() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -4856,7 +4853,6 @@ fn adjacent_frames_with_join_do_not_add_left_content_margin() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -4928,7 +4924,6 @@ fn stacked_frames_with_join_do_not_add_top_content_margin() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -5001,7 +4996,6 @@ fn nested_splitter_join_merges_frame_seam() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -5066,7 +5060,6 @@ fn divider_join_frame_uses_merged_border_intersections() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -5178,7 +5171,6 @@ fn animated_position_offset_renders_subtree_at_visual_offset() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -5230,7 +5222,7 @@ fn animated_position_offset_post_pass_uses_shifted_rect() {
 
     let backend = TestBackend::new(viewport.w, viewport.h);
     let mut terminal = Terminal::new(backend).expect("terminal should init");
-    let terminal_bg = ratatui::style::Color::Rgb(40, 42, 44);
+    let terminal_bg = crate::render::style::Color::Rgb(40, 42, 44);
     let ctx = RenderContext {
         tree: &runtime.tree,
         focused: None,
@@ -5260,7 +5252,6 @@ fn animated_position_offset_post_pass_uses_shifted_rect() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -5273,8 +5264,8 @@ fn animated_position_offset_post_pass_uses_shifted_rect() {
     let buffer = terminal.backend().buffer();
     let faded = &buffer[(visual_x, visual_y)];
     assert_eq!(faded.symbol(), "X");
-    assert_ne!(faded.fg, ratatui::style::Color::White);
-    assert_ne!(faded.bg, ratatui::style::Color::Black);
+    assert_ne!(faded.fg, crate::render::style::Color::White);
+    assert_ne!(faded.bg, crate::render::style::Color::Black);
 }
 
 #[test]
@@ -5328,7 +5319,7 @@ fn translucent_overlay_surface_blends_with_the_cells_it_covers() {
         overlay_bg_snapshot: &RefCell::new(Vec::new()),
         join_index: &build_join_index(&runtime.tree),
         cursor_position: &Cell::new(None),
-        terminal_bg: Some(ratatui::style::Color::Rgb(0, 0, 0)),
+        terminal_bg: Some(crate::render::style::Color::Rgb(0, 0, 0)),
         drag_preview_label: None,
         drag_preview_at_mouse: false,
         drag_preview_snapshot_rect: None,
@@ -5341,7 +5332,6 @@ fn translucent_overlay_surface_blends_with_the_cells_it_covers() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
     terminal
@@ -5358,12 +5348,12 @@ fn translucent_overlay_surface_blends_with_the_cells_it_covers() {
         let y = toast_rect.y as u16 + row;
         let under = buffer[(0, y)].bg;
         let over = buffer[(x, y)].bg;
-        let ratatui::style::Color::Rgb(ur, ug, ub) = under else {
+        let crate::render::style::Color::Rgb(ur, ug, ub) = under else {
             panic!("underlay row {y} should be a concrete colour, got {under:?}");
         };
         assert_eq!(
             over,
-            ratatui::style::Color::Rgb(ur / 2, ug / 2, ub / 2),
+            crate::render::style::Color::Rgb(ur / 2, ug / 2, ub / 2),
             "row {y} must keep its own colour at half strength",
         );
         seen.push(over);
@@ -5426,7 +5416,7 @@ fn translucent_toast_surface_is_uniform_behind_its_text() {
         overlay_bg_snapshot: &RefCell::new(Vec::new()),
         join_index: &build_join_index(&runtime.tree),
         cursor_position: &Cell::new(None),
-        terminal_bg: Some(ratatui::style::Color::Rgb(0, 0, 0)),
+        terminal_bg: Some(crate::render::style::Color::Rgb(0, 0, 0)),
         drag_preview_label: None,
         drag_preview_at_mouse: false,
         drag_preview_snapshot_rect: None,
@@ -5439,7 +5429,6 @@ fn translucent_toast_surface_is_uniform_behind_its_text() {
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
     terminal
@@ -5727,7 +5716,7 @@ fn image_scrolled_partly_out_of_view_draws_its_visible_rows() {
             let cell = &buffer[(x, y)];
             assert_eq!(
                 cell.fg,
-                ratatui::style::Color::Rgb(0, 0, 255),
+                crate::render::style::Color::Rgb(0, 0, 255),
                 "cell {x},{y} should show the blue lower half, got {:?} {:?}",
                 cell.symbol(),
                 cell.fg
@@ -5871,7 +5860,7 @@ mod local_layers_over_images {
     fn render_with_images(
         runtime: &RuntimeCore<impl Component<Properties = ()>>,
         viewport: Rect,
-    ) -> ratatui::buffer::Buffer {
+    ) -> crate::render::buffer::Buffer {
         let mut terminal = Terminal::new(TestBackend::new(viewport.w, viewport.h)).unwrap();
         let ctx = RenderContext {
             tree: &runtime.tree,
@@ -5902,7 +5891,6 @@ mod local_layers_over_images {
             paint_glyph_caches: None,
             copy_feedback: None,
             copy_feedback_style: Style::default(),
-            extras: Default::default(),
             images: Default::default(),
         };
         terminal.draw(|f| render(f, &ctx)).unwrap();
@@ -5937,7 +5925,7 @@ mod local_layers_over_images {
         let placeholders = loop {
             let buffer = render_with_images(&runtime, viewport);
             let placeholders: Vec<_> = buffer
-                .content()
+                .content
                 .iter()
                 .filter(|cell| cell.symbol().contains('\u{10EEEE}'))
                 .map(|cell| cell.fg)
@@ -5955,7 +5943,7 @@ mod local_layers_over_images {
         assert!(
             placeholders
                 .iter()
-                .all(|&fg| fg != ratatui::style::Color::Rgb(1, 2, 3)),
+                .all(|&fg| fg != crate::render::style::Color::Rgb(1, 2, 3)),
             "the backdrop recolors foregrounds, but a placeholder's is its image id"
         );
     }
@@ -6024,7 +6012,7 @@ mod local_layers_over_images {
         let placeholders = loop {
             let buffer = render_with_images(&runtime, viewport);
             let placeholders = buffer
-                .content()
+                .content
                 .iter()
                 .filter(|cell| cell.symbol().contains('\u{10EEEE}'))
                 .count();
@@ -6076,7 +6064,7 @@ mod local_layers_over_images {
             tree,
             tree.root,
             viewport,
-            ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+            crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
             None,
         );
         assert_eq!(layer.occlusions.len(), 1, "the dialog, not its backdrop");
@@ -6345,7 +6333,7 @@ mod late_bound_amounts_over_images {
             &runtime.tree,
             runtime.tree.root,
             VIEWPORT,
-            ratatui::layout::Rect::new(0, 0, VIEWPORT.w, VIEWPORT.h),
+            crate::render::layout::Rect::new(0, 0, VIEWPORT.w, VIEWPORT.h),
             None,
         )
         .effects

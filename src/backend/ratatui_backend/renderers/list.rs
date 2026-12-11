@@ -1,5 +1,5 @@
-use ratatui::text::{Line, Span, Text as RText};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use crate::render::primitives::{Block, Clear, Paragraph};
+use crate::render::text::{Line, Span, Text as RText};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
@@ -99,7 +99,7 @@ fn list_rich_text_span_style(base: Style, span: Style) -> Style {
 struct RuleRow<'a> {
     spans: &'a [crate::style::Span],
     row_style: Style,
-    rule_style: ratatui::style::Style,
+    rule_style: crate::render::style::Style,
     width: usize,
     padding_left: usize,
     padding_right: usize,
@@ -158,7 +158,7 @@ fn resolve_symbol_style(
     row_style: Style,
     symbol_style: Option<Style>,
     contrast_policy: ContrastPolicy,
-) -> ratatui::style::Style {
+) -> crate::render::style::Style {
     let (resolved, policy) = match symbol_style {
         Some(style) => {
             let policy = style.contrast_policy.unwrap_or(ContrastPolicy::Off);
@@ -230,7 +230,7 @@ struct SpinnerSlotDraw {
 struct GutterSpanPushCtx<'v, 's> {
     left_base_style: Style,
     left_style_override: Style,
-    rs_base: ratatui::style::Style,
+    rs_base: crate::render::style::Style,
     item_spans: &'v mut Vec<Span<'s>>,
     item_spans_width: &'v mut usize,
     spinner_draws: &'v mut Vec<SpinnerSlotDraw>,
@@ -252,7 +252,7 @@ struct ListRowStateStyleInput<'a> {
 }
 
 pub(crate) struct ListRenderParams<'f, 'b, 'a> {
-    pub f: &'f mut ratatui::Frame<'b>,
+    pub f: &'f mut crate::render::Frame<'b>,
     pub items: &'a [ListItem],
     pub selected: Option<usize>,
     pub offset: usize,
@@ -300,12 +300,12 @@ pub(crate) struct ListRenderParams<'f, 'b, 'a> {
     pub disabled: bool,
     pub disabled_style: Style,
     pub rect: Rect,
-    pub rrect: ratatui::layout::Rect,
+    pub rrect: crate::render::layout::Rect,
     pub parent_integrated_v: Option<FrameIntegratedVTrack>,
     pub clip_rect: Option<Rect>,
     pub contrast_policy: ContrastPolicy,
     pub effect_phase: u64,
-    pub terminal_bg: Option<ratatui::style::Color>,
+    pub terminal_bg: Option<crate::render::style::Color>,
 }
 
 fn push_gutter_spans<'v, 's>(
@@ -1728,7 +1728,7 @@ pub(crate) fn render_list_node(
     node: &crate::core::node::Node,
     list_node: &crate::widgets::internal::ListNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     render_list_node_inner(
@@ -1750,7 +1750,7 @@ pub(crate) fn render_list_content_only(
     node: &crate::core::node::Node,
     list_node: &crate::widgets::internal::ListNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     offset_override: usize,
 ) {
     render_list_node_inner(
@@ -1772,7 +1772,7 @@ fn render_list_node_inner(
     node: &crate::core::node::Node,
     list_node: &crate::widgets::internal::ListNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
     content_only_offset: Option<usize>,
 ) {
@@ -1950,9 +1950,9 @@ fn spans_width(spans: &[Span<'_>]) -> usize {
 #[cfg(test)]
 mod tests {
     use crate::backend::terminal::Terminal;
-    use ratatui::backend::TestBackend;
-    use ratatui::buffer::Buffer;
-    use ratatui::style::Modifier;
+    use crate::backend::terminal::TestBackend;
+    use crate::render::buffer::Buffer;
+    use crate::render::style::Modifier;
 
     use super::{ListRenderParams, effective_selection_symbol_style, render_list};
     use crate::app::ContrastPolicy;
@@ -2002,8 +2002,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2056,7 +2058,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2083,8 +2085,10 @@ mod tests {
             rect,
         } = input;
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2137,7 +2141,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2186,8 +2190,10 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2240,7 +2246,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2276,8 +2282,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2330,7 +2338,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2370,8 +2378,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2424,7 +2434,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2459,8 +2469,10 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2513,7 +2525,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Wcag,
@@ -2524,7 +2536,7 @@ mod tests {
             .expect("draw");
 
         let buffer = terminal.backend().buffer();
-        let expected = ratatui::style::Color::Rgb(73, 166, 232);
+        let expected = crate::render::style::Color::Rgb(73, 166, 232);
         assert_eq!(
             buffer[(0, 0)].fg,
             expected,
@@ -2559,8 +2571,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2613,7 +2627,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2650,8 +2664,10 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2705,7 +2721,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2742,8 +2758,10 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2796,7 +2814,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2808,7 +2826,7 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let rgb = |c: Color| match c {
-            Color::Rgb(r, g, b) => ratatui::style::Color::Rgb(r, g, b),
+            Color::Rgb(r, g, b) => crate::render::style::Color::Rgb(r, g, b),
             _ => unreachable!(),
         };
         // `·Aa···B·`: the description keeps its own fill, the insets take the highlight.
@@ -2832,8 +2850,10 @@ mod tests {
             h: 3,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2886,7 +2906,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -2924,8 +2944,10 @@ mod tests {
             h: 3,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -2978,7 +3000,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3013,8 +3035,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3067,7 +3091,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3081,7 +3105,7 @@ mod tests {
         let spinner_cell = &buffer[(0, 0)];
         assert_eq!(
             spinner_cell.fg,
-            ratatui::style::Color::White,
+            crate::render::style::Color::White,
             "selected spinner should take selection fg, got {:?}",
             spinner_cell.fg
         );
@@ -3101,8 +3125,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3155,7 +3181,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::BlackOrWhite,
@@ -3170,7 +3196,7 @@ mod tests {
         assert!(
             matches!(
                 spinner_cell.fg,
-                ratatui::style::Color::White | ratatui::style::Color::Black
+                crate::render::style::Color::White | crate::render::style::Color::Black
             ),
             "contrast policy should rewrite red-on-red spinner, got {:?}",
             spinner_cell.fg
@@ -3187,8 +3213,10 @@ mod tests {
                 h: 1,
             };
             let backend = TestBackend::new(rect.w, rect.h);
-            let mut terminal =
-                Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+            let mut terminal = Terminal::fixed(
+                backend,
+                crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+            );
             terminal
                 .draw(|f| {
                     render_list(ListRenderParams {
@@ -3240,7 +3268,7 @@ mod tests {
                         disabled: false,
                         disabled_style: Style::default(),
                         rect,
-                        rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                        rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                         parent_integrated_v: None,
                         clip_rect: None,
                         contrast_policy: ContrastPolicy::Off,
@@ -3282,8 +3310,10 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3336,7 +3366,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3440,8 +3470,10 @@ mod tests {
             h: 3,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3494,7 +3526,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3527,8 +3559,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3581,7 +3615,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3612,8 +3646,10 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3666,7 +3702,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3699,8 +3735,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3753,7 +3791,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3782,8 +3820,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3836,7 +3876,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3874,8 +3914,10 @@ mod tests {
             h: 6,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -3928,7 +3970,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -3966,8 +4008,10 @@ mod tests {
             h: 6,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -4020,7 +4064,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -4049,8 +4093,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -4103,7 +4149,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -4114,8 +4160,8 @@ mod tests {
             .expect("draw");
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Yellow);
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Blue);
+        assert_eq!(buffer[(0, 0)].fg, crate::render::style::Color::Yellow);
+        assert_eq!(buffer[(0, 0)].bg, crate::render::style::Color::Blue);
     }
 
     #[test]
@@ -4129,8 +4175,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -4183,7 +4231,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -4194,7 +4242,7 @@ mod tests {
             .expect("draw");
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Blue);
+        assert_eq!(buffer[(0, 0)].bg, crate::render::style::Color::Blue);
     }
 
     #[test]
@@ -4209,7 +4257,7 @@ mod tests {
             mouse_pos: Some((0, 0)),
         });
 
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Blue);
+        assert_eq!(buffer[(0, 0)].bg, crate::render::style::Color::Blue);
     }
 
     #[test]
@@ -4224,7 +4272,7 @@ mod tests {
             mouse_pos: Some((0, 0)),
         });
 
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Blue);
+        assert_eq!(buffer[(0, 0)].bg, crate::render::style::Color::Blue);
     }
 
     #[test]
@@ -4241,7 +4289,10 @@ mod tests {
             mouse_pos: None,
         });
 
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Rgb(50, 50, 50));
+        assert_eq!(
+            buffer[(0, 0)].bg,
+            crate::render::style::Color::Rgb(50, 50, 50)
+        );
     }
 
     #[test]
@@ -4258,7 +4309,10 @@ mod tests {
                 is_hovered: false,
                 mouse_pos: None,
             });
-            assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Rgb(50, 50, 50));
+            assert_eq!(
+                buffer[(0, 0)].bg,
+                crate::render::style::Color::Rgb(50, 50, 50)
+            );
         }
     }
 
@@ -4276,7 +4330,10 @@ mod tests {
                 is_hovered: false,
                 mouse_pos: None,
             });
-            assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Rgb(50, 50, 50));
+            assert_eq!(
+                buffer[(0, 0)].fg,
+                crate::render::style::Color::Rgb(50, 50, 50)
+            );
         }
     }
 
@@ -4292,7 +4349,10 @@ mod tests {
             mouse_pos: None,
         });
 
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Rgb(100, 100, 100));
+        assert_eq!(
+            buffer[(0, 0)].bg,
+            crate::render::style::Color::Rgb(100, 100, 100)
+        );
     }
 
     #[test]
@@ -4307,7 +4367,10 @@ mod tests {
             mouse_pos: Some((0, 0)),
         });
 
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Rgb(255, 255, 255));
+        assert_eq!(
+            buffer[(0, 0)].bg,
+            crate::render::style::Color::Rgb(255, 255, 255)
+        );
     }
 
     #[test]
@@ -4322,7 +4385,10 @@ mod tests {
             mouse_pos: Some((0, 0)),
         });
 
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Rgb(255, 255, 255));
+        assert_eq!(
+            buffer[(0, 0)].bg,
+            crate::render::style::Color::Rgb(255, 255, 255)
+        );
     }
 
     #[test]
@@ -4336,8 +4402,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -4390,7 +4458,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -4401,8 +4469,8 @@ mod tests {
             .expect("draw");
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(0, 0)].fg, ratatui::style::Color::Yellow);
-        assert_eq!(buffer[(0, 0)].bg, ratatui::style::Color::Blue);
+        assert_eq!(buffer[(0, 0)].fg, crate::render::style::Color::Yellow);
+        assert_eq!(buffer[(0, 0)].bg, crate::render::style::Color::Blue);
     }
 
     #[test]
@@ -4421,8 +4489,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -4475,7 +4545,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -4486,7 +4556,7 @@ mod tests {
             .expect("draw");
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(6, 0)].fg, ratatui::style::Color::Red);
+        assert_eq!(buffer[(6, 0)].fg, crate::render::style::Color::Red);
     }
 
     #[test]
@@ -4503,8 +4573,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -4557,7 +4629,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,
@@ -4582,8 +4654,10 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -4636,7 +4710,7 @@ mod tests {
                     disabled: false,
                     disabled_style: Style::default(),
                     rect,
-                    rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+                    rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
                     parent_integrated_v: None,
                     clip_rect: None,
                     contrast_policy: ContrastPolicy::Off,

@@ -17,6 +17,8 @@ use crate::app::context::DevToolsConfig;
 use crate::app::context::{App, FocusPolicy, InlineHeight, SurfaceMode};
 use crate::app::input::convert::crossterm_events;
 use crate::app::input::runtime_dispatch::should_dispatch_text_area_tab_first;
+use crate::backend::terminal::Terminal as RatatuiTerminal;
+use crate::backend::terminal::TestBackend;
 use crate::callback::{Callback, ScopeId};
 use crate::clipboard::{ClipboardConfig, ClipboardError, ClipboardProvider};
 use crate::core::component::{Component, Context, Update};
@@ -25,6 +27,8 @@ use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, Mo
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::host::{HostEvent, HostPointer, HostSize};
 use crate::layout::LayoutEngine;
+use crate::render::buffer::Cell as RatatuiCell;
+use crate::render::primitives::Paragraph;
 use crate::runtime::RuntimeCore;
 #[cfg(feature = "terminal")]
 use crate::style::Span;
@@ -41,10 +45,6 @@ use crossterm::event::{
     KeyCode as CKeyCode, KeyEvent as CKeyEvent, KeyModifiers as CKeyModifiers,
     MouseButton as CMouseButton, MouseEvent as CMouseEvent, MouseEventKind as CMouseEventKind,
 };
-use ratatui::Terminal as RatatuiTerminal;
-use ratatui::backend::TestBackend;
-use ratatui::buffer::Cell as RatatuiCell;
-use ratatui::widgets::Paragraph;
 
 struct RunnerKeymapSmoke;
 
@@ -399,14 +399,14 @@ fn termina_runtime_refresh_ignores_equal_resolved_colors() {
 #[test]
 fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
     let mut terminal = RatatuiTerminal::new(TestBackend::new(6, 1)).unwrap();
-    let draw = |frame: &mut ratatui::Frame<'_>| {
+    let draw = |frame: &mut crate::render::Frame<'_>| {
         frame.render_widget(Paragraph::new("ok"), frame.area());
     };
     terminal.draw(draw).unwrap();
 
     let overwritten = RatatuiCell::new("x");
     let updates: Vec<_> = (0..6).map(|x| (x, 0, &overwritten)).collect();
-    ratatui::backend::Backend::draw(terminal.backend_mut(), updates.into_iter()).unwrap();
+    crate::backend::terminal::Backend::draw(terminal.backend_mut(), updates.into_iter()).unwrap();
     assert_eq!(
         terminal.backend().buffer().cell((5, 0)).unwrap().symbol(),
         "x"
@@ -433,12 +433,12 @@ fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
         " "
     );
 
-    let draw_noncharacter = |frame: &mut ratatui::Frame<'_>| {
+    let draw_noncharacter = |frame: &mut crate::render::Frame<'_>| {
         frame.render_widget(Paragraph::new("\u{fdd0}"), frame.area());
     };
     terminal.draw(draw_noncharacter).unwrap();
     let updates: Vec<_> = (0..6).map(|x| (x, 0, &overwritten)).collect();
-    ratatui::backend::Backend::draw(terminal.backend_mut(), updates.into_iter()).unwrap();
+    crate::backend::terminal::Backend::draw(terminal.backend_mut(), updates.into_iter()).unwrap();
 
     super::terminal_loop::invalidate_previous_frame(&mut terminal);
     terminal.draw(draw_noncharacter).unwrap();
@@ -532,7 +532,7 @@ fn set_inline_viewport<C: Component>(runner: &mut AppRunner<C>, y: u16, height: 
     runner.surface = super::SurfaceDriver::new(SurfaceMode::InlineEphemeral {
         height: InlineHeight::Fixed(height),
     });
-    runner.set_viewport_metrics(ratatui::layout::Rect {
+    runner.set_viewport_metrics(crate::render::layout::Rect {
         x: 0,
         y,
         width: 80,
@@ -16277,7 +16277,8 @@ fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
         // Paint into a fixed viewport anchored at a non-zero terminal row (y = 6)
         // to verify inline frame-origin translation paints the popup in the right rows.
         let backend = TestBackend::new(80, 20);
-        let mut terminal = RatatuiTerminal::fixed(backend, ratatui::layout::Rect::new(0, 6, 80, 9));
+        let mut terminal =
+            RatatuiTerminal::fixed(backend, crate::render::layout::Rect::new(0, 6, 80, 9));
         let join_index =
             crate::backend::ratatui_backend::render::build_join_index(&runner.core.tree);
         let scrollbar_metrics_cache = RefCell::new(Default::default());
@@ -16313,7 +16314,6 @@ fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
             paint_glyph_caches: None,
             copy_feedback: None,
             copy_feedback_style: Style::default(),
-            extras: Default::default(),
             images: Default::default(),
         };
         terminal

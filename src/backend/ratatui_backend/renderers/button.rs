@@ -1,5 +1,5 @@
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use crate::render::primitives::{Block, Borders, Clear, Paragraph};
+use crate::render::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use crate::backend::ratatui_backend::common::{
@@ -38,12 +38,12 @@ pub(crate) struct ButtonRenderCtx {
 }
 
 pub(crate) fn render_button(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     label: &str,
     icon: Option<&str>,
     shortcut: Option<&str>,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: ButtonRenderCtx,
 ) {
     let ButtonRenderCtx {
@@ -434,9 +434,9 @@ fn build_button_spans(
 /// reversed. A button with no opaque fill, or too narrow to keep `content` cells beside the caps,
 /// keeps square ends.
 fn draw_caps(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     cap: CapStyle,
     behind: Color,
     s: Style,
@@ -451,7 +451,7 @@ fn draw_caps(
     if rect.w < content.max(1).saturating_add(2) {
         return rect;
     }
-    let cap_style = ratatui::style::Style {
+    let cap_style = crate::render::style::Style {
         fg: Some(fill),
         bg: (behind != Color::Reset)
             .then(|| crate::backend::ratatui_backend::common::to_ratatui_color(behind)),
@@ -464,7 +464,7 @@ fn draw_caps(
             let (Ok(cx), Ok(cy)) = (u16::try_from(x), u16::try_from(y)) else {
                 continue;
             };
-            let position = ratatui::layout::Position { x: cx, y: cy };
+            let position = crate::render::layout::Position { x: cx, y: cy };
             if !rrect.contains(position) {
                 continue;
             }
@@ -484,14 +484,14 @@ fn draw_caps(
 
 /// The color a filled button visibly paints: its background, or its foreground when reversed.
 /// `None` when that is transparent, the backdrop, or the terminal default.
-fn visible_fill(s: Style) -> Option<ratatui::style::Color> {
+fn visible_fill(s: Style) -> Option<crate::render::style::Color> {
     let resolved = to_ratatui_style(s);
     let reversed = resolved
         .add_modifier
-        .contains(ratatui::style::Modifier::REVERSED)
+        .contains(crate::render::style::Modifier::REVERSED)
         && !resolved
             .sub_modifier
-            .contains(ratatui::style::Modifier::REVERSED);
+            .contains(crate::render::style::Modifier::REVERSED);
     let fill = if reversed {
         resolved.fg
     } else if style_paints_bg(s) {
@@ -499,7 +499,7 @@ fn visible_fill(s: Style) -> Option<ratatui::style::Color> {
     } else {
         None
     };
-    fill.filter(|color| *color != ratatui::style::Color::Reset)
+    fill.filter(|color| *color != crate::render::style::Color::Reset)
 }
 
 /// Columns the button's icon, label and shortcut take with their gaps.
@@ -543,7 +543,7 @@ pub(crate) fn render_button_node(
     node_id: NodeId,
     node: &crate::widgets::internal::ButtonNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused;
@@ -591,10 +591,10 @@ pub(crate) fn render_button_node(
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-    use ratatui::buffer::Buffer;
-    use ratatui::style::Color as RColor;
+    use crate::backend::terminal::Terminal;
+    use crate::backend::terminal::TestBackend;
+    use crate::render::buffer::Buffer;
+    use crate::render::style::Color as RColor;
 
     use super::{ButtonRenderCtx, render_button};
     use crate::app::ContrastPolicy;
@@ -615,7 +615,7 @@ mod tests {
 
             terminal
                 .draw(|f| {
-                    let rrect = ratatui::layout::Rect {
+                    let rrect = crate::render::layout::Rect {
                         x: 0,
                         y: 0,
                         width: 8,
@@ -719,7 +719,7 @@ mod tests {
                     None,
                     None,
                     rect,
-                    ratatui::layout::Rect::new(0, 0, width, 1),
+                    crate::render::layout::Rect::new(0, 0, width, 1),
                     ctx,
                 );
             })
@@ -832,7 +832,7 @@ mod tests {
                         None,
                         None,
                         rect,
-                        ratatui::layout::Rect::new(0, 0, 5, 1),
+                        crate::render::layout::Rect::new(0, 0, 5, 1),
                         ButtonRenderCtx {
                             icon_style: Style::default(),
                             icon_gap: 0,
@@ -907,7 +907,7 @@ mod tests {
                         w: 10,
                         h: 1,
                     },
-                    ratatui::layout::Rect {
+                    crate::render::layout::Rect {
                         x: 0,
                         y: 0,
                         width: 10,

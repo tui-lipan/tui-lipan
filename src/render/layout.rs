@@ -41,6 +41,23 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
+    pub const ZERO: Self = Self::new(0, 0, 0, 0);
+    pub fn area(self) -> u32 {
+        u32::from(self.width) * u32::from(self.height)
+    }
+    pub fn intersects(self, other: Self) -> bool {
+        !self.intersection(other).is_empty()
+    }
+    pub fn union(self, other: Self) -> Self {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        Self::new(
+            x,
+            y,
+            self.right().max(other.right()) - x,
+            self.bottom().max(other.bottom()) - y,
+        )
+    }
     pub const fn new(x: u16, y: u16, width: u16, height: u16) -> Self {
         Self {
             x,
@@ -69,6 +86,10 @@ impl Rect {
     }
     pub fn contains(self, point: Position) -> bool {
         (self.x..self.right()).contains(&point.x) && (self.y..self.bottom()).contains(&point.y)
+    }
+    pub fn positions(self) -> impl Iterator<Item = Position> {
+        (self.y..self.bottom())
+            .flat_map(move |y| (self.x..self.right()).map(move |x| Position::new(x, y)))
     }
     pub fn intersection(self, other: Self) -> Self {
         let x = self.x.max(other.x);

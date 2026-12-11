@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ratatui::widgets::Block;
+use crate::render::primitives::Block;
 
 use crate::backend::ratatui_backend::common::{
     apply_effect_style_clipped, border_horizontal_char, border_tabs_title_line,
@@ -22,12 +22,12 @@ pub(crate) struct VStackRenderCtx<'a> {
 }
 
 pub(crate) fn render_vstack(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &StackProps,
     tab_titles: &[RichText],
     active_tab: usize,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: VStackRenderCtx<'_>,
 ) {
     let VStackRenderCtx {
@@ -66,7 +66,7 @@ pub(crate) fn render_vstack(
                 );
 
                 if let Some(prefix) = title_prefix {
-                    use ratatui::text::Span;
+                    use crate::render::text::Span;
                     let prefix_style =
                         to_ratatui_style_with_terminal_bg(active_tab_style, terminal_bg);
                     let prefix_span = Span::styled(prefix.to_string(), prefix_style);
@@ -94,10 +94,10 @@ pub(crate) struct GridRenderCtx {
 }
 
 pub(crate) fn render_grid(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &GridProps,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: GridRenderCtx,
 ) {
     let GridRenderCtx {
@@ -123,10 +123,10 @@ pub(crate) fn render_grid(
 }
 
 pub(crate) fn render_hstack(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &StackProps,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_rect: Option<Rect>,
     terminal_bg: Option<Color>,
 ) {
@@ -149,12 +149,12 @@ pub(crate) fn render_hstack(
 }
 
 pub(crate) fn render_zstack_center(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     style: &Style,
     rect: Rect,
-    _rrect: ratatui::layout::Rect,
+    _rrect: crate::render::layout::Rect,
     clip_rect: Option<Rect>,
-    terminal_bg: Option<ratatui::style::Color>,
+    terminal_bg: Option<crate::render::style::Color>,
 ) {
     if style_uses_backdrop_bg(*style) {
         clear_fg_preserve_bg_clipped(f, rect, clip_rect);

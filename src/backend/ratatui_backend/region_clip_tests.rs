@@ -80,7 +80,7 @@ fn pane_backend() -> (crate::TestBackend<Pane>, Rc<RefCell<TerminalScreen>>) {
     (backend, screen)
 }
 
-fn full_render(backend: &crate::TestBackend<Pane>) -> ratatui::buffer::Buffer {
+fn full_render(backend: &crate::TestBackend<Pane>) -> crate::render::buffer::Buffer {
     render_to_buffer_with_interaction(
         &backend.runner.core.tree,
         viewport(),
@@ -141,7 +141,7 @@ fn a_one_row_clip_reproduces_that_row_of_a_full_render() {
     // the right answer for that row while painting everything. A row the region excluded should
     // still hold the default the buffer started with, which for a populated terminal differs from
     // what a full render puts there.
-    let blank = ratatui::buffer::Cell::default();
+    let blank = crate::render::buffer::Cell::default();
     let untouched: Vec<u16> = (0..ROWS)
         .filter(|&other| other != row)
         .filter(|&other| (0..COLS).all(|col| patched[(col, other)] == blank))
@@ -175,10 +175,10 @@ fn seeding_only_the_damaged_row_reproduces_a_full_render() {
         .find(|&row| (0..COLS).any(|col| before[(col, row)] != expected[(col, row)]))
         .expect("the rewrite moved a row");
 
-    let mut poison = ratatui::buffer::Cell::default();
+    let mut poison = crate::render::buffer::Cell::default();
     poison.set_symbol("\u{2593}");
     let seed_row = before.clone();
-    let seed = |buf: &mut ratatui::buffer::Buffer| {
+    let seed = |buf: &mut crate::render::buffer::Buffer| {
         for y in 0..ROWS {
             for x in 0..COLS {
                 if y == row {

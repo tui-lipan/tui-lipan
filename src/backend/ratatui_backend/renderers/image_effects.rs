@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use ratatui::style::Color as RColor;
+use crate::render::style::Color as RColor;
 
 use crate::backend::ratatui_backend::common::{
     apply_effect_style_clipped, apply_visual_effects_over_backdrop, from_ratatui_color,
@@ -24,7 +24,7 @@ use crate::style::{ColorTransform, Rect, Style, VisualEffect};
 pub(crate) fn image_mask_holes(
     effects: &[VisualEffect],
     ctx: crate::style::EffectPrepareContext,
-) -> Vec<ratatui::layout::Rect> {
+) -> Vec<crate::render::layout::Rect> {
     use crate::backend::ratatui_backend::common::strip_effect_wrappers;
     let mut holes = Vec::new();
     for effect in effects {
@@ -66,7 +66,7 @@ fn hidden_image_spans(
 
 #[cfg(feature = "terminal-images")]
 fn append_mask_holes(
-    holes: &mut Vec<ratatui::layout::Rect>,
+    holes: &mut Vec<crate::render::layout::Rect>,
     effect: &VisualEffect,
     mask: &crate::CellMask,
     bounds: Rect,
@@ -90,7 +90,7 @@ fn append_mask_holes(
                 index
             } else {
                 let index = holes.len();
-                holes.push(ratatui::layout::Rect::new(span.0, top, span.1, 1));
+                holes.push(crate::render::layout::Rect::new(span.0, top, span.1, 1));
                 index
             };
             current.insert(span, index);
@@ -101,8 +101,8 @@ fn append_mask_holes(
 
 thread_local! {
     /// One cell that passes are replayed on to recolor a pixel.
-    static REPLAY_TERMINAL: RefCell<Option<ratatui::Terminal<ratatui::backend::TestBackend>>> =
-        const { RefCell::new(None) };
+    static REPLAY_BUFFER: RefCell<crate::render::buffer::Buffer> =
+        RefCell::new(crate::render::buffer::Buffer::empty(crate::render::layout::Rect::new(0,0,1,1)));
 }
 
 /// A pass the node `node` will run over `backdrop.rect` once its turn in the layer comes.
@@ -117,7 +117,7 @@ pub(crate) struct PendingImageEffect {
 #[derive(Default)]
 pub(crate) struct PendingImageLayer {
     pub(crate) effects: Vec<PendingImageEffect>,
-    pub(crate) occlusions: Vec<(NodeId, ratatui::layout::Rect)>,
+    pub(crate) occlusions: Vec<(NodeId, crate::render::layout::Rect)>,
     pub(crate) draws_images: bool,
 }
 
@@ -185,13 +185,9 @@ impl ReplayedEffect {
     /// The color a cell background of `rgb` ends up after the pass.
     pub(crate) fn apply_rgb(&self, rgb: (u8, u8, u8)) -> (u8, u8, u8) {
         let terminal_bg = self.0.terminal_bg;
-        REPLAY_TERMINAL.with(|slot| {
+        REPLAY_BUFFER.with(|slot| {
             let mut slot = slot.borrow_mut();
-            let terminal = slot.get_or_insert_with(|| {
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1))
-                    .expect("a test backend cannot fail")
-            });
-            let mut frame = terminal.get_frame();
+            let mut frame = crate::render::Frame::new(&mut slot);
             let cell = &mut frame.buffer_mut()[(0, 0)];
             cell.reset();
             cell.bg = RColor::Rgb(rgb.0, rgb.1, rgb.2);
@@ -361,7 +357,7 @@ mod tests {
             &[VisualEffect::Custom(Arc::new(HideAll))],
             crate::style::EffectPrepareContext::new(bounds),
         );
-        assert_eq!(holes, vec![ratatui::layout::Rect::new(0, 0, 3, 2)]);
+        assert_eq!(holes, vec![crate::render::layout::Rect::new(0, 0, 3, 2)]);
     }
 
     #[test]

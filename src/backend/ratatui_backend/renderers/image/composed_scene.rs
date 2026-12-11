@@ -11,7 +11,7 @@ struct SpanId {
 #[derive(Default)]
 struct PaintExtent {
     partial: bool,
-    regions: Vec<ratatui::layout::Rect>,
+    regions: Vec<crate::render::layout::Rect>,
 }
 
 thread_local! {
@@ -237,7 +237,7 @@ fn preserve_unpainted(
     draw: &PreparedKittyDraw<'_>,
     active: &Placements,
     next: &mut Placements,
-    regions: &[ratatui::layout::Rect],
+    regions: &[crate::render::layout::Rect],
 ) {
     let mut damage = regions.to_vec();
     // Explicit regions include repainted-but-unchanged cells. Outgoing cells and staged spans
@@ -245,11 +245,11 @@ fn preserve_unpainted(
     damage.extend(
         draw.cells
             .iter()
-            .map(|(x, y, _)| ratatui::layout::Rect::new(*x, *y, 1, 1)),
+            .map(|(x, y, _)| crate::render::layout::Rect::new(*x, *y, 1, 1)),
     );
     damage.extend(next.values().filter_map(|p| p.geometry).map(|geometry| {
         let (left, right, y) = geometry.span;
-        ratatui::layout::Rect::new(left, y, right - left, 1)
+        crate::render::layout::Rect::new(left, y, right - left, 1)
     }));
     for (key, placement) in active {
         if next.contains_key(key) {

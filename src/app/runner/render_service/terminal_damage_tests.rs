@@ -22,10 +22,10 @@ use crate::app::presentation::RetainedFrame;
 use std::cell::{Cell as StdCell, RefCell};
 use std::rc::Rc;
 
-use ratatui::Terminal;
-use ratatui::backend::{Backend, TestBackend};
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Position, Rect as RatatuiRect};
+use crate::backend::terminal::Terminal;
+use crate::backend::terminal::{Backend, TestBackend};
+use crate::render::buffer::Buffer;
+use crate::render::layout::{Position, Rect as RatatuiRect};
 
 use super::AppRunner;
 use super::row_damage::{DamageRejection, RowDamagePlan, patch_area, patch_rows};
@@ -2254,7 +2254,7 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             image_overlay == 19,
             "the declarative order must oppose the real portal paint order"
         );
-        let area = ratatui::layout::Rect::new(0, 0, COLS, ROWS);
+        let area = crate::render::layout::Rect::new(0, 0, COLS, ROWS);
         let holes = crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
             tree, owner.id, area,
         );
@@ -2269,10 +2269,10 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
         );
         let expected = if image_overlay == 19 {
             vec![
-                ratatui::layout::Rect::new(0, 0, COLS, 1),
-                ratatui::layout::Rect::new(0, ROWS - 1, COLS, 1),
-                ratatui::layout::Rect::new(0, 1, 1, ROWS - 2),
-                ratatui::layout::Rect::new(COLS - 1, 1, 1, ROWS - 2),
+                crate::render::layout::Rect::new(0, 0, COLS, 1),
+                crate::render::layout::Rect::new(0, ROWS - 1, COLS, 1),
+                crate::render::layout::Rect::new(0, 1, 1, ROWS - 2),
+                crate::render::layout::Rect::new(COLS - 1, 1, 1, ROWS - 2),
             ]
         } else {
             Vec::new()
@@ -2307,12 +2307,12 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
     }
     if matches!(image_overlay, 1 | 6) {
         let painted: Vec<_> = (0..ROWS)
-            .filter(|&y| rendered[(5, y)].bg == ratatui::style::Color::Red)
+            .filter(|&y| rendered[(5, y)].bg == crate::render::style::Color::Red)
             .collect();
         let rows = painted.len() as u16;
         assert_native_regions_miss(
             &output,
-            ratatui::layout::Rect::new(5, *painted.first().unwrap(), 5, rows),
+            crate::render::layout::Rect::new(5, *painted.first().unwrap(), 5, rows),
         );
     }
     if matches!(image_overlay, 14 | 17 | 18) {
@@ -2348,8 +2348,8 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
 
 /// Native placements of a picture at the origin on 10x20 cells must leave `cells` uncovered.
 #[cfg(feature = "terminal-images")]
-fn assert_native_regions_miss(output: &str, cells: ratatui::layout::Rect) {
-    let covered = ratatui::layout::Rect::new(
+fn assert_native_regions_miss(output: &str, cells: crate::render::layout::Rect) {
+    let covered = crate::render::layout::Rect::new(
         cells.x * 10,
         cells.y * 20,
         cells.width * 10,
@@ -2367,7 +2367,7 @@ fn assert_native_regions_miss(output: &str, cells: ratatui::layout::Rect) {
                 .parse()
                 .unwrap()
         };
-        let region = ratatui::layout::Rect::new(key("x="), key("y="), key("w="), key("h="));
+        let region = crate::render::layout::Rect::new(key("x="), key("y="), key("w="), key("h="));
         assert!(!region.intersects(covered), "{command} covers the overlay");
         regions += 1;
     }
@@ -3225,7 +3225,7 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
     use crate::app::interaction_state::{DirtyLevel, DirtyTracker};
     use crate::app::{CursorTrail, CursorTrailFill, CursorTrailTrigger};
 
-    const TRAIL: ratatui::style::Color = ratatui::style::Color::Rgb(255, 0, 0);
+    const TRAIL: crate::render::style::Color = crate::render::style::Color::Rgb(255, 0, 0);
     const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
     for fill in [CursorTrailFill::Solid, CursorTrailFill::Tint] {
         let mut harness = build(
@@ -3726,18 +3726,38 @@ fn mouse_dispatch_quiets_the_focused_caret_s_jump_only_for_input_inside_it() {
     );
 }
 
+fn decorations(
+    frame: &RetainedFrame,
+    y: u16,
+) -> Vec<(
+    usize,
+    Option<crate::capture::UnderlineStyle>,
+    crate::style::Color,
+    Option<crate::host::Hyperlink>,
+)> {
+    frame
+        .cell_grid()
+        .row(y)
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let underline = c.modifiers().underline;
+            (underline.is_some() || c.hyperlink().is_some())
+                .then(|| (i, underline, c.underline_color(), c.hyperlink().cloned()))
+        })
+        .collect()
+}
+
 /// Underlines and links a terminal is not sent follow the rows they are on, through every kind of
 /// partial paint. Each is held to a full one where it is drawn.
 #[test]
 fn partial_paints_keep_what_a_terminal_is_not_sent() {
-    let row = |frame: &RetainedFrame, y: u16| frame.extras().row(y).to_vec();
     let decorated = b"\x1b[?25l\x1b[H\x1b[4:3;58;5;1mcurly\x1b[0m\r\n\
         \x1b]8;;https://e.com\x1b\\link\x1b]8;;\x1b\\\r\nplain";
     let mut harness = build(PaneCfg::new(), decorated);
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let painted = harness.runner.presentation.frame.clone().unwrap();
-    assert!(!row(&painted, 0).is_empty() && !row(&painted, 1).is_empty());
+    assert!(!decorations(&painted, 0).is_empty() && !decorations(&painted, 1).is_empty());
 
     for (change, rows) in [
         // The shape alone, which is all a terminal would not notice.
@@ -3766,7 +3786,7 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
         );
         let after = harness.runner.presentation.frame.clone().unwrap();
         for y in 0..3 {
-            let changed = row(&after, y) != row(&before, y);
+            let changed = decorations(&after, y) != decorations(&before, y);
             assert_eq!(changed, rows.contains(&y), "row {y} of {rows:?}");
         }
     }
@@ -3802,9 +3822,9 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
                 .unwrap();
         });
     for y in 1..ROWS - 1 {
-        assert_eq!(scrolled.extras().row(y - 1), painted.extras().row(y));
+        assert_eq!(decorations(&scrolled, y - 1), decorations(&painted, y));
     }
-    assert!(painted.extras().row(1).len() == 5 && painted.extras().row(2).len() == 4);
+    assert!(decorations(&painted, 1).len() == 5 && decorations(&painted, 2).len() == 4);
 }
 
 /// Until a host says a frame shows, its changes and its terminals' tokens are part of the next.
@@ -3819,7 +3839,7 @@ fn a_frame_waits_for_the_host_to_show_it() {
         let painted = runner.with_render_context(&StdCell::new(None), |ctx| {
             crate::backend::ratatui_backend::capture_render::paint_offscreen(frame_area(), ctx)
         });
-        runner.presentation.painted(&painted.buffer, painted.extras);
+        runner.presentation.painted(&painted.buffer);
         runner
             .presentation
             .hold_tokens(vec![crate::widgets::PresentedTerminal {
@@ -3907,12 +3927,12 @@ fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
                 }
                 None => {
                     let buffer = terminal.draw(|f| render(f, ctx)).unwrap().clone();
-                    Some((buffer, ctx.extras.take()))
+                    Some(buffer)
                 }
             });
         harness.runner.presentation.frame = frame;
-        if let Some((buffer, extras)) = painted {
-            harness.runner.presentation.painted(&buffer, extras);
+        if let Some(buffer) = painted {
+            harness.runner.presentation.painted(&buffer);
         }
         let images = harness.runner.images.clone();
         harness.runner.presentation.take_images(&images);

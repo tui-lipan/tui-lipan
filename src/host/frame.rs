@@ -3,13 +3,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use ratatui::buffer::{Buffer, Cell, CellDiffOption};
-use ratatui::style::Modifier;
-use unicode_width::UnicodeWidthStr;
+use crate::render::buffer::{Buffer, Cell};
+use crate::render::style::Modifier;
 
-use crate::backend::ratatui_backend::cell_extras::{CellExtra, CellExtras};
 use crate::backend::ratatui_backend::common::from_ratatui_color;
-use crate::capture::{CellModifiers, CursorShape, UnderlineStyle};
+use crate::capture::{CellModifiers, CursorShape};
 use crate::core::node::NodeId;
 use crate::style::Color;
 
@@ -265,8 +263,6 @@ pub enum PresentOutcome {
 #[derive(Clone, Copy)]
 pub struct CellGrid<'a> {
     cells: &'a Buffer,
-    extras: &'a CellExtras,
-    transparent: Option<&'a [bool]>,
 }
 
 impl std::fmt::Debug for CellGrid<'_> {
@@ -279,24 +275,8 @@ impl std::fmt::Debug for CellGrid<'_> {
 }
 
 impl<'a> CellGrid<'a> {
-    pub(crate) fn new(cells: &'a Buffer, extras: &'a CellExtras) -> Self {
-        Self {
-            cells,
-            extras,
-            transparent: None,
-        }
-    }
-
-    pub(crate) fn with_transparency(
-        cells: &'a Buffer,
-        extras: &'a CellExtras,
-        transparent: Option<&'a [bool]>,
-    ) -> Self {
-        Self {
-            cells,
-            extras,
-            transparent,
-        }
+    pub(crate) fn new(cells: &'a Buffer) -> Self {
+        Self { cells }
     }
 
     /// Columns.
@@ -323,13 +303,6 @@ impl<'a> CellGrid<'a> {
                 .content
                 .get(start..start + width)
                 .unwrap_or_default(),
-            transparent: self
-                .transparent
-                .and_then(|flags| flags.get(start..start + width)),
-            extras: self.extras.row(area.y.saturating_add(row)),
-            left: area.x,
-            column: 0,
-            covered: 0,
         }
     }
 
@@ -340,11 +313,12 @@ impl<'a> CellGrid<'a> {
     }
 
     /// The cell at `column` of `row`, if both are inside.
-    ///
-    /// Reads the row up to the cell, since a wide glyph to its left may cover it. Read whole rows
-    /// with [`Self::row`].
     pub fn cell(&self, column: u16, row: u16) -> Option<CellRef<'a>> {
-        self.row(row).nth(usize::from(column))
+        let area = self.cells.area;
+        let cell = self
+            .cells
+            .cell((area.x.checked_add(column)?, area.y.checked_add(row)?))?;
+        Some(CellRef { cell })
     }
 }
 
@@ -352,13 +326,6 @@ impl<'a> CellGrid<'a> {
 #[derive(Clone, Debug)]
 pub struct CellRow<'a> {
     cells: &'a [Cell],
-    transparent: Option<&'a [bool]>,
-    /// The row's extras from `column` on.
-    extras: &'a [(u16, CellExtra)],
-    left: u16,
-    column: u16,
-    /// Columns still covered by a wide glyph to the left.
-    covered: u16,
 }
 
 impl<'a> Iterator for CellRow<'a> {
@@ -368,46 +335,7 @@ impl<'a> Iterator for CellRow<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let (cell, rest) = self.cells.split_first()?;
         self.cells = rest;
-        let transparent = match self.transparent {
-            Some(flags) => match flags.split_first() {
-                Some((&flag, rest)) => {
-                    self.transparent = Some(rest);
-                    flag
-                }
-                None => false,
-            },
-            None => false,
-        };
-        let x = self.left.saturating_add(self.column);
-        self.column += 1;
-        let extra = match self.extras.split_first() {
-            Some(((at, extra), rest)) if *at == x => {
-                self.extras = rest;
-                Some(extra)
-            }
-            _ => None,
-        };
-        let width = if self.covered > 0 {
-            self.covered -= 1;
-            0
-        } else if transparent {
-            1
-        } else {
-            match cell_width(cell) {
-                0 | 1 => 1,
-                wide => {
-                    let rest = u16::try_from(rest.len()).unwrap_or(u16::MAX);
-                    self.covered = (wide - 1).min(rest);
-                    self.covered + 1
-                }
-            }
-        };
-        Some(CellRef {
-            cell,
-            extra,
-            width,
-            transparent,
-        })
+        Some(CellRef { cell })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -417,28 +345,10 @@ impl<'a> Iterator for CellRow<'a> {
 
 impl ExactSizeIterator for CellRow<'_> {}
 
-/// Columns the glyph in `cell` covers, as Ratatui lays it out.
-#[inline]
-pub(crate) fn cell_width(cell: &Cell) -> u16 {
-    if let CellDiffOption::ForcedWidth(width) = cell.diff_option {
-        return width.get();
-    }
-    let symbol = cell.symbol();
-    if symbol.len() == 1 {
-        return 1;
-    }
-    // The two halfwidth sound marks combine in Unicode and stand alone in a cell grid.
-    let marks = symbol.chars().filter(|c| matches!(c, 'ﾞ' | 'ﾟ')).count();
-    u16::try_from(symbol.width() + marks).unwrap_or(u16::MAX)
-}
-
 /// One cell of a [`CellGrid`].
 #[derive(Clone, Copy)]
 pub struct CellRef<'a> {
     cell: &'a Cell,
-    extra: Option<&'a CellExtra>,
-    width: u16,
-    transparent: bool,
 }
 
 impl<'a> CellRef<'a> {
@@ -457,13 +367,13 @@ impl<'a> CellRef<'a> {
     /// this cell.
     #[inline]
     pub fn width(&self) -> u16 {
-        self.width
+        self.cell.width()
     }
 
     /// Whether a wide glyph to the left covers this cell.
     #[inline]
     pub fn is_continuation(&self) -> bool {
-        self.width == 0
+        self.cell.width() == 0
     }
 
     /// Whether this cell is unpainted and shows what is beneath the surface.
@@ -474,7 +384,7 @@ impl<'a> CellRef<'a> {
     /// base surface.
     #[inline]
     pub fn is_transparent(&self) -> bool {
-        self.transparent
+        self.cell.transparent
     }
 
     /// Foreground color, as the app or program named it.
@@ -492,11 +402,7 @@ impl<'a> CellRef<'a> {
     /// Underline color. [`Color::Reset`] is the color of the text.
     #[inline]
     pub fn underline_color(&self) -> Color {
-        from_ratatui_color(
-            self.extra
-                .and_then(|extra| extra.underline_color)
-                .unwrap_or(self.cell.underline_color),
-        )
+        self.cell.underline_color.into()
     }
 
     /// Bold, italic and so on, with the underline's shape.
@@ -507,11 +413,9 @@ impl<'a> CellRef<'a> {
             bold: modifier.contains(Modifier::BOLD),
             dim: modifier.contains(Modifier::DIM),
             italic: modifier.contains(Modifier::ITALIC),
-            underline: modifier.contains(Modifier::UNDERLINED).then(|| {
-                self.extra
-                    .and_then(|extra| extra.underline)
-                    .unwrap_or(UnderlineStyle::Single)
-            }),
+            underline: modifier
+                .contains(Modifier::UNDERLINED)
+                .then_some(self.cell.underline),
             reverse: modifier.contains(Modifier::REVERSED),
             strikethrough: modifier.contains(Modifier::CROSSED_OUT),
             hidden: modifier.contains(Modifier::HIDDEN),
@@ -521,16 +425,16 @@ impl<'a> CellRef<'a> {
     /// The link a program in a terminal pane made this cell part of.
     #[inline]
     pub fn hyperlink(&self) -> Option<&'a Hyperlink> {
-        self.extra?.link.as_ref()
+        self.cell.link.as_deref()
     }
 }
 
 impl PartialEq for CellRef<'_> {
     /// Whether the two cells look the same and belong to the same link.
     fn eq(&self, other: &Self) -> bool {
-        self.transparent == other.transparent
+        self.is_transparent() == other.is_transparent()
             && self.symbol() == other.symbol()
-            && self.width == other.width
+            && self.width() == other.width()
             && self.cell.fg == other.cell.fg
             && self.cell.bg == other.cell.bg
             && self.underline_color() == other.underline_color()
@@ -544,9 +448,9 @@ impl Eq for CellRef<'_> {}
 impl std::fmt::Debug for CellRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CellRef")
-            .field("transparent", &self.transparent)
+            .field("transparent", &self.is_transparent())
             .field("symbol", &self.symbol())
-            .field("width", &self.width)
+            .field("width", &self.width())
             .field("fg", &self.fg())
             .field("bg", &self.bg())
             .field("underline_color", &self.underline_color())

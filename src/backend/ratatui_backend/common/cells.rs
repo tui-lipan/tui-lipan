@@ -1,9 +1,9 @@
-use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::Rect as RRect;
-use ratatui::style::{Color as RColor, Style as RStyle};
+use crate::render::buffer::{Buffer, Cell};
+use crate::render::layout::Rect as RRect;
+use crate::render::style::{Color as RColor, Style as RStyle};
 
 use crate::app::ContrastPolicy;
-use crate::backend::ratatui_backend::cell_extras::{clear_modifiers, replacing_extras};
+use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
 use crate::style::{Color, EffectCell, Rect, Style};
 
 use super::colors::to_ratatui_color;
@@ -146,7 +146,6 @@ pub(super) fn resolve_style_for_cell(
             .bg
             .or_else(|| (cell_bg != RColor::Reset).then_some(cell_bg));
         out.underline_color = backdrop.and_then(|bg| blend_paint_over_ratatui(underline, bg));
-        out = replacing_extras(out, style.underline.is_some());
     }
 
     out
@@ -195,7 +194,7 @@ pub(crate) fn draw_cell_clipped(
 }
 
 pub(crate) fn fill_rect_clipped(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     style: RStyle,
     clip_rect: Option<Rect>,
@@ -237,7 +236,7 @@ pub(crate) fn fill_rect_clipped(
 }
 
 pub(crate) fn fill_rect_clipped_style(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     style: Style,
     clip_rect: Option<Rect>,
@@ -280,7 +279,7 @@ pub(crate) fn fill_rect_clipped_style(
 }
 
 pub(crate) fn clear_fg_preserve_bg_clipped(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     clip_rect: Option<Rect>,
 ) {
@@ -305,10 +304,7 @@ pub(crate) fn clear_fg_preserve_bg_clipped(
                 cell.fg = RColor::Reset;
                 clear_modifiers(cell);
                 cell.underline_color = RColor::Reset;
-                #[allow(deprecated)]
-                {
-                    cell.skip = false;
-                }
+                cell.output = crate::render::buffer::Output::Normal;
             }
         }
     }
@@ -356,7 +352,7 @@ impl BufferSnapshot {
 }
 
 pub(crate) fn snapshot_buffer_rect(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     clip_rect: Option<Rect>,
 ) -> Option<BufferSnapshot> {

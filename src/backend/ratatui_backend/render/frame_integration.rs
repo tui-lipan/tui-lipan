@@ -8,7 +8,7 @@ use super::RenderState;
 pub(crate) fn scroll_view_clip_rect(
     tree: &NodeTree,
     mut parent_id: Option<NodeId>,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
 ) -> Option<Rect> {
     let mut clip: Option<Rect> = None;
 

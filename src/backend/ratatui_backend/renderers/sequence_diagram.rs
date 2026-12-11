@@ -1,4 +1,4 @@
-use ratatui::widgets::Borders;
+use crate::render::primitives::Borders;
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_style,
@@ -13,7 +13,7 @@ use crate::widgets::{
 };
 
 pub(crate) fn render_sequence_diagram(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &SequenceDiagramNode,
     theme: &Theme,
     rect: Rect,
@@ -291,7 +291,7 @@ impl PatchOpt for Style {
 }
 
 struct PaintCtx<'a, 'b, 'c> {
-    f: &'a mut ratatui::Frame<'b>,
+    f: &'a mut crate::render::Frame<'b>,
     clip: &'c ClipBounds,
     bounds: &'c ClipBounds,
 }
@@ -447,7 +447,7 @@ struct ParticipantPaint<'a> {
     label: &'a str,
     border_style: crate::style::BorderStyle,
     structural_glyphs: RenderStructuralGlyphs,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 }
 
 fn draw_participant(paint: &mut PaintCtx<'_, '_, '_>, participant: ParticipantPaint<'_>) {
@@ -533,7 +533,7 @@ fn draw_message(
     variant: SequenceDiagramVariant,
     glyphs: &RenderMessageGlyphs,
     structural_glyphs: &RenderStructuralGlyphs,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let y = origin.y.saturating_add(message.y);
     let from = origin.x.saturating_add(message.from_x);
@@ -626,7 +626,7 @@ fn draw_minimal_message(
     message: MinimalMessagePaint,
     glyphs: &RenderMessageGlyphs,
     structural_glyphs: &RenderStructuralGlyphs,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let from = message.from;
     let to = message.to;
@@ -662,7 +662,7 @@ fn draw_activation(
     rect: Rect,
     fill_glyph: char,
     fill_background: bool,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if fill_background {
         fill_rect(paint, rect, style);
@@ -680,7 +680,7 @@ fn draw_arrow_head(
     right: bool,
     style_kind: MessageStyle,
     glyphs: &RenderMessageGlyphs,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let ch = match (right, style_kind) {
         (_, MessageStyle::Lost) => glyphs.lost_terminator,
@@ -708,7 +708,7 @@ fn draw_rect_text(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     text: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if rect.w == 0 || rect.h == 0 {
         return;
@@ -720,7 +720,7 @@ fn draw_multiline_text(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     lines: &[std::sync::Arc<str>],
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if rect.w == 0 || rect.h == 0 {
         return;
@@ -737,7 +737,7 @@ fn draw_multiline_text(
     }
 }
 
-fn fill_rect(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: ratatui::style::Style) {
+fn fill_rect(paint: &mut PaintCtx<'_, '_, '_>, rect: Rect, style: crate::render::style::Style) {
     let bottom = rect.y.saturating_add(rect.h as i16);
     let right = rect.x.saturating_add(rect.w as i16);
     for y in rect.y..bottom {
@@ -804,7 +804,7 @@ fn draw_box(
     paint: &mut PaintCtx<'_, '_, '_>,
     rect: Rect,
     border_style: crate::style::BorderStyle,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     if rect.w < 2 || rect.h < 2 {
         return;
@@ -839,7 +839,7 @@ fn draw_horizontal(
     y: i16,
     width: u16,
     ch: char,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     for offset in 0..width {
         draw_char(paint, x.saturating_add(offset as i16), y, ch, style);
@@ -852,7 +852,7 @@ fn draw_horizontal_symbol(
     y: i16,
     end_exclusive: i16,
     symbol: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     for x in start..end_exclusive {
         draw_symbol(paint, x, y, symbol, style);
@@ -865,7 +865,7 @@ fn draw_text_clipped(
     y: i16,
     text: &str,
     available: usize,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     for ch in text.chars().take(available) {
         draw_char(paint, x, y, ch, style);
@@ -878,7 +878,7 @@ fn draw_char(
     x: i16,
     y: i16,
     ch: char,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let x = i32::from(x);
     let y = i32::from(y);
@@ -896,7 +896,7 @@ fn draw_symbol(
     x: i16,
     y: i16,
     symbol: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
 ) {
     let x = i32::from(x);
     let y = i32::from(y);

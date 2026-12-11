@@ -2,16 +2,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use ratatui::buffer::Cell as BufferCell;
+use crate::render::buffer::Cell as BufferCell;
 #[cfg(feature = "terminal-images")]
-use ratatui::buffer::CellDiffOption;
-use ratatui::layout::Position;
-use ratatui::style::Color as RColor;
-use ratatui::widgets::{Block, Clear};
+use crate::render::buffer::Output;
+use crate::render::layout::Position;
+use crate::render::primitives::{Block, Clear};
+use crate::render::style::Color as RColor;
 
 use crate::app::ContrastPolicy;
 use crate::app::copy_feedback::CopyFeedbackState;
-use crate::backend::ratatui_backend::cell_extras::{PaintExtras, inherit_underline_color};
+use crate::backend::ratatui_backend::cell_extras::inherit_underline_color;
 use crate::backend::ratatui_backend::common::{
     BufferSnapshot, apply_effect_style_clipped, apply_visual_effects_clipped,
     apply_visual_effects_over_backdrop, current_render_screen_background, finalize_style,
@@ -106,19 +106,19 @@ pub(crate) struct RenderContext<'a> {
     /// Cursor position requested by renderers during the current pass.
     pub cursor_position: &'a Cell<Option<Position>>,
     /// Resolved terminal background for opacity blending through Reset.
-    pub terminal_bg: Option<ratatui::style::Color>,
+    pub terminal_bg: Option<crate::render::style::Color>,
     /// Active drag preview label, if generic drag-and-drop is in progress.
     pub drag_preview_label: Option<&'a str>,
     /// Render the active drag preview with its top-left cell at the mouse position.
     pub drag_preview_at_mouse: bool,
     /// Source widget rect for a `DragPreview::SourceSnapshot` drag preview.
     /// When set, the cells at this rect are copied near the cursor after rendering.
-    pub drag_preview_snapshot_rect: Option<ratatui::layout::Rect>,
+    pub drag_preview_snapshot_rect: Option<crate::render::layout::Rect>,
     /// Live preview subtree for a `DragPreview::Element` drag preview, rendered at the cursor.
     pub drag_preview_node: Option<NodeId>,
     /// Filled on the first paint after the drag source is fully rendered; used when the
     /// source subtree is collapsed while the float preview still shows the card.
-    pub dnd_snapshot_cells: &'a RefCell<Option<(u16, u16, Vec<ratatui::buffer::Cell>)>>,
+    pub dnd_snapshot_cells: &'a RefCell<Option<(u16, u16, Vec<crate::render::buffer::Cell>)>>,
     /// Optional caps for the floating `SourceSnapshot` preview (`None` = full source size).
     pub drag_preview_max_width: Option<u16>,
     pub drag_preview_max_height: Option<u16>,
@@ -127,12 +127,9 @@ pub(crate) struct RenderContext<'a> {
     pub drag_preview_grab_offset: Option<(u16, u16)>,
     /// When `Some`, a `DropTarget` with `DropSlot::SourcePreview` is hovered: render the snapshot
     /// at this rect instead of near the cursor, and suppress the cursor float.
-    pub drop_slot_source_preview_rect: Option<ratatui::layout::Rect>,
+    pub drop_slot_source_preview_rect: Option<crate::render::layout::Rect>,
     /// Slab reused each draw: glyphs + readable-fg memo for WCAG/APCA contrast (`None` disables).
     pub paint_glyph_caches: Option<Rc<RefCell<PaintGlyphCaches>>>,
-    /// What painted cells hold beyond Ratatui's, and, once [`render`] or [`render_regions`]
-    /// returns, what the paint left there.
-    pub extras: PaintExtras,
     /// Where the images go.
     #[cfg_attr(not(feature = "image"), allow(dead_code))]
     pub images: ImageTarget,
@@ -160,10 +157,10 @@ pub(crate) fn apply_copy_feedback_to_selection_style(
 
 /// Helper struct to pass common render parameters.
 pub(crate) struct RenderState<'a, 'b, 'c> {
-    pub(crate) f: &'a mut ratatui::Frame<'b>,
+    pub(crate) f: &'a mut crate::render::Frame<'b>,
     pub(crate) ctx: &'c RenderContext<'c>,
     pub(crate) focus_chain: &'c [NodeId],
-    pub(crate) content: ratatui::layout::Rect,
+    pub(crate) content: crate::render::layout::Rect,
     pub(crate) native_panes: bool,
     #[cfg(feature = "image")]
     pub(crate) images: ImagePaintState,
@@ -196,15 +193,15 @@ fn build_focus_chain(tree: &NodeTree, focused: Option<NodeId>) -> Vec<NodeId> {
     focus_chain
 }
 
-pub(crate) fn render(f: &mut ratatui::Frame<'_>, ctx: &RenderContext<'_>) {
+pub(crate) fn render(f: &mut crate::render::Frame<'_>, ctx: &RenderContext<'_>) {
     render_then(f, ctx, |_| {});
 }
 
 /// [`render`], with `over` drawing on top of the tree before the frame's cells are settled.
 pub(crate) fn render_then(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     ctx: &RenderContext<'_>,
-    over: impl FnOnce(&mut ratatui::Frame<'_>),
+    over: impl FnOnce(&mut crate::render::Frame<'_>),
 ) {
     render_whole_then(f, ctx, false, over);
 }
@@ -213,10 +210,10 @@ pub(crate) fn render_then(
 /// `native_panes`, a moving pane paints at its visual rectangle, as it does when it cannot be
 /// promoted to its own surface.
 pub(crate) fn render_whole_then(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     ctx: &RenderContext<'_>,
     native_panes: bool,
-    over: impl FnOnce(&mut ratatui::Frame<'_>),
+    over: impl FnOnce(&mut crate::render::Frame<'_>),
 ) {
     let overlays = ctx.tree.overlay_roots().len();
     #[cfg(feature = "image")]
@@ -232,7 +229,7 @@ pub(crate) fn render_whole_then(
     #[cfg(feature = "image")]
     images.finish(&ctx.images, f.buffer_mut());
     let area = f.area();
-    ctx.extras.settle(f.buffer_mut(), [area]);
+    f.buffer_mut().normalize(area);
 }
 
 /// What a paint leaves to finish once nothing more is drawn: its images.
@@ -242,7 +239,7 @@ type Painted = ImagePaintState;
 type Painted = ();
 
 fn paint_with_overlay_limit_and_skips(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     ctx: &RenderContext<'_>,
     overlay_limit: usize,
     skip_subtrees: &[NodeId],
@@ -642,18 +639,19 @@ fn paint_with_overlay_limit_and_skips(
 ///
 /// Deliberately loud and unlike any theme accent, so it reads as an annotation
 /// rather than as UI a widget drew for itself.
-const INSPECTOR_HIGHLIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(255, 0, 128);
+const INSPECTOR_HIGHLIGHT: crate::render::style::Color =
+    crate::render::style::Color::Rgb(255, 0, 128);
 
 /// Outline `rect` on top of the finished frame.
 ///
 /// Draws on the border cells of the rect rather than filling it, so the widget
 /// underneath stays readable while being marked. A one-cell-tall or -wide rect
 /// is marked in full, since it has no interior to preserve.
-fn draw_inspector_highlight(f: &mut ratatui::Frame<'_>, rect: crate::style::Rect) {
+fn draw_inspector_highlight(f: &mut crate::render::Frame<'_>, rect: crate::style::Rect) {
     let area = f.area();
-    let style = ratatui::style::Style::default()
+    let style = crate::render::style::Style::default()
         .fg(INSPECTOR_HIGHLIGHT)
-        .add_modifier(ratatui::style::Modifier::REVERSED);
+        .add_modifier(crate::render::style::Modifier::REVERSED);
 
     let x0 = rect.x.max(0) as u16;
     let y0 = rect.y.max(0) as u16;
@@ -694,7 +692,7 @@ fn extra_root_wrapper_children(tree: &NodeTree) -> Option<(NodeId, NodeId)> {
 }
 
 pub(crate) fn render_regions(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     ctx: &RenderContext<'_>,
     regions: &[Rect],
 ) {
@@ -785,7 +783,9 @@ pub(crate) fn render_regions(
     #[cfg(feature = "image")]
     state.images.finish(&ctx.images, state.f.buffer_mut());
     let areas = regions.iter().map(|region| to_ratatui_rect(*region));
-    ctx.extras.settle(state.f.buffer_mut(), areas);
+    for area in areas {
+        state.f.buffer_mut().normalize(area);
+    }
 }
 
 fn overlay_animation_frame<'a>(
@@ -1359,12 +1359,7 @@ fn effect_scope_image_mask(
     let ctx = crate::style::EffectPrepareContext::new(rect)
         .with_phase(state.ctx.effect_phase)
         .with_elapsed(crate::animation::registry::render_elapsed())
-        .with_terminal_bg(
-            state
-                .ctx
-                .terminal_bg
-                .map(crate::style::TerminalColor::from_ratatui),
-        );
+        .with_terminal_bg(state.ctx.terminal_bg);
     let holes = crate::backend::ratatui_backend::renderers::image_effects::image_mask_holes(
         &scope.effects,
         ctx,
@@ -1374,7 +1369,7 @@ fn effect_scope_image_mask(
 
 #[cfg(feature = "diff-view")]
 fn patch_diff_line_range_preview_row(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     row: Rect,
     clip_rect: Option<Rect>,
     style: Style,
@@ -1399,7 +1394,7 @@ fn patch_diff_line_range_preview_row(
 
 #[cfg(feature = "diff-view")]
 fn render_diff_line_range_preview(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     tree: &NodeTree,
     node: &crate::core::node::Node,
     rect: Rect,
@@ -2311,11 +2306,11 @@ fn render_frame_node(
 }
 
 fn render_vstack_node(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &crate::widgets::internal::StackNode,
     theme: &crate::style::Theme,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
     terminal_bg: Option<crate::style::Color>,
 ) {
@@ -2343,11 +2338,11 @@ fn render_vstack_node(
 }
 
 fn render_hstack_node(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &crate::widgets::internal::StackNode,
     theme: &crate::style::Theme,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
     terminal_bg: Option<crate::style::Color>,
 ) {
@@ -2400,9 +2395,9 @@ fn animated_paints_cells(animated: &crate::widgets::internal::AnimatedNode) -> b
 pub(crate) fn terminal_uncertain_layers(
     tree: &NodeTree,
     owner: NodeId,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     paint: &ImagePaintState,
-) -> Vec<ratatui::layout::Rect> {
+) -> Vec<crate::render::layout::Rect> {
     let Some(layers) = terminal_uncertain_layer_nodes(tree, owner, content, paint) else {
         return vec![content];
     };
@@ -2421,9 +2416,9 @@ pub(crate) fn terminal_uncertain_layers(
 pub(crate) fn terminal_uncertain_layer_nodes(
     tree: &NodeTree,
     owner: NodeId,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     paint: &ImagePaintState,
-) -> Option<Vec<(NodeId, ratatui::layout::Rect)>> {
+) -> Option<Vec<(NodeId, crate::render::layout::Rect)>> {
     let content = Rect {
         x: content.x as i16,
         y: content.y as i16,
@@ -2582,7 +2577,7 @@ fn native_frame_occlusions(
     node: &crate::core::node::Node,
     frame: &crate::widgets::internal::FrameNode,
     content: Rect,
-) -> Option<Vec<ratatui::layout::Rect>> {
+) -> Option<Vec<crate::render::layout::Rect>> {
     // Complete border rings have known coverage. Borderless frames are transparent only
     // without header/footer labels; joined and decorated borders can extend beyond their ring.
     if !native_frame_geometry_is_plain(frame, node.rect.h)
@@ -2666,7 +2661,7 @@ fn crossfade_can_restore_underlay_glyphs(
 /// Build edges at their signed positions before clipping. Clamping the outer rectangle first
 /// invents a top or left border when the actual border has already moved off screen.
 #[cfg(feature = "terminal-images")]
-fn frame_border_occlusions(outer: Rect, visible: Rect) -> Vec<ratatui::layout::Rect> {
+fn frame_border_occlusions(outer: Rect, visible: Rect) -> Vec<crate::render::layout::Rect> {
     let middle_height = outer.h.saturating_sub(2);
     let ring = [
         Rect { h: 1, ..outer },
@@ -2721,8 +2716,8 @@ fn native_frame_rows_are_unfilled(frame: &crate::widgets::internal::FrameNode) -
 pub(crate) fn terminal_image_layer_occlusions(
     tree: &NodeTree,
     owner: NodeId,
-    content: ratatui::layout::Rect,
-) -> Vec<ratatui::layout::Rect> {
+    content: crate::render::layout::Rect,
+) -> Vec<crate::render::layout::Rect> {
     let Some(owner_rank) = terminal_layer_paint_order(tree).position(|node| node.id == owner)
     else {
         return Vec::new();
@@ -2764,7 +2759,7 @@ fn later_image_layer_rect(
     id: NodeId,
     owner_ancestors: &HashSet<NodeId>,
     content_rect: &Rect,
-) -> Option<ratatui::layout::Rect> {
+) -> Option<crate::render::layout::Rect> {
     let node = tree.node(id);
     // Paragraph backgrounds also cover blank cells inside their area.
     if matches!(&node.kind, NodeKind::Text(text) if resolve_base_style(node.active_theme(), text.style).bg.is_some())
@@ -2978,7 +2973,7 @@ fn pending_image_effects(
     tree: &NodeTree,
     root: NodeId,
     clip: Rect,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     terminal_bg: Option<RColor>,
 ) -> crate::backend::ratatui_backend::renderers::image_effects::PendingImageLayer {
     pending_image_effects_with_offset(tree, root, clip, content, terminal_bg, RenderOffset::ZERO)
@@ -2989,7 +2984,7 @@ fn pending_image_effects_with_offset(
     tree: &NodeTree,
     root: NodeId,
     clip: Rect,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     terminal_bg: Option<RColor>,
     initial_offset: RenderOffset,
 ) -> crate::backend::ratatui_backend::renderers::image_effects::PendingImageLayer {
@@ -3146,9 +3141,9 @@ fn local_modal_occlusion(
     tree: &NodeTree,
     node: &crate::core::node::Node,
     offset: RenderOffset,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     clip: Rect,
-) -> Option<(NodeId, ratatui::layout::Rect)> {
+) -> Option<(NodeId, crate::render::layout::Rect)> {
     if node.semantic_role != Some(crate::automation::SemanticRole::Dialog)
         || !matches!(node.kind, NodeKind::ZStack(_))
     {
@@ -3172,11 +3167,11 @@ fn local_modal_occlusion(
 /// Run a pass over `rect` that recolors what is drawn, keeping the foregrounds of the Kitty
 /// placeholders under it: a placeholder's foreground is the image id the host reads, not a color.
 fn keeping_kitty_placeholders(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     clip: Option<Rect>,
     layer_draws_images: bool,
-    pass: impl FnOnce(&mut ratatui::Frame<'_>),
+    pass: impl FnOnce(&mut crate::render::Frame<'_>),
 ) {
     #[cfg(feature = "image")]
     if layer_draws_images {
@@ -3383,7 +3378,7 @@ fn image_occlusion_rects(
     overlay_spotlights: &[Vec<Rect>],
     content_rect: Rect,
     extra_root: Option<(NodeId, NodeId)>,
-) -> Vec<(Option<usize>, ratatui::layout::Rect)> {
+) -> Vec<(Option<usize>, crate::render::layout::Rect)> {
     let mut rects = Vec::new();
     for (index, overlay) in overlays.iter().enumerate() {
         if !tree.is_valid(overlay.id) {
@@ -3442,9 +3437,9 @@ fn image_occlusion_rects(
 /// only later overlays and DevTools for overlay `Some(index)`. An overlay never hides its own images.
 #[cfg(feature = "terminal-images")]
 fn image_occlusions_above(
-    rects: &[(Option<usize>, ratatui::layout::Rect)],
+    rects: &[(Option<usize>, crate::render::layout::Rect)],
     layer: Option<usize>,
-) -> Vec<ratatui::layout::Rect> {
+) -> Vec<crate::render::layout::Rect> {
     rects
         .iter()
         .filter(|(owner, _)| match (layer, owner) {
@@ -3479,7 +3474,7 @@ fn keyed_descendant_rect(tree: &NodeTree, root: NodeId, key: &str) -> Option<Rec
 /// native resource behind old placeholders, and without this the covered cells reveal that frame.
 #[cfg(feature = "terminal-images")]
 fn flush_occluded_image_cells(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     images: &crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 ) {
     if !images.placeholders_painted() {
@@ -3490,12 +3485,10 @@ fn flush_occluded_image_cells(
         for y in rect.y..rect.y.saturating_add(rect.height) {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y))
-                    && !matches!(
-                        cell.diff_option,
-                        CellDiffOption::Skip | CellDiffOption::ForcedWidth(_)
-                    )
+                    && cell.output != Output::Skip
+                    && !cell.symbol().starts_with('\x1b')
                 {
-                    cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+                    cell.output = Output::Force;
                 }
             }
         }
@@ -3510,7 +3503,7 @@ fn flush_occluded_image_cells(
 pub(crate) fn solid_background_mask(
     tree: &NodeTree,
     pointer: (Option<NodeId>, Option<(u16, u16)>),
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     host_bg: crate::style::Color,
     host_colors: Option<crate::style::HostTerminalColors>,
     terminal_bg: Option<RColor>,
@@ -3663,7 +3656,7 @@ fn collect_solid_background_subtree(
     root: NodeId,
     clip_rect: Rect,
     offset: RenderOffset,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     host_bg: crate::style::Color,
     host_colors: Option<crate::style::HostTerminalColors>,
     animations: &crate::animation::registry::AnimationRegistry,
@@ -3674,7 +3667,11 @@ fn collect_solid_background_subtree(
     enum Visit {
         Node(NodeId, Rect, RenderOffset),
         EffectScopePost(NodeId, Rect, Rect),
-        AnimatedPost(NodeId, ratatui::layout::Rect, Option<SolidBackgroundMask>),
+        AnimatedPost(
+            NodeId,
+            crate::render::layout::Rect,
+            Option<SolidBackgroundMask>,
+        ),
     }
 
     let mut stack = vec![Visit::Node(root, clip_rect, offset)];
@@ -3893,7 +3890,7 @@ fn apply_pulsing_effects_to_mask<'a>(
     effects: impl IntoIterator<Item = &'a VisualEffect>,
     rect: Rect,
     clip: Rect,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     host_bg: crate::style::Color,
     host_colors: Option<crate::style::HostTerminalColors>,
     animations: &crate::animation::registry::AnimationRegistry,
@@ -3909,7 +3906,7 @@ fn apply_pulsing_effects_to_mask<'a>(
 #[cfg(not(target_arch = "wasm32"))]
 fn mark_pulsing_background(
     mask: &mut crate::backend::ratatui_backend::SolidBackgroundMask,
-    content: ratatui::layout::Rect,
+    content: crate::render::layout::Rect,
     rect: Rect,
     clip: Rect,
     bounds: Option<Rect>,
@@ -4003,7 +4000,7 @@ pub(crate) use surfaces::{
 pub(crate) mod preedit;
 
 /// How an input method's converting clause shows: as the focused widget's theme selects text.
-fn preedit_selection_style(ctx: &RenderContext<'_>) -> ratatui::style::Style {
+fn preedit_selection_style(ctx: &RenderContext<'_>) -> crate::render::style::Style {
     let id = ctx
         .focused
         .filter(|&id| ctx.tree.is_valid(id))
@@ -4226,9 +4223,9 @@ mod terminal_image_layer_tests {
                     h: 5,
                 },
                 vec![
-                    ratatui::layout::Rect::new(2, 2, 6, 1),
-                    ratatui::layout::Rect::new(2, 0, 1, 2),
-                    ratatui::layout::Rect::new(7, 0, 1, 2),
+                    crate::render::layout::Rect::new(2, 2, 6, 1),
+                    crate::render::layout::Rect::new(2, 0, 1, 2),
+                    crate::render::layout::Rect::new(7, 0, 1, 2),
                 ],
             ),
             (
@@ -4239,9 +4236,9 @@ mod terminal_image_layer_tests {
                     h: 3,
                 },
                 vec![
-                    ratatui::layout::Rect::new(0, 1, 3, 1),
-                    ratatui::layout::Rect::new(0, 3, 3, 1),
-                    ratatui::layout::Rect::new(2, 2, 1, 1),
+                    crate::render::layout::Rect::new(0, 1, 3, 1),
+                    crate::render::layout::Rect::new(0, 3, 3, 1),
+                    crate::render::layout::Rect::new(2, 2, 1, 1),
                 ],
             ),
         ] {
@@ -4261,9 +4258,9 @@ mod terminal_image_layer_tests {
             terminal_image_layer_occlusions(
                 &runtime.tree,
                 bottom,
-                ratatui::layout::Rect::new(0, 0, 10, 5),
+                crate::render::layout::Rect::new(0, 0, 10, 5),
             ),
-            vec![ratatui::layout::Rect::new(2, 1, 4, 3)],
+            vec![crate::render::layout::Rect::new(2, 1, 4, 3)],
             "border holes must not replace the full coverage of a framed terminal"
         );
     }
@@ -4273,11 +4270,11 @@ mod terminal_image_layer_tests {
         let runtime = runtime(1.0, None);
         let bottom = node_with_key(&runtime, "bottom-terminal");
         let top = node_with_key(&runtime, "top-terminal");
-        let content = ratatui::layout::Rect::new(0, 0, 10, 5);
+        let content = crate::render::layout::Rect::new(0, 0, 10, 5);
 
         assert_eq!(
             terminal_image_layer_occlusions(&runtime.tree, bottom, content),
-            vec![ratatui::layout::Rect::new(2, 1, 4, 3)]
+            vec![crate::render::layout::Rect::new(2, 1, 4, 3)]
         );
         assert!(
             terminal_image_layer_occlusions(&runtime.tree, top, content).is_empty(),
@@ -4296,9 +4293,9 @@ mod terminal_image_layer_tests {
             terminal_image_layer_occlusions(
                 &runtime.tree,
                 bottom,
-                ratatui::layout::Rect::new(0, 0, 10, 5),
+                crate::render::layout::Rect::new(0, 0, 10, 5),
             ),
-            vec![ratatui::layout::Rect::new(2, 1, 4, 3)]
+            vec![crate::render::layout::Rect::new(2, 1, 4, 3)]
         );
     }
 
@@ -4311,7 +4308,7 @@ mod terminal_image_layer_tests {
             terminal_image_layer_occlusions(
                 &runtime.tree,
                 bottom,
-                ratatui::layout::Rect::new(0, 0, 10, 5),
+                crate::render::layout::Rect::new(0, 0, 10, 5),
             )
             .is_empty()
         );
@@ -4329,7 +4326,7 @@ mod terminal_image_layer_tests {
             terminal_image_layer_occlusions(
                 &runtime.tree,
                 bottom,
-                ratatui::layout::Rect::new(0, 0, 10, 5),
+                crate::render::layout::Rect::new(0, 0, 10, 5),
             )
             .is_empty()
         );
@@ -4344,9 +4341,9 @@ mod terminal_image_layer_tests {
             terminal_image_layer_occlusions(
                 &runtime.tree,
                 bottom,
-                ratatui::layout::Rect::new(0, 0, 10, 5),
+                crate::render::layout::Rect::new(0, 0, 10, 5),
             ),
-            vec![ratatui::layout::Rect::new(2, 1, 4, 3)]
+            vec![crate::render::layout::Rect::new(2, 1, 4, 3)]
         );
     }
 
@@ -4359,9 +4356,9 @@ mod terminal_image_layer_tests {
             terminal_image_layer_occlusions(
                 &runtime.tree,
                 bottom,
-                ratatui::layout::Rect::new(0, 0, 10, 5),
+                crate::render::layout::Rect::new(0, 0, 10, 5),
             ),
-            vec![ratatui::layout::Rect::new(2, 1, 4, 3)]
+            vec![crate::render::layout::Rect::new(2, 1, 4, 3)]
         );
     }
 }

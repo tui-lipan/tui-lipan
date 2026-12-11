@@ -1,7 +1,7 @@
 //! The terminal as the host of an app: its loop, and what reads it.
 
+use crate::backend::terminal::Terminal as RatatuiTerminal;
 use crossterm::{cursor::MoveTo, execute, style::Print};
-use ratatui::Terminal as RatatuiTerminal;
 
 use super::terminal_services::TerminalServices;
 use super::wait::poll_timeout;
@@ -19,7 +19,7 @@ pub(super) const HOST_COLOR_REFRESH_QUIET_WINDOW: Duration = Duration::from_mill
 /// so it may lag a little; the host's own resize notification remains the prompt path.
 pub(super) const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-pub(in crate::app::runner) fn invalidate_previous_frame<B: ratatui::backend::Backend>(
+pub(in crate::app::runner) fn invalidate_previous_frame<B: crate::backend::terminal::Backend>(
     terminal: &mut RatatuiTerminal<B>,
 ) {
     terminal.invalidate();

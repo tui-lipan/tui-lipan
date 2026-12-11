@@ -245,7 +245,7 @@ const GRAPHICS_PROBE_ID: u32 = u32::MAX;
 #[cfg(feature = "terminal-images")]
 const TEMP_FILE_PROBE_ID: u32 = u32::MAX - 1;
 
-pub(crate) type Terminal = ratatui::Terminal<HostBackend<TerminalWriter>>;
+pub(crate) type Terminal = crate::backend::terminal::Terminal<HostBackend<TerminalWriter>>;
 
 /// How long a cursor position query waits for the terminal, as crossterm's own query does.
 const CURSOR_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -299,7 +299,7 @@ impl Drop for HostFrame {
 /// `EffectScope` is visible.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SolidBackgroundMask {
-    area: ratatui::layout::Rect,
+    area: crate::render::layout::Rect,
     bits: Vec<u64>,
 }
 
@@ -322,7 +322,7 @@ impl SolidBackgroundMask {
         (self.bits[idx / 64] & (1u64 << (idx % 64))) != 0
     }
 
-    pub(crate) fn intersects(&self, rect: ratatui::layout::Rect) -> bool {
+    pub(crate) fn intersects(&self, rect: crate::render::layout::Rect) -> bool {
         if self.is_empty() {
             return false;
         }
@@ -333,8 +333,8 @@ impl SolidBackgroundMask {
 
     pub(crate) fn set_rect(
         &mut self,
-        frame_area: ratatui::layout::Rect,
-        rect: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
+        rect: crate::render::layout::Rect,
     ) {
         let clipped = rect.intersection(frame_area);
         if clipped.width == 0 || clipped.height == 0 {
@@ -360,7 +360,7 @@ impl SolidBackgroundMask {
         }
     }
 
-    pub(crate) fn clear_rect(&mut self, rect: ratatui::layout::Rect) {
+    pub(crate) fn clear_rect(&mut self, rect: crate::render::layout::Rect) {
         if self.bits.is_empty() {
             return;
         }
@@ -378,12 +378,12 @@ impl SolidBackgroundMask {
         }
     }
 
-    pub(crate) fn include_rect_from(&mut self, underlay: &Self, rect: ratatui::layout::Rect) {
+    pub(crate) fn include_rect_from(&mut self, underlay: &Self, rect: crate::render::layout::Rect) {
         let clipped = rect.intersection(underlay.area);
         for y in clipped.top()..clipped.bottom() {
             for x in clipped.left()..clipped.right() {
                 if underlay.contains(x, y) {
-                    self.set_rect(underlay.area, ratatui::layout::Rect::new(x, y, 1, 1));
+                    self.set_rect(underlay.area, crate::render::layout::Rect::new(x, y, 1, 1));
                 }
             }
         }
@@ -392,7 +392,7 @@ impl SolidBackgroundMask {
     pub(crate) fn canonicalize(&mut self) {
         if !self.bits.is_empty() && self.bits.iter().all(|&word| word == 0) {
             self.bits.clear();
-            self.area = ratatui::layout::Rect::default();
+            self.area = crate::render::layout::Rect::default();
         }
     }
 
@@ -401,7 +401,7 @@ impl SolidBackgroundMask {
     pub(crate) fn invalidate_changed_cells(
         previous: &Self,
         next: &Self,
-        buffer: &mut ratatui::buffer::Buffer,
+        buffer: &mut crate::render::buffer::Buffer,
     ) {
         if previous == next {
             return;
@@ -426,17 +426,17 @@ pub(crate) struct HostBackend<W: io::Write> {
     title: Option<std::sync::Arc<str>>,
     pending_title: Option<(std::sync::Arc<str>, usize)>,
     /// Where the caret was last shown, once [`Self::parking_hidden_caret`] asked for it.
-    parked_caret: Option<ratatui::layout::Position>,
+    parked_caret: Option<crate::render::layout::Position>,
     parks_hidden_caret: bool,
     /// Cells with this background are written with the host's default background instead.
-    default_background: Option<ratatui::style::Color>,
+    default_background: Option<crate::render::style::Color>,
     /// Screen cells that keep `default_background` as a concrete color rather than SGR 49.
     solid_background: SolidBackgroundMask,
     #[cfg(test)]
     test_flush_action: u8,
     /// The size a test terminal reports, so tests never ask a host that may not be a tty.
     #[cfg(test)]
-    test_size: Option<ratatui::layout::Size>,
+    test_size: Option<crate::render::layout::Size>,
     #[cfg(all(test, feature = "terminal"))]
     test_output: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
     dropped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -845,11 +845,11 @@ impl<W: io::Write> io::Write for HostBackend<W> {
 impl<W: io::Write> Backend for HostBackend<W> {
     fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
     where
-        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+        I: Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
     {
         let background = |x, y, color| {
             if Some(color) == self.default_background && !self.solid_background.contains(x, y) {
-                ratatui::style::Color::Reset
+                crate::render::style::Color::Reset
             } else {
                 color
             }
@@ -921,7 +921,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
         }
         let position = self
             .parked_caret
-            .unwrap_or(ratatui::layout::Position::ORIGIN);
+            .unwrap_or(crate::render::layout::Position::ORIGIN);
         queue!(self.writer, MoveTo(position.x, position.y))
     }
 
@@ -929,33 +929,33 @@ impl<W: io::Write> Backend for HostBackend<W> {
         queue!(self.writer, Show)
     }
 
-    fn get_cursor_position(&mut self) -> io::Result<ratatui::layout::Position> {
+    fn get_cursor_position(&mut self) -> io::Result<crate::render::layout::Position> {
         // Anything still buffered has to reach the terminal before it can say where the cursor is.
         self.flush_frame()?;
         match super::host_input::cursor_position(CURSOR_REPLY_TIMEOUT)? {
-            Some((x, y)) => Ok(ratatui::layout::Position { x, y }),
+            Some((x, y)) => Ok(crate::render::layout::Position { x, y }),
             None => Err(io::Error::other("the cursor position could not be read")),
         }
     }
 
-    fn set_cursor_position(&mut self, position: ratatui::layout::Position) -> io::Result<()> {
+    fn set_cursor_position(&mut self, position: crate::render::layout::Position) -> io::Result<()> {
         self.parked_caret = Some(position);
         queue!(self.writer, MoveTo(position.x, position.y))
     }
 
-    fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> io::Result<()> {
+    fn clear_region(&mut self, clear_type: crate::backend::terminal::ClearType) -> io::Result<()> {
         #[cfg(feature = "terminal-images")]
         self.invalidate_graphics_state();
         queue!(self.writer, Clear(clear_type))
     }
 
-    fn size(&self) -> io::Result<ratatui::layout::Size> {
+    fn size(&self) -> io::Result<crate::render::layout::Size> {
         #[cfg(test)]
         if let Some(size) = self.test_size {
             return Ok(size);
         }
         let (width, height) = crossterm::terminal::size()?;
-        Ok(ratatui::layout::Size::new(width, height))
+        Ok(crate::render::layout::Size::new(width, height))
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -1027,10 +1027,10 @@ pub(crate) fn create_test_terminal(width: u16, height: u16) -> io::Result<Termin
         stdout: io::stdout(),
     };
     let mut backend = HostBackend::buffered(BufWriter::new(output)).parking_hidden_caret();
-    backend.test_size = Some(ratatui::layout::Size::new(width, height));
+    backend.test_size = Some(crate::render::layout::Size::new(width, height));
     Ok(Terminal::fixed(
         backend,
-        ratatui::layout::Rect::new(0, 0, width, height),
+        crate::render::layout::Rect::new(0, 0, width, height),
     ))
 }
 
@@ -1295,7 +1295,7 @@ impl TerminalGuard {
 
         let terminal = if policy.uses_alternate_screen {
             let backend = HostBackend::buffered(buffered_stdout()).parking_hidden_caret();
-            match ratatui::Terminal::new(backend) {
+            match crate::backend::terminal::Terminal::new(backend) {
                 Ok(terminal) => terminal,
                 Err(err) => {
                     rollback_entered_terminal(policy, keyboard_enhancement);
@@ -1571,7 +1571,7 @@ mod hidden_caret_tests {
     use std::rc::Rc;
 
     use crate::backend::terminal::Terminal;
-    use ratatui::layout::{Position, Rect};
+    use crate::render::layout::{Position, Rect};
 
     use super::HostBackend;
 
@@ -1651,10 +1651,10 @@ mod hidden_caret_tests {
 #[cfg(test)]
 mod default_background_tests {
     use super::HostBackend;
+    use crate::backend::terminal::Backend;
+    use crate::render::buffer::Cell;
+    use crate::render::style::Color as RColor;
     use crate::style::Color;
-    use ratatui::backend::Backend;
-    use ratatui::buffer::Cell;
-    use ratatui::style::Color as RColor;
 
     #[derive(Clone, Default)]
     struct Output(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
@@ -1704,8 +1704,8 @@ mod default_background_tests {
         let mut backend = HostBackend::new(output.clone());
         backend.set_default_background(Some(Color::Rgb(10, 20, 30)));
         let mut mask = super::SolidBackgroundMask::default();
-        let area = ratatui::layout::Rect::new(0, 0, 4, 1);
-        mask.set_rect(area, ratatui::layout::Rect::new(1, 0, 1, 1));
+        let area = crate::render::layout::Rect::new(0, 0, 4, 1);
+        mask.set_rect(area, crate::render::layout::Rect::new(1, 0, 1, 1));
         backend.set_solid_background_mask(mask);
 
         let mut raised = Cell::new("X");

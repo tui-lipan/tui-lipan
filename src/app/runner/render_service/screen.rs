@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use ratatui::layout::{Rect as RatatuiRect, Size};
+use crate::render::layout::{Rect as RatatuiRect, Size};
 
 use super::DrawMode;
 use super::row_damage::RowDamagePlan;

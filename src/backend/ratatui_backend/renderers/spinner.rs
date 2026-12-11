@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ratatui::buffer::Buffer;
-use ratatui::style::Style as RtStyle;
+use crate::render::buffer::Buffer;
+use crate::render::style::Style as RtStyle;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -119,10 +119,10 @@ pub(crate) struct SpinnerRenderCtx<'a> {
 }
 
 pub(crate) fn render_spinner(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     spinner_style: SpinnerStyle,
     rect: Rect,
-    _rrect: ratatui::layout::Rect,
+    _rrect: crate::render::layout::Rect,
     ctx: SpinnerRenderCtx<'_>,
 ) {
     let SpinnerRenderCtx {
@@ -365,7 +365,11 @@ struct SpinnerLabelRenderCtx<'a> {
     clip_rect: Option<Rect>,
 }
 
-fn render_opencode_spinner(f: &mut ratatui::Frame<'_>, rect: Rect, ctx: SpinnerLabelRenderCtx<'_>) {
+fn render_opencode_spinner(
+    f: &mut crate::render::Frame<'_>,
+    rect: Rect,
+    ctx: SpinnerLabelRenderCtx<'_>,
+) {
     let SpinnerLabelRenderCtx {
         frame,
         gap,
@@ -409,7 +413,7 @@ fn render_opencode_spinner(f: &mut ratatui::Frame<'_>, rect: Rect, ctx: SpinnerL
 }
 
 fn render_lightsaber_spinner(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     ctx: SpinnerLabelRenderCtx<'_>,
 ) {

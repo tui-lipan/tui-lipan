@@ -1,12 +1,12 @@
 use std::cell::RefCell;
 
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use crate::render::primitives::{Block, Borders, Clear, Paragraph};
+use crate::render::text::Line;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::copy_feedback::{CopyFeedbackRange, FeedbackFrame};
-use crate::backend::ratatui_backend::cell_extras::PaintExtras;
+use crate::backend::ratatui_backend::cell_extras;
 use crate::backend::ratatui_backend::common::{
     CursorPlacement, DEFAULT_SCROLLBAR_THUMB, IntegratedScrollbarAppearance, ScrollbarAppearance,
     ScrollbarScrollState, calculate_visible_borders, integrated_vscrollbar_track_char,
@@ -32,9 +32,9 @@ use crate::widgets::TerminalImageCrop;
 use crate::widgets::internal::terminal_content_layout;
 
 fn clip_spans_no_ellipsis<'a>(
-    spans: Vec<ratatui::text::Span<'a>>,
+    spans: Vec<crate::render::text::Span<'a>>,
     max_width: u16,
-) -> Vec<ratatui::text::Span<'a>> {
+) -> Vec<crate::render::text::Span<'a>> {
     if max_width == 0 {
         return Vec::new();
     }
@@ -66,7 +66,7 @@ fn clip_spans_no_ellipsis<'a>(
         }
 
         if !chunk.is_empty() {
-            out.push(ratatui::text::Span::styled(chunk, span.style));
+            out.push(crate::render::text::Span::styled(chunk, span.style));
         }
     }
 
@@ -81,11 +81,11 @@ fn clip_spans_no_ellipsis<'a>(
 /// pixels with it, and the rest keeps its scale.
 #[cfg(feature = "terminal-images")]
 fn render_terminal_images(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     owner: NodeId,
     node: &crate::widgets::internal::TerminalNode,
     content_rect: Rect,
-    effective: ratatui::layout::Rect,
+    effective: crate::render::layout::Rect,
     paint: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 ) {
     // Streamed video stacks each frame over the last; only the newest reaches the host.
@@ -148,8 +148,8 @@ fn render_terminal_images(
 fn visible_terminal_image(
     placement: &crate::widgets::TerminalImagePlacement,
     content_rect: Rect,
-    effective: ratatui::layout::Rect,
-) -> Option<((i32, i32), ratatui::layout::Rect)> {
+    effective: crate::render::layout::Rect,
+) -> Option<((i32, i32), crate::render::layout::Rect)> {
     let clip_left = i32::from(effective.x);
     let clip_top = i32::from(effective.y);
     let clip_right = clip_left + i32::from(effective.width);
@@ -170,7 +170,7 @@ fn visible_terminal_image(
         return None;
     }
 
-    let area = ratatui::layout::Rect {
+    let area = crate::render::layout::Rect {
         x: vis_left as u16,
         y: vis_top as u16,
         width: (vis_right - vis_left) as u16,
@@ -207,10 +207,10 @@ fn share_whole_source(
 
 #[cfg(feature = "terminal-images")]
 fn draw_composed_terminal_image(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     placement: &crate::widgets::TerminalImagePlacement,
     (left, top): (i32, i32),
-    area: ratatui::layout::Rect,
+    area: crate::render::layout::Rect,
     render: crate::backend::ratatui_backend::renderers::image::TerminalImageRender,
     shared_with_other_crops: bool,
     paint: &mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
@@ -413,7 +413,6 @@ pub(crate) struct TerminalRenderCtx<'a> {
     pub scan: Option<FeedbackFrame>,
     /// The terminal's own node, which its links belong to.
     pub pane: NodeId,
-    pub extras: &'a PaintExtras,
     #[cfg(feature = "terminal-images")]
     pub images: &'a mut crate::backend::ratatui_backend::renderers::image::ImagePaintState,
 }
@@ -430,7 +429,6 @@ struct TerminalRowPaint<'a> {
     content_style: Style,
     content_w: u16,
     pane: NodeId,
-    extras: &'a PaintExtras,
 }
 
 /// Paint `rows` of terminal content into `area`, which is the region those rows occupy.
@@ -440,10 +438,10 @@ struct TerminalRowPaint<'a> {
 /// still be painted blank rather than left showing whatever was underneath - while a partial
 /// repaint wants exactly the rows it names and nothing else.
 fn paint_terminal_rows(
-    buf: &mut ratatui::buffer::Buffer,
+    buf: &mut crate::render::buffer::Buffer,
     paint: &TerminalRowPaint<'_>,
     rows: std::ops::Range<usize>,
-    area: ratatui::layout::Rect,
+    area: crate::render::layout::Rect,
     dx: u16,
 ) {
     if rows.is_empty() || area.height == 0 {
@@ -473,7 +471,7 @@ fn paint_terminal_rows(
         if index >= area.height {
             break;
         }
-        let row_area = ratatui::layout::Rect {
+        let row_area = crate::render::layout::Rect {
             y: area.y + index,
             height: 1,
             ..area
@@ -520,7 +518,9 @@ fn paint_terminal_rows(
             if let Some(line) = restyled.as_deref() {
                 apply_selection_to_row(line, row, row_selection, selection_style, content_style)
                     .into_iter()
-                    .map(|span| ratatui::text::Span::styled(span.content.into_owned(), span.style))
+                    .map(|span| {
+                        crate::render::text::Span::styled(span.content.into_owned(), span.style)
+                    })
                     .collect()
             } else {
                 source
@@ -546,10 +546,10 @@ fn paint_terminal_rows(
 /// Give the cells of one painted row what the program asked of them and a style cannot say: the
 /// underline's shape and color, and the link they belong to.
 fn paint_row_extras(
-    buf: &mut ratatui::buffer::Buffer,
+    buf: &mut crate::render::buffer::Buffer,
     paint: &TerminalRowPaint<'_>,
     row: usize,
-    area: ratatui::layout::Rect,
+    area: crate::render::layout::Rect,
     dx: u16,
 ) {
     let columns = |start: usize, end: usize| {
@@ -565,7 +565,7 @@ fn paint_row_extras(
         .skip(underlines.partition_point(|underline| underline.row < row))
         .take_while(|underline| underline.row == row)
     {
-        paint.extras.underline(
+        cell_extras::underline(
             buf,
             area.y,
             columns(underline.start_col, underline.end_col),
@@ -575,26 +575,23 @@ fn paint_row_extras(
     }
     let links = &paint.node.hyperlinks;
     for link in links.iter().filter(|link| link.row == row) {
-        paint.extras.link(
+        cell_extras::link(
             buf,
             area.y,
             columns(link.start_col, link.end_col),
-            &Hyperlink::new(paint.pane, link.uri.clone()),
+            Hyperlink::new(paint.pane, link.uri.clone()),
         );
     }
 }
 
 fn paint_terminal_cell_row(
-    buf: &mut ratatui::buffer::Buffer,
+    buf: &mut crate::render::buffer::Buffer,
     paint: &TerminalRowPaint<'_>,
     row: usize,
-    area: ratatui::layout::Rect,
+    area: crate::render::layout::Rect,
     dx: u16,
     cells: Vec<(u16, u16, Span)>,
 ) {
-    use ratatui::buffer::CellDiffOption;
-    use std::num::NonZeroU16;
-
     for (col, width, span) in cells {
         let end = col.saturating_add(width);
         let right = dx.saturating_add(area.width.min(paint.content_w));
@@ -615,9 +612,8 @@ fn paint_terminal_cell_row(
         let x = area.x + col - dx;
         let symbol = cell_symbol_for_width(&span.content, width);
         buf[(x, area.y)]
-            .set_symbol(&symbol)
-            .set_style(to_ratatui_style(style))
-            .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::new(width).unwrap()));
+            .set_symbol_width(&symbol, width)
+            .set_style(to_ratatui_style(style));
         for offset in 1..width {
             let spacer = &mut buf[(x + offset, area.y)];
             spacer.reset();
@@ -688,9 +684,9 @@ fn cell_symbol_for_width(text: &str, width: u16) -> std::borrow::Cow<'_, str> {
 /// horizontal offset, goes through the general clip-and-`Paragraph` path. Both write the same
 /// cells: `paint_terminal_row_matches_paragraph` holds them to it.
 fn paint_terminal_row(
-    buf: &mut ratatui::buffer::Buffer,
-    spans: Vec<ratatui::text::Span<'_>>,
-    row_area: ratatui::layout::Rect,
+    buf: &mut crate::render::buffer::Buffer,
+    spans: Vec<crate::render::text::Span<'_>>,
+    row_area: crate::render::layout::Rect,
     content_w: u16,
     dx: u16,
 ) {
@@ -714,14 +710,18 @@ fn paint_terminal_row(
     // `Buffer` rather than `Frame`: this is what `Widget::render` takes anyway, and a partial
     // repaint wants to paint a row into a buffer of its own rather than into the frame the
     // terminal is about to flush.
-    ratatui::widgets::Widget::render(Paragraph::new(vec![line]).scroll((0, dx)), row_area, buf);
+    crate::render::primitives::Widget::render(
+        Paragraph::new(vec![line]).scroll((0, dx)),
+        row_area,
+        buf,
+    );
 }
 
 pub(crate) fn render_terminal(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &crate::widgets::internal::TerminalNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: TerminalRenderCtx<'_>,
 ) {
     let TerminalRenderCtx {
@@ -737,7 +737,6 @@ pub(crate) fn render_terminal(
         flash_range,
         scan,
         pane,
-        extras,
         #[cfg(feature = "terminal-images")]
         images,
     } = ctx;
@@ -858,7 +857,6 @@ pub(crate) fn render_terminal(
             content_style,
             content_w,
             pane,
-            extras,
         };
         // Only the rows `effective` can actually show: `Paragraph` used to be handed every content
         // row and told to skip `dy` of them, which built lines nothing would draw. `effective`
@@ -992,7 +990,7 @@ pub(crate) fn render_terminal(
         if is_cursor_visible(cursor_x, cursor_y, content_rect, clip_rect) {
             caret.place(
                 f,
-                ratatui::layout::Position::new(cursor_x as u16, cursor_y as u16),
+                crate::render::layout::Position::new(cursor_x as u16, cursor_y as u16),
             );
         }
     }
@@ -1044,7 +1042,7 @@ fn apply_selection_to_row<'a>(
     selection: &'a Option<GridSelection>,
     selection_style: Style,
     base_style: Style,
-) -> Vec<ratatui::text::Span<'a>> {
+) -> Vec<crate::render::text::Span<'a>> {
     let Some(sel) = selection else {
         return spans
             .iter()
@@ -1084,7 +1082,7 @@ fn apply_column_selection_to_spans(
     col_end: usize,
     selection_style: Style,
     base_style: Style,
-) -> Vec<ratatui::text::Span<'_>> {
+) -> Vec<crate::render::text::Span<'_>> {
     if col_start >= col_end {
         return spans
             .iter()
@@ -1114,7 +1112,7 @@ fn select_ascii_columns(
     col_end: usize,
     selection_style: Style,
     base_style: Style,
-) -> Vec<ratatui::text::Span<'_>> {
+) -> Vec<crate::render::text::Span<'_>> {
     let mut out = Vec::with_capacity(spans.len() + 2);
     let mut col = 0usize;
     for span in spans {
@@ -1124,16 +1122,19 @@ fn select_ascii_columns(
         let start = col_start.clamp(col, col + text.len()) - col;
         let end = col_end.clamp(col, col + text.len()) - col;
         if start > 0 {
-            out.push(ratatui::text::Span::styled(&text[..start], plain));
+            out.push(crate::render::text::Span::styled(&text[..start], plain));
         }
         if end > start {
-            out.push(ratatui::text::Span::styled(
+            out.push(crate::render::text::Span::styled(
                 &text[start..end],
                 to_ratatui_style(span_style.patch(selection_style)),
             ));
         }
         if end.max(start) < text.len() {
-            out.push(ratatui::text::Span::styled(&text[end.max(start)..], plain));
+            out.push(crate::render::text::Span::styled(
+                &text[end.max(start)..],
+                plain,
+            ));
         }
         col += text.len();
     }
@@ -1146,11 +1147,11 @@ fn select_columns_by_grapheme(
     col_end: usize,
     selection_style: Style,
     base_style: Style,
-) -> Vec<ratatui::text::Span<'_>> {
+) -> Vec<crate::render::text::Span<'_>> {
     let mut out = Vec::new();
     let mut col = 0usize;
     let mut run_text = String::new();
-    let mut run_style: Option<ratatui::style::Style> = None;
+    let mut run_style: Option<crate::render::style::Style> = None;
 
     for span in spans {
         let span_style = base_style.patch(span.style);
@@ -1178,7 +1179,7 @@ fn select_columns_by_grapheme(
                 if let Some(run_style) = run_style.take()
                     && !run_text.is_empty()
                 {
-                    out.push(ratatui::text::Span::styled(
+                    out.push(crate::render::text::Span::styled(
                         std::mem::take(&mut run_text),
                         run_style,
                     ));
@@ -1196,7 +1197,7 @@ fn select_columns_by_grapheme(
     if let Some(run_style) = run_style
         && !run_text.is_empty()
     {
-        out.push(ratatui::text::Span::styled(run_text, run_style));
+        out.push(crate::render::text::Span::styled(run_text, run_style));
     }
 
     out
@@ -1209,7 +1210,7 @@ pub(crate) fn render_terminal_node(
     node: &crate::core::node::Node,
     term: &crate::widgets::internal::TerminalNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused;
@@ -1283,7 +1284,6 @@ pub(crate) fn render_terminal_node(
             flash_range,
             scan,
             pane: node_id,
-            extras: &state.ctx.extras,
             #[cfg(feature = "terminal-images")]
             images: &mut state.images,
         },
@@ -1305,7 +1305,7 @@ pub(crate) fn render_terminal_content_only(
     node: &crate::core::node::Node,
     term: &crate::widgets::internal::TerminalNode,
     local_bounds: Rect,
-    local_area: ratatui::layout::Rect,
+    local_area: crate::render::layout::Rect,
     extra_top: u16,
     extra_bottom: u16,
 ) {
@@ -1373,7 +1373,7 @@ pub(crate) fn render_terminal_content_only(
 
     crate::widgets::presentation::stage(term.presentation);
 
-    let main_effective = ratatui::layout::Rect::new(0, extra_top, local_area.width, vp_h);
+    let main_effective = crate::render::layout::Rect::new(0, extra_top, local_area.width, vp_h);
     let paint = TerminalRowPaint {
         node: term,
         flash_range: &flash_range,
@@ -1384,7 +1384,6 @@ pub(crate) fn render_terminal_content_only(
         content_style,
         content_w: local_bounds.w,
         pane: node_id,
-        extras: &state.ctx.extras,
     };
     paint_terminal_rows(
         state.f.buffer_mut(),
@@ -1418,7 +1417,7 @@ pub(crate) fn render_terminal_content_only(
                 &overscan_paint,
                 &overscan,
                 0,
-                ratatui::layout::Rect::new(0, 0, local_area.width, 1),
+                crate::render::layout::Rect::new(0, 0, local_area.width, 1),
             );
         }
         if extra_bottom > 0
@@ -1435,7 +1434,7 @@ pub(crate) fn render_terminal_content_only(
                     &overscan_paint,
                     &overscan,
                     usize::from(bottom_y),
-                    ratatui::layout::Rect::new(0, bottom_y, local_area.width, 1),
+                    crate::render::layout::Rect::new(0, bottom_y, local_area.width, 1),
                 );
             }
         }
@@ -1475,18 +1474,21 @@ pub(crate) fn render_terminal_content_only(
         if cursor_x < local_bounds.w && cursor_y < local_bounds.h {
             let caret =
                 CursorPlacement::tracked(state.ctx.cursor_position, state.ctx.tree, node_id);
-            caret.place(state.f, ratatui::layout::Position::new(cursor_x, cursor_y));
+            caret.place(
+                state.f,
+                crate::render::layout::Position::new(cursor_x, cursor_y),
+            );
         }
     }
 }
 
 #[cfg(feature = "terminal")]
 fn paint_terminal_overscan_row(
-    buf: &mut ratatui::buffer::Buffer,
+    buf: &mut crate::render::buffer::Buffer,
     paint: &TerminalRowPaint<'_>,
     overscan: &crate::widgets::internal::TerminalOverscanRow,
     selection_row: usize,
-    row_area: ratatui::layout::Rect,
+    row_area: crate::render::layout::Rect,
 ) {
     if let Some(cells) = overscan.cell_layout.clone() {
         paint_terminal_cell_row(buf, paint, selection_row, row_area, 0, cells);
@@ -1505,7 +1507,7 @@ fn paint_terminal_overscan_row(
         let start = underline.start_col.min(limit);
         let end = underline.end_col.max(start).min(limit);
         if start < end {
-            paint.extras.underline(
+            cell_extras::underline(
                 buf,
                 row_area.y,
                 (row_area.x + start as u16)..(row_area.x + end as u16),
@@ -1518,11 +1520,11 @@ fn paint_terminal_overscan_row(
         let start = link.start_col.min(limit);
         let end = link.end_col.max(start).min(limit);
         if start < end {
-            paint.extras.link(
+            cell_extras::link(
                 buf,
                 row_area.y,
                 (row_area.x + start as u16)..(row_area.x + end as u16),
-                &Hyperlink::new(paint.pane, link.uri.clone()),
+                Hyperlink::new(paint.pane, link.uri.clone()),
             );
         }
     }
@@ -1533,7 +1535,7 @@ pub(crate) fn terminal_cursor_position(
     rect: Rect,
     clip_rect: Option<Rect>,
     parent_integrated_v_edge: bool,
-) -> Option<ratatui::layout::Position> {
+) -> Option<crate::render::layout::Position> {
     let inner = rect.inner(node.border, node.padding);
     if inner.w == 0 || inner.h == 0 {
         return None;
@@ -1555,7 +1557,7 @@ pub(crate) fn terminal_cursor_position(
         return None;
     }
 
-    Some(ratatui::layout::Position::new(
+    Some(crate::render::layout::Position::new(
         cursor_x as u16,
         cursor_y as u16,
     ))
@@ -1563,11 +1565,11 @@ pub(crate) fn terminal_cursor_position(
 
 #[cfg(test)]
 mod row_paint_tests {
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect as RRect;
-    use ratatui::style::{Color as RColor, Modifier, Style as RStyle};
-    use ratatui::text::{Line, Span as RSpan};
-    use ratatui::widgets::{Paragraph, Widget};
+    use crate::render::buffer::Buffer;
+    use crate::render::layout::Rect as RRect;
+    use crate::render::primitives::{Paragraph, Widget};
+    use crate::render::style::{Color as RColor, Modifier, Style as RStyle};
+    use crate::render::text::{Line, Span as RSpan};
 
     use super::{clip_spans_no_ellipsis, paint_terminal_row};
 

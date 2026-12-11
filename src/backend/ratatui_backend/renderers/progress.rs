@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ratatui::buffer::Buffer;
-use ratatui::style::Style as RtStyle;
+use crate::render::buffer::Buffer;
+use crate::render::style::Style as RtStyle;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -219,11 +219,11 @@ pub(crate) struct ProgressBarRenderCtx<'a> {
 }
 
 pub(crate) fn render_progress_bar(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     progress: f64,
     progress_style: ProgressStyle,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: ProgressBarRenderCtx<'_>,
 ) {
     let ProgressBarRenderCtx {
@@ -271,7 +271,8 @@ pub(crate) fn render_progress_bar(
     let base_backdrop = style_backdrop(base_style_final);
 
     if style_paints_bg(base_style_final) {
-        let bg = ratatui::widgets::Block::default().style(to_ratatui_style(base_style_final));
+        let bg =
+            crate::render::primitives::Block::default().style(to_ratatui_style(base_style_final));
         f.render_widget(bg, rrect);
     }
 
@@ -704,7 +705,7 @@ pub(crate) fn render_progress_bar_node(
     node_id: NodeId,
     node: &crate::widgets::internal::ProgressNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused;

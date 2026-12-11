@@ -4,7 +4,7 @@ use crate::backend::ratatui_backend::renderers::simple_diagram::{
 use crate::style::{Rect, Theme};
 use crate::widgets::internal::ClassDiagramNode;
 pub(crate) fn render_class_diagram(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &ClassDiagramNode,
     theme: &Theme,
     rect: Rect,

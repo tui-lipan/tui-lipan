@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 
-use ratatui::layout::{Constraint, Layout, Rect as RatatuiRect};
-use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Paragraph};
+use crate::render::layout::Rect as RatatuiRect;
+use crate::render::primitives::{Block, Paragraph};
+use crate::render::text::{Line, Span, Text};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
@@ -95,7 +95,7 @@ pub(crate) struct TableRenderCtx {
     pub clip_rect: Option<Rect>,
     pub contrast_policy: ContrastPolicy,
     pub effect_phase: u64,
-    pub terminal_bg: Option<ratatui::style::Color>,
+    pub terminal_bg: Option<crate::render::style::Color>,
 }
 
 struct TableStateStyleCtx<'a> {
@@ -115,7 +115,7 @@ pub(crate) struct TableRenderParts<'a> {
 }
 
 pub(crate) fn render_table(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rows: &[TableRow],
     header: Option<&TableRow>,
     widths: &[ColumnWidth],
@@ -289,22 +289,8 @@ pub(crate) fn render_table(
         })
     };
 
-    // Convert pre-resolved column widths to constraints (O(columns), never scanning all rows)
-    let constraints: Vec<Constraint> = widths
-        .iter()
-        .map(|w| match w {
-            ColumnWidth::Fixed(v) => Constraint::Length(*v),
-            ColumnWidth::Percent(v) => Constraint::Percentage(*v),
-            ColumnWidth::Min(v) => Constraint::Min(*v),
-            ColumnWidth::Max(v) => Constraint::Max(*v),
-            ColumnWidth::Fill(v) => Constraint::Fill(*v),
-        })
-        .collect();
-
-    let layout_area = to_ratatui_rect(content_inner);
-    let col_rects = Layout::horizontal(&constraints)
-        .spacing(column_spacing)
-        .split(layout_area);
+    let col_rects =
+        crate::render::columns::resolve(widths, column_spacing, to_ratatui_rect(content_inner));
 
     let mut y_offset = 0u16;
     let mut row_effects: Vec<(Rect, &[crate::style::VisualEffect])> = Vec::new();
@@ -945,7 +931,7 @@ pub(crate) fn render_table_node(
     node: &crate::core::node::Node,
     table_node: &crate::widgets::internal::TableNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused && !table_node.disabled;

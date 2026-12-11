@@ -13,9 +13,9 @@
 //! A cell the smear covers evenly keeps its character and takes the smear in its colors, turning to
 //! inverse video as it is covered, the way a block cursor shows the character under it.
 
-use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::Position;
-use ratatui::style::{Color as RColor, Modifier};
+use crate::render::buffer::{Buffer, Cell};
+use crate::render::layout::Position;
+use crate::render::style::{Color as RColor, Modifier};
 
 use super::{CursorTrailFill, Vec2};
 use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
@@ -988,7 +988,7 @@ fn blocky(cell: &mut Cell, mask: u64, under: Option<(u8, u8, u8)>, color: RColor
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::layout::Rect;
+    use crate::render::layout::Rect;
 
     fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Hull {
         Hull::of(&[

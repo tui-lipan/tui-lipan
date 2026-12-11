@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
+use crate::render::layout::Position;
 use crate::render::{Frame, buffer::Buffer};
-use ratatui::layout::Position;
 
 use crate::app::ContrastPolicy;
 use crate::app::caret::active_caret;
@@ -11,7 +11,6 @@ use crate::host::{CellGrid, Cursor};
 use crate::style::{CaretShape, Rect, Style};
 use crate::widgets::TextAreaVimMode;
 
-use super::cell_extras::CellExtras;
 use super::image_target::ImageTarget;
 use super::render::{RenderContext, build_join_index, render_then};
 
@@ -39,14 +38,13 @@ pub(crate) struct CaptureInteraction<'a> {
 /// framebuffer cell for cell and still leave the caret somewhere else.
 #[derive(Clone, Debug)]
 pub(crate) struct RenderedBuffer {
-    pub buffer: ratatui::buffer::Buffer,
-    pub extras: CellExtras,
+    pub buffer: crate::render::buffer::Buffer,
     pub cursor: Option<Position>,
 }
 
 impl RenderedBuffer {
     fn grid(&self) -> CellGrid<'_> {
-        CellGrid::new(&self.buffer, &self.extras)
+        CellGrid::new(&self.buffer)
     }
 }
 
@@ -57,7 +55,7 @@ pub(crate) fn render_to_buffer_with_interaction(
     viewport: Rect,
     interaction: CaptureInteraction,
     effect_phase: u64,
-    screen_background: Option<ratatui::style::Style>,
+    screen_background: Option<crate::render::style::Style>,
 ) -> RenderedBuffer {
     render_headless(
         tree,
@@ -75,7 +73,7 @@ struct HeadlessPaint<'a> {
     regions: Option<&'a [Rect]>,
     /// Prepares the destination before rendering, for a caller reproducing the incremental path's
     /// scratch-buffer seeding. `None` everywhere but its tests.
-    seed: Option<&'a dyn Fn(&mut ratatui::buffer::Buffer)>,
+    seed: Option<&'a dyn Fn(&mut crate::render::buffer::Buffer)>,
     images: ImageTarget,
 }
 
@@ -84,7 +82,7 @@ fn render_headless(
     viewport: Rect,
     interaction: CaptureInteraction,
     effect_phase: u64,
-    screen_background: Option<ratatui::style::Style>,
+    screen_background: Option<crate::render::style::Style>,
     paint: HeadlessPaint<'_>,
 ) -> RenderedBuffer {
     let CaptureInteraction {
@@ -132,7 +130,6 @@ fn render_headless(
         paint_glyph_caches: None,
         copy_feedback,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: paint.images.clone(),
     };
 
@@ -151,8 +148,8 @@ fn draw_offscreen(
     viewport: Rect,
     ctx: &RenderContext<'_>,
     regions: Option<&[Rect]>,
-    seed: Option<&dyn Fn(&mut ratatui::buffer::Buffer)>,
-    over: impl FnOnce(&mut ratatui::buffer::Buffer),
+    seed: Option<&dyn Fn(&mut crate::render::buffer::Buffer)>,
+    over: impl FnOnce(&mut crate::render::buffer::Buffer),
 ) -> RenderedBuffer {
     #[cfg(feature = "terminal")]
     let _presentation = crate::widgets::presentation::PresentationScope::suspend();
@@ -168,7 +165,6 @@ fn draw_offscreen(
     }
     RenderedBuffer {
         buffer,
-        extras: ctx.extras.take(),
         cursor: ctx.cursor_position.get(),
     }
 }
@@ -176,7 +172,7 @@ fn draw_offscreen(
 /// The whole frame `ctx` paints, to hold a partial paint to.
 #[cfg(test)]
 pub(crate) fn paint_offscreen(
-    area: ratatui::layout::Rect,
+    area: crate::render::layout::Rect,
     ctx: &RenderContext<'_>,
 ) -> RenderedBuffer {
     let viewport = Rect {
@@ -187,7 +183,6 @@ pub(crate) fn paint_offscreen(
     };
     let ctx = RenderContext {
         paint_glyph_caches: ctx.paint_glyph_caches.clone(),
-        extras: Default::default(),
         images: Default::default(),
         ..*ctx
     };
@@ -205,13 +200,12 @@ pub(crate) fn capture_live_frame(
     viewport: Rect,
     ctx: &RenderContext<'_>,
     vim_mode: Option<TextAreaVimMode>,
-    overlay: impl FnOnce(&mut ratatui::buffer::Buffer) -> bool,
+    overlay: impl FnOnce(&mut crate::render::buffer::Buffer) -> bool,
 ) -> CapturedFrame {
     let images = ImageTarget::capture();
     let ctx = RenderContext {
         images_enabled: false,
         paint_glyph_caches: ctx.paint_glyph_caches.clone(),
-        extras: Default::default(),
         images: images.clone(),
         ..*ctx
     };
@@ -246,7 +240,7 @@ pub(crate) fn render_regions_to_buffer_with_interaction(
     viewport: Rect,
     interaction: CaptureInteraction,
     effect_phase: u64,
-    screen_background: Option<ratatui::style::Style>,
+    screen_background: Option<crate::render::style::Style>,
     regions: &[Rect],
 ) -> RenderedBuffer {
     render_headless(
@@ -274,7 +268,7 @@ pub(crate) fn render_regions_over_seeded_buffer(
     viewport: Rect,
     interaction: CaptureInteraction,
     regions: &[Rect],
-    seed: &dyn Fn(&mut ratatui::buffer::Buffer),
+    seed: &dyn Fn(&mut crate::render::buffer::Buffer),
 ) -> RenderedBuffer {
     render_headless(
         tree,
@@ -295,7 +289,7 @@ pub(crate) fn render_to_captured_frame_with_interaction(
     viewport: Rect,
     interaction: CaptureInteraction,
     effect_phase: u64,
-    screen_background: Option<ratatui::style::Style>,
+    screen_background: Option<crate::render::style::Style>,
 ) -> CapturedFrame {
     let images = ImageTarget::capture();
     captured_frame(
@@ -332,7 +326,7 @@ fn captured_frame(
     render: impl FnOnce() -> RenderedBuffer,
 ) -> CapturedFrame {
     let rendered = render();
-    let area = *rendered.buffer.area();
+    let area = rendered.buffer.area;
     let mut cells = Vec::with_capacity(usize::from(area.width) * usize::from(area.height));
 
     for row in rendered.grid().rows() {

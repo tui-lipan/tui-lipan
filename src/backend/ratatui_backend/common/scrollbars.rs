@@ -1,9 +1,9 @@
 use std::cell::RefCell;
 
-use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::Rect as RRect;
-use ratatui::style::{Color as RColor, Style as RStyle};
-use ratatui::text::{Line, Span};
+use crate::render::buffer::{Buffer, Cell};
+use crate::render::layout::Rect as RRect;
+use crate::render::style::{Color as RColor, Style as RStyle};
+use crate::render::text::{Line, Span};
 
 use crate::style::{BorderStyle, Color, Rect, Style};
 use crate::utils::scrollbar::{ScrollbarMetrics, ScrollbarMetricsCache};
@@ -114,7 +114,7 @@ pub(crate) fn resolve_scrollbar_thumb_style(
 /// Pre-computed clip bounds in i32 for fast per-cell clipping checks.
 /// Computing these once before a loop avoids repeated `as i32` casts per cell.
 pub(crate) fn render_vscrollbar(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     scroll: ScrollbarScrollState,
     appearance: ScrollbarAppearance<'_>,
@@ -165,7 +165,7 @@ pub(crate) fn render_vscrollbar(
 }
 
 pub(crate) fn render_vscrollbar_with_metrics(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     metrics: ScrollbarMetrics,
     thumb_char: char,
@@ -235,7 +235,7 @@ pub(crate) fn render_vscrollbar_with_metrics(
 /// Render a vertical scrollbar using half-block characters for sub-cell precision.
 /// `metrics` must be computed in half-cell units (via `new_with_half_track`).
 pub(crate) fn render_vscrollbar_half_block(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     metrics: ScrollbarMetrics,
     thumb_style: Style,
@@ -345,7 +345,7 @@ fn half_block_style_for_cell(
 }
 
 pub(crate) fn render_integrated_scrollbar(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     scroll: ScrollbarScrollState,
     appearance: IntegratedScrollbarAppearance<'_>,
@@ -381,7 +381,7 @@ pub(crate) fn render_integrated_scrollbar(
 }
 
 pub(crate) fn render_integrated_scrollbar_with_metrics(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     metrics: ScrollbarMetrics,
     appearance: IntegratedScrollbarAppearance<'_>,
@@ -474,7 +474,7 @@ pub(crate) fn render_integrated_scrollbar_with_metrics(
 /// Render an integrated vertical scrollbar with half-block precision.
 /// `metrics` must be in half-cell units.
 pub(crate) fn render_integrated_vscrollbar_half_block(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     metrics: ScrollbarMetrics,
     appearance: IntegratedScrollbarAppearance<'_>,
@@ -601,7 +601,7 @@ pub(crate) fn single_line_scroll_indicator(
 }
 
 pub(crate) fn render_hscrollbar(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     scroll: ScrollbarScrollState,
     appearance: ScrollbarAppearance<'_>,
@@ -698,7 +698,7 @@ pub(crate) fn render_hscrollbar(
 /// Render a horizontal scrollbar using half-block characters for sub-cell precision.
 /// `metrics` must be computed in half-cell units.
 fn render_hscrollbar_half_block(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     metrics: ScrollbarMetrics,
     thumb_style: Style,
@@ -771,7 +771,7 @@ fn render_hscrollbar_half_block(
 }
 
 pub(crate) fn render_integrated_hscrollbar(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     scroll: ScrollbarScrollState,
     appearance: IntegratedScrollbarAppearance<'_>,
@@ -886,7 +886,7 @@ pub(crate) fn render_integrated_hscrollbar(
 /// Render an integrated horizontal scrollbar with half-block precision.
 /// `metrics` must be in half-cell units.
 fn render_integrated_hscrollbar_half_block(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     metrics: ScrollbarMetrics,
     appearance: IntegratedScrollbarAppearance<'_>,

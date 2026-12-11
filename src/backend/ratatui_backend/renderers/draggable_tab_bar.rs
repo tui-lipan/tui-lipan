@@ -1,5 +1,5 @@
-use ratatui::text::{Line, Span, Text as RText};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use crate::render::primitives::{Block, Borders, Clear, Paragraph};
+use crate::render::text::{Line, Span, Text as RText};
 
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::common::{
@@ -162,7 +162,7 @@ fn tab_cap_glyphs(
     caps.filter(|caps| paint_caps && tab_style.bg != base_style.bg && caps_fit_padding(*caps))
 }
 
-fn cap_ratatui_style(tab_style: Style, base_style: Style) -> ratatui::style::Style {
+fn cap_ratatui_style(tab_style: Style, base_style: Style) -> crate::render::style::Style {
     let mut cap_style = Style::new();
     cap_style.fg = tab_style.bg;
     cap_style.bg = base_style.bg;
@@ -172,8 +172,8 @@ fn cap_ratatui_style(tab_style: Style, base_style: Style) -> ratatui::style::Sty
 fn push_pad_or_cap(
     spans: &mut Vec<Span<'_>>,
     cap: Option<char>,
-    tab_rs: ratatui::style::Style,
-    cap_rs: ratatui::style::Style,
+    tab_rs: crate::render::style::Style,
+    cap_rs: crate::render::style::Style,
 ) {
     if let Some(glyph) = cap {
         spans.push(Span::styled(glyph.to_string(), cap_rs));
@@ -284,15 +284,15 @@ pub(crate) struct DraggableTabBarRenderCtx<'a> {
     pub contrast_policy: ContrastPolicy,
     pub clip_rect: Option<crate::style::Rect>,
     pub effect_phase: u64,
-    pub terminal_bg: Option<ratatui::style::Color>,
+    pub terminal_bg: Option<crate::render::style::Color>,
 }
 
 pub(crate) fn render_draggable_tab_bar(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     tabs: &[DraggableTab],
     selected: Option<usize>,
     rect: crate::style::Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: DraggableTabBarRenderCtx<'_>,
 ) {
     let DraggableTabBarRenderCtx {
@@ -467,12 +467,12 @@ pub(crate) fn render_draggable_tab_bar(
     // Positions come from the bar's own origin, which can be negative, so a segment that starts
     // off-screen keeps its place instead of being pulled into view; the trim is handed back for the
     // caller to spend as horizontal scroll, which is what clips the segment's content to match.
-    let segment_rect = |start: usize, width: usize| -> (ratatui::layout::Rect, u16) {
+    let segment_rect = |start: usize, width: usize| -> (crate::render::layout::Rect, u16) {
         let start = start.min(inner.w as usize);
         let width = width.min((inner.w as usize).saturating_sub(start));
         if width == 0 {
             return (
-                ratatui::layout::Rect {
+                crate::render::layout::Rect {
                     x: inner_rrect_unclipped.x,
                     y: inner_rrect_unclipped.y,
                     width: 0,
@@ -936,7 +936,7 @@ pub(crate) fn render_draggable_tab_bar_node(
     node_id: NodeId,
     node: &crate::widgets::internal::DraggableTabBarNode,
     rect: crate::style::Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<crate::style::Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused && !node.disabled;

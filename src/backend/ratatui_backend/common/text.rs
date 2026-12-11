@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-use ratatui::buffer::Buffer;
-use ratatui::text::{Line, Span};
+use crate::render::buffer::Buffer;
+use crate::render::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -46,8 +46,10 @@ pub(crate) fn render_line_clipped(
 
     let content_width = line.width() as i32;
     let offset_x = match line.alignment {
-        Some(ratatui::layout::Alignment::Center) => (max_width.saturating_sub(content_width)) / 2,
-        Some(ratatui::layout::Alignment::Right) => max_width.saturating_sub(content_width),
+        Some(crate::render::layout::Alignment::Center) => {
+            (max_width.saturating_sub(content_width)) / 2
+        }
+        Some(crate::render::layout::Alignment::Right) => max_width.saturating_sub(content_width),
         _ => 0,
     };
 

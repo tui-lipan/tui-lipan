@@ -8,7 +8,7 @@ description = "Procedural macros for the tui-lipan TUI framework (ui!, rsx!, moc
 repository = "https://github.com/tui-lipan/tui-lipan"
 documentation = "https://docs.rs/tui-lipan-macro"
 readme = "README.md"
-keywords = ["tui", "terminal", "ratatui", "macro", "ui"]
+keywords = ["tui", "terminal", "macro", "ui"]
 categories = ["command-line-interface", "gui"]
 authors = ["Adam Mikołajczyk <adam@tui-lipan.dev>"]
 

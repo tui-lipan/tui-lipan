@@ -1,12 +1,10 @@
-use ratatui::layout::Rect as RRect;
-use ratatui::style::{Color as RColor, Modifier as RMod, Style as RStyle};
-use ratatui::text::Span;
-use ratatui::widgets::Borders;
+use crate::render::layout::Rect as RRect;
+use crate::render::primitives::Borders;
+use crate::render::style::{Color as RColor, Modifier as RMod, Style as RStyle};
+use crate::render::text::Span;
 
 use crate::app::ContrastPolicy;
 use crate::style::{Color, Paint, Rect, Style};
-
-use crate::backend::ratatui_backend::cell_extras::replacing_extras;
 
 use super::colors::{from_ratatui_color, to_ratatui_color};
 use super::style_resolve::{current_render_terminal_bg, finalize_style};
@@ -114,7 +112,7 @@ pub(crate) fn to_ratatui_style_with_terminal_bg(
         out = out.underline_color(color);
     }
 
-    replacing_extras(out, style.underline.is_some())
+    out
 }
 
 pub(crate) fn style_paints_bg(style: Style) -> bool {

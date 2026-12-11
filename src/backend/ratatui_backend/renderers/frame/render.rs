@@ -1,7 +1,7 @@
+use crate::render::buffer::Buffer;
 use crate::render::layout::Alignment;
 use crate::render::symbols::is_box_drawing_symbol;
-use ratatui::buffer::Buffer;
-use ratatui::text::{Line, Span};
+use crate::render::text::{Line, Span};
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, border_horizontal_char, clear_fg_preserve_bg_clipped, fill_rect_clipped_style,
@@ -29,7 +29,7 @@ pub(crate) struct FrameRenderCtx {
 
 struct BorderCellDraw<'a> {
     gradient: Option<(i32, &'a [Color])>,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     clip: &'a ClipBounds,
     buf_bounds: &'a ClipBounds,
     border_merge_mode: BorderMergeMode,
@@ -40,7 +40,7 @@ struct BorderCellDraw<'a> {
 }
 
 struct CapDraw<'a> {
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     clip: &'a ClipBounds,
     buf_bounds: &'a ClipBounds,
     is_start: bool,
@@ -48,7 +48,7 @@ struct CapDraw<'a> {
 }
 
 pub(crate) fn render_frame(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     geometry: &FrameGeometry,
     ctx: FrameRenderCtx,
@@ -72,7 +72,7 @@ pub(crate) fn render_frame(
 }
 
 fn render_plain_frame_header(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     geometry: &FrameGeometry,
     ctx: &FrameRenderCtx,
@@ -102,11 +102,11 @@ fn render_plain_frame_header(
 #[derive(Clone, Debug)]
 struct DecorationBackgroundSnapshot {
     rect: Rect,
-    colors: Vec<ratatui::style::Color>,
+    colors: Vec<crate::render::style::Color>,
 }
 
 fn snapshot_transparent_decoration_backgrounds(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     geometry: &FrameGeometry,
     ctx: &FrameRenderCtx,
@@ -148,13 +148,13 @@ fn snapshot_transparent_decoration_backgrounds(
         for y in band_rect.y..band_rect.y.saturating_add(band_rect.h as i16) {
             for x in band_rect.x..band_rect.x.saturating_add(band_rect.w as i16) {
                 if !bounds.contains(x as i32, y as i32) {
-                    colors.push(ratatui::style::Color::Reset);
+                    colors.push(crate::render::style::Color::Reset);
                     continue;
                 }
                 let color = buf
                     .cell((x as u16, y as u16))
                     .map(|cell| cell.bg)
-                    .unwrap_or(ratatui::style::Color::Reset);
+                    .unwrap_or(crate::render::style::Color::Reset);
                 colors.push(color);
             }
         }
@@ -168,7 +168,7 @@ fn snapshot_transparent_decoration_backgrounds(
 }
 
 fn restore_decoration_backgrounds(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     snapshots: &[DecorationBackgroundSnapshot],
     clip_rect: Option<Rect>,
 ) {
@@ -204,7 +204,7 @@ fn restore_decoration_backgrounds(
 }
 
 fn render_frame_decorations(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     geometry: &FrameGeometry,
     ctx: &FrameRenderCtx,
@@ -547,7 +547,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &Borde
 /// onto it. `set_style` only adds and removes the modifiers `style` names, so a `DIM` left by a
 /// backdrop pass (or a `BOLD` from underlay text) would otherwise stay on the border of a dialog
 /// drawn over it, and only on those cells.
-fn set_border_style(cell: &mut ratatui::buffer::Cell, style: ratatui::style::Style) {
+fn set_border_style(cell: &mut crate::render::buffer::Cell, style: crate::render::style::Style) {
     crate::backend::ratatui_backend::cell_extras::clear_modifiers(cell);
     cell.set_style(style);
 }
@@ -612,7 +612,7 @@ fn draw_symbol_rect(
     buf: &mut Buffer,
     rect: Rect,
     symbol: &str,
-    style: ratatui::style::Style,
+    style: crate::render::style::Style,
     clip: &ClipBounds,
     buf_bounds: &ClipBounds,
     border_merge_mode: BorderMergeMode,
@@ -884,7 +884,7 @@ fn border_label_base_style(style: Style, has_gradient: bool) -> Style {
 }
 
 fn render_border_frame(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     geometry: &FrameGeometry,
     ctx: &FrameRenderCtx,
@@ -1061,7 +1061,7 @@ fn render_border_frame(
 }
 
 fn render_plain_frame(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     rect: Rect,
     ctx: &FrameRenderCtx,
@@ -1079,7 +1079,7 @@ fn render_plain_frame(
 }
 
 fn render_plain_frame_footer(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     geometry: &FrameGeometry,
     ctx: &FrameRenderCtx,
@@ -1108,7 +1108,7 @@ fn render_plain_frame_footer(
 }
 
 fn render_compact_frame(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     props: &FrameProps,
     rect: Rect,
     ctx: &FrameRenderCtx,
@@ -1220,13 +1220,13 @@ mod tests {
 
     #[test]
     fn compact_borders_keep_the_gradient_and_solid_titles() {
-        use ratatui::style::Color as CellColor;
+        use crate::render::style::Color as CellColor;
 
         for (height, compact, collapsible) in
             [(4, true, false), (1, false, false), (2, false, true)]
         {
-            let backend = ratatui::backend::TestBackend::new(12, height);
-            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            let backend = crate::backend::terminal::TestBackend::new(12, height);
+            let mut terminal = crate::backend::terminal::Terminal::new(backend).unwrap();
             let props = FrameProps {
                 border: true,
                 compact,
@@ -1299,8 +1299,8 @@ mod tests {
 
     #[test]
     fn clipped_gradient_stays_anchored_to_the_full_frame() {
-        let backend = ratatui::backend::TestBackend::new(5, 3);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let backend = crate::backend::terminal::TestBackend::new(5, 3);
+        let mut terminal = crate::backend::terminal::Terminal::new(backend).unwrap();
         let props = FrameProps {
             border: true,
             border_merge_mode: BorderMergeMode::Replace,
@@ -1342,7 +1342,7 @@ mod tests {
                 );
                 assert_eq!(
                     frame.buffer_mut()[(2, 0)].fg,
-                    ratatui::style::Color::Rgb(100, 40, 20)
+                    crate::render::style::Color::Rgb(100, 40, 20)
                 );
             })
             .unwrap();

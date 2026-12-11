@@ -1,13 +1,13 @@
+use crate::backend::terminal::Backend;
+use crate::render::layout::Position;
+use crate::render::primitives::{Paragraph, Widget};
+use crate::render::text::Line;
 use crossterm::{
     cursor::MoveTo,
     execute,
     style::Print,
     terminal::{Clear, ClearType},
 };
-use ratatui::backend::Backend;
-use ratatui::layout::Position;
-use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Widget};
 use std::cell::{Cell as StdCell, RefCell};
 
 use crate::Result;
@@ -31,13 +31,13 @@ pub(crate) struct InlineAutoHeightPlan {
 }
 
 pub(super) fn reanchor_inline_viewport_to_top<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+    terminal: &mut crate::backend::terminal::Terminal<B>,
 ) -> std::io::Result<()> {
     terminal.reanchor()
 }
 
 pub(super) fn clear_inline_transcript_surface<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+    terminal: &mut crate::backend::terminal::Terminal<B>,
 ) -> std::io::Result<()> {
     terminal.clear()?;
     reanchor_inline_viewport_to_top(terminal)?;
@@ -179,7 +179,7 @@ impl<C: Component> AppRunner<C> {
         &mut self,
         width: u16,
         element: Element,
-    ) -> Option<&ratatui::buffer::Buffer> {
+    ) -> Option<&crate::render::buffer::Buffer> {
         let height = min_size_constrained(&element, Some(width), None).1;
         if height == 0 {
             return None;
@@ -230,17 +230,16 @@ impl<C: Component> AppRunner<C> {
             paint_glyph_caches: Some(self.paint_glyph_caches.clone()),
             copy_feedback: None,
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
-            extras: Default::default(),
             images: self.images.clone(),
         };
 
         let _host_palette_scope = crate::backend::ratatui_backend::common::push_render_host_palette(
             self.core.ctx.host_terminal_colors(),
         );
-        let area = ratatui::layout::Rect::new(0, 0, width, height);
+        let area = crate::render::layout::Rect::new(0, 0, width, height);
         let scratch = self
             .inline_commit_scratch
-            .get_or_insert_with(|| ratatui::buffer::Buffer::empty(area));
+            .get_or_insert_with(|| crate::render::buffer::Buffer::empty(area));
         if scratch.area != area {
             scratch.resize(area);
         }
@@ -378,7 +377,7 @@ impl<C: Component> AppRunner<C> {
 
     pub(super) fn capture_inline_cursor_offset(
         &mut self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
         cursor_position: Option<Position>,
     ) {
         if !self.surface.is_inline() || frame_area.height == 0 {
@@ -432,7 +431,7 @@ impl<C: Component> AppRunner<C> {
             .saturating_sub(1);
         let offset = self.surface.inline.inline_cursor_offset.min(max_offset);
 
-        terminal.set_cursor_position(ratatui::layout::Position {
+        terminal.set_cursor_position(crate::render::layout::Position {
             x: self.surface.inline.viewport_metrics.x,
             y: self
                 .surface
@@ -458,7 +457,7 @@ pub(super) fn wrap_transcript_visual_lines(
                 let rat_spans = wrapped
                     .into_iter()
                     .map(|span| {
-                        ratatui::text::Span::styled(
+                        crate::render::text::Span::styled(
                             span.content.to_string(),
                             crate::backend::ratatui_backend::common::to_ratatui_style(span.style),
                         )

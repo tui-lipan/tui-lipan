@@ -1,12 +1,11 @@
-use ratatui::buffer::{Buffer, Cell, CellDiffOption};
-use ratatui::layout::Rect as RRect;
-use ratatui::style::{Color as RColor, Modifier as RMod};
-use unicode_width::UnicodeWidthStr;
+use crate::render::buffer::{Buffer, Cell};
+use crate::render::layout::Rect as RRect;
+use crate::render::style::{Color as RColor, Modifier as RMod};
 
 use crate::app::ContrastPolicy;
 use crate::style::{
     Color, ColorTransform, EffectAxis, EffectCell, EffectChannels, EffectContext, EffectPalette,
-    EffectPrepareContext, Rect, RetroPreset, Style, TerminalColor, VisualEffect,
+    EffectPrepareContext, Rect, RetroPreset, Style, VisualEffect,
 };
 use crate::utils::color_contrast::{
     readable_text_color, readable_text_color_apca, readable_text_color_black_or_white,
@@ -169,7 +168,7 @@ fn apply_dim_amount_to_cell(cell: &mut Cell, amount: f32, terminal_bg: Option<RC
     }
 
     if fg_dim || bg_dim || (amount > 0.0 && new_fg == RColor::Reset && new_bg == RColor::Reset) {
-        cell.set_style(cell.style().add_modifier(RMod::DIM));
+        cell.modifier.insert(RMod::DIM);
     }
 }
 
@@ -228,12 +227,12 @@ pub(crate) fn apply_color_transforms_to_cell(
         }
     }
     if dim_cell {
-        cell.set_style(cell.style().add_modifier(RMod::DIM));
+        cell.modifier.insert(RMod::DIM);
     }
 }
 
 pub(crate) fn apply_effect_style_clipped(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     style: Style,
     clip_rect: Option<Rect>,
@@ -304,7 +303,7 @@ pub(crate) fn apply_effect_style_clipped(
                         dim_cell |= dim;
                     }
                     if dim_cell {
-                        cell.set_style(cell.style().add_modifier(RMod::DIM));
+                        cell.modifier.insert(RMod::DIM);
                     }
                 }
                 if let Some(policy) = style.contrast_policy {
@@ -1227,7 +1226,7 @@ fn apply_visual_effect_to_cell(
                 bounds: effect_bounds,
                 phase,
                 elapsed: params.elapsed,
-                terminal_bg: params.terminal_bg.map(TerminalColor::from_ratatui),
+                terminal_bg: params.terminal_bg,
                 label_overflow: params.label_overflow,
             },
         ),
@@ -1238,7 +1237,7 @@ fn apply_visual_effect_to_cell(
                 bounds: effect_bounds,
                 phase,
                 elapsed: crate::animation::registry::render_elapsed(),
-                terminal_bg: params.terminal_bg.map(TerminalColor::from_ratatui),
+                terminal_bg: params.terminal_bg,
                 label_overflow: params.label_overflow,
             };
             if effect.uses_backdrop() {
@@ -1354,12 +1353,12 @@ fn apply_shimmer_to_cell(
         dim_cell |= dim;
     }
     if dim_cell {
-        cell.set_style(cell.style().add_modifier(RMod::DIM));
+        cell.modifier.insert(RMod::DIM);
     }
 }
 
 pub(crate) fn apply_visual_effects_clipped(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     effects: &[VisualEffect],
     phase: u64,
@@ -1374,7 +1373,7 @@ pub(crate) fn apply_visual_effects_clipped(
 /// Effects that read their backdrop get the matching `backdrop` cell; without one, or outside
 /// it, they are handed the cell as painted. See [`crate::style::CellEffect::uses_backdrop`].
 pub(crate) fn apply_visual_effects_over_backdrop(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     effects: &[VisualEffect],
     phase: u64,
@@ -1394,7 +1393,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
 }
 
 pub(crate) fn apply_label_effect(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     effect: &VisualEffect,
     phase: u64,
@@ -1414,7 +1413,7 @@ pub(crate) fn apply_label_effect(
 }
 
 fn apply_visual_effects(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     rect: Rect,
     effects: &[VisualEffect],
     phase: u64,
@@ -1511,7 +1510,7 @@ fn apply_visual_effects(
                 bounds: rect,
                 phase,
                 elapsed,
-                terminal_bg: terminal_bg.map(TerminalColor::from_ratatui),
+                terminal_bg,
                 label_overflow,
             }),
             _ => None,
@@ -1541,7 +1540,7 @@ fn apply_visual_effects(
                                 bounds: rect,
                                 phase,
                                 elapsed,
-                                terminal_bg: terminal_bg.map(TerminalColor::from_ratatui),
+                                terminal_bg,
                                 label_overflow,
                             };
                             if reads_backdrop {
@@ -1598,32 +1597,7 @@ fn apply_visual_effects(
 }
 
 fn normalize_wide_grapheme_rows(buf: &mut Buffer, affected: RRect) {
-    let area = buf.area;
-    let area_max_x = area.x.saturating_add(area.width);
-    // Include the preceding cell because a double-width leader may cross the left edge.
-    let scan_min_x = affected.x.saturating_sub(1).max(area.x);
-    let scan_max_x = affected.x.saturating_add(affected.width).min(area_max_x);
-    for y in affected.y..affected.y.saturating_add(affected.height) {
-        for x in scan_min_x..scan_max_x {
-            let width = buf.cell((x, y)).map(cell_width).unwrap_or_default();
-            let continuation_end = (usize::from(x) + width).min(usize::from(area_max_x));
-            for continuation_x in usize::from(x) + 1..continuation_end {
-                if let Some(cell) = buf.cell_mut((continuation_x as u16, y)) {
-                    cell.reset();
-                }
-            }
-        }
-    }
-}
-
-/// The columns `cell` occupies. A cell that declares its width carries a sequence rather than
-/// a grapheme - a Kitty placeholder walk or placement - whose escape bytes are not columns;
-/// measuring them as text would clear the image cells after it.
-fn cell_width(cell: &Cell) -> usize {
-    match cell.diff_option {
-        CellDiffOption::ForcedWidth(width) => usize::from(width.get()),
-        _ => UnicodeWidthStr::width(cell.symbol()),
-    }
+    buf.normalize(affected);
 }
 
 #[cfg(test)]
@@ -1650,11 +1624,7 @@ mod wide_grapheme_tests {
     fn normalization_keeps_cells_after_a_declared_width_anchor() {
         let mut buf = Buffer::empty(RRect::new(0, 0, 8, 1));
         for x in 0..8 {
-            buf[(x, 0)]
-                .set_symbol("\x1b[s\x1b[38;2;1;2;3m\u{10EEEE}\x1b[u")
-                .set_diff_option(CellDiffOption::ForcedWidth(
-                    std::num::NonZeroU16::new(1).unwrap(),
-                ));
+            buf[(x, 0)].set_symbol_width("\x1b[s\x1b[38;2;1;2;3m\u{10EEEE}\x1b[u", 1);
         }
         let anchor = buf[(0, 0)].clone();
 
@@ -1772,7 +1742,10 @@ mod palette_fidelity_tests {
     }
 
     fn apply_style_to_cell(cell: Cell, style: Style) -> Cell {
-        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(1, 1)).unwrap();
+        let mut term = crate::backend::terminal::Terminal::new(
+            crate::backend::terminal::TestBackend::new(1, 1),
+        )
+        .unwrap();
         let mut out = None;
         term.draw(|f| {
             *f.buffer_mut().cell_mut((0, 0)).unwrap() = cell.clone();

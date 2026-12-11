@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use ratatui::layout::Rect as RRect;
+use crate::render::layout::Rect as RRect;
 
 use crate::backend::ratatui_backend::renderers::image::{
     CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,

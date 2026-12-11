@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use crate::render::primitives::{Block, Clear, Paragraph};
+use crate::render::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use crate::backend::ratatui_backend::common::{
@@ -44,7 +44,7 @@ pub(crate) struct InputRenderCtx<'a> {
     pub disabled: bool,
     pub read_only: bool,
     pub caret: CursorPlacement<'a>,
-    pub rrect: ratatui::layout::Rect,
+    pub rrect: crate::render::layout::Rect,
     pub clip_rect: Option<Rect>,
     pub error: Option<&'a str>,
     pub error_style: Style,
@@ -52,7 +52,7 @@ pub(crate) struct InputRenderCtx<'a> {
 }
 
 pub(crate) fn render_input(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     value: &str,
     cursor: usize,
     anchor: Option<usize>,
@@ -448,7 +448,7 @@ pub(crate) fn render_input(
             && cy >= effective_rrect.y as i16
             && cy < (effective_rrect.y as i32 + effective_rrect.height as i32) as i16
         {
-            let position = ratatui::layout::Position::new(cx.max(0) as u16, cy.max(0) as u16);
+            let position = crate::render::layout::Position::new(cx.max(0) as u16, cy.max(0) as u16);
             caret.place(f, position);
             crate::backend::ratatui_backend::render::preedit::text_line(
                 position,
@@ -463,7 +463,7 @@ pub(crate) fn render_input_node(
     node_id: NodeId,
     node: &crate::widgets::internal::InputNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused && !node.disabled;
@@ -584,8 +584,8 @@ pub(crate) fn render_input_node(
 #[cfg(test)]
 mod tests {
     use crate::backend::terminal::Terminal;
-    use ratatui::backend::TestBackend;
-    use ratatui::style::Modifier;
+    use crate::backend::terminal::TestBackend;
+    use crate::render::style::Modifier;
 
     use super::{CursorPlacement, InputGeometry, InputRenderCtx, render_input};
     use crate::style::{BorderStyle, Padding, Rect, Style};
@@ -623,7 +623,7 @@ mod tests {
             disabled: false,
             read_only: false,
             caret: CursorPlacement::untracked(),
-            rrect: ratatui::layout::Rect::new(0, 0, rect.w, rect.h),
+            rrect: crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
             clip_rect: None,
             error,
             error_style: Style::default(),
@@ -645,8 +645,10 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -673,8 +675,10 @@ mod tests {
             h: 3,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -709,8 +713,10 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -737,8 +743,10 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -779,8 +787,10 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {
@@ -812,8 +822,10 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal =
-            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
+        let mut terminal = Terminal::fixed(
+            backend,
+            crate::render::layout::Rect::new(0, 0, rect.w, rect.h),
+        );
 
         terminal
             .draw(|f| {

@@ -1,6 +1,6 @@
-use ratatui::style::Style as RStyle;
-use ratatui::text::Line;
-use ratatui::widgets::Borders;
+use crate::render::primitives::Borders;
+use crate::render::style::Style as RStyle;
+use crate::render::text::Line;
 
 use crate::style::Rect;
 
@@ -11,7 +11,7 @@ use super::convert::to_ratatui_rect;
 /// Used by the Image widget during resize/pending decode, `DragSource` snapshot drags, and
 /// drop-slot highlights.
 pub(crate) fn render_placeholder_frame(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     draw_rect: Rect,
     style: RStyle,
     message: Option<&str>,
@@ -24,13 +24,13 @@ pub(crate) fn render_placeholder_frame(
 /// Only border edges that fall within the clip rect are drawn, so a partially
 /// scrolled-out placeholder looks naturally clipped rather than shrunk.
 pub(crate) fn render_placeholder_frame_clipped(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     full_rect: Rect,
     clip_rect: Rect,
     style: RStyle,
     message: Option<&str>,
 ) {
-    use ratatui::widgets::Block;
+    use crate::render::primitives::Block;
 
     let visible = full_rect.intersection(&clip_rect);
     if visible.is_empty() {
@@ -72,9 +72,9 @@ pub(crate) fn render_placeholder_frame_clipped(
     }
 
     if let Some(message) = message.filter(|_| visible.w >= 6 && visible.h >= 1) {
-        use ratatui::layout::Alignment;
-        use ratatui::text::Span;
-        use ratatui::widgets::Paragraph;
+        use crate::render::layout::Alignment;
+        use crate::render::primitives::Paragraph;
+        use crate::render::text::Span;
 
         let msg_y = full_rect.y.saturating_add((full_rect.h / 2) as i16);
         let vis_top = visible.y;

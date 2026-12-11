@@ -15,13 +15,13 @@ pub(super) struct GraphicsPresentationEpochs {
     backdrop_effects: (u64, u64, u64),
     host_cell_geometry: Option<(u16, u16)>,
     host_capability: (crate::widgets::ImageProtocol, bool),
-    frame_area: ratatui::layout::Rect,
+    frame_area: crate::render::layout::Rect,
 }
 
 impl<C: Component + 'static> AppRunner<C> {
     pub(super) fn graphics_presentation_epochs(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> GraphicsPresentationEpochs {
         let env = self.core.ctx.env();
         GraphicsPresentationEpochs {

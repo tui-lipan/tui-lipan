@@ -60,7 +60,7 @@ pub(crate) type ReadableTextPairKey = (Option<Color>, Color);
 
 #[derive(Default)]
 pub(crate) struct PaintGlyphCaches {
-    pub(crate) spinner_rat_style: FxHashMap<SpinnerSimpleGlyphKey, ratatui::style::Style>,
+    pub(crate) spinner_rat_style: FxHashMap<SpinnerSimpleGlyphKey, crate::render::style::Style>,
     pub(crate) progress_track: FxHashMap<ProgressTrackCacheKey, Arc<[(char, Style)]>>,
     pub(crate) readable_wcag_fg: FxHashMap<ReadableTextPairKey, Color>,
     pub(crate) readable_bw_fg: FxHashMap<ReadableTextPairKey, Color>,

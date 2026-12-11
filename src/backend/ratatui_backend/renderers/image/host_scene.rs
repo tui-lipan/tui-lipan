@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect as RRect;
+use crate::render::buffer::Buffer;
+use crate::render::layout::Rect as RRect;
 
 use super::{BackdropMask, PixelEffect, uncovered_x_spans};
 use crate::core::node::NodeId;
@@ -535,8 +535,10 @@ impl SceneRecorder {
     ) {
         let at = buffer.index_of(x, y);
         let cell = &mut buffer.content[at];
-        let has_background = cell.bg != ratatui::style::Color::Reset
-            || cell.modifier.contains(ratatui::style::Modifier::REVERSED);
+        let has_background = cell.bg != crate::render::style::Color::Reset
+            || cell
+                .modifier
+                .contains(crate::render::style::Modifier::REVERSED);
         // The lowest planes are below cell backgrounds.
         if z < i32::MIN / 2 && has_background {
             return;

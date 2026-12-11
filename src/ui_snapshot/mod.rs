@@ -43,7 +43,7 @@ pub(crate) fn build_ui_snapshot(
     viewport: Rect,
     interaction: CaptureInteraction,
     effect_phase: u64,
-    screen_background: Option<ratatui::style::Style>,
+    screen_background: Option<crate::render::style::Style>,
     options: &UiSnapshotOptions,
 ) -> UiSnapshot {
     let CaptureInteraction {

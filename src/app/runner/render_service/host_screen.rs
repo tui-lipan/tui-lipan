@@ -3,8 +3,8 @@
 use std::cell::Cell as StdCell;
 use std::time::Duration;
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Position, Rect as RatatuiRect, Size};
+use crate::render::buffer::Buffer;
+use crate::render::layout::{Position, Rect as RatatuiRect, Size};
 #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
 use web_time::Instant;
 
@@ -16,7 +16,6 @@ use crate::app::cursor_trail::CursorTrailFrame;
 use crate::app::interaction_state::ActiveDrag;
 use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
 use crate::app::runner::pass::Redraw;
-use crate::backend::ratatui_backend::cell_extras::CellExtras;
 use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::backend::ratatui_backend::render::{
     SurfaceMotionInput, compute_surface_motion_updates, render_host_surfaces,
@@ -199,12 +198,12 @@ impl<C: Component> AppRunner<C> {
                         painted.overlays.push(trail_surface);
                     }
                 }
-                presentation.painted(frame.buffer_mut(), ctx.extras.take());
+                presentation.painted(frame.buffer_mut());
                 presentation.set_overlays(painted.overlays);
                 overlay_cursor = painted.overlay_cursor;
             } else {
                 trail.draw(&mut frame, ctx, &cursor_position, screen.max_surfaces > 1);
-                presentation.painted(frame.buffer_mut(), ctx.extras.take());
+                presentation.painted(frame.buffer_mut());
                 presentation.clear_overlays();
             }
         });
@@ -456,18 +455,11 @@ fn paint_cursor_trail_surface(
     trail_frame.paint(&mut trail_buf, host);
 
     let mut any_opaque = false;
-    let transparent: Vec<bool> = trail_buf
-        .content
-        .iter()
-        .zip(seeded.content.iter())
-        .map(|(after, before)| {
-            let unchanged = after == before;
-            if !unchanged {
-                any_opaque = true;
-            }
-            unchanged
-        })
-        .collect();
+    trail_buf.normalize(area);
+    for (after, before) in trail_buf.content.iter_mut().zip(&seeded.content) {
+        after.transparent = after == before;
+        any_opaque |= !after.transparent;
+    }
     if !any_opaque {
         return None;
     }
@@ -491,8 +483,6 @@ fn paint_cursor_trail_surface(
         scroll_meta: None,
         local_cursor: None,
         cells: trail_buf,
-        extras: CellExtras::default(),
-        transparent: Some(transparent),
         images: ImageTarget::host(cell_size),
     })
 }
@@ -549,11 +539,7 @@ fn seed_under_trail(
                     continue;
                 }
                 let src_idx = usize::from(row) * usize::from(ow) + usize::from(col);
-                if overlay
-                    .transparent
-                    .as_ref()
-                    .is_some_and(|mask| mask.get(src_idx).copied().unwrap_or(false))
-                {
+                if overlay.cells.content[src_idx].transparent {
                     continue;
                 }
                 if let (Some(src), Some(dst)) = (
@@ -576,7 +562,7 @@ fn apply_backdrop(
     channels: crate::host::BackdropChannels,
     host: Option<HostTerminalColors>,
 ) {
-    use ratatui::style::Color as RColor;
+    use crate::render::style::Color as RColor;
     let rgb = |color: RColor| match color {
         RColor::Rgb(r, g, b) => Some((r, g, b)),
         _ => None,
@@ -634,13 +620,12 @@ fn apply_backdrop(
 
 #[cfg(test)]
 mod trail_seed_tests {
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect as RatatuiRect;
-    use ratatui::style::Color as RColor;
+    use crate::render::buffer::Buffer;
+    use crate::render::layout::Rect as RatatuiRect;
+    use crate::render::style::Color as RColor;
 
     use super::seed_under_trail;
     use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
-    use crate::backend::ratatui_backend::cell_extras::CellExtras;
     use crate::backend::ratatui_backend::image_target::ImageTarget;
     use crate::host::{BackdropChannels, BackdropTransform, PixelPoint, PixelRect, PixelSize};
 
@@ -675,8 +660,6 @@ mod trail_seed_tests {
             scroll_meta: None,
             local_cursor: None,
             cells: dialog_cells,
-            extras: CellExtras::default(),
-            transparent: None,
             images: ImageTarget::host(cell),
         };
 

@@ -28,7 +28,7 @@ pub(crate) struct DividerRenderCtx {
 }
 
 pub(crate) fn render_divider(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     orientation: Orientation,
     ch: char,
     style: Style,
@@ -361,7 +361,7 @@ fn for_each_visible_cell(divider: RenderedDivider, mut visit: impl FnMut(i16, i1
 
 struct DividerCell {
     dividers: Vec<RenderedDivider>,
-    rendered: ratatui::buffer::Cell,
+    rendered: crate::render::buffer::Cell,
 }
 
 pub(crate) struct PreparedDivider {
@@ -377,7 +377,7 @@ pub(crate) struct DividerJunctionState {
 impl DividerJunctionState {
     pub(crate) fn prepare(
         &self,
-        f: &mut ratatui::Frame<'_>,
+        f: &mut crate::render::Frame<'_>,
         divider: RenderedDivider,
     ) -> PreparedDivider {
         let mut junctions = HashSet::new();
@@ -403,7 +403,7 @@ impl DividerJunctionState {
         PreparedDivider { divider, junctions }
     }
 
-    pub(crate) fn finish(&mut self, f: &mut ratatui::Frame<'_>, prepared: PreparedDivider) {
+    pub(crate) fn finish(&mut self, f: &mut crate::render::Frame<'_>, prepared: PreparedDivider) {
         let divider = prepared.divider;
         let buf = f.buffer_mut();
         for_each_visible_cell(divider, |x, y| {

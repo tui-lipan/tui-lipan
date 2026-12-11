@@ -1,4 +1,4 @@
-use ratatui::buffer::Buffer;
+use crate::render::buffer::Buffer;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -230,7 +230,7 @@ pub(crate) fn render_slider_node(
     node_id: NodeId,
     node: &crate::widgets::internal::SliderNode,
     rect: Rect,
-    _rrect: ratatui::layout::Rect,
+    _rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused && !node.disabled;

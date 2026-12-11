@@ -1475,7 +1475,7 @@ impl CaretPalette {
 
 /// Custom glyphs for borders.
 ///
-/// Mirrors `ratatui::symbols::border::Set`.
+/// Mirrors `crate::render::symbols::border::Set`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BorderGlyphs {
     /// Top left corner.

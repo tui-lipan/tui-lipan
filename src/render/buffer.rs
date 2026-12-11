@@ -134,11 +134,16 @@ impl Cell {
             Occupancy::Continuation(offset) => offset,
         }
     }
+    #[cfg(feature = "image")]
+    pub fn replace_glyph(&mut self, symbol: &str) {
+        self.glyph = Glyph::new(symbol);
+    }
     pub fn set_symbol(&mut self, symbol: &str) -> &mut Self {
         self.set_symbol_width(symbol, glyph_width(symbol))
     }
     pub fn set_symbol_width(&mut self, symbol: &str, width: u16) -> &mut Self {
         self.glyph = Glyph::new(symbol);
+        self.transparent = false;
         self.occupancy = Occupancy::Lead(width.max(1));
         self.link = None;
         self
@@ -152,6 +157,7 @@ impl Cell {
     }
     pub fn set_bg(&mut self, color: Color) -> &mut Self {
         self.bg = color;
+        self.transparent = false;
         self
     }
     pub fn set_style(&mut self, style: Style) -> &mut Self {
@@ -160,6 +166,7 @@ impl Cell {
         }
         if let Some(color) = style.bg {
             self.bg = color;
+            self.transparent = false;
         }
         if let Some(color) = style.underline_color {
             self.underline_color = color;

@@ -2,7 +2,7 @@
 
 use std::cell::Cell as StdCell;
 
-use ratatui::layout::Position;
+use crate::render::layout::Position;
 
 use crate::core::node::{NodeId, NodeTree};
 
@@ -117,7 +117,7 @@ impl<'a> CursorPlacement<'a> {
     }
 
     /// Put the caret at `position` unless something above the requesting widget covers that cell.
-    pub(crate) fn place(&self, f: &mut ratatui::Frame<'_>, position: Position) {
+    pub(crate) fn place(&self, f: &mut crate::render::Frame<'_>, position: Position) {
         if self.occluded(position) {
             return;
         }

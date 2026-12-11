@@ -2,9 +2,9 @@
 
 use std::borrow::Cow;
 
-use ratatui::buffer::Buffer;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Widget;
+use crate::render::buffer::Buffer;
+use crate::render::primitives::Widget;
+use crate::render::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
@@ -69,7 +69,7 @@ pub(crate) struct DocumentViewRenderCtx<'a> {
 
 /// Render a `DocumentView` node to the terminal frame.
 pub(crate) fn render_document_view(
-    f: &mut ratatui::Frame,
+    f: &mut crate::render::Frame,
     node: &DocumentViewNode,
     ctx: DocumentViewRenderCtx<'_>,
 ) {
@@ -163,7 +163,7 @@ pub(crate) fn render_document_view(
             border_type = bt;
         }
         let borders = calculate_visible_borders(rect, clip_bounds);
-        let block = ratatui::widgets::Block::default()
+        let block = crate::render::primitives::Block::default()
             .borders(borders, border_type)
             .style(to_ratatui_style(chrome_style));
         block.render(to_ratatui_rect(rect), f.buffer_mut());
@@ -251,7 +251,7 @@ pub(crate) fn render_document_view(
         if let Some(custom_gutter) = node.gutter_lines.as_deref() {
             // Custom gutter: render per-source-line spans; empty for continuation lines
             if gutter > 0 {
-                let gutter_area = ratatui::layout::Rect::new(
+                let gutter_area = crate::render::layout::Rect::new(
                     inner.x.max(0) as u16,
                     y.max(0) as u16,
                     gutter.min(inner.w),
@@ -296,7 +296,7 @@ pub(crate) fn render_document_view(
                         })
                         .unwrap_or_default()
                 };
-                ratatui::widgets::Paragraph::new(Line::from(spans))
+                crate::render::primitives::Paragraph::new(Line::from(spans))
                     .render(gutter_area, f.buffer_mut());
             }
         } else if node.line_numbers && gutter > 0 {
@@ -323,22 +323,26 @@ pub(crate) fn render_document_view(
                 node.line_number_style,
             ));
             let gutter_span = Span::styled(gutter_text, gutter_style);
-            let gutter_area = ratatui::layout::Rect::new(
+            let gutter_area = crate::render::layout::Rect::new(
                 inner.x.max(0) as u16,
                 y.max(0) as u16,
                 gutter.min(inner.w),
                 1,
             );
-            ratatui::widgets::Paragraph::new(Line::from(vec![gutter_span]))
+            crate::render::primitives::Paragraph::new(Line::from(vec![gutter_span]))
                 .render(gutter_area, f.buffer_mut());
         }
 
         // Content
         let avail_w = content_w;
         let content_area =
-            ratatui::layout::Rect::new(content_x.max(0) as u16, y.max(0) as u16, avail_w, 1);
-        let content_bg_area =
-            ratatui::layout::Rect::new(content_bg_x.max(0) as u16, y.max(0) as u16, avail_w, 1);
+            crate::render::layout::Rect::new(content_x.max(0) as u16, y.max(0) as u16, avail_w, 1);
+        let content_bg_area = crate::render::layout::Rect::new(
+            content_bg_x.max(0) as u16,
+            y.max(0) as u16,
+            avail_w,
+            1,
+        );
         if content_area.width == 0 {
             continue;
         }
@@ -387,7 +391,7 @@ pub(crate) fn render_document_view(
         }
 
         if let Some(row_bg) = row_bg {
-            ratatui::widgets::Block::default()
+            crate::render::primitives::Block::default()
                 .style(to_ratatui_style(row_bg))
                 .render(content_bg_area, f.buffer_mut());
         }
@@ -499,7 +503,7 @@ pub(crate) fn render_document_view(
             let sb_clip = match parent_integrated_v {
                 Some(_) => {
                     let track = to_ratatui_rect(sb_rect);
-                    ratatui::layout::Rect {
+                    crate::render::layout::Rect {
                         x: track.x,
                         width: track.width,
                         ..clip_rrect
@@ -589,7 +593,7 @@ pub(crate) fn render_document_view(
             let sb_clip = match parent_integrated_h {
                 Some(_) => {
                     let track = to_ratatui_rect(sb_rect);
-                    ratatui::layout::Rect {
+                    crate::render::layout::Rect {
                         y: track.y,
                         height: track.height,
                         ..clip_rrect
@@ -645,7 +649,11 @@ pub(crate) fn render_document_view(
     }
 }
 
-fn render_single_line_spans(buf: &mut Buffer, area: ratatui::layout::Rect, spans: &[Span<'_>]) {
+fn render_single_line_spans(
+    buf: &mut Buffer,
+    area: crate::render::layout::Rect,
+    spans: &[Span<'_>],
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -1503,11 +1511,11 @@ mod tests {
 
     #[test]
     fn render_single_line_spans_skips_zero_width_style_anchors() {
-        let area = ratatui::layout::Rect::new(0, 0, 4, 1);
-        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        let area = crate::render::layout::Rect::new(0, 0, 4, 1);
+        let mut buffer = crate::render::buffer::Buffer::empty(area);
         let spans = vec![
-            ratatui::text::Span::raw(""),
-            ratatui::text::Span::raw("abc"),
+            crate::render::text::Span::raw(""),
+            crate::render::text::Span::raw("abc"),
         ];
 
         render_single_line_spans(&mut buffer, area, &spans);
@@ -1834,7 +1842,7 @@ mod tests {
         );
         let highlighted: Vec<&str> = spans
             .iter()
-            .filter(|s| s.style.bg == Some(ratatui::style::Color::Blue))
+            .filter(|s| s.style.bg == Some(crate::render::style::Color::Blue))
             .map(|s| s.content.as_ref())
             .collect();
         assert_eq!(highlighted, vec!["hi"]);
@@ -1868,7 +1876,7 @@ mod tests {
         assert!(
             top_spans
                 .iter()
-                .all(|s| s.style.bg != Some(ratatui::style::Color::Blue))
+                .all(|s| s.style.bg != Some(crate::render::style::Color::Blue))
         );
 
         // Scrolled past "hi", only trailing fill remains and none of it is selected.
@@ -1895,7 +1903,7 @@ mod tests {
         assert!(
             scrolled
                 .iter()
-                .all(|s| s.style.bg != Some(ratatui::style::Color::Blue))
+                .all(|s| s.style.bg != Some(crate::render::style::Color::Blue))
         );
     }
 

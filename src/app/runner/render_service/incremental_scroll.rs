@@ -25,7 +25,7 @@ impl<C: Component> AppRunner<C> {
     pub(super) fn prepare_incremental_scroll_plan(
         &self,
         draw_mode: DrawMode,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
         current_scroll_frames: &[ScrollFrameSnapshot],
     ) -> Option<IncrementalScrollPlan> {
         if draw_mode != DrawMode::LayoutOnly

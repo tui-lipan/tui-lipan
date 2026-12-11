@@ -1,5 +1,5 @@
-use ratatui::style::Color as RColor;
-use ratatui::widgets::{Block, Clear};
+use crate::render::primitives::{Block, Clear};
+use crate::render::style::Color as RColor;
 use unicode_width::UnicodeWidthChar;
 
 use crate::backend::ratatui_backend::common::{
@@ -13,7 +13,7 @@ use crate::widgets::AsciiCell;
 use crate::widgets::internal::AsciiCanvasNode;
 
 pub(crate) fn render_ascii_canvas(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &AsciiCanvasNode,
     theme: &Theme,
     rect: Rect,
@@ -106,7 +106,7 @@ struct AsciiCanvasCellSliceCtx<'a> {
 }
 
 fn render_cell_slice(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     cells: &[AsciiCell],
     grid_w: u16,
     grid_h: u16,
@@ -298,7 +298,7 @@ fn render_cell_slice(
 }
 
 fn render_lines(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &AsciiCanvasNode,
     style: crate::style::Style,
     rect: Rect,

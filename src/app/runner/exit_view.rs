@@ -3,9 +3,9 @@ use std::io::Write;
 
 use crate::backend::terminal::{exit_style, reset_style};
 use crate::render::buffer::{Buffer, Cell as RatatuiCell, Output};
+use crate::render::style::Color as RatatuiColor;
 use crossterm::style::{Print, PrintStyledContent};
 use crossterm::{execute, queue};
-use ratatui::style::Color as RatatuiColor;
 
 use crate::Result;
 use crate::app::ContrastPolicy;
@@ -85,7 +85,6 @@ fn render_to_writer(
         paint_glyph_caches: None,
         copy_feedback: None,
         copy_feedback_style: Style::default(),
-        extras: Default::default(),
         images: Default::default(),
     };
 
@@ -99,7 +98,7 @@ fn render_to_writer(
 }
 
 fn write_buffer(writer: &mut impl Write, buffer: &Buffer) -> std::io::Result<()> {
-    let area = *buffer.area();
+    let area = buffer.area;
     execute!(writer, crossterm::cursor::MoveToColumn(0))?;
 
     for y in 0..area.height {
@@ -113,7 +112,7 @@ fn write_buffer(writer: &mut impl Write, buffer: &Buffer) -> std::io::Result<()>
 }
 
 fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Result<()> {
-    let area = *buffer.area();
+    let area = buffer.area;
     let last = row_content_end(buffer, y);
     let mut x = 0;
 
@@ -134,7 +133,7 @@ fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Resul
 }
 
 fn row_content_end(buffer: &Buffer, y: u16) -> u16 {
-    let area = *buffer.area();
+    let area = buffer.area;
     let mut end = 0;
     let mut x = 0;
 

@@ -9,8 +9,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use ratatui::layout::Position;
-use ratatui::style::{Modifier, Style};
+use crate::render::layout::Position;
+use crate::render::style::{Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::host::Preedit;
@@ -59,7 +59,7 @@ pub(crate) fn showing() -> bool {
 /// Draw the preedit from the caret the tree placed in `cursor`, its converting clause in
 /// `selection`, and move the caret into it.
 pub(super) fn paint(
-    buffer: &mut ratatui::buffer::Buffer,
+    buffer: &mut crate::render::buffer::Buffer,
     cursor: &Cell<Option<Position>>,
     selection: Style,
 ) {
@@ -118,7 +118,7 @@ fn preedit_width(text: &str) -> u16 {
 
 /// Move the cells from `caret` to `right` along by `width`. What passes `right` is dropped, and a
 /// wide glyph cut in two there is blanked.
-fn make_room(buffer: &mut ratatui::buffer::Buffer, caret: Position, right: u16, width: u16) {
+fn make_room(buffer: &mut crate::render::buffer::Buffer, caret: Position, right: u16, width: u16) {
     let first = caret.x.saturating_add(width);
     for x in (first..right).rev() {
         let from = buffer[(x - width, caret.y)].clone();
@@ -132,9 +132,9 @@ fn make_room(buffer: &mut ratatui::buffer::Buffer, caret: Position, right: u16, 
 
 #[cfg(test)]
 mod tests {
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect;
-    use ratatui::style::Color;
+    use crate::render::buffer::Buffer;
+    use crate::render::layout::Rect;
+    use crate::render::style::Color;
 
     use super::*;
 
@@ -146,8 +146,11 @@ mod tests {
         let selection = Style::new().bg(Color::Blue);
         let _scope = PreeditScope::install(Some(preedit));
         paint(&mut buffer, &cursor, selection);
-        let cells = buffer.content();
-        let text = cells.iter().map(ratatui::buffer::Cell::symbol).collect();
+        let cells = buffer.content;
+        let text = cells
+            .iter()
+            .map(crate::render::buffer::Cell::symbol)
+            .collect();
         let marks = cells
             .iter()
             .map(|cell| {
@@ -188,9 +191,9 @@ mod tests {
         text_line(caret, end);
         paint(&mut buffer, &cursor, Style::new());
         let text = buffer
-            .content()
+            .content
             .iter()
-            .map(ratatui::buffer::Cell::symbol)
+            .map(crate::render::buffer::Cell::symbol)
             .collect();
         (text, cursor.get())
     }

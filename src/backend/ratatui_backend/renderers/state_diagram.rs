@@ -4,7 +4,7 @@ use crate::backend::ratatui_backend::renderers::simple_diagram::{
 use crate::style::{Rect, Theme};
 use crate::widgets::internal::StateDiagramNode;
 pub(crate) fn render_state_diagram(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &StateDiagramNode,
     theme: &Theme,
     rect: Rect,

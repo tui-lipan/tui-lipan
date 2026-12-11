@@ -699,7 +699,7 @@ mod tests {
     use super::*;
     use crate::backend::ratatui_backend::image_target::ImageTarget;
     use crate::backend::ratatui_backend::native_terminal::HostBackend;
-    use ratatui::backend::Backend;
+    use crate::backend::terminal::Backend;
     use std::cell::Cell;
     use std::io;
 
@@ -744,7 +744,7 @@ mod tests {
     fn paint(target: &ImageTarget, partial: bool, paint: impl FnOnce(&mut ImagePaintState)) {
         let mut state = ImagePaintState::begin(target, partial.then_some(&[]));
         paint(&mut state);
-        state.finish(target, &mut ratatui::buffer::Buffer::default());
+        state.finish(target, &mut crate::render::buffer::Buffer::default());
     }
 
     const REGION: native_patches::NativeRegion = native_patches::NativeRegion {
@@ -826,7 +826,7 @@ mod tests {
             &mut screen,
             &host.image_target(),
             false,
-            ratatui::layout::Rect::new(0, 0, 8, 4),
+            crate::render::layout::Rect::new(0, 0, 8, 4),
         );
         draw(&mut host).unwrap();
         let initial = output.take();
@@ -838,7 +838,7 @@ mod tests {
             &mut screen,
             &host.partial_image_target(),
             true,
-            ratatui::layout::Rect::new(0, 1, 8, 1),
+            crate::render::layout::Rect::new(0, 1, 8, 1),
         );
         draw(&mut host).unwrap();
         let update = output.take();
@@ -853,7 +853,7 @@ mod tests {
             &mut screen,
             &host.partial_image_target(),
             true,
-            ratatui::layout::Rect::new(0, 2, 8, 1),
+            crate::render::layout::Rect::new(0, 2, 8, 1),
         );
         draw(&mut host).unwrap();
         assert!(!output.take().contains("\x1b_G"));
@@ -876,7 +876,7 @@ mod tests {
                      target: &ImageTarget,
                      partial,
                      clip,
-                     holes: &[ratatui::layout::Rect]| {
+                     holes: &[crate::render::layout::Rect]| {
             self::paint(target, partial, |state| {
                 state.begin_owner(OWNER, true);
                 state.set_occlusions(holes.to_vec());
@@ -900,7 +900,7 @@ mod tests {
             &mut screen,
             &host.image_target(),
             false,
-            ratatui::layout::Rect::new(0, 0, 8, 4),
+            crate::render::layout::Rect::new(0, 0, 8, 4),
             &[],
         );
         draw(&mut host).unwrap();
@@ -914,8 +914,8 @@ mod tests {
             &mut screen,
             &host.partial_image_target(),
             true,
-            ratatui::layout::Rect::new(0, 1, 8, 1),
-            &[ratatui::layout::Rect::new(6, 3, 2, 1)],
+            crate::render::layout::Rect::new(0, 1, 8, 1),
+            &[crate::render::layout::Rect::new(6, 3, 2, 1)],
         );
         draw(&mut host).unwrap();
         let update = output.take();
@@ -932,8 +932,8 @@ mod tests {
             &mut screen,
             &host.partial_image_target(),
             true,
-            ratatui::layout::Rect::new(0, 1, 8, 1),
-            &[ratatui::layout::Rect::new(0, 1, 1, 1)],
+            crate::render::layout::Rect::new(0, 1, 8, 1),
+            &[crate::render::layout::Rect::new(0, 1, 1, 1)],
         );
         draw(&mut host).unwrap();
         let occluded = output.take();
@@ -963,7 +963,7 @@ mod tests {
                 w: 8,
                 h: 4,
             };
-            let clip = ratatui::layout::Rect::new(0, 0, 8, 4);
+            let clip = crate::render::layout::Rect::new(0, 0, 8, 4);
             let paint = |screen: &mut crate::widgets::TerminalScreen,
                          target: &ImageTarget,
                          partial,
@@ -1020,7 +1020,7 @@ mod tests {
                     true,
                     layers,
                     content,
-                    ratatui::layout::Rect::new(0, 1, 8, 1),
+                    crate::render::layout::Rect::new(0, 1, 8, 1),
                 );
                 draw(&mut host).unwrap();
                 assert!(
@@ -1094,8 +1094,8 @@ mod tests {
         let output = Output::default();
         let mut host = HostBackend::new(output);
         let (whole, row) = (
-            ratatui::layout::Rect::new(0, 0, 8, 4),
-            ratatui::layout::Rect::new(0, 1, 8, 1),
+            crate::render::layout::Rect::new(0, 0, 8, 4),
+            crate::render::layout::Rect::new(0, 1, 8, 1),
         );
         assert!(native(
             &host.image_target(),

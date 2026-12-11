@@ -1,5 +1,5 @@
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use crate::render::primitives::{Block, Clear, Paragraph};
+use crate::render::text::{Line, Span};
 
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::common::{
@@ -22,7 +22,7 @@ pub(crate) struct HexAreaRenderCtx<'a> {
     pub mouse_pos: Option<(u16, u16)>,
     pub contrast_policy: ContrastPolicy,
     pub rect: Rect,
-    pub rrect: ratatui::layout::Rect,
+    pub rrect: crate::render::layout::Rect,
     pub clip_rect: Option<Rect>,
     pub theme: &'a Theme,
 }
@@ -55,7 +55,7 @@ struct HexByteStyleCtx {
 }
 
 pub(crate) fn render_hex_area(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     node: &HexAreaNode,
     ctx: HexAreaRenderCtx<'_>,
 ) {
@@ -419,7 +419,7 @@ pub(crate) fn render_hex_area_node(
     node_id: NodeId,
     node: &crate::widgets::internal::HexAreaNode,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused && !node.disabled;

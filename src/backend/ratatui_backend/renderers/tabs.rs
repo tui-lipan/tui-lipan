@@ -1,5 +1,5 @@
-use ratatui::text::{Line, Span, Text as RText};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use crate::render::primitives::{Block, Borders, Clear, Paragraph};
+use crate::render::text::{Line, Span, Text as RText};
 
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::common::{
@@ -113,15 +113,15 @@ pub(crate) struct TabsRenderCtx {
     pub contrast_policy: ContrastPolicy,
     pub clip_rect: Option<crate::style::Rect>,
     pub effect_phase: u64,
-    pub terminal_bg: Option<ratatui::style::Color>,
+    pub terminal_bg: Option<crate::render::style::Color>,
 }
 
 pub(crate) fn render_tabs(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     tabs: &[Tab],
     selected: Option<usize>,
     rect: crate::style::Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     ctx: TabsRenderCtx,
 ) {
     let TabsRenderCtx {
@@ -355,7 +355,7 @@ pub(crate) fn render_tabs_node(
     node_id: NodeId,
     node: &crate::widgets::internal::TabsNode,
     rect: crate::style::Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     clip_bounds: Option<crate::style::Rect>,
 ) {
     let is_focused = Some(node_id) == state.ctx.focused && !node.disabled;

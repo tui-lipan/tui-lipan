@@ -1,6 +1,6 @@
+use crate::render::layout::Alignment;
+use crate::render::primitives::Paragraph;
 use crate::utils::text::wrap_preformatted_spans_for_budgets;
-use ratatui::layout::Alignment;
-use ratatui::widgets::Paragraph;
 
 use crate::backend::ratatui_backend::common::{
     to_ratatui_style, truncate_spans, truncate_spans_start,
@@ -14,11 +14,11 @@ use crate::widgets::internal::SparklineNode;
 ///           the vertical scroll offset and horizontal truncation width.
 /// `rrect` - pre-clipped ratatui rect to render into (already intersected by caller).
 pub fn render_sparkline(
-    f: &mut ratatui::Frame,
+    f: &mut crate::render::Frame,
     node: &SparklineNode,
     theme: &Theme,
     rect: Rect,
-    rrect: ratatui::layout::Rect,
+    rrect: crate::render::layout::Rect,
     _clip_rect: Option<Rect>,
 ) {
     let base_style = resolve_base_style(theme, node.style);
@@ -56,25 +56,27 @@ pub fn render_sparkline(
     };
     let mut lines = Vec::with_capacity(rows.len().min(usize::from(rrect.height)));
     for row in rows.iter().take(usize::from(rrect.height)) {
-        let spans: Vec<ratatui::text::Span> = row
+        let spans: Vec<crate::render::text::Span> = row
             .iter()
             .map(|span| {
                 let style =
                     to_ratatui_style(base_style.patch(resolve_accent_style(theme, span.style)));
-                ratatui::text::Span::styled(span.content.as_ref(), style)
+                crate::render::text::Span::styled(span.content.as_ref(), style)
             })
             .collect();
 
         let line = match overflow {
             Overflow::ClipStart => {
                 let clipped = truncate_spans_start(spans, content_width);
-                ratatui::text::Line::from(clipped).alignment(Alignment::Right)
+                crate::render::text::Line::from(clipped).alignment(Alignment::Right)
             }
             Overflow::Ellipsis => {
                 let clipped = truncate_spans(spans, content_width);
-                ratatui::text::Line::from(clipped)
+                crate::render::text::Line::from(clipped)
             }
-            Overflow::Clip | Overflow::Wrap | Overflow::Auto => ratatui::text::Line::from(spans),
+            Overflow::Clip | Overflow::Wrap | Overflow::Auto => {
+                crate::render::text::Line::from(spans)
+            }
         };
         lines.push(line);
     }

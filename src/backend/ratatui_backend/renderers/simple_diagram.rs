@@ -19,7 +19,7 @@ pub(crate) struct SimpleDiagramRenderCtx<'a> {
 }
 
 pub(crate) fn render_simple_diagram(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     theme: &Theme,
     rect: Rect,
     clip_rect: Rect,
@@ -226,7 +226,7 @@ pub(crate) fn render_simple_diagram(
 }
 
 fn draw_endpoint(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     clip: &ClipBounds,
     bounds: &ClipBounds,
     x: i16,
@@ -266,7 +266,7 @@ fn edge_glyph(bits: u8, dashed: bool) -> char {
         glyph_for_bits(bits, crate::style::BorderStyle::Plain)
     }
 }
-fn fill_rect(f: &mut ratatui::Frame<'_>, clip: &ClipBounds, rect: Rect, style: Style) {
+fn fill_rect(f: &mut crate::render::Frame<'_>, clip: &ClipBounds, rect: Rect, style: Style) {
     for y in rect.y..rect.y.saturating_add(rect.h as i16) {
         for x in rect.x..rect.x.saturating_add(rect.w as i16) {
             draw_char(f, clip, clip, x, y, ' ', style);
@@ -274,7 +274,7 @@ fn fill_rect(f: &mut ratatui::Frame<'_>, clip: &ClipBounds, rect: Rect, style: S
     }
 }
 fn draw_box(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     clip: &ClipBounds,
     bounds: &ClipBounds,
     rect: Rect,
@@ -305,7 +305,7 @@ fn draw_box(
     }
 }
 fn draw_text(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     clip: &ClipBounds,
     bounds: &ClipBounds,
     mut x: i16,
@@ -321,7 +321,7 @@ fn draw_text(
 }
 
 fn clear_label_flanks(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     clip: &ClipBounds,
     bounds: &ClipBounds,
     x: i16,
@@ -338,7 +338,7 @@ fn clear_label_flanks(
 }
 
 fn draw_char(
-    f: &mut ratatui::Frame<'_>,
+    f: &mut crate::render::Frame<'_>,
     clip: &ClipBounds,
     bounds: &ClipBounds,
     x: i16,
