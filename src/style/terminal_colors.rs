@@ -7,7 +7,8 @@ use std::time::Duration;
 #[cfg(unix)]
 use web_time::Instant;
 
-use crate::style::{CaretShape, Color};
+use crate::style::{CaretShape, Color, Style, TerminalAnsiPalette, Theme};
+use crate::utils::color_contrast::readable_text_color_black_or_white;
 
 /// Default cursor shape and blinking state for an emulated terminal screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,17 +19,30 @@ pub struct TerminalCursorStyle {
     pub blinking: bool,
 }
 
-/// Light or dark preference reported by the host terminal.
+/// Light or dark preference reported by the host terminal or desktop environment.
 ///
 /// Terminals that implement DEC private mode 2031 answer `CSI ? 996 n` and notify on change with
 /// `CSI ? 997 ; 1 n` (dark) or `CSI ? 997 ; 2 n` (light). Unlike a guess from the background
-/// color, this is the terminal's own setting, such as a theme that follows the OS appearance.
+/// color, this is the host's own setting, such as an OS dark/light preference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorScheme {
-    /// The terminal uses a dark theme.
+    /// The host prefers a dark appearance.
     Dark,
-    /// The terminal uses a light theme.
+    /// The host prefers a light appearance.
     Light,
+}
+
+/// Platform-independent OS appearance reported by the host.
+///
+/// Separates OS appearance preferences (light/dark mode and optional system accent) from the
+/// observed terminal palette ([`HostTerminalColors`]) and semantic application styling
+/// ([`Theme`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostAppearance {
+    /// Whether the host prefers a light or dark appearance, if known.
+    pub color_scheme: Option<ColorScheme>,
+    /// Optional OS accent color reported by the host.
+    pub accent: Option<Color>,
 }
 
 /// Colors reported by the host terminal.
@@ -63,6 +77,113 @@ impl HostTerminalColors {
     /// that slot and [`Self::ansi`] holds a fallback.
     pub fn reported_ansi(&self, slot: usize) -> Option<Color> {
         (slot < 16 && self.ansi_reported & (1 << slot) != 0).then(|| self.ansi[slot])
+    }
+
+    /// Derive a concrete RGB rendering palette from an application [`Theme`].
+    ///
+    /// Returns `None` for symbolic themes whose backdrop does not resolve to an RGB color (such
+    /// as [`Theme::ansi`]), letting the host keep its own fallback palette. Reported host ANSI
+    /// slots take precedence over explicit [`TerminalAnsiPalette`] overrides; explicit overrides
+    /// take precedence over semantically derived slots.
+    pub fn from_theme(theme: &Theme) -> Option<Self> {
+        let bg = theme.concretize_backdrop(None);
+        if !matches!(bg, Color::Rgb(..)) {
+            return None;
+        }
+
+        let host = theme.extension::<Self>();
+        let resolve_style_fg = |style: Style, fallback: Color| {
+            style
+                .resolved_fg()
+                .map(|color| color.resolve(Color::Reset))
+                .filter(|color| !color.is_sentinel())
+                .unwrap_or(fallback)
+        };
+        let to_rgb = |color: Color, fallback: Color| -> Color {
+            color
+                .to_rgb()
+                .or_else(|| fallback.to_rgb())
+                .map_or(Color::Rgb(0, 0, 0), |(r, g, b)| Color::Rgb(r, g, b))
+        };
+
+        let fg = match host {
+            Some(colors) => to_rgb(colors.fg, readable_text_color_black_or_white(None, bg)),
+            None => to_rgb(
+                resolve_style_fg(theme.primary, readable_text_color_black_or_white(None, bg)),
+                readable_text_color_black_or_white(None, bg),
+            ),
+        };
+
+        let mut ansi = match host {
+            Some(colors) => colors.ansi,
+            None => {
+                let muted = resolve_style_fg(theme.muted, theme.surface.menu.resolve(bg));
+                let accent = resolve_style_fg(theme.accent, theme.border_active.resolve(fg));
+                let error = theme.status.error.resolve(Color::Red);
+                let success = theme.status.success.resolve(Color::Green);
+                let warning = theme.status.warning.resolve(Color::Yellow);
+                let info = theme.status.info.resolve(accent);
+                let purple = theme.file_icons.purple.resolve(Color::Magenta);
+                let cyan = theme.file_icons.cyan.resolve(Color::Cyan);
+                let bright = |color: Color, amount| {
+                    if !bg.is_dark() {
+                        color.dim_by(amount)
+                    } else {
+                        color.lighten_by(amount)
+                    }
+                };
+                [
+                    bg,
+                    error,
+                    success,
+                    warning,
+                    info,
+                    purple,
+                    cyan,
+                    fg,
+                    muted,
+                    bright(error, 0.18),
+                    bright(success, 0.18),
+                    bright(warning, 0.18),
+                    bright(accent, 0.12),
+                    bright(purple, 0.18),
+                    bright(cyan, 0.18),
+                    bright(fg, 0.12),
+                ]
+            }
+        };
+
+        if let Some(overrides) = theme.extension::<TerminalAnsiPalette>() {
+            for (index, (slot, color)) in ansi.iter_mut().zip(overrides.0).enumerate() {
+                if let Some(color) = color
+                    && host.is_none_or(|host| host.reported_ansi(index).is_none())
+                {
+                    *slot = color.resolve(*slot);
+                }
+            }
+        }
+
+        for (index, slot) in ansi.iter_mut().enumerate() {
+            let fallback = Color::indexed(index as u8);
+            *slot = to_rgb(*slot, fallback);
+        }
+
+        let cursor = theme
+            .caret
+            .color
+            .and_then(|color| color.to_rgb().map(|(r, g, b)| Color::Rgb(r, g, b)))
+            .or_else(|| {
+                host.and_then(|colors| colors.cursor)
+                    .and_then(|color| color.to_rgb().map(|(r, g, b)| Color::Rgb(r, g, b)))
+            });
+
+        Some(Self {
+            ansi,
+            ansi_reported: Self::ALL_ANSI_REPORTED,
+            fg,
+            bg,
+            cursor,
+        })
     }
 }
 

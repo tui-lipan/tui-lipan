@@ -209,8 +209,12 @@ fn draw(frame: &PresentationFrame<'_>) {
 }
 ```
 
-- Colors are symbolic (`Reset`, named, indexed, RGB). Resolve them against the host's palette, so
-  a palette change is a repaint.
+- Colors are symbolic (`Reset`, named, indexed, RGB). Resolve them against the host's effective
+  rendering palette, so a palette change is a repaint. When an app configures a concrete theme,
+  `HostedApp` notifies the host through `HostServices::set_render_palette` (and clears it with
+  `None` for symbolic themes like `Theme::ansi()`). Hosts keep their observed palette
+  (`HostServices::palette`) separate from this rendering palette so OS appearance updates do not
+  overwrite explicit app themes.
 - `modifiers().underline` is the underline's shape and `underline_color()` its color. A terminal
   pane's shapes and colors arrive as its program asked for them.
 - `hyperlink()` names the OSC 8 link of a pane's cell. Equal means the same link. Its destination

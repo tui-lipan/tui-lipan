@@ -818,6 +818,28 @@ color = "#FFC066"
 blinking = true
 ```
 
+Instead of `extends`, a theme file can derive its base theme from a raw terminal `[palette]` table (mutually exclusive with `extends`), then layer any semantic overrides on top:
+
+```toml
+[palette]
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+accent = "#89b4fa"
+cursor = "#f5e0dc"
+selection = "#45475a"
+ansi = [
+    "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af",
+    "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+    "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af",
+    "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+]
+
+[surface]
+panel = "#181825"
+```
+
+`[palette]` requires `background` and `foreground`, derives light or dark surfaces and contrast-safe selection text automatically, and preserves all 16 `ansi` slots verbatim (with `[terminal.ansi]` still overriding individual slots). Optional fields are `accent`, `cursor`, `selection`, `selection_foreground`, `border`, `muted`, and `ansi`.
+
 Theme files support TOML 1.1 syntax, including multiline inline tables with
 trailing commas:
 
@@ -877,12 +899,9 @@ The built-in catalog includes `flexoki-dark`, `flexoki-light`, and
 
 Watcher wiring in the example is intentionally simple:
 
-- `ThemeWatcher` monitors the theme file for on-disk updates.
+- `ThemeWatcher` monitors the theme file for on-disk updates, including atomic renames, symlink target swaps, parent directory replacements, and a symlinked ancestor directory being replaced. A theme file that is itself a symlink still records those ancestor links. Bursts are debounced, and the last valid theme is kept during incomplete writes.
 - `load_theme_from_toml` rebuilds a `Theme` from the current TOML file.
 - A periodic app message drives polling; when a change is detected, the app reloads and applies the new theme.
-
-Note: watcher path matching includes a filename fallback for editor save-via-rename flows. If multiple watchers
-target sibling files with the same basename, events may cross-trigger.
 
 Applications that load their own theme keys can use `expand_theme_colors` and `resolve_theme_table` from `tui_lipan::style`, then pass the same loader to `ThemeWatcher::with_loader`.
 

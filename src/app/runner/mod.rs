@@ -541,6 +541,8 @@ impl<C: Component> AppRunner<C> {
             RuntimeCoreConfig {
                 viewport: Rect::default(),
                 theme: app.theme.clone(),
+                theme_explicit: app.theme_explicit
+                    || matches!(app.screen_background, crate::app::ScreenBackground::Theme),
                 system_theme: app.system_theme,
                 surface_mode: app.surface_mode,
                 clock_mode,
@@ -1369,6 +1371,32 @@ impl<C: Component> AppRunner<C> {
         self.screen_background
             .resolve(theme)
             .map(crate::backend::ratatui_backend::common::to_ratatui_style)
+    }
+
+    /// The effective rendering palette derived from the active theme, or `None` when the app has
+    /// never explicitly opted into a theme (leaving the host's own palette policy untouched).
+    ///
+    /// The theme is the realized application root's active theme, the same source as
+    /// [`Self::resolved_screen_background`]. A root `ThemeProvider` in the view is baked into
+    /// that node and is not reported by `has_provider_theme`, which only describes a provider
+    /// wrapped around the component itself.
+    ///
+    /// `Some(None)` tells the host to clear any earlier override and revert to its observed
+    /// palette (for example, when switching to the symbolic [`Theme::ansi`] theme).
+    pub(crate) fn effective_render_palette(&self) -> Option<Option<HostTerminalColors>> {
+        let app_root = self.app_content_root_node();
+        if !self.core.theme_explicit
+            && !matches!(self.screen_background, crate::app::ScreenBackground::Theme)
+            && !self.core.ctx.env().has_provider_theme.get()
+        {
+            return None;
+        }
+        let theme = if self.core.tree.is_valid(app_root) {
+            self.core.tree.node(app_root).active_theme()
+        } else {
+            &self.core.theme
+        };
+        Some(HostTerminalColors::from_theme(theme))
     }
 
     fn app_content_root_node(&self) -> crate::core::node::NodeId {
