@@ -17,7 +17,7 @@ version = "0.12.1"
 edition = "2024"
 
 [dependencies]
-ratatui = { version = "0.29.0", default-features = false }
+crossterm = { version = "0.29.0", default-features = false }
 tui-lipan-macro = { path = "tui-lipan-macro", version = "0.12.1" }
 
 [dev-dependencies]
@@ -48,7 +48,7 @@ class ManifestRewriteTests(unittest.TestCase):
                 'version = "0.12.1" }', 'version = "0.13.0" }'
             ),
         )
-        self.assertIn('ratatui = { version = "0.29.0"', bumped)
+        self.assertIn('crossterm = { version = "0.29.0"', bumped)
 
     def test_root_manifest_without_macro_dependency_is_an_error(self):
         text = ROOT_TEXT.replace("tui-lipan-macro = ", "other = ")

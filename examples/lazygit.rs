@@ -39,7 +39,7 @@ const MOCK_WORKTREES: &[&str] = &[
     "/tmp/tui-lipan-fix (fix)",
 ];
 
-const MOCK_SUBMODULES: &[&str] = &["vendor/ratatui (v0.24.0)", "vendor/crossterm (v0.27.0)"];
+const MOCK_SUBMODULES: &[&str] = &["vendor/termina (v0.2.0)", "vendor/crossterm (v0.27.0)"];
 
 const MOCK_COMMITS: &[(&str, &str)] = &[
     ("a1b2c3d", "feat: Add focus request API"),
