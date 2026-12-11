@@ -1403,8 +1403,8 @@ mod tests {
     fn screen_clear_reuploads_unchanged_native_sources_with_reserved_ids() {
         for region in [
             None,
-            Some(ratatui::backend::ClearType::All),
-            Some(ratatui::backend::ClearType::AfterCursor),
+            Some(crossterm::terminal::ClearType::All),
+            Some(crossterm::terminal::ClearType::FromCursorDown),
         ] {
             let mut screen = screen();
             let output = Output::default();

@@ -340,7 +340,7 @@ fn native_scene_supported(clip: ratatui::layout::Rect, paint: Option<&ImagePaint
     if std::env::var("TUI_LIPAN_TERMINAL_IMAGES").is_ok_and(|mode| mode == "composed") {
         return false;
     }
-    let protocol = protocol_type_to_public(image_support::picker_snapshot().protocol_type());
+    let protocol = image_support::picker_snapshot().protocol;
     let area = Rect {
         x: clip.x as i16,
         y: clip.y as i16,

@@ -1,4 +1,6 @@
 mod host_scene;
+mod protocol;
+use protocol::EncodedProtocol;
 mod paint_state;
 pub(crate) use host_scene::{
     CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
@@ -24,34 +26,13 @@ pub(crate) use native_scene::{
 #[cfg(feature = "terminal-images")]
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-#[cfg(feature = "terminal-images")]
 use std::fmt::Write as _;
 #[cfg(feature = "terminal-images")]
 use std::io::Write as _;
-#[cfg(feature = "terminal-images")]
-use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-
-#[cfg(feature = "terminal-images")]
-use base64::Engine as _;
-#[cfg(feature = "terminal-images")]
-use base64::engine::general_purpose::STANDARD as BASE64;
-#[cfg(feature = "terminal-images")]
-use flate2::Compression;
-#[cfg(feature = "terminal-images")]
-use flate2::write::ZlibEncoder;
-#[cfg(feature = "terminal-images")]
-use ratatui::buffer::CellDiffOption;
-use ratatui::layout::Alignment;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
-use ratatui_image::Image as RatatuiImageWidget;
-use ratatui_image::Resize;
-use ratatui_image::picker::ProtocolType;
-use ratatui_image::protocol::Protocol;
 
 use crate::backend::ratatui_backend::common::{
     BackdropBackgroundEffect, to_ratatui_rect, to_ratatui_style,
@@ -61,10 +42,22 @@ use crate::backend::ratatui_backend::renderers::image_effects::ReplayedEffect;
 #[cfg(feature = "terminal-images")]
 use crate::backend::ratatui_backend::shared_frame::{self, SharedFrame};
 use crate::host::PixelSize;
+#[cfg(feature = "terminal-images")]
+use crate::render::buffer::Output;
+use crate::render::layout::Size;
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Rect, Theme};
 use crate::widgets::internal::ImageNode;
 use crate::widgets::{ImageFit, ImageProtocol};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+#[cfg(feature = "terminal-images")]
+use flate2::Compression;
+#[cfg(feature = "terminal-images")]
+use flate2::write::ZlibEncoder;
+use ratatui::layout::Alignment;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, Paragraph};
 
 /// A recolor the renderer will apply over `rect` after the images under it have drawn.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -656,96 +649,6 @@ fn uncovered_x_spans(x0: u16, x1: u16, y: u16, holes: &[ratatui::layout::Rect]) 
     spans
 }
 
-enum EncodedProtocol {
-    Ratatui {
-        protocol: Protocol,
-        transmission_pending: AtomicBool,
-    },
-    #[cfg(feature = "terminal-images")]
-    CompressedKitty(CompressedKitty),
-}
-
-impl EncodedProtocol {
-    fn ratatui(protocol: Protocol, resolved_protocol: ImageProtocol) -> Self {
-        Self::Ratatui {
-            protocol,
-            transmission_pending: AtomicBool::new(matches!(
-                resolved_protocol,
-                ImageProtocol::Kitty
-            )),
-        }
-    }
-
-    fn render(
-        &self,
-        f: &mut ratatui::Frame<'_>,
-        area: ratatui::layout::Rect,
-        paint: &mut ImagePaintState,
-    ) {
-        match self {
-            Self::Ratatui {
-                protocol,
-                transmission_pending,
-            } => {
-                let _ = paint;
-                f.render_widget(RatatuiImageWidget::new(protocol), area);
-                transmission_pending.store(false, Ordering::Release);
-            }
-            #[cfg(feature = "terminal-images")]
-            Self::CompressedKitty(protocol) => protocol.render(f, area, paint),
-        }
-    }
-
-    /// Draw the part of a full-size encode inside `clip`, when the protocol can do that without
-    /// re-encoding. Returns `false` when it cannot, and nothing was drawn.
-    fn render_clipped(
-        &self,
-        f: &mut ratatui::Frame<'_>,
-        image_rect: Rect,
-        clip: Rect,
-        paint: &mut ImagePaintState,
-    ) -> bool {
-        match self {
-            Self::Ratatui { .. } => {
-                let _ = (f, image_rect, clip, paint);
-                false
-            }
-            #[cfg(feature = "terminal-images")]
-            Self::CompressedKitty(protocol) => {
-                protocol.render_clipped(
-                    f,
-                    (i32::from(image_rect.x), i32::from(image_rect.y)),
-                    to_ratatui_rect(clip),
-                    paint,
-                );
-                true
-            }
-        }
-    }
-
-    fn transmission_pending(&self) -> bool {
-        match self {
-            Self::Ratatui {
-                transmission_pending,
-                ..
-            } => transmission_pending.load(Ordering::Acquire),
-            #[cfg(feature = "terminal-images")]
-            Self::CompressedKitty(protocol) => protocol.transmission_pending(),
-        }
-    }
-
-    fn retained_estimated_bytes(&self, encoded_estimate: usize) -> usize {
-        #[cfg(feature = "terminal-images")]
-        if let Self::CompressedKitty(protocol) = self
-            && !protocol.transmission_pending()
-        {
-            return encoded_estimate.min(4 * 1024);
-        }
-
-        encoded_estimate
-    }
-}
-
 /// A later ordinary widget can overwrite individual anchors. Batched rows would leave Skip
 /// cells, or an ordinary placement anchored outside the widget, covering its middle instead.
 ///
@@ -1023,8 +926,6 @@ impl CompressedKitty {
         symbol: &mut String,
         paint: &mut ImagePaintState,
     ) -> bool {
-        const UNIT_WIDTH: CellDiffOption =
-            CellDiffOption::ForcedWidth(NonZeroU16::new(1).expect("one is non-zero"));
         if span.width == 0 {
             return false;
         }
@@ -1052,11 +953,11 @@ impl CompressedKitty {
 
         for x in span.anchor.0.saturating_add(1)..span.anchor.0.saturating_add(span.width) {
             if let Some(cell) = f.buffer_mut().cell_mut((x, span.anchor.1)) {
-                cell.set_diff_option(CellDiffOption::Skip);
+                cell.output = Output::Skip;
             }
         }
         if let Some(cell) = f.buffer_mut().cell_mut(span.anchor) {
-            cell.set_symbol(symbol).set_diff_option(UNIT_WIDTH);
+            cell.set_symbol_width(symbol, 1);
         }
         paint.mark_placeholders_painted();
         true
@@ -1155,15 +1056,7 @@ impl CompressedKitty {
             transmit.take().unwrap_or_default(),
             cell.symbol()
         );
-        let width = match cell.diff_option {
-            CellDiffOption::ForcedWidth(width) => width,
-            _ => {
-                NonZeroU16::new(unicode_width::UnicodeWidthStr::width(cell.symbol()).max(1) as u16)
-                    .expect("positive cell width")
-            }
-        };
-        cell.set_symbol(&symbol)
-            .set_diff_option(CellDiffOption::ForcedWidth(width));
+        cell.set_symbol_width(&symbol, cell.width().max(1));
     }
 
     fn transmission_pending(&self) -> bool {
@@ -1418,7 +1311,7 @@ fn kitty_cell_with_upload<'a>(
         _ => return std::borrow::Cow::Borrowed(cell),
     };
     let mut cell = cell.clone();
-    cell.set_symbol(&symbol);
+    cell.replace_glyph(&symbol);
     std::borrow::Cow::Owned(cell)
 }
 
@@ -1469,7 +1362,7 @@ fn prepare_placed_cell<'a>(
     });
     symbol.insert_str(0, &transmissions);
     let mut cell = cell.clone();
-    cell.set_symbol(&symbol);
+    cell.replace_glyph(&symbol);
     std::borrow::Cow::Owned(cell)
 }
 
@@ -1501,7 +1394,7 @@ fn renew_kitty_uploads(
             for (_, _, cell) in cells.iter_mut() {
                 if cell.symbol().contains(original) {
                     let symbol = cell.symbol().replace(original, &sequence);
-                    cell.to_mut().set_symbol(&symbol);
+                    cell.to_mut().replace_glyph(&symbol);
                 }
             }
         }
@@ -1525,7 +1418,7 @@ fn remove_upload_sequence(
     for (_, _, cell) in cells {
         if cell.symbol().contains(sequence) {
             let symbol = cell.symbol().replace(sequence, "");
-            cell.to_mut().set_symbol(&symbol);
+            cell.to_mut().replace_glyph(&symbol);
         }
     }
 }
@@ -1706,7 +1599,7 @@ fn kitty_transmit_compressed_format(
     cells: ratatui::layout::Size,
     z_index: i32,
 ) -> String {
-    kitty_transmit_compressed_format_for(
+    kitty_transmit_inline(
         payload,
         (width, height),
         format,
@@ -1726,11 +1619,10 @@ pub(crate) fn kitty_transmit_compressed_for(
     cells: ratatui::layout::Size,
     is_tmux: bool,
 ) -> String {
-    kitty_transmit_compressed_format_for(payload, (width, height), 32, id, cells, 0, is_tmux)
+    kitty_transmit_inline(payload, (width, height), 32, id, cells, 0, is_tmux)
 }
 
-#[cfg(feature = "terminal-images")]
-fn kitty_transmit_compressed_format_for(
+fn kitty_transmit_inline(
     payload: &[u8],
     dimensions: (u32, u32),
     format: u8,
@@ -1755,9 +1647,11 @@ fn kitty_transmit_compressed_format_for(
         write!(data, "{escape}_Gq=2,").expect("writing to a String cannot fail");
         if index == 0 {
             let (columns, rows) = (cells.width, cells.height);
+            // PNG (f=100) is already compressed. RGB/RGBA arrive as a zlib stream.
+            let compression = if format == 100 { "" } else { "o=z," };
             write!(
                 data,
-                "i={id},a=T,U=1,f={format},o=z,t=d,s={width},v={height},c={columns},r={rows},"
+                "i={id},a=T,U=1,f={format},{compression}t=d,s={width},v={height},c={columns},r={rows},"
             )
             .expect("writing to a String cannot fail");
             if z_index != 0 {
@@ -1880,22 +1774,6 @@ impl EncodeRequest {
     fn filling_its_box(mut self) -> Self {
         self.fills_box = true;
         self
-    }
-
-    /// The cells to encode onto: the key's box when it is the placement, else what `resize` makes
-    /// of the image in it.
-    fn encoded_size(
-        &self,
-        resize: &Resize,
-        source: &image::DynamicImage,
-        font_size: ratatui_image::FontSize,
-        size: ratatui::layout::Size,
-    ) -> ratatui::layout::Size {
-        if self.fills_box {
-            size
-        } else {
-            resize.size_for(source, font_size, size)
-        }
     }
 
     /// Dim the pixels under `backdrop`, as a separate cache entry from the undimmed ones.
@@ -2575,17 +2453,6 @@ fn host_scales_into_cells(
         && image.height() <= pixel_height.saturating_mul(HOST_SCALE_MAX_OVERSAMPLE)
 }
 
-fn fit_to_resize(fit: ImageFit) -> Resize {
-    match fit {
-        ImageFit::Contain => Resize::Fit(None),
-        ImageFit::Crop => Resize::Crop(None),
-        ImageFit::Scale => Resize::Scale(None),
-        // `encode_request` scales and crops a cover to its box's exact pixel size first, so what
-        // reaches ratatui-image already fits.
-        ImageFit::Cover => Resize::Fit(None),
-    }
-}
-
 /// Scale `image` to cover `pixel_width` x `pixel_height`, keeping aspect ratio, and crop the
 /// overflow evenly from both sides.
 fn cover_image(
@@ -2598,35 +2465,6 @@ fn cover_image(
         pixel_height.max(1),
         image::imageops::FilterType::Triangle,
     )
-}
-
-fn protocol_type_to_public(protocol: ProtocolType) -> ImageProtocol {
-    match protocol {
-        ProtocolType::Halfblocks => ImageProtocol::Halfblocks,
-        ProtocolType::Sixel => ImageProtocol::Sixel,
-        ProtocolType::Kitty => ImageProtocol::Kitty,
-        ProtocolType::Iterm2 => ImageProtocol::Iterm2,
-    }
-}
-
-fn requested_protocol_type(protocol: ImageProtocol) -> Option<ProtocolType> {
-    match protocol {
-        ImageProtocol::Auto => None,
-        ImageProtocol::Kitty => Some(ProtocolType::Kitty),
-        ImageProtocol::Iterm2 => Some(ProtocolType::Iterm2),
-        ImageProtocol::Sixel => Some(ProtocolType::Sixel),
-        ImageProtocol::Halfblocks => Some(ProtocolType::Halfblocks),
-    }
-}
-
-fn resolved_protocol_type(protocol: ImageProtocol) -> Option<ProtocolType> {
-    match protocol {
-        ImageProtocol::Kitty => Some(ProtocolType::Kitty),
-        ImageProtocol::Iterm2 => Some(ProtocolType::Iterm2),
-        ImageProtocol::Sixel => Some(ProtocolType::Sixel),
-        ImageProtocol::Halfblocks => Some(ProtocolType::Halfblocks),
-        ImageProtocol::Auto => None,
-    }
 }
 
 fn image_encode_worker_count() -> usize {
@@ -2647,10 +2485,10 @@ fn estimate_protocol_bytes_for_request(key: RenderCacheKey, image: &image::Dynam
 fn estimate_protocol_bytes_at_font(
     key: RenderCacheKey,
     image: &image::DynamicImage,
-    font_size: ratatui_image::FontSize,
+    font_size: Size,
 ) -> usize {
     let available = ratatui::layout::Size::new(key.width, key.height);
-    let encoded_size = fit_to_resize(key.fit).size_for(image, font_size, available);
+    let encoded_size = fitted_cells(image, key.fit, font_size, available);
     let cells = usize::from(encoded_size.width).saturating_mul(usize::from(encoded_size.height));
     let pixels = cells
         .saturating_mul(usize::from(font_size.width))
@@ -2794,30 +2632,8 @@ fn resolve_image_render_rect(node: &ImageNode, bounds: Rect, cell: PixelSize) ->
         return bounds;
     }
 
-    let (cell_w, cell_h) = (cell.width.max(1), cell.height.max(1));
-
-    let image_w = image.width();
-    let image_h = image.height();
-    if image_w == 0 || image_h == 0 {
-        return bounds;
-    }
-
-    let max_w_px = u32::from(bounds.w).saturating_mul(cell_w);
-    let max_h_px = u32::from(bounds.h).saturating_mul(cell_h);
-
-    let (target_w_px, target_h_px) = match node.fit {
-        ImageFit::Contain => {
-            let cap_w = max_w_px.min(image_w);
-            let cap_h = max_h_px.min(image_h);
-            fit_pixels_proportionally(image_w, image_h, cap_w, cap_h)
-        }
-        ImageFit::Scale => fit_pixels_proportionally(image_w, image_h, max_w_px, max_h_px),
-        ImageFit::Crop => (image_w.min(max_w_px), image_h.min(max_h_px)),
-        ImageFit::Cover => (max_w_px, max_h_px),
-    };
-
-    let target_w_cells = target_w_px.div_ceil(cell_w).max(1).min(u32::from(bounds.w)) as u16;
-    let target_h_cells = target_h_px.div_ceil(cell_h).max(1).min(u32::from(bounds.h)) as u16;
+    let target = fitted_size(&image, node.fit, cell, Size::new(bounds.w, bounds.h));
+    let (target_w_cells, target_h_cells) = (target.width, target.height);
 
     // A picture scaled to fit sits in the middle of the room it does not fill, like CSS
     // `object-fit: contain`. A crop keeps the top-left pixels it cut, so it stays at the origin.
@@ -2834,6 +2650,53 @@ fn resolve_image_render_rect(node: &ImageNode, bounds: Rect, cell: PixelSize) ->
         w: target_w_cells,
         h: target_h_cells,
     }
+}
+
+fn fitted_cells(image: &image::DynamicImage, fit: ImageFit, font: Size, bounds: Size) -> Size {
+    fitted_size(
+        image,
+        fit,
+        PixelSize {
+            width: u32::from(font.width),
+            height: u32::from(font.height),
+        },
+        bounds,
+    )
+}
+
+fn fitted_size(image: &image::DynamicImage, fit: ImageFit, cell: PixelSize, bounds: Size) -> Size {
+    let (cell_w, cell_h) = (cell.width.max(1), cell.height.max(1));
+
+    let image_w = image.width();
+    let image_h = image.height();
+    if image_w == 0 || image_h == 0 {
+        return bounds;
+    }
+
+    let max_w_px = u32::from(bounds.width).saturating_mul(cell_w);
+    let max_h_px = u32::from(bounds.height).saturating_mul(cell_h);
+
+    let (target_w_px, target_h_px) = match fit {
+        ImageFit::Contain => {
+            let cap_w = max_w_px.min(image_w);
+            let cap_h = max_h_px.min(image_h);
+            fit_pixels_proportionally(image_w, image_h, cap_w, cap_h)
+        }
+        ImageFit::Scale => fit_pixels_proportionally(image_w, image_h, max_w_px, max_h_px),
+        ImageFit::Crop => (image_w.min(max_w_px), image_h.min(max_h_px)),
+        ImageFit::Cover => (max_w_px, max_h_px),
+    };
+
+    let target_w_cells = target_w_px
+        .div_ceil(cell_w)
+        .max(1)
+        .min(u32::from(bounds.width)) as u16;
+    let target_h_cells = target_h_px
+        .div_ceil(cell_h)
+        .max(1)
+        .min(u32::from(bounds.height)) as u16;
+
+    Size::new(target_w_cells, target_h_cells)
 }
 
 fn clear_image_region(f: &mut ratatui::Frame<'_>, draw_rect: Rect, style: ratatui::style::Style) {
@@ -2857,21 +2720,15 @@ fn build_encode_request(
         return None;
     }
 
-    let mut picker = image_support::picker_snapshot();
-    let requested_protocol = requested_protocol_type(node.protocol);
-
-    if let Some(protocol_type) = requested_protocol {
-        picker.set_protocol_type(protocol_type);
-    }
-    let resolved = protocol_type_to_public(picker.protocol_type());
+    let resolved = match node.protocol {
+        ImageProtocol::Auto => image_support::picker_snapshot().protocol,
+        protocol => protocol,
+    };
     let effective_background_rgb = if protocol_requires_background_flatten(resolved) {
         background_rgb
     } else {
         None
     };
-    if let Some((r, g, b)) = effective_background_rgb {
-        picker.set_background_color(Some(image::Rgba([r, g, b, 255])));
-    }
     let key = RenderCacheKey {
         source_hash: node.source_hash,
         frame_index: node.current_frame_index(),
@@ -2892,7 +2749,6 @@ fn build_encode_request(
     )
 }
 
-#[cfg(feature = "terminal-images")]
 fn kitty_image_id(request: &EncodeRequest) -> u32 {
     use std::hash::{Hash as _, Hasher as _};
 
@@ -2913,7 +2769,6 @@ fn kitty_image_id(request: &EncodeRequest) -> u32 {
     (hasher.finish() as u32 & 0x7fff_ffff).max(1)
 }
 
-#[cfg(feature = "terminal-images")]
 fn terminal_image_id(stream_key: u64, backdrop: u64) -> u32 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2926,96 +2781,116 @@ fn terminal_image_id(stream_key: u64, backdrop: u64) -> u32 {
 }
 
 fn encode_request(request: &EncodeRequest) -> Option<EncodedProtocol> {
-    let mut picker = image_support::picker_snapshot();
-    if let Some(protocol_type) = resolved_protocol_type(request.key.resolved_protocol) {
-        picker.set_protocol_type(protocol_type);
+    let host = image_support::picker_snapshot();
+    let font = host.font_size();
+    let cell = (u32::from(font.width), u32::from(font.height));
+    let key = request.key;
+    let size = Size::new(key.width, key.height);
+    if size.width == 0
+        || size.height == 0
+        || request.image.width() == 0
+        || request.image.height() == 0
+    {
+        return None;
     }
-    if let Some((r, g, b)) = request.key.background_rgb {
-        picker.set_background_color(Some(image::Rgba([r, g, b, 255])));
-    }
-
-    let size = ratatui::layout::Size::new(request.key.width, request.key.height);
-    let resize = fit_to_resize(request.key.fit);
-    let cell = (
-        u32::from(picker.font_size().width),
-        u32::from(picker.font_size().height),
-    );
-    // A crop or a cover is dimmed after it is cut to its box, where pixels land exactly on cells.
-    let dim = |image: image::DynamicImage| match &request.backdrop {
-        Some(mask) => mask.apply(&image, cell, request.key.background_rgb),
-        None => image,
+    let encode = |image: &image::DynamicImage, size| match key.resolved_protocol {
+        ImageProtocol::Kitty => {
+            let id = kitty_image_id(request);
+            #[cfg(feature = "terminal-images")]
+            {
+                CompressedKitty::new(image, size, id, key.z_index)
+                    .map(EncodedProtocol::CompressedKitty)
+            }
+            #[cfg(not(feature = "terminal-images"))]
+            {
+                EncodedProtocol::direct_kitty(image, size, id, host.tmux)
+            }
+        }
+        ImageProtocol::Iterm2 => {
+            EncodedProtocol::raster(image, size, ImageProtocol::Iterm2, host.tmux)
+        }
+        protocol => {
+            let flattened;
+            let image = if let Some(background) = key.background_rgb
+                && image.color().has_alpha()
+            {
+                let mut pixels = image.to_rgba8();
+                flatten_run(&mut pixels, background);
+                flattened = image::DynamicImage::ImageRgba8(pixels);
+                &flattened
+            } else {
+                image
+            };
+            if protocol == ImageProtocol::Sixel {
+                EncodedProtocol::raster(image, size, protocol, host.tmux)
+            } else {
+                Some(EncodedProtocol::blocks(image, size))
+            }
+        }
     };
-    if let Some(crop) = request.key.crop {
-        let cropped = dim(crop_to_visible_cells(request, picker.font_size(), crop));
-        #[cfg(feature = "terminal-images")]
-        if matches!(request.key.resolved_protocol, ImageProtocol::Kitty) {
-            let id = kitty_image_id(request);
-            return CompressedKitty::new(&cropped, size, id, request.key.z_index)
-                .map(EncodedProtocol::CompressedKitty);
-        }
-        return picker
-            .new_protocol(cropped, size, Resize::Fit(None))
-            .map(|protocol| EncodedProtocol::ratatui(protocol, request.key.resolved_protocol))
-            .ok();
-    }
-    if matches!(request.key.fit, ImageFit::Cover) {
-        let font_size = picker.font_size();
-        let covered = dim(cover_image(
-            request.image.as_ref(),
-            u32::from(size.width) * u32::from(font_size.width.max(1)),
-            u32::from(size.height) * u32::from(font_size.height.max(1)),
-        ));
-        #[cfg(feature = "terminal-images")]
-        if matches!(request.key.resolved_protocol, ImageProtocol::Kitty) {
-            let id = kitty_image_id(request);
-            return CompressedKitty::new(&covered, size, id, request.key.z_index)
-                .map(EncodedProtocol::CompressedKitty);
-        }
-        return picker
-            .new_protocol(covered, size, resize)
-            .map(|protocol| EncodedProtocol::ratatui(protocol, request.key.resolved_protocol))
-            .ok();
-    }
+    // Crops and covers align exactly to cells, so dim them after the cut.
+    let cut = if let Some(crop) = key.crop {
+        Some(crop_to_visible_cells(request, font, crop))
+    } else if key.fit == ImageFit::Cover {
+        Some(cover_image(
+            &request.image,
+            u32::from(size.width) * cell.0,
+            u32::from(size.height) * cell.1,
+        ))
+    } else {
+        None
+    };
+    let source = cut.as_ref().unwrap_or(&request.image);
     let dimmed = request
         .backdrop
         .as_ref()
-        .map(|mask| mask.apply(&request.image, cell, request.key.background_rgb));
-    let source = dimmed.as_ref().unwrap_or(request.image.as_ref());
-    #[cfg(feature = "terminal-images")]
-    if matches!(request.key.resolved_protocol, ImageProtocol::Kitty) {
-        let encoded_size = request.encoded_size(&resize, source, picker.font_size(), size);
-        let pixel_width = u32::from(encoded_size.width) * u32::from(picker.font_size().width);
-        let pixel_height = u32::from(encoded_size.height) * u32::from(picker.font_size().height);
-        let background = request
-            .key
-            .background_rgb
-            .map(|(r, g, b)| image::Rgba([r, g, b, 255]));
-        let resized = (!host_scales_into_cells(request.key.fit, source, pixel_width, pixel_height)
-            && (source.width() != pixel_width || source.height() != pixel_height))
-            .then(|| resize.resize(source, picker.font_size(), encoded_size, background));
-        let image = resized.as_ref().unwrap_or(source);
-        let id = kitty_image_id(request);
-        return CompressedKitty::new(image, encoded_size, id, request.key.z_index)
-            .map(EncodedProtocol::CompressedKitty);
+        .map(|mask| mask.apply(source, cell, key.background_rgb));
+    let source = dimmed.as_ref().unwrap_or(source);
+    if cut.is_some() {
+        return encode(source, size);
     }
-
-    if matches!(request.key.fit, ImageFit::Scale) {
-        let encoded_size = request.encoded_size(&resize, source, picker.font_size(), size);
-        let background = request
-            .key
-            .background_rgb
-            .map(|(r, g, b)| image::Rgba([r, g, b, 255]));
-        let resized = resize.resize(source, picker.font_size(), encoded_size, background);
-        picker
-            .new_protocol(resized, encoded_size, Resize::Fit(None))
-            .map(|protocol| EncodedProtocol::ratatui(protocol, request.key.resolved_protocol))
-            .ok()
+    // A terminal placement keeps the child program's cell box across frame and backdrop changes.
+    let size = if request.fills_box {
+        size
     } else {
-        picker
-            .new_protocol(source.clone(), size, resize)
-            .map(|protocol| EncodedProtocol::ratatui(protocol, request.key.resolved_protocol))
-            .ok()
+        fitted_cells(source, key.fit, font, size)
+    };
+    let width = u32::from(size.width) * cell.0;
+    let height = u32::from(size.height) * cell.1;
+    #[cfg(feature = "terminal-images")]
+    if key.resolved_protocol == ImageProtocol::Kitty
+        && host_scales_into_cells(key.fit, source, width, height)
+    {
+        return encode(source, size);
     }
+    if source.width() == width && source.height() == height {
+        return encode(source, size);
+    }
+    let image = fit_pixels(source, key.fit, width, height);
+    encode(&image, size)
+}
+
+/// Fill a whole number of cells. Preserve aspect ratio and leave any fractional
+/// edge transparent until the output protocol's background is known.
+fn fit_pixels(
+    source: &image::DynamicImage,
+    fit: ImageFit,
+    width: u32,
+    height: u32,
+) -> image::DynamicImage {
+    let fitted = match fit {
+        ImageFit::Crop => source.crop_imm(0, 0, width, height),
+        ImageFit::Cover => cover_image(source, width, height),
+        ImageFit::Contain | ImageFit::Scale => {
+            source.resize(width, height, image::imageops::FilterType::Nearest)
+        }
+    };
+    if fitted.width() == width && fitted.height() == height {
+        return fitted;
+    }
+    let mut canvas = image::DynamicImage::new_rgba8(width, height);
+    image::imageops::overlay(&mut canvas, &fitted, 0, 0);
+    canvas
 }
 
 /// The pixels of the cells `crop` leaves visible, from the image drawn the way an unclipped encode
@@ -3023,39 +2898,18 @@ fn encode_request(request: &EncodeRequest) -> Option<EncodedProtocol> {
 /// not reach stay transparent, or the flattening background for protocols without alpha.
 fn crop_to_visible_cells(
     request: &EncodeRequest,
-    font_size: ratatui_image::FontSize,
+    font_size: Size,
     crop: CellCrop,
 ) -> image::DynamicImage {
     let cell_w = u32::from(font_size.width.max(1));
     let cell_h = u32::from(font_size.height.max(1));
-    let full = ratatui::layout::Size::new(crop.full_width, crop.full_height);
-    let background = request
-        .key
-        .background_rgb
-        .map_or(image::Rgba([0, 0, 0, 0]), |(r, g, b)| {
-            image::Rgba([r, g, b, 255])
-        });
-
-    let fitted = match request.key.fit {
-        ImageFit::Cover => cover_image(
-            request.image.as_ref(),
-            u32::from(full.width) * cell_w,
-            u32::from(full.height) * cell_h,
-        ),
-        fit => {
-            let resize = fit_to_resize(fit);
-            let encoded = resize.size_for(request.image.as_ref(), font_size, full);
-            resize.resize(request.image.as_ref(), font_size, encoded, Some(background))
-        }
-    };
-
-    let mut canvas = image::RgbaImage::from_pixel(
-        u32::from(full.width) * cell_w,
-        u32::from(full.height) * cell_h,
-        background,
+    let fitted = fit_pixels(
+        &request.image,
+        request.key.fit,
+        u32::from(crop.full_width) * cell_w,
+        u32::from(crop.full_height) * cell_h,
     );
-    image::imageops::overlay(&mut canvas, &fitted.to_rgba8(), 0, 0);
-    image::DynamicImage::ImageRgba8(canvas).crop_imm(
+    fitted.crop_imm(
         u32::from(crop.x) * cell_w,
         u32::from(crop.y) * cell_h,
         u32::from(request.key.width) * cell_w,
@@ -3154,8 +3008,7 @@ pub(crate) fn draw_file_terminal_image(
         w: area.width,
         h: area.height,
     };
-    let resolved_protocol =
-        protocol_type_to_public(image_support::picker_snapshot().protocol_type());
+    let resolved_protocol = image_support::picker_snapshot().protocol;
     if resolved_protocol != ImageProtocol::Kitty
         || paint.live_backdrop_mask(cells, resolved_protocol).is_some()
     {
@@ -3286,8 +3139,7 @@ pub(crate) fn draw_encoded_image(
         return false;
     }
 
-    let resolved_protocol =
-        protocol_type_to_public(image_support::picker_snapshot().protocol_type());
+    let resolved_protocol = image_support::picker_snapshot().protocol;
     let backdrop = paint.live_backdrop_mask(cells, resolved_protocol);
     let key = RenderCacheKey {
         source_hash,
@@ -3368,8 +3220,7 @@ pub(crate) fn draw_encoded_region(
     {
         return None;
     }
-    let resolved_protocol =
-        protocol_type_to_public(image_support::picker_snapshot().protocol_type());
+    let resolved_protocol = image_support::picker_snapshot().protocol;
     if !matches!(resolved_protocol, ImageProtocol::Kitty) {
         return None;
     }
@@ -3887,33 +3738,37 @@ mod tests {
                 );
                 let buffer = f.buffer_mut();
                 std::assert_matches!(
-                    buffer.cell((0, 0)).map(|cell| cell.diff_option),
-                    Some(CellDiffOption::ForcedWidth(_)),
+                    buffer
+                        .cell((0, 0))
+                        .map(|cell| (cell.symbol().contains('\u{10EEEE}'), cell.width())),
+                    Some((true, 1)),
                     "the first uncovered cell carries the row walk"
                 );
                 for x in [1, 2, 3] {
                     assert_eq!(
-                        buffer.cell((x, 0)).map(|cell| cell.diff_option),
-                        Some(CellDiffOption::Skip),
+                        buffer.cell((x, 0)).map(|cell| cell.output),
+                        Some(Output::Skip),
                         "uncovered cell {x} should be drawn by the walk, not the diff"
                     );
                 }
                 for x in 4..7 {
                     assert_ne!(
-                        buffer.cell((x, 0)).map(|cell| cell.diff_option),
-                        Some(CellDiffOption::Skip),
+                        buffer.cell((x, 0)).map(|cell| cell.output),
+                        Some(Output::Skip),
                         "overlay cell {x} must remain writable for the modal"
                     );
                 }
                 std::assert_matches!(
-                    buffer.cell((7, 0)).map(|cell| cell.diff_option),
-                    Some(CellDiffOption::ForcedWidth(_)),
+                    buffer
+                        .cell((7, 0))
+                        .map(|cell| (cell.symbol().contains('\u{10EEEE}'), cell.width())),
+                    Some((true, 1)),
                     "the run to the right of the overlay is a new walk, not a gap in the first one"
                 );
                 for x in [8, 9] {
                     assert_eq!(
-                        buffer.cell((x, 0)).map(|cell| cell.diff_option),
-                        Some(CellDiffOption::Skip),
+                        buffer.cell((x, 0)).map(|cell| cell.output),
+                        Some(Output::Skip),
                         "uncovered cell {x} should be drawn by the walk, not the diff"
                     );
                 }
@@ -4013,7 +3868,7 @@ mod tests {
             CacheRetention::Variants,
         );
 
-        let cropped = crop_to_visible_cells(&request, (10, 20).into(), crop).to_rgba8();
+        let cropped = crop_to_visible_cells(&request, Size::new(10, 20), crop).to_rgba8();
         assert_eq!((cropped.width(), cropped.height()), (20, 20));
         assert!(
             cropped
@@ -4594,17 +4449,18 @@ mod tests {
     }
 
     fn protocol() -> Arc<EncodedProtocol> {
-        Arc::new(EncodedProtocol::ratatui(
-            Protocol::Halfblocks(Default::default()),
-            ImageProtocol::Halfblocks,
-        ))
+        Arc::new(EncodedProtocol::Blocks {
+            size: Size::new(0, 0),
+            cells: Vec::new(),
+        })
     }
 
     fn pending_protocol() -> Arc<EncodedProtocol> {
-        Arc::new(EncodedProtocol::ratatui(
-            Protocol::Halfblocks(Default::default()),
-            ImageProtocol::Kitty,
-        ))
+        Arc::new(EncodedProtocol::DirectKitty {
+            size: Size::new(1, 1),
+            id: 8,
+            upload: Mutex::new(Some(String::new())),
+        })
     }
 
     #[test]
@@ -6222,11 +6078,7 @@ mod tests {
         kitty_key.resolved_protocol = ImageProtocol::Kitty;
         let image = image::DynamicImage::new_rgba8(1600, 900);
 
-        let estimated = estimate_protocol_bytes_at_font(
-            kitty_key,
-            &image,
-            ratatui_image::FontSize::new(10, 20),
-        );
+        let estimated = estimate_protocol_bytes_at_font(kitty_key, &image, Size::new(10, 20));
 
         assert!(estimated > 2_000_000);
     }
@@ -6258,10 +6110,10 @@ mod tests {
         alive.store(false, Ordering::Release);
         encoder.release_closed_terminals();
         assert!(weak.upgrade().is_none());
-        let late = EncodedProtocol::ratatui(
-            Protocol::Halfblocks(Default::default()),
-            ImageProtocol::Halfblocks,
-        );
+        let late = EncodedProtocol::Blocks {
+            size: Size::new(0, 0),
+            cells: Vec::new(),
+        };
         encoder.complete_request(&in_flight, Some(late));
         let inner = encoder.inner.lock().unwrap();
         assert!(inner.cache.entries.is_empty());
@@ -6288,15 +6140,10 @@ mod tests {
     }
 
     #[test]
-    fn ratatui_kitty_transmits_before_switching_native_placeholders() {
-        use ratatui_image::protocol::kitty::Kitty;
-
+    fn direct_kitty_transmits_before_switching_native_placeholders() {
         let image = image::DynamicImage::new_rgb8(10, 20);
-        let size = ratatui::layout::Size::new(1, 1);
-        let next = EncodedProtocol::ratatui(
-            Protocol::Kitty(Kitty::new(image, size, 8, false, false).unwrap()),
-            ImageProtocol::Kitty,
-        );
+        let size = Size::new(1, 1);
+        let next = EncodedProtocol::direct_kitty(&image, size, 8, false).unwrap();
         let backend = ratatui::backend::TestBackend::new(1, 1);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
@@ -6335,13 +6182,10 @@ mod tests {
 
         let backend =
             crate::backend::ratatui_backend::native_terminal::HostBackend::new(Vec::new());
-        let mut terminal = ratatui::Terminal::with_options(
+        let mut terminal = crate::backend::terminal::Terminal::fixed(
             backend,
-            ratatui::TerminalOptions {
-                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 40, 10)),
-            },
-        )
-        .unwrap();
+            crate::render::layout::Rect::new(0, 0, 40, 10),
+        );
         let mut paint = ImagePaintState::default();
         terminal
             .draw(|frame| protocol.render(frame, frame.area(), &mut paint))

@@ -2,10 +2,44 @@ use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 use web_time::Instant;
 
-#[cfg(not(unix))]
-use ratatui_image::picker::Capability;
-use ratatui_image::picker::Picker;
-use ratatui_image::picker::cap_parser::QueryStdioOptions;
+use crate::render::layout::Size;
+use crate::widgets::ImageProtocol;
+
+pub(crate) mod kitty;
+mod probe;
+
+/// Image settings for the attached terminal. The default is also used for in-memory painting.
+#[derive(Clone, Copy)]
+pub(crate) struct Picker {
+    pub(crate) protocol: ImageProtocol,
+    pub(crate) tmux: bool,
+    cell: Size,
+}
+
+impl Default for Picker {
+    fn default() -> Self {
+        Self {
+            protocol: ImageProtocol::Halfblocks,
+            cell: Size::new(10, 20),
+            tmux: false,
+        }
+    }
+}
+
+impl Picker {
+    pub(crate) fn font_size(self) -> Size {
+        self.cell
+    }
+}
+
+/// A tmux passthrough DCS doubles embedded escapes, including string terminators.
+pub(crate) fn passthrough(data: String, tmux: bool) -> String {
+    if tmux {
+        format!("\x1bPtmux;{}\x1b\\", data.replace('\x1b', "\x1b\x1b"))
+    } else {
+        data
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -20,9 +54,11 @@ pub(crate) fn test_kitty_host(cell: (u16, u16), measured: bool) -> impl Drop {
             TEST_HOST.with(|host| *host.borrow_mut() = self.0.take());
         }
     }
-    #[allow(deprecated)]
-    let mut picker = Picker::from_fontsize(cell.into());
-    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Kitty);
+    let picker = Picker {
+        protocol: ImageProtocol::Kitty,
+        cell: Size::new(cell.0, cell.1),
+        tmux: false,
+    };
     Scope(TEST_HOST.with(|host| host.replace(Some((picker, measured)))))
 }
 
@@ -38,7 +74,7 @@ pub(crate) fn host_is_behind_tmux() -> bool {
 
 fn picker_state() -> &'static RwLock<Picker> {
     static PICKER: OnceLock<RwLock<Picker>> = OnceLock::new();
-    PICKER.get_or_init(|| RwLock::new(Picker::halfblocks()))
+    PICKER.get_or_init(RwLock::default)
 }
 
 #[cfg(not(test))]
@@ -59,20 +95,6 @@ fn render_suspend_until() -> &'static RwLock<Option<Instant>> {
 /// Whether [`init_image_picker`] got its font size from the host rather than guessing.
 static CELL_SIZE_QUERIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the picker's font size is the host's answer to the cell-size query.
-///
-/// A query that goes unanswered is not an error: the picker reports `Ok` carrying either an
-/// arbitrary built-in size or the truncated result of dividing a padded window, both of which are
-/// plausible numbers rather than true ones. Only the query's own answer says the size is real,
-/// which is what a pixel coordinate has to be divided by.
-#[cfg(not(unix))]
-fn cell_size_was_queried(picker: &Picker) -> bool {
-    picker
-        .capabilities()
-        .iter()
-        .any(|capability| matches!(capability, Capability::CellSize(Some(_))))
-}
-
 /// Environment override for the image protocol, for a host whose answer cannot be trusted.
 ///
 /// Detection asks the host and believes the answer, which is right until the answer is wrong: a
@@ -81,122 +103,26 @@ fn cell_size_was_queried(picker: &Picker) -> bool {
 /// whatever detection found, since that question is answered separately.
 const PROTOCOL_ENV: &str = "TUI_LIPAN_IMAGE_PROTOCOL";
 
-fn forced_protocol() -> Option<ratatui_image::picker::ProtocolType> {
-    use ratatui_image::picker::ProtocolType;
-
+fn forced_protocol() -> Option<ImageProtocol> {
     let value = std::env::var(PROTOCOL_ENV).ok()?;
     match value.trim().to_ascii_lowercase().as_str() {
-        "kitty" => Some(ProtocolType::Kitty),
-        "sixel" => Some(ProtocolType::Sixel),
-        "iterm2" => Some(ProtocolType::Iterm2),
-        "halfblocks" => Some(ProtocolType::Halfblocks),
+        "kitty" => Some(ImageProtocol::Kitty),
+        "sixel" => Some(ImageProtocol::Sixel),
+        "iterm2" => Some(ImageProtocol::Iterm2),
+        "halfblocks" => Some(ImageProtocol::Halfblocks),
         _ => None,
     }
 }
 
 pub(crate) fn init_image_picker() {
-    let (mut picker, cell_size_queried) = query_picker();
+    let (mut picker, cell_size_queried) = probe::query();
     CELL_SIZE_QUERIED.store(cell_size_queried, std::sync::atomic::Ordering::Release);
     if let Some(protocol) = forced_protocol() {
-        picker.set_protocol_type(protocol);
+        picker.protocol = protocol;
     }
     if let Ok(mut slot) = picker_state().write() {
         *slot = picker;
     }
-}
-
-/// How long the host has to answer the image query.
-const QUERY_BUDGET: Duration = Duration::from_millis(200);
-
-/// Ask the host what it can draw, and how big its cells are.
-///
-/// `Picker::from_query_stdio` asks the same question on a thread that reads stdin until the host
-/// answers, and its timeout only stops waiting for that thread, not the thread itself. On a host
-/// slower than the timeout the thread goes on reading after startup: it takes the first input meant
-/// for the app, and switches raw mode off under it once an answer finally arrives. So the question
-/// is put through the startup exchange instead, which stops reading at its deadline and keeps any
-/// input it read, and the picker is built from the answers the way ratatui-image builds it.
-#[cfg(unix)]
-fn query_picker() -> (Picker, bool) {
-    use ratatui_image::picker::ProtocolType;
-    use ratatui_image::picker::cap_parser::{Parser, Response};
-
-    // Built first for its tmux detection, which also turns on tmux's passthrough the query needs.
-    let fallback = Picker::halfblocks();
-    let mut options = QueryStdioOptions {
-        timeout: QUERY_BUDGET,
-        ..QueryStdioOptions::default()
-    };
-    // As ratatui-image: WezTerm's and Konsole's answers claim protocols they draw badly.
-    if ["WEZTERM_EXECUTABLE", "KONSOLE_VERSION"]
-        .iter()
-        .any(|name| std::env::var(name).is_ok_and(|value| !value.is_empty()))
-    {
-        options.blacklist_protocols = vec![ProtocolType::Kitty, ProtocolType::Sixel];
-    }
-    let question = Parser::query(fallback.tmux_detected(), options);
-    let parse = |replies: &[u8]| {
-        let mut parser = Parser::new();
-        replies
-            .iter()
-            .flat_map(|&byte| parser.push(char::from(byte)))
-            .collect::<Vec<_>>()
-    };
-    let replies = crate::style::terminal_colors::ask_host_during_startup(
-        question.as_bytes(),
-        QUERY_BUDGET,
-        // The query ends with a status request every terminal answers, after everything else.
-        |replies| parse(replies).contains(&Response::Status),
-    );
-    let responses = parse(&replies);
-
-    let mut protocol = None;
-    let mut queried_cell = None;
-    for response in &responses {
-        match response {
-            Response::Kitty => protocol = Some(ProtocolType::Kitty),
-            Response::Sixel => {
-                protocol.get_or_insert(ProtocolType::Sixel);
-            }
-            Response::CellSize(Some(cell)) => queried_cell = Some(*cell),
-            _ => {}
-        }
-    }
-    // An unanswered query still leaves the window's own size to divide, as ratatui-image does.
-    let font_size = queried_cell.or_else(window_cell_size);
-    let Some(font_size) = font_size else {
-        return (fallback, false);
-    };
-    #[allow(deprecated)]
-    let mut picker = Picker::from_fontsize(font_size.into());
-    if let Some(protocol) = protocol {
-        picker.set_protocol_type(protocol);
-    }
-    (picker, queried_cell.is_some())
-}
-
-/// The cell size implied by dividing the window, truncated as ratatui-image does.
-#[cfg(unix)]
-fn window_cell_size() -> Option<(u16, u16)> {
-    let size = crossterm::terminal::window_size().ok()?;
-    if size.width == 0 || size.height == 0 || size.columns == 0 || size.rows == 0 {
-        return None;
-    }
-    Some((size.width / size.columns, size.height / size.rows))
-}
-
-#[cfg(not(unix))]
-fn query_picker() -> (Picker, bool) {
-    let options = QueryStdioOptions {
-        timeout: QUERY_BUDGET,
-        ..QueryStdioOptions::default()
-    };
-    let queried = Picker::from_query_stdio_with_options(options);
-    let cell_size_queried = queried.as_ref().is_ok_and(cell_size_was_queried);
-    (
-        queried.unwrap_or_else(|_| Picker::halfblocks()),
-        cell_size_queried,
-    )
 }
 
 /// Forget the previous run's answer until this run's query replaces it.
@@ -261,16 +187,14 @@ pub(crate) fn host_cell_size() -> crate::widgets::TerminalCellSize {
 
 pub(crate) fn picker_snapshot() -> Picker {
     #[cfg(test)]
-    if let Some(picker) =
-        TEST_HOST.with(|host| host.borrow().as_ref().map(|(picker, _)| picker.clone()))
-    {
+    if let Some(picker) = TEST_HOST.with(|host| host.borrow().as_ref().map(|(picker, _)| *picker)) {
         return picker;
     }
 
     picker_state()
         .read()
-        .map(|picker| picker.clone())
-        .unwrap_or_else(|_| Picker::halfblocks())
+        .map(|picker| *picker)
+        .unwrap_or_default()
 }
 
 pub(crate) fn suspend_image_rendering_for(duration: Duration) {

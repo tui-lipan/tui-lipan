@@ -14,7 +14,7 @@ pub(super) struct GraphicsPresentationEpochs {
     overlay_composition: Vec<(NodeId, Rect, Vec<Key>)>,
     backdrop_effects: (u64, u64, u64),
     host_cell_geometry: Option<(u16, u16)>,
-    host_capability: (ratatui_image::picker::ProtocolType, bool),
+    host_capability: (crate::widgets::ImageProtocol, bool),
     frame_area: ratatui::layout::Rect,
 }
 
@@ -47,7 +47,7 @@ impl<C: Component + 'static> AppRunner<C> {
             ),
             host_cell_geometry: image_support::measured_host_cell_size(),
             host_capability: (
-                image_support::picker_snapshot().protocol_type(),
+                image_support::picker_snapshot().protocol,
                 image_support::image_rendering_suspended(),
             ),
             frame_area,

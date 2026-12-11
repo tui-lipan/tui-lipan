@@ -342,7 +342,7 @@ fn suppress_unchanged(
         {
             let (_, _, cell) = &mut draw.cells[index];
             let symbol = cell.symbol().replace(&placement.command, "");
-            cell.to_mut().set_symbol(&symbol);
+            cell.to_mut().replace_glyph(&symbol);
         }
     }
 }

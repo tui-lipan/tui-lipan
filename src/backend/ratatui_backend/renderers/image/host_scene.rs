@@ -546,10 +546,10 @@ impl SceneRecorder {
         } else {
             // Text painted over the images below hides them here.
             self.text.remove(&(x, y));
-            if cell.symbol() != " " {
+            if cell.symbol() != " " || cell.width() != 1 {
                 self.text.insert((x, y), cell.symbol().to_owned());
             }
-            cell.set_symbol(MARK);
+            cell.replace_glyph(MARK);
             0
         };
         if !keeps_text {
@@ -570,8 +570,10 @@ impl SceneRecorder {
                 let x = self.area.x + (at % width) as u16;
                 let y = self.area.y + (at / width) as u16;
                 match self.text.get(&(x, y)) {
-                    Some(text) => cell.set_symbol(text),
-                    None => cell.set_symbol(" "),
+                    Some(text) => cell.replace_glyph(text),
+                    None => {
+                        cell.set_symbol(" ");
+                    }
                 };
                 let mut layer = self.top[at];
                 while let Some(&(image, under)) = (layer as usize)
