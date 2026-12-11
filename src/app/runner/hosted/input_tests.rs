@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use super::HostedApp;
 use crate::clipboard::PasteOrigin;
+#[cfg(feature = "terminal")]
 use crate::core::event::MouseKind;
 use crate::host::{
     HostEvent, HostPointer, HostPointerKind, HostProfile, HostScroll, PixelSize, PresentOutcome,

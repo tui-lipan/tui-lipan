@@ -473,7 +473,7 @@ fn captured_images(
     }
 
     images.retain(|image| image.visible.contains(&true));
-    let font = crate::backend::image_support::picker_snapshot().font_size();
+    let font = crate::backend::image_support::capabilities().font_size();
     let original_cells = cells.to_vec();
     for image in &mut images {
         image.paint_half_blocks(

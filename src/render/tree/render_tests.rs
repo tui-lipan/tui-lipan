@@ -5946,10 +5946,12 @@ mod local_layers_over_images {
         );
     }
 
+    #[cfg(feature = "terminal-images")]
     struct KittyImageInsideModal {
         png: Arc<[u8]>,
     }
 
+    #[cfg(feature = "terminal-images")]
     impl Component for KittyImageInsideModal {
         type Message = ();
         type Properties = ();

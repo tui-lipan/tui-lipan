@@ -961,8 +961,13 @@ impl CompressedKitty {
                 f.buffer_mut().set_output(x, span.anchor.1, Output::Skip);
             }
         }
-        if let Some(cell) = f.buffer_mut().cell_mut(span.anchor) {
-            cell.set_symbol_width(symbol, 1);
+        if f.area().contains(span.anchor.into()) {
+            f.buffer_mut().stage_graphic(
+                span.anchor.0,
+                span.anchor.1,
+                Arc::new(symbol.clone()),
+                false,
+            );
         }
         paint.mark_placeholders_painted();
         true
@@ -1061,7 +1066,8 @@ impl CompressedKitty {
             transmit.take().unwrap_or_default(),
             cell.symbol()
         );
-        cell.set_symbol_width(&symbol, cell.width().max(1));
+        f.buffer_mut()
+            .stage_graphic(anchor.0, anchor.1, Arc::new(symbol), true);
     }
 
     fn transmission_pending(&self) -> bool {
@@ -2484,7 +2490,7 @@ fn image_encode_worker_count() -> usize {
 }
 
 fn estimate_protocol_bytes_for_request(key: RenderCacheKey, image: &image::DynamicImage) -> usize {
-    estimate_protocol_bytes_at_font(key, image, image_support::picker_snapshot().font_size())
+    estimate_protocol_bytes_at_font(key, image, image_support::capabilities().font_size())
 }
 
 fn estimate_protocol_bytes_at_font(
@@ -2624,7 +2630,7 @@ fn fit_pixels_proportionally(
 
 /// The cell size the terminal's images are laid out with.
 fn terminal_cell() -> PixelSize {
-    let font = image_support::picker_snapshot().font_size();
+    let font = image_support::capabilities().font_size();
     PixelSize {
         width: u32::from(font.width),
         height: u32::from(font.height),
@@ -2736,7 +2742,7 @@ fn build_encode_request(
     }
 
     let resolved = match node.protocol {
-        ImageProtocol::Auto => image_support::picker_snapshot().protocol,
+        ImageProtocol::Auto => image_support::capabilities().protocol,
         protocol => protocol,
     };
     let effective_background_rgb = if protocol_requires_background_flatten(resolved) {
@@ -2796,7 +2802,7 @@ fn terminal_image_id(stream_key: u64, backdrop: u64) -> u32 {
 }
 
 fn encode_request(request: &EncodeRequest) -> Option<EncodedProtocol> {
-    let host = image_support::picker_snapshot();
+    let host = image_support::capabilities();
     let font = host.font_size();
     let cell = (u32::from(font.width), u32::from(font.height));
     let key = request.key;
@@ -3023,7 +3029,7 @@ pub(crate) fn draw_file_terminal_image(
         w: area.width,
         h: area.height,
     };
-    let resolved_protocol = image_support::picker_snapshot().protocol;
+    let resolved_protocol = image_support::capabilities().protocol;
     if resolved_protocol != ImageProtocol::Kitty
         || paint.live_backdrop_mask(cells, resolved_protocol).is_some()
     {
@@ -3138,7 +3144,7 @@ pub(crate) fn draw_encoded_image(
         // run, so they are dimmed here whatever the host protocol would be.
         let pixels = match paint.backdrop_mask_for(cells) {
             Some(mask) => {
-                let font = image_support::picker_snapshot().font_size();
+                let font = image_support::capabilities().font_size();
                 Arc::new(mask.apply(
                     &pixels(),
                     (u32::from(font.width), u32::from(font.height)),
@@ -3154,7 +3160,7 @@ pub(crate) fn draw_encoded_image(
         return false;
     }
 
-    let resolved_protocol = image_support::picker_snapshot().protocol;
+    let resolved_protocol = image_support::capabilities().protocol;
     let backdrop = paint.live_backdrop_mask(cells, resolved_protocol);
     let key = RenderCacheKey {
         source_hash,
@@ -3235,7 +3241,7 @@ pub(crate) fn draw_encoded_region(
     {
         return None;
     }
-    let resolved_protocol = image_support::picker_snapshot().protocol;
+    let resolved_protocol = image_support::capabilities().protocol;
     if !matches!(resolved_protocol, ImageProtocol::Kitty) {
         return None;
     }
@@ -3250,7 +3256,7 @@ pub(crate) fn draw_encoded_region(
         return None;
     }
     // The encode keeps the source's own pixels: a box at least that large stops any resampling.
-    let font = image_support::picker_snapshot().font_size();
+    let font = image_support::capabilities().font_size();
     let natural = |pixels: u32, cell: u16| {
         pixels
             .div_ceil(u32::from(cell.max(1)))
@@ -3447,7 +3453,7 @@ fn render_clipped_image(
     });
 
     let protocol = encoder.cache_get(&request.key).or_else(|| {
-        let font_size = image_support::picker_snapshot().font_size();
+        let font_size = image_support::capabilities().font_size();
         let pixels = u32::from(visible.w)
             * u32::from(font_size.width)
             * u32::from(visible.h)
@@ -3762,14 +3768,14 @@ mod tests {
                 for x in [1, 2, 3] {
                     assert_eq!(
                         buffer.output(x, 0),
-                        Output::Skip,
+                        &Output::Skip,
                         "uncovered cell {x} should be drawn by the walk, not the diff"
                     );
                 }
                 for x in 4..7 {
                     assert_ne!(
                         buffer.output(x, 0),
-                        Output::Skip,
+                        &Output::Skip,
                         "overlay cell {x} must remain writable for the modal"
                     );
                 }
@@ -3783,7 +3789,7 @@ mod tests {
                 for x in [8, 9] {
                     assert_eq!(
                         buffer.output(x, 0),
-                        Output::Skip,
+                        &Output::Skip,
                         "uncovered cell {x} should be drawn by the walk, not the diff"
                     );
                 }
@@ -4473,14 +4479,6 @@ mod tests {
         Arc::new(EncodedProtocol::Blocks {
             size: Size::new(0, 0),
             cells: Vec::new(),
-        })
-    }
-
-    fn pending_protocol() -> Arc<EncodedProtocol> {
-        Arc::new(EncodedProtocol::DirectKitty {
-            size: Size::new(1, 1),
-            id: 8,
-            upload: Mutex::new(Some(String::new())),
         })
     }
 
@@ -5798,7 +5796,7 @@ mod tests {
     #[cfg(feature = "terminal-images")]
     #[test]
     fn a_terminal_placement_is_encoded_onto_its_own_cells() {
-        let font = image_support::picker_snapshot().font_size();
+        let font = image_support::capabilities().font_size();
         let (width, height) = (32 * u32::from(font.width), 6 * u32::from(font.height));
         let placement = |fills_box: bool, backdrop: u64| {
             let mut request = EncodeRequest::new(
@@ -5858,6 +5856,7 @@ mod tests {
         assert_eq!(cache.total_estimated_bytes, 50);
     }
 
+    #[cfg(feature = "terminal-images")]
     #[test]
     fn latest_only_cache_replaces_pending_work_before_presented_pixels() {
         let mut cache = ImageRenderCache::default();
@@ -5865,14 +5864,14 @@ mod tests {
         cache.insert(
             7,
             key(11),
-            pending_protocol(),
+            kitty_protocol(false),
             20,
             CacheRetention::LatestOnly,
         );
         cache.insert(
             7,
             key(12),
-            pending_protocol(),
+            kitty_protocol(false),
             30,
             CacheRetention::LatestOnly,
         );
@@ -5883,10 +5882,17 @@ mod tests {
         assert_eq!(cache.total_estimated_bytes, 40);
     }
 
+    #[cfg(feature = "terminal-images")]
     #[test]
     fn pending_compatible_frame_bootstraps_before_exact_frame_is_ready() {
         let mut cache = ImageRenderCache::default();
-        cache.insert(7, key(10), pending_protocol(), 10, CacheRetention::Variants);
+        cache.insert(
+            7,
+            key(10),
+            kitty_protocol(false),
+            10,
+            CacheRetention::Variants,
+        );
 
         let bootstrap = cache.get_latest_compatible(7, &key(11)).unwrap();
 
@@ -6224,6 +6230,11 @@ mod tests {
         let mut terminal = crate::backend::terminal::Terminal::new(backend).unwrap();
 
         let mut paint = ImagePaintState::default();
+        terminal
+            .draw(|frame| next.render(frame, frame.area(), &mut paint))
+            .unwrap();
+        // An interrupted frame may lose the upload as well as the placeholders.
+        terminal.invalidate();
         terminal
             .draw(|frame| next.render(frame, frame.area(), &mut paint))
             .unwrap();

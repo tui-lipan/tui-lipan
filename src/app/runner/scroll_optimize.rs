@@ -251,7 +251,6 @@ mod tests {
         apply_terminal_scroll(&mut shown_by_terminal, &scroll_rows, 1);
 
         crate::backend::terminal::changes(Some(&shown_by_terminal), &rendered)
-            .into_iter()
             .map(|(x, y, cell)| (x, y, cell.clone()))
             .collect()
     }

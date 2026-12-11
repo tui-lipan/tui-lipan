@@ -97,6 +97,11 @@ impl TerminalTarget {
         }
     }
 
+    /// A patch can move or retire a placement without changing any text.
+    pub(crate) fn has_scene(&self) -> bool {
+        self.link.scene.borrow().is_some()
+    }
+
     /// The scene of the paint that just ended, once.
     pub(crate) fn take_scene(&self) -> Option<DesiredScene> {
         self.link.scene.take()

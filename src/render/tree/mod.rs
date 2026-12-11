@@ -3466,7 +3466,7 @@ fn flush_occluded_image_cells(
         for y in rect.y..rect.y.saturating_add(rect.height) {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell((x, y))
-                    && buf.output(x, y) != Output::Skip
+                    && buf.output(x, y) != &Output::Skip
                     && !cell.symbol().starts_with('\x1b')
                 {
                     buf.set_output(x, y, Output::Force);

@@ -128,7 +128,9 @@ mod tests {
         let plain = paint(pane(PLAIN).into());
         assert_ne!(decorated.buffer, plain.buffer);
         assert!(
-            crate::backend::terminal::changes(Some(&plain.buffer), &decorated.buffer).is_empty()
+            crate::backend::terminal::changes(Some(&plain.buffer), &decorated.buffer)
+                .next()
+                .is_none()
         );
 
         let grid = CellGrid::new(&decorated.buffer);

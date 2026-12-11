@@ -47,7 +47,7 @@ impl<C: Component + 'static> AppRunner<C> {
             ),
             host_cell_geometry: image_support::measured_host_cell_size(),
             host_capability: (
-                image_support::picker_snapshot().protocol,
+                image_support::capabilities().protocol,
                 image_support::image_rendering_suspended(),
             ),
             frame_area,

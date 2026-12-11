@@ -41,6 +41,7 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
+    #[cfg(feature = "image")]
     pub const ZERO: Self = Self::new(0, 0, 0, 0);
     pub fn area(self) -> u32 {
         u32::from(self.width) * u32::from(self.height)

@@ -1,6 +1,6 @@
 //! A single bounded exchange at terminal entry. The final status report orders the
 //! graphics and cell-size replies, which can arrive together or in separate reads.
-use super::{ImageProtocol, Picker, Size};
+use super::{ImageCapabilities, ImageProtocol, Size};
 use std::time::Duration;
 
 const QUERY_BUDGET: Duration = Duration::from_millis(200);
@@ -30,7 +30,7 @@ fn iterm_compatible(tmux: bool) -> bool {
         })
 }
 
-pub(super) fn query() -> (Picker, bool) {
+pub(super) fn query() -> (ImageCapabilities, bool) {
     let tmux = has_env("TMUX")
         || std::env::var("TERM").is_ok_and(|value| value.starts_with("tmux"))
         || std::env::var("TERM_PROGRAM").is_ok_and(|value| value == "tmux");
@@ -50,9 +50,9 @@ pub(super) fn query() -> (Picker, bool) {
     query.push_str("\x1b[16t\x1b[5n");
     let query = super::passthrough(query, tmux);
     let response = exchange(query.as_bytes());
-    let mut host = Picker {
+    let mut host = ImageCapabilities {
         tmux,
-        ..Picker::default()
+        ..ImageCapabilities::default()
     };
     let Some(size) = response.cell.or_else(window_cell_size) else {
         return (host, false);

@@ -85,7 +85,7 @@ fn cell_size_px() -> (u32, u32) {
     if let Some(cell) = HOST_CELL.get() {
         return (cell.width.max(1), cell.height.max(1));
     }
-    let size = crate::backend::image_support::picker_snapshot().font_size();
+    let size = crate::backend::image_support::capabilities().font_size();
     (u32::from(size.width.max(1)), u32::from(size.height.max(1)))
 }
 

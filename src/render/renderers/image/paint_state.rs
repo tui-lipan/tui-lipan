@@ -129,7 +129,7 @@ impl ImagePaintState {
             target.finish_host(host.finish(buffer));
             return;
         }
-        let _ = buffer;
+        buffer.finish_graphics();
         #[cfg(feature = "terminal-images")]
         match self.capture_images {
             Some(drawn) => target.finish_capture(drawn),

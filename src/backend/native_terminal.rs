@@ -761,6 +761,11 @@ impl<W: io::Write> Backend for HostBackend<W> {
         }
     }
 
+    #[cfg(feature = "terminal-images")]
+    fn has_pending_graphics(&self) -> bool {
+        self.images.has_scene()
+    }
+
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
         for _ in 0..n {
             self.writer.write_all(b"\n")?;
@@ -1139,7 +1144,7 @@ impl TerminalGuard {
         MAIN_SCREEN_KEYBOARD_PUSHED.store(main_screen_keyboard, Ordering::SeqCst);
 
         #[cfg(feature = "image")]
-        image_support::init_image_picker();
+        image_support::probe_image_capabilities();
 
         // Both the keyboard-enhancement probe above and the image graphics query
         // send a `CSI c` sentinel. The keyboard probe consumes its reply unless it

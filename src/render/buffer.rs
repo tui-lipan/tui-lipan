@@ -17,8 +17,13 @@ use crate::host::Hyperlink;
 // Keep the common case small. Cloning long emoji clusters or graphics payloads shares their bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Glyph {
-    Inline { bytes: [u8; 14], len: u8 },
+    Inline {
+        bytes: [u8; 14],
+        len: u8,
+    },
     Long(Arc<String>),
+    #[cfg(feature = "image")]
+    Command(Arc<String>),
 }
 
 impl Glyph {
@@ -53,6 +58,8 @@ impl Glyph {
                 std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap_or_default()
             }
             Self::Long(text) => text,
+            #[cfg(feature = "image")]
+            Self::Command(text) => text,
         }
     }
 }
@@ -64,12 +71,17 @@ enum Occupancy {
 }
 
 /// Output instructions used by native graphics. They do not determine glyph width.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Output {
     #[default]
     Normal,
     Skip,
+    #[cfg(feature = "terminal-images")]
     Force,
+    #[cfg(feature = "image")]
+    Underlay(Box<Cell>),
+    #[cfg(feature = "image")]
+    Command(Box<Cell>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +172,7 @@ impl Cell {
     pub fn set_char(&mut self, ch: char) -> &mut Self {
         self.set_symbol(ch.encode_utf8(&mut [0; 4]))
     }
+    #[cfg(any(test, feature = "image"))]
     pub fn set_fg(&mut self, color: Color) -> &mut Self {
         self.fg = color;
         self
@@ -430,11 +443,58 @@ impl Buffer {
             }
         }
     }
-    pub fn output(&self, x: u16, y: u16) -> Output {
+    pub fn output(&self, x: u16, y: u16) -> &Output {
         self.graphics
             .get(self.index_of(x, y))
-            .copied()
-            .unwrap_or_default()
+            .unwrap_or(&Output::Normal)
+    }
+
+    /// The terminal uses the encoded anchor in place of its logical content.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn output_cell(&self, x: u16, y: u16) -> &Cell {
+        #[cfg(feature = "image")]
+        if let Output::Command(cell) = self.output(x, y) {
+            return cell;
+        }
+        &self[(x, y)]
+    }
+
+    /// A later layer can cover an image or append another placement at this anchor.
+    /// Keep the original text until the paint resolves the surviving commands.
+    #[cfg(feature = "image")]
+    pub fn stage_graphic(&mut self, x: u16, y: u16, command: Arc<String>, keeps_text: bool) {
+        let index = self.index_of(x, y);
+        if !matches!(self.output(x, y), Output::Underlay(_)) {
+            let underlay = if keeps_text {
+                self.content[index].clone()
+            } else {
+                Cell::EMPTY
+            };
+            self.set_output(x, y, Output::Underlay(Box::new(underlay)));
+        }
+        let cell = &mut self.content[index];
+        let width = if keeps_text { cell.width().max(1) } else { 1 };
+        cell.set_glyph(Glyph::Command(command), width);
+    }
+
+    /// Move surviving terminal commands out of the logical grid before damage comparison.
+    #[cfg(feature = "image")]
+    pub fn finish_graphics(&mut self) {
+        for (cell, action) in self.content.iter_mut().zip(&mut self.graphics) {
+            if !matches!(action, Output::Underlay(_)) {
+                continue;
+            }
+            if let Output::Underlay(mut underlay) = std::mem::take(action)
+                && matches!(cell.glyph, Glyph::Command(_))
+            {
+                std::mem::swap(cell, &mut underlay);
+                *action = Output::Command(underlay);
+            }
+        }
+    }
+
+    pub fn discard_output(&mut self) {
+        self.graphics = Vec::new();
     }
 
     pub fn set_output(&mut self, x: u16, y: u16, action: Output) {
@@ -461,7 +521,7 @@ impl Buffer {
             self.content[to..to + width].clone_from_slice(&src.content[from..from + width]);
             if !src.graphics.is_empty() {
                 self.graphics.resize(self.content.len(), Output::Normal);
-                self.graphics[to..to + width].copy_from_slice(&src.graphics[from..from + width]);
+                self.graphics[to..to + width].clone_from_slice(&src.graphics[from..from + width]);
             } else if !self.graphics.is_empty() {
                 self.graphics[to..to + width].fill(Output::Normal);
             }
@@ -488,7 +548,6 @@ impl Buffer {
     }
 
     /// Move complete rows and discard output instructions on the exposed rows.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn scroll(&mut self, rows: &std::ops::Range<u16>, delta: i16, fill: &Cell) {
         let area = self.area;
         if rows.start >= rows.end || rows.start < area.y || rows.end > area.bottom() || delta == 0 {

@@ -21,6 +21,9 @@ pub(crate) trait Backend {
     fn draw<'a, I>(&mut self, cells: I) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>;
+    fn has_pending_graphics(&self) -> bool {
+        false
+    }
     fn size(&self) -> io::Result<Size>;
     fn get_cursor_position(&mut self) -> io::Result<Position>;
     fn set_cursor_position(&mut self, position: Position) -> io::Result<()>;
@@ -164,10 +167,15 @@ impl<B: Backend> Terminal<B> {
     /// A patch updates the same terminal baseline used by full frames and physical scrolls.
     /// The enclosing output transaction invalidates the baseline if the flush is discarded.
     pub(crate) fn patch(&mut self, next: &Buffer) -> io::Result<()> {
-        let updates = changes(self.valid.then_some(&self.previous), next);
-        if !updates.is_empty()
-            && let Err(error) = self.backend.draw(updates.into_iter())
-        {
+        let result = {
+            let mut updates = changes(self.valid.then_some(&self.previous), next).peekable();
+            if updates.peek().is_some() || self.backend.has_pending_graphics() {
+                self.backend.draw(updates)
+            } else {
+                Ok(())
+            }
+        };
+        if let Err(error) = result {
             self.invalidate();
             return Err(error);
         }
@@ -181,8 +189,10 @@ impl<B: Backend> Terminal<B> {
 
     pub(crate) fn present(&mut self, cursor: Option<Position>) -> io::Result<()> {
         // A draw with no changed text can still carry graphics transactions.
-        let updates = changes(self.valid.then_some(&self.previous), &self.scratch);
-        if let Err(error) = self.backend.draw(updates.into_iter()) {
+        let result = self
+            .backend
+            .draw(changes(self.valid.then_some(&self.previous), &self.scratch));
+        if let Err(error) = result {
             // A native image may need an immediate retry through cell composition.
             self.invalidate();
             return Err(error);
@@ -269,8 +279,8 @@ impl<B: Backend> Terminal<B> {
         self.backend.draw(rows.flat_map(|row| {
             let mut next = 0;
             (0..lines.area.width).filter_map(move |x| {
-                let cell = &lines[(x, row)];
-                if x < next || lines.output(x, row) == Output::Skip || cell.width() == 0 {
+                let cell = lines.output_cell(x, row);
+                if x < next || lines.output(x, row) == &Output::Skip || cell.width() == 0 {
                     return None;
                 }
                 next = x.saturating_add(cell.width());
@@ -283,41 +293,26 @@ impl<B: Backend> Terminal<B> {
 /// Compare only the channels the terminal will receive. When graphics release a covered
 /// column its text has to be emitted even if the underlying logical cell did not change.
 pub(crate) fn changes<'a>(
-    previous: Option<&Buffer>,
+    previous: Option<&'a Buffer>,
     next: &'a Buffer,
-) -> Vec<(u16, u16, &'a Cell)> {
-    let mut changes = Vec::new();
+) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
     let area = next.area;
-    if area.is_empty() {
-        return changes;
-    }
     let previous = previous.filter(|buf| buf.area.intersection(area) == area);
-    for y in area.y..area.bottom() {
-        let start = next.index_of(area.x, y);
-        let old = previous.map(|buf| (buf, buf.index_of(area.x, y)));
-        for (i, cell) in next.content[start..start + usize::from(area.width)]
-            .iter()
-            .enumerate()
-        {
-            if cell.width() == 0 {
-                continue;
-            }
-            let x = area.x + i as u16;
-            match next.output(x, y) {
-                Output::Skip => continue,
-                Output::Normal
-                    if old.is_some_and(|(buf, offset)| {
-                        buf.content[offset + i].same_output(cell)
-                            && buf.output(x, y) != Output::Skip
-                    }) =>
-                {
-                    continue;
-                }
-                _ => changes.push((x, y, cell)),
-            }
+    area.positions().filter_map(move |Position { x, y }| {
+        let cell = next.output_cell(x, y);
+        let action = next.output(x, y);
+        if cell.width() == 0 || *action == Output::Skip {
+            return None;
         }
-    }
-    changes
+        #[cfg(feature = "terminal-images")]
+        if *action == Output::Force {
+            return Some((x, y, cell));
+        }
+        let unchanged = previous.is_some_and(|buf| {
+            buf.output(x, y) != &Output::Skip && buf.output_cell(x, y).same_output(cell)
+        });
+        (!unchanged).then_some((x, y, cell))
+    })
 }
 
 /// Reserve space by moving down from the physical cursor. On reflow the

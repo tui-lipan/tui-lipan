@@ -3,6 +3,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use image::{DynamicImage, ImageFormat, Rgb, imageops::FilterType};
+use std::sync::Arc;
 
 use super::{ImagePaintState, ImageProtocol, image_support};
 use crate::render::Frame;
@@ -17,14 +18,14 @@ pub(super) enum EncodedProtocol {
     },
     Raster {
         size: Size,
-        escape: String,
+        escape: Arc<String>,
     },
     // Without terminal panes there is no native scene or shared-memory transport.
     #[cfg(any(test, not(feature = "terminal-images")))]
     DirectKitty {
         size: Size,
         id: u32,
-        upload: std::sync::Mutex<Option<String>>,
+        upload: Arc<String>,
     },
     #[cfg(feature = "terminal-images")]
     CompressedKitty(super::CompressedKitty),
@@ -84,7 +85,10 @@ impl EncodedProtocol {
         // A raster can move the host cursor vertically. Restore it to the anchor
         // before any further text or cursor positioning in the same diff.
         let escape = format!("\x1b[s{}\x1b[u", image_support::passthrough(data, tmux));
-        Some(Self::Raster { size, escape })
+        Some(Self::Raster {
+            size,
+            escape: Arc::new(escape),
+        })
     }
 
     #[cfg(any(test, not(feature = "terminal-images")))]
@@ -94,7 +98,7 @@ impl EncodedProtocol {
         id: u32,
         tmux: bool,
     ) -> Option<Self> {
-        let sequence = super::kitty_transmit_inline(
+        let mut sequence = super::kitty_transmit_inline(
             &png(image)?,
             (image.width(), image.height()),
             100,
@@ -103,10 +107,17 @@ impl EncodedProtocol {
             0,
             tmux,
         );
+        use image_support::kitty::{PLACEHOLDER, diacritic};
+        sequence.extend([
+            PLACEHOLDER,
+            diacritic(0),
+            diacritic(0),
+            diacritic(u16::from(id.to_be_bytes()[0])),
+        ]);
         Some(Self::DirectKitty {
             size,
             id,
-            upload: std::sync::Mutex::new(Some(sequence)),
+            upload: Arc::new(sequence),
         })
     }
 
@@ -131,25 +142,27 @@ impl EncodedProtocol {
                 use image_support::kitty::{PLACEHOLDER, diacritic};
                 let buffer = frame.buffer_mut();
                 let [extra, r, g, b] = id.to_be_bytes();
-                let mut upload = upload
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // Keep the command in the cached representation. The output diff suppresses
+                // identical anchors, and a lost baseline automatically resends the upload.
+
                 let mut symbol = String::new();
                 for y in 0..size.height.min(area.height) {
                     for x in 0..size.width.min(area.width) {
-                        if let Some(cell) = buffer.cell_mut((area.x + x, area.y + y)) {
-                            symbol.clear();
-                            if let Some(first) = upload.take() {
-                                symbol = first;
+                        let (col, row) = (area.x + x, area.y + y);
+                        if buffer.area.contains((col, row).into()) {
+                            if (x, y) == (0, 0) {
+                                buffer.stage_graphic(col, row, Arc::clone(upload), false);
+                            } else {
+                                symbol.clear();
+                                symbol.extend([
+                                    PLACEHOLDER,
+                                    diacritic(y),
+                                    diacritic(x),
+                                    diacritic(u16::from(extra)),
+                                ]);
+                                buffer[(col, row)].set_symbol_width(&symbol, 1);
                             }
-                            symbol.extend([
-                                PLACEHOLDER,
-                                diacritic(y),
-                                diacritic(x),
-                                diacritic(u16::from(extra)),
-                            ]);
-                            cell.set_symbol_width(&symbol, 1);
-                            cell.fg = Color::Rgb(r, g, b);
+                            buffer[(col, row)].fg = Color::Rgb(r, g, b);
                         }
                     }
                 }
@@ -184,7 +197,7 @@ impl EncodedProtocol {
     pub(super) fn transmission_pending(&self) -> bool {
         match self {
             #[cfg(any(test, not(feature = "terminal-images")))]
-            Self::DirectKitty { upload, .. } => upload.lock().is_ok_and(|value| value.is_some()),
+            Self::DirectKitty { .. } => false,
             #[cfg(feature = "terminal-images")]
             Self::CompressedKitty(protocol) => protocol.transmission_pending(),
             Self::Blocks { .. } | Self::Raster { .. } => false,
@@ -216,7 +229,7 @@ fn block(upper: Rgb<u8>, lower: Rgb<u8>) -> (char, Color, Color) {
     }
 }
 
-fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &str) {
+fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &Arc<String>) {
     let raster = Rect::new(area.x, area.y, size.width, size.height);
     if raster.intersection(area).intersection(buffer.area) != raster {
         // A single escape cannot be clipped. The caller must encode the visible crop.
@@ -224,9 +237,8 @@ fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &str) {
     }
     for y in raster.top()..raster.bottom() {
         for x in raster.left()..raster.right() {
-            let cell = &mut buffer[(x, y)];
             if (x, y) == (area.x, area.y) {
-                cell.set_symbol_width(escape, 1);
+                buffer.stage_graphic(x, y, Arc::clone(escape), false);
             } else {
                 buffer.set_output(x, y, Output::Skip);
             }
@@ -250,7 +262,9 @@ mod tests {
                 area,
                 &mut ImagePaintState::default(),
             );
-            let anchor = &buffer[(1, 0)];
+            buffer.finish_graphics();
+            assert_eq!(buffer[(1, 0)].symbol(), " ");
+            let anchor = buffer.output_cell(1, 0);
             let data = anchor
                 .symbol()
                 .strip_prefix("\x1b[s\x1bPtmux;")
@@ -276,7 +290,7 @@ mod tests {
             for y in 0..3 {
                 for x in 0..4 {
                     assert_eq!(
-                        buffer.output(x, y) == Output::Skip,
+                        buffer.output(x, y) == &Output::Skip,
                         (1..=2).contains(&x) && y < 2 && (x, y) != (1, 0)
                     );
                 }

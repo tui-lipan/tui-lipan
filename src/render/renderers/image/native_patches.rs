@@ -343,7 +343,7 @@ fn native_scene_supported(
     if std::env::var("TUI_LIPAN_TERMINAL_IMAGES").is_ok_and(|mode| mode == "composed") {
         return false;
     }
-    let protocol = image_support::picker_snapshot().protocol;
+    let protocol = image_support::capabilities().protocol;
     let area = Rect {
         x: clip.x as i16,
         y: clip.y as i16,

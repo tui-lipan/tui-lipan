@@ -10,13 +10,13 @@ mod probe;
 
 /// Image settings for the attached terminal. The default is also used for in-memory painting.
 #[derive(Clone, Copy)]
-pub(crate) struct Picker {
+pub(crate) struct ImageCapabilities {
     pub(crate) protocol: ImageProtocol,
     pub(crate) tmux: bool,
     cell: Size,
 }
 
-impl Default for Picker {
+impl Default for ImageCapabilities {
     fn default() -> Self {
         Self {
             protocol: ImageProtocol::Halfblocks,
@@ -26,7 +26,7 @@ impl Default for Picker {
     }
 }
 
-impl Picker {
+impl ImageCapabilities {
     pub(crate) fn font_size(self) -> Size {
         self.cell
     }
@@ -43,23 +43,23 @@ pub(crate) fn passthrough(data: String, tmux: bool) -> String {
 
 #[cfg(test)]
 thread_local! {
-    static TEST_HOST: std::cell::RefCell<Option<(Picker, bool)>> = const { std::cell::RefCell::new(None) };
+    static TEST_HOST: std::cell::RefCell<Option<(ImageCapabilities, bool)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(all(test, feature = "terminal-images"))]
 pub(crate) fn test_kitty_host(cell: (u16, u16), measured: bool) -> impl Drop {
-    struct Scope(Option<(Picker, bool)>);
+    struct Scope(Option<(ImageCapabilities, bool)>);
     impl Drop for Scope {
         fn drop(&mut self) {
             TEST_HOST.with(|host| *host.borrow_mut() = self.0.take());
         }
     }
-    let picker = Picker {
+    let caps = ImageCapabilities {
         protocol: ImageProtocol::Kitty,
         cell: Size::new(cell.0, cell.1),
         tmux: false,
     };
-    Scope(TEST_HOST.with(|host| host.replace(Some((picker, measured)))))
+    Scope(TEST_HOST.with(|host| host.replace(Some((caps, measured)))))
 }
 
 /// Whether output reaches the terminal through tmux, which does not forward Kitty placements.
@@ -72,9 +72,9 @@ pub(crate) fn host_is_behind_tmux() -> bool {
     std::env::var_os("TMUX").is_some()
 }
 
-fn picker_state() -> &'static RwLock<Picker> {
-    static PICKER: OnceLock<RwLock<Picker>> = OnceLock::new();
-    PICKER.get_or_init(RwLock::default)
+fn capability_state() -> &'static RwLock<ImageCapabilities> {
+    static CAPABILITIES: OnceLock<RwLock<ImageCapabilities>> = OnceLock::new();
+    CAPABILITIES.get_or_init(RwLock::default)
 }
 
 #[cfg(not(test))]
@@ -92,7 +92,7 @@ fn render_suspend_until() -> &'static RwLock<Option<Instant>> {
     UNTIL.with(|until| *until)
 }
 
-/// Whether [`init_image_picker`] got its font size from the host rather than guessing.
+/// Whether [`probe_image_capabilities`] got its font size from the host rather than guessing.
 static CELL_SIZE_QUERIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Environment override for the image protocol, for a host whose answer cannot be trusted.
@@ -114,14 +114,14 @@ fn forced_protocol() -> Option<ImageProtocol> {
     }
 }
 
-pub(crate) fn init_image_picker() {
-    let (mut picker, cell_size_queried) = probe::query();
+pub(crate) fn probe_image_capabilities() {
+    let (mut caps, cell_size_queried) = probe::query();
     CELL_SIZE_QUERIED.store(cell_size_queried, std::sync::atomic::Ordering::Release);
     if let Some(protocol) = forced_protocol() {
-        picker.protocol = protocol;
+        caps.protocol = protocol;
     }
-    if let Ok(mut slot) = picker_state().write() {
-        *slot = picker;
+    if let Ok(mut slot) = capability_state().write() {
+        *slot = caps;
     }
 }
 
@@ -136,11 +136,12 @@ pub(crate) fn forget_queried_cell_size() {
 ///
 /// Unlike [`host_cell_size`] this never falls back to the image encoder's guess, so it can be
 /// divided into a pixel coordinate without putting the pointer in the wrong cell.
+#[cfg(any(unix, feature = "terminal-images"))]
 pub(crate) fn queried_host_cell_size() -> Option<(u16, u16)> {
     if !CELL_SIZE_QUERIED.load(std::sync::atomic::Ordering::Acquire) {
         return None;
     }
-    let size = picker_snapshot().font_size();
+    let size = capabilities().font_size();
     Some((size.width, size.height))
 }
 
@@ -149,8 +150,8 @@ pub(crate) fn queried_host_cell_size() -> Option<(u16, u16)> {
 pub(crate) fn measured_host_cell_size() -> Option<(u16, u16)> {
     #[cfg(test)]
     if let Some(cell) = TEST_HOST.with(|host| {
-        host.borrow().as_ref().map(|(picker, measured)| {
-            let size = picker.font_size();
+        host.borrow().as_ref().map(|(caps, measured)| {
+            let size = caps.font_size();
             measured.then_some((size.width, size.height))
         })
     }) {
@@ -181,19 +182,19 @@ pub(crate) fn host_cell_size() -> crate::widgets::TerminalCellSize {
     if let Some((width, height)) = crate::app::input::pixel_mouse::cell_size() {
         return crate::widgets::TerminalCellSize::new(width, height);
     }
-    let size = picker_snapshot().font_size();
+    let size = capabilities().font_size();
     crate::widgets::TerminalCellSize::new(size.width, size.height)
 }
 
-pub(crate) fn picker_snapshot() -> Picker {
+pub(crate) fn capabilities() -> ImageCapabilities {
     #[cfg(test)]
-    if let Some(picker) = TEST_HOST.with(|host| host.borrow().as_ref().map(|(picker, _)| *picker)) {
-        return picker;
+    if let Some(caps) = TEST_HOST.with(|host| host.borrow().as_ref().map(|(caps, _)| *caps)) {
+        return caps;
     }
 
-    picker_state()
+    capability_state()
         .read()
-        .map(|picker| *picker)
+        .map(|caps| *caps)
         .unwrap_or_default()
 }
 

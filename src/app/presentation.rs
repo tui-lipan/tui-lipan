@@ -96,7 +96,7 @@ impl From<Buffer> for RetainedFrame {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "terminal"))]
 impl RetainedFrame {
     pub(crate) fn into_cells(self) -> Buffer {
         self.cells
@@ -112,7 +112,8 @@ impl Deref for RetainedFrame {
 }
 
 impl RetainedFrame {
-    pub(crate) fn new(cells: Buffer) -> Self {
+    pub(crate) fn new(mut cells: Buffer) -> Self {
+        cells.discard_output();
         Self {
             cells,
             damage: DamageLog::Full,
