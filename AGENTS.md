@@ -35,6 +35,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for details.
 3. **Component DI supported** - `App::mount(component)` accepts instances, not just types
 4. **Mouse + focus from day 1** - preserve precise hit-testing, hover-testing, and scrollbar-zone routing
 5. **Flexbox-inspired layout** - containers and fill widgets (inputs, editors, lists, tables, trees, bars) default to `Flex(1)` on their main axes; content-sized widgets (`Text`, `Button`, `Checkbox`, `Badge`, `Spinner`, …) default to `Auto` (see `docs/widget-defaults.md`)
+6. **One vocabulary, rendered at each host's best fidelity** - apps describe intent in tui-lipan terms (cells, styles, effects, surfaces), and every host renders all of it as well as it can. A host-only enhancement (a GPU-composited effect, a soft shadow, pixel motion) needs a defined cell fallback. Never add host-only content, a reason for apps to ask which host they run on, or output that text capture cannot represent
 
 ## Commands
 
