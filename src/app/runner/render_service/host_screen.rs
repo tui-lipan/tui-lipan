@@ -1,13 +1,10 @@
 //! Drawing for a host outside a terminal: into the retained frame, which the host is handed.
 
 use std::cell::Cell as StdCell;
-use std::convert::Infallible;
 use std::time::Duration;
 
-use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::{Buffer, Cell};
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect as RatatuiRect, Size};
-use ratatui::{Terminal as RatatuiTerminal, TerminalOptions, Viewport};
 #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
 use web_time::Instant;
 
@@ -34,7 +31,7 @@ use crate::style::{HostTerminalColors, Rect};
 
 /// The frame of a host that presents it itself.
 pub(crate) struct HostScreen {
-    terminal: RatatuiTerminal<Nowhere>,
+    scratch: Buffer,
     cell: PixelSize,
     images: ImageTarget,
     max_surfaces: usize,
@@ -45,7 +42,7 @@ pub(crate) struct HostScreen {
 impl HostScreen {
     pub(crate) fn new(columns: u16, rows: u16, cell: PixelSize, max_surfaces: usize) -> Self {
         Self {
-            terminal: frame_of(columns, rows),
+            scratch: frame_of(columns, rows),
             cell,
             images: ImageTarget::host(cell),
             max_surfaces: max_surfaces.max(1),
@@ -56,20 +53,13 @@ impl HostScreen {
 }
 
 /// A frame to paint into.
-fn frame_of(columns: u16, rows: u16) -> RatatuiTerminal<Nowhere> {
-    let area = RatatuiRect::new(0, 0, columns.max(1), rows.max(1));
-    let options = TerminalOptions {
-        viewport: Viewport::Fixed(area),
-    };
-    match RatatuiTerminal::with_options(Nowhere(area.as_size()), options) {
-        Ok(terminal) => terminal,
-        Err(never) => match never {},
-    }
+fn frame_of(columns: u16, rows: u16) -> Buffer {
+    Buffer::empty(RatatuiRect::new(0, 0, columns.max(1), rows.max(1)))
 }
 
 impl Screen for HostScreen {
     fn size(&self) -> Result<Size> {
-        Ok(self.terminal.backend().0)
+        Ok(self.scratch.area.as_size())
     }
 
     fn fit(&mut self) -> Result<()> {
@@ -77,9 +67,9 @@ impl Screen for HostScreen {
     }
 
     fn resized(&mut self, size: HostSize) {
-        let known = self.terminal.backend().0;
+        let known = self.scratch.area.as_size();
         if (known.width, known.height) != (size.columns.max(1), size.rows.max(1)) {
-            self.terminal = frame_of(size.columns, size.rows);
+            self.scratch = frame_of(size.columns, size.rows);
         }
         if let Some(cell) = size.cell_size.filter(|cell| *cell != self.cell) {
             self.cell = cell;
@@ -90,7 +80,7 @@ impl Screen for HostScreen {
     fn forget(&mut self, _cause: Redraw) {}
 
     fn area(&mut self) -> RatatuiRect {
-        self.terminal.get_frame().area()
+        self.scratch.area
     }
 
     fn draw_tree<C: Component>(
@@ -170,7 +160,7 @@ impl<C: Component> AppRunner<C> {
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         let mut presentation = std::mem::take(&mut self.presentation);
         let mut trail = self.begin_trail_pass();
-        let mut frame = screen.terminal.get_frame();
+        let mut frame = crate::render::Frame::new(&mut screen.scratch);
         let area = frame.area();
         frame.buffer_mut().reset();
         let split_surfaces = screen.max_surfaces > 1;
@@ -273,14 +263,16 @@ impl<C: Component> AppRunner<C> {
         let cursor_position = StdCell::new(None);
         let area = screen.area();
         let mut painted = Vec::new();
-        let result = self.with_render_context(&cursor_position, |ctx| {
-            let frame = &mut screen.terminal;
-            row_damage::paint_plan(frame, ctx, &mut retained, area, plan, &mut painted)
-        });
-        match result {
-            Ok(()) => {}
-            Err(never) => match never {},
-        }
+        self.with_render_context(&cursor_position, |ctx| {
+            row_damage::paint_plan(
+                &mut screen.scratch,
+                ctx,
+                &mut retained,
+                area,
+                plan,
+                &mut painted,
+            )
+        })?;
         self.presentation.frame = Some(retained);
         self.presentation.take_images(&self.images);
 
@@ -646,80 +638,6 @@ fn apply_backdrop(
         {
             cell.fg = fg;
         }
-    }
-}
-
-/// A backend that shows nothing: the frame is read from where it was painted.
-struct Nowhere(Size);
-
-impl Backend for Nowhere {
-    type Error = Infallible;
-
-    fn draw<'a, I>(&mut self, _content: I) -> std::result::Result<(), Infallible>
-    where
-        I: Iterator<Item = (u16, u16, &'a Cell)>,
-    {
-        Ok(())
-    }
-
-    fn hide_cursor(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn show_cursor(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn get_cursor_position(&mut self) -> std::result::Result<Position, Infallible> {
-        Ok(Position::ORIGIN)
-    }
-
-    fn set_cursor_position<P: Into<Position>>(
-        &mut self,
-        _position: P,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn clear(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn clear_region(&mut self, _clear_type: ClearType) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn size(&self) -> std::result::Result<Size, Infallible> {
-        Ok(self.0)
-    }
-
-    fn window_size(&mut self) -> std::result::Result<WindowSize, Infallible> {
-        Ok(WindowSize {
-            columns_rows: self.0,
-            pixels: Size::ZERO,
-        })
-    }
-
-    fn flush(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn scroll_region_up(
-        &mut self,
-        _region: std::ops::Range<u16>,
-        _line_count: u16,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn scroll_region_down(
-        &mut self,
-        _region: std::ops::Range<u16>,
-        _line_count: u16,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
     }
 }
 

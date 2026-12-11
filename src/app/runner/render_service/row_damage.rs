@@ -9,9 +9,12 @@
 //! production render context, clipped to a band of rows, so a patched row is by construction the
 //! same cells a full paint would have produced there.
 
-use ratatui::backend::Backend;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::backend::terminal::{Backend, Terminal};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Position, Rect as RatatuiRect};
+#[cfg(not(target_arch = "wasm32"))]
+use ratatui::layout::Position;
+use ratatui::layout::Rect as RatatuiRect;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
@@ -474,15 +477,47 @@ where
     }
 }
 
+/// Only a physical terminal sends cells as they are painted. Other hosts
+/// read the retained frame and damage after all the patches have landed.
+pub(super) trait PatchTarget {
+    fn scratch_frame(&mut self) -> crate::render::Frame<'_>;
+    fn send_patch(&mut self, snapshot: &Buffer, next: &Buffer) -> std::io::Result<()>;
+}
+
+impl PatchTarget for Buffer {
+    fn scratch_frame(&mut self) -> crate::render::Frame<'_> {
+        crate::render::Frame::new(self)
+    }
+    fn send_patch(&mut self, _: &Buffer, _: &Buffer) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<B: Backend> PatchTarget for Terminal<B> {
+    fn scratch_frame(&mut self) -> crate::render::Frame<'_> {
+        self.get_frame()
+    }
+
+    fn send_patch(&mut self, snapshot: &Buffer, next: &Buffer) -> std::io::Result<()> {
+        let previous = read_area(snapshot, next.area);
+        let updates = previous.diff(next);
+        if !updates.is_empty() {
+            self.backend_mut().draw(updates.into_iter())?;
+        }
+        Ok(())
+    }
+}
+
 /// Repaint what `plan` names, adding each row to `painted` once the host has it.
-pub(super) fn paint_plan<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+pub(super) fn paint_plan(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
     frame_area: RatatuiRect,
     plan: &RowDamagePlan,
     painted: &mut Vec<u16>,
-) -> std::result::Result<(), B::Error> {
+) -> std::io::Result<()> {
     for band in plan.bands(frame_area.height) {
         patch_rows(terminal, ctx, snapshot, frame_area, band.clone())?;
         painted.extend(band);
@@ -505,13 +540,13 @@ pub(super) fn paint_plan<B: Backend>(
 ///
 /// Generic over the backend only so a test can hand it a `TestBackend` and read back what the host
 /// was actually sent. Nothing here is backend-specific.
-pub(super) fn patch_rows<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+pub(super) fn patch_rows(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
     frame_area: RatatuiRect,
     rows: std::ops::Range<u16>,
-) -> std::result::Result<(), B::Error> {
+) -> std::io::Result<()> {
     let band = RatatuiRect::new(
         frame_area.x,
         rows.start,
@@ -526,12 +561,12 @@ pub(super) fn patch_rows<B: Backend>(
 /// Returns `false`, having sent nothing and recorded nothing, when the new paint puts a
 /// double-width glyph across the area's edge: half of it lies outside, so the area cannot be
 /// brought to match on its own. The caller repaints its rows whole instead.
-pub(super) fn patch_area<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+pub(super) fn patch_area(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
     area: RatatuiRect,
-) -> std::result::Result<bool, B::Error> {
+) -> std::io::Result<bool> {
     paint_and_send(terminal, ctx, snapshot, area, true)
 }
 
@@ -544,20 +579,19 @@ pub(super) fn patch_area<B: Backend>(
 ///
 /// The retained frame's copy of the area is the diff baseline, and only that. It is deliberately
 /// not the paint's starting point: see `blank_area` below.
-fn paint_and_send<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+fn paint_and_send(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
     area: RatatuiRect,
     check_edges: bool,
-) -> std::result::Result<bool, B::Error> {
+) -> std::io::Result<bool> {
     if area.is_empty() {
         return Ok(true);
     }
-    let previous = read_area(snapshot, area);
 
     let next = {
-        let mut frame = terminal.get_frame();
+        let mut frame = terminal.scratch_frame();
         let scratch = read_area(frame.buffer_mut(), area);
         // A full draw paints into a buffer Ratatui has just reset, so every cell no widget writes
         // ends up blank - including the trailing half of a wide glyph, which the renderer skips
@@ -592,13 +626,7 @@ fn paint_and_send<B: Backend>(
         next
     };
 
-    // Ratatui's own diff over a buffer of just the area, so multi-width glyphs and per-cell diff
-    // options behave exactly as they do in a full draw. The area buffers carry their absolute
-    // position, so the updates are already in screen coordinates.
-    let updates = previous.diff(&next);
-    if !updates.is_empty() {
-        terminal.backend_mut().draw(updates.into_iter())?;
-    }
+    terminal.send_patch(snapshot, &next)?;
     // The host has these cells. Recording them cannot wait for the rest of the frame to succeed.
     snapshot.patch(&next, &ctx.extras.take());
     Ok(true)
@@ -656,27 +684,12 @@ fn merge_area(planned: &mut Vec<RatatuiRect>, mut area: RatatuiRect) {
     planned.push(area);
 }
 
-/// Put the host caret where the paint asked for it, or hide it when no paint asked for one.
-///
-/// The rule [`ratatui::Terminal::draw`] applies once a full draw finishes, applied by hand because
-/// this draw never calls it. Without it the caret is not merely stale: every backend write leaves
-/// it one column past the run it just sent, so it wanders to wherever the last patched row
-/// happened to end.
-///
-/// Generic over the backend for the same reason [`patch_rows`] is - so a test can watch what the
-/// host was told.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn place_caret<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+    terminal: &mut Terminal<B>,
     caret: Option<Position>,
-) -> std::result::Result<(), B::Error> {
-    match caret {
-        Some(position) => {
-            terminal.show_cursor()?;
-            terminal.set_cursor_position(position)?;
-        }
-        None => terminal.hide_cursor()?,
-    }
-    Ok(())
+) -> std::io::Result<()> {
+    terminal.place_caret(caret)
 }
 
 /// Reset an area of a buffer, leaving it as a fresh draw would find it.
@@ -720,12 +733,13 @@ fn write_area(target: &mut Buffer, copy: &Buffer) {
 /// it: a backend prints each cell where it sits and ends one column past the last symbol. Anything
 /// re-sent here would therefore leave the caret at the end of the last row this touched. Restoring
 /// it belongs to the function that disturbs it, not to the caller that has already finished.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn resync_host_patched_rows<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+    terminal: &mut Terminal<B>,
     host_rows: &[Buffer],
     frame: &Buffer,
     caret: Option<Position>,
-) -> std::result::Result<(), B::Error> {
+) -> std::io::Result<()> {
     let mut sent = false;
     for previous in host_rows {
         if !frame.area.contains(ratatui::layout::Position::new(
@@ -749,6 +763,7 @@ pub(super) fn resync_host_patched_rows<B: Backend>(
 }
 
 /// Copy the rows a patch wrote to the host out of the retained frame, before it is replaced.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn take_host_patched_rows(
     rows: &mut Vec<u16>,
     snapshot: Option<&Buffer>,

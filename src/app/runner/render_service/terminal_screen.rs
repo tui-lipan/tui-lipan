@@ -29,9 +29,7 @@ fn invalidate_previous_frame_mask(
     previous: &SolidBackgroundMask,
     next: &SolidBackgroundMask,
 ) {
-    terminal.swap_buffers();
-    SolidBackgroundMask::invalidate_changed_cells(previous, next, terminal.current_buffer_mut());
-    terminal.swap_buffers();
+    SolidBackgroundMask::invalidate_changed_cells(previous, next, terminal.previous_mut());
 }
 
 impl Screen for Terminal {
@@ -53,7 +51,7 @@ impl Screen for Terminal {
     }
 
     fn area(&mut self) -> RatatuiRect {
-        self.get_frame().area()
+        self.area()
     }
 
     fn draw_tree<C: Component>(
@@ -177,7 +175,7 @@ impl<C: Component> AppRunner<C> {
             // InlineTranscript) but is kept as a defensive guard.
             if size_changed && !self.surface.is_transcript() && !self.core.has_transcript_history()
             {
-                let new_y = terminal.get_frame().area().y;
+                let new_y = terminal.area().y;
                 let old_y = self.surface.inline.viewport_metrics.y;
                 let clear_from = old_y.min(new_y);
                 let _ = execute!(
@@ -192,10 +190,7 @@ impl<C: Component> AppRunner<C> {
 
         self.sync_pointer_item_hover_suppression();
 
-        let frame_area = {
-            let frame = terminal.get_frame();
-            frame.area()
-        };
+        let frame_area = terminal.area();
         let solid_mask = self.terminal_solid_background_mask(frame_area);
         let previous_mask = terminal.backend_mut().set_solid_background_mask(solid_mask);
         if let Some(previous_mask) = previous_mask.as_ref() {
@@ -281,7 +276,7 @@ impl<C: Component> AppRunner<C> {
                     match terminal.draw(|f| {
                         trail.draw(f, ctx, &cursor_position, false);
                     }) {
-                        Ok(completed) => presentation.painted(completed.buffer, ctx.extras.take()),
+                        Ok(completed) => presentation.painted(completed, ctx.extras.take()),
                         #[cfg(feature = "terminal-images")]
                         Err(error) if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(&error) => {
                             // Preparation failed before any native commands were written. Retry
@@ -290,7 +285,7 @@ impl<C: Component> AppRunner<C> {
                             let completed = terminal.draw(|f| {
                                 trail.draw(f, ctx, &cursor_position, false);
                             })?;
-                            presentation.painted(completed.buffer, ctx.extras.take());
+                            presentation.painted(completed, ctx.extras.take());
                         }
                         Err(error) => return Err(error.into()),
                     }
@@ -418,8 +413,7 @@ impl<C: Component> AppRunner<C> {
         if !refresh.text_damage.is_empty()
             || refresh.graphics_only.len() != refresh.damage.len()
             || self.surface.is_inline()
-            || self.graphics_plan_epoch
-                != Some(self.graphics_presentation_epochs(terminal.get_frame().area()))
+            || self.graphics_plan_epoch != Some(self.graphics_presentation_epochs(terminal.area()))
         {
             return Ok(false);
         }
@@ -584,7 +578,7 @@ impl<C: Component> AppRunner<C> {
             crate::animation::registry::PaintExtent::Partial,
         );
 
-        let frame_area = terminal.get_frame().area();
+        let frame_area = terminal.area();
         if terminal
             .backend()
             .default_background_differs(self.core.ctx.host_default_background())
@@ -737,18 +731,7 @@ impl<C: Component> AppRunner<C> {
         }
         terminal.backend_mut().draw(updates.into_iter())?;
 
-        if let Some(cursor_pos) = ctx.cursor_position.get() {
-            terminal.show_cursor()?;
-            terminal.set_cursor_position(Position {
-                x: cursor_pos.x,
-                y: cursor_pos.y,
-            })?;
-        } else {
-            terminal.hide_cursor()?;
-        }
-
-        terminal.swap_buffers();
-        terminal.backend_mut().flush()?;
+        terminal.present(ctx.cursor_position.get())?;
         Ok(())
     }
 }

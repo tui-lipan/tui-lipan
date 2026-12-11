@@ -16277,13 +16277,7 @@ fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
         // Paint into a fixed viewport anchored at a non-zero terminal row (y = 6)
         // to verify inline frame-origin translation paints the popup in the right rows.
         let backend = TestBackend::new(80, 20);
-        let mut terminal = RatatuiTerminal::with_options(
-            backend,
-            ratatui::TerminalOptions {
-                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 6, 80, 9)),
-            },
-        )
-        .expect("fixed viewport test terminal should init");
+        let mut terminal = RatatuiTerminal::fixed(backend, ratatui::layout::Rect::new(0, 6, 80, 9));
         let join_index =
             crate::backend::ratatui_backend::render::build_join_index(&runner.core.tree);
         let scrollbar_metrics_cache = RefCell::new(Default::default());

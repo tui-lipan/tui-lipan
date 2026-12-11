@@ -391,10 +391,9 @@ pub struct AppRunner<C: Component> {
     /// A repaint of nothing but animation areas changes no content, focus or layout, so the caret
     /// stays where this says, and that repaint re-places it here instead of painting its row.
     pub(crate) recorded_caret: Option<ratatui::layout::Position>,
-    /// Reusable scratch terminal for inline transcript element commits.
+    /// Reusable scratch buffer for inline transcript element commits.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) inline_commit_scratch:
-        Option<ratatui::Terminal<ratatui::backend::CrosstermBackend<Vec<u8>>>>,
+    pub(crate) inline_commit_scratch: Option<ratatui::buffer::Buffer>,
     /// ScrollView geometry captured from the last presented frame.
     pub(crate) last_scroll_frames: Vec<ScrollFrameSnapshot>,
     /// Tracks the last tree epoch for post-reconcile cache pruning.

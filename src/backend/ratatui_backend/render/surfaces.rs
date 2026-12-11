@@ -4,20 +4,17 @@
 //! above it reads its cells and nothing in its own paint reads cells beneath it. Overlays that
 //! must merge — along with everything below them so Z-order is preserved — paint into surface 0.
 
-use std::cell::Cell as StdCell;
-use std::convert::Infallible;
-
-use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::{Buffer, Cell as BufferCell};
-use ratatui::layout::{Position, Rect as RatatuiRect, Size};
+use crate::render::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect as RatatuiRect};
 use ratatui::style::Color as RColor;
-use ratatui::{Terminal as RatatuiTerminal, TerminalOptions, Viewport};
+use std::cell::Cell as StdCell;
 
 use crate::app::presentation::{
     OverlaySurfaceKey, PaintedOverlay, RetainedOverlayInfo, ScrollSurfaceMeta, SurfaceGeometry,
 };
 use crate::app::runner::scroll_input::{ActivePixelScroll, scroll_bounds_for_node};
-use crate::backend::ratatui_backend::cell_extras::{CellExtras, PaintExtras};
+use crate::backend::ratatui_backend::cell_extras::PaintExtras;
 use crate::backend::ratatui_backend::common::{
     apply_effect_style_clipped, apply_visual_effects_over_backdrop, current_render_highlight,
     current_render_screen_background, from_ratatui_color, paint_to_ratatui_bg,
@@ -637,16 +634,15 @@ fn paint_overlay_surface(
     };
 
     let local_area = RatatuiRect::new(0, 0, overlay_rect.w, overlay_rect.h);
-    let mut terminal = scratch_terminal(local_area);
-    let (cells, extras) = {
+    let mut cells = Buffer::empty(local_area);
+    let extras = {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
         let _caret_origin = push_surface_caret_origin(
             i32::from(base_rect.x) + i32::from(anim_x),
             i32::from(base_rect.y) + i32::from(anim_y),
         );
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
-        let mut frame = terminal.get_frame();
-        frame.buffer_mut().reset();
+        let mut frame = Frame::new(&mut cells);
         let mut state = RenderState {
             f: &mut frame,
             ctx: &local_ctx,
@@ -692,9 +688,7 @@ fn paint_overlay_surface(
         #[cfg(feature = "image")]
         state.images.finish(&local_ctx.images, state.f.buffer_mut());
         local_ctx.extras.settle(state.f.buffer_mut(), [local_area]);
-        let buf: Buffer = state.f.buffer_mut().clone();
-        let extras: CellExtras = local_ctx.extras.take();
-        (buf, extras)
+        local_ctx.extras.take()
     };
 
     // Under PreserveBackgroundOnly, any cell with bg == Reset would inherit the cell beneath it
@@ -1293,14 +1287,13 @@ fn paint_pane_surface(
 
     let seed_bg = inherited_surface_bg(tree, pane_id, ctx.terminal_bg);
     let see_through = animated.surface_see_through;
-    let mut terminal = scratch_terminal(local_area);
-    let (cells, extras) = {
+    let mut cells = Buffer::empty(local_area);
+    let extras = {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
         let _caret_origin =
             push_surface_caret_origin(i32::from(base_rect.x), i32::from(base_rect.y));
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
-        let mut frame = terminal.get_frame();
-        frame.buffer_mut().reset();
+        let mut frame = Frame::new(&mut cells);
         if seed_bg != RColor::Reset && !see_through {
             for cell in &mut frame.buffer_mut().content {
                 cell.set_bg(seed_bg);
@@ -1329,9 +1322,7 @@ fn paint_pane_surface(
         #[cfg(feature = "image")]
         state.images.finish(&local_ctx.images, state.f.buffer_mut());
         local_ctx.extras.settle(state.f.buffer_mut(), [local_area]);
-        let buf: Buffer = state.f.buffer_mut().clone();
-        let extras: CellExtras = local_ctx.extras.take();
-        (buf, extras)
+        local_ctx.extras.take()
     };
 
     // A see-through surface leaves every cell nothing painted transparent, and gives a cell
@@ -1998,16 +1989,15 @@ fn paint_scroll_surface(
 
     let seed_bg = inherited_surface_bg(tree, ps.node, ctx.terminal_bg);
     let node = tree.node(ps.node);
-    let mut terminal = scratch_terminal(local_area);
-    let (cells, extras) = {
+    let mut cells = Buffer::empty(local_area);
+    let extras = {
         let _terminal_bg_scope = push_render_terminal_bg(local_ctx.terminal_bg);
         let _caret_origin = push_surface_caret_origin(
             i32::from(vp.x) - i32::from(plan.extra_left),
             i32::from(vp.y) - i32::from(plan.extra_top),
         );
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
-        let mut frame = terminal.get_frame();
-        frame.buffer_mut().reset();
+        let mut frame = Frame::new(&mut cells);
         if seed_bg != RColor::Reset {
             for cell in &mut frame.buffer_mut().content {
                 cell.set_bg(seed_bg);
@@ -2112,9 +2102,7 @@ fn paint_scroll_surface(
         #[cfg(feature = "image")]
         state.images.finish(&local_ctx.images, state.f.buffer_mut());
         local_ctx.extras.settle(state.f.buffer_mut(), [local_area]);
-        let buf: Buffer = state.f.buffer_mut().clone();
-        let extras: CellExtras = local_ctx.extras.take();
-        (buf, extras)
+        local_ctx.extras.take()
     };
 
     let geom = compute_scroll_geometry_from_plan(plan, px_x, px_y, content_rect, cell_size);
@@ -2391,87 +2379,4 @@ fn scroll_owner_overlay_is_moving(
         cur = tree.node(id).parent;
     }
     false
-}
-
-fn scratch_terminal(area: RatatuiRect) -> RatatuiTerminal<ScratchBackend> {
-    let options = TerminalOptions {
-        viewport: Viewport::Fixed(area),
-    };
-    match RatatuiTerminal::with_options(ScratchBackend(area.as_size()), options) {
-        Ok(terminal) => terminal,
-        Err(never) => match never {},
-    }
-}
-
-struct ScratchBackend(Size);
-
-impl Backend for ScratchBackend {
-    type Error = Infallible;
-
-    fn draw<'a, I>(&mut self, _content: I) -> std::result::Result<(), Infallible>
-    where
-        I: Iterator<Item = (u16, u16, &'a BufferCell)>,
-    {
-        Ok(())
-    }
-
-    fn hide_cursor(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn show_cursor(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn get_cursor_position(&mut self) -> std::result::Result<Position, Infallible> {
-        Ok(Position::ORIGIN)
-    }
-
-    fn set_cursor_position<P: Into<Position>>(
-        &mut self,
-        _position: P,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn clear(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn clear_region(&mut self, _clear_type: ClearType) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn size(&self) -> std::result::Result<Size, Infallible> {
-        Ok(self.0)
-    }
-
-    fn window_size(&mut self) -> std::result::Result<WindowSize, Infallible> {
-        Ok(WindowSize {
-            columns_rows: self.0,
-            pixels: Size::ZERO,
-        })
-    }
-
-    fn flush(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn scroll_region_up(
-        &mut self,
-        _region: std::ops::Range<u16>,
-        _line_count: u16,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn scroll_region_down(
-        &mut self,
-        _region: std::ops::Range<u16>,
-        _line_count: u16,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
 }

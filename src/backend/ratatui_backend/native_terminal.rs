@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::app::context::SurfaceMode;
+use crate::backend::terminal::{Backend, draw_cells};
 use crate::host::PresentOutcome;
 use crate::style::{
     drain_pending_terminal_responses, flush_pending_terminal_responses_on_exit, host_renders_utf8,
@@ -11,8 +12,11 @@ use crate::style::{
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::execute;
 use crossterm::style::Print;
-use ratatui::backend::{Backend, CrosstermBackend};
-use ratatui::{TerminalOptions, Viewport};
+use crossterm::{
+    cursor::{Hide, MoveTo, Show},
+    queue,
+    terminal::Clear,
+};
 
 use super::image_target::ImageTarget;
 use super::terminal_handoff::reset_handoff_state_for_terminal_restore;
@@ -246,15 +250,7 @@ pub(crate) type Terminal = ratatui::Terminal<HostBackend<TerminalWriter>>;
 /// How long a cursor position query waits for the terminal, as crossterm's own query does.
 const CURSOR_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The crossterm backend with guarded graphics handoffs and cursor queries through [`host_input`].
-///
-/// ratatui asks for the cursor whenever it places an inline viewport: on creation, on autoresize,
-/// and around `insert_before`. crossterm answers that by reading its own Unix event source, which
-/// spins forever if the terminal hangs up during the wait, and which would compete with the
-/// runner's reader for the reply. Graphics handoffs become final only after a successful flush
-/// without discarded frame output; ordinary placements are deleted on the following frame.
-///
-/// [`host_input`]: super::host_input
+/// Outcome of an attempt to present graphics without repainting cells.
 #[cfg(feature = "terminal-images")]
 pub(crate) enum GraphicsPresentation {
     Unavailable,
@@ -390,7 +386,7 @@ impl SolidBackgroundMask {
     }
 
     /// Mark every cell in `buffer` whose membership changed between `previous` and `next` so
-    /// Ratatui resends it even when the buffer cell itself did not change.
+    /// the terminal resends it even when the buffer cell itself did not change.
     pub(crate) fn invalidate_changed_cells(
         previous: &Self,
         next: &Self,
@@ -405,7 +401,7 @@ impl SolidBackgroundMask {
                 if previous.contains(x, y) != next.contains(x, y)
                     && let Some(cell) = buffer.cell_mut((x, y))
                 {
-                    cell.set_diff_option(ratatui::buffer::CellDiffOption::Skip);
+                    cell.output = crate::render::buffer::Output::Skip;
                 }
             }
         }
@@ -413,7 +409,7 @@ impl SolidBackgroundMask {
 }
 
 pub(crate) struct HostBackend<W: io::Write> {
-    backend: CrosstermBackend<W>,
+    writer: W,
     frame_active: std::rc::Rc<std::cell::Cell<bool>>,
     frame_flush_time: std::rc::Rc<std::cell::Cell<Duration>>,
     title: Option<std::sync::Arc<str>>,
@@ -454,7 +450,7 @@ pub(crate) struct HostBackend<W: io::Write> {
 impl<W: io::Write> HostBackend<W> {
     pub(crate) fn new(writer: W) -> Self {
         Self {
-            backend: CrosstermBackend::new(writer),
+            writer,
             frame_active: Default::default(),
             frame_flush_time: Default::default(),
             title: None,
@@ -540,7 +536,7 @@ impl<W: io::Write> HostBackend<W> {
             return Ok(());
         }
         self.pending_title = Some((std::sync::Arc::from(title), self.output_epoch()));
-        self.backend
+        self.writer
             .write_all(format!("\x1b]2;{title}\x07").as_bytes())
     }
 
@@ -683,13 +679,13 @@ impl<W: io::Write> HostBackend<W> {
         let output_frame = self.begin_frame(false)?;
         let epoch = self.dropped.load(Ordering::Relaxed);
         self.pending_scene = Some((transition, epoch, false));
-        self.backend.write_all(b"\x1b[?2026h\x1b7")?;
+        self.writer.write_all(b"\x1b[?2026h\x1b7")?;
         if let Some((transition, _, _)) = &self.pending_scene {
             for command in &transition.commands {
-                self.backend.write_all(command.as_bytes())?;
+                self.writer.write_all(command.as_bytes())?;
             }
         }
-        self.backend.write_all(b"\x1b8\x1b[?2026l")?;
+        self.writer.write_all(b"\x1b8\x1b[?2026l")?;
         if let Some((_, _, ready)) = self.pending_scene.as_mut() {
             *ready = true;
         }
@@ -721,7 +717,7 @@ impl<W: io::Write> HostBackend<W> {
             _ => {}
         }
         let write_started = std::time::Instant::now();
-        let result = io::Write::flush(&mut self.backend);
+        let result = io::Write::flush(&mut self.writer);
         let duration = write_started.elapsed();
         self.frame_flush_time
             .set(self.frame_flush_time.get().saturating_add(duration));
@@ -784,9 +780,9 @@ impl<W: io::Write> Drop for HostBackend<W> {
             if !commands.is_empty() {
                 let epoch = self.output_epoch();
                 let result = self
-                    .backend
+                    .writer
                     .write_all(commands.as_bytes())
-                    .and_then(|()| io::Write::flush(&mut self.backend));
+                    .and_then(|()| io::Write::flush(&mut self.writer));
                 if result.is_err() || epoch != self.output_epoch() {
                     self.graphics_scene.defer_cleanup(pending);
                 }
@@ -822,7 +818,7 @@ impl HostBackend<TerminalWriter> {
 
 impl<W: io::Write> io::Write for HostBackend<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.backend.write(buf)
+        self.writer.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -830,27 +826,20 @@ impl<W: io::Write> io::Write for HostBackend<W> {
     }
 }
 
-/// Point a cell drawn on the host background at the host's default background instead, unless
-/// `solid_background` keeps that cell concrete (e.g. under a pulsing background tint).
-fn use_default_background(
-    x: u16,
-    y: u16,
-    cell: &mut std::borrow::Cow<'_, ratatui::buffer::Cell>,
-    background: ratatui::style::Color,
-    solid_background: &SolidBackgroundMask,
-) {
-    if cell.bg == background && !solid_background.contains(x, y) {
-        cell.to_mut().bg = ratatui::style::Color::Reset;
-    }
-}
-
+/// Cursor queries go through the runner's input reader to avoid racing it
+/// for replies and to handle hangups while waiting for an inline anchor.
 impl<W: io::Write> Backend for HostBackend<W> {
-    type Error = io::Error;
-
     fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
     {
+        let background = |x, y, color| {
+            if Some(color) == self.default_background && !self.solid_background.contains(x, y) {
+                ratatui::style::Color::Reset
+            } else {
+                color
+            }
+        };
         #[cfg(feature = "terminal-images")]
         {
             let epoch = self.dropped.load(Ordering::Relaxed);
@@ -859,7 +848,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 self.pending_scene = Some((transition, epoch, false));
                 if let Some((transition, _, _)) = &self.pending_scene {
                     for command in &transition.commands {
-                        self.backend.write_all(command.as_bytes())?;
+                        self.writer.write_all(command.as_bytes())?;
                     }
                 }
             }
@@ -867,30 +856,26 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 .extend(super::renderers::image::take_retired_native_ids());
             self.retired_native_epoch = None;
             for id in &self.retired_native_ids {
-                write!(self.backend, "\x1b_Ga=d,q=2,d=I,i={id};\x1b\\")?;
+                write!(self.writer, "\x1b_Ga=d,q=2,d=I,i={id};\x1b\\")?;
             }
             self.retired_native_epoch = Some(epoch);
             let mut prepared = self.kitty_uploads.prepare(content)?;
-            if let Some(background) = self.default_background {
-                let solid = &self.solid_background;
-                for (x, y, cell) in &mut prepared.cells {
-                    use_default_background(*x, *y, cell, background, solid);
-                }
-            }
             for delete in self
                 .composed_scene
                 .prepare(&mut prepared, epoch, &self.kitty_uploads)
             {
-                self.backend.write_all(delete.as_bytes())?;
+                self.writer.write_all(delete.as_bytes())?;
             }
-            self.backend.draw(
+            draw_cells(
+                &mut self.writer,
                 prepared
                     .cells
                     .iter()
                     .map(|(x, y, cell)| (*x, *y, cell.as_ref())),
+                background,
             )?;
             for command in &prepared.restored_placements {
-                self.backend.write_all(command.as_bytes())?;
+                self.writer.write_all(command.as_bytes())?;
             }
             self.composed_scene.drawn();
             // Draw may only fill BufWriter. Acknowledge after flush, provided FrameOutput
@@ -904,39 +889,30 @@ impl<W: io::Write> Backend for HostBackend<W> {
         }
         #[cfg(not(feature = "terminal-images"))]
         {
-            let Some(background) = self.default_background else {
-                return self.backend.draw(content);
-            };
-            let solid = &self.solid_background;
-            let cells: Vec<_> = content
-                .map(|(x, y, cell)| {
-                    let mut cell = std::borrow::Cow::Borrowed(cell);
-                    use_default_background(x, y, &mut cell, background, solid);
-                    (x, y, cell)
-                })
-                .collect();
-            self.backend
-                .draw(cells.iter().map(|(x, y, cell)| (*x, *y, cell.as_ref())))
+            draw_cells(&mut self.writer, content, background)
         }
     }
 
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
-        self.backend.append_lines(n)
+        for _ in 0..n {
+            self.writer.write_all(b"\n")?;
+        }
+        self.writer.flush()
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        self.backend.hide_cursor()?;
+        queue!(self.writer, Hide)?;
         if !self.parks_hidden_caret {
             return Ok(());
         }
         let position = self
             .parked_caret
             .unwrap_or(ratatui::layout::Position::ORIGIN);
-        self.backend.set_cursor_position(position)
+        queue!(self.writer, MoveTo(position.x, position.y))
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        self.backend.show_cursor()
+        queue!(self.writer, Show)
     }
 
     fn get_cursor_position(&mut self) -> io::Result<ratatui::layout::Position> {
@@ -948,27 +924,15 @@ impl<W: io::Write> Backend for HostBackend<W> {
         }
     }
 
-    fn set_cursor_position<P: Into<ratatui::layout::Position>>(
-        &mut self,
-        position: P,
-    ) -> io::Result<()> {
-        let position = position.into();
+    fn set_cursor_position(&mut self, position: ratatui::layout::Position) -> io::Result<()> {
         self.parked_caret = Some(position);
-        self.backend.set_cursor_position(position)
-    }
-
-    fn clear(&mut self) -> io::Result<()> {
-        // Host erase commands can remove image data as well as text. Ratatui also uses them
-        // during resize, so an unchanged native source must be uploaded again on the next draw.
-        #[cfg(feature = "terminal-images")]
-        self.invalidate_graphics_state();
-        self.backend.clear()
+        queue!(self.writer, MoveTo(position.x, position.y))
     }
 
     fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> io::Result<()> {
         #[cfg(feature = "terminal-images")]
         self.invalidate_graphics_state();
-        self.backend.clear_region(clear_type)
+        queue!(self.writer, Clear(clear_type))
     }
 
     fn size(&self) -> io::Result<ratatui::layout::Size> {
@@ -976,11 +940,8 @@ impl<W: io::Write> Backend for HostBackend<W> {
         if let Some(size) = self.test_size {
             return Ok(size);
         }
-        self.backend.size()
-    }
-
-    fn window_size(&mut self) -> io::Result<ratatui::backend::WindowSize> {
-        self.backend.window_size()
+        let (width, height) = crossterm::terminal::size()?;
+        Ok(ratatui::layout::Size::new(width, height))
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -992,7 +953,12 @@ impl<W: io::Write> Backend for HostBackend<W> {
         region: std::ops::Range<u16>,
         line_count: u16,
     ) -> io::Result<()> {
-        self.backend.scroll_region_up(region, line_count)
+        write!(
+            self.writer,
+            "\x1b[{};{}r\x1b[{line_count}S\x1b[r",
+            region.start + 1,
+            region.end
+        )
     }
 
     fn scroll_region_down(
@@ -1000,7 +966,12 @@ impl<W: io::Write> Backend for HostBackend<W> {
         region: std::ops::Range<u16>,
         line_count: u16,
     ) -> io::Result<()> {
-        self.backend.scroll_region_down(region, line_count)
+        write!(
+            self.writer,
+            "\x1b[{};{}r\x1b[{line_count}T\x1b[r",
+            region.start + 1,
+            region.end
+        )
     }
 }
 
@@ -1043,20 +1014,14 @@ pub(crate) fn create_test_terminal(width: u16, height: u16) -> io::Result<Termin
     };
     let mut backend = HostBackend::buffered(BufWriter::new(output)).parking_hidden_caret();
     backend.test_size = Some(ratatui::layout::Size::new(width, height));
-    ratatui::Terminal::with_options(
+    Ok(Terminal::fixed(
         backend,
-        TerminalOptions {
-            viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, width, height)),
-        },
-    )
+        ratatui::layout::Rect::new(0, 0, width, height),
+    ))
 }
 
 pub(crate) fn create_inline_terminal(height: u16) -> io::Result<Terminal> {
-    let backend = HostBackend::buffered(buffered_stdout());
-    let options = TerminalOptions {
-        viewport: Viewport::Inline(height.max(1)),
-    };
-    ratatui::Terminal::with_options(backend, options)
+    Terminal::inline(HostBackend::buffered(buffered_stdout()), height.max(1))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1193,51 +1158,6 @@ pub(crate) fn set_mouse_capture_enabled(
     Ok(())
 }
 
-/// A ratatui terminal dropped so that a host which has gone away cannot abort the exit.
-///
-/// ratatui's own `Drop` shows a cursor it hid and reports a failure with `eprintln!`. Once the host
-/// terminal has hung up, the write and the report both fail, and a failed `eprintln!` panics: under
-/// `panic = "abort"` that is a core dump on the way out of an otherwise clean exit. So the cursor is
-/// shown here first, and a terminal that cannot take even that is not dropped at all. Nothing can
-/// use it by then, and its buffers go when the process does.
-pub(crate) struct OwnedTerminal<B: Backend = HostBackend<TerminalWriter>>(
-    Option<ratatui::Terminal<B>>,
-);
-
-impl<B: Backend> OwnedTerminal<B> {
-    pub(crate) fn new(terminal: ratatui::Terminal<B>) -> Self {
-        Self(Some(terminal))
-    }
-}
-
-impl<B: Backend> std::ops::Deref for OwnedTerminal<B> {
-    type Target = ratatui::Terminal<B>;
-
-    fn deref(&self) -> &Self::Target {
-        self.0
-            .as_ref()
-            .expect("the terminal is only taken when dropped")
-    }
-}
-
-impl<B: Backend> std::ops::DerefMut for OwnedTerminal<B> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.0
-            .as_mut()
-            .expect("the terminal is only taken when dropped")
-    }
-}
-
-impl<B: Backend> Drop for OwnedTerminal<B> {
-    fn drop(&mut self) {
-        if let Some(mut terminal) = self.0.take()
-            && terminal.show_cursor().is_err()
-        {
-            std::mem::forget(terminal);
-        }
-    }
-}
-
 pub(crate) struct TerminalGuard {
     #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
     pub(crate) host_cursor_style: Option<crate::style::TerminalCursorStyle>,
@@ -1255,7 +1175,7 @@ impl TerminalGuard {
         mouse_enabled: bool,
         require_utf8: bool,
         panic_keyboard_enhancement: &AtomicBool,
-    ) -> io::Result<(OwnedTerminal, Self)> {
+    ) -> io::Result<(Terminal, Self)> {
         let policy = surface_terminal_policy(surface_mode);
         let stdout = io::stdout();
         // Input kept while starting, here or by a color query before `run()`, belongs to this run
@@ -1396,7 +1316,7 @@ impl TerminalGuard {
         };
         #[cfg(unix)]
         startup_input.hand_over();
-        Ok((OwnedTerminal::new(terminal), guard))
+        Ok((terminal, guard))
     }
 
     pub(crate) fn enable_theme_notifications(&mut self) -> io::Result<bool> {
@@ -1636,8 +1556,8 @@ mod hidden_caret_tests {
     use std::io;
     use std::rc::Rc;
 
+    use crate::backend::terminal::Terminal;
     use ratatui::layout::{Position, Rect};
-    use ratatui::{Terminal, TerminalOptions, Viewport};
 
     use super::HostBackend;
 
@@ -1665,10 +1585,7 @@ mod hidden_caret_tests {
         if parks {
             backend = backend.parking_hidden_caret();
         }
-        let options = TerminalOptions {
-            viewport: Viewport::Fixed(Rect::new(0, 0, 20, 5)),
-        };
-        let mut terminal = Terminal::with_options(backend, options).expect("terminal");
+        let mut terminal = Terminal::fixed(backend, Rect::new(0, 0, 20, 5));
         terminal
             .draw(|f| {
                 if let Some(caret) = caret {
@@ -1707,7 +1624,7 @@ mod hidden_caret_tests {
 
     #[test]
     fn without_parking_a_hidden_cursor_stays_where_the_frame_left_it() {
-        // An inline viewport does not park: ratatui tracks that cursor itself.
+        // An inline viewport does not park: the viewport tracks its own anchor.
         let output = hidden_frame_output(false, Some(Position::new(3, 1)));
         assert!(
             output.ends_with(b"\x1b[?25l"),

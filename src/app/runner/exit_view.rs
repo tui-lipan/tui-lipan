@@ -1,13 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 
-use crossterm::style::{
-    Attribute, Color as CrosstermColor, Print, PrintStyledContent, SetAttribute,
-    SetBackgroundColor, SetForegroundColor, SetUnderlineColor,
-};
+use crate::backend::terminal::{exit_style, reset_style};
+use crate::render::buffer::{Buffer, Cell as RatatuiCell, Output};
+use crossterm::style::{Print, PrintStyledContent};
 use crossterm::{execute, queue};
-use ratatui::backend::{IntoCrossterm, TestBackend};
-use ratatui::buffer::{Buffer, Cell as RatatuiCell, CellDiffOption, CellWidth};
 use ratatui::style::Color as RatatuiColor;
 
 use crate::Result;
@@ -94,13 +91,9 @@ fn render_to_writer(
 
     // This runs after the input reader and the main terminal have shut down. Render in memory so
     // the exit view never constructs an inline viewport and therefore never sends a CPR query.
-    let backend = TestBackend::new(width, height);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap_or_else(|never| match never {});
-    let completed = terminal
-        .draw(|frame| render_tree(frame, &ctx))
-        .unwrap_or_else(|never| match never {});
-
-    write_buffer(writer, completed.buffer)?;
+    let mut buffer = Buffer::empty(crate::render::layout::Rect::new(0, 0, width, height));
+    render_tree(&mut crate::render::Frame::new(&mut buffer), &ctx);
+    write_buffer(writer, &buffer)?;
     writer.flush()?;
     Ok(())
 }
@@ -126,12 +119,12 @@ fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Resul
 
     while x < last {
         let cell = &buffer[(x, y)];
-        let width = cell.cell_width().max(1);
-        if cell.diff_option != CellDiffOption::Skip {
+        let width = cell.width().max(1);
+        if cell.output != Output::Skip && cell.width() > 0 {
             queue!(
                 writer,
                 crossterm::cursor::MoveToColumn(x),
-                PrintStyledContent(cell.style().into_crossterm().apply(cell.symbol()))
+                PrintStyledContent(exit_style(cell).apply(cell.symbol()))
             )?;
         }
         x = x.saturating_add(width).min(area.width);
@@ -147,8 +140,8 @@ fn row_content_end(buffer: &Buffer, y: u16) -> u16 {
 
     while x < area.width {
         let cell = &buffer[(x, y)];
-        let width = cell.cell_width().max(1);
-        if cell.diff_option != CellDiffOption::Skip && !is_empty_cell(cell) {
+        let width = cell.width().max(1);
+        if cell.output != Output::Skip && cell.width() > 0 && !is_empty_cell(cell) {
             end = x.saturating_add(width).min(area.width);
         }
         x = x.saturating_add(width).min(area.width);
@@ -157,21 +150,11 @@ fn row_content_end(buffer: &Buffer, y: u16) -> u16 {
     end
 }
 
-fn reset_style(writer: &mut impl Write) -> std::io::Result<()> {
-    queue!(
-        writer,
-        SetForegroundColor(CrosstermColor::Reset),
-        SetBackgroundColor(CrosstermColor::Reset),
-        SetUnderlineColor(CrosstermColor::Reset),
-        SetAttribute(Attribute::Reset),
-    )
-}
-
 fn is_empty_cell(cell: &RatatuiCell) -> bool {
     cell.symbol() == " "
         && cell.fg == RatatuiColor::Reset
         && cell.bg == RatatuiColor::Reset
-        && cell.underline_color == RatatuiColor::Reset
+        && cell.terminal_underline_color() == RatatuiColor::Reset
         && cell.modifier.is_empty()
 }
 
@@ -179,6 +162,7 @@ fn is_empty_cell(cell: &RatatuiCell) -> bool {
 mod tests {
     use super::*;
     use crate::widgets::{Text, VStack};
+    use crossterm::style::{Color as CrosstermColor, SetUnderlineColor};
 
     #[test]
     fn exit_view_renders_without_cursor_position_query() {

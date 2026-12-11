@@ -1723,11 +1723,11 @@ mod tests {
     use web_time::Instant;
 
     use crate::app::context::SurfaceMode;
+    use crate::backend::terminal::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Position;
     use ratatui::widgets::{Paragraph, Widget};
-    use ratatui::{Terminal, TerminalOptions, Viewport};
 
     use super::inline::{
         clear_inline_transcript_surface, reanchor_inline_viewport_to_top,
@@ -2122,7 +2122,6 @@ mod tests {
             terminal
                 .draw(|f| crate::backend::ratatui_backend::render::render(f, ctx))
                 .expect("paint should succeed")
-                .buffer
                 .clone()
         });
         (buffer, cursor_position.get())
@@ -2754,16 +2753,9 @@ mod tests {
     #[test]
     fn reanchor_inline_viewport_to_top_resets_stale_offset_after_resize() {
         let backend = TestBackend::new(20, 5);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(2),
-            },
-        )
-        .expect("inline terminal should initialize");
+        let mut terminal = Terminal::inline(backend, 2).expect("inline terminal should initialize");
 
-        // Resize first so the viewport adopts the final terminal width. Under
-        // ratatui 0.30 `resize` itself re-anchors the inline viewport to the top.
+        // Resize first so the viewport adopts the final terminal width.
         terminal.backend_mut().resize(12, 5);
         terminal.autoresize().expect("autoresize should succeed");
 
@@ -2788,13 +2780,7 @@ mod tests {
     #[test]
     fn clear_inline_transcript_surface_keeps_host_scrollback_and_reanchors_inline_viewport() {
         let backend = TestBackend::new(20, 6);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
-        )
-        .expect("inline terminal should initialize");
+        let mut terminal = Terminal::inline(backend, 3).expect("inline terminal should initialize");
 
         terminal
             .insert_before(2, |buf| {
@@ -2813,16 +2799,10 @@ mod tests {
     }
 
     #[test]
-    fn inline_element_commit_reuses_scratch_terminal_and_resizes_with_width() {
+    fn inline_element_commit_reuses_scratch_buffer_and_resizes_with_width() {
         let mut runner = make_runner();
         let backend = TestBackend::new(20, 8);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
-        )
-        .expect("inline terminal should initialize");
+        let mut terminal = Terminal::inline(backend, 4).expect("inline terminal should initialize");
 
         assert!(runner.inline_commit_scratch.is_none());
         let rendered = runner
@@ -2833,8 +2813,8 @@ mod tests {
         let scratch = runner
             .inline_commit_scratch
             .as_mut()
-            .expect("scratch terminal should be initialized");
-        assert_eq!(scratch.current_buffer_mut().area.width, 19);
+            .expect("scratch buffer should be initialized");
+        assert_eq!(scratch.area.width, 19);
 
         terminal.backend_mut().resize(12, 8);
         terminal.autoresize().expect("autoresize should succeed");
@@ -2847,8 +2827,8 @@ mod tests {
         let scratch = runner
             .inline_commit_scratch
             .as_mut()
-            .expect("scratch terminal should remain initialized");
-        assert_eq!(scratch.current_buffer_mut().area.width, 11);
+            .expect("scratch buffer should remain initialized");
+        assert_eq!(scratch.area.width, 11);
     }
 
     #[test]
@@ -2983,7 +2963,6 @@ mod tests {
             oracle
                 .draw(|f| crate::backend::ratatui_backend::render(f, ctx))
                 .expect("full paint")
-                .buffer
                 .clone()
         });
         assert_eq!(runner.presentation.frame.as_deref(), Some(&expected));
@@ -3081,7 +3060,6 @@ mod tests {
             oracle
                 .draw(|f| crate::backend::ratatui_backend::render(f, ctx))
                 .expect("full paint")
-                .buffer
                 .clone()
         });
         assert_eq!(runner.presentation.frame.as_deref(), Some(&expected));

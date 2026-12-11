@@ -19,18 +19,14 @@ pub(super) const HOST_COLOR_REFRESH_QUIET_WINDOW: Duration = Duration::from_mill
 /// so it may lag a little; the host's own resize notification remains the prompt path.
 pub(super) const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-#[allow(deprecated)]
 pub(in crate::app::runner) fn invalidate_previous_frame<B: ratatui::backend::Backend>(
     terminal: &mut RatatuiTerminal<B>,
 ) {
-    terminal.swap_buffers();
-    for cell in &mut terminal.current_buffer_mut().content {
-        // `skip` participates in equality but suppresses output only on the
-        // next/current buffer. Setting it on the previous buffer therefore
-        // guarantees every drawable cell in the next frame differs.
-        cell.skip = true;
+    for cell in &mut terminal.previous_mut().content {
+        // Skip suppresses output only on the next frame. In the baseline
+        // it makes even unchanged spaces differ on the following draw.
+        cell.output = crate::render::buffer::Output::Skip;
     }
-    terminal.swap_buffers();
 }
 
 /// Whether the terminal may have other colors after `event`.
@@ -521,7 +517,7 @@ impl<C: Component> AppRunner<C> {
             self.mount(self.content_bounds(size.width, size.height));
 
             // Initial render.
-            self.render(&mut *terminal)?;
+            self.render(&mut terminal)?;
 
             // Held only for its Drop, which unlinks the socket when run() ends.
             #[cfg(unix)]
@@ -729,7 +725,7 @@ impl<C: Component> AppRunner<C> {
                             host_color_refresh_quiet_until =
                                 Some(deferred_host_color_refresh_deadline(Instant::now()));
                         }
-                        self.handle_event(event, &mut *terminal, &mut input, &mut pass, &mut turn)?;
+                        self.handle_event(event, &mut terminal, &mut input, &mut pass, &mut turn)?;
                     }
                     Some(RunnerEvent::Command) | None => {}
                     #[cfg(feature = "terminal")]
@@ -801,13 +797,13 @@ impl<C: Component> AppRunner<C> {
                 self.settle_pass(&mut pass, &mut turn);
 
                 if self.batches_pass(&pass, &mut input, &turn)? {
-                    self.batch_pass(&mut *terminal, &pass, &mut turn)?;
+                    self.batch_pass(&mut terminal, &pass, &mut turn)?;
                     continue;
                 }
                 if turn.pacer.hold(pass.frame(), pass.behind, self.clock_now()) {
                     continue;
                 }
-                self.draw_pass(&mut *terminal, &pass, &mut turn)?;
+                self.draw_pass(&mut terminal, &pass, &mut turn)?;
             }
 
             if let Some(f) = &self.exit_view_fn {

@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
+use crate::render::{Frame, buffer::Buffer};
 use ratatui::layout::Position;
 
 use crate::app::ContrastPolicy;
@@ -157,23 +156,18 @@ fn draw_offscreen(
 ) -> RenderedBuffer {
     #[cfg(feature = "terminal")]
     let _presentation = crate::widgets::presentation::PresentationScope::suspend();
-    let backend = TestBackend::new(viewport.w.max(1), viewport.h.max(1));
-    let mut terminal = Terminal::new(backend).expect("capture terminal should init");
-
-    terminal
-        .draw(|frame| {
-            if let Some(seed) = seed {
-                seed(frame.buffer_mut());
-            }
-            match regions {
-                Some(regions) => super::render::render_regions(frame, ctx, regions),
-                None => render_then(frame, ctx, |frame| over(frame.buffer_mut())),
-            }
-        })
-        .expect("capture render should succeed");
-
+    let area = crate::render::layout::Rect::new(0, 0, viewport.w.max(1), viewport.h.max(1));
+    let mut buffer = Buffer::empty(area);
+    if let Some(seed) = seed {
+        seed(&mut buffer);
+    }
+    let mut frame = Frame::new(&mut buffer);
+    match regions {
+        Some(regions) => super::render::render_regions(&mut frame, ctx, regions),
+        None => render_then(&mut frame, ctx, |frame| over(frame.buffer_mut())),
+    }
     RenderedBuffer {
-        buffer: terminal.backend().buffer().clone(),
+        buffer,
         extras: ctx.extras.take(),
         cursor: ctx.cursor_position.get(),
     }

@@ -1954,10 +1954,10 @@ fn spans_width(spans: &[Span<'_>]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use crate::backend::terminal::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::style::Modifier;
-    use ratatui::{Terminal, TerminalOptions, Viewport};
 
     use super::{ListRenderParams, effective_selection_symbol_style, render_list};
     use crate::app::ContrastPolicy;
@@ -2007,13 +2007,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2093,13 +2088,8 @@ mod tests {
             rect,
         } = input;
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2201,13 +2191,8 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2296,13 +2281,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2395,13 +2375,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2489,13 +2464,8 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2594,13 +2564,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2690,13 +2655,8 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2787,13 +2747,8 @@ mod tests {
             h: 1,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2882,13 +2837,8 @@ mod tests {
             h: 3,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -2979,13 +2929,8 @@ mod tests {
             h: 3,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3073,13 +3018,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3166,13 +3106,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3257,13 +3192,8 @@ mod tests {
                 h: 1,
             };
             let backend = TestBackend::new(rect.w, rect.h);
-            let mut terminal = Terminal::with_options(
-                backend,
-                TerminalOptions {
-                    viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-                },
-            )
-            .expect("terminal");
+            let mut terminal =
+                Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
             terminal
                 .draw(|f| {
                     render_list(ListRenderParams {
@@ -3357,13 +3287,8 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3520,13 +3445,8 @@ mod tests {
             h: 3,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3612,13 +3532,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3702,13 +3617,8 @@ mod tests {
             h: 4,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3794,13 +3704,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3882,13 +3787,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -3979,13 +3879,8 @@ mod tests {
             h: 6,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -4076,13 +3971,8 @@ mod tests {
             h: 6,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -4164,13 +4054,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -4249,13 +4134,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -4461,13 +4341,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -4551,13 +4426,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -4638,13 +4508,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {
@@ -4722,13 +4587,8 @@ mod tests {
             h: 2,
         };
         let backend = TestBackend::new(rect.w, rect.h);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Fixed(ratatui::layout::Rect::new(0, 0, rect.w, rect.h)),
-            },
-        )
-        .expect("terminal");
+        let mut terminal =
+            Terminal::fixed(backend, ratatui::layout::Rect::new(0, 0, rect.w, rect.h));
 
         terminal
             .draw(|f| {

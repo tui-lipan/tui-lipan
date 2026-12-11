@@ -32,16 +32,13 @@ pub(crate) struct InlineAutoHeightPlan {
 
 pub(super) fn reanchor_inline_viewport_to_top<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
-) -> std::result::Result<(), B::Error> {
-    let size = terminal.size()?;
-    terminal.set_cursor_position(Position::ORIGIN)?;
-    terminal.resize(size.into())?;
-    Ok(())
+) -> std::io::Result<()> {
+    terminal.reanchor()
 }
 
 pub(super) fn clear_inline_transcript_surface<B: Backend>(
     terminal: &mut ratatui::Terminal<B>,
-) -> std::result::Result<(), B::Error> {
+) -> std::io::Result<()> {
     terminal.clear()?;
     reanchor_inline_viewport_to_top(terminal)?;
     Ok(())
@@ -184,7 +181,7 @@ impl<C: Component> AppRunner<C> {
         &mut self,
         width: u16,
         element: Element,
-    ) -> Option<ratatui::buffer::Buffer> {
+    ) -> Option<&ratatui::buffer::Buffer> {
         let height = min_size_constrained(&element, Some(width), None).1;
         if height == 0 {
             return None;
@@ -242,27 +239,16 @@ impl<C: Component> AppRunner<C> {
         let _host_palette_scope = crate::backend::ratatui_backend::common::push_render_host_palette(
             self.core.ctx.host_terminal_colors(),
         );
+        let area = ratatui::layout::Rect::new(0, 0, width, height);
         let scratch = self
             .inline_commit_scratch
-            .get_or_insert_with(|| new_inline_commit_scratch(width, height));
-
-        let current_area = scratch.current_buffer_mut().area;
-        if current_area.width != width || current_area.height != height {
-            // `Terminal::resize` on a fixed viewport queries the host terminal
-            // size (`backend.size()` in `clear_fixed_viewport`), which fails
-            // with EAGAIN on tty-less runners. Recreating the scratch stays
-            // fully in-memory: `with_options` never touches the backend for
-            // `Viewport::Fixed`.
-            *scratch = new_inline_commit_scratch(width, height);
+            .get_or_insert_with(|| ratatui::buffer::Buffer::empty(area));
+        if scratch.area != area {
+            scratch.resize(area);
         }
-
-        {
-            let mut frame = scratch.get_frame();
-            frame.buffer_mut().reset();
-            render(&mut frame, &ctx);
-        }
-
-        Some(scratch.current_buffer_mut().clone())
+        scratch.reset();
+        render(&mut crate::render::Frame::new(scratch), &ctx);
+        Some(scratch)
     }
 
     pub(crate) fn flush_inline_element_commit(
@@ -356,7 +342,7 @@ impl<C: Component> AppRunner<C> {
         else {
             return Ok(None);
         };
-        if terminal.get_frame().area().height != plan.viewport_rows {
+        if terminal.area().height != plan.viewport_rows {
             self.resize_inline_viewport(terminal, plan.viewport_rows)?;
         }
 
@@ -367,13 +353,13 @@ impl<C: Component> AppRunner<C> {
 
     /// Recreate the inline terminal with a new viewport height, anchored at
     /// the current viewport top. Growing near the bottom of the screen scrolls
-    /// host content up (via ratatui's `compute_inline_size`).
+    /// host content up to reserve the additional rows.
     fn resize_inline_viewport(
         &mut self,
         terminal: &mut crate::backend::ratatui_backend::Terminal,
         rows: u16,
     ) -> Result<()> {
-        let viewport = terminal.get_frame().area();
+        let viewport = terminal.area();
         // The recreated terminal anchors its viewport to the cursor row.
         execute!(terminal.backend_mut(), MoveTo(0, viewport.y))?;
         *terminal = crate::backend::ratatui_backend::create_inline_terminal(rows)?;
@@ -412,7 +398,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         // When the renderer does not request a cursor this frame (for example
-        // blink-off phase), ratatui leaves the backend cursor at the last
+        // blink-off phase), the terminal leaves the backend cursor at the last
         // painted cell. Sampling that position would corrupt the inline anchor
         // offset and break resize/reflow placement. Keep the previous offset
         // until a real caret is rendered again.
@@ -491,21 +477,4 @@ pub(super) fn wrap_transcript_visual_lines(
     }
 
     visual_lines
-}
-
-/// Builds the in-memory scratch terminal used for inline transcript element
-/// commits. Uses a `Vec<u8>` writer and a `Viewport::Fixed`, so construction
-/// never queries the host terminal and works on tty-less runners.
-fn new_inline_commit_scratch(
-    width: u16,
-    height: u16,
-) -> ratatui::Terminal<ratatui::backend::CrosstermBackend<Vec<u8>>> {
-    let backend = ratatui::backend::CrosstermBackend::new(Vec::new());
-    ratatui::Terminal::with_options(
-        backend,
-        ratatui::TerminalOptions {
-            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, width, height)),
-        },
-    )
-    .expect("inline commit scratch terminal should init")
 }
