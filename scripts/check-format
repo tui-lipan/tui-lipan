@@ -32,6 +32,7 @@ check() {
     fi
 }
 
+check "Agent instruction routes" python3 scripts/check-agent-instructions.py
 check "Widget variant parity" python3 scripts/check-widget-variant-parity.py
 check "Crate-root / prelude export parity" python3 scripts/check-export-parity.py
 check "Generated NodeKind delegation" python3 scripts/generate-node-kind-delegate-arms.py
