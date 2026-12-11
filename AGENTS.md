@@ -74,5 +74,9 @@ These are project defaults. If one conflicts with the task, flag it and clarify 
 
 ## Finish
 
+Check whether your change makes any `AGENTS.md`, instruction in `.agents/instructions/`,
+project skill or skill reference inaccurate. Update affected guidance in the same commit.
+Remove obsolete rules and link to one canonical source for each rule.
+
 Report which surfaces applied, actual check results, coverage of the relevant defect
 and anything left unverified. Include concrete migration steps for breaking changes.
