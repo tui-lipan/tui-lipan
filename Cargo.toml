@@ -89,6 +89,7 @@ regex-lite = { version = "0.1", optional = true }
 rustc-hash = "2"
 
 smallvec = "1"
+bitflags = "2"
 
 base64 = "0.23.1"
 # HMAC-SHA256 of the machine id the drag-and-drop protocol compares across machines.
