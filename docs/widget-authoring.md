@@ -81,7 +81,7 @@ Every file you need to create or update when adding a primitive widget named `Fo
 | 6 | `src/layout/measure.rs` | Call `measure_foo` in the min-size dispatch |
 | 7 | `src/layout/reconcile/element.rs` | Reconcile branch for `ElementKind::Foo` |
 | 8 | `src/backend/ratatui_backend/renderers/mod.rs` | `pub(crate) mod foo;` |
-| 9 | `src/backend/ratatui_backend/render.rs` | `NodeKind::Foo` render dispatch arm |
+| 9 | `src/backend/ratatui_backend/render/mod.rs` | `NodeKind::Foo` render dispatch arm |
 | 10 | `docs/widgets/<category>.md` + `docs/widgets/index.md` | User-facing widget docs |
 | 11 | `docs/events.md` | Event structs and callback tables (if interactive) |
 
@@ -316,7 +316,7 @@ clamping in one call:
 
 ```rust
 use crate::core::node::{NodeId, NodeKind, NodeTree};
-use crate::layout::reconcile::reconcile_simple_leaf;
+use crate::layout::reconcile::{SimpleLeafReconcile, reconcile_simple_leaf};
 use crate::style::{LayoutConstraints, Rect};
 use super::{Foo, FooNode, measure_foo};
 
@@ -329,12 +329,14 @@ pub fn reconcile_foo(
 ) -> NodeId {
     reconcile_simple_leaf(
         tree,
-        id,
-        rect,
-        constraints,
-        foo.width,
-        foo.height,
-        measure_foo(foo),
+        SimpleLeafReconcile {
+            id,
+            rect,
+            constraints,
+            width: foo.width,
+            height: foo.height,
+            measured: measure_foo(foo),
+        },
         || NodeKind::Foo(FooNode::from(foo.clone())),
     )
 }
@@ -348,7 +350,7 @@ silently ignores any `min_width`/`max_width` constraints set by the parent.
 In `element.rs` dispatch, call it as:
 
 ```rust
-ElementKind::Foo(foo) => reconcile_foo(tree, id, foo, rect, &el.layout),
+ElementKind::Foo(foo) => reconcile_foo(ctx.tree, id, foo, rect, &resolved_layout),
 ```
 
 For widgets with expensive rendering, cache the output with hash keys (see
@@ -393,7 +395,7 @@ Manual variant sync checklist:
   `From<Foo> for NodeKind` impl, then run
   `python3 scripts/generate-node-kind-delegate-arms.py --write` to refresh the
   generated `node_kind_delegate_match!` arms.
-- `src/backend/ratatui_backend/render.rs`: add the `NodeKind::Foo` arm in
+- `src/backend/ratatui_backend/render/mod.rs`: add the `NodeKind::Foo` arm in
   `render_node`.
 - Run `python3 scripts/check-widget-variant-parity.py` and
   `python3 scripts/generate-node-kind-delegate-arms.py` to catch drift.
@@ -461,7 +463,7 @@ ratatui frame, node data, layout rect, and clip bounds:
 
 ```rust
 use ratatui::Frame;
-use crate::core::node::kind::FooNode;
+use crate::widgets::internal::FooNode;
 use crate::style::Rect;
 
 pub(crate) fn render_foo(
@@ -472,7 +474,7 @@ pub(crate) fn render_foo(
     // ... other params as needed (hover state, focus state, etc.)
 ) {
     // Always intersect with clip rect before drawing
-    let visible = rect.intersect(clip);
+    let visible = rect.intersection(&clip);
     if visible.is_empty() {
         return;
     }
@@ -490,7 +492,7 @@ Key rules:
   expose `ratatui` types.
 
 Register the module in `src/backend/ratatui_backend/renderers/mod.rs` and add the
-dispatch arm in `src/backend/ratatui_backend/render.rs`.
+dispatch arm in `src/backend/ratatui_backend/render/mod.rs`.
 
 ---
 
@@ -543,7 +545,7 @@ Mouse clicks flow through two stages:
    Add your `NodeKind::Foo` match here to produce an action describing what was clicked.
 
 2. **Execute** (`src/app/runner/mouse_clicks.rs`): Consume the action and fire callbacks.
-   Add the actual click execution logic here, called from `src/app/runner/events.rs`.
+   Trace shared runner and test backend routing through `src/app/mouse_dispatch/click.rs`.
 
 If you need a new action type, define it in `src/app/input/mouse/types.rs`.
 
@@ -556,7 +558,7 @@ side effects (callback emission, state changes) in the runner's mouse_clicks mod
 
 For drag-capable widgets (sliders, splitters, scrollbar thumbs):
 
-1. **Define drag state** in `src/app/input/drag.rs` - a struct holding the initial
+1. **Define drag state** in `src/app/input/drag/` - a struct holding the initial
    click position and any reference values needed during the drag.
 
 2. **Start the drag** from `src/app/runner/mouse_clicks.rs` on left-button-down
@@ -565,8 +567,8 @@ For drag-capable widgets (sliders, splitters, scrollbar thumbs):
 3. **Update during drag** in `src/app/runner/drag.rs` - compute new values from
    mouse position and emit callbacks.
 
-4. **End the drag** on left-button-up in `src/app/runner/events.rs` - clear the
-   active drag state.
+4. **End the drag** on left-button-up through
+   `transition_drag_release` in `src/app/mouse_dispatch/dispatch_drag.rs`.
 
 Guard every drag update with `tree.is_valid(id)` - the node may have been removed
 between ticks.
@@ -711,7 +713,7 @@ Run these after every change:
 ```bash
 cargo build          # Compiles?
 python3 scripts/check-widget-style-slots.py  # State styles use StyleSlot?
-cargo clippy         # No lint warnings?
+cargo lint           # Strict Clippy across features and targets
 cargo fmt            # Formatted?
 cargo test           # Tests pass?
 ```
@@ -758,8 +760,8 @@ mutation must happen in `src/app/runner/mouse_clicks.rs`.
 
 **Symptom**: Widget gets stuck in drag state; ghost drags after mouse-up.
 
-If you start a drag on mouse-down, you must clear it on mouse-up in
-`src/app/runner/events.rs`. Always pair start/end.
+If you start a drag on mouse-down, you must clear it on mouse-up through
+`src/app/mouse_dispatch/dispatch_drag.rs`.
 
 ### Forgetting theme role resolution
 

@@ -5,11 +5,11 @@ Use this reference for interactive widget wiring in current tui-lipan.
 ## Event Pipeline Overview
 
 - Native event loop integration: `src/app/runner/events.rs`.
-- Shared mouse dispatch for native runner and test backend: `src/app/mouse_dispatch.rs`.
+- Shared mouse dispatch for native runner and test backend: `src/app/mouse_dispatch/mod.rs`.
 - Hit actions: `mouse::gather_hit_actions` (`src/app/input/mouse/gather.rs`).
 - Scroll wheel: `mouse::handle_scroll_wheel_n` (`src/app/input/mouse/scroll.rs`).
 - Hover: `mouse::should_hover` and related logic (`src/app/input/mouse/hover.rs`).
-- Drag helpers: `src/app/input/drag.rs`; `ActiveDrag` lives in
+- Drag helpers: `src/app/input/drag/`; `ActiveDrag` lives in
   `src/app/interaction_state.rs`; active drag updates live in `src/app/runner/drag.rs`.
 - Keyboard: `src/app/input/keyboard.rs` is a **thin router**; per-widget behavior lives in `src/app/input/handlers/` (see `handlers/mod.rs`).
 
@@ -17,9 +17,9 @@ Use this reference for interactive widget wiring in current tui-lipan.
 
 1. Extend `gather_hit_actions` for hit → action mapping when needed.
 2. Add or extend payload types in `src/app/input/mouse/types.rs`.
-3. Handle the action in `src/app/runner/mouse_clicks.rs` and route shared native/test-backend behavior through `src/app/mouse_dispatch.rs` as appropriate.
+3. Handle the action in `src/app/runner/mouse_clicks.rs` and route shared native/test-backend behavior through `src/app/mouse_dispatch/mod.rs` as appropriate.
 
-Prefer this over scattering ad-hoc branches.
+Check focus after a click. Keep callback emission out of hit testing.
 
 ## Hover Handling
 
@@ -27,10 +27,11 @@ Default hover uses `node.is_hoverable()`. For partial-hit widgets (e.g. slider t
 
 ## Drag Support Pattern
 
-1. Add drag helpers/types in `src/app/input/drag.rs` if needed.
+1. Add drag helpers/types in `src/app/input/drag/` if needed.
 2. Add `ActiveDrag::...` in `src/app/interaction_state.rs` when the runner or test backend must track drag state.
-3. Start drag from the left-button path in `mouse_clicks.rs` / `events.rs`.
-4. Update on drag move; clear on button-up.
+3. Start the drag from the left-button path in `src/app/runner/mouse_clicks.rs`.
+4. Trace movement and release through `src/app/mouse_dispatch/dispatch_drag.rs`.
+   Clear the active drag on button-up, including releases outside the widget.
 5. Use `tree.is_valid(id)` guards before drag updates.
 
 ## Keyboard Pattern
@@ -62,15 +63,3 @@ For drag, wheel, repeated keys: compare old/new before emitting callbacks; avoid
 ## Terminal Interop
 
 The shared mouse dispatcher forwards to embedded terminals in some cases. Preserve existing terminal-forwarding checks; do not consume events that should reach a terminal widget.
-
-## Common Pitfalls
-
-- Callbacks on the node but no `gather_hit_actions` mapping.
-- Drag started but not cleared on mouse-up.
-- Missing hover specialization for partial-hit widgets.
-- Spurious callbacks every drag tick when the value did not change.
-- Forgetting focus updates for click-target nodes.
-
-## Validation
-
-After interactive widget changes: `cargo build`, `cargo clippy`, `cargo fmt`, `cargo test`.
