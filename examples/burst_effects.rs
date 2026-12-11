@@ -159,12 +159,12 @@ impl CellEffect for VortexEffect {
 
         if glow > 0.78 {
             cell.set_fg(TerminalColor::Rgb(255, 255, 230));
-            if cell.bg != TerminalColor::Reset {
+            if cell.bg() != TerminalColor::Reset {
                 cell.set_bg(TerminalColor::Rgb(70, 35, 120));
             }
         } else if glow > 0.52 {
             cell.set_fg(TerminalColor::Rgb(120, 230, 255));
-            if cell.bg != TerminalColor::Reset {
+            if cell.bg() != TerminalColor::Reset {
                 cell.set_bg(TerminalColor::Rgb(25, 35, 90));
             }
         } else if glow > 0.28 {
@@ -253,19 +253,19 @@ impl CellEffect for OpenCodeLogoEffect {
             dim: shared.dim,
         };
 
-        let fg_pulse = if opencode_is_ink(cell.fg) {
+        let fg_pulse = if opencode_is_ink(cell.fg()) {
             ink_pulse
         } else {
             shadow_pulse
         };
-        cell.fg = opencode_shade(cell.fg, fg_pulse, self.theme, 1.0);
-        if cell.bg != TerminalColor::Reset {
-            let bg_pulse = if opencode_is_ink(cell.bg) {
+        cell.set_fg(opencode_shade(cell.fg(), fg_pulse, self.theme, 1.0));
+        if cell.bg() != TerminalColor::Reset {
+            let bg_pulse = if opencode_is_ink(cell.bg()) {
                 ink_pulse
             } else {
                 shadow_pulse
             };
-            cell.bg = opencode_shade(cell.bg, bg_pulse, self.theme, 0.82);
+            cell.set_bg(opencode_shade(cell.bg(), bg_pulse, self.theme, 0.82));
         }
     }
 

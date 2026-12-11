@@ -4,7 +4,7 @@ use ratatui::style::{Color as RColor, Style as RStyle};
 
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::cell_extras::{clear_modifiers, replacing_extras};
-use crate::style::{Color, Rect, Style};
+use crate::style::{Color, EffectCell, Rect, Style};
 
 use super::colors::to_ratatui_color;
 use super::convert::{
@@ -320,7 +320,7 @@ pub(crate) fn clear_fg_preserve_bg_clipped(
 /// read their backdrop (see [`crate::style::CellEffect::uses_backdrop`]).
 pub(crate) struct BufferSnapshot {
     rect: RRect,
-    cells: Vec<Cell>,
+    cells: Vec<EffectCell>,
 }
 
 impl BufferSnapshot {
@@ -328,11 +328,16 @@ impl BufferSnapshot {
         self.rect
     }
 
-    pub(crate) fn cells(&self) -> &[Cell] {
-        &self.cells
+    pub(crate) fn cell(&self, index: usize) -> &Cell {
+        &self.cells[index].0
     }
 
     pub(crate) fn cell_at(&self, x: u16, y: u16) -> Option<&Cell> {
+        self.effect_cell_at(x, y).map(|cell| &cell.0)
+    }
+
+    /// The saved cell at `(x, y)`, as an effect reads its backdrop.
+    pub(crate) fn effect_cell_at(&self, x: u16, y: u16) -> Option<&EffectCell> {
         if x < self.rect.x
             || y < self.rect.y
             || x >= self.rect.x.saturating_add(self.rect.width)
@@ -373,7 +378,7 @@ pub(crate) fn snapshot_buffer_rect(
     let mut cells = Vec::with_capacity(intersection.width as usize * intersection.height as usize);
     for y in intersection.y..intersection.y + intersection.height {
         for x in intersection.x..intersection.x + intersection.width {
-            cells.push(buf.cell((x, y)).cloned().unwrap_or(Cell::EMPTY));
+            cells.push(EffectCell(buf.cell((x, y)).cloned().unwrap_or(Cell::EMPTY)));
         }
     }
 

@@ -5,7 +5,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
 use crate::style::{
-    Color, ColorTransform, EffectAxis, EffectChannels, EffectContext, EffectPalette,
+    Color, ColorTransform, EffectAxis, EffectCell, EffectChannels, EffectContext, EffectPalette,
     EffectPrepareContext, Rect, RetroPreset, Style, VisualEffect,
 };
 use crate::utils::color_contrast::{
@@ -1227,7 +1227,7 @@ fn apply_visual_effect_to_cell(
                 bounds: effect_bounds,
                 phase,
                 elapsed: params.elapsed,
-                terminal_bg: params.terminal_bg,
+                terminal_bg: params.terminal_bg.map(Into::into),
                 label_overflow: params.label_overflow,
             },
         ),
@@ -1238,16 +1238,18 @@ fn apply_visual_effect_to_cell(
                 bounds: effect_bounds,
                 phase,
                 elapsed: crate::animation::registry::render_elapsed(),
-                terminal_bg: params.terminal_bg,
+                terminal_bg: params.terminal_bg.map(Into::into),
                 label_overflow: params.label_overflow,
             };
             if effect.uses_backdrop() {
                 // No pre-paint copy on this path (style and hover effects): the backdrop is the
                 // cell as painted, so a compositing effect leaves it alone.
-                let painted = cell.clone();
-                effect.apply_with_backdrop(cell, &painted, &ctx);
+                let painted = EffectCell(cell.clone());
+                EffectCell::edit(cell, |cell| {
+                    effect.apply_with_backdrop(cell, &painted, &ctx)
+                });
             } else {
-                effect.apply(cell, &ctx);
+                EffectCell::edit(cell, |cell| effect.apply(cell, &ctx));
             }
         }
         VisualEffect::Clipped { .. } | VisualEffect::Channels { .. } => {}
@@ -1509,7 +1511,7 @@ fn apply_visual_effects(
                 bounds: rect,
                 phase,
                 elapsed,
-                terminal_bg,
+                terminal_bg: terminal_bg.map(Into::into),
                 label_overflow,
             }),
             _ => None,
@@ -1539,27 +1541,30 @@ fn apply_visual_effects(
                                 bounds: rect,
                                 phase,
                                 elapsed,
-                                terminal_bg,
+                                terminal_bg: terminal_bg.map(Into::into),
                                 label_overflow,
                             };
                             if reads_backdrop {
                                 let painted;
-                                let under = match backdrop.and_then(|under| under.cell_at(x, y)) {
-                                    Some(under) => under,
-                                    None => {
-                                        painted = cell.clone();
-                                        &painted
+                                let under =
+                                    match backdrop.and_then(|under| under.effect_cell_at(x, y)) {
+                                        Some(under) => under,
+                                        None => {
+                                            painted = EffectCell(cell.clone());
+                                            &painted
+                                        }
+                                    };
+                                EffectCell::edit(cell, |cell| {
+                                    if let Some(prepared) = prepared_custom.as_deref() {
+                                        prepared.apply_with_backdrop(cell, under, &ctx);
+                                    } else {
+                                        effect.apply_with_backdrop(cell, under, &ctx);
                                     }
-                                };
-                                if let Some(prepared) = prepared_custom.as_deref() {
-                                    prepared.apply_with_backdrop(cell, under, &ctx);
-                                } else {
-                                    effect.apply_with_backdrop(cell, under, &ctx);
-                                }
+                                });
                             } else if let Some(prepared) = prepared_custom.as_deref() {
-                                prepared.apply(cell, &ctx);
+                                EffectCell::edit(cell, |cell| prepared.apply(cell, &ctx));
                             } else {
-                                effect.apply(cell, &ctx);
+                                EffectCell::edit(cell, |cell| effect.apply(cell, &ctx));
                             }
                         }
                         _ => apply_visual_effect_to_cell(
