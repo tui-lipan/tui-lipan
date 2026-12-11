@@ -8,6 +8,8 @@
 //! silently stripped. This is a read-only, one-shot parser - not a streaming
 //! terminal.
 
+use crate::render::style::Modifier;
+
 use super::color::Color;
 use super::text::{RowStylePolicy, Span};
 use super::theme::Style;
@@ -346,80 +348,77 @@ fn ansi_bright_bg_color(code: i32) -> Color {
 
 /// Write foreground SGR codes for `color` into `out`.
 pub fn write_fg_sgr(out: &mut String, color: Color) {
-    match color {
-        Color::Reset | Color::Transparent | Color::Backdrop => {}
-        Color::Black => out.push_str("\x1b[30m"),
-        Color::Red => out.push_str("\x1b[31m"),
-        Color::Green => out.push_str("\x1b[32m"),
-        Color::Yellow => out.push_str("\x1b[33m"),
-        Color::Blue => out.push_str("\x1b[34m"),
-        Color::Magenta => out.push_str("\x1b[35m"),
-        Color::Cyan => out.push_str("\x1b[36m"),
-        Color::Gray => out.push_str("\x1b[37m"),
-        Color::DarkGray => out.push_str("\x1b[90m"),
-        Color::LightRed => out.push_str("\x1b[91m"),
-        Color::LightGreen => out.push_str("\x1b[92m"),
-        Color::LightYellow => out.push_str("\x1b[93m"),
-        Color::LightBlue => out.push_str("\x1b[94m"),
-        Color::LightMagenta => out.push_str("\x1b[95m"),
-        Color::LightCyan => out.push_str("\x1b[96m"),
-        Color::White => out.push_str("\x1b[97m"),
-        Color::Indexed(i) => {
-            use std::fmt::Write;
-            let _ = write!(out, "\x1b[38;5;{i}m");
-        }
-        Color::Rgb(r, g, b) => {
-            use std::fmt::Write;
-            let _ = write!(out, "\x1b[38;2;{r};{g};{b}m");
-        }
-    }
+    const FG: [&str; 16] = [
+        "\x1b[30m", "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[34m", "\x1b[35m", "\x1b[36m",
+        "\x1b[37m", "\x1b[90m", "\x1b[91m", "\x1b[92m", "\x1b[93m", "\x1b[94m", "\x1b[95m",
+        "\x1b[96m", "\x1b[97m",
+    ];
+    write_color_sgr(out, color, 38, &FG);
 }
 
 /// Write background SGR codes for `color` into `out`.
 pub fn write_bg_sgr(out: &mut String, color: Color) {
-    match color {
-        Color::Reset | Color::Transparent | Color::Backdrop => {}
-        Color::Black => out.push_str("\x1b[40m"),
-        Color::Red => out.push_str("\x1b[41m"),
-        Color::Green => out.push_str("\x1b[42m"),
-        Color::Yellow => out.push_str("\x1b[43m"),
-        Color::Blue => out.push_str("\x1b[44m"),
-        Color::Magenta => out.push_str("\x1b[45m"),
-        Color::Cyan => out.push_str("\x1b[46m"),
-        Color::Gray => out.push_str("\x1b[47m"),
-        Color::DarkGray => out.push_str("\x1b[100m"),
-        Color::LightRed => out.push_str("\x1b[101m"),
-        Color::LightGreen => out.push_str("\x1b[102m"),
-        Color::LightYellow => out.push_str("\x1b[103m"),
-        Color::LightBlue => out.push_str("\x1b[104m"),
-        Color::LightMagenta => out.push_str("\x1b[105m"),
-        Color::LightCyan => out.push_str("\x1b[106m"),
-        Color::White => out.push_str("\x1b[107m"),
-        Color::Indexed(i) => {
-            use std::fmt::Write;
-            let _ = write!(out, "\x1b[48;5;{i}m");
-        }
-        Color::Rgb(r, g, b) => {
-            use std::fmt::Write;
-            let _ = write!(out, "\x1b[48;2;{r};{g};{b}m");
-        }
-    }
+    const BG: [&str; 16] = [
+        "\x1b[40m",
+        "\x1b[41m",
+        "\x1b[42m",
+        "\x1b[43m",
+        "\x1b[44m",
+        "\x1b[45m",
+        "\x1b[46m",
+        "\x1b[47m",
+        "\x1b[100m",
+        "\x1b[101m",
+        "\x1b[102m",
+        "\x1b[103m",
+        "\x1b[104m",
+        "\x1b[105m",
+        "\x1b[106m",
+        "\x1b[107m",
+    ];
+    write_color_sgr(out, color, 48, &BG);
 }
 
 /// Write underline-color SGR codes for `color` into `out`.
 pub fn write_underline_color_sgr(out: &mut String, color: Color) {
+    write_color_sgr(out, color, 58, &[]);
+}
+
+fn write_color_sgr(out: &mut String, color: Color, channel: u8, named: &[&str]) {
+    use std::fmt::Write;
+
     match color {
-        Color::Reset | Color::Transparent | Color::Backdrop => {}
+        // Keep even the first sixteen indexed colors in extended form.
         Color::Indexed(i) => {
-            use std::fmt::Write;
-            let _ = write!(out, "\x1b[58;5;{i}m");
+            let _ = write!(out, "\x1b[{channel};5;{i}m");
         }
         Color::Rgb(r, g, b) => {
-            use std::fmt::Write;
-            let _ = write!(out, "\x1b[58;2;{r};{g};{b}m");
+            let _ = write!(out, "\x1b[{channel};2;{r};{g};{b}m");
         }
-        _ => {}
+        _ => {
+            if let Some(sgr) = color.ansi_slot().and_then(|slot| named.get(slot)) {
+                out.push_str(sgr);
+            }
+        }
     }
+}
+
+/// Apply attributes in SGR order, both after a capture reset and after a terminal delta.
+pub(crate) fn modifier_sequences(flags: Modifier) -> impl Iterator<Item = &'static str> {
+    const SEQUENCES: &[(Modifier, &str)] = &[
+        (Modifier::BOLD, "\x1b[1m"),
+        (Modifier::DIM, "\x1b[2m"),
+        (Modifier::ITALIC, "\x1b[3m"),
+        (Modifier::UNDERLINED, "\x1b[4m"),
+        (Modifier::SLOW_BLINK, "\x1b[5m"),
+        (Modifier::RAPID_BLINK, "\x1b[6m"),
+        (Modifier::REVERSED, "\x1b[7m"),
+        (Modifier::HIDDEN, "\x1b[8m"),
+        (Modifier::CROSSED_OUT, "\x1b[9m"),
+    ];
+    SEQUENCES
+        .iter()
+        .filter_map(move |&(flag, sgr)| flags.contains(flag).then_some(sgr))
 }
 
 /// Write text-modifier SGR codes into `out`.
@@ -432,24 +431,14 @@ pub fn write_text_modifiers_sgr(
     reverse: bool,
     strikethrough: bool,
 ) {
-    if bold {
-        out.push_str("\x1b[1m");
-    }
-    if dim {
-        out.push_str("\x1b[2m");
-    }
-    if italic {
-        out.push_str("\x1b[3m");
-    }
-    if underline {
-        out.push_str("\x1b[4m");
-    }
-    if reverse {
-        out.push_str("\x1b[7m");
-    }
-    if strikethrough {
-        out.push_str("\x1b[9m");
-    }
+    let mut flags = Modifier::empty();
+    flags.set(Modifier::BOLD, bold);
+    flags.set(Modifier::DIM, dim);
+    flags.set(Modifier::ITALIC, italic);
+    flags.set(Modifier::UNDERLINED, underline);
+    flags.set(Modifier::REVERSED, reverse);
+    flags.set(Modifier::CROSSED_OUT, strikethrough);
+    out.extend(modifier_sequences(flags));
 }
 
 /// Foreground, background, modifiers, and underline color for [`write_cell_style_sgr`].

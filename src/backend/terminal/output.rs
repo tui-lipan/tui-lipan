@@ -13,26 +13,31 @@ use crate::render::buffer::Cell;
 use crate::render::style::{Color, Modifier};
 
 fn ink(color: Color) -> Ink {
+    // Keep named colors distinct from indexed colors for the Windows console.
+    const NAMED: [Ink; 16] = [
+        Ink::Black,
+        Ink::DarkRed,
+        Ink::DarkGreen,
+        Ink::DarkYellow,
+        Ink::DarkBlue,
+        Ink::DarkMagenta,
+        Ink::DarkCyan,
+        Ink::Grey,
+        Ink::DarkGrey,
+        Ink::Red,
+        Ink::Green,
+        Ink::Yellow,
+        Ink::Blue,
+        Ink::Magenta,
+        Ink::Cyan,
+        Ink::White,
+    ];
     match color {
-        Color::Reset => Ink::Reset,
-        Color::Black => Ink::Black,
-        Color::Red => Ink::DarkRed,
-        Color::Green => Ink::DarkGreen,
-        Color::Yellow => Ink::DarkYellow,
-        Color::Blue => Ink::DarkBlue,
-        Color::Magenta => Ink::DarkMagenta,
-        Color::Cyan => Ink::DarkCyan,
-        Color::Gray => Ink::Grey,
-        Color::DarkGray => Ink::DarkGrey,
-        Color::LightRed => Ink::Red,
-        Color::LightGreen => Ink::Green,
-        Color::LightYellow => Ink::Yellow,
-        Color::LightBlue => Ink::Blue,
-        Color::LightMagenta => Ink::Magenta,
-        Color::LightCyan => Ink::Cyan,
-        Color::White => Ink::White,
         Color::Indexed(index) => Ink::AnsiValue(index),
         Color::Rgb(r, g, b) => Ink::Rgb { r, g, b },
+        _ => crate::style::Color::from(color)
+            .ansi_slot()
+            .map_or(Ink::Reset, |slot| NAMED[slot]),
     }
 }
 
@@ -82,6 +87,11 @@ fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Resu
             added |= new & group;
         }
     }
+    #[cfg(not(windows))]
+    for sequence in crate::style::ansi::modifier_sequences(added) {
+        out.write_all(sequence.as_bytes())?;
+    }
+    #[cfg(windows)]
     for &(flag, on, _) in ATTRIBUTES {
         if added.contains(flag) {
             queue!(out, SetAttribute(on))?;
