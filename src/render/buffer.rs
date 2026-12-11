@@ -27,7 +27,16 @@ impl Glyph {
         len: 1,
     };
 
+    fn ascii(byte: u8) -> Self {
+        let mut bytes = [b' '; 14];
+        bytes[0] = byte;
+        Self::Inline { bytes, len: 1 }
+    }
+
     fn new(symbol: &str) -> Self {
+        if let [byte] = symbol.as_bytes() {
+            return Self::ascii(*byte);
+        }
         let mut bytes = [b' '; 14];
         if symbol.len() > bytes.len() {
             return Self::Long(Arc::new(symbol.to_owned()));
@@ -139,9 +148,12 @@ impl Cell {
         self.set_symbol_width(symbol, glyph_width(symbol))
     }
     pub fn set_symbol_width(&mut self, symbol: &str, width: u16) -> &mut Self {
-        self.glyph = Glyph::new(symbol);
+        self.set_glyph(Glyph::new(symbol), width.max(1))
+    }
+    fn set_glyph(&mut self, glyph: Glyph, width: u16) -> &mut Self {
+        self.glyph = glyph;
         self.transparent = false;
-        self.occupancy = Occupancy::Lead(width.max(1));
+        self.occupancy = Occupancy::Lead(width);
         self.link = None;
         self
     }
@@ -238,9 +250,13 @@ impl Buffer {
     }
     pub fn set_style(&mut self, area: Rect, style: Style) {
         let area = self.area.intersection(area);
+        if area.is_empty() || style == Style::default() {
+            return;
+        }
         for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                self[(x, y)].set_style(style);
+            let start = self.index_of(area.x, y);
+            for cell in &mut self.content[start..start + usize::from(area.width)] {
+                cell.set_style(style);
             }
         }
     }
@@ -278,6 +294,27 @@ impl Buffer {
         }
     }
 
+    /// One printable byte per cell, already limited to the right edge.
+    fn write_ascii(&mut self, x: u16, y: u16, bytes: &[u8], style: Style) {
+        let right = x + bytes.len() as u16;
+        let left = self.area.x.max(x);
+        if left >= right || !(self.area.y..self.area.bottom()).contains(&y) {
+            return;
+        }
+
+        // A contiguous overwrite only splits old glyphs at its two edges.
+        self.clear_crossing(left, y);
+        if right < self.area.right() {
+            self.clear_crossing(right, y);
+        }
+        let start = self.index_of(left, y);
+        let visible = &bytes[usize::from(left - x)..];
+        let cells = &mut self.content[start..start + visible.len()];
+        for (cell, &byte) in cells.iter_mut().zip(visible) {
+            cell.set_glyph(Glyph::ascii(byte), 1).set_style(style);
+        }
+    }
+
     pub fn set_stringn(
         &mut self,
         mut x: u16,
@@ -290,7 +327,22 @@ impl Buffer {
             .area
             .right()
             .min(x.saturating_add(u16::try_from(limit).unwrap_or(u16::MAX)));
-        for grapheme in text.as_ref().graphemes(true) {
+        let text = text.as_ref();
+        let count = usize::from(end.saturating_sub(x)).min(text.len());
+        if count == 0 {
+            return (x, y);
+        }
+        // A combining mark just beyond the limit can belong to the last visible
+        // character, so inspect one byte past the run before skipping segmentation.
+        let bytes = text.as_bytes();
+        if bytes[..(count + 1).min(bytes.len())]
+            .iter()
+            .all(|&b| matches!(b, b' '..=b'~'))
+        {
+            self.write_ascii(x, y, &bytes[..count], style);
+            return (x + count as u16, y);
+        }
+        for grapheme in text.graphemes(true) {
             if grapheme.chars().any(char::is_control) {
                 continue;
             }
@@ -483,6 +535,23 @@ impl<P: Into<Position>> IndexMut<P> for Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipped_text_replaces_crossing_glyphs_and_keeps_combining_marks() {
+        let mut buf = Buffer::empty(Rect::new(5, 2, 7, 1));
+        let style = Style::default().bg(Color::Blue);
+        buf.put(5, 2, "界", 2, style);
+        buf.put(9, 2, "👩🏽‍💻", 3, style);
+        buf.set_stringn(6, 2, "fade", 4, Style::default());
+        let row: String = buf.content.iter().map(Cell::symbol).collect();
+        assert_eq!(row, " fade  ");
+        assert!(buf.content.iter().all(|cell| cell.width() == 1));
+        assert_eq!(buf[(9, 2)].bg, Color::Blue);
+
+        buf.set_stringn(6, 2, "xe\u{301}y", 2, Style::default());
+        assert_eq!(buf[(7, 2)].symbol(), "e\u{301}");
+        assert_eq!(buf[(8, 2)].symbol(), "d");
+    }
 
     #[test]
     fn overwriting_any_column_removes_the_entire_previous_glyph() {

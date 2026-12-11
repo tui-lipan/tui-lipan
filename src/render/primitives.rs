@@ -173,8 +173,8 @@ impl Widget for Paragraph<'_> {
             let alignment = line.alignment.unwrap_or(self.alignment);
             if alignment == Alignment::Left
                 && columns == 0
-                && area.width > 1
-                && line.spans.len() == 1
+                && ((area.width > 1 && line.spans.len() == 1)
+                    || line.spans.iter().all(|span| span.content.is_ascii()))
             {
                 buf.set_line(area.x, y, line, area.width);
                 continue;
