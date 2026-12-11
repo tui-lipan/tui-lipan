@@ -10,9 +10,9 @@ const FOCUS_PAN_MARGIN: i32 = 1;
 
 #[cfg(feature = "image")]
 fn suspend_image_rendering_for_pan() {
-    crate::backend::ratatui_backend::image_support::suspend_image_rendering_for(
-        std::time::Duration::from_millis(120),
-    );
+    crate::backend::image_support::suspend_image_rendering_for(std::time::Duration::from_millis(
+        120,
+    ));
 }
 
 /// Handle keyboard input for a focused Graph node.

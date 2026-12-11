@@ -17,7 +17,7 @@ use crate::app::context::DevToolsConfig;
 use crate::app::context::{App, FocusPolicy, InlineHeight, SurfaceMode};
 use crate::app::input::convert::crossterm_events;
 use crate::app::input::runtime_dispatch::should_dispatch_text_area_tab_first;
-use crate::backend::terminal::Terminal as RatatuiTerminal;
+use crate::backend::terminal::Terminal as NativeTerminal;
 use crate::backend::terminal::TestBackend;
 use crate::callback::{Callback, ScopeId};
 use crate::clipboard::{ClipboardConfig, ClipboardError, ClipboardProvider};
@@ -27,7 +27,7 @@ use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, Mo
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::host::{HostEvent, HostPointer, HostSize};
 use crate::layout::LayoutEngine;
-use crate::render::buffer::Cell as RatatuiCell;
+use crate::render::buffer::Cell as PaintCell;
 use crate::render::primitives::Paragraph;
 use crate::runtime::RuntimeCore;
 #[cfg(feature = "terminal")]
@@ -398,13 +398,13 @@ fn termina_runtime_refresh_ignores_equal_resolved_colors() {
 
 #[test]
 fn previous_frame_invalidation_repaints_without_physically_clearing_first() {
-    let mut terminal = RatatuiTerminal::new(TestBackend::new(6, 1)).unwrap();
+    let mut terminal = NativeTerminal::new(TestBackend::new(6, 1)).unwrap();
     let draw = |frame: &mut crate::render::Frame<'_>| {
         frame.render_widget(Paragraph::new("ok"), frame.area());
     };
     terminal.draw(draw).unwrap();
 
-    let overwritten = RatatuiCell::new("x");
+    let overwritten = PaintCell::new("x");
     let updates: Vec<_> = (0..6).map(|x| (x, 0, &overwritten)).collect();
     crate::backend::terminal::Backend::draw(terminal.backend_mut(), updates.into_iter()).unwrap();
     assert_eq!(
@@ -1889,7 +1889,7 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
     };
     let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
     init_runner(&mut runner, component, viewport);
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 12).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(40, 12).unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
     let initial = runner.presentation.frame.clone().unwrap();
     let view_count = views.get();
@@ -3188,7 +3188,7 @@ fn full_paint_stops_a_clipped_text_marquee() {
 
     #[cfg(feature = "terminal")]
     {
-        crate::backend::ratatui_backend::capture_render::render_regions_to_buffer_with_interaction(
+        crate::render::capture_render::render_regions_to_buffer_with_interaction(
             &runner.core.tree,
             viewport,
             runner.capture_interaction(),
@@ -5693,15 +5693,11 @@ fn fill_background_uses_app_root_theme_when_devtools_extra_root_is_present() {
         .expect("fill background should resolve");
     assert_eq!(
         resolved.bg,
-        Some(crate::backend::ratatui_backend::common::to_ratatui_color(
-            live
-        ))
+        Some(crate::render::common::to_cell_color(live))
     );
     assert_ne!(
         resolved.bg,
-        Some(crate::backend::ratatui_backend::common::to_ratatui_color(
-            stale
-        ))
+        Some(crate::render::common::to_cell_color(stale))
     );
 }
 
@@ -14137,10 +14133,9 @@ fn terminal_focus_reports_sync_in_ordinary_and_terminal_only_paints() {
         init_runner(&mut runner, component, viewport);
         let focused = node_id_by_key(&runner.core.tree, "terminal-0");
         runner.focus.focused = Some(focused);
-        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(20, 8)
-            .expect("in-memory terminal");
+        let mut terminal = crate::backend::create_test_terminal(20, 8).expect("in-memory terminal");
         let paint = |runner: &mut AppRunner<TerminalFocusReportSmoke>,
-                     terminal: &mut crate::backend::ratatui_backend::Terminal| {
+                     terminal: &mut crate::backend::Terminal| {
             if terminal_only {
                 runner.render_terminal_paint_only(terminal)
             } else {
@@ -14196,8 +14191,7 @@ fn terminal_focus_reports_follow_a_replaced_live_recipient() {
     init_runner(&mut runner, component, viewport);
     let focused = node_id_by_key(&runner.core.tree, "terminal-0");
     runner.focus.focused = Some(focused);
-    let mut terminal =
-        crate::backend::ratatui_backend::create_test_terminal(20, 8).expect("in-memory terminal");
+    let mut terminal = crate::backend::create_test_terminal(20, 8).expect("in-memory terminal");
     runner
         .render_paint_only(&mut terminal)
         .expect("initial paint");
@@ -15139,8 +15133,7 @@ fn carried_caret_frames(modal: bool) -> Vec<(u16, u16)> {
     let input = node_id_by_key(&runner.core.tree, "input");
     runner.set_focus(input);
     let mut terminal =
-        crate::backend::ratatui_backend::create_test_terminal(VIEWPORT.w, VIEWPORT.h)
-            .expect("test terminal");
+        crate::backend::create_test_terminal(VIEWPORT.w, VIEWPORT.h).expect("test terminal");
     let mut frames = Vec::new();
     let mut paint = |runner: &mut AppRunner<CarriedCaretHost>, label: &str| {
         runner.render_paint_only(&mut terminal).expect("paint");
@@ -15221,7 +15214,7 @@ fn queued_key_reaches_a_terminal_after_its_focus_in() {
     init_runner(&mut runner, component, viewport);
     runner.focus.focused = Some(node_id_by_key(&runner.core.tree, "terminal-0"));
     screens[1].borrow_mut().process_bytes(b"\x1b[?1004h");
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(20, 8).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(20, 8).unwrap();
     runner.render(&mut terminal).unwrap();
     assert!(
         reports.borrow().is_empty(),
@@ -15270,7 +15263,7 @@ fn queued_key_reaches_a_terminal_after_it_enables_focus_reports() {
     };
     init_runner(&mut runner, component, viewport);
     runner.focus.focused = Some(node_id_by_key(&runner.core.tree, "terminal-0"));
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(20, 8).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(20, 8).unwrap();
     runner.render(&mut terminal).unwrap();
     assert!(reports.borrow().is_empty(), "reports are off so far");
 
@@ -15356,7 +15349,7 @@ fn queued_keys_update_once_each_and_present_one_frame() {
         let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
         init_runner(&mut runner, component, viewport);
         runner.focus.focused = Some(node_id_by_key(&runner.core.tree, "editor"));
-        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 4).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(40, 4).unwrap();
         runner.render(&mut terminal).unwrap();
 
         // The whole string arrives in one read, as an unbracketed paste does.
@@ -16204,7 +16197,7 @@ fn devtools_refresh_keeps_inline_position_transitions_running() {
     assert!(runner.set_devtools_visible(true));
     runner.core.init();
     runner.skip_draw = true;
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 24).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(40, 24).unwrap();
     runner.render(&mut terminal).unwrap();
     assert!(runner.core.extra_root_scope().is_some());
 
@@ -16278,14 +16271,13 @@ fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
         // to verify inline frame-origin translation paints the popup in the right rows.
         let backend = TestBackend::new(80, 20);
         let mut terminal =
-            RatatuiTerminal::fixed(backend, crate::render::layout::Rect::new(0, 6, 80, 9));
-        let join_index =
-            crate::backend::ratatui_backend::render::build_join_index(&runner.core.tree);
+            NativeTerminal::fixed(backend, crate::render::layout::Rect::new(0, 6, 80, 9));
+        let join_index = crate::render::tree::build_join_index(&runner.core.tree);
         let scrollbar_metrics_cache = RefCell::new(Default::default());
         let overlay_bg_snapshot = RefCell::new(Vec::new());
         let dnd_snapshot_cells = RefCell::new(None);
         let cursor_position = Cell::new(None);
-        let ctx = crate::backend::ratatui_backend::RenderContext {
+        let ctx = crate::render::RenderContext {
             tree: &runner.core.tree,
             focused: None,
             static_caret_node: None,
@@ -16318,7 +16310,7 @@ fn inline_auto_height_expands_viewport_for_open_select_and_shrinks_on_close() {
         };
         terminal
             .draw(|frame| {
-                crate::backend::ratatui_backend::render(frame, &ctx);
+                crate::render::render(frame, &ctx);
             })
             .expect("render inline popup at y=6");
         let buf = terminal.backend().buffer();

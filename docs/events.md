@@ -290,7 +290,7 @@ versa, remain in `visible` rather than appearing in either diff list.
 `content_rect` is relative to scroll content before offset; `viewport_rect` is
 relative to the effective child viewport after offset and indicator rows;
 `visible_rect` is the clipped visible portion. These rectangles use tui-lipan's
-framework `Rect`, not ratatui types.
+framework `Rect`.
 
 ### `PanEvent`
 

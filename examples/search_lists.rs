@@ -5,7 +5,7 @@ const FILES: &[&str] = &[
     "README.md",
     "src/lib.rs",
     "src/app/mod.rs",
-    "src/backend/ratatui_backend/mod.rs",
+    "src/render/mod.rs",
     "src/widgets/list.rs",
     "src/widgets/frame.rs",
     "src/widgets/input.rs",

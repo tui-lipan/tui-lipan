@@ -220,9 +220,8 @@ More: [`docs/testing.md`](docs/testing.md) · [`docs/automation.md`](docs/automa
 \* Behind an optional feature. Full reference with typed props:
 [`docs/widgets/`](docs/widgets/index.md).
 
-Primitive widgets are maintained by the framework. Apps extend the UI by
-composing them into their own `Component`s, which keeps the public API free of
-`ratatui` types.
+Apps compose primitive widgets into their own `Component`s. The [native renderer](docs/design/native-renderer.md)
+paints the same cell grid for terminals, desktop hosts, the browser and headless tests.
 
 <details>
 <summary><b>Optional features</b></summary>

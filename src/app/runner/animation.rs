@@ -1,6 +1,6 @@
 #[cfg(feature = "image")]
 #[cfg(feature = "image")]
-use crate::backend::ratatui_backend::image_support;
+use crate::backend::image_support;
 use crate::core::component::Component;
 #[cfg(feature = "image")]
 use crate::core::node::NodeId;

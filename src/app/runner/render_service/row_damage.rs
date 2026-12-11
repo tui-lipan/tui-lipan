@@ -12,16 +12,16 @@
 #[cfg(not(target_arch = "wasm32"))]
 use crate::backend::terminal::{Backend, Terminal};
 use crate::render::buffer::Buffer;
-use crate::render::layout::Rect as RatatuiRect;
+use crate::render::layout::Rect as BufferRect;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
 use crate::app::presentation::RetainedFrame;
-use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
 use crate::core::node::NodeId;
 #[cfg(feature = "terminal")]
 use crate::core::node::{LiveTerminalRefresh, NodeKind};
+use crate::render::{RenderContext, render_regions};
 #[cfg(feature = "terminal")]
 use crate::widgets::internal::TerminalDamage;
 
@@ -76,7 +76,7 @@ pub(crate) struct RowDamagePlan {
     /// Frame areas to paint on their own, narrower than the frame: where render-resolved
     /// animations that changed are painted. Inside the frame, clear of [`rows`](Self::rows), and
     /// clear of any double-width glyph straddling their edges in the retained frame.
-    pub areas: Vec<RatatuiRect>,
+    pub areas: Vec<BufferRect>,
     /// Whether the caret stays where the latest draw recorded it. Only animation areas changed,
     /// which moves no content, focus or layout, so the caret's row is not repainted to place it.
     pub keeps_caret: bool,
@@ -158,7 +158,7 @@ where
         if tree.overlay_roots().is_empty() {
             return Ok(());
         }
-        let spans = crate::backend::ratatui_backend::render::overlay_row_spans(tree)
+        let spans = crate::render::tree::overlay_row_spans(tree)
             .ok_or(DamageRejection::CompositeSurface)?;
         let covered = rows.iter().any(|&row| {
             let row = i32::from(row) - i32::from(frame_area.y);
@@ -429,20 +429,20 @@ where
         areas: &[crate::style::Rect],
         rows: &mut Vec<u16>,
         frame_area: crate::render::layout::Rect,
-    ) -> Vec<RatatuiRect> {
+    ) -> Vec<BufferRect> {
         let frame = crate::style::Rect {
             x: frame_area.x as i16,
             y: frame_area.y as i16,
             w: frame_area.width,
             h: frame_area.height,
         };
-        let mut planned: Vec<RatatuiRect> = Vec::new();
+        let mut planned: Vec<BufferRect> = Vec::new();
         for area in areas {
             let area = area.intersection(&frame);
             if area.is_empty() {
                 continue;
             }
-            let area = RatatuiRect::new(area.x as u16, area.y as u16, area.w, area.h);
+            let area = BufferRect::new(area.x as u16, area.y as u16, area.w, area.h);
             merge_area(&mut planned, area);
         }
         let snapshot = self.presentation.frame.as_ref();
@@ -507,7 +507,7 @@ pub(super) fn paint_plan(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    frame_area: RatatuiRect,
+    frame_area: BufferRect,
     plan: &RowDamagePlan,
 ) -> std::io::Result<()> {
     for band in plan.bands(frame_area.height) {
@@ -532,10 +532,10 @@ pub(super) fn patch_rows(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    frame_area: RatatuiRect,
+    frame_area: BufferRect,
     rows: std::ops::Range<u16>,
 ) -> std::io::Result<()> {
-    let band = RatatuiRect::new(
+    let band = BufferRect::new(
         frame_area.x,
         rows.start,
         frame_area.width,
@@ -553,7 +553,7 @@ pub(super) fn patch_area(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    area: RatatuiRect,
+    area: BufferRect,
 ) -> std::io::Result<bool> {
     paint_and_send(terminal, ctx, snapshot, area, true)
 }
@@ -566,7 +566,7 @@ fn paint_and_send(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    area: RatatuiRect,
+    area: BufferRect,
     check_edges: bool,
 ) -> std::io::Result<bool> {
     if area.is_empty() {
@@ -580,9 +580,7 @@ fn paint_and_send(
         frame.buffer_mut().clear(area);
         // Then the opt-in root background, which `render` paints first and `render_regions` does
         // not, because a region repaint has no root of its own to fill.
-        if let Some(background) =
-            crate::backend::ratatui_backend::common::current_render_screen_background()
-        {
+        if let Some(background) = crate::render::common::current_render_screen_background() {
             frame.render_widget(
                 crate::render::primitives::Block::default().style(background),
                 area,
@@ -617,7 +615,7 @@ fn paint_and_send(
 }
 
 /// A forced-width glyph may reach across a boundary from several columns away.
-fn splits_wide_glyph(buffer: &Buffer, area: RatatuiRect) -> bool {
+fn splits_wide_glyph(buffer: &Buffer, area: BufferRect) -> bool {
     (area.top()..area.bottom()).any(|y| {
         buffer
             .cell((area.left(), y))
@@ -625,7 +623,7 @@ fn splits_wide_glyph(buffer: &Buffer, area: RatatuiRect) -> bool {
     }) || spills_right(buffer, area)
 }
 
-fn spills_right(buffer: &Buffer, area: RatatuiRect) -> bool {
+fn spills_right(buffer: &Buffer, area: BufferRect) -> bool {
     (area.top()..area.bottom()).any(|y| {
         buffer
             .cell((area.right(), y))
@@ -636,11 +634,11 @@ fn spills_right(buffer: &Buffer, area: RatatuiRect) -> bool {
 /// Add `area` to `planned`, joining it with any area it overlaps or adjoins when one rectangle
 /// around both wastes little: each area is a tree walk of its own, and every cell joined in is
 /// painted and compared for nothing.
-fn merge_area(planned: &mut Vec<RatatuiRect>, mut area: RatatuiRect) {
-    let cells = |rect: RatatuiRect| u32::from(rect.width) * u32::from(rect.height);
+fn merge_area(planned: &mut Vec<BufferRect>, mut area: BufferRect) {
+    let cells = |rect: BufferRect| u32::from(rect.width) * u32::from(rect.height);
     loop {
         let joined = planned.iter().position(|known| {
-            let grown = RatatuiRect::new(
+            let grown = BufferRect::new(
                 known.x.saturating_sub(1),
                 known.y.saturating_sub(1),
                 known.width.saturating_add(2),

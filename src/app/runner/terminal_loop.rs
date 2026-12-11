@@ -1,6 +1,6 @@
 //! The terminal as the host of an app: its loop, and what reads it.
 
-use crate::backend::terminal::Terminal as RatatuiTerminal;
+use crate::backend::terminal::Terminal as NativeTerminal;
 use crossterm::{cursor::MoveTo, execute, style::Print};
 
 use super::terminal_services::TerminalServices;
@@ -8,10 +8,10 @@ use super::wait::poll_timeout;
 use super::*;
 #[cfg(not(unix))]
 use crate::app::input::convert::crossterm_events::host_event;
-use crate::backend::ratatui_backend::TerminalGuard;
+use crate::backend::TerminalGuard;
 #[cfg(not(unix))]
-use crate::backend::ratatui_backend::terminal_handoff::stdin_reader_is_paused;
-use crate::backend::ratatui_backend::terminal_handoff::take_handoff_full_repaint_request;
+use crate::backend::terminal_handoff::stdin_reader_is_paused;
+use crate::backend::terminal_handoff::take_handoff_full_repaint_request;
 
 pub(super) const HOST_COLOR_REFRESH_QUIET_WINDOW: Duration = Duration::from_millis(50);
 
@@ -20,7 +20,7 @@ pub(super) const HOST_COLOR_REFRESH_QUIET_WINDOW: Duration = Duration::from_mill
 pub(super) const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(in crate::app::runner) fn invalidate_previous_frame<B: crate::backend::terminal::Backend>(
-    terminal: &mut RatatuiTerminal<B>,
+    terminal: &mut NativeTerminal<B>,
 ) {
     terminal.invalidate();
 }
@@ -58,7 +58,7 @@ pub(super) const HOST_HANG_UP_GRACE: Duration = Duration::from_secs(10);
 ///
 /// On Unix that is Termina, whose event source ends a read at end-of-file where crossterm's spins
 /// forever. A fullscreen run reads through a managed worker thread. An inline run reads on the UI
-/// thread instead, because ratatui's inline viewport asks the terminal where the cursor is, and a
+/// thread instead, because the inline viewport asks the terminal where the cursor is, and a
 /// second reader running alongside would take the reply. Termina is also the only decoder that can
 /// read a pixel pointer report: mode 1016 puts pixels where a report's cells go, and a decoder that
 /// does not know that lands every click hundreds of columns away.
@@ -68,7 +68,7 @@ pub(super) struct PlatformInputCoordinator {
     #[cfg(unix)]
     termina: Option<input_coordinator::TerminaInputCoordinator>,
     #[cfg(unix)]
-    inline: Option<crate::backend::ratatui_backend::host_input::InlineHostReader>,
+    inline: Option<crate::backend::host_input::InlineHostReader>,
     #[cfg(not(unix))]
     crossterm: Option<CrosstermReader>,
 }
@@ -78,7 +78,7 @@ impl PlatformInputCoordinator {
         surface: &SurfaceDriver,
         host_color_refresh_enabled: bool,
         initial_colors: Option<HostTerminalColors>,
-        panic_input_control: crate::backend::ratatui_backend::terminal_handoff::InputHandoffSlot,
+        panic_input_control: crate::backend::terminal_handoff::InputHandoffSlot,
     ) -> std::io::Result<Self> {
         #[cfg(unix)]
         {
@@ -90,9 +90,7 @@ impl PlatformInputCoordinator {
                 );
                 return Ok(Self {
                     termina: None,
-                    inline: Some(
-                        crate::backend::ratatui_backend::host_input::InlineHostReader::start()?,
-                    ),
+                    inline: Some(crate::backend::host_input::InlineHostReader::start()?),
                 });
             }
             let _ = (host_color_refresh_enabled, initial_colors);
@@ -317,7 +315,7 @@ pub(super) fn recv_inline_event(
 ) -> Result<Option<RunnerEvent>> {
     #[cfg(unix)]
     {
-        use crate::backend::ratatui_backend::host_input::HostRead;
+        use crate::backend::host_input::HostRead;
 
         let Some(reader) = &input.inline else {
             return Ok(None);
@@ -435,17 +433,14 @@ impl<C: Component> AppRunner<C> {
         let contrast_policy = self.contrast_policy;
         let panic_keyboard_enhancement = Arc::new(AtomicBool::new(false));
         let panic_theme_notifications = Arc::new(AtomicBool::new(false));
-        let panic_input_control =
-            crate::backend::ratatui_backend::terminal_handoff::input_handoff_slot();
+        let panic_input_control = crate::backend::terminal_handoff::input_handoff_slot();
         let hook_keyboard_enhancement = Arc::clone(&panic_keyboard_enhancement);
         let hook_theme_notifications = Arc::clone(&panic_theme_notifications);
         let hook_input_control = Arc::clone(&panic_input_control);
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            crate::backend::ratatui_backend::terminal_handoff::pause_input_from_slot(
-                &hook_input_control,
-            );
-            crate::backend::ratatui_backend::restore_terminal_on_panic(
+            crate::backend::terminal_handoff::pause_input_from_slot(&hook_input_control);
+            crate::backend::restore_terminal_on_panic(
                 panic_surface_mode,
                 hook_keyboard_enhancement.load(Ordering::SeqCst),
                 hook_theme_notifications.load(Ordering::SeqCst),
@@ -573,9 +568,7 @@ impl<C: Component> AppRunner<C> {
             let wakes_for_all = command_wake_hook.is_some() && platform_input.watches_window_size();
             #[cfg(feature = "image")]
             let _image_ready_wake =
-                crate::backend::ratatui_backend::renderers::image::wake_on_protocol_ready(
-                    &self.core.command_wake,
-                );
+                crate::render::renderers::image::wake_on_protocol_ready(&self.core.command_wake);
             #[cfg(unix)]
             let mut host_hung_up_at: Option<Instant> = None;
 
@@ -612,7 +605,7 @@ impl<C: Component> AppRunner<C> {
                 // size until the next unrelated input. Poll the real size and
                 // force a full redraw when it drifts. Only relevant on the
                 // background-reader (fullscreen) path; inline mode reads events
-                // on the main thread and relies on ratatui autoresize.
+                // on the main thread and relies on the presenter to detect size changes.
                 //
                 // The poll keeps its own cadence rather than the loop's. Asking the host for its
                 // size is not free - crossterm opens and closes `/dev/tty` for every answer - and
@@ -848,7 +841,7 @@ impl<C: Component> AppRunner<C> {
 
     fn finish_inline_exit(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
         include_live_viewport: bool,
     ) -> Result<()> {
         if !self.surface.is_inline() || self.surface.inline.viewport_metrics.height == 0 {

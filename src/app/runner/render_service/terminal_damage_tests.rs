@@ -25,17 +25,17 @@ use std::rc::Rc;
 use crate::backend::terminal::Terminal;
 use crate::backend::terminal::{Backend, TestBackend};
 use crate::render::buffer::Buffer;
-use crate::render::layout::{Position, Rect as RatatuiRect};
+use crate::render::layout::{Position, Rect as BufferRect};
 
 use super::AppRunner;
 use super::row_damage::{DamageRejection, RowDamagePlan, patch_area, patch_rows};
 use crate::app::App;
 use crate::app::context::SurfaceMode;
 use crate::app::interaction_state::PaintDamage;
-use crate::backend::ratatui_backend::render;
 use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, IntoElement};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::render::render;
 use crate::runtime::RuntimeCore;
 use crate::style::{Color, Rect, Style, Theme};
 use crate::widgets::{
@@ -503,8 +503,8 @@ fn viewport() -> Rect {
     }
 }
 
-fn frame_area() -> RatatuiRect {
-    RatatuiRect::new(0, 0, COLS, ROWS)
+fn frame_area() -> BufferRect {
+    BufferRect::new(0, 0, COLS, ROWS)
 }
 
 fn terminal_ids(tree: &NodeTree) -> Vec<NodeId> {
@@ -850,7 +850,7 @@ fn a_pulse_repaints_only_where_it_is_painted_and_matches_full_paints() {
         .find(|node| node.key.as_ref().is_some_and(|key| key.as_ref() == "pulse"))
         .expect("the pulsing word is mounted")
         .rect;
-    let pulse_area = RatatuiRect::new(pulse.x as u16, pulse.y as u16, pulse.w, pulse.h);
+    let pulse_area = BufferRect::new(pulse.x as u16, pulse.y as u16, pulse.w, pulse.h);
 
     let mut moved = false;
     for step in 1..=8u16 {
@@ -1524,7 +1524,7 @@ fn dense_row_damage_uses_an_ordinary_paint() {
 fn a_retained_frame_of_the_wrong_size_is_rejected() {
     let mut harness = build(PaneCfg::new(), SETUP);
     harness.runner.presentation.frame =
-        Some(Buffer::empty(RatatuiRect::new(0, 0, COLS, ROWS - 1)).into());
+        Some(Buffer::empty(BufferRect::new(0, 0, COLS, ROWS - 1)).into());
     harness.screen.borrow_mut().process_bytes(b"\rX");
     assert_eq!(
         plan_for(&mut harness),
@@ -1813,7 +1813,7 @@ fn planning_the_same_refresh_twice_agrees() {
 #[cfg(feature = "terminal-images")]
 #[test]
 fn an_unchanged_image_pane_survives_an_unrelated_terminal_update() {
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(
         PaneCfg {
             second_terminal: true,
@@ -1828,7 +1828,7 @@ fn an_unchanged_image_pane_survives_an_unrelated_terminal_update() {
         .process_bytes(b"\x1b_Ga=T,f=32,s=1,v=1,i=919;/////w==\x1b\\");
     harness.runner.core.tree.refresh_live_terminals_detailed();
     harness.screen.borrow_mut().take_damage();
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let initial = terminal.backend().test_output().len();
@@ -1941,7 +1941,7 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
         )
         .expect("a text-only scroll takes the fast path");
 
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     let mut last: RetainedFrame = Buffer::empty(frame_area()).into();
     let cursor = StdCell::new(None);
     harness.runner.images = terminal.backend().image_target();
@@ -1968,7 +1968,7 @@ fn composed_terminal_images_reach_the_host_in_partial_frames() {
     use base64::Engine as _;
 
     // Unmeasured host cells select composition even on a Kitty host.
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), false);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), false);
     let mut harness = build(PaneCfg::new(), b"\x1b[?25l\x1b[H");
     harness
         .screen
@@ -1984,7 +1984,7 @@ fn composed_terminal_images_reach_the_host_in_partial_frames() {
     };
     upload(1u8);
     harness.runner.core.tree.refresh_live_terminals_detailed();
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let output = terminal.backend().test_output();
     assert!(String::from_utf8_lossy(&output).contains("a=p,"));
@@ -2042,7 +2042,7 @@ fn per_cell_crops_of_one_source_share_a_single_upload() {
     use base64::Engine as _;
 
     // Unmeasured host cells select composition even on a Kitty host.
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((14, 32), false);
+    let _host = crate::backend::image_support::test_kitty_host((14, 32), false);
     let mut harness = build(PaneCfg::new(), b"\x1b[?25l\x1b[H");
     harness
         .screen
@@ -2069,7 +2069,7 @@ fn per_cell_crops_of_one_source_share_a_single_upload() {
     }
     harness.screen.borrow_mut().process_bytes(stream.as_bytes());
     harness.runner.core.tree.refresh_live_terminals_detailed();
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let output = terminal.backend().test_output();
     let initial = String::from_utf8_lossy(&output);
@@ -2131,8 +2131,7 @@ fn a_lone_crop_uploads_its_whole_source_only_when_the_source_is_small() {
     use base64::Engine as _;
 
     let upload_size = |source: (u32, u32), crop: (u32, u32)| {
-        let _host =
-            crate::backend::ratatui_backend::image_support::test_kitty_host((14, 32), false);
+        let _host = crate::backend::image_support::test_kitty_host((14, 32), false);
         let mut harness = build(PaneCfg::new(), b"\x1b[?25l\x1b[H");
         harness
             .screen
@@ -2148,8 +2147,7 @@ fn a_lone_crop_uploads_its_whole_source_only_when_the_source_is_small() {
             .as_bytes(),
         );
         harness.runner.core.tree.refresh_live_terminals_detailed();
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
         harness.runner.render_paint_only(&mut terminal).unwrap();
         let output = String::from_utf8_lossy(&terminal.backend().test_output()).into_owned();
         let header = output
@@ -2212,7 +2210,7 @@ fn main_frame_declared_after_portal_terminal_does_not_clip_its_native_picture() 
 #[cfg(feature = "terminal-images")]
 fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
     use base64::Engine as _;
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(
         PaneCfg {
             image_overlay,
@@ -2255,17 +2253,12 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
             "the declarative order must oppose the real portal paint order"
         );
         let area = crate::render::layout::Rect::new(0, 0, COLS, ROWS);
-        let holes = crate::backend::ratatui_backend::render::terminal_image_layer_occlusions(
-            tree, owner.id, area,
-        );
-        let mut paint =
-            crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
+        let holes = crate::render::tree::terminal_image_layer_occlusions(tree, owner.id, area);
+        let mut paint = crate::render::renderers::image::ImagePaintState::default();
         paint.set_occlusions(holes.clone());
         assert!(
-            crate::backend::ratatui_backend::render::terminal_uncertain_layers(
-                tree, owner.id, area, &paint,
-            )
-            .is_empty()
+            crate::render::tree::terminal_uncertain_layers(tree, owner.id, area, &paint,)
+                .is_empty()
         );
         let expected = if image_overlay == 19 {
             vec![
@@ -2283,7 +2276,7 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
         );
         return;
     }
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
     harness.runner.images = terminal.backend().image_target();
     let rendered = harness.runner.with_render_context(&cursor, |ctx| {
@@ -2380,7 +2373,7 @@ fn assert_native_regions_miss(output: &str, cells: crate::render::layout::Rect) 
 #[test]
 fn an_opaque_modal_leaves_the_picture_around_it_native() {
     use base64::Engine as _;
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(
         PaneCfg {
             opaque_modal: true,
@@ -2400,11 +2393,9 @@ fn an_opaque_modal_leaves_the_picture_around_it_native() {
         .process_bytes(format!("\x1b_Ga=T,f=32,s=240,v=120,i=923;{payload}\x1b\\").as_bytes());
     harness.runner.core.tree.refresh_live_terminals_detailed();
     let overlay = harness.runner.core.tree.overlay_roots()[0].id;
-    let cells = crate::backend::ratatui_backend::common::to_ratatui_rect(
-        harness.runner.core.tree.node(overlay).rect,
-    );
+    let cells = crate::render::common::to_buffer_rect(harness.runner.core.tree.node(overlay).rect);
     assert!(!cells.is_empty());
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.images = terminal.backend().image_target();
     let cursor = StdCell::new(None);
     harness.runner.with_render_context(&cursor, |ctx| {
@@ -2438,7 +2429,7 @@ fn moved_overlay_text_is_uncertain_where_it_paints() {
         unreachable!();
     };
     animated.current_x_offset = 2.0;
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
     let rendered = harness.runner.with_render_context(&cursor, |ctx| {
         terminal.draw(|f| render(f, ctx)).unwrap().clone()
@@ -2448,11 +2439,11 @@ fn moved_overlay_text_is_uncertain_where_it_paints() {
 
     let tree = &harness.runner.core.tree;
     let owner = node_id(tree, |kind| matches!(kind, NodeKind::Terminal(_)));
-    let uncertain = crate::backend::ratatui_backend::render::terminal_uncertain_layers(
+    let uncertain = crate::render::tree::terminal_uncertain_layers(
         tree,
         owner,
         frame_area(),
-        &crate::backend::ratatui_backend::renderers::image::ImagePaintState::default(),
+        &crate::render::renderers::image::ImagePaintState::default(),
     );
     for x in 7..12 {
         assert!(
@@ -2479,8 +2470,7 @@ fn assert_transparent_modal_text_above_positive_z_images(translated: bool) {
     use base64::Engine as _;
     // Measured cells allow native forwarding; unmeasured cells force the composed reference.
     for measured in [true, false] {
-        let _host =
-            crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), measured);
+        let _host = crate::backend::image_support::test_kitty_host((10, 20), measured);
         let mut harness = build(
             PaneCfg {
                 transparent_modal: true,
@@ -2519,12 +2509,11 @@ fn assert_transparent_modal_text_above_positive_z_images(translated: bool) {
         assert!(overlays[0].backdrop.is_none_or(|style| style.is_empty()));
         let overlay = harness.runner.core.tree.node(overlays[0].id);
         assert!(matches!(
-            crate::backend::ratatui_backend::render::overlay_clear_restore_mode(overlay),
-            crate::backend::ratatui_backend::render::OverlayClearRestoreMode::PreserveForeground,
+            crate::render::tree::overlay_clear_restore_mode(overlay),
+            crate::render::tree::OverlayClearRestoreMode::PreserveForeground,
         ));
         let rect = overlay.rect;
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
         let cursor = StdCell::new(None);
         harness.runner.images = terminal.backend().image_target();
         let rendered = harness.runner.with_render_context(&cursor, |ctx| {
@@ -2558,7 +2547,7 @@ fn assert_transparent_modal_text_above_positive_z_images(translated: bool) {
 #[test]
 fn terminal_inside_declarative_portal_emits_native_placements() {
     use base64::Engine as _;
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(
         PaneCfg {
             terminal_portal: true,
@@ -2578,7 +2567,7 @@ fn terminal_inside_declarative_portal_emits_native_placements() {
         .process_bytes(format!("\x1b_Ga=T,f=32,s=120,v=100,i=922,z=2;{payload}\x1b\\").as_bytes());
     harness.runner.core.tree.refresh_live_terminals_detailed();
     assert_eq!(harness.runner.core.tree.overlay_roots().len(), 1);
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
     harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
@@ -2599,7 +2588,7 @@ fn terminal_inside_declarative_portal_emits_native_placements() {
 #[test]
 fn parser_queries_do_not_write_a_terminal_paint_frame() {
     let mut harness = build(PaneCfg::new(), b"stable");
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     let cursor = StdCell::new(None);
     harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
@@ -2619,13 +2608,13 @@ fn parser_queries_do_not_write_a_terminal_paint_frame() {
 #[cfg(feature = "terminal-images")]
 #[test]
 fn graphics_only_updates_use_committed_plan_without_repainting_cells() {
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(PaneCfg::new(), b"stable\x1b[?25l");
     harness
         .screen
         .borrow_mut()
         .set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let retained = harness.runner.presentation.frame.clone();
     for command in [
@@ -2655,13 +2644,13 @@ fn graphics_only_updates_use_committed_plan_without_repainting_cells() {
 #[cfg(feature = "terminal-images")]
 #[test]
 fn graphics_plan_rejects_changed_host_geometry_and_layout() {
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(PaneCfg::new(), b"stable\x1b[?25l");
     harness
         .screen
         .borrow_mut()
         .set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     harness
         .screen
@@ -2669,8 +2658,7 @@ fn graphics_plan_rejects_changed_host_geometry_and_layout() {
         .process_bytes(b"\x1b_Ga=T,f=32,s=1,v=1,i=919,C=1,q=2;/////w==\x1b\\");
     let refresh = harness.runner.core.tree.refresh_live_terminals_detailed();
     {
-        let _changed_host =
-            crate::backend::ratatui_backend::image_support::test_kitty_host((11, 20), true);
+        let _changed_host = crate::backend::image_support::test_kitty_host((11, 20), true);
         assert!(
             !harness
                 .runner
@@ -2690,7 +2678,7 @@ fn graphics_plan_rejects_changed_host_geometry_and_layout() {
 #[cfg(feature = "terminal-images")]
 #[test]
 fn presentation_tokens_follow_successful_host_frames_and_ignore_failed_updates() {
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     for discard in [false, true] {
         let mut harness = build(PaneCfg::new(), b"stable\x1b[?25l");
         harness
@@ -2708,8 +2696,7 @@ fn presentation_tokens_follow_successful_host_frames_and_ignore_failed_updates()
                 .observe_terminal_presentations(crate::Callback::new(move |batch| {
                     received.borrow_mut().push(batch)
                 }));
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
         harness.runner.render_paint_only(&mut terminal).unwrap();
         assert_eq!(reports.borrow().len(), 1);
         assert_eq!(reports.borrow()[0][0].token, 1);
@@ -2755,8 +2742,7 @@ fn presentation_tokens_follow_successful_host_frames_and_ignore_failed_updates()
 fn a_lost_output_frame_resends_unchanged_cells() {
     for discard in [false, true] {
         let mut harness = build(PaneCfg::new(), b"stable");
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
         harness.runner.render_paint_only(&mut terminal).unwrap();
         terminal.backend_mut().test_fail_next_flush(discard);
         let result = harness.runner.render_paint_only(&mut terminal);
@@ -2774,13 +2760,13 @@ fn a_lost_output_frame_resends_unchanged_cells() {
 #[cfg(feature = "terminal-images")]
 #[test]
 fn metadata_modes_and_unchanged_graphics_do_not_write_or_present_frames() {
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(PaneCfg::new(), b"stable\x1b[?25l");
     harness
         .screen
         .borrow_mut()
         .set_cell_size(crate::widgets::TerminalCellSize::new(10, 20));
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let start = terminal.backend().test_output().len();
     for bytes in [b"\x1b[?2004h".as_slice(), b"\x1b[?1003h", b"\x1b[?1h"] {
@@ -2895,7 +2881,7 @@ fn paint_dimmed_terminal(setup: String) -> (Buffer, String) {
     .into();
     runner.core.init();
     runner.core.render_element(bounds, None, None, None);
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(40, 20).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(40, 20).unwrap();
     let cursor = StdCell::new(None);
     runner.images = terminal.backend().image_target();
     let rendered = runner.with_render_context(&cursor, |ctx| {
@@ -2937,7 +2923,7 @@ fn assert_text_survives_as_a_placement(
 #[test]
 fn a_dimmed_unaligned_image_leaves_the_text_around_it() {
     use base64::Engine as _;
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let pixels =
         base64::engine::general_purpose::STANDARD.encode([255, 0, 0, 255].repeat(105 * 105));
     let (rendered, output) = paint_dimmed_terminal(format!(
@@ -2954,7 +2940,7 @@ fn a_dimmed_unaligned_image_leaves_the_text_around_it() {
 #[test]
 fn a_dimmed_cell_aligned_image_leaves_the_text_under_its_transparent_pixels() {
     use base64::Engine as _;
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let pixels = base64::engine::general_purpose::STANDARD.encode([255, 0, 0, 0].repeat(100 * 100));
     let (rendered, output) = paint_dimmed_terminal(format!(
         "\x1b[?25l\x1b[7;2Hinside\x1b[6;1H\x1b_Ga=T,f=32,s=100,v=100,i=7,q=2;{pixels}\x1b\\"
@@ -2998,7 +2984,7 @@ fn a_cell_effect_removes_native_picture_fragments_on_paint_only_frames() {
         Arc,
         atomic::{AtomicU16, Ordering},
     };
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let bounds = Rect {
         x: 0,
         y: 0,
@@ -3035,7 +3021,7 @@ fn a_cell_effect_removes_native_picture_fragments_on_paint_only_frames() {
     .into();
     runner.core.init();
     runner.core.render_element(bounds, None, None, None);
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(12, 5).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(12, 5).unwrap();
     let cursor = StdCell::new(None);
     let mut offset = 0;
     for visible in [12, 6, 0] {
@@ -3142,7 +3128,7 @@ impl Component for MaskedImageWithStatus {
 fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
     use base64::Engine as _;
     use std::sync::{Arc, atomic::AtomicU16};
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let bounds = Rect {
         x: 0,
         y: 0,
@@ -3177,7 +3163,7 @@ fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
     .into();
     runner.core.init();
     runner.core.render_element(bounds, None, None, None);
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(12, 6).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(12, 6).unwrap();
     let cursor = StdCell::new(None);
     {
         runner.images = terminal.backend().partial_image_target();
@@ -3203,7 +3189,7 @@ fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
         runner.images = terminal.backend().partial_image_target();
         runner.with_render_context(&cursor, |ctx| {
             terminal
-                .draw(|f| crate::backend::ratatui_backend::render_regions(f, ctx, &[damage]))
+                .draw(|f| crate::render::render_regions(f, ctx, &[damage]))
                 .unwrap();
         });
     }
@@ -3245,8 +3231,7 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
                 .fill(fill)
                 .color(Color::Rgb(255, 0, 0)),
         ));
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
         let dirty_level = |runner: &mut AppRunner<Pane>| {
             let mut dirty = DirtyTracker::default();
             runner.advance_timers(&mut dirty);
@@ -3398,7 +3383,7 @@ fn a_skipped_cursor_trail_draws_nothing_for_the_next_move_only() {
     env.cursor_trail.set(Some(
         CursorTrail::new().trigger(CursorTrailTrigger::FocusChange),
     ));
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     let [first, second] = terminal_ids(&harness.runner.core.tree)[..] else {
         panic!("two terminals");
     };
@@ -3453,7 +3438,7 @@ fn a_skipped_cursor_trail_draws_nothing_for_the_next_move_only() {
 fn stacked_video_frames_reach_the_host_natively() {
     use base64::Engine as _;
 
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(PaneCfg::new(), b"\x1b[?25l\x1b[H");
     harness
         .screen
@@ -3467,7 +3452,7 @@ fn stacked_video_frames_reach_the_host_natively() {
         );
     }
     harness.runner.core.tree.refresh_live_terminals_detailed();
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let output = String::from_utf8_lossy(&terminal.backend().test_output()).into_owned();
     let headers: Vec<_> = output
@@ -3498,7 +3483,7 @@ fn stacked_video_frames_reach_the_host_natively() {
 fn a_new_video_frame_presents_natively_without_a_repaint() {
     use base64::Engine as _;
 
-    let _host = crate::backend::ratatui_backend::image_support::test_kitty_host((10, 20), true);
+    let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
     let mut harness = build(PaneCfg::new(), b"stable\x1b[?25l\x1b[H");
     harness
         .screen
@@ -3516,7 +3501,7 @@ fn a_new_video_frame_presents_natively_without_a_repaint() {
             .process_bytes(frame(shade).as_bytes());
     }
     harness.runner.core.tree.refresh_live_terminals_detailed();
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let retained = harness.runner.presentation.frame.clone();
 
@@ -3754,7 +3739,7 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
     let decorated = b"\x1b[?25l\x1b[H\x1b[4:3;58;5;1mcurly\x1b[0m\r\n\
         \x1b]8;;https://e.com\x1b\\link\x1b]8;;\x1b\\\r\nplain";
     let mut harness = build(PaneCfg::new(), decorated);
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let painted = harness.runner.presentation.frame.clone().unwrap();
     assert!(!decorations(&painted, 0).is_empty() && !decorations(&painted, 1).is_empty());
@@ -3800,7 +3785,7 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
         b"\x1b[?25l\x1b[H\r\n\x1b[4:3;58;5;1mcurly\x1b[0m\r\n\
         \x1b]8;;https://e.com\x1b\\link\x1b]8;;\x1b\\",
     );
-    let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let painted = harness.runner.presentation.frame.clone().unwrap();
     let mut scrolled = painted.clone();
@@ -3837,7 +3822,7 @@ fn a_frame_waits_for_the_host_to_show_it() {
     let paint = |runner: &mut AppRunner<Pane>, token| {
         runner.core.tree.refresh_live_terminals_detailed();
         let painted = runner.with_render_context(&StdCell::new(None), |ctx| {
-            crate::backend::ratatui_backend::capture_render::paint_offscreen(frame_area(), ctx)
+            crate::render::capture_render::paint_offscreen(frame_area(), ctx)
         });
         runner.presentation.painted(&painted.buffer);
         runner
@@ -3894,8 +3879,8 @@ fn a_frame_waits_for_the_host_to_show_it() {
 #[cfg(feature = "terminal-images")]
 #[test]
 fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
-    use crate::backend::ratatui_backend::image_target::ImageTarget;
     use crate::host::PixelSize;
+    use crate::render::image_target::ImageTarget;
     use base64::Engine as _;
 
     let cell = PixelSize {

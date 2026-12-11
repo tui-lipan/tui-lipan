@@ -766,7 +766,7 @@ pub(crate) fn query_host_capabilities_with(
 ///
 /// The startup probes each send a Primary Device Attributes request (`CSI c`)
 /// as a sentinel: the keyboard-enhancement probe above, and (with the `image`
-/// feature) `ratatui-image`'s graphics query. Terminals answer with a DA1 reply
+/// feature) the graphics capability query. Terminals answer with a DA1 reply
 /// such as `CSI ? 62 ; 22 ; 52 c`. The keyboard probe normally consumes its
 /// sentinel, but a reply delayed past its timeout or left by the image probe can
 /// remain unread. Those bytes stay invisible while the app holds raw mode, then

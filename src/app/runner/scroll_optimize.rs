@@ -218,7 +218,7 @@ pub(super) fn apply_terminal_scroll(buf: &mut Buffer, scroll_rows: &Range<u16>, 
 }
 
 fn screen_background_cell() -> Cell {
-    match crate::backend::ratatui_backend::common::current_render_screen_background() {
+    match crate::render::common::current_render_screen_background() {
         Some(style) => {
             let mut cell = Cell::EMPTY;
             cell.set_style(style);
@@ -233,7 +233,7 @@ mod tests {
     use crate::render::buffer::{Buffer, Cell};
     use crate::render::style::{Color, Style};
 
-    use crate::backend::ratatui_backend::common::push_render_screen_background;
+    use crate::render::common::push_render_screen_background;
 
     use super::{apply_rendered_scroll, apply_terminal_scroll};
 

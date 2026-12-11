@@ -611,16 +611,10 @@ let snapshot = screen.render_snapshot();
 
 ---
 
-### ❌ Setting scroll offset before resize in inline mode
+### Inline resize and cursor position
 
-```rust
-// BAD: corrupts ratatui's internal cursor offset calculation
-terminal.set_cursor_position((0, 0));  // before draw on resize
-terminal.draw(...);
-
-// GOOD: use backend_mut() for operations that must NOT touch ratatui state
-terminal.backend_mut().execute(cursor_op)?;
-```
+Let the terminal presenter reserve rows before drawing. Moving the cursor first
+changes the anchor it uses to keep an inline viewport in place after reflow.
 
 ---
 

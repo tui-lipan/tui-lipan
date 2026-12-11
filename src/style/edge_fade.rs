@@ -2,7 +2,7 @@ use crate::render::buffer::Cell;
 use crate::render::style::{Color as RColor, Modifier};
 
 use crate::animation::Easing;
-use crate::backend::ratatui_backend::common::{from_ratatui_color, to_ratatui_color};
+use crate::render::common::{from_cell_color, to_cell_color};
 
 use super::{Color, EffectAmount, EffectContext, VisualEffect};
 
@@ -198,15 +198,15 @@ impl EdgeFade {
             *foreground
         };
         let target = match self.target {
-            FadeTarget::Color(color) => to_ratatui_color(color),
+            FadeTarget::Color(color) => to_cell_color(color),
             FadeTarget::CellBackground if !reversed && background == RColor::Reset => terminal_bg,
             FadeTarget::CellBackground => background,
         };
         if source == RColor::Reset || target == RColor::Reset {
             cell.modifier.insert(Modifier::DIM);
         } else {
-            *foreground = to_ratatui_color(
-                from_ratatui_color(source).blend_toward(from_ratatui_color(target), amount),
+            *foreground = to_cell_color(
+                from_cell_color(source).blend_toward(from_cell_color(target), amount),
             );
         }
     }

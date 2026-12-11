@@ -1228,7 +1228,7 @@ impl CursorTrailFrame {
             particles::paint(
                 &self.sparks,
                 buffer,
-                crate::backend::ratatui_backend::common::to_ratatui_color(color),
+                crate::render::common::to_cell_color(color),
                 smear.as_ref(),
                 self.caret,
                 host_bg,

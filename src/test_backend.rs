@@ -267,8 +267,8 @@ where
     /// first so the node tree and layout reflect the latest state.
     #[cfg(feature = "terminal-images")]
     pub fn terminal_graphics_blockers(&self) -> Vec<TerminalGraphicsBlocker> {
-        use crate::backend::ratatui_backend::common::to_ratatui_rect;
-        use crate::backend::ratatui_backend::render;
+        use crate::render::common::to_buffer_rect;
+        use crate::render::tree as render;
         let tree = &self.runner.core.tree;
         let viewport = self.viewport();
         let key = |id: NodeId| tree.node(id).key.as_ref().map(ToString::to_string);
@@ -277,13 +277,12 @@ where
             .iter_with_overlays()
             .filter(|node| matches!(node.kind, crate::core::node::NodeKind::Terminal(_)))
         {
-            let content = to_ratatui_rect(terminal.rect.intersection(&viewport));
+            let content = to_buffer_rect(terminal.rect.intersection(&viewport));
             if content.is_empty() {
                 continue;
             }
             // As the renderer does: a layer inside these occlusions paints where no image shows.
-            let mut paint =
-                crate::backend::ratatui_backend::renderers::image::ImagePaintState::default();
+            let mut paint = crate::render::renderers::image::ImagePaintState::default();
             paint.set_occlusions(render::terminal_image_layer_occlusions(
                 tree,
                 terminal.id,

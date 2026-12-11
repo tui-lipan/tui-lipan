@@ -18,7 +18,7 @@ use crate::render::layout::Position;
 use crate::render::style::{Color as RColor, Modifier};
 
 use super::{CursorTrailFill, Vec2};
-use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
+use crate::render::decorations::clear_modifiers;
 use crate::style::Color;
 
 /// Glyph masks are 8x8 samples per cell.
@@ -810,7 +810,7 @@ impl SmearPaint {
             }
         }
         let along = (self.along.len() == pieces.len()).then_some(self.along.as_slice());
-        let trail = crate::backend::ratatui_backend::common::to_ratatui_color(self.color);
+        let trail = crate::render::common::to_cell_color(self.color);
         let trail_rgb = rgb(trail);
         for row in top..=bottom {
             for column in left..=right {

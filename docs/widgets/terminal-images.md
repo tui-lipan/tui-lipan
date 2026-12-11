@@ -139,8 +139,8 @@ struct literal, add `fill_cell_box: false` for the previous aspect-preserving be
 **At the cursor** (`a=T` without `U=1`) is what `icat` and friends do: the image lands where the
 cursor is, the cursor moves past it, and the placement is anchored to that scrollback line.
 
-**Through placeholder cells** (`a=T,U=1`) is what terminal UI toolkits do, `ratatui-image` among
-them: the transmission draws nothing, and the program then writes the placeholder character
+**Through placeholder cells** (`a=T,U=1`), the transmission draws nothing.
+The program then writes the placeholder character
 `U+10EEEE` into the cells the image should cover, tagging them with the image id (in the cell's
 foreground colour) and the position inside the image (in combining marks). Those placements are
 read back off the grid on every snapshot rather than stored, so they scroll, clear, and reflow with
@@ -460,9 +460,8 @@ Not supported, and answered with the protocol's own `ENOTSUPP` report so a child
 gets a clean answer rather than silence:
 
 - **The protocol's animation frames** (`a=a`, `a=c`, and `a=f` for any frame but the first, or
-  with a background frame `c`). A sender that animates by
-  re-transmitting under the same image id — which is what `ratatui-image` does for GIFs — works
-  regardless: the new pixels replace the old and the placeholders keep pointing at them.
+  with a background frame `c`). A sender can still animate by sending
+  new pixels under the same image id. The placeholders keep pointing at it.
 - **Relative placements** (parent references).
 
 A payload that is not base64 is answered with `EINVAL`, under the command's id and `q=` like any

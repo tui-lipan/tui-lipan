@@ -59,7 +59,7 @@ pub(crate) enum PointerReport {
 /// This is the direct answer to the question, so it beats dividing a window size.
 #[cfg(feature = "image")]
 fn queried_cell_size() -> Option<(u16, u16)> {
-    crate::backend::ratatui_backend::image_support::queried_host_cell_size()
+    crate::backend::image_support::queried_host_cell_size()
 }
 
 #[cfg(not(feature = "image"))]
@@ -206,7 +206,7 @@ pub(crate) fn start_run() {
     REPORTS_PIXELS.store(false, Ordering::Release);
     WANTED.store(false, Ordering::Release);
     #[cfg(feature = "image")]
-    crate::backend::ratatui_backend::image_support::forget_queried_cell_size();
+    crate::backend::image_support::forget_queried_cell_size();
 }
 
 /// Record that the host has been asked for the mode, or told to drop it.

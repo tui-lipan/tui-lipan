@@ -33,7 +33,7 @@ through these files when adding a widget or tracing a lost property.
 | Runtime | `src/widgets/button/node.rs` | Builder-to-node conversion, `WidgetNode` behavior and runtime state |
 | Measurement | `src/widgets/button/layout.rs` | Cell width, empty content, padding and saturation |
 | Reconciliation | `src/widgets/button/reconcile.rs` | Pass `LayoutConstraints` via `SimpleLeafReconcile` for simple leaves |
-| Paint | `src/backend/ratatui_backend/renderers/button.rs` | Clip bounds, state styles and focus chrome |
+| Paint | `src/render/renderers/button.rs` | Clip bounds, state styles and focus chrome |
 
 Preserve runtime state on node reuse. For expensive derived output, key caches by
 all inputs that affect the result. Use `tui-lipan-layout-debug` for stale sizes.

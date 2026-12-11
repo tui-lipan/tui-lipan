@@ -275,7 +275,7 @@ preserves the backdrop for that channel but is not the same as
 `Color::Transparent`: widgets may still draw symbols or clear cells according to
 their normal rendering behavior.
 
-`Color::Transparent` is not a pigment: it tells the renderer **not** to set that style channel on ratatui cells, so lower layers stay visible. It differs from `Color::Reset`, which selects the terminal’s default palette for that attribute. In `Style::patch`, a transparent overlay leaves the resolved base color for that channel unchanged.
+`Color::Transparent` leaves the destination channel untouched so lower layers stay visible. `Color::Reset` selects the host's default for that channel. In `Style::patch`, a transparent overlay leaves the resolved base color for that channel unchanged.
 
 `Color::Backdrop` is intended for surface/background fills. It preserves the background color already in the buffer while still allowing the surface to clear text/foreground content above it.
 

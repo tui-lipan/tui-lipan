@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::backend::terminal::Backend as _;
-use crate::render::layout::{Rect as RatatuiRect, Size};
+use crate::render::layout::{Rect as BufferRect, Size};
 use crossterm::{cursor::MoveTo, execute, style::Print};
 
 use super::inline::host_terminal_erase_scrollback_and_visible;
@@ -15,10 +15,11 @@ use crate::app::runner::scroll_optimize::{
     IncrementalScrollPlan, apply_rendered_scroll, apply_terminal_scroll,
 };
 use crate::app::runner::terminal_loop::invalidate_previous_frame;
-use crate::backend::ratatui_backend::{Terminal, create_inline_terminal, render_regions};
+use crate::backend::{Terminal, create_inline_terminal};
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
+use crate::render::render_regions;
 
 impl Screen for Terminal {
     fn size(&self) -> Result<Size> {
@@ -38,7 +39,7 @@ impl Screen for Terminal {
         invalidate_previous_frame(self);
     }
 
-    fn area(&mut self) -> RatatuiRect {
+    fn area(&mut self) -> BufferRect {
         Terminal::area(self)
     }
 
@@ -208,24 +209,26 @@ impl<C: Component> AppRunner<C> {
                 self.core.ctx.env().animations.invalidate_read_areas();
                 Self::draw_incremental_scroll(terminal, ctx, plan, retained)
             } else {
-                    // The whole tree paints: every slot with a reader on screen is read now.
-                    self.core.ctx.env().animations.begin_paint();
-                    match terminal.draw(|f| {
-                        trail.draw(f, ctx, &cursor_position, false);
-                    }) {
-                        Ok(completed) => presentation.painted(completed),
-                        #[cfg(feature = "terminal-images")]
-                        Err(error) if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(&error) => {
-                            // Preparation failed before any native commands were written. Retry
-                            // the retained scene through composition for this whole frame.
-                            ctx.images.compose_only();
-                            let completed = terminal.draw(|f| {
-                                trail.draw(f, ctx, &cursor_position, false);
-                            })?;
-                            presentation.painted(completed);
-                        }
-                        Err(error) => return Err(error.into()),
+                // The whole tree paints: every slot with a reader on screen is read now.
+                self.core.ctx.env().animations.begin_paint();
+                match terminal.draw(|f| {
+                    trail.draw(f, ctx, &cursor_position, false);
+                }) {
+                    Ok(completed) => presentation.painted(completed),
+                    #[cfg(feature = "terminal-images")]
+                    Err(error)
+                        if crate::render::renderers::image::native_source_unavailable(&error) =>
+                    {
+                        // Preparation failed before any native commands were written. Retry
+                        // the retained scene through composition for this whole frame.
+                        ctx.images.compose_only();
+                        let completed = terminal.draw(|f| {
+                            trail.draw(f, ctx, &cursor_position, false);
+                        })?;
+                        presentation.painted(completed);
                     }
+                    Err(error) => return Err(error.into()),
+                }
                 Ok(())
             }
         });
@@ -292,7 +295,7 @@ impl<C: Component> AppRunner<C> {
     fn present_to_terminal(
         &mut self,
         terminal: &mut Terminal,
-        output: crate::backend::ratatui_backend::HostFrame,
+        output: crate::backend::HostFrame,
     ) -> Result<()> {
         let finished = terminal.backend_mut().finish_output_frame(output);
         let outcome = match &finished {
@@ -354,7 +357,7 @@ impl<C: Component> AppRunner<C> {
                 });
         match terminal.backend_mut().present_graphics(updates) {
             Ok(presentation) => {
-                use crate::backend::ratatui_backend::GraphicsPresentation;
+                use crate::backend::GraphicsPresentation;
                 match presentation {
                     GraphicsPresentation::Unavailable => Ok(false),
                     GraphicsPresentation::Unchanged => Ok(true),
@@ -373,11 +376,7 @@ impl<C: Component> AppRunner<C> {
                     }
                 }
             }
-            Err(error)
-                if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(
-                    &error,
-                ) =>
-            {
+            Err(error) if crate::render::renderers::image::native_source_unavailable(&error) => {
                 Ok(false)
             }
             Err(error) => Err(error.into()),
@@ -480,15 +479,13 @@ impl<C: Component> AppRunner<C> {
     /// Repaint the plan's bands: the rows it names, plus the undamaged rows a band joins them
     /// across (see [`RowDamagePlan::bands`]).
     ///
-    /// Each band is painted by one ordinary tree walk clipped to that band, over Ratatui's current
+    /// Each band is painted by one ordinary tree walk clipped to that band, over the presenter's current
     /// buffer used as scratch. Only the band is read, written, compared or sent, so the cost tracks
     /// the band's cells and one tree traversal per band rather than the size of the window. A row
     /// painted only because a band crosses it comes out as it already was and sends nothing.
     ///
-    /// The retained frame advances one band at a time, at the moment the host accepts that band.
-    /// That is the transaction boundary and it is not the end of this function: a band the backend
-    /// rejected must not be recorded as shown, and a band it accepted must be recorded even if the
-    /// cursor sync or the flush afterwards fails, because the host already has it.
+    /// Update the expected screen one band at a time. The frame is presented only after
+    /// the enclosing output transaction flushes successfully.
     pub(super) fn draw_rows_to_terminal(
         &mut self,
         terminal: &mut Terminal,

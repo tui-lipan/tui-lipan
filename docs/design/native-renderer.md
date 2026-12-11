@@ -20,7 +20,7 @@ Each enhancement needs a cell fallback that works in text capture.
 - Publish damage until the host reports success for its generation. On a lost frame repaint in
   full. A terminal frame succeeds after a successful, undiscarded flush, including its graphics.
 - Preserve the existing effect API, capture format and host interfaces. The release migration for
-  custom effects is in [Styling](../styling.md).
+  custom effects is in [Custom effects](../widgets/effects.md#custom-effects).
 
 ## Verification
 

@@ -2,7 +2,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 #[cfg(feature = "image")]
-use crate::backend::ratatui_backend::image_support;
+use crate::backend::image_support;
 use crate::core::component::Component;
 
 use super::{AppRunner, DirtyTracker};
@@ -457,8 +457,7 @@ impl<C: Component> AppRunner<C> {
 
         #[cfg(feature = "image")]
         if !self.images.is_host() {
-            let protocol_epoch =
-                crate::backend::ratatui_backend::renderers::image::image_protocol_ready_epoch();
+            let protocol_epoch = crate::render::renderers::image::image_protocol_ready_epoch();
             if protocol_epoch != self.animation.last_image_protocol_epoch {
                 self.animation.last_image_protocol_epoch = protocol_epoch;
                 crate::debug::internal_log!("[tui-lipan] dirty: image protocol ready");

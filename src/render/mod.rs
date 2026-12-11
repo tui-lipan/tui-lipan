@@ -9,3 +9,14 @@ pub(crate) mod symbols;
 pub(crate) mod text;
 
 pub(crate) use frame::Frame;
+
+pub(crate) mod capture_render;
+pub(crate) mod common;
+pub(crate) mod decorations;
+pub(crate) mod glyph_paint_cache;
+pub(crate) mod image_target;
+#[cfg(all(test, feature = "terminal"))]
+mod region_clip_tests;
+pub(crate) mod renderers;
+pub(crate) mod tree;
+pub(crate) use tree::{RenderContext, render, render_regions};

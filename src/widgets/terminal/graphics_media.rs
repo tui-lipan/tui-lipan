@@ -566,7 +566,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn a_frame_written_for_a_host_reads_back_through_the_shared_memory_medium() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut frame = SharedFrame::write(b"pixels").expect("write shared frame");
         let name = frame.name().to_owned();
@@ -599,7 +599,7 @@ mod tests {
     #[cfg(all(target_vendor = "apple", feature = "terminal-images"))]
     #[test]
     fn a_renewed_shared_frame_keeps_its_pixels() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut frame = SharedFrame::write(b"pixels").expect("write shared frame");
         let retired = frame.name().to_owned();
@@ -625,7 +625,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn a_frame_the_host_was_never_told_about_is_unlinked_on_drop() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let frame = SharedFrame::write(b"pixels").expect("write shared frame");
         let name = frame.name().to_owned();

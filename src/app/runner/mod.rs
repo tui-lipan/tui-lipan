@@ -19,9 +19,6 @@ use std::time::SystemTime;
 use web_time::Instant;
 
 use crate::Result;
-use crate::backend::ratatui_backend::render::JoinIndex;
-#[cfg(feature = "image")]
-use crate::backend::ratatui_backend::renderers::image::image_protocol_ready_epoch;
 use crate::callback::{Callback, ScopeId};
 use crate::clipboard::asking::Wanted;
 use crate::clipboard::{ClipboardConfig, ClipboardProvider, ClipboardService};
@@ -32,6 +29,9 @@ use crate::core::event::{MouseEvent, MouseKind};
 use crate::core::nested::ComponentEvent;
 use crate::core::node::NodeId;
 use crate::host::{HostEvent, HostPointer};
+#[cfg(feature = "image")]
+use crate::render::renderers::image::image_protocol_ready_epoch;
+use crate::render::tree::JoinIndex;
 use crate::runtime::{RuntimeCore, RuntimeCoreConfig};
 use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
@@ -346,9 +346,8 @@ pub struct AppRunner<C: Component> {
     pub(crate) scrollbar_metrics_cache:
         std::cell::RefCell<crate::utils::scrollbar::ScrollbarMetricsCache>,
     /// Per-draw Spinner/ProgressBar glyph memo slab (borrowed via `RenderContext`).
-    pub(crate) paint_glyph_caches: std::rc::Rc<
-        std::cell::RefCell<crate::backend::ratatui_backend::glyph_paint_cache::PaintGlyphCaches>,
-    >,
+    pub(crate) paint_glyph_caches:
+        std::rc::Rc<std::cell::RefCell<crate::render::glyph_paint_cache::PaintGlyphCaches>>,
     /// Reusable overlay cell snapshot buffer for transparent overlays.
     pub(crate) overlay_bg_snapshot: std::cell::RefCell<Vec<crate::render::buffer::Cell>>,
     /// Live-control requests waiting to be answered on the UI thread.
@@ -372,7 +371,7 @@ pub struct AppRunner<C: Component> {
     /// The latest paint, and what of it the host has not shown.
     pub(crate) presentation: crate::app::presentation::Presentation,
     /// Where the latest draw left its images.
-    pub(crate) images: crate::backend::ratatui_backend::image_target::ImageTarget,
+    pub(crate) images: crate::render::image_target::ImageTarget,
     #[cfg(feature = "terminal-images")]
     graphics_plan_epoch: Option<graphics_plan::GraphicsPresentationEpochs>,
     #[cfg(feature = "terminal-images")]
@@ -1358,7 +1357,7 @@ impl<C: Component> AppRunner<C> {
         };
         self.screen_background
             .resolve(theme)
-            .map(crate::backend::ratatui_backend::common::to_ratatui_style)
+            .map(crate::render::common::to_cell_style)
     }
 
     /// The effective rendering palette derived from the active theme, or `None` when the app has

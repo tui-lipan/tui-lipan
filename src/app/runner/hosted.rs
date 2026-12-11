@@ -17,7 +17,7 @@ use super::{AppRunner, RunnerEvent, SurfaceDriver};
 use crate::Result;
 use crate::app::App;
 use crate::app::context::SurfaceMode;
-use crate::backend::ratatui_backend::terminal_handoff::NoTerminal;
+use crate::backend::terminal_handoff::NoTerminal;
 use crate::callback::CommandWake;
 use crate::clipboard::asking::{AskingClipboard, ClipboardReads};
 use crate::clipboard::{ClipboardError, ClipboardOperation, ClipboardProvider};
@@ -167,8 +167,7 @@ impl<C: Component> HostedApp<C> {
             runner.apply_host_terminal_colors(palette, false);
         }
         // Images are the host's from the start: none is encoded for a terminal.
-        runner.images =
-            crate::backend::ratatui_backend::image_target::ImageTarget::host(profile.cell_size);
+        runner.images = crate::render::image_target::ImageTarget::host(profile.cell_size);
         runner.max_surfaces = profile.max_surfaces.max(1);
         let (columns, rows) = (profile.columns.max(1), profile.rows.max(1));
         runner.mount(Rect {

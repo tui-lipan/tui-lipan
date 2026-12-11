@@ -31,10 +31,10 @@ pub(crate) use script::{execute, parse_script};
 pub use sketch::Sketch;
 pub use slot::UiSnapshotSlot;
 
-use crate::backend::ratatui_backend::capture_render::{
+use crate::core::node::NodeTree;
+use crate::render::capture_render::{
     CaptureInteraction, render_to_captured_frame_with_interaction,
 };
-use crate::core::node::NodeTree;
 use crate::style::Rect;
 
 /// Build a combined visual + semantic UI snapshot from runtime state.

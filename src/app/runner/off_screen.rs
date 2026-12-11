@@ -179,7 +179,7 @@ impl<C: Component> AppRunner<C> {
     /// Focus and pointer state for an off-screen capture.
     pub(crate) fn capture_interaction(
         &self,
-    ) -> crate::backend::ratatui_backend::capture_render::CaptureInteraction<'_> {
+    ) -> crate::render::capture_render::CaptureInteraction<'_> {
         let (drag_preview_node, drag_preview_grab_offset) = match &self.drag.active {
             ActiveDrag::DragDrop(d)
                 if d.started && matches!(d.preview, crate::widgets::DragPreview::Element) =>
@@ -212,7 +212,7 @@ impl<C: Component> AppRunner<C> {
             self.focus.focused,
             static_caret_node,
         );
-        crate::backend::ratatui_backend::capture_render::CaptureInteraction {
+        crate::render::capture_render::CaptureInteraction {
             copy_feedback: Some(&self.copy_feedback),
             focused: self.focus.focused,
             static_caret_node,
@@ -236,9 +236,8 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Full,
         );
-        let _highlight =
-            crate::backend::ratatui_backend::common::push_render_highlight(self.highlight);
-        crate::backend::ratatui_backend::capture_render::render_to_captured_frame_with_interaction(
+        let _highlight = crate::render::common::push_render_highlight(self.highlight);
+        crate::render::capture_render::render_to_captured_frame_with_interaction(
             &self.core.tree,
             bounds,
             self.capture_interaction(),

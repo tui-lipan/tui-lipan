@@ -9,9 +9,9 @@ use crate::widgets::internal::{
 
 #[cfg(feature = "image")]
 fn suspend_image_rendering_for_pan() {
-    crate::backend::ratatui_backend::image_support::suspend_image_rendering_for(
-        std::time::Duration::from_millis(120),
-    );
+    crate::backend::image_support::suspend_image_rendering_for(std::time::Duration::from_millis(
+        120,
+    ));
 }
 
 /// Apply a resolved pan action to a node, emitting `on_pan` when it moves.

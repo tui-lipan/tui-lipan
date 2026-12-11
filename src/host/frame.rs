@@ -6,9 +6,9 @@ use std::sync::Arc;
 use crate::render::buffer::{Buffer, Cell};
 use crate::render::style::Modifier;
 
-use crate::backend::ratatui_backend::common::from_ratatui_color;
 use crate::capture::{CellModifiers, CursorShape};
 use crate::core::node::NodeId;
+use crate::render::common::from_cell_color;
 use crate::style::Color;
 
 use super::ImageScene;
@@ -390,13 +390,13 @@ impl<'a> CellRef<'a> {
     /// Foreground color, as the app or program named it.
     #[inline]
     pub fn fg(&self) -> Color {
-        from_ratatui_color(self.cell.fg)
+        from_cell_color(self.cell.fg)
     }
 
     /// Background color, as the app or program named it.
     #[inline]
     pub fn bg(&self) -> Color {
-        from_ratatui_color(self.cell.bg)
+        from_cell_color(self.cell.bg)
     }
 
     /// Underline color. [`Color::Reset`] is the color of the text.

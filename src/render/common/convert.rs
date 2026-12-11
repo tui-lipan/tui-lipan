@@ -1,0 +1,235 @@
+use crate::render::layout::Rect as RRect;
+use crate::render::primitives::Borders;
+use crate::render::style::{Color as RColor, Modifier as RMod, Style as RStyle};
+use crate::render::text::Span;
+
+use crate::app::ContrastPolicy;
+use crate::style::{Color, Paint, Rect, Style};
+
+use super::colors::{from_cell_color, to_cell_color};
+use super::style_resolve::{current_render_terminal_bg, finalize_style};
+
+pub(crate) fn to_buffer_rect(r: Rect) -> RRect {
+    let x1 = r.x;
+    let y1 = r.y;
+    let x2 = r.x.saturating_add(r.w as i16);
+    let y2 = r.y.saturating_add(r.h as i16);
+
+    let rx1 = x1.max(0);
+    let ry1 = y1.max(0);
+    let rx2 = x2.max(0);
+    let ry2 = y2.max(0);
+
+    RRect {
+        x: rx1 as u16,
+        y: ry1 as u16,
+        width: rx2.saturating_sub(rx1) as u16,
+        height: ry2.saturating_sub(ry1) as u16,
+    }
+}
+
+pub(crate) fn to_cell_style(style: Style) -> RStyle {
+    to_cell_style_with_terminal_bg(style, current_render_terminal_bg().map(from_cell_color))
+}
+
+/// Like [`to_cell_style`] but uses `terminal_bg` as a fallback fg color when
+/// `Color::Transparent` fg could not be resolved to a concrete background (i.e.
+/// the bg is also transparent or unset).  Pass the value from
+/// `RenderContext::terminal_bg` converted via [`from_cell_color`].
+pub(crate) fn to_cell_style_with_terminal_bg(style: Style, terminal_bg: Option<Color>) -> RStyle {
+    let style = finalize_style(style, terminal_bg, ContrastPolicy::Off);
+    let mut out = RStyle::default();
+
+    match style.fg {
+        Some(fg) if fg.is_transparent_sentinel() => {
+            if let Some(tbg) = terminal_bg {
+                let resolved = if let Some(t) = style.fg_transform {
+                    t.apply_paint_with_backdrop(Paint::Solid(tbg), style.bg)
+                } else {
+                    Paint::Solid(tbg)
+                };
+                if let Some(color) = paint_to_cell_fg(resolved, terminal_bg) {
+                    out = out.fg(color);
+                }
+            }
+        }
+        Some(fg) if !fg.is_backdrop_sentinel() => {
+            if let Some(color) = paint_to_cell_fg(fg, style.bg.map(Paint::color).or(terminal_bg)) {
+                out = out.fg(color);
+            }
+        }
+        _ => {}
+    }
+    if let Some(bg) = style.bg
+        && let Some(color) = paint_to_cell_bg(bg, terminal_bg)
+    {
+        out = out.bg(color);
+        out.blends_background = !bg.is_opaque();
+    }
+
+    match style.bold {
+        Some(true) => out = out.add_modifier(RMod::BOLD),
+        Some(false) => out = out.remove_modifier(RMod::BOLD),
+        None => {}
+    }
+
+    match style.dim {
+        Some(true) => out = out.add_modifier(RMod::DIM),
+        Some(false) => out = out.remove_modifier(RMod::DIM),
+        None => {}
+    }
+
+    match style.italic {
+        Some(true) => out = out.add_modifier(RMod::ITALIC),
+        Some(false) => out = out.remove_modifier(RMod::ITALIC),
+        None => {}
+    }
+
+    match style.underline {
+        Some(true) => out = out.add_modifier(RMod::UNDERLINED),
+        Some(false) => out = out.remove_modifier(RMod::UNDERLINED),
+        None => {}
+    }
+
+    match style.reverse {
+        Some(true) => out = out.add_modifier(RMod::REVERSED),
+        Some(false) => out = out.remove_modifier(RMod::REVERSED),
+        None => {}
+    }
+
+    match style.strikethrough {
+        Some(true) => out = out.add_modifier(RMod::CROSSED_OUT),
+        Some(false) => out = out.remove_modifier(RMod::CROSSED_OUT),
+        None => {}
+    }
+
+    if let Some(color) = style.underline_color
+        && let Some(color) = paint_to_cell_fg(color, style.bg.map(Paint::color).or(terminal_bg))
+    {
+        out = out.underline_color(color);
+    }
+
+    out
+}
+
+pub(crate) fn style_paints_bg(style: Style) -> bool {
+    style
+        .resolve_color_transforms()
+        .bg
+        .is_some_and(|bg| !bg.is_transparent_paint() && !bg.is_backdrop_sentinel())
+}
+
+pub(crate) fn style_uses_backdrop_bg(style: Style) -> bool {
+    style
+        .resolve_color_transforms()
+        .bg
+        .is_some_and(Paint::is_backdrop_sentinel)
+}
+
+pub(crate) fn style_has_alpha_paint(style: Style) -> bool {
+    let style = style.resolve_color_transforms();
+    [style.fg, style.bg, style.underline_color]
+        .into_iter()
+        .flatten()
+        .any(|paint| matches!(paint, Paint::Alpha { alpha: 1..=254, .. }))
+}
+
+pub(crate) fn paint_to_cell_bg(paint: Paint, backdrop: Option<Color>) -> Option<RColor> {
+    if paint.is_transparent_paint() || paint.is_backdrop_sentinel() {
+        return None;
+    }
+    match paint {
+        Paint::Solid(color) => Some(to_cell_color(color)),
+        Paint::Alpha { alpha: 255, color } => Some(to_cell_color(color)),
+        Paint::Alpha { .. } => {
+            blend_paint_over_cell(paint, backdrop.map(to_cell_color).unwrap_or(RColor::Reset))
+        }
+        Paint::Animated { .. } => paint_to_cell_bg(paint.resolved(), backdrop),
+    }
+}
+
+pub(crate) fn paint_to_cell_fg(paint: Paint, backdrop: Option<Color>) -> Option<RColor> {
+    if paint.is_transparent_paint() || paint.is_backdrop_sentinel() {
+        return None;
+    }
+    match paint {
+        Paint::Solid(color) => Some(to_cell_color(color)),
+        Paint::Alpha { alpha: 255, color } => Some(to_cell_color(color)),
+        Paint::Alpha { .. } => {
+            blend_paint_over_cell(paint, backdrop.map(to_cell_color).unwrap_or(RColor::Reset))
+        }
+        Paint::Animated { .. } => paint_to_cell_fg(paint.resolved(), backdrop),
+    }
+}
+
+pub(crate) fn blend_paint_over_cell(paint: Paint, backdrop: RColor) -> Option<RColor> {
+    if paint.is_transparent_paint() {
+        return None;
+    }
+    if paint.is_backdrop_sentinel() {
+        return Some(backdrop);
+    }
+    let color = paint.color();
+    if paint.alpha_u8() == 255 {
+        return Some(to_cell_color(color));
+    }
+    let (sr, sg, sb) = color.to_rgb()?;
+    let Some((br, bg, bb)) = from_cell_color(backdrop).to_rgb() else {
+        return Some(to_cell_color(color));
+    };
+    let alpha = paint.alpha();
+    let blend = |src: u8, dst: u8| -> u8 {
+        (src as f32 * alpha + dst as f32 * (1.0 - alpha))
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Some(RColor::Rgb(blend(sr, br), blend(sg, bg), blend(sb, bb)))
+}
+
+pub(crate) fn to_paint_span<'a>(span: &'a crate::style::Span, base_style: Style) -> Span<'a> {
+    let style = base_style.patch(span.style);
+    Span::styled(span.content.as_ref(), to_cell_style(style))
+}
+
+pub(crate) fn richtext_to_spans<'a>(
+    rt: &'a crate::style::RichText,
+    base_style: Style,
+) -> Vec<Span<'a>> {
+    rt.spans
+        .iter()
+        .map(|s| to_paint_span(s, base_style))
+        .collect()
+}
+
+pub(crate) fn calculate_visible_borders(rrect_unclipped: Rect, clip_rect: Option<Rect>) -> Borders {
+    let Some(clip) = clip_rect else {
+        return Borders::ALL;
+    };
+
+    let clipped = rrect_unclipped.intersection(&clip);
+
+    if clipped.is_empty() {
+        return Borders::empty();
+    }
+
+    let full_right = rrect_unclipped.x.saturating_add(rrect_unclipped.w as i16);
+    let full_bottom = rrect_unclipped.y.saturating_add(rrect_unclipped.h as i16);
+    let clip_right = clipped.x.saturating_add(clipped.w as i16);
+    let clip_bottom = clipped.y.saturating_add(clipped.h as i16);
+
+    let mut borders = Borders::empty();
+    if clipped.y == rrect_unclipped.y {
+        borders |= Borders::TOP;
+    }
+    if clip_bottom == full_bottom {
+        borders |= Borders::BOTTOM;
+    }
+    if clipped.x == rrect_unclipped.x {
+        borders |= Borders::LEFT;
+    }
+    if clip_right == full_right {
+        borders |= Borders::RIGHT;
+    }
+
+    borders
+}

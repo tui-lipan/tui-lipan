@@ -194,7 +194,7 @@ fn map_paint_color(paint: Paint, f: impl FnOnce(Color) -> Color) -> Paint {
     }
 }
 
-// Replicates `gradient_sample_t` from the ratatui backend.
+// Replicates `gradient_sample_t` from the shared renderer.
 #[allow(clippy::too_many_arguments)]
 fn gradient_sample_t(
     x: u16,

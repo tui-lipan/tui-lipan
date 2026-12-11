@@ -1,7 +1,7 @@
 //! Dependencies of the cached native presentation plan. Compare complete geometry values so a
 //! layout animation cannot reuse a plan merely because reconciliation kept the same node IDs.
 use crate::app::AppRunner;
-use crate::backend::ratatui_backend::image_support;
+use crate::backend::image_support;
 use crate::core::component::Component;
 use crate::core::element::Key;
 use crate::core::node::NodeId;

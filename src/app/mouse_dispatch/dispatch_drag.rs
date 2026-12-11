@@ -104,9 +104,9 @@ fn mouse_region_drag_threshold_met<C: Component, T: MouseDispatchCtx<C>>(
 
 #[cfg(feature = "image")]
 fn suspend_image_rendering_for_pan() {
-    crate::backend::ratatui_backend::image_support::suspend_image_rendering_for(
-        std::time::Duration::from_millis(120),
-    );
+    crate::backend::image_support::suspend_image_rendering_for(std::time::Duration::from_millis(
+        120,
+    ));
 }
 
 pub(crate) fn mouse_region_drag_event(

@@ -3191,8 +3191,8 @@ fn multiline_answer(i: usize) -> &'static str {
 
 fn multiline_clippy_output(i: usize) -> &'static str {
     const OUTPUTS: [&str; 2] = [
-        "error: this `map_or` can be simplified\n   --> src/backend/ratatui_backend/render.rs:132:14\n    |\n132 |     mouse_pos.map_or(false, |(mx, my)| rect.contains(mx as i16, my as i16))\n    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    |\n    = help: use `is_some_and(...)` instead\n\nerror: could not compile `tui-lipan` (lib) due to previous error",
-        "warning: variable does not need to be mutable\n   --> examples/scroll_view_opencode_repro.rs:420:13\n\nerror[E0716]: temporary value dropped while borrowed\n   --> src/backend/ratatui_backend/renderers/text.rs:216:14\n\nerror: aborting due to 1 previous error; 1 warning emitted",
+        "error: this `map_or` can be simplified\n   --> src/render/tree/mod.rs:132:14\n    |\n132 |     mouse_pos.map_or(false, |(mx, my)| rect.contains(mx as i16, my as i16))\n    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    |\n    = help: use `is_some_and(...)` instead\n\nerror: could not compile `tui-lipan` (lib) due to previous error",
+        "warning: variable does not need to be mutable\n   --> examples/scroll_view_opencode_repro.rs:420:13\n\nerror[E0716]: temporary value dropped while borrowed\n   --> src/render/tree/mod.rs/text.rs:216:14\n\nerror: aborting due to 1 previous error; 1 warning emitted",
     ];
     OUTPUTS[i % OUTPUTS.len()]
 }

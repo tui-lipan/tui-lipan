@@ -11,7 +11,6 @@ use std::ops::{Deref, Range};
 use crate::render::buffer::{Buffer, Cell};
 use crate::render::layout::Position;
 
-use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::core::node::NodeId;
 use crate::host::{
     BackdropChannels, BackdropTransform, CellGrid, Cursor, Damage, ImageScene, PixelPoint,
@@ -19,6 +18,7 @@ use crate::host::{
     SurfaceId, SurfaceShadow,
 };
 use crate::overlay::OverlayId;
+use crate::render::image_target::ImageTarget;
 use crate::style::{Color, Rect};
 #[cfg(feature = "terminal")]
 use crate::widgets::PresentedTerminal;
@@ -911,9 +911,7 @@ impl Presentation {
         cell_size: PixelSize,
         terminal_bg: Option<Color>,
     ) -> Option<RetainedFrame> {
-        use crate::backend::ratatui_backend::common::{
-            apply_color_transforms_to_cell, to_ratatui_color,
-        };
+        use crate::render::common::{apply_color_transforms_to_cell, to_cell_color};
         use crate::style::ColorTransform;
 
         let base = self.frame.as_ref()?;
@@ -921,7 +919,7 @@ impl Presentation {
         let area = flat.cells.area;
         let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
         let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
-        let terminal_bg = terminal_bg.map(to_ratatui_color);
+        let terminal_bg = terminal_bg.map(to_cell_color);
         for overlay in &self.overlays {
             if let Some(backdrop) = overlay.backdrop {
                 let transform = match backdrop {

@@ -2,21 +2,19 @@ use std::cell::{Cell, RefCell};
 use std::io::Write;
 
 use crate::backend::terminal::{exit_style, reset_style};
-use crate::render::buffer::{Buffer, Cell as RatatuiCell, Output};
-use crate::render::style::Color as RatatuiColor;
+use crate::render::buffer::{Buffer, Cell as PaintCell, Output};
+use crate::render::style::Color as CellColor;
 use crossterm::style::{Print, PrintStyledContent};
 use crossterm::{execute, queue};
 
 use crate::Result;
 use crate::app::ContrastPolicy;
-use crate::backend::ratatui_backend::common::to_ratatui_color;
-use crate::backend::ratatui_backend::render::{
-    RenderContext, build_join_index, render as render_tree,
-};
 use crate::core::element::Element;
 use crate::core::node::NodeTree;
 use crate::layout::measure::min_size_constrained;
 use crate::layout::reconcile::reconcile_with_overlays_mode;
+use crate::render::common::to_cell_color;
+use crate::render::tree::{RenderContext, build_join_index, render as render_tree};
 use crate::style::{Color, Rect, Style};
 
 pub(crate) fn render(
@@ -72,7 +70,7 @@ fn render_to_writer(
         overlay_bg_snapshot: &overlay_bg_snapshot,
         join_index: &join_index,
         cursor_position: &cursor_position,
-        terminal_bg: terminal_bg.map(to_ratatui_color),
+        terminal_bg: terminal_bg.map(to_cell_color),
         drag_preview_label: None,
         drag_preview_at_mouse: false,
         drag_preview_snapshot_rect: None,
@@ -149,11 +147,11 @@ fn row_content_end(buffer: &Buffer, y: u16) -> u16 {
     end
 }
 
-fn is_empty_cell(cell: &RatatuiCell) -> bool {
+fn is_empty_cell(cell: &PaintCell) -> bool {
     cell.symbol() == " "
-        && cell.fg == RatatuiColor::Reset
-        && cell.bg == RatatuiColor::Reset
-        && cell.terminal_underline_color() == RatatuiColor::Reset
+        && cell.fg == CellColor::Reset
+        && cell.bg == CellColor::Reset
+        && cell.terminal_underline_color() == CellColor::Reset
         && cell.modifier.is_empty()
 }
 

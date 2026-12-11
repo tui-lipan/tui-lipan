@@ -7697,7 +7697,7 @@ mod tests {
         }
 
         /// A virtual placement plus the placeholder cells that show it - the shape every terminal
-        /// UI toolkit emits, and the one `ratatui_image` writes.
+        /// UI toolkit emits for virtual placements.
         fn placeholders(id: u32, cols: u16, rows: u16, cell: TerminalCellSize) -> Vec<u8> {
             use crate::widgets::terminal::graphics::diacritic;
 

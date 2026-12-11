@@ -22,7 +22,7 @@ pub enum Color {
     ///
     /// Unlike [`Color::Reset`], which selects the terminal's default palette color,
     /// transparent skips setting foreground or background when converting to
-    /// ratatui styles so lower layers show through. For [`crate::style::Style::patch`], a
+    /// cell styles so lower layers show through. For [`crate::style::Style::patch`], a
     /// transparent overlay leaves the resolved base color unchanged for that
     /// channel.
     Transparent,

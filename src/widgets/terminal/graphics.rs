@@ -182,7 +182,7 @@ pub struct TerminalImage {
     placement_lifetime: Option<Arc<()>>,
     placement_identity: ImagePlacementIdentity,
     source_revision: ImageSourceRevision,
-    native: Arc<crate::backend::ratatui_backend::renderers::image::NativeImageLease>,
+    native: Arc<crate::render::renderers::image::NativeImageLease>,
     width: u32,
     height: u32,
     source_hash: u64,
@@ -223,7 +223,7 @@ struct DeferredDecode {
 #[derive(Clone)]
 enum ImageSource {
     File {
-        input: Arc<crate::backend::ratatui_backend::file_frame::FilePixels>,
+        input: Arc<crate::backend::file_frame::FilePixels>,
         decoded: Arc<std::sync::OnceLock<Option<Arc<DynamicImage>>>>,
     },
     Decoded(Arc<DynamicImage>),
@@ -326,9 +326,7 @@ impl TerminalImage {
         }
     }
 
-    pub(crate) fn file_pixels(
-        &self,
-    ) -> Option<&Arc<crate::backend::ratatui_backend::file_frame::FilePixels>> {
+    pub(crate) fn file_pixels(&self) -> Option<&Arc<crate::backend::file_frame::FilePixels>> {
         match &self.source {
             ImageSource::File { input, .. } => Some(input),
             _ => None,
@@ -346,9 +344,7 @@ impl TerminalImage {
     }
 
     #[cfg(test)]
-    pub(crate) fn native_lease(
-        &self,
-    ) -> Arc<crate::backend::ratatui_backend::renderers::image::NativeImageLease> {
+    pub(crate) fn native_lease(&self) -> Arc<crate::render::renderers::image::NativeImageLease> {
         Arc::clone(&self.native)
     }
 
@@ -929,7 +925,7 @@ pub(super) struct GraphicsCommand {
     delete_safe: bool,
 }
 
-type FilePixels = crate::backend::ratatui_backend::file_frame::FilePixels;
+type FilePixels = crate::backend::file_frame::FilePixels;
 
 /// The pixels downstream readers hold for one image, so a relay can send only what a replacement
 /// changes. Cheap to take: it shares the stored image's buffers.
@@ -979,7 +975,7 @@ impl RelayBase {
 /// preparation off the screen's thread.
 #[derive(Clone, Debug)]
 pub(super) struct MediaFiles {
-    pool: Arc<crate::backend::ratatui_backend::file_frame::SnapshotPool>,
+    pool: Arc<crate::backend::file_frame::SnapshotPool>,
     budget: usize,
 }
 
@@ -1617,8 +1613,8 @@ fn base64_symbol_value(symbol: u8) -> u8 {
 
 // ─── Unicode placeholders ────────────────────────────────────────────────────
 
-use crate::backend::ratatui_backend::image_support::kitty::diacritic_value;
-pub(crate) use crate::backend::ratatui_backend::image_support::kitty::{PLACEHOLDER, diacritic};
+use crate::backend::image_support::kitty::diacritic_value;
+pub(crate) use crate::backend::image_support::kitty::{PLACEHOLDER, diacritic};
 
 /// One placeholder cell, as read off the grid.
 #[derive(Clone, Copy, Debug)]
@@ -2064,7 +2060,7 @@ pub(super) struct TerminalGraphics {
     clock: u64,
     storage_enabled: bool,
     file_storage_enabled: bool,
-    file_pool: Arc<crate::backend::ratatui_backend::file_frame::SnapshotPool>,
+    file_pool: Arc<crate::backend::file_frame::SnapshotPool>,
     media: GraphicsMediaPolicy,
     /// Counts transmissions that named their pixels rather than carrying them. See
     /// [`TerminalGraphics::named_source_identity`].
@@ -2097,11 +2093,9 @@ impl Default for TerminalGraphics {
             clock: 0,
             storage_enabled: true,
             file_storage_enabled: false,
-            file_pool: Arc::new(
-                crate::backend::ratatui_backend::file_frame::SnapshotPool::new(
-                    DEFAULT_IMAGE_BUDGET_BYTES,
-                ),
-            ),
+            file_pool: Arc::new(crate::backend::file_frame::SnapshotPool::new(
+                DEFAULT_IMAGE_BUDGET_BYTES,
+            )),
             media: GraphicsMediaPolicy::default(),
             source_serial: 0,
             next_incarnation: 0,
@@ -2225,8 +2219,7 @@ impl TerminalGraphics {
     }
 
     fn replace_file_pool(&mut self) {
-        self.file_pool =
-            Arc::new(crate::backend::ratatui_backend::file_frame::SnapshotPool::new(self.budget));
+        self.file_pool = Arc::new(crate::backend::file_frame::SnapshotPool::new(self.budget));
     }
 
     /// Drop everything, for `RIS` or a screen reset.
@@ -2835,10 +2828,7 @@ impl TerminalGraphics {
         &self,
         command: &GraphicsCommand,
         payload: &[u8],
-    ) -> Option<(
-        crate::backend::ratatui_backend::file_frame::FilePixels,
-        usize,
-    )> {
+    ) -> Option<(crate::backend::file_frame::FilePixels, usize)> {
         if !self.file_storage_enabled
             || command.medium != GraphicsMedium::File
             || !self.media.allows(command.medium)
@@ -4967,10 +4957,8 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn the_named_frame_sequences_this_writes_to_a_host_are_the_ones_it_reads() {
-        use crate::backend::ratatui_backend::renderers::image::kitty_transmit_shared_memory;
-        use crate::backend::ratatui_backend::shared_frame::{
-            Medium, SharedFrame, kitty_frame_probe,
-        };
+        use crate::backend::shared_frame::{Medium, SharedFrame, kitty_frame_probe};
+        use crate::render::renderers::image::kitty_transmit_shared_memory;
 
         for medium in [Medium::SharedMemory, Medium::TempFile] {
             let (mut probe_frame, query) = kitty_frame_probe(300, medium).expect("probe frame");
@@ -5021,7 +5009,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_abandons_an_unfinished_direct_run() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut graphics = TerminalGraphics::default();
         let mut scanner = GraphicsScanner::default();
@@ -5052,7 +5040,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_ends_a_discarded_run() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut graphics = TerminalGraphics::default();
         let mut scanner = GraphicsScanner::default();
@@ -5082,7 +5070,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_ignores_the_chunking_flag() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut frame = SharedFrame::write(&[0x40u8; 3 * 4 * 2]).expect("frame");
         let name = BASE64.encode(frame.name());
@@ -5284,7 +5272,7 @@ mod tests {
         let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder.write_all(&pixels).unwrap();
         let compressed = encoder.finish().unwrap();
-        let wire = crate::backend::ratatui_backend::renderers::image::kitty_transmit_compressed_for(
+        let wire = crate::render::renderers::image::kitty_transmit_compressed_for(
             &compressed,
             30,
             40,

@@ -11,7 +11,7 @@ use crate::render::buffer::Buffer;
 use crate::render::layout::Position;
 use crate::render::style::Color as RColor;
 
-use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
+use crate::render::decorations::clear_modifiers;
 
 use super::raster::{SmearPaint, mix, rgb, under};
 use super::{CaretOwnerId, CursorTrailParticles, Vec2};
