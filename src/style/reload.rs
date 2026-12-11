@@ -1253,12 +1253,13 @@ impl WatchPlan {
         plan
     }
 
-    /// Watch `path`, following a symlink at every component.
+    /// Watch `path`, resolving symlinks from left to right, including the final component.
     ///
-    /// A theme file may be a symlink whose target lives under another symlink
-    /// (`themes/app.toml -> state/current/theme/app.toml`, and `state/current ->
-    /// generation-1`). Replacing `current` only notifies the directory that contains
-    /// that link, so each symlink's parent is watched, not only the file's immediate parent.
+    /// `read_link` on the whole path follows ancestor symlinks in the kernel, so a
+    /// theme file that is itself a symlink (`generation/theme/app.toml -> /store/.../app.toml`
+    /// under `state/current -> generation`) would skip `current`. Walking components
+    /// in order records each link before following it. Replacing `current` notifies
+    /// the directory that contains that link.
     fn follow(&mut self, seen: &mut HashSet<PathBuf>, path: &Path, hops: usize) {
         if hops > MAX_SYMLINK_HOPS {
             return;
@@ -1274,18 +1275,11 @@ impl WatchPlan {
             self.record_entry(parent);
         }
 
-        if let Ok(link_target) = std::fs::read_link(&path) {
-            self.follow(seen, &resolve_link_target(&path, &link_target), hops + 1);
-            return;
-        }
-
         let mut prefix = PathBuf::new();
         let components: Vec<std::path::Component<'_>> = path.components().collect();
         for (index, component) in components.iter().enumerate() {
             prefix.push(component.as_os_str());
-            if !matches!(component, std::path::Component::Normal(_))
-                || index + 1 == components.len()
-            {
+            if !matches!(component, std::path::Component::Normal(_)) {
                 continue;
             }
             let Ok(link_target) = std::fs::read_link(&prefix) else {
@@ -1394,8 +1388,9 @@ type ThemeFileLoader = dyn Fn(&Path) -> crate::Result<Theme>;
 /// File watcher that emits updated [`Theme`] values on relevant file changes.
 ///
 /// Handles in-place writes, atomic replacements, symlink target changes, parent directory
-/// swaps, and replacement of a symlinked ancestor directory. Coalesces bursts of filesystem
-/// events with a trailing-edge debounce, re-establishes watches when symlink chains or parent
+/// swaps, and replacement of a symlinked ancestor directory. Ancestor links are recorded
+/// even when the theme file is also a symlink. Coalesces bursts of filesystem events with
+/// a trailing-edge debounce, re-establishes watches when symlink chains or parent
 /// directories change, and tolerates brief missing/empty states during incomplete updates.
 pub struct ThemeWatcher {
     watcher: RefCell<notify::RecommendedWatcher>,
@@ -2317,19 +2312,19 @@ ansi = ["#000000", "#ff0000"]
         let state_dir = dir.join("state");
         let generation_1 = state_dir.join("generation-1").join("theme");
         let generation_2 = state_dir.join("generation-2").join("theme");
+        // Palettes sit outside `state/` so watching that directory means the
+        // ancestor symlink was found, not the palette's own parent.
+        let palettes = dir.join("palettes");
         fs::create_dir_all(&themes_dir).expect("themes dir");
         fs::create_dir_all(&generation_1).expect("generation 1");
         fs::create_dir_all(&generation_2).expect("generation 2");
-        fs::write(
-            generation_1.join("rozi.toml"),
-            "[accent]\nfg = \"#112233\"\n",
-        )
-        .expect("generation 1 theme");
-        fs::write(
-            generation_2.join("rozi.toml"),
-            "[accent]\nfg = \"#abcdef\"\n",
-        )
-        .expect("generation 2 theme");
+        fs::create_dir_all(&palettes).expect("palettes dir");
+        let palette_1 = palettes.join("one.toml");
+        let palette_2 = palettes.join("two.toml");
+        fs::write(&palette_1, "[accent]\nfg = \"#112233\"\n").expect("generation 1 palette");
+        fs::write(&palette_2, "[accent]\nfg = \"#abcdef\"\n").expect("generation 2 palette");
+        symlink(&palette_1, generation_1.join("rozi.toml")).expect("generation 1 theme link");
+        symlink(&palette_2, generation_2.join("rozi.toml")).expect("generation 2 theme link");
 
         let current = state_dir.join("current");
         symlink("generation-1", &current).expect("current generation symlink");
