@@ -17,6 +17,16 @@ use crate::widgets::{
     List, ListHoverEvent, ListItem, ListItemGutter, Popover, PopoverOffset, PopoverPlacement,
 };
 
+/// Where a structured context menu draws checkmarks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CheckPlacement {
+    /// Use the leading icon gutter. A checked-state entry takes precedence over its icon.
+    #[default]
+    Leading,
+    /// Use the trailing indicator column shared with submenu arrows. Icons stay on the left.
+    Trailing,
+}
+
 /// A structured entry inside a [`ContextMenu`], supporting actions, cascading submenus,
 /// horizontal separators, and non-selectable headers.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,8 +52,7 @@ pub struct ContextMenuItem {
     pub icon: Option<Span>,
     /// Optional right-aligned detail or shortcut hint.
     pub detail: Option<Arc<str>>,
-    /// Optional check state rendered in the gutter column (`Some(true)` draws the check symbol,
-    /// `Some(false)` reserves an aligned blank gutter slot).
+    /// Optional check state (`Some(true)` draws the check symbol, `Some(false)` reserves its space).
     pub checked: Option<bool>,
     /// Whether this action is destructive (styled with [`ContextMenu::destructive_style`]).
     pub destructive: bool,
@@ -317,6 +326,7 @@ pub struct ContextMenu {
     submenu_delay: Duration,
     check_symbol: Arc<str>,
     check_style: Option<Style>,
+    check_placement: CheckPlacement,
     scrollbar: bool,
     scrollbar_config: ScrollbarConfig,
 }
@@ -380,6 +390,7 @@ impl ContextMenu {
             submenu_delay: Duration::ZERO,
             check_symbol: "✓".into(),
             check_style: None,
+            check_placement: CheckPlacement::Leading,
             scrollbar: false,
             scrollbar_config: ScrollbarConfig::default(),
         }
@@ -740,6 +751,14 @@ impl ContextMenu {
         self
     }
 
+    /// Place checkmarks in the leading gutter (default) or after the right-aligned detail.
+    ///
+    /// Applies to structured entries at every submenu level.
+    pub fn check_placement(mut self, placement: CheckPlacement) -> Self {
+        self.check_placement = placement;
+        self
+    }
+
     /// Enable a scrollbar.
     pub fn scrollbar(mut self, scrollbar: bool) -> Self {
         self.scrollbar = scrollbar;
@@ -803,6 +822,7 @@ impl From<ContextMenu> for Element {
                 submenu_delay: menu.submenu_delay,
                 check_symbol: menu.check_symbol,
                 check_style: menu.check_style,
+                check_placement: menu.check_placement,
                 scrollbar: menu.scrollbar,
                 scrollbar_config: menu.scrollbar_config,
             };
@@ -970,6 +990,7 @@ struct MenuRenderConfig {
     submenu_delay: Duration,
     check_symbol: Arc<str>,
     check_style: Option<Style>,
+    check_placement: CheckPlacement,
     scrollbar: bool,
     scrollbar_config: ScrollbarConfig,
 }
@@ -1403,11 +1424,15 @@ fn render_menu_level(
     let selected = level_state.and_then(|level| level.selected);
     let open_child = level_state.and_then(|level| level.open_child);
 
+    let leading_checks = cfg.check_placement == CheckPlacement::Leading;
     let has_gutter = entries.iter().any(|entry| match entry {
-        ContextMenuEntry::Action(item) => item.checked.is_some() || item.icon.is_some(),
+        ContextMenuEntry::Action(item) => {
+            (leading_checks && item.checked.is_some()) || item.icon.is_some()
+        }
         ContextMenuEntry::Submenu(sub) => sub.icon.is_some(),
         ContextMenuEntry::Separator | ContextMenuEntry::Header(_) => false,
     });
+    let indicator_width = trailing_indicator_width(entries, cfg);
     let gutter_left_pad = if has_gutter {
         cfg.item_horizontal_padding.left
     } else {
@@ -1431,13 +1456,14 @@ fn render_menu_level(
                 cfg,
                 theme,
                 gutter_left_pad,
+                indicator_width,
                 selected == Some(index),
                 open_child == Some(index),
             )
         })
         .collect();
 
-    let level_width = resolve_level_width(entries, cfg);
+    let level_width = resolve_level_width(entries, &items, cfg);
     let width_length = match cfg.width {
         Some(length) if depth == 0 => length,
         _ => Length::Px(level_width),
@@ -1596,11 +1622,89 @@ fn gutter_with_left_pad(left_pad: u16, span: Span) -> ListItemGutter {
     }
 }
 
+fn trailing_indicator_width(entries: &[ContextMenuEntry], cfg: &MenuRenderConfig) -> usize {
+    if cfg.check_placement == CheckPlacement::Leading
+        || !entries
+            .iter()
+            .any(|entry| matches!(entry, ContextMenuEntry::Action(item) if item.checked.is_some()))
+    {
+        return 0;
+    }
+
+    let check_width = UnicodeWidthStr::width(cfg.check_symbol.as_ref()).max(1);
+    if entries
+        .iter()
+        .any(|entry| matches!(entry, ContextMenuEntry::Submenu(_)))
+    {
+        check_width.max(UnicodeWidthStr::width(cfg.submenu_indicator.as_ref()))
+    } else {
+        check_width
+    }
+}
+
+fn append_indicator(description: &mut Vec<Span>, width: usize, glyph: &Arc<str>, style: Style) {
+    let padding = width.saturating_sub(UnicodeWidthStr::width(glyph.as_ref()));
+    if padding > 0 {
+        description.push(Span::new(" ".repeat(padding)));
+    }
+    description.push(
+        Span::new(glyph.clone())
+            .style(style)
+            .row_style_policy(RowStylePolicy::PreserveForeground),
+    );
+}
+
+fn with_action_description(
+    mut row: ListItem,
+    item: &ContextMenuItem,
+    cfg: &MenuRenderConfig,
+    indicator_width: usize,
+    detail_style: Style,
+    check_style: Style,
+) -> ListItem {
+    let mut spans = Vec::new();
+    if let Some(detail) = &item.detail {
+        spans.push(
+            Span::new(detail.clone())
+                .style(detail_style)
+                .row_style_policy(RowStylePolicy::PreserveForeground),
+        );
+    }
+
+    if indicator_width > 0 && (item.checked.is_some() || !spans.is_empty()) {
+        if item
+            .detail
+            .as_ref()
+            .is_some_and(|detail| !detail.is_empty())
+            && cfg.detail_gap > 0
+        {
+            spans.push(Span::new(" ".repeat(usize::from(cfg.detail_gap))));
+        }
+        if item.checked == Some(true) {
+            append_indicator(&mut spans, indicator_width, &cfg.check_symbol, check_style);
+        } else {
+            spans.push(Span::new(" ".repeat(indicator_width)));
+        }
+    }
+
+    if spans.is_empty() {
+        row
+    } else {
+        if cfg.check_placement == CheckPlacement::Trailing {
+            // Drop the shortcut and its padding before sacrificing the label or the checkmark.
+            row = row.primary_description_fallback_suffix(usize::from(item.checked == Some(true)));
+        }
+        row.description_spans(spans)
+            .primary_description_gap(cfg.detail_gap)
+    }
+}
+
 fn entry_to_list_item(
     entry: &ContextMenuEntry,
     cfg: &MenuRenderConfig,
     theme: &crate::style::Theme,
     gutter_left_pad: u16,
+    indicator_width: usize,
     active: bool,
     submenu_open: bool,
 ) -> ListItem {
@@ -1675,7 +1779,9 @@ fn entry_to_list_item(
             if item.disabled {
                 list_item = list_item.disabled(true);
             }
-            if let Some(checked) = item.checked {
+            if let Some(checked) = item.checked
+                && cfg.check_placement == CheckPlacement::Leading
+            {
                 let check_style = if item.disabled {
                     muted_style
                 } else {
@@ -1712,18 +1818,24 @@ fn entry_to_list_item(
                         .row_style_policy(RowStylePolicy::PreserveForeground),
                 ));
             }
-            if let Some(detail) = &item.detail {
-                let style = if item.disabled {
-                    muted_style
-                } else {
-                    detail_style
-                };
-                list_item = list_item
-                    .description_spans([Span::new(detail.clone())
-                        .style(style)
-                        .row_style_policy(RowStylePolicy::PreserveForeground)])
-                    .primary_description_gap(cfg.detail_gap);
-            }
+            let (detail_style, check_style) = if item.disabled {
+                (muted_style, muted_style)
+            } else {
+                (
+                    detail_style,
+                    cfg.check_style
+                        .or(active_detail)
+                        .unwrap_or(base_label_style),
+                )
+            };
+            let list_item = with_action_description(
+                list_item,
+                item,
+                cfg,
+                indicator_width,
+                detail_style,
+                check_style,
+            );
             list_item.with_semantic(ListItemSemantic {
                 role: Some(SemanticRole::MenuItem),
                 name: Some(item.label.clone()),
@@ -1754,12 +1866,20 @@ fn entry_to_list_item(
             } else {
                 active_detail.unwrap_or(cfg.submenu_indicator_style.unwrap_or(detail_style))
             };
+            let mut description = Vec::new();
+            append_indicator(
+                &mut description,
+                indicator_width,
+                &cfg.submenu_indicator,
+                chevron_style,
+            );
             let mut list_item =
                 ListItem::from_spans([Span::new(sub.label.clone()).style(label_style)])
-                    .description_spans([Span::new(cfg.submenu_indicator.clone())
-                        .style(chevron_style)
-                        .row_style_policy(RowStylePolicy::PreserveForeground)])
+                    .description_spans(description)
                     .primary_description_gap(cfg.detail_gap);
+            if cfg.check_placement == CheckPlacement::Trailing {
+                list_item = list_item.primary_description_fallback_suffix(1);
+            }
             if disabled {
                 list_item = list_item.disabled(true);
             }
@@ -1789,14 +1909,17 @@ fn entry_to_list_item(
     }
 }
 
-fn resolve_level_width(entries: &[ContextMenuEntry], cfg: &MenuRenderConfig) -> u16 {
+fn resolve_level_width(
+    entries: &[ContextMenuEntry],
+    items: &[ListItem],
+    cfg: &MenuRenderConfig,
+) -> u16 {
     let check_w = UnicodeWidthStr::width(cfg.check_symbol.as_ref()).max(1);
-    let chevron_w = UnicodeWidthStr::width(cfg.submenu_indicator.as_ref());
     let gutter_w = entries
         .iter()
         .map(|entry| match entry {
             ContextMenuEntry::Action(item) => {
-                if item.checked.is_some() {
+                if cfg.check_placement == CheckPlacement::Leading && item.checked.is_some() {
                     check_w
                 } else if let Some(icon) = &item.icon {
                     UnicodeWidthStr::width(icon.content.as_ref())
@@ -1829,27 +1952,28 @@ fn resolve_level_width(entries: &[ContextMenuEntry], cfg: &MenuRenderConfig) -> 
     let row_pad = usize::from(cfg.item_horizontal_padding.horizontal());
     let header_pad = usize::from(cfg.header_horizontal_padding.horizontal());
     let mut content_w = 0usize;
-    for entry in entries {
-        let w = match entry {
-            ContextMenuEntry::Separator => 0,
-            ContextMenuEntry::Header(label) => header_pad + UnicodeWidthStr::width(label.as_ref()),
-            ContextMenuEntry::Action(item) => {
-                let label_w = UnicodeWidthStr::width(item.label.as_ref());
-                let detail_w = item.detail.as_deref().map_or(0, |detail| {
-                    usize::from(cfg.detail_gap) + UnicodeWidthStr::width(detail)
-                });
-                row_pad + symbol_w + gutter_total + label_w + detail_w
+    for (entry, item) in entries.iter().zip(items) {
+        let label = match entry {
+            ContextMenuEntry::Separator => continue,
+            ContextMenuEntry::Header(label) => {
+                content_w = content_w.max(header_pad + UnicodeWidthStr::width(label.as_ref()));
+                continue;
             }
-            ContextMenuEntry::Submenu(sub) => {
-                let label_w = UnicodeWidthStr::width(sub.label.as_ref());
-                row_pad
-                    + symbol_w
-                    + gutter_total
-                    + label_w
-                    + usize::from(cfg.detail_gap)
-                    + chevron_w
-            }
+            ContextMenuEntry::Action(action) => &action.label,
+            ContextMenuEntry::Submenu(sub) => &sub.label,
         };
+        let detail_w = if item.description_spans.is_empty() {
+            0
+        } else {
+            usize::from(cfg.detail_gap)
+                + item
+                    .description_spans
+                    .iter()
+                    .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+                    .sum::<usize>()
+        };
+        let w =
+            row_pad + symbol_w + gutter_total + UnicodeWidthStr::width(label.as_ref()) + detail_w;
         content_w = content_w.max(w);
     }
 

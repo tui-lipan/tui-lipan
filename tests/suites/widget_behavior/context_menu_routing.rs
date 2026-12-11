@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 use tui_lipan::core::event::{MouseButton, MouseKind};
-use tui_lipan::{TestBackend, prelude::*};
+use tui_lipan::{CheckPlacement, TestBackend, prelude::*};
 
 #[derive(Clone, Default)]
 struct Menus(Rc<RefCell<Vec<String>>>);
@@ -641,6 +641,115 @@ fn selection_caps_wrap_the_whole_highlighted_entry_at_every_level() {
     backend.render();
     let text = backend.capture_frame().plain_text();
     assert!(capped(&text, "SubItem in a submenu"), "{text}");
+}
+
+struct TrailingCheckMenu;
+
+impl Component for TrailingCheckMenu {
+    type Properties = ();
+    type State = bool;
+    type Message = ();
+
+    fn create_state(&self, _: &()) -> bool {
+        true
+    }
+
+    fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+        ctx.state = !ctx.state;
+        Update::render()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        ContextMenu::new(Text::new("Host"))
+            .open(true)
+            .anchor(Some((2, 2)))
+            .check_placement(CheckPlacement::Trailing)
+            .symbol_column(true)
+            .selection_symbol(Some("("))
+            .selection_symbol_right(Some(")"))
+            .unselected_symbol(Some(""))
+            .item_horizontal_padding((0, 1))
+            .entries([
+                ContextMenuEntry::action("sync", "Synchronize")
+                    .detail("Alt+Shift+S")
+                    .checked(ctx.state),
+                ContextMenuEntry::action("rename", "Rename").detail("Alt+R"),
+                ContextMenuEntry::submenu(
+                    "layout",
+                    "Layout",
+                    [ContextMenuEntry::action("tile", "Tile")
+                        .icon("*")
+                        .checked(true)
+                        .disabled(true)],
+                ),
+            ])
+            .into()
+    }
+}
+
+#[test]
+fn trailing_checks_keep_labels_aligned_and_share_the_submenu_indicator_column() {
+    let mut backend = TestBackend::new(TrailingCheckMenu);
+    backend.render();
+    let before = backend.capture_frame().plain_text();
+    let sync = before
+        .lines()
+        .find(|line| line.contains("Synchronize"))
+        .unwrap();
+    let rename = before.lines().find(|line| line.contains("Rename")).unwrap();
+    let layout = before.lines().find(|line| line.contains("Layout")).unwrap();
+    assert_eq!(sync.find("Synchronize"), rename.find("Rename"), "{before}");
+    assert_eq!(rename.find("Rename"), layout.find("Layout"), "{before}");
+    assert!(sync.contains("Alt+Shift+S  ✓"), "{before}");
+    assert_eq!(sync.find('✓'), layout.find('›'), "{before}");
+    assert_eq!(sync.rfind("+S"), rename.find("+R"), "{before}");
+
+    backend.dispatch(()).unwrap();
+    backend.render();
+    let after = backend.capture_frame().plain_text();
+    assert_eq!(before.replace('✓', " "), after);
+
+    for code in [KeyCode::Down, KeyCode::Down, KeyCode::Right] {
+        backend
+            .send_key(KeyEvent::new(code, KeyMods::NONE))
+            .unwrap();
+    }
+    backend.render();
+    let frame = backend.capture_frame().plain_text();
+    let child = frame.lines().find(|line| line.contains("Tile")).unwrap();
+    assert!(child.contains("* Tile") && child.contains('✓'), "{frame}");
+}
+
+#[test]
+fn narrow_trailing_check_menu_preserves_label_before_indicator_and_shortcut() {
+    let mut backend = TestBackend::new(TrailingCheckMenu);
+    for (width, indicator_fits) in [(18, true), (16, false)] {
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: 12,
+        });
+        backend.render();
+        let frame = backend.capture_frame().plain_text();
+        let action = frame
+            .lines()
+            .find_map(|line| line.split_once("(Synchronize"))
+            .map(|(_, tail)| tail)
+            .unwrap_or_else(|| panic!("action label must remain readable:\n{frame}"));
+        let indicator = action.trim_end_matches([')', '│', ' ']).trim_start();
+        assert_eq!(indicator, if indicator_fits { "✓" } else { "" }, "{frame}");
+        assert!(
+            frame.contains("Rename") && !frame.contains("Alt+R"),
+            "{frame}"
+        );
+        assert!(
+            frame
+                .lines()
+                .any(|line| line.contains("Layout") && line.contains('›')),
+            "{frame}"
+        );
+    }
 }
 
 #[test]

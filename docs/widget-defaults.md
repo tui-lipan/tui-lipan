@@ -1590,5 +1590,6 @@ Source: `src/widgets/context_menu.rs` (`ContextMenu`).
 | `submenu_delay` | `Duration::ZERO` |
 | `check_symbol` | `"✓".into()` |
 | `check_style` | `None` |
+| `check_placement` | `CheckPlacement::Leading` |
 | `scrollbar` | `false` |
 | `scrollbar_config` | `ScrollbarConfig::default()` |

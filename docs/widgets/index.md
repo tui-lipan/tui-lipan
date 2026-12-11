@@ -130,7 +130,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Accordion` | Collapsible sections |
 | `CommandPalette` | Modal command palette backed by the runtime command registry |
 | `SearchPalette` | Fuzzy search palette with optional grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, result context menus |
-| `ContextMenu` | Right-click menu |
+| `ContextMenu` | Right-click menu with optional trailing checkmarks |
 
 ## Tabs → [tabs.md](tabs.md)
 

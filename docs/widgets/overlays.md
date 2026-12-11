@@ -1037,8 +1037,12 @@ A popup menu backed by `Popover` + `List`. Typically triggered by right-click or
 | `submenu_delay` | `Duration` | `0ms` | Wait before hovering a submenu row opens it (keyboard and clicks open immediately) |
 | `check_symbol` | `impl Into<Arc<str>>` | `"✓"` | Checked radio/toggle glyph |
 | `check_style` | `Style` | label style | Check glyph style |
+| `check_placement` | [`CheckPlacement`](../enums.md#checkplacement) | `Leading` | Draw checks in the icon gutter or use `Trailing` to place them after shortcut details, in the same column as submenu arrows. Applies to every submenu level. |
 | `scrollbar` | `bool` | `false` | Show scrollbar |
 | `scrollbar_config` | `ScrollbarConfig` | default | Scrollbar configuration |
+
+With trailing checkmarks, narrow menus drop shortcut details first. Checkmarks and submenu arrows
+stay visible when they fit beside the full action label.
 
 ```rust
 ContextMenu::new(
