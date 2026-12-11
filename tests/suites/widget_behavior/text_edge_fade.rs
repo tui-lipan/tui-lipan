@@ -335,7 +335,7 @@ fn custom_label_effect_receives_unclipped_bounds_and_overflow() {
             assert_eq!(overflow.hidden_end, 4);
             assert_eq!(ctx.bounds.w, 8);
             if ctx.x == ctx.bounds.x + 5 {
-                cell.fg = TerminalColor::Red;
+                cell.set_fg(TerminalColor::Red);
             }
         }
     }

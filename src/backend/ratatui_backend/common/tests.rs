@@ -713,9 +713,9 @@ fn channel_restriction_wraps_prepared_custom_effects() {
 
     impl crate::style::PreparedCellEffect for Prepared {
         fn apply(&self, cell: &mut crate::style::EffectCell, _ctx: &crate::style::EffectContext) {
-            cell.set_symbol("X");
-            cell.fg = RColor::Red;
-            cell.bg = RColor::Blue;
+            cell.set_symbol("X")
+                .set_fg(crate::style::TerminalColor::Red)
+                .set_bg(crate::style::TerminalColor::Blue);
         }
     }
 

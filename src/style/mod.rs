@@ -11,6 +11,7 @@ mod document_baking;
 mod edge_fade;
 /// Scalar amounts for render-time color transforms, fixed or late-bound.
 pub mod effect_amount;
+mod effect_cell;
 /// Visual post-processing effect model types.
 pub mod effects;
 /// Geometric primitives (Rect, Padding, Edge).

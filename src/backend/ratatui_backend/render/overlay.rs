@@ -378,7 +378,7 @@ pub(crate) fn restore_fully_transparent_animated(
     for dy in 0..snapshot.rect().height {
         for dx in 0..snapshot.rect().width {
             let index = dy as usize * snapshot.rect().width as usize + dx as usize;
-            let saved = &snapshot.cells()[index];
+            let saved = snapshot.cell(index);
             let x = snapshot.rect().x + dx;
             let y = snapshot.rect().y + dy;
             let Some(cell) = buf.cell_mut((x, y)) else {

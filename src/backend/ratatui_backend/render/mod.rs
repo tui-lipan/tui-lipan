@@ -1359,7 +1359,12 @@ fn effect_scope_image_mask(
     let ctx = crate::style::EffectPrepareContext::new(rect)
         .with_phase(state.ctx.effect_phase)
         .with_elapsed(crate::animation::registry::render_elapsed())
-        .with_terminal_bg(state.ctx.terminal_bg);
+        .with_terminal_bg(
+            state
+                .ctx
+                .terminal_bg
+                .map(crate::style::TerminalColor::from_ratatui),
+        );
     let holes = crate::backend::ratatui_backend::renderers::image_effects::image_mask_holes(
         &scope.effects,
         ctx,

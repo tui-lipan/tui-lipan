@@ -99,8 +99,8 @@ fn blend_into(cell: &mut EffectCell, backdrop: &EffectCell, alpha: f32) {
     if alpha < 0.5 {
         *cell = backdrop.clone();
     }
-    cell.set_fg(mix(backdrop.fg, incoming.fg, alpha));
-    cell.set_bg(mix(backdrop.bg, incoming.bg, alpha));
+    cell.set_fg(mix(backdrop.fg(), incoming.fg(), alpha));
+    cell.set_bg(mix(backdrop.bg(), incoming.bg(), alpha));
 }
 
 fn mix(from: TerminalColor, to: TerminalColor, t: f32) -> TerminalColor {

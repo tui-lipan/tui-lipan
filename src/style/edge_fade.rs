@@ -1,9 +1,10 @@
-use ratatui::style::Modifier;
+use ratatui::buffer::Cell;
+use ratatui::style::{Color as RColor, Modifier};
 
 use crate::animation::Easing;
 use crate::backend::ratatui_backend::common::{from_ratatui_color, to_ratatui_color};
 
-use super::{Color, EffectAmount, EffectCell, EffectContext, TerminalColor, VisualEffect};
+use super::{Color, EffectAmount, EffectContext, TerminalColor, VisualEffect};
 
 /// Selects which edges receive the configured fade width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -177,7 +178,7 @@ impl EdgeFade {
             }
     }
 
-    pub(crate) fn apply(&self, cell: &mut EffectCell, ctx: &EffectContext) {
+    pub(crate) fn apply(&self, cell: &mut Cell, ctx: &EffectContext) {
         let amount = self.amount(ctx);
         if amount <= 0.0 {
             return;
@@ -190,20 +191,20 @@ impl EdgeFade {
         };
         // The probed terminal background resolves SGR 49, which supplies the
         // displayed foreground on a reversed cell. SGR 39 is a different color.
-        let terminal_bg = ctx.terminal_bg.unwrap_or(TerminalColor::Reset);
-        let source = if reversed && *foreground == TerminalColor::Reset {
+        let terminal_bg = ctx
+            .terminal_bg
+            .map_or(RColor::Reset, TerminalColor::to_ratatui);
+        let source = if reversed && *foreground == RColor::Reset {
             terminal_bg
         } else {
             *foreground
         };
         let target = match self.target {
             FadeTarget::Color(color) => to_ratatui_color(color),
-            FadeTarget::CellBackground if !reversed && background == TerminalColor::Reset => {
-                terminal_bg
-            }
+            FadeTarget::CellBackground if !reversed && background == RColor::Reset => terminal_bg,
             FadeTarget::CellBackground => background,
         };
-        if source == TerminalColor::Reset || target == TerminalColor::Reset {
+        if source == RColor::Reset || target == RColor::Reset {
             cell.modifier.insert(Modifier::DIM);
         } else {
             *foreground = to_ratatui_color(

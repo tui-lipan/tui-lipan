@@ -465,11 +465,11 @@ struct ShowItemCoordinates;
 
 impl CellEffect for ShowItemCoordinates {
     fn apply(&self, cell: &mut EffectCell, ctx: &EffectContext) {
-        cell.bg = TerminalColor::Rgb(
+        cell.set_bg(TerminalColor::Rgb(
             (ctx.x - ctx.bounds.x) as u8,
             (ctx.y - ctx.bounds.y) as u8,
             ctx.bounds.h as u8,
-        );
+        ));
     }
 }
 

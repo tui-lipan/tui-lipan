@@ -8,10 +8,7 @@ use crate::core::mask::CellMask;
 use crate::style::{Align, Color, ColorTransform, EdgeFade, EffectAmount, Rect};
 use crate::utils::gradient::ColorGradient;
 
-/// Terminal cell type passed to [`CellEffect::apply`].
-pub use ratatui::buffer::Cell as EffectCell;
-/// Terminal color type used by custom visual effects.
-pub use ratatui::style::Color as TerminalColor;
+pub use super::effect_cell::{EffectCell, TerminalColor};
 
 /// The horizontal overflow of a label window, measured before ancestor clipping.
 #[derive(Clone, Copy, Debug)]
