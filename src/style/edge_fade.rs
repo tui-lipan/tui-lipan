@@ -4,7 +4,7 @@ use ratatui::style::{Color as RColor, Modifier};
 use crate::animation::Easing;
 use crate::backend::ratatui_backend::common::{from_ratatui_color, to_ratatui_color};
 
-use super::{Color, EffectAmount, EffectContext, VisualEffect};
+use super::{Color, EffectAmount, EffectContext, TerminalColor, VisualEffect};
 
 /// Selects which edges receive the configured fade width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -191,7 +191,9 @@ impl EdgeFade {
         };
         // The probed terminal background resolves SGR 49, which supplies the
         // displayed foreground on a reversed cell. SGR 39 is a different color.
-        let terminal_bg = ctx.terminal_bg.map_or(RColor::Reset, RColor::from);
+        let terminal_bg = ctx
+            .terminal_bg
+            .map_or(RColor::Reset, TerminalColor::to_ratatui);
         let source = if reversed && *foreground == RColor::Reset {
             terminal_bg
         } else {

@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::ContrastPolicy;
 use crate::style::{
     Color, ColorTransform, EffectAxis, EffectCell, EffectChannels, EffectContext, EffectPalette,
-    EffectPrepareContext, Rect, RetroPreset, Style, VisualEffect,
+    EffectPrepareContext, Rect, RetroPreset, Style, TerminalColor, VisualEffect,
 };
 use crate::utils::color_contrast::{
     readable_text_color, readable_text_color_apca, readable_text_color_black_or_white,
@@ -1227,7 +1227,7 @@ fn apply_visual_effect_to_cell(
                 bounds: effect_bounds,
                 phase,
                 elapsed: params.elapsed,
-                terminal_bg: params.terminal_bg.map(Into::into),
+                terminal_bg: params.terminal_bg.map(TerminalColor::from_ratatui),
                 label_overflow: params.label_overflow,
             },
         ),
@@ -1238,7 +1238,7 @@ fn apply_visual_effect_to_cell(
                 bounds: effect_bounds,
                 phase,
                 elapsed: crate::animation::registry::render_elapsed(),
-                terminal_bg: params.terminal_bg.map(Into::into),
+                terminal_bg: params.terminal_bg.map(TerminalColor::from_ratatui),
                 label_overflow: params.label_overflow,
             };
             if effect.uses_backdrop() {
@@ -1511,7 +1511,7 @@ fn apply_visual_effects(
                 bounds: rect,
                 phase,
                 elapsed,
-                terminal_bg: terminal_bg.map(Into::into),
+                terminal_bg: terminal_bg.map(TerminalColor::from_ratatui),
                 label_overflow,
             }),
             _ => None,
@@ -1541,7 +1541,7 @@ fn apply_visual_effects(
                                 bounds: rect,
                                 phase,
                                 elapsed,
-                                terminal_bg: terminal_bg.map(Into::into),
+                                terminal_bg: terminal_bg.map(TerminalColor::from_ratatui),
                                 label_overflow,
                             };
                             if reads_backdrop {

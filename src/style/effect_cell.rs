@@ -79,9 +79,9 @@ impl From<TerminalColor> for crate::style::Color {
     }
 }
 
-impl From<RColor> for TerminalColor {
+impl TerminalColor {
     #[inline]
-    fn from(color: RColor) -> Self {
+    pub(crate) const fn from_ratatui(color: RColor) -> Self {
         match color {
             RColor::Reset => Self::Reset,
             RColor::Black => Self::Black,
@@ -104,31 +104,29 @@ impl From<RColor> for TerminalColor {
             RColor::Indexed(index) => Self::Indexed(index),
         }
     }
-}
 
-impl From<TerminalColor> for RColor {
     #[inline]
-    fn from(color: TerminalColor) -> Self {
-        match color {
-            TerminalColor::Reset => Self::Reset,
-            TerminalColor::Black => Self::Black,
-            TerminalColor::Red => Self::Red,
-            TerminalColor::Green => Self::Green,
-            TerminalColor::Yellow => Self::Yellow,
-            TerminalColor::Blue => Self::Blue,
-            TerminalColor::Magenta => Self::Magenta,
-            TerminalColor::Cyan => Self::Cyan,
-            TerminalColor::Gray => Self::Gray,
-            TerminalColor::DarkGray => Self::DarkGray,
-            TerminalColor::LightRed => Self::LightRed,
-            TerminalColor::LightGreen => Self::LightGreen,
-            TerminalColor::LightYellow => Self::LightYellow,
-            TerminalColor::LightBlue => Self::LightBlue,
-            TerminalColor::LightMagenta => Self::LightMagenta,
-            TerminalColor::LightCyan => Self::LightCyan,
-            TerminalColor::White => Self::White,
-            TerminalColor::Rgb(r, g, b) => Self::Rgb(r, g, b),
-            TerminalColor::Indexed(index) => Self::Indexed(index),
+    pub(crate) const fn to_ratatui(self) -> RColor {
+        match self {
+            TerminalColor::Reset => RColor::Reset,
+            TerminalColor::Black => RColor::Black,
+            TerminalColor::Red => RColor::Red,
+            TerminalColor::Green => RColor::Green,
+            TerminalColor::Yellow => RColor::Yellow,
+            TerminalColor::Blue => RColor::Blue,
+            TerminalColor::Magenta => RColor::Magenta,
+            TerminalColor::Cyan => RColor::Cyan,
+            TerminalColor::Gray => RColor::Gray,
+            TerminalColor::DarkGray => RColor::DarkGray,
+            TerminalColor::LightRed => RColor::LightRed,
+            TerminalColor::LightGreen => RColor::LightGreen,
+            TerminalColor::LightYellow => RColor::LightYellow,
+            TerminalColor::LightBlue => RColor::LightBlue,
+            TerminalColor::LightMagenta => RColor::LightMagenta,
+            TerminalColor::LightCyan => RColor::LightCyan,
+            TerminalColor::White => RColor::White,
+            TerminalColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
+            TerminalColor::Indexed(index) => RColor::Indexed(index),
         }
     }
 }
@@ -172,39 +170,39 @@ impl EffectCell {
     /// Foreground color.
     #[inline]
     pub fn fg(&self) -> TerminalColor {
-        self.0.fg.into()
+        TerminalColor::from_ratatui(self.0.fg)
     }
 
     /// Set the foreground color.
     #[inline]
     pub fn set_fg(&mut self, color: TerminalColor) -> &mut Self {
-        self.0.fg = color.into();
+        self.0.fg = color.to_ratatui();
         self
     }
 
     /// Background color.
     #[inline]
     pub fn bg(&self) -> TerminalColor {
-        self.0.bg.into()
+        TerminalColor::from_ratatui(self.0.bg)
     }
 
     /// Set the background color.
     #[inline]
     pub fn set_bg(&mut self, color: TerminalColor) -> &mut Self {
-        self.0.bg = color.into();
+        self.0.bg = color.to_ratatui();
         self
     }
 
     /// Underline color. [`TerminalColor::Reset`] is the color of the text.
     #[inline]
     pub fn underline_color(&self) -> TerminalColor {
-        self.0.underline_color.into()
+        TerminalColor::from_ratatui(self.0.underline_color)
     }
 
     /// Set the underline color.
     #[inline]
     pub fn set_underline_color(&mut self, color: TerminalColor) -> &mut Self {
-        self.0.underline_color = color.into();
+        self.0.underline_color = color.to_ratatui();
         self
     }
 
@@ -251,13 +249,6 @@ impl EffectCell {
         let result = apply(&mut wrapped);
         *cell = wrapped.0;
         result
-    }
-}
-
-impl From<Cell> for EffectCell {
-    #[inline]
-    fn from(cell: Cell) -> Self {
-        Self(cell)
     }
 }
 
