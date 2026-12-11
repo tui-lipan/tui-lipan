@@ -93,7 +93,7 @@ fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Resu
 pub(crate) fn draw_cells<'a>(
     out: &mut impl Write,
     cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
-    background: impl Fn(u16, u16, Color) -> Color,
+    default_background: Option<Color>,
 ) -> io::Result<()> {
     let mut next = None;
     let mut modifiers = Modifier::empty();
@@ -107,7 +107,12 @@ pub(crate) fn draw_cells<'a>(
             set_modifiers(out, modifiers, cell.modifier)?;
             modifiers = cell.modifier;
         }
-        let pair = (cell.fg, background(x, y, cell.bg));
+        let background = if !cell.solid_background && Some(cell.bg) == default_background {
+            Color::Reset
+        } else {
+            cell.bg
+        };
+        let pair = (cell.fg, background);
         if colors != pair {
             queue!(out, SetColors(Colors::new(ink(pair.0), ink(pair.1))))?;
             colors = pair;

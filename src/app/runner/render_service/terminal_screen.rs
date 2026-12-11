@@ -15,20 +15,10 @@ use crate::app::runner::scroll_optimize::{
     IncrementalScrollPlan, apply_rendered_scroll, apply_terminal_scroll,
 };
 use crate::app::runner::terminal_loop::invalidate_previous_frame;
-use crate::backend::ratatui_backend::{
-    SolidBackgroundMask, Terminal, create_inline_terminal, render_regions,
-};
+use crate::backend::ratatui_backend::{Terminal, create_inline_terminal, render_regions};
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
-
-fn invalidate_previous_frame_mask(
-    terminal: &mut Terminal,
-    previous: &SolidBackgroundMask,
-    next: &SolidBackgroundMask,
-) {
-    SolidBackgroundMask::invalidate_changed_cells(previous, next, terminal.previous_mut());
-}
 
 impl Screen for Terminal {
     fn size(&self) -> Result<Size> {
@@ -104,22 +94,6 @@ impl Screen for Terminal {
 }
 
 impl<C: Component> AppRunner<C> {
-    fn terminal_solid_background_mask(&self, frame_area: RatatuiRect) -> SolidBackgroundMask {
-        match self.core.ctx.host_default_background() {
-            Some(host_bg) => crate::backend::ratatui_backend::render::solid_background_mask(
-                &self.core.tree,
-                (self.mouse.hovered, self.mouse.last_mouse.get()),
-                frame_area,
-                host_bg,
-                self.core.ctx.host_terminal_colors(),
-                self.terminal_bg
-                    .map(crate::backend::ratatui_backend::common::to_ratatui_color),
-                &self.core.ctx.env().animations,
-            ),
-            None => SolidBackgroundMask::default(),
-        }
-    }
-
     /// Draw the tree as it stands, with live terminals already refreshed.
     ///
     /// Split from [`Self::draw_current_tree`] so a mode that needs the refresh's damage *before*
@@ -188,12 +162,6 @@ impl<C: Component> AppRunner<C> {
         self.sync_pointer_item_hover_suppression();
 
         let frame_area = terminal.area();
-        let solid_mask = self.terminal_solid_background_mask(frame_area);
-        let previous_mask = terminal.backend_mut().set_solid_background_mask(solid_mask);
-        if let Some(previous_mask) = previous_mask.as_ref() {
-            let next_mask = terminal.backend().solid_background_mask().clone();
-            invalidate_previous_frame_mask(terminal, previous_mask, &next_mask);
-        }
         #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
@@ -207,23 +175,20 @@ impl<C: Component> AppRunner<C> {
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
         let current_scroll_frames = capture_scroll_frames(&self.core.tree);
-        // The regular draw resends mask changes, including cells outside the scroll band.
-        // Even a stable mask inside that band would be moved by the host scroll while the
-        // incremental diff only compares logical colors.
-        let scroll_plan = if previous_mask.is_some() {
-            None
-        } else {
-            self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames)
-                .filter(|plan| {
-                    let band = crate::render::layout::Rect::new(
-                        frame_area.x,
-                        plan.scroll_rows.start,
-                        frame_area.width,
-                        plan.scroll_rows.end - plan.scroll_rows.start,
-                    );
-                    !terminal.backend().solid_background_mask().intersects(band)
-                })
-        };
+        // Host scrolling would move a fixed pulse with its rows. Repaint the band
+        // normally when the host distinguishes concrete and default backgrounds.
+        let scroll_plan = self
+            .prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames)
+            .filter(|plan| {
+                self.core.ctx.host_default_background().is_none()
+                    || !self.presentation.frame.as_ref().is_some_and(|frame| {
+                        let start = frame.index_of(frame_area.x, plan.scroll_rows.start);
+                        let end = frame.index_of(frame_area.x, plan.scroll_rows.end);
+                        frame.content[start..end]
+                            .iter()
+                            .any(|cell| cell.solid_background)
+                    })
+            });
         let cursor_position = StdCell::new(None);
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         if scroll_plan.is_some() && self.focused_node_requests_cursor() {
@@ -542,8 +507,6 @@ impl<C: Component> AppRunner<C> {
             .backend()
             .default_background_differs(self.core.ctx.host_default_background())
             || terminal.backend().cells_lost()
-            || self.terminal_solid_background_mask(frame_area)
-                != *terminal.backend().solid_background_mask()
         {
             // A patch needs the same color mapping and a reliable copy of the last frame.
             drop(animations);

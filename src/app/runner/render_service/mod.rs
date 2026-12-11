@@ -3745,13 +3745,13 @@ mod tests {
         );
         runner.render_paint_only(&mut terminal).unwrap();
 
-        let mask = terminal.backend().solid_background_mask();
+        let frame = runner.presentation.frame.as_ref().unwrap();
         assert_eq!(
-            std::array::from_fn(|x| mask.contains(x as u16, 0)),
+            std::array::from_fn(|x| frame[(x as u16, 0)].solid_background),
             [true, true, true, true, false, false, false, false]
         );
         assert_eq!(
-            std::array::from_fn(|x| mask.contains(x as u16, 1)),
+            std::array::from_fn(|x| frame[(x as u16, 1)].solid_background),
             [false, true, true, true, true, false, false, false]
         );
         let output = String::from_utf8_lossy(&terminal.backend().test_output()).into_owned();
@@ -3795,6 +3795,7 @@ mod tests {
             Text,
             ThemedText,
             BackdropLabel,
+            MaskedLabel,
             ZStackWithThemeBackground,
         }
 
@@ -3819,6 +3820,23 @@ mod tests {
                     Self::AlphaCenter => Center::new().style(Style::new().bg(HALF_HOST_BG)).into(),
                     Self::ZStack => ZStack::new().style(host_style).into(),
                     Self::Text => Text::new("T").style(host_style).into(),
+                    Self::MaskedLabel => Text::new("COVER")
+                        .style(host_style)
+                        .presentation(
+                            LabelPresentation::new()
+                                .overflow(Overflow::Clip)
+                                .overflow_effect(VisualEffect::Clipped {
+                                    bounds: None,
+                                    mask: Some(Arc::new(crate::CellMask {
+                                        origin: (0, 0),
+                                        w: 4,
+                                        h: 1,
+                                        bits: Arc::from([0b0101]),
+                                    })),
+                                    inner: Box::new(VisualEffect::tint(Color::Red, pulse)),
+                                }),
+                        )
+                        .into(),
                     Self::BackdropLabel => Text::new("COVER")
                         .style(host_style)
                         .presentation(
@@ -3868,6 +3886,7 @@ mod tests {
             (Cover::Text, [false, true, true, true]),
             (Cover::ThemedText, [false, true, true, true]),
             (Cover::BackdropLabel, [false, false, true, true]),
+            (Cover::MaskedLabel, [true, false, true, false]),
             (Cover::ZStackWithThemeBackground, [true; 4]),
         ] {
             let mut runner = AppRunner::new(App::new().mouse(false), cover, ());
@@ -3877,9 +3896,9 @@ mod tests {
             runner.core.render_element(bounds, None, None, None);
             runner.render_paint_only(&mut terminal).unwrap();
 
-            let mask = terminal.backend().solid_background_mask();
+            let frame = runner.presentation.frame.as_ref().unwrap();
             assert_eq!(
-                std::array::from_fn(|x| mask.contains(x as u16, 0)),
+                std::array::from_fn(|x| frame[(x as u16, 0)].solid_background),
                 expected,
                 "{cover:?}"
             );
@@ -4075,7 +4094,7 @@ mod tests {
 
     #[cfg(feature = "terminal-images")]
     #[test]
-    fn pulsing_background_resends_live_text_when_only_mask_membership_changes() {
+    fn pulsing_background_resends_live_text_when_only_background_ownership_changes() {
         use crate::TextSource;
         use crate::prelude::*;
         use crate::style::EffectPulse;
@@ -4122,7 +4141,7 @@ mod tests {
         runner.core.ctx.set_host_default_background(Some(HOST_BG));
         runner.core.render_element(bounds, None, None, None);
         runner.render_paint_only(&mut terminal).unwrap();
-        assert!(!terminal.backend().solid_background_mask().contains(0, 0));
+        assert!(!runner.presentation.frame.as_ref().unwrap()[(0, 0)].solid_background);
         let before = terminal.backend().test_output().len();
 
         assert!(source.set([Span::new("LIVE tail").bg(Color::Transparent)]));
@@ -4140,7 +4159,7 @@ mod tests {
             .find('L')
             .expect("unchanged logical cells must be resent");
         assert!(output[..text].contains("48;2;10;11;12"), "{output:?}");
-        assert!(terminal.backend().solid_background_mask().contains(0, 0));
+        assert!(runner.presentation.frame.as_ref().unwrap()[(0, 0)].solid_background);
     }
 
     #[cfg(feature = "terminal-images")]
@@ -4203,9 +4222,17 @@ mod tests {
         runner.core.render_element(bounds, None, None, None);
         runner.render_paint_only(&mut terminal).unwrap();
 
-        let previous_mask = terminal.backend().solid_background_mask().clone();
-        assert!(previous_mask.contains(0, 0));
-        assert!(!previous_mask.contains(0, 1));
+        let ownership = |frame: &crate::app::presentation::RetainedFrame| {
+            frame
+                .content
+                .iter()
+                .map(|cell| cell.solid_background)
+                .collect::<Vec<_>>()
+        };
+        let frame = runner.presentation.frame.as_ref().unwrap();
+        let previous = ownership(frame);
+        assert!(frame[(0, 0)].solid_background);
+        assert!(!frame[(0, 1)].solid_background);
         let before_scroll = terminal.backend().test_output().len();
         runner.core.ctx.state = 1;
         runner.core.render_element(bounds, None, None, None);
@@ -4224,7 +4251,10 @@ mod tests {
             .draw_current_tree(&mut terminal, DrawMode::LayoutOnly)
             .unwrap();
 
-        assert_eq!(*terminal.backend().solid_background_mask(), previous_mask);
+        assert_eq!(
+            ownership(runner.presentation.frame.as_ref().unwrap()),
+            previous
+        );
         let output = terminal.backend().test_output();
         let scroll = String::from_utf8_lossy(&output[before_scroll..]);
         assert!(!scroll.contains("\x1b[1;4r"), "{scroll:?}");

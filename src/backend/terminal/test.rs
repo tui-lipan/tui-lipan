@@ -140,7 +140,7 @@ fn changed_intensity_preserves_dim_and_a_wide_cluster_reanchors_the_run() {
     draw_cells(
         &mut bytes,
         [(0, 3, &wide), (2, 3, &narrow)].into_iter(),
-        |_, _, bg| bg,
+        None,
     )
     .unwrap();
     let output = String::from_utf8(bytes).unwrap();

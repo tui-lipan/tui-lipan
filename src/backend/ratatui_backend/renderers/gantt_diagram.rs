@@ -2,7 +2,8 @@ use crate::render::primitives::{Paragraph, Widget};
 use crate::render::text::{Line, Span};
 
 use crate::backend::ratatui_backend::common::{
-    fill_rect_clipped, style_paints_bg, to_ratatui_rect, to_ratatui_style,
+    current_render_terminal_bg, fill_rect_clipped_style, from_ratatui_color, to_ratatui_rect,
+    to_ratatui_style,
 };
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Rect, Style, Theme};
@@ -22,9 +23,13 @@ pub(crate) fn render_gantt_diagram(
     }
 
     let base_style = resolve_base_style(theme, node.style);
-    if style_paints_bg(base_style) {
-        fill_rect_clipped(f, rect, to_ratatui_style(base_style), Some(clip_rect));
-    }
+    fill_rect_clipped_style(
+        f,
+        rect,
+        base_style,
+        Some(clip_rect),
+        current_render_terminal_bg().map(from_ratatui_color),
+    );
 
     let content = rect.inset(node.padding);
     let content_clip = content.intersection(&clip_rect);

@@ -197,15 +197,6 @@ pub(crate) fn restore_kitty_placeholder_foregrounds(
     }
 }
 
-pub(super) fn overlay_backdrop_background(
-    style: Style,
-    terminal_bg: Option<RColor>,
-) -> Option<RColor> {
-    style
-        .bg
-        .and_then(|bg| paint_to_ratatui_bg(bg, terminal_bg.map(from_ratatui_color)))
-}
-
 fn paint_overlay_backdrop(
     state: &mut RenderState<'_, '_, '_>,
     content_rect: Rect,
@@ -213,10 +204,15 @@ fn paint_overlay_backdrop(
     overlay_opacity: f32,
 ) {
     if overlay_opacity >= 1.0 {
-        if let Some(bg) = overlay_backdrop_background(style, state.ctx.terminal_bg) {
+        if let Some(paint) = style.bg
+            && let Some(bg) =
+                paint_to_ratatui_bg(paint, state.ctx.terminal_bg.map(from_ratatui_color))
+        {
             let block_area = to_ratatui_rect(content_rect).intersection(state.content);
             if !block_area.is_empty() {
-                let block = Block::default().style(crate::render::style::Style::default().bg(bg));
+                let mut fill = crate::render::style::Style::default().bg(bg);
+                fill.blends_background = !paint.is_opaque();
+                let block = Block::default().style(fill);
                 state.f.render_widget(block, block_area);
             }
         }
@@ -298,6 +294,9 @@ pub(crate) fn composite_overlay_opacity(
             if opacity <= f32::EPSILON {
                 *cell = saved.clone();
                 continue;
+            }
+            if opacity < 1.0 {
+                cell.solid_background |= saved.solid_background;
             }
             if cells_match(cell, saved) {
                 continue;
@@ -386,10 +385,10 @@ pub(crate) fn restore_fully_transparent_animated(
             };
 
             if fg_only {
-                let rendered_bg = cell.bg;
+                let rendered_bg = (cell.bg, cell.solid_background);
                 *cell = saved.clone();
-                if rendered_bg != RColor::Reset {
-                    cell.bg = rendered_bg;
+                if rendered_bg.0 != RColor::Reset {
+                    (cell.bg, cell.solid_background) = rendered_bg;
                 }
             } else {
                 *cell = saved.clone();
@@ -475,6 +474,7 @@ pub(crate) fn composite_overlay_surface_alpha(
             }
             if let Some(blended) = blend_paint_over_ratatui(surface, saved.bg) {
                 cell.bg = blended;
+                cell.solid_background |= saved.solid_background;
             }
         }
     }

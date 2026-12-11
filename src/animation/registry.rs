@@ -403,6 +403,10 @@ pub(crate) fn resolve_render_scalar(handle: AnimationHandle) -> Option<f32> {
     resolve_render_handle(handle)
 }
 
+pub(crate) fn render_pulse_range(handle: AnimationHandle) -> Option<(f32, f32)> {
+    RENDER_SCOPE.with(|installed| installed.borrow().as_ref()?.registry.pulse_range(handle))
+}
+
 fn resolve_render_handle<T: Lerp + PartialEq + Copy + 'static>(
     handle: AnimationHandle,
 ) -> Option<T> {
@@ -771,7 +775,7 @@ impl AnimationRegistry {
     }
 
     /// The `(from, to)` endpoints of a live pulsing scalar handle, without mutating read tracking.
-    pub(crate) fn pulse_range(&self, handle: AnimationHandle) -> Option<(f32, f32)> {
+    fn pulse_range(&self, handle: AnimationHandle) -> Option<(f32, f32)> {
         let key = {
             let slots = self.render_slots.borrow();
             let slot = slots.get(usize::from(handle.slot()))?;

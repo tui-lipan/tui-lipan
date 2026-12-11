@@ -75,6 +75,7 @@ pub(crate) struct Cell {
     pub pane_color: bool,
     pub link: Option<Arc<Hyperlink>>,
     pub transparent: bool,
+    /// A visible background pulse needs a concrete color even at its trough.
     pub solid_background: bool,
 }
 
@@ -153,6 +154,7 @@ impl Cell {
     }
     pub fn set_bg(&mut self, color: Color) -> &mut Self {
         self.bg = color;
+        self.solid_background = false;
         self.transparent = false;
         self
     }
@@ -162,6 +164,7 @@ impl Cell {
         }
         if let Some(color) = style.bg {
             self.bg = color;
+            self.solid_background &= style.blends_background;
             self.transparent = false;
         }
         if let Some(color) = style.underline_color {

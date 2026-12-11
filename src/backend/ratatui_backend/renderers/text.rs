@@ -33,24 +33,7 @@ pub(crate) fn render_text(
     overflow: Overflow,
     ctx: TextRenderCtx,
 ) {
-    render_text_into(
-        f.buffer_mut(),
-        spans,
-        style,
-        overflow,
-        ctx,
-        text_needs_cell_aware_render(spans, style),
-    );
-}
-
-fn render_text_into(
-    buf: &mut Buffer,
-    spans: &[LipanSpan],
-    style: Style,
-    overflow: Overflow,
-    ctx: TextRenderCtx,
-    cell_aware: bool,
-) {
+    let buf = f.buffer_mut();
     let overflow = match overflow {
         Overflow::Auto => {
             if ctx.rect.h <= 1 {
@@ -75,7 +58,7 @@ fn render_text_into(
         return;
     }
 
-    if cell_aware {
+    if text_needs_cell_aware_render(spans, style) {
         render_text_cell_aware(
             buf,
             spans,
@@ -189,72 +172,6 @@ fn render_text_into(
             p.render(effective_rrect, buf);
         }
         Overflow::Auto => unreachable!("Auto is resolved above"),
-    }
-}
-
-/// Paint the text's opaque coverage into a scratch buffer with the same layout as the real text.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn clear_opaque_text_background(
-    mask: &mut crate::backend::ratatui_backend::SolidBackgroundMask,
-    spans: &[LipanSpan],
-    style: Style,
-    overflow: Overflow,
-    ctx: TextRenderCtx,
-    backdrop_effect: Option<&crate::VisualEffect>,
-) {
-    use crate::backend::ratatui_backend::common::paint_replaces_background;
-    use crate::render::style::Color as RColor;
-
-    let coverage_spans: Vec<_> = spans
-        .iter()
-        .map(|span| {
-            let paint = style.patch(span.style).resolve_color_transforms().bg;
-            let coverage = paint.filter(|&bg| paint_replaces_background(bg)).map(|bg| {
-                // Keep Reset so the clipped Wrap path can restore the underlay as usual.
-                if bg.color() == Color::Reset {
-                    Color::Reset
-                } else {
-                    Color::White
-                }
-            });
-            LipanSpan {
-                style: Style {
-                    bg: coverage.map(Into::into),
-                    ..Style::default()
-                },
-                ..span.clone()
-            }
-        })
-        .collect();
-    if coverage_spans.iter().all(|span| span.style.bg.is_none()) {
-        return;
-    }
-
-    let mut buffer = Buffer::empty(ctx.rrect);
-    for cell in &mut buffer.content {
-        cell.bg = RColor::Blue;
-    }
-    let rect = ctx.rect;
-    render_text_into(
-        &mut buffer,
-        &coverage_spans,
-        Style::default(),
-        overflow,
-        ctx,
-        text_needs_cell_aware_render(spans, style),
-    );
-    for y in buffer.area.top()..buffer.area.bottom() {
-        for x in buffer.area.left()..buffer.area.right() {
-            // The custom effect can restore the underlay at any cell it visits.
-            let can_restore = backdrop_effect.is_some_and(|effect| {
-                crate::backend::ratatui_backend::common::cell_passes_visual_clip(
-                    effect, rect, x as i16, y as i16,
-                )
-            });
-            if buffer[(x, y)].bg != RColor::Blue && !can_restore {
-                mask.clear_rect(crate::render::layout::Rect::new(x, y, 1, 1));
-            }
-        }
     }
 }
 
@@ -647,10 +564,10 @@ fn render_wrapped_text_via_temp_buffer(
                 && let Some(dst_cell) =
                     main_buf.cell_mut((effective_rrect.x + x, effective_rrect.y + y))
             {
-                let saved_bg = dst_cell.bg;
+                let saved_bg = (dst_cell.bg, dst_cell.solid_background);
                 *dst_cell = cell.clone();
                 if dst_cell.bg == crate::render::style::Color::Reset {
-                    dst_cell.bg = saved_bg;
+                    (dst_cell.bg, dst_cell.solid_background) = saved_bg;
                 }
             }
         }

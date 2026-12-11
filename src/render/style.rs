@@ -20,6 +20,8 @@ bitflags::bitflags! {
 pub(crate) struct Style {
     pub fg: Option<Color>,
     pub bg: Option<Color>,
+    /// The resolved background still contains the destination's paint.
+    pub blends_background: bool,
     pub underline_color: Option<Color>,
     pub add_modifier: Modifier,
     pub sub_modifier: Modifier,
@@ -36,6 +38,7 @@ impl Style {
     }
     pub fn bg(mut self, color: Color) -> Self {
         self.bg = Some(color);
+        self.blends_background = false;
         self
     }
     pub fn underline_color(mut self, color: Color) -> Self {
@@ -56,6 +59,11 @@ impl Style {
         Self {
             fg: other.fg.or(self.fg),
             bg: other.bg.or(self.bg),
+            blends_background: if other.bg.is_some() {
+                other.blends_background
+            } else {
+                self.blends_background
+            },
             underline_color: other.underline_color.or(self.underline_color),
             ..self
                 .add_modifier(other.add_modifier)

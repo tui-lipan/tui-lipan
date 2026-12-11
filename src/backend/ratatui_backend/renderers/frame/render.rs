@@ -102,7 +102,7 @@ fn render_plain_frame_header(
 #[derive(Clone, Debug)]
 struct DecorationBackgroundSnapshot {
     rect: Rect,
-    colors: Vec<crate::render::style::Color>,
+    colors: Vec<(crate::render::style::Color, bool)>,
 }
 
 fn snapshot_transparent_decoration_backgrounds(
@@ -148,13 +148,13 @@ fn snapshot_transparent_decoration_backgrounds(
         for y in band_rect.y..band_rect.y.saturating_add(band_rect.h as i16) {
             for x in band_rect.x..band_rect.x.saturating_add(band_rect.w as i16) {
                 if !bounds.contains(x as i32, y as i32) {
-                    colors.push(crate::render::style::Color::Reset);
+                    colors.push((crate::render::style::Color::Reset, false));
                     continue;
                 }
                 let color = buf
                     .cell((x as u16, y as u16))
-                    .map(|cell| cell.bg)
-                    .unwrap_or(crate::render::style::Color::Reset);
+                    .map(|cell| (cell.bg, cell.solid_background))
+                    .unwrap_or_default();
                 colors.push(color);
             }
         }
@@ -196,7 +196,7 @@ fn restore_decoration_backgrounds(
                     continue;
                 }
                 if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-                    cell.bg = saved_bg;
+                    (cell.bg, cell.solid_background) = saved_bg;
                 }
             }
         }

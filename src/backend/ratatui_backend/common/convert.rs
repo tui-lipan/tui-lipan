@@ -68,6 +68,7 @@ pub(crate) fn to_ratatui_style_with_terminal_bg(
         && let Some(color) = paint_to_ratatui_bg(bg, terminal_bg)
     {
         out = out.bg(color);
+        out.blends_background = !bg.is_opaque();
     }
 
     match style.bold {
@@ -120,11 +121,6 @@ pub(crate) fn style_paints_bg(style: Style) -> bool {
         .resolve_color_transforms()
         .bg
         .is_some_and(|bg| !bg.is_transparent_paint() && !bg.is_backdrop_sentinel())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn paint_replaces_background(paint: Paint) -> bool {
-    paint.is_opaque() && !paint.is_transparent_paint() && !paint.is_backdrop_sentinel()
 }
 
 pub(crate) fn style_uses_backdrop_bg(style: Style) -> bool {

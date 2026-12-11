@@ -58,8 +58,9 @@ pub(crate) fn render_animated(
                                 );
                             }
                             if let Some(bg) = bg {
-                                cell.bg = bg;
+                                cell.set_bg(bg);
                             } else if let Some((target, progress)) = inherited_bg {
+                                cell.solid_background &= progress < 1.0;
                                 let source = non_reset(cell.bg).or(terminal_bg).unwrap_or(cell.bg);
                                 cell.bg = to_ratatui_color(
                                     from_ratatui_color(source).blend_toward(target, progress),
@@ -149,6 +150,9 @@ fn composite_opacity_over_underlay(
             };
             let continues_wide = after_wide;
             after_wide = cell.symbol().width() > 1;
+            if !fg_only {
+                cell.solid_background |= saved.solid_background;
+            }
             if cells_match(cell, saved) {
                 continue;
             }

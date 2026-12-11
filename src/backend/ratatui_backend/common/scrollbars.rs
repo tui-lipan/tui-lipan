@@ -341,6 +341,7 @@ fn half_block_style_for_cell(
         cell.bg
     };
     style.bg = (cell_bg != RColor::Reset).then_some(cell_bg);
+    style.blends_background = true;
     style
 }
 

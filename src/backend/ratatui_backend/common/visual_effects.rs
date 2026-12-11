@@ -977,7 +977,7 @@ pub(crate) fn cell_passes_visual_clip(
     }
 }
 
-pub(crate) fn visual_effect_channels(effect: &VisualEffect) -> (bool, bool) {
+fn visual_effect_channels(effect: &VisualEffect) -> (bool, bool) {
     let mut foreground = true;
     let mut background = true;
     let mut effect = effect;
@@ -1412,6 +1412,24 @@ pub(crate) fn apply_label_effect(
     );
 }
 
+// Inspect the late-bound amount before resolving it to this frame's sample.
+// A pulse that leaves a color unchanged throughout its cycle needs no special handling.
+fn background_pulse(effect: &VisualEffect) -> Option<[ColorTransform; 2]> {
+    let VisualEffect::ColorTransform {
+        bg: Some(transform),
+        ..
+    } = strip_effect_wrappers(effect)
+    else {
+        return None;
+    };
+    let amount = transform.amount();
+    if !amount.is_pulse() {
+        return None;
+    }
+    let (from, to) = crate::animation::registry::render_pulse_range(amount.handle()?)?;
+    (from != to).then(|| [transform.with_amount(from), transform.with_amount(to)])
+}
+
 fn apply_visual_effects(
     f: &mut crate::render::Frame<'_>,
     rect: Rect,
@@ -1446,6 +1464,7 @@ fn apply_visual_effects(
     let mut composited_backdrop = false;
     for effect in effects {
         // Late-bound transform strengths resolve once for the pass, not once per cell.
+        let pulse = background_pulse(effect);
         let resolved = effect.with_resolved_amounts();
         let effect = resolved.as_ref().unwrap_or(effect);
         let gate = |x: u16, y: u16| cell_passes_visual_clip(effect, rect, x as i16, y as i16);
@@ -1467,7 +1486,7 @@ fn apply_visual_effects(
         let original_backgrounds = preserve_background.then(|| {
             intersection
                 .positions()
-                .map(|position| buf[position].bg)
+                .map(|position| (buf[position].bg, buf[position].solid_background))
                 .collect::<Vec<_>>()
         });
         let retro_crt = match peeled {
@@ -1532,6 +1551,19 @@ fn apply_visual_effects(
                     continue;
                 }
                 if let Some(cell) = buf.cell_mut((x, y)) {
+                    // Even at the trough of a pulse, keep a moving background concrete.
+                    // Converting that one frame to SGR 49 would flash on translucent terminals.
+                    if apply_background && let Some(endpoints) = pulse {
+                        let source = if cell.bg == RColor::Reset {
+                            terminal_bg.unwrap_or(cell.bg)
+                        } else {
+                            cell.bg
+                        };
+                        cell.solid_background |= endpoints.into_iter().any(|transform| {
+                            transform_ratatui_color(source, transform, terminal_bg, true).0
+                                != source
+                        });
+                    }
                     match peeled {
                         VisualEffect::Custom(effect) => {
                             let ctx = EffectContext {
@@ -1585,7 +1617,7 @@ fn apply_visual_effects(
                     cell.fg = foregrounds[index];
                 }
                 if let Some(backgrounds) = &original_backgrounds {
-                    cell.bg = backgrounds[index];
+                    (cell.bg, cell.solid_background) = backgrounds[index];
                 }
             }
         }

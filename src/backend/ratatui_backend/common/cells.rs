@@ -116,6 +116,7 @@ pub(super) fn resolve_style_for_cell(
 
     if let Some(bg) = style.bg {
         if bg.is_backdrop_sentinel() {
+            out.blends_background = true;
             out.bg = if cell_bg == RColor::Reset {
                 None
             } else {
@@ -193,7 +194,7 @@ pub(crate) fn draw_cell_clipped(
     }
 }
 
-pub(crate) fn fill_rect_clipped(
+fn fill_rect_clipped(
     f: &mut crate::render::Frame<'_>,
     rect: Rect,
     style: RStyle,
@@ -271,8 +272,10 @@ pub(crate) fn fill_rect_clipped_style(
         for x in intersection.x..intersection.x.saturating_add(intersection.width) {
             if let Some(cell) = buf.cell_mut((x, y)) {
                 let resolved = resolve_style_for_cell(style, cell, terminal_bg);
-                *cell = Cell::EMPTY;
+                let solid = cell.solid_background;
+                cell.reset();
                 cell.set_style(resolved);
+                cell.solid_background = solid && resolved.blends_background;
             }
         }
     }
