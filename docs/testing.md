@@ -467,25 +467,23 @@ dropped breakpoint in a screenshot matrix is easy to miss.
 An unparseable script fails the run rather than being skipped, because a dropped
 keystroke silently captures the wrong state.
 
-This path captures **rendering** without editing the app. **State is a different
-matter.** Apps that write config, cache, or session files will still touch the
-developer's live directories unless you isolate them. Redirect `XDG_*` at the
-**child process**, then run the already-built binary:
+Headless runs still execute application code. For apps that store user data in
+XDG directories, redirect those directories in the child process. Check for
+other storage locations before running the app. This example assumes a direct
+`tui-lipan` dependency and a binary named `myapp`.
 
 ```sh
-cargo build --features ui-snapshot
-S=/tmp/app-snap && mkdir -p $S/config
-env XDG_CONFIG_HOME=$S/config XDG_STATE_HOME=$S/state XDG_CACHE_HOME=$S/cache \
-    XDG_RUNTIME_DIR=$S/run TUI_LIPAN_SNAPSHOT=$S/out.png ./target/debug/<bin>
+cargo build --features tui-lipan/ui-snapshot-png
+out=$(mktemp -d)
+mkdir -m 700 "$out/config" "$out/state" "$out/cache" "$out/data" "$out/run"
+env XDG_CONFIG_HOME="$out/config" XDG_STATE_HOME="$out/state" XDG_CACHE_HOME="$out/cache" \
+    XDG_DATA_HOME="$out/data" XDG_RUNTIME_DIR="$out/run" \
+    TUI_LIPAN_SNAPSHOT="$out/out.png" ./target/debug/myapp
 ```
 
-Two gotchas:
-
-- Run the **built binary**, not `cargo run` / `cargo snap`. Redirecting `XDG_*`
-  also redirects mise's trust store, and the wrapper refuses to start.
-- This is not the "never mutate `HOME` / `XDG_*` in tests" rule. That rule is
-  about `std::env::set_var` being unsound beside parallel test threads. It has
-  nothing to do with environment variables you pass to a child process.
+Run the built binary directly so build tools keep access to their own config
+and trust stores. Avoid changing process-wide environment variables in parallel
+tests.
 
 Format follows the path extension, matching `request_ui_snapshot_to`: `.json`
 with `ui-snapshot-json`, `.png` with `ui-snapshot-png`, markdown otherwise.

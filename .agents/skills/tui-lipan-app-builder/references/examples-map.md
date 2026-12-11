@@ -2,6 +2,8 @@
 
 Start with local examples, demos, tests, and existing screens in the current workspace. Use the upstream tui-lipan examples below only when the workspace does not already contain a closer match.
 
+Check each example’s required features in the framework’s `Cargo.toml` or `docs/examples.md`.
+
 ## Start Here
 
 - Local app entry points and feature demos that already use the same shell or widget family
@@ -24,24 +26,3 @@ Start with local examples, demos, tests, and existing screens in the current wor
 - Rich messaging/chat layout: `examples/messenger.rs`
 - Polished home or landing screen composition: `examples/opencode_home.rs`
 - Mouse-heavy arcade/game interaction: `examples/whack_a_mole.rs`
-
-## What To Notice In Examples
-
-- Stable keys on panels, inputs, and dynamic children
-- Focus-driven border or panel styling
-- Reusable shell helpers instead of copied layout code
-- Typed event payloads mapped into message enums
-- `Update::full_with_command(...)` for background work
-- `TaskPolicy::LatestOnly` for live queries
-- Conditional overlays driven by state flags
-- Shared state for synchronized widgets such as editor plus preview
-
-## Learn In This Order
-
-1. the nearest local screen, example, or test that already matches the task
-2. `examples/todo.rs`
-3. `examples/forms.rs`
-4. `examples/search_palette_hub.rs`
-5. `examples/splitter.rs`
-6. `examples/lazygit.rs`
-7. a feature-specific example that matches the task

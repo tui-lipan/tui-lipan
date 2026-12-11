@@ -1,16 +1,8 @@
 # UI Snapshot API Reference (tui-lipan)
 
-Quick reference for agent visual design workflows. Confirm against `docs/components.md` and `docs/enums.md` in the workspace version you are using.
+For the matching framework version see `docs/testing.md` and `docs/automation.md`.
 
-## Headless snapshot from the environment (no code)
-
-Set `TUI_LIPAN_SNAPSHOT` and run any app or example normally. `AppRunner::run`
-renders off-screen, writes one artifact, and returns without entering raw mode -
-so it needs no tty and works on CI.
-
-```bash
-TUI_LIPAN_SNAPSHOT=/tmp/app.png cargo snap todo
-```
+## Environment snapshot
 
 | Variable | Default | Effect |
 |----------|---------|--------|
@@ -21,13 +13,16 @@ TUI_LIPAN_SNAPSHOT=/tmp/app.png cargo snap todo
 | `TUI_LIPAN_SNAPSHOT_FOCUS` | `0` | Focus advances before capture |
 | `TUI_LIPAN_SNAPSHOT_KEYS` | unset | Keys-only shorthand, e.g. `tab,tab,enter` |
 | `TUI_LIPAN_SNAPSHOT_SCRIPT` | unset | Action script; wins over `_KEYS` |
-| `TUI_LIPAN_SNAPSHOT_ADVANCE_MS` | `0` | Virtual-clock advance before capture: animations and `Command::after` timers |
+| `TUI_LIPAN_SNAPSHOT_ADVANCE_MS` | `0` | Virtual-clock advance before capture: animations and `Link::command_after` timers |
 | `TUI_LIPAN_SNAPSHOT_SETTLE_MS` | `0` | Real time waited before the script, pumping messages, for async work a clock cannot fake |
 | `TUI_LIPAN_SNAPSHOT_DIAGNOSTIC` | unset | `1` uses `UiSnapshotOptions::diagnostic()` |
 
 `cargo snap <example>` = `cargo run --features ui-snapshot-png,ui-snapshot-json --example`.
 
 ## Sketch (kept design captures)
+
+Sketches default to `80x24` plus a fit-to-content pass, written to
+`target/ui-sketches/` (override with `TUI_LIPAN_SKETCH_DIR`).
 
 ```rust
 use tui_lipan::{Result, Sketch};
@@ -47,6 +42,7 @@ Sketch::view("login", view)      // Fn() -> Element, via Mockup
 | `.fit(margin_w, margin_h)` | Content-minimum plus margin capture |
 | `.focus_next(n)` | Advance focus `n` times before capturing |
 | `.keys(script)` | Dispatch a key script, e.g. `"tab,enter"` |
+| `.script(script)` | Dispatch an action script before capture |
 | `.advance(dt)` | Advance the virtual clock by `dt` before capturing |
 | `.options(opts)` | Describe options (e.g. `diagnostic()`) |
 | `.markdown(b)` / `.png(b)` / `.json(b)` | Toggle formats; md + png default on |
@@ -55,7 +51,7 @@ Sketch::view("login", view)      // Fn() -> Element, via Mockup
 | `.tolerance(r)` | Max differing-pixel fraction counted as a match (default `0.0`) |
 | `.quiet(b)` | Suppress printing written paths |
 | `.write()` | Run every pass; returns `Result<Vec<PathBuf>>` |
-| `.check()` | Run and return `Vec<BaselineComparison>` |
+| `.check()` | Run and return `Result<Vec<BaselineComparison>>` |
 | `.assert_baseline()` | Run and fail if any capture regressed |
 
 ## Visual baselines
@@ -89,10 +85,6 @@ differs per machine, which makes pixel comparison meaningless across CI and
 local. `BaselineOutcome::is_regression()` is the single check for pass/fail;
 `Created` (first run) is not a failure.
 
-Defaults: `80x24` plus a fit-to-content pass, written to `target/ui-sketches/`
-(override with `TUI_LIPAN_SKETCH_DIR`). Live in `examples/sketches/`, registered
-in that directory's `main.rs` - no `Cargo.toml` entry required.
-
 ## Headless capture
 
 ```rust
@@ -117,13 +109,14 @@ let frame = backend.capture_frame();
 | `capture_ui_snapshot()` | `UiSnapshot` | Visual + semantic |
 | `capture_ui_snapshot_with_options(&opts)` | `UiSnapshot` | Truncation/chrome toggles |
 | `capture_ui_snapshot_with_margin(20, 8, &opts)` | `UiSnapshot` | Fit-to-content plus design-review margin |
-| `advance(dt)` | - | Advance virtual time for the full duration: ticks animations and fires `Command::after` |
+| `advance(dt)` | - | Advance virtual time for the full duration: ticks animations and fires `Link::command_after` |
 | `settle(dt)` | `Result` | Wait real time, pumping messages, for async work a clock cannot fake |
 | `advance_frame(dt)` | - | One clamped runner frame (50 ms) |
 | `baseline(dir)` | `SnapshotBaseline` | Compare capture against a stored PNG (`ui-snapshot-png`) |
 | `capture_frame()` | `CapturedFrame` | Pixel buffer only |
 | `capture_frame_with_margin(20, 8)` | `CapturedFrame` | Fit-to-content plus design-review margin |
-| `focused_key()` / `hovered()` | `Option<Key>` | Interaction helpers |
+| `focused_key()` | `Option<&Key>` | Focused reconciliation key |
+| `hovered()` | `Option<NodeId>` | Hovered node |
 
 ## UiSnapshot export
 
@@ -198,7 +191,8 @@ use tui_lipan::{PngOptions, PngTextRenderer};
 | `scale` | `2` | Output cell scale multiplier |
 | `default_fg` | `Color::White` | Fallback foreground |
 | `default_bg` | `Color::Black` | Fallback background |
-| `render_cursor` | `true` | Draw visible cursor outline |
+| `ansi_palette` | xterm colors | Override the 16 ANSI slots |
+| `render_cursor` | `true` | Draw visible cursor with its shape and color |
 | `text_renderer` | `PngTextRenderer::Auto` | Auto font rendering with bitmap fallback; `Font` or `Bitmap` to force a path |
 | `font_family` | `None` | Preferred system font family, such as a Nerd Font |
 | `font_path` | `None` | Explicit font file path; takes precedence over family lookup |
@@ -254,15 +248,33 @@ Steps separated by `;` or newlines. `#name` targets an automation ID; `col,row` 
 | `focus:#email` / `focus:next` / `focus:prev` | Focus |
 | `scroll:#list,down` / `scroll:down` | Scroll |
 | `drag:#a>#b` | Press, move, release |
-| `wait:500` | Advance the virtual clock (animations, `Command::after`) |
+| `wait:500` | Advance the virtual clock (animations, `Link::command_after`) |
 | `sleep:500` | Wait real time, pumping messages, for async work |
 
 Automation IDs fail loudly when absent; coordinates do not. Prefer IDs.
 
+## Recordings
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `TUI_LIPAN_RECORD` | unset | Enable recording to this cast path |
+| `TUI_LIPAN_RECORD_VIEWPORT` | `100x30` | Terminal size |
+| `TUI_LIPAN_RECORD_FPS` | `30` | Capture rate |
+| `TUI_LIPAN_RECORD_KEYS` | unset | Key sequence |
+| `TUI_LIPAN_RECORD_SCRIPT` | unset | Full action script, overrides keys |
+| `TUI_LIPAN_RECORD_KEY_DELAY_MS` | `400` | Pause after each key |
+| `TUI_LIPAN_RECORD_SETTLE_MS` | `1200` | Hold on the final frame |
+| `TUI_LIPAN_RECORD_FRAMES` | unset | PNG frame directory, requires `ui-snapshot-png` |
+
+For truecolor video, use the ffmpeg command printed by frame export.
+For in-process recordings see `Recording::view` in `src/ui_snapshot/recording.rs`.
+
 ## Control channel (live sessions)
 
-`TUI_LIPAN_CONTROL=/tmp/app.sock` — Unix only, socket is `0600`, path capped
-near 100 bytes. The app needs a real terminal, so an operator must start it.
+`TUI_LIPAN_CONTROL="$out/app.sock"` — Unix only, socket is `0600`, path capped
+near 100 bytes. Use a private directory. Set
+`TUI_LIPAN_AUTOMATION_HEADLESS=1` for off-screen control with a controlled
+clock, or omit it to drive a terminal session.
 
 | Command | Reply |
 |---------|-------|
