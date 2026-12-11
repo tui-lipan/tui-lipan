@@ -74,7 +74,6 @@ pub(crate) struct Cell {
     pub underline: UnderlineStyle,
     pub pane_color: bool,
     pub link: Option<Arc<Hyperlink>>,
-    pub output: Output,
     pub transparent: bool,
     pub solid_background: bool,
 }
@@ -105,7 +104,6 @@ impl Cell {
         underline: UnderlineStyle::Single,
         pane_color: false,
         link: None,
-        output: Output::Normal,
         transparent: false,
         solid_background: false,
     };
@@ -187,7 +185,7 @@ impl Cell {
         }
     }
 
-    fn same_output(&self, other: &Self) -> bool {
+    pub(crate) fn same_output(&self, other: &Self) -> bool {
         self.occupancy == other.occupancy
             && self.glyph == other.glyph
             && self.fg == other.fg
@@ -195,7 +193,6 @@ impl Cell {
             && self.modifier == other.modifier
             && self.terminal_underline_color() == other.terminal_underline_color()
             && self.solid_background == other.solid_background
-            && self.output == other.output
     }
 }
 
@@ -203,16 +200,20 @@ impl Cell {
 pub(crate) struct Buffer {
     pub area: Rect,
     pub content: Vec<Cell>,
+    // Allocated only for protocol graphics, never compared as logical cell content.
+    graphics: Vec<Output>,
 }
 
 impl Buffer {
     pub fn empty(area: Rect) -> Self {
         Self {
             area,
+            graphics: Vec::new(),
             content: vec![Cell::EMPTY; usize::from(area.width) * usize::from(area.height)],
         }
     }
     pub fn reset(&mut self) {
+        self.graphics.clear();
         self.content.fill(Cell::EMPTY);
     }
     pub fn resize(&mut self, area: Rect) {
@@ -376,29 +377,90 @@ impl Buffer {
             }
         }
     }
-    pub fn diff<'a>(&self, next: &'a Self) -> Vec<(u16, u16, &'a Cell)> {
-        let mut changes = Vec::new();
-        if next.area.is_empty() {
-            return changes;
-        }
-        let width = usize::from(next.area.width);
-        for (index, cell) in next.content.iter().enumerate() {
-            if cell.width() == 0 || cell.output == Output::Skip {
-                continue;
+    pub fn output(&self, x: u16, y: u16) -> Output {
+        self.graphics
+            .get(self.index_of(x, y))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn set_output(&mut self, x: u16, y: u16, action: Output) {
+        if self.graphics.is_empty() {
+            if action == Output::Normal {
+                return;
             }
-            if cell.output != Output::Force
-                && self.area == next.area
-                && self.content[index].same_output(cell)
-            {
-                continue;
-            }
-            changes.push((
-                next.area.x + (index % width) as u16,
-                next.area.y + (index / width) as u16,
-                cell,
-            ));
+            self.graphics.resize(self.content.len(), Output::Normal);
         }
-        changes
+        let index = self.index_of(x, y);
+        self.graphics[index] = action;
+    }
+
+    /// Copy an aligned patch, including any graphics instructions that cover its cells.
+    pub fn copy_from(&mut self, src: &Self, area: Rect) {
+        let area = self.area.intersection(src.area).intersection(area);
+        if area.is_empty() {
+            return;
+        }
+        let width = usize::from(area.width);
+        for y in area.y..area.bottom() {
+            let from = src.index_of(area.x, y);
+            let to = self.index_of(area.x, y);
+            self.content[to..to + width].clone_from_slice(&src.content[from..from + width]);
+            if !src.graphics.is_empty() {
+                self.graphics.resize(self.content.len(), Output::Normal);
+                self.graphics[to..to + width].copy_from_slice(&src.graphics[from..from + width]);
+            } else if !self.graphics.is_empty() {
+                self.graphics[to..to + width].fill(Output::Normal);
+            }
+        }
+    }
+
+    pub fn clear(&mut self, rect: Rect) {
+        let rect = rect.intersection(self.area);
+        if rect.is_empty() {
+            return;
+        }
+        for y in rect.y..rect.bottom() {
+            self.clear_crossing(rect.x, y);
+            if rect.right() < self.area.right() {
+                self.clear_crossing(rect.right(), y);
+            }
+            let start = self.index_of(rect.x, y);
+            let range = start..start + usize::from(rect.width);
+            self.content[range.clone()].fill(Cell::EMPTY);
+            if !self.graphics.is_empty() {
+                self.graphics[range].fill(Output::Normal);
+            }
+        }
+    }
+
+    /// Move complete rows and discard output instructions on the exposed rows.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn scroll(&mut self, rows: &std::ops::Range<u16>, delta: i16, fill: &Cell) {
+        let area = self.area;
+        if rows.start >= rows.end || rows.start < area.y || rows.end > area.bottom() || delta == 0 {
+            return;
+        }
+        let width = usize::from(area.width);
+        let start = usize::from(rows.start - area.y) * width;
+        let end = usize::from(rows.end - area.y) * width;
+        let count = (usize::from(delta.unsigned_abs()) * width).min(end - start);
+        let left = if delta > 0 {
+            count
+        } else {
+            end - start - count
+        };
+        let exposed = if delta > 0 {
+            end - count..end
+        } else {
+            start..start + count
+        };
+        self.content[start..end].rotate_left(left);
+        self.content[exposed.clone()].fill(fill.clone());
+        if !self.graphics.is_empty() {
+            self.graphics[start..end].rotate_left(left);
+            self.graphics[exposed].fill(Output::Normal);
+        }
     }
 }
 

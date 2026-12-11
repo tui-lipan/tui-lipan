@@ -228,7 +228,7 @@ fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &str) {
             if (x, y) == (area.x, area.y) {
                 cell.set_symbol_width(escape, 1);
             } else {
-                cell.output = Output::Skip;
+                buffer.set_output(x, y, Output::Skip);
             }
         }
     }
@@ -276,7 +276,7 @@ mod tests {
             for y in 0..3 {
                 for x in 0..4 {
                     assert_eq!(
-                        buffer[(x, y)].output == Output::Skip,
+                        buffer.output(x, y) == Output::Skip,
                         (1..=2).contains(&x) && y < 2 && (x, y) != (1, 0)
                     );
                 }

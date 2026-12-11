@@ -127,7 +127,9 @@ mod tests {
         let decorated = paint(pane(DECORATED).into());
         let plain = paint(pane(PLAIN).into());
         assert_ne!(decorated.buffer, plain.buffer);
-        assert!(plain.buffer.diff(&decorated.buffer).is_empty());
+        assert!(
+            crate::backend::terminal::changes(Some(&plain.buffer), &decorated.buffer).is_empty()
+        );
 
         let grid = CellGrid::new(&decorated.buffer);
         let underlines: Vec<_> = grid

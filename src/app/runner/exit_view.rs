@@ -119,7 +119,7 @@ fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Resul
     while x < last {
         let cell = &buffer[(x, y)];
         let width = cell.width().max(1);
-        if cell.output != Output::Skip && cell.width() > 0 {
+        if buffer.output(x, y) != Output::Skip && cell.width() > 0 {
             queue!(
                 writer,
                 crossterm::cursor::MoveToColumn(x),
@@ -140,7 +140,7 @@ fn row_content_end(buffer: &Buffer, y: u16) -> u16 {
     while x < area.width {
         let cell = &buffer[(x, y)];
         let width = cell.width().max(1);
-        if cell.output != Output::Skip && cell.width() > 0 && !is_empty_cell(cell) {
+        if buffer.output(x, y) != Output::Skip && cell.width() > 0 && !is_empty_cell(cell) {
             end = x.saturating_add(width).min(area.width);
         }
         x = x.saturating_add(width).min(area.width);

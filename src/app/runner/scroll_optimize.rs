@@ -199,14 +199,8 @@ pub(super) fn capture_scroll_frames(tree: &NodeTree) -> Vec<ScrollFrameSnapshot>
 /// Rebuild `buf` into the frame the app intends to show after an incremental
 /// scroll: rows shifted in place, exposed rows filled with the configured root
 /// viewport background so the surface stays continuous through scroll regions.
-pub(super) fn apply_rendered_scroll(
-    buf: &mut Buffer,
-    scroll_rows: &Range<u16>,
-    delta_rows: i16,
-    exposed_rows: &Range<u16>,
-) {
-    shift_buffer_rows(buf, scroll_rows, delta_rows);
-    fill_buffer_rows(buf, exposed_rows, &screen_background_cell());
+pub(super) fn apply_rendered_scroll(buf: &mut Buffer, scroll_rows: &Range<u16>, delta_rows: i16) {
+    buf.scroll(scroll_rows, delta_rows, &screen_background_cell());
 }
 
 /// Rebuild `buf` into what the *terminal* displays after its scroll-region
@@ -219,43 +213,8 @@ pub(super) fn apply_rendered_scroll(
 /// [`apply_rendered_scroll`] does — marks every blank cell already-correct, so
 /// the diff skips them and leaves default-background holes on screen wherever
 /// the scroll exposed empty space.
-pub(super) fn apply_terminal_scroll(
-    buf: &mut Buffer,
-    scroll_rows: &Range<u16>,
-    delta_rows: i16,
-    exposed_rows: &Range<u16>,
-) {
-    shift_buffer_rows(buf, scroll_rows, delta_rows);
-    fill_buffer_rows(buf, exposed_rows, &Cell::EMPTY);
-}
-
-fn shift_buffer_rows(buf: &mut Buffer, rows: &Range<u16>, delta_rows: i16) {
-    if delta_rows == 0 || rows.start >= rows.end {
-        return;
-    }
-
-    let area = buf.area;
-    let start = rows.start.saturating_sub(area.y) as usize;
-    let end = rows.end.saturating_sub(area.y) as usize;
-    if start >= end || end > area.height as usize {
-        return;
-    }
-
-    let height = end - start;
-    let shift = delta_rows.unsigned_abs() as usize;
-    if shift == 0 || shift >= height {
-        return;
-    }
-
-    let width = area.width as usize;
-    let cells = &mut buf.content[start * width..end * width];
-    // The caller fills the vacated rows. Rotate owned cells so moving a
-    // grapheme or a graphics payload never needs to clone its storage.
-    if delta_rows > 0 {
-        cells.rotate_left(shift * width);
-    } else {
-        cells.rotate_right(shift * width);
-    }
+pub(super) fn apply_terminal_scroll(buf: &mut Buffer, scroll_rows: &Range<u16>, delta_rows: i16) {
+    buf.scroll(scroll_rows, delta_rows, &Cell::EMPTY);
 }
 
 fn screen_background_cell() -> Cell {
@@ -266,26 +225,6 @@ fn screen_background_cell() -> Cell {
             cell
         }
         None => Cell::EMPTY,
-    }
-}
-
-fn fill_buffer_rows(buf: &mut Buffer, rows: &Range<u16>, fill: &Cell) {
-    if rows.start >= rows.end {
-        return;
-    }
-
-    let area = buf.area;
-    let start = rows.start.saturating_sub(area.y) as usize;
-    let end = rows.end.saturating_sub(area.y) as usize;
-    if start >= end || end > area.height as usize {
-        return;
-    }
-
-    let width = area.width as usize;
-    for row in start..end {
-        let row_start = row * width;
-        let row_end = row_start + width;
-        buf.content[row_start..row_end].fill(fill.clone());
     }
 }
 
@@ -303,17 +242,15 @@ mod tests {
     fn exposed_row_updates(screen_bg: Option<Style>) -> Vec<(u16, u16, Cell)> {
         let area = crate::render::layout::Rect::new(0, 0, 4, 4);
         let scroll_rows = 0..4;
-        let exposed = 3..4;
         let _scope = push_render_screen_background(screen_bg);
 
         let mut rendered = Buffer::empty(area);
-        apply_rendered_scroll(&mut rendered, &scroll_rows, 1, &exposed);
+        apply_rendered_scroll(&mut rendered, &scroll_rows, 1);
 
         let mut shown_by_terminal = Buffer::empty(area);
-        apply_terminal_scroll(&mut shown_by_terminal, &scroll_rows, 1, &exposed);
+        apply_terminal_scroll(&mut shown_by_terminal, &scroll_rows, 1);
 
-        shown_by_terminal
-            .diff(&rendered)
+        crate::backend::terminal::changes(Some(&shown_by_terminal), &rendered)
             .into_iter()
             .map(|(x, y, cell)| (x, y, cell.clone()))
             .collect()

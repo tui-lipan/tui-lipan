@@ -26,6 +26,7 @@ pub(crate) struct Style {
 }
 
 impl Style {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }

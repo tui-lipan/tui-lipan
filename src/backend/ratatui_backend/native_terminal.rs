@@ -409,10 +409,8 @@ impl SolidBackgroundMask {
         let area = buffer.area;
         for y in area.top()..area.bottom() {
             for x in area.left()..area.right() {
-                if previous.contains(x, y) != next.contains(x, y)
-                    && let Some(cell) = buffer.cell_mut((x, y))
-                {
-                    cell.output = crate::render::buffer::Output::Skip;
+                if previous.contains(x, y) != next.contains(x, y) {
+                    buffer.set_output(x, y, crate::render::buffer::Output::Skip);
                 }
             }
         }

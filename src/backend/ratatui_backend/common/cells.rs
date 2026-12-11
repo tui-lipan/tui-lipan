@@ -304,7 +304,7 @@ pub(crate) fn clear_fg_preserve_bg_clipped(
                 cell.fg = RColor::Reset;
                 clear_modifiers(cell);
                 cell.underline_color = RColor::Reset;
-                cell.output = crate::render::buffer::Output::Normal;
+                buf.set_output(x as u16, y as u16, crate::render::buffer::Output::Normal);
             }
         }
     }

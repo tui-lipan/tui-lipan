@@ -959,8 +959,8 @@ impl CompressedKitty {
         let _ = write!(symbol, "\x1b[u\x1b[{right}C");
 
         for x in span.anchor.0.saturating_add(1)..span.anchor.0.saturating_add(span.width) {
-            if let Some(cell) = f.buffer_mut().cell_mut((x, span.anchor.1)) {
-                cell.output = Output::Skip;
+            if f.area().contains((x, span.anchor.1).into()) {
+                f.buffer_mut().set_output(x, span.anchor.1, Output::Skip);
             }
         }
         if let Some(cell) = f.buffer_mut().cell_mut(span.anchor) {
@@ -3763,15 +3763,15 @@ mod tests {
                 );
                 for x in [1, 2, 3] {
                     assert_eq!(
-                        buffer.cell((x, 0)).map(|cell| cell.output),
-                        Some(Output::Skip),
+                        buffer.output(x, 0),
+                        Output::Skip,
                         "uncovered cell {x} should be drawn by the walk, not the diff"
                     );
                 }
                 for x in 4..7 {
                     assert_ne!(
-                        buffer.cell((x, 0)).map(|cell| cell.output),
-                        Some(Output::Skip),
+                        buffer.output(x, 0),
+                        Output::Skip,
                         "overlay cell {x} must remain writable for the modal"
                     );
                 }
@@ -3784,8 +3784,8 @@ mod tests {
                 );
                 for x in [8, 9] {
                     assert_eq!(
-                        buffer.cell((x, 0)).map(|cell| cell.output),
-                        Some(Output::Skip),
+                        buffer.output(x, 0),
+                        Output::Skip,
                         "uncovered cell {x} should be drawn by the walk, not the diff"
                     );
                 }

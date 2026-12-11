@@ -659,7 +659,7 @@ fn changed_cells(before: &Buffer, after: &Buffer) -> Vec<(u16, u16)> {
 /// the protocol actually follows, and an empty diff is the strongest true statement available:
 /// a full paint starting from here would send nothing.
 fn assert_host_matches(host: &Buffer, expected: &Buffer, what: &str) {
-    let outstanding = expected.diff(host);
+    let outstanding = crate::backend::terminal::changes(Some(host), expected);
     assert!(
         outstanding.is_empty(),
         "{what}: {} cell(s) still differ from a full paint, first at {:?}",

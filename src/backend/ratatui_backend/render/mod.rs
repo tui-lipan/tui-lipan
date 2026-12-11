@@ -3484,11 +3484,11 @@ fn flush_occluded_image_cells(
     for &rect in images.painted_occlusions() {
         for y in rect.y..rect.y.saturating_add(rect.height) {
             for x in rect.x..rect.x.saturating_add(rect.width) {
-                if let Some(cell) = buf.cell_mut((x, y))
-                    && cell.output != Output::Skip
+                if let Some(cell) = buf.cell((x, y))
+                    && buf.output(x, y) != Output::Skip
                     && !cell.symbol().starts_with('\x1b')
                 {
-                    cell.output = Output::Force;
+                    buf.set_output(x, y, Output::Force);
                 }
             }
         }

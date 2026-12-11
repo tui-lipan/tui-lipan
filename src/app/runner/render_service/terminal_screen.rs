@@ -624,17 +624,12 @@ impl<C: Component> AppRunner<C> {
         plan: &IncrementalScrollPlan,
         retained: &mut RetainedFrame,
     ) -> Result<()> {
-        let exposed_rows = if plan.delta_rows > 0 {
-            plan.scroll_rows.end - plan.delta_rows as u16..plan.scroll_rows.end
-        } else {
-            plan.scroll_rows.start..plan.scroll_rows.start + plan.delta_rows.unsigned_abs()
-        };
         {
             let mut frame = terminal.get_frame();
             {
                 let rendered = frame.buffer_mut();
                 rendered.clone_from(retained);
-                apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows, &exposed_rows);
+                apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows);
             }
             render_regions(&mut frame, ctx, &plan.repaint_regions);
             retained.replace(frame.buffer_mut());
@@ -651,12 +646,7 @@ impl<C: Component> AppRunner<C> {
         }
         // The terminal filled newly exposed rows with its default background.
         // Shift the actual diff baseline once, including any earlier patches.
-        apply_terminal_scroll(
-            terminal.previous_mut(),
-            &plan.scroll_rows,
-            plan.delta_rows,
-            &exposed_rows,
-        );
+        apply_terminal_scroll(terminal.previous_mut(), &plan.scroll_rows, plan.delta_rows);
         terminal.present(ctx.cursor_position.get())?;
         Ok(())
     }

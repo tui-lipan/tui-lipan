@@ -16,12 +16,7 @@ pub(crate) struct Clear;
 
 impl Widget for Clear {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let area = area.intersection(buf.area);
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                buf[(x, y)].reset();
-            }
-        }
+        buf.clear(area);
     }
 }
 

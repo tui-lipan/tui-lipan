@@ -44,6 +44,7 @@ pub(crate) struct Terminal<B: Backend> {
     restore_cursor: bool,
     #[cfg(test)]
     pub(crate) patched: bool,
+    valid: bool,
     previous: Buffer,
     scratch: Buffer,
 }
@@ -75,6 +76,7 @@ impl<B: Backend> Terminal<B> {
             restore_cursor: false,
             #[cfg(test)]
             patched: false,
+            valid: true,
             previous: Buffer::empty(area),
             scratch: Buffer::empty(area),
         }
@@ -101,11 +103,7 @@ impl<B: Backend> Terminal<B> {
 
     pub(crate) fn invalidate(&mut self) {
         self.scratch.reset();
-        for cell in &mut self.previous.content {
-            // Skip suppresses output only on the next frame. In the baseline
-            // it makes even unchanged spaces differ on the following draw.
-            cell.output = Output::Skip;
-        }
+        self.valid = false;
     }
 
     pub(crate) fn autoresize(&mut self) -> io::Result<()> {
@@ -163,9 +161,27 @@ impl<B: Backend> Terminal<B> {
         Ok(&self.previous)
     }
 
+    /// A patch updates the same terminal baseline used by full frames and physical scrolls.
+    /// The enclosing output transaction invalidates the baseline if the flush is discarded.
+    pub(crate) fn patch(&mut self, next: &Buffer) -> io::Result<()> {
+        let updates = changes(self.valid.then_some(&self.previous), next);
+        if !updates.is_empty()
+            && let Err(error) = self.backend.draw(updates.into_iter())
+        {
+            self.invalidate();
+            return Err(error);
+        }
+        self.previous.copy_from(next, next.area);
+        #[cfg(test)]
+        {
+            self.patched = true;
+        }
+        Ok(())
+    }
+
     pub(crate) fn present(&mut self, cursor: Option<Position>) -> io::Result<()> {
         // A draw with no changed text can still carry graphics transactions.
-        let updates = self.previous.diff(&self.scratch);
+        let updates = changes(self.valid.then_some(&self.previous), &self.scratch);
         if let Err(error) = self.backend.draw(updates.into_iter()) {
             // A native image may need an immediate retry through cell composition.
             self.invalidate();
@@ -175,6 +191,7 @@ impl<B: Backend> Terminal<B> {
             self.invalidate();
             return Err(error);
         }
+        self.valid = true;
         std::mem::swap(&mut self.scratch, &mut self.previous);
         self.scratch.reset();
         #[cfg(test)]
@@ -253,7 +270,7 @@ impl<B: Backend> Terminal<B> {
             let mut next = 0;
             (0..lines.area.width).filter_map(move |x| {
                 let cell = &lines[(x, row)];
-                if x < next || cell.output == Output::Skip || cell.width() == 0 {
+                if x < next || lines.output(x, row) == Output::Skip || cell.width() == 0 {
                     return None;
                 }
                 next = x.saturating_add(cell.width());
@@ -261,6 +278,46 @@ impl<B: Backend> Terminal<B> {
             })
         }))
     }
+}
+
+/// Compare only the channels the terminal will receive. When graphics release a covered
+/// column its text has to be emitted even if the underlying logical cell did not change.
+pub(crate) fn changes<'a>(
+    previous: Option<&Buffer>,
+    next: &'a Buffer,
+) -> Vec<(u16, u16, &'a Cell)> {
+    let mut changes = Vec::new();
+    let area = next.area;
+    if area.is_empty() {
+        return changes;
+    }
+    let previous = previous.filter(|buf| buf.area.intersection(area) == area);
+    for y in area.y..area.bottom() {
+        let start = next.index_of(area.x, y);
+        let old = previous.map(|buf| (buf, buf.index_of(area.x, y)));
+        for (i, cell) in next.content[start..start + usize::from(area.width)]
+            .iter()
+            .enumerate()
+        {
+            if cell.width() == 0 {
+                continue;
+            }
+            let x = area.x + i as u16;
+            match next.output(x, y) {
+                Output::Skip => continue,
+                Output::Normal
+                    if old.is_some_and(|(buf, offset)| {
+                        buf.content[offset + i].same_output(cell)
+                            && buf.output(x, y) != Output::Skip
+                    }) =>
+                {
+                    continue;
+                }
+                _ => changes.push((x, y, cell)),
+            }
+        }
+    }
+    changes
 }
 
 /// Reserve space by moving down from the physical cursor. On reflow the

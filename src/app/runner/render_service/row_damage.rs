@@ -479,14 +479,14 @@ where
 /// read the retained frame and damage after all the patches have landed.
 pub(super) trait PatchTarget {
     fn scratch_frame(&mut self) -> crate::render::Frame<'_>;
-    fn send_patch(&mut self, snapshot: &Buffer, next: &Buffer) -> std::io::Result<()>;
+    fn send_patch(&mut self, next: &Buffer) -> std::io::Result<()>;
 }
 
 impl PatchTarget for Buffer {
     fn scratch_frame(&mut self) -> crate::render::Frame<'_> {
         crate::render::Frame::new(self)
     }
-    fn send_patch(&mut self, _: &Buffer, _: &Buffer) -> std::io::Result<()> {
+    fn send_patch(&mut self, _: &Buffer) -> std::io::Result<()> {
         Ok(())
     }
 }
@@ -497,20 +497,8 @@ impl<B: Backend> PatchTarget for Terminal<B> {
         self.get_frame()
     }
 
-    fn send_patch(&mut self, snapshot: &Buffer, next: &Buffer) -> std::io::Result<()> {
-        let previous = read_area(snapshot, next.area);
-        let updates = previous.diff(next);
-        if !updates.is_empty() {
-            self.backend_mut().draw(updates.into_iter())?;
-        }
-        // Promote the patch only once the writer has accepted it. The next
-        // full paint and any intervening scroll start from this same state.
-        write_area(self.previous_mut(), next);
-        #[cfg(test)]
-        {
-            self.patched = true;
-        }
-        Ok(())
+    fn send_patch(&mut self, next: &Buffer) -> std::io::Result<()> {
+        self.patch(next)
     }
 }
 
@@ -589,7 +577,7 @@ fn paint_and_send(
         let mut frame = terminal.scratch_frame();
         // Unpainted cells must match a fresh draw, including the space after
         // a glyph that used to occupy two columns.
-        blank_area(frame.buffer_mut(), area);
+        frame.buffer_mut().clear(area);
         // Then the opt-in root background, which `render` paints first and `render_regions` does
         // not, because a region repaint has no root of its own to fill.
         if let Some(background) =
@@ -613,40 +601,36 @@ fn paint_and_send(
         // The cells left of the area are not painted here and still hold what the host shows,
         // which `plan_areas` checked. The paint can only put a new glyph across the right edge.
         let splits = check_edges && spills_right(frame.buffer_mut(), area);
-        let next = read_area(frame.buffer_mut(), area);
-        blank_area(frame.buffer_mut(), area);
+        let mut next = Buffer::empty(area);
+        next.copy_from(frame.buffer_mut(), area);
+        frame.buffer_mut().clear(area);
         if splits {
             return Ok(false);
         }
         next
     };
 
-    terminal.send_patch(snapshot, &next)?;
+    terminal.send_patch(&next)?;
     // The host has these cells. Recording them cannot wait for the rest of the frame to succeed.
     snapshot.patch(&next);
     Ok(true)
 }
 
-/// Whether a double-width glyph in `buffer` lies across the left or right edge of `area`.
-///
-/// Check the leading cell just outside the left edge and just inside the right edge.
+/// A forced-width glyph may reach across a boundary from several columns away.
 fn splits_wide_glyph(buffer: &Buffer, area: RatatuiRect) -> bool {
-    let wide = |x: u16, y: u16| buffer.cell((x, y)).is_some_and(|cell| cell.width() > 1);
     (area.top()..area.bottom()).any(|y| {
-        (area.left() > buffer.area.left() && wide(area.left() - 1, y))
-            || (area.right() < buffer.area.right() && wide(area.right() - 1, y))
-    })
+        buffer
+            .cell((area.left(), y))
+            .is_some_and(|cell| cell.offset() != 0)
+    }) || spills_right(buffer, area)
 }
 
-/// Whether the last cell of a row in `area` starts a double-width glyph, whose second half lies
-/// outside the area.
 fn spills_right(buffer: &Buffer, area: RatatuiRect) -> bool {
-    area.right() < buffer.area.right()
-        && (area.top()..area.bottom()).any(|y| {
-            buffer
-                .cell((area.right() - 1, y))
-                .is_some_and(|cell| cell.width() > 1)
-        })
+    (area.top()..area.bottom()).any(|y| {
+        buffer
+            .cell((area.right(), y))
+            .is_some_and(|cell| cell.offset() != 0)
+    })
 }
 
 /// Add `area` to `planned`, joining it with any area it overlaps or adjoins when one rectangle
@@ -671,35 +655,4 @@ fn merge_area(planned: &mut Vec<RatatuiRect>, mut area: RatatuiRect) {
         }
     }
     planned.push(area);
-}
-
-/// Reset an area of a buffer, leaving it as a fresh draw would find it.
-fn blank_area(target: &mut Buffer, area: RatatuiRect) {
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            target[(x, y)].reset();
-        }
-    }
-}
-
-/// Copy an area out of a full-frame buffer into a buffer of just that area.
-fn read_area(source: &Buffer, area: RatatuiRect) -> Buffer {
-    let mut copy = Buffer::empty(area);
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            copy[(x, y)] = source[(x, y)].clone();
-        }
-    }
-    copy
-}
-
-/// Copy a buffer of one area back over the same area of a full-frame buffer.
-#[cfg(not(target_arch = "wasm32"))]
-fn write_area(target: &mut Buffer, copy: &Buffer) {
-    let area = copy.area;
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            target[(x, y)] = copy[(x, y)].clone();
-        }
-    }
 }
