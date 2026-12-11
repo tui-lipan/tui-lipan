@@ -1,11 +1,12 @@
+use crate::render::layout::Alignment;
+use crate::render::symbols::is_box_drawing_symbol;
 use ratatui::buffer::Buffer;
-use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, border_horizontal_char, clear_fg_preserve_bg_clipped, fill_rect_clipped_style,
-    render_line_clipped, style_paints_bg, style_uses_backdrop_bg, to_ratatui_border_set,
-    to_ratatui_color, to_ratatui_style, to_ratatui_style_with_terminal_bg, truncate_spans,
+    render_line_clipped, style_paints_bg, style_uses_backdrop_bg, to_ratatui_color,
+    to_ratatui_style, to_ratatui_style_with_terminal_bg, truncate_spans,
 };
 use crate::backend::ratatui_backend::renderers::frame::utils::build_tabs_line;
 use crate::style::{Color, Edge, Paint, Rect, Style};
@@ -494,42 +495,23 @@ fn decoration_band_border(frame_rect: Rect, _body_rect: Rect, decoration: &EdgeD
     }
 }
 
-fn is_box_drawing_symbol(symbol: &str) -> bool {
-    let mut chars = symbol.chars();
-    let Some(ch) = chars.next() else {
-        return false;
-    };
-    chars.next().is_none() && (0x2500..=0x257F).contains(&(ch as u32))
-}
-
-fn to_merge_strategy(strategy: BorderMergeMode) -> MergeStrategy {
-    match strategy {
-        BorderMergeMode::Replace => MergeStrategy::Replace,
-        BorderMergeMode::Exact => MergeStrategy::Exact,
-        BorderMergeMode::Fuzzy => MergeStrategy::Fuzzy,
-    }
-}
-
 fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &BorderCellDraw<'_>) {
     if !draw.clip.contains(x, y) || !draw.buf_bounds.contains(x, y) {
         return;
     }
-    let Some(existing) = buf
-        .cell((x as u16, y as u16))
-        .map(|cell| cell.symbol().to_owned())
-    else {
+    let Some(existing) = buf.cell((x as u16, y as u16)).map(|cell| cell.symbol()) else {
         return;
     };
 
     let should_merge = draw.border_merge_mode != BorderMergeMode::Replace
-        && is_box_drawing_symbol(&existing)
+        && is_box_drawing_symbol(existing)
         && is_box_drawing_symbol(symbol);
 
     if should_merge {
         let Some(cell) = buf.cell_mut((x as u16, y as u16)) else {
             return;
         };
-        cell.merge_symbol(symbol, to_merge_strategy(draw.border_merge_mode));
+        cell.merge_symbol(symbol, draw.border_merge_mode);
         set_border_style(cell, draw.style);
         return;
     }
@@ -541,7 +523,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &Borde
     // Replace mode still overwrites so occluding frames win.
     if draw.preserve_titles
         && draw.border_merge_mode != BorderMergeMode::Replace
-        && should_preserve_border_content(buf, x, y, &existing)
+        && should_preserve_border_content(buf, x, y, existing)
     {
         return;
     }
@@ -765,12 +747,11 @@ fn render_laid_out_slot(
         }
     }
 
-    let line = Line::from(spans);
-    let line = match slot.alignment {
-        LabelAlignment::Left => line.left_aligned(),
-        LabelAlignment::Center => line.centered(),
-        LabelAlignment::Right => line.right_aligned(),
-    };
+    let line = Line::from(spans).alignment(match slot.alignment {
+        LabelAlignment::Left => Alignment::Left,
+        LabelAlignment::Center => Alignment::Center,
+        LabelAlignment::Right => Alignment::Right,
+    });
     render_line_clipped(
         buf,
         slot.x,
@@ -953,7 +934,7 @@ fn render_border_frame(
     let right = x + w - 1;
     let bottom = y + h - 1;
 
-    let set = to_ratatui_border_set(border_style).unwrap_or(ratatui::symbols::border::PLAIN);
+    let set = border_style.glyphs();
 
     let clip = ctx
         .clip_rect
@@ -1006,8 +987,8 @@ fn render_border_frame(
         &border_draw(bottom_preserve || right_preserve),
     );
 
-    let h_char = set.horizontal_top;
-    let b_char = set.horizontal_bottom;
+    let h_char = set.top;
+    let b_char = set.bottom;
     let start_x = (left + 1).max(clip.min_x);
     let end_x = right.min(clip.max_x);
     let top_draw = border_draw(top_preserve);
@@ -1023,10 +1004,10 @@ fn render_border_frame(
     let right_draw = border_draw(right_preserve);
     for cy in start_y..end_y {
         if props.border_edges.has_left() {
-            draw_border_cell(buf, left, cy, set.vertical_left, &left_draw);
+            draw_border_cell(buf, left, cy, set.left, &left_draw);
         }
         if props.border_edges.has_right() {
-            draw_border_cell(buf, right, cy, set.vertical_right, &right_draw);
+            draw_border_cell(buf, right, cy, set.right, &right_draw);
         }
     }
 

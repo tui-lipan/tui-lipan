@@ -9,8 +9,7 @@ use crate::backend::ratatui_backend::common::{
     integrated_vscrollbar_track_char, render_hscrollbar, render_integrated_scrollbar_with_metrics,
     render_integrated_vscrollbar_half_block, render_vscrollbar_half_block,
     render_vscrollbar_with_metrics, resolve_scrollbar_thumb_style, scroll_indicator_line,
-    style_paints_bg, to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect,
-    to_ratatui_style_with_terminal_bg,
+    style_paints_bg, to_ratatui_rect, to_ratatui_style_with_terminal_bg,
 };
 use crate::backend::ratatui_backend::render::{
     FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack,
@@ -89,13 +88,7 @@ pub(crate) fn render_scroll_view(
 
         let mut block = Block::default().style(to_ratatui_style(base_style));
         if props.border {
-            block = block
-                .borders(borders)
-                .border_type(to_ratatui_border_type(props.border_style));
-
-            if let Some(set) = to_ratatui_border_set(props.border_style) {
-                block = block.border_set(set);
-            }
+            block = block.borders(borders, props.border_style);
         }
 
         f.render_widget(block, rrect);

@@ -4,8 +4,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::common::{
     calculate_visible_borders, finalize_style, resolve_interactive_style_raw, style_backdrop,
-    style_paints_bg, to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect,
-    to_ratatui_style,
+    style_paints_bg, to_ratatui_rect, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::RenderState;
 use crate::core::node::NodeId;
@@ -115,13 +114,9 @@ pub(crate) fn render_hex_area(
     let mut inner = rect;
     if node.border {
         let borders = calculate_visible_borders(rect, clip_rect);
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(node.border_style))
+        let block = Block::default()
+            .borders(borders, node.border_style)
             .style(to_ratatui_style(chrome_style));
-        if let Some(set) = to_ratatui_border_set(node.border_style) {
-            block = block.border_set(set);
-        }
         if style_paints_bg(chrome_style) {
             f.render_widget(Clear, rrect);
         }

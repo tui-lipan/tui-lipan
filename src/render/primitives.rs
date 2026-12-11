@@ -1,0 +1,269 @@
+//! Operations on a clipped region of a frame.
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::buffer::{Buffer, glyph_width};
+use super::layout::{Alignment, Rect};
+use super::style::Style;
+use super::text::{Line, Text};
+use crate::style::BorderStyle;
+
+pub(crate) trait Widget {
+    fn render(self, area: Rect, buf: &mut Buffer);
+}
+
+pub(crate) struct Clear;
+
+impl Widget for Clear {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                buf[(x, y)].reset();
+            }
+        }
+    }
+}
+
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct Borders: u8 {
+        const TOP = 1;
+        const RIGHT = 2;
+        const BOTTOM = 4;
+        const LEFT = 8;
+        const ALL = 15;
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Block<'a> {
+    style: Style,
+    borders: Borders,
+    border_style: BorderStyle,
+    title: Option<Line<'a>>,
+}
+
+impl<'a> Block<'a> {
+    pub(crate) fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub(crate) fn borders(mut self, borders: Borders, style: BorderStyle) -> Self {
+        self.borders = borders;
+        self.border_style = style;
+        self
+    }
+
+    pub(crate) fn title(mut self, title: impl Into<Line<'a>>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+}
+
+impl Widget for Block<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        if area.is_empty() {
+            return;
+        }
+        buf.set_style(area, self.style);
+        if self.borders.is_empty() && self.title.is_none() {
+            return;
+        }
+
+        let glyphs = self.border_style.glyphs();
+        let top = self.borders.contains(Borders::TOP);
+        let bottom = self.borders.contains(Borders::BOTTOM);
+        let left = self.borders.contains(Borders::LEFT);
+        let right = self.borders.contains(Borders::RIGHT);
+        let x0 = area.x;
+        let x1 = area.right() - 1;
+        let y0 = area.y;
+        let y1 = area.bottom() - 1;
+
+        // Corners require both incident edges. When edges coincide in a
+        // one-cell region the top and left edges take precedence.
+        for y in (y0 + u16::from(top))..(area.bottom() - u16::from(bottom)) {
+            if right {
+                buf[(x1, y)].set_symbol(glyphs.right);
+            }
+            if left {
+                buf[(x0, y)].set_symbol(glyphs.left);
+            }
+        }
+        let start = x0 + u16::from(left);
+        let end = area.right() - u16::from(right);
+        for (draw, y, edge, first, last) in [
+            (
+                bottom,
+                y1,
+                glyphs.bottom,
+                glyphs.bottom_left,
+                glyphs.bottom_right,
+            ),
+            (top, y0, glyphs.top, glyphs.top_left, glyphs.top_right),
+        ] {
+            if !draw {
+                continue;
+            }
+            for x in start..end {
+                buf[(x, y)].set_symbol(edge);
+            }
+            if right {
+                buf[(x1, y)].set_symbol(last);
+            }
+            if left {
+                buf[(x0, y)].set_symbol(first);
+            }
+        }
+
+        if let Some(title) = self.title
+            && start < end
+        {
+            buf.set_line(start, y0, &title, end - start);
+        }
+    }
+}
+
+pub(crate) struct Paragraph<'a> {
+    text: Text<'a>,
+    style: Style,
+    alignment: Alignment,
+    scroll: (u16, u16),
+}
+
+impl<'a> Paragraph<'a> {
+    pub(crate) fn new(text: impl Into<Text<'a>>) -> Self {
+        Self {
+            text: text.into(),
+            style: Style::default(),
+            alignment: Alignment::Left,
+            scroll: (0, 0),
+        }
+    }
+
+    pub(crate) fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub(crate) fn scroll(mut self, scroll: (u16, u16)) -> Self {
+        self.scroll = scroll;
+        self
+    }
+
+    pub(crate) fn alignment(mut self, alignment: Alignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+}
+
+impl Widget for Paragraph<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        if area.is_empty() {
+            return;
+        }
+        if self.style != Style::default() {
+            buf.set_style(area, self.style);
+        }
+        let lines = match &self.text {
+            Text::One(line) => std::slice::from_ref(line),
+            Text::Many(lines) => lines.as_slice(),
+        };
+        let (rows, columns) = self.scroll;
+        for (y, line) in (area.y..area.bottom()).zip(lines.iter().skip(usize::from(rows))) {
+            let alignment = line.alignment.unwrap_or(self.alignment);
+            if alignment == Alignment::Left
+                && columns == 0
+                && area.width > 1
+                && line.spans.len() == 1
+            {
+                buf.set_line(area.x, y, line, area.width);
+                continue;
+            }
+
+            // Alignment depends on the width of the *visible* graphemes.
+            // A wide grapheme cut off on the right can leave a blank column.
+            let offset = if alignment == Alignment::Left {
+                0
+            } else {
+                let width = paint_row(line, area.width, 0, |_, _, _, _| {});
+                match alignment {
+                    Alignment::Center => area.width / 2 - width / 2,
+                    Alignment::Right => area.width - width,
+                    Alignment::Left => 0,
+                }
+            };
+            let skip = if alignment == Alignment::Left {
+                columns
+            } else {
+                0
+            };
+            paint_row(line, area.width, skip, |col, symbol, width, style| {
+                buf.put(area.x + offset + col, y, symbol, width, style);
+            });
+        }
+    }
+}
+
+/// Skip whole graphemes to the scroll column, keeping a grapheme that
+/// straddles the left edge intact. Stop at the first partial right edge.
+fn paint_row(
+    line: &Line<'_>,
+    width: u16,
+    mut skip: u16,
+    mut paint: impl FnMut(u16, &str, u16, Style),
+) -> u16 {
+    let mut col = 0;
+    for span in &line.spans {
+        let style = line.style.patch(span.style);
+        for symbol in span.content.graphemes(true) {
+            let size = glyph_width(symbol);
+            if size == 0 || size > width || symbol.chars().any(char::is_control) {
+                continue;
+            }
+            if skip >= size {
+                skip -= size;
+                continue;
+            }
+            skip = 0;
+            if size > width - col {
+                return col;
+            }
+            paint(col, symbol, size, style);
+            col += size;
+            if col == width {
+                return col;
+            }
+        }
+    }
+    col
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::text::Span;
+
+    #[test]
+    fn scrolled_rows_do_not_pull_a_later_span_across_a_partial_wide_glyph() {
+        let line = Line::from(vec![
+            Span::raw("a界"),
+            Span::raw("e\u{301}界"),
+            Span::raw("z"),
+        ]);
+        let mut buf = Buffer::empty(Rect::new(4, 1, 4, 1));
+        buf[(7, 1)].set_char('.');
+        Paragraph::new(line)
+            .scroll((0, 1))
+            .render(buf.area, &mut buf);
+
+        assert_eq!(buf[(4, 1)].symbol(), "界");
+        assert_eq!(buf[(5, 1)].width(), 0);
+        assert_eq!(buf[(6, 1)].symbol(), "e\u{301}");
+        assert_eq!(buf[(7, 1)].symbol(), ".");
+    }
+}

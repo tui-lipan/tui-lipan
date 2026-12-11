@@ -1,28 +1,9 @@
-use ratatui::symbols::merge::MergeStrategy;
-
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::{BorderStyle, Edge, Rect, ScrollbarVariant, Style};
-use crate::widgets::BorderMergeMode;
 use crate::widgets::DecorationPlacement;
 use crate::widgets::internal::{FrameGeometry, FrameJoinOverlap, compute_frame_geometry};
 
 use super::RenderState;
-
-pub(crate) fn is_box_drawing_symbol(symbol: &str) -> bool {
-    let mut chars = symbol.chars();
-    let Some(ch) = chars.next() else {
-        return false;
-    };
-    chars.next().is_none() && (0x2500..=0x257F).contains(&(ch as u32))
-}
-
-pub(crate) fn to_merge_strategy(strategy: BorderMergeMode) -> MergeStrategy {
-    match strategy {
-        BorderMergeMode::Replace => MergeStrategy::Replace,
-        BorderMergeMode::Exact => MergeStrategy::Exact,
-        BorderMergeMode::Fuzzy => MergeStrategy::Fuzzy,
-    }
-}
 
 pub(crate) fn scroll_view_clip_rect(
     tree: &NodeTree,

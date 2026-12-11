@@ -4,8 +4,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::common::{
     apply_label_effect, calculate_visible_borders, finalize_style, snapshot_buffer_rect,
-    style_backdrop, style_paints_bg, to_ratatui_border_set, to_ratatui_border_type,
-    to_ratatui_rect, to_ratatui_style, truncate_end_with_ellipsis,
+    style_backdrop, style_paints_bg, to_ratatui_rect, to_ratatui_style, truncate_end_with_ellipsis,
 };
 use crate::backend::ratatui_backend::render::RenderState;
 use crate::backend::ratatui_backend::renderers::theme::{
@@ -365,14 +364,9 @@ pub(crate) fn render_draggable_tab_bar(
     }
 
     if border {
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(border_style))
+        let block = Block::default()
+            .borders(borders, border_style)
             .style(to_ratatui_style(base_style));
-
-        if let Some(set) = to_ratatui_border_set(border_style) {
-            block = block.border_set(set);
-        }
 
         f.render_widget(block, rrect);
     } else if style_paints_bg(base_style) {

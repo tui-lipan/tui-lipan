@@ -13,8 +13,8 @@ use crate::backend::ratatui_backend::common::{
     ScrollbarAppearance, ScrollbarScrollState, calculate_visible_borders, fill_rect_clipped_style,
     integrated_hscrollbar_track_char, integrated_vscrollbar_track_char, render_hscrollbar,
     render_integrated_hscrollbar, render_integrated_scrollbar, render_vscrollbar,
-    resolve_interactive_style, resolve_scrollbar_thumb_style, style_paints_bg,
-    to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect, to_ratatui_style,
+    resolve_interactive_style, resolve_scrollbar_thumb_style, style_paints_bg, to_ratatui_rect,
+    to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::{FrameIntegratedHTrack, FrameIntegratedVTrack};
 use crate::style::resolve::{
@@ -163,13 +163,9 @@ pub(crate) fn render_document_view(
             border_type = bt;
         }
         let borders = calculate_visible_borders(rect, clip_bounds);
-        let mut block = ratatui::widgets::Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(border_type))
+        let block = ratatui::widgets::Block::default()
+            .borders(borders, border_type)
             .style(to_ratatui_style(chrome_style));
-        if let Some(set) = to_ratatui_border_set(border_type) {
-            block = block.border_set(set);
-        }
         block.render(to_ratatui_rect(rect), f.buffer_mut());
     }
 

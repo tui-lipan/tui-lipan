@@ -7,8 +7,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::backend::ratatui_backend::common::{
     CursorPlacement, calculate_visible_borders, clear_fg_preserve_bg_clipped, finalize_style,
     resolve_interactive_style_raw, style_backdrop, style_paints_bg, style_uses_backdrop_bg,
-    to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect, to_ratatui_style,
-    truncate_end_with_ellipsis,
+    to_ratatui_rect, to_ratatui_style, truncate_end_with_ellipsis,
 };
 use crate::backend::ratatui_backend::render::{
     RenderState, apply_copy_feedback_to_selection_style,
@@ -136,14 +135,9 @@ pub(crate) fn render_input(
         }
 
         let borders = calculate_visible_borders(field, clip_rect);
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(border_type))
+        let block = Block::default()
+            .borders(borders, border_type)
             .style(to_ratatui_style(block_style));
-
-        if let Some(set) = to_ratatui_border_set(border_type) {
-            block = block.border_set(set);
-        }
 
         if style_uses_backdrop_bg(block_style) {
             clear_fg_preserve_bg_clipped(f, field, clip_rect);

@@ -1,7 +1,7 @@
 use ratatui::widgets::Borders;
 
 use crate::backend::ratatui_backend::common::{
-    ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_border_set, to_ratatui_style,
+    ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_style,
 };
 use crate::style::resolve::{resolve_accent_style, resolve_base_style, resolve_muted_style};
 use crate::style::{BorderStyle, Rect, Style, Theme};
@@ -757,21 +757,14 @@ fn draw_outer_border(
     if rect.w < 2 || rect.h < 2 || borders.is_empty() {
         return;
     }
-    let set = to_ratatui_border_set(border_style).unwrap_or(ratatui::symbols::border::PLAIN);
+    let set = border_style.glyphs();
     let style = to_ratatui_style(style);
     let left = rect.x;
     let right = rect.x.saturating_add(rect.w as i16).saturating_sub(1);
     let top = rect.y;
     let bottom = rect.y.saturating_add(rect.h as i16).saturating_sub(1);
     if borders.contains(Borders::TOP) {
-        draw_horizontal_symbol(
-            paint,
-            left.saturating_add(1),
-            top,
-            right,
-            set.horizontal_top,
-            style,
-        );
+        draw_horizontal_symbol(paint, left.saturating_add(1), top, right, set.top, style);
     }
     if borders.contains(Borders::BOTTOM) {
         draw_horizontal_symbol(
@@ -779,18 +772,18 @@ fn draw_outer_border(
             left.saturating_add(1),
             bottom,
             right,
-            set.horizontal_bottom,
+            set.bottom,
             style,
         );
     }
     if borders.contains(Borders::LEFT) {
         for y in top.saturating_add(1)..bottom {
-            draw_symbol(paint, left, y, set.vertical_left, style);
+            draw_symbol(paint, left, y, set.left, style);
         }
     }
     if borders.contains(Borders::RIGHT) {
         for y in top.saturating_add(1)..bottom {
-            draw_symbol(paint, right, y, set.vertical_right, style);
+            draw_symbol(paint, right, y, set.right, style);
         }
     }
     if borders.contains(Borders::TOP) && borders.contains(Borders::LEFT) {
@@ -816,7 +809,7 @@ fn draw_box(
     if rect.w < 2 || rect.h < 2 {
         return;
     }
-    let set = to_ratatui_border_set(border_style).unwrap_or(ratatui::symbols::border::PLAIN);
+    let set = border_style.glyphs();
     let left = rect.x;
     let right = rect.x.saturating_add(rect.w as i16).saturating_sub(1);
     let top = rect.y;
@@ -825,25 +818,18 @@ fn draw_box(
     draw_symbol(paint, right, top, set.top_right, style);
     draw_symbol(paint, left, bottom, set.bottom_left, style);
     draw_symbol(paint, right, bottom, set.bottom_right, style);
-    draw_horizontal_symbol(
-        paint,
-        left.saturating_add(1),
-        top,
-        right,
-        set.horizontal_top,
-        style,
-    );
+    draw_horizontal_symbol(paint, left.saturating_add(1), top, right, set.top, style);
     draw_horizontal_symbol(
         paint,
         left.saturating_add(1),
         bottom,
         right,
-        set.horizontal_bottom,
+        set.bottom,
         style,
     );
     for y in top.saturating_add(1)..bottom {
-        draw_symbol(paint, left, y, set.vertical_left, style);
-        draw_symbol(paint, right, y, set.vertical_right, style);
+        draw_symbol(paint, left, y, set.left, style);
+        draw_symbol(paint, right, y, set.right, style);
     }
 }
 

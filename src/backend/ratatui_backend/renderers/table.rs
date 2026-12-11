@@ -12,8 +12,7 @@ use crate::backend::ratatui_backend::common::{
     ScrollbarAppearance, ScrollbarScrollState, calculate_visible_borders, finalize_style,
     integrated_vscrollbar_track_char, render_integrated_scrollbar, render_vscrollbar,
     resolve_interactive_style_raw, resolve_scrollbar_thumb_style, scroll_indicator_line, spaces,
-    style_backdrop, style_paints_bg, to_ratatui_border_set, to_ratatui_border_type,
-    to_ratatui_rect, to_ratatui_style, truncate_end_with_ellipsis,
+    style_backdrop, style_paints_bg, to_ratatui_rect, to_ratatui_style, truncate_end_with_ellipsis,
 };
 use crate::backend::ratatui_backend::render::{
     FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack,
@@ -215,14 +214,9 @@ pub(crate) fn render_table(
 
     if border {
         let borders = calculate_visible_borders(rect, clip_rect);
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(border_style))
+        let block = Block::default()
+            .borders(borders, border_style)
             .style(to_ratatui_style(base_style));
-
-        if let Some(set) = to_ratatui_border_set(border_style) {
-            block = block.border_set(set);
-        }
 
         f.render_widget(block, rrect);
 

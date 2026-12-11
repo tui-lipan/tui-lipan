@@ -1,11 +1,11 @@
+use crate::render::symbols::is_box_drawing_symbol;
 use std::collections::{HashMap, HashSet};
 
 use crate::backend::ratatui_backend::common::{
     ClipBounds, DrawCellClip, draw_cell, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::{
-    RenderState, is_box_drawing_symbol, render_offset_for_node, scroll_view_clip_rect,
-    to_merge_strategy,
+    RenderState, render_offset_for_node, scroll_view_clip_rect,
 };
 use crate::core::node::NodeKind;
 use crate::style::resolve::resolve_border_style;
@@ -540,10 +540,7 @@ fn render_frame_junctions(
                                 && is_box_drawing_symbol(merge_symbol);
 
                             if should_merge {
-                                cell.merge_symbol(
-                                    merge_symbol,
-                                    to_merge_strategy(frame_merge_mode),
-                                );
+                                cell.merge_symbol(merge_symbol, frame_merge_mode);
                                 cell.set_style(border_style);
                             } else if at_border {
                                 // Keep existing border glyph/style when merge cannot apply.
@@ -591,10 +588,7 @@ fn render_frame_junctions(
                                 && is_box_drawing_symbol(merge_symbol);
 
                             if should_merge {
-                                cell.merge_symbol(
-                                    merge_symbol,
-                                    to_merge_strategy(frame_merge_mode),
-                                );
+                                cell.merge_symbol(merge_symbol, frame_merge_mode);
                                 cell.set_style(border_style);
                             } else if at_border {
                                 // Keep existing border glyph/style when merge cannot apply.

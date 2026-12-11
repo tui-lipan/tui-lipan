@@ -2,8 +2,8 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::backend::ratatui_backend::common::{
-    ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_border_set,
-    to_ratatui_border_type, to_ratatui_rect, to_ratatui_span, to_ratatui_style,
+    ClipBounds, calculate_visible_borders, style_paints_bg, to_ratatui_rect, to_ratatui_span,
+    to_ratatui_style,
 };
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Rect, Style, Theme};
@@ -38,13 +38,9 @@ pub(crate) fn render_heatmap(
     // Border.
     if node.border {
         let borders = calculate_visible_borders(rect, Some(clip_rect));
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(node.border_style))
+        let block = Block::default()
+            .borders(borders, node.border_style)
             .style(to_ratatui_style(node.style));
-        if let Some(set) = to_ratatui_border_set(node.border_style) {
-            block = block.border_set(set);
-        }
         f.render_widget(block, rrect);
 
         if borders.contains(Borders::LEFT) {

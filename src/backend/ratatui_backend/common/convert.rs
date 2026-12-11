@@ -1,11 +1,10 @@
 use ratatui::layout::Rect as RRect;
 use ratatui::style::{Color as RColor, Modifier as RMod, Style as RStyle};
-use ratatui::symbols;
 use ratatui::text::Span;
-use ratatui::widgets::{BorderType, Borders};
+use ratatui::widgets::Borders;
 
 use crate::app::ContrastPolicy;
-use crate::style::{BorderStyle, Color, Paint, Rect, Style};
+use crate::style::{Color, Paint, Rect, Style};
 
 use crate::backend::ratatui_backend::cell_extras::replacing_extras;
 
@@ -212,47 +211,6 @@ pub(crate) fn richtext_to_spans<'a>(
         .iter()
         .map(|s| to_ratatui_span(s, base_style))
         .collect()
-}
-
-pub(crate) fn to_ratatui_border_type(style: BorderStyle) -> BorderType {
-    match style {
-        BorderStyle::Plain => BorderType::Plain,
-        BorderStyle::Rounded => BorderType::Rounded,
-        BorderStyle::Double => BorderType::Double,
-        BorderStyle::Thick => BorderType::Thick,
-        BorderStyle::LightDoubleDashed => BorderType::LightDoubleDashed,
-        BorderStyle::HeavyDoubleDashed => BorderType::HeavyDoubleDashed,
-        BorderStyle::LightTripleDashed => BorderType::LightTripleDashed,
-        BorderStyle::HeavyTripleDashed => BorderType::HeavyTripleDashed,
-        BorderStyle::LightQuadrupleDashed => BorderType::LightQuadrupleDashed,
-        BorderStyle::HeavyQuadrupleDashed => BorderType::HeavyQuadrupleDashed,
-        BorderStyle::Custom { .. } => BorderType::Plain,
-    }
-}
-
-pub(crate) fn to_ratatui_border_set(style: BorderStyle) -> Option<symbols::border::Set<'static>> {
-    match style {
-        BorderStyle::Plain => Some(symbols::border::PLAIN),
-        BorderStyle::Rounded => Some(symbols::border::ROUNDED),
-        BorderStyle::Double => Some(symbols::border::DOUBLE),
-        BorderStyle::Thick => Some(symbols::border::THICK),
-        BorderStyle::LightDoubleDashed => Some(symbols::border::LIGHT_DOUBLE_DASHED),
-        BorderStyle::HeavyDoubleDashed => Some(symbols::border::HEAVY_DOUBLE_DASHED),
-        BorderStyle::LightTripleDashed => Some(symbols::border::LIGHT_TRIPLE_DASHED),
-        BorderStyle::HeavyTripleDashed => Some(symbols::border::HEAVY_TRIPLE_DASHED),
-        BorderStyle::LightQuadrupleDashed => Some(symbols::border::LIGHT_QUADRUPLE_DASHED),
-        BorderStyle::HeavyQuadrupleDashed => Some(symbols::border::HEAVY_QUADRUPLE_DASHED),
-        BorderStyle::Custom { glyphs: g } => Some(symbols::border::Set {
-            top_left: g.top_left,
-            top_right: g.top_right,
-            bottom_left: g.bottom_left,
-            bottom_right: g.bottom_right,
-            vertical_left: g.left,
-            vertical_right: g.right,
-            horizontal_top: g.top,
-            horizontal_bottom: g.bottom,
-        }),
-    }
 }
 
 pub(crate) fn calculate_visible_borders(rrect_unclipped: Rect, clip_rect: Option<Rect>) -> Borders {

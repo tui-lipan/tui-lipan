@@ -9,8 +9,7 @@ use crate::backend::ratatui_backend::common::{
     integrated_hscrollbar_track_char, integrated_vscrollbar_track_char, render_hscrollbar,
     render_integrated_hscrollbar, render_integrated_scrollbar, render_vscrollbar,
     resolve_interactive_style_raw, resolve_scrollbar_thumb_style, style_backdrop, style_paints_bg,
-    style_uses_backdrop_bg, to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect,
-    to_ratatui_style,
+    style_uses_backdrop_bg, to_ratatui_rect, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::{
     FrameIntegratedHTrack, FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_tracks,
@@ -1056,14 +1055,9 @@ pub(crate) fn render_text_area(
             border_type = bt;
         }
         let borders = calculate_visible_borders(rect, clip_rect);
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(border_type))
+        let block = Block::default()
+            .borders(borders, border_type)
             .style(to_ratatui_style(chrome_style));
-
-        if let Some(set) = to_ratatui_border_set(border_type) {
-            block = block.border_set(set);
-        }
 
         f.render_widget(block, rrect);
 

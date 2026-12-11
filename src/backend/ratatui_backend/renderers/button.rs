@@ -4,8 +4,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::backend::ratatui_backend::common::{
     calculate_visible_borders, finalize_style, resolve_interactive_style_raw, style_backdrop,
-    style_paints_bg, to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect,
-    to_ratatui_style, truncate_end_with_ellipsis,
+    style_paints_bg, to_ratatui_rect, to_ratatui_style, truncate_end_with_ellipsis,
 };
 use crate::backend::ratatui_backend::render::RenderState;
 use crate::backend::ratatui_backend::renderers::theme::{with_theme_muted, with_theme_primary};
@@ -119,14 +118,9 @@ pub(crate) fn render_button(
                 let borders = calculate_visible_borders(rect, clip_rect);
 
                 let block_style = to_ratatui_style(border_style);
-                let mut block = Block::default()
-                    .borders(borders)
-                    .border_type(to_ratatui_border_type(border_type))
+                let block = Block::default()
+                    .borders(borders, border_type)
                     .style(block_style);
-
-                if let Some(set) = to_ratatui_border_set(border_type) {
-                    block = block.border_set(set);
-                }
 
                 f.render_widget(block, rrect);
 

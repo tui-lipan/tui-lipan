@@ -62,7 +62,9 @@ pub(crate) fn render_placeholder_frame_clipped(
             borders |= Borders::RIGHT;
         }
 
-        let block = Block::default().borders(borders).style(style);
+        let block = Block::default()
+            .borders(borders, crate::style::BorderStyle::Plain)
+            .style(style);
         f.render_widget(block, to_ratatui_rect(visible));
     } else {
         let block = Block::default().style(style);

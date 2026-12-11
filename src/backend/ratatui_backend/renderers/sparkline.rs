@@ -1,5 +1,6 @@
+use crate::utils::text::wrap_preformatted_spans_for_budgets;
 use ratatui::layout::Alignment;
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
 use crate::backend::ratatui_backend::common::{
     to_ratatui_style, truncate_spans, truncate_spans_start,
@@ -40,8 +41,21 @@ pub fn render_sparkline(
     // Truncation uses the full unclipped content width.
     let content_width = rect.w;
 
-    let mut ratatui_lines = Vec::new();
-    for row in output.rows.iter().skip(rows_clipped_top) {
+    let rows = output.rows.get(rows_clipped_top..).unwrap_or_default();
+    let wrapped;
+    let rows = if overflow == Overflow::Wrap {
+        // Blank cells are samples too. Keep them at wrap boundaries.
+        wrapped = rows
+            .iter()
+            .flat_map(|row| wrap_preformatted_spans_for_budgets(row, rrect.width, rrect.width))
+            .take(usize::from(rrect.height))
+            .collect::<Vec<_>>();
+        wrapped.as_slice()
+    } else {
+        rows
+    };
+    let mut lines = Vec::with_capacity(rows.len().min(usize::from(rrect.height)));
+    for row in rows.iter().take(usize::from(rrect.height)) {
         let spans: Vec<ratatui::text::Span> = row
             .iter()
             .map(|span| {
@@ -62,12 +76,8 @@ pub fn render_sparkline(
             }
             Overflow::Clip | Overflow::Wrap | Overflow::Auto => ratatui::text::Line::from(spans),
         };
-        ratatui_lines.push(line);
+        lines.push(line);
     }
 
-    let mut p = Paragraph::new(ratatui_lines);
-    if overflow == Overflow::Wrap {
-        p = p.wrap(Wrap { trim: false });
-    }
-    f.render_widget(p, rrect);
+    f.render_widget(Paragraph::new(lines), rrect);
 }

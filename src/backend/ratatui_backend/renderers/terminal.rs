@@ -11,8 +11,8 @@ use crate::backend::ratatui_backend::common::{
     CursorPlacement, DEFAULT_SCROLLBAR_THUMB, IntegratedScrollbarAppearance, ScrollbarAppearance,
     ScrollbarScrollState, calculate_visible_borders, integrated_vscrollbar_track_char,
     is_cursor_visible, render_integrated_scrollbar, render_vscrollbar,
-    resolve_scrollbar_thumb_style, style_paints_bg, to_ratatui_border_set, to_ratatui_border_type,
-    to_ratatui_color, to_ratatui_rect, to_ratatui_span, to_ratatui_style,
+    resolve_scrollbar_thumb_style, style_paints_bg, to_ratatui_color, to_ratatui_rect,
+    to_ratatui_span, to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::{
     FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack,
@@ -763,13 +763,9 @@ pub(crate) fn render_terminal(
     let mut inner = rect;
     if node.border {
         let borders = calculate_visible_borders(rect, clip_rect);
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(node.border_style))
+        let block = Block::default()
+            .borders(borders, node.border_style)
             .style(to_ratatui_style(chrome_style));
-        if let Some(set) = to_ratatui_border_set(node.border_style) {
-            block = block.border_set(set);
-        }
 
         if style_paints_bg(chrome_style) {
             f.render_widget(Clear, rrect);

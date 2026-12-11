@@ -983,33 +983,11 @@ fn render_integrated_hscrollbar_half_block(
 }
 
 pub(crate) fn border_vertical_char(style: BorderStyle) -> &'static str {
-    match style {
-        BorderStyle::Plain | BorderStyle::Rounded => "│",
-        BorderStyle::Double => "║",
-        BorderStyle::Thick => "┃",
-        BorderStyle::LightDoubleDashed => "╎",
-        BorderStyle::HeavyDoubleDashed => "╏",
-        BorderStyle::LightTripleDashed => "┆",
-        BorderStyle::HeavyTripleDashed => "┇",
-        BorderStyle::LightQuadrupleDashed => "┊",
-        BorderStyle::HeavyQuadrupleDashed => "┋",
-        BorderStyle::Custom { glyphs: g } => g.left,
-    }
+    style.glyphs().left
 }
 
 pub(crate) fn border_horizontal_char(style: BorderStyle) -> &'static str {
-    match style {
-        BorderStyle::Plain | BorderStyle::Rounded => "─",
-        BorderStyle::Double => "═",
-        BorderStyle::Thick => "━",
-        BorderStyle::LightDoubleDashed => "╌",
-        BorderStyle::HeavyDoubleDashed => "╍",
-        BorderStyle::LightTripleDashed => "┄",
-        BorderStyle::HeavyTripleDashed => "┅",
-        BorderStyle::LightQuadrupleDashed => "┈",
-        BorderStyle::HeavyQuadrupleDashed => "┉",
-        BorderStyle::Custom { glyphs: g } => g.top,
-    }
+    style.glyphs().top
 }
 
 /// Empty-cell character for an integrated vertical scrollbar track (frame border or edge decoration glyph).

@@ -5,8 +5,7 @@ use ratatui::widgets::Block;
 use crate::backend::ratatui_backend::common::{
     apply_effect_style_clipped, border_horizontal_char, border_tabs_title_line,
     calculate_visible_borders, clear_fg_preserve_bg_clipped, fill_rect_clipped_style,
-    style_paints_bg, style_uses_backdrop_bg, to_ratatui_border_set, to_ratatui_border_type,
-    to_ratatui_style_with_terminal_bg,
+    style_paints_bg, style_uses_backdrop_bg, to_ratatui_style_with_terminal_bg,
 };
 use crate::style::{Color, Rect, RichText, Style};
 use crate::widgets::GridProps;
@@ -50,13 +49,8 @@ pub(crate) fn render_vstack(
         if props.border {
             let borders = calculate_visible_borders(rect, clip_rect);
             let mut block = Block::default()
-                .borders(borders)
-                .border_type(to_ratatui_border_type(props.border_style))
+                .borders(borders, props.border_style)
                 .style(to_ratatui_style_with_terminal_bg(props.style, terminal_bg));
-
-            if let Some(set) = to_ratatui_border_set(props.border_style) {
-                block = block.border_set(set);
-            }
 
             if !tab_titles.is_empty() {
                 let active_tab_style = props.style.patch(*active_tab_style);
@@ -120,14 +114,9 @@ pub(crate) fn render_grid(
 
         if props.border {
             let borders = calculate_visible_borders(rect, clip_rect);
-            let mut block = Block::default()
-                .borders(borders)
-                .border_type(to_ratatui_border_type(props.border_style))
+            let block = Block::default()
+                .borders(borders, props.border_style)
                 .style(to_ratatui_style_with_terminal_bg(props.style, terminal_bg));
-
-            if let Some(set) = to_ratatui_border_set(props.border_style) {
-                block = block.border_set(set);
-            }
             f.render_widget(block, rrect);
         }
     }
@@ -151,14 +140,9 @@ pub(crate) fn render_hstack(
 
         if props.border {
             let borders = calculate_visible_borders(rect, clip_rect);
-            let mut block = Block::default()
-                .borders(borders)
-                .border_type(to_ratatui_border_type(props.border_style))
+            let block = Block::default()
+                .borders(borders, props.border_style)
                 .style(to_ratatui_style_with_terminal_bg(props.style, terminal_bg));
-
-            if let Some(set) = to_ratatui_border_set(props.border_style) {
-                block = block.border_set(set);
-            }
             f.render_widget(block, rrect);
         }
     }

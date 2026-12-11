@@ -3,8 +3,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use crate::app::ContrastPolicy;
 use crate::backend::ratatui_backend::common::{
-    calculate_visible_borders, finalize_style, style_backdrop, style_paints_bg,
-    to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect, to_ratatui_style,
+    calculate_visible_borders, finalize_style, style_backdrop, style_paints_bg, to_ratatui_rect,
+    to_ratatui_style,
 };
 use crate::backend::ratatui_backend::render::RenderState;
 use crate::backend::ratatui_backend::renderers::theme::{with_theme_muted, with_theme_primary};
@@ -166,14 +166,9 @@ pub(crate) fn render_tabs(
 
     if border {
         let borders = calculate_visible_borders(rect, clip_rect);
-        let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(border_style))
+        let block = Block::default()
+            .borders(borders, border_style)
             .style(to_ratatui_style(base_style));
-
-        if let Some(set) = to_ratatui_border_set(border_style) {
-            block = block.border_set(set);
-        }
 
         f.render_widget(block, rrect);
 

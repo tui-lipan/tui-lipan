@@ -10,8 +10,8 @@ use crate::backend::ratatui_backend::common::{
     render_integrated_vscrollbar_half_block, render_vscrollbar_half_block,
     render_vscrollbar_with_metrics, resolve_interactive_style_raw, resolve_scrollbar_thumb_style,
     scroll_indicator_line, single_line_scroll_indicator, spaces, style_backdrop, style_paints_bg,
-    style_uses_backdrop_bg, to_ratatui_border_set, to_ratatui_border_type, to_ratatui_rect,
-    to_ratatui_style, truncate_end_with_ellipsis, truncate_spans, truncate_spans_start,
+    style_uses_backdrop_bg, to_ratatui_rect, to_ratatui_style, truncate_end_with_ellipsis,
+    truncate_spans, truncate_spans_start,
 };
 use crate::backend::ratatui_backend::render::{
     FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack,
@@ -722,13 +722,8 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
     if border {
         let borders = calculate_visible_borders(rect, clip_rect);
         let mut block = Block::default()
-            .borders(borders)
-            .border_type(to_ratatui_border_type(border_style))
+            .borders(borders, border_style)
             .style(to_ratatui_style(base_style));
-
-        if let Some(set) = to_ratatui_border_set(border_style) {
-            block = block.border_set(set);
-        }
 
         if let Some(t) = title {
             let max_title_w = rect.w.saturating_sub(2);
