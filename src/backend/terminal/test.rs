@@ -46,12 +46,11 @@ impl Backend for TestBackend {
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
         for (x, y, cell) in cells {
+            // The host consumes the full width of a leading cell. Mark
+            // continuations even though the diff never transmits them.
+            self.cells.put(x, y, " ", cell.width(), Default::default());
             self.cells[(x, y)] = cell.clone();
-            let end = x.saturating_add(cell.width().max(1));
-            self.cursor = Position::new(end, y);
-            for column in x.saturating_add(1)..end.min(self.cells.area.width) {
-                self.cells[(column, y)].reset();
-            }
+            self.cursor = Position::new(x.saturating_add(cell.width().max(1)), y);
         }
         Ok(())
     }
@@ -97,4 +96,53 @@ impl Backend for TestBackend {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+#[test]
+fn inline_history_larger_than_the_screen_keeps_the_tail_above_live_content() {
+    // Includes no room for history and just one row, both of which need
+    // real line feeds because they cannot form a scroll region.
+    for height in 1..=5 {
+        let mut term = Terminal::inline(TestBackend::new(8, 5), height).unwrap();
+        let live = |frame: &mut Frame<'_>| {
+            let at = frame.area().y;
+            frame.buffer_mut()[(0, at)].set_char('>');
+        };
+        term.draw(live).unwrap();
+        term.insert_before(11, |lines| {
+            for y in 0..11 {
+                lines[(0, y)].set_char(char::from(b'a' + y as u8));
+            }
+        })
+        .unwrap();
+        term.draw(live).unwrap();
+        let top = 5 - height;
+        assert_eq!(term.area().y, top);
+        let visible = term.backend().buffer();
+        assert_eq!(visible[(0, top)].symbol(), ">");
+        for y in 0..top {
+            assert_eq!(
+                visible[(0, y)].symbol().as_bytes(),
+                &[b'k' - (top - y - 1) as u8]
+            );
+        }
+    }
+}
+
+#[test]
+fn changed_intensity_preserves_dim_and_a_wide_cluster_reanchors_the_run() {
+    use crate::render::style::Modifier;
+    let mut wide = Cell::new("界");
+    wide.modifier = Modifier::BOLD | Modifier::DIM;
+    let mut narrow = Cell::new("x");
+    narrow.modifier = Modifier::DIM;
+    let mut bytes = Vec::new();
+    draw_cells(
+        &mut bytes,
+        [(0, 3, &wide), (2, 3, &narrow)].into_iter(),
+        |_, _, bg| bg,
+    )
+    .unwrap();
+    let output = String::from_utf8(bytes).unwrap();
+    assert!(output.contains("界\x1b[4;3H\x1b[22m\x1b[2mx"), "{output:?}");
 }

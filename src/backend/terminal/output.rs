@@ -50,6 +50,11 @@ const ATTRIBUTES: &[(Modifier, Attribute, Attribute)] = &[
         Attribute::SlowBlink,
         Attribute::NoBlink,
     ),
+    (
+        Modifier::RAPID_BLINK,
+        Attribute::RapidBlink,
+        Attribute::NoBlink,
+    ),
     (Modifier::REVERSED, Attribute::Reverse, Attribute::NoReverse),
     (Modifier::HIDDEN, Attribute::Hidden, Attribute::NoHidden),
     (
@@ -63,14 +68,18 @@ fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Resu
     let removed = old - new;
     let mut added = new - old;
     // SGR 22 cancels both bold and dim. Restore whichever still applies.
-    let intensity = Modifier::BOLD | Modifier::DIM;
-    if removed.intersects(intensity) {
-        queue!(out, SetAttribute(Attribute::NormalIntensity))?;
-        added |= new & intensity;
-    }
-    for &(flag, _, off) in &ATTRIBUTES[2..] {
-        if removed.contains(flag) {
+    // SGR 25 likewise cancels both blinking speeds.
+    let mut cleared = Modifier::empty();
+    for &(flag, _, off) in ATTRIBUTES {
+        if removed.contains(flag) && !cleared.contains(flag) {
             queue!(out, SetAttribute(off))?;
+            let group = match off {
+                Attribute::NormalIntensity => Modifier::BOLD | Modifier::DIM,
+                Attribute::NoBlink => Modifier::SLOW_BLINK | Modifier::RAPID_BLINK,
+                _ => flag,
+            };
+            cleared |= group;
+            added |= new & group;
         }
     }
     for &(flag, on, _) in ATTRIBUTES {
