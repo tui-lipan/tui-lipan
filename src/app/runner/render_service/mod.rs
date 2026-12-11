@@ -30,9 +30,8 @@ use crate::app::focus_service;
 use crate::app::input::{focus, scrollbar};
 
 use super::{
-    ActiveDrag, AppRunner, DirtyLevel, DirtyTracker,
-    messages::Intake,
-    scroll_optimize::{capture_scroll_frames, replace_buffer_snapshot},
+    ActiveDrag, AppRunner, DirtyLevel, DirtyTracker, messages::Intake,
+    scroll_optimize::capture_scroll_frames,
 };
 
 mod row_damage;

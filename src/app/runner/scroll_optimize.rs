@@ -248,21 +248,13 @@ fn shift_buffer_rows(buf: &mut Buffer, rows: &Range<u16>, delta_rows: i16) {
     }
 
     let width = area.width as usize;
-
+    let cells = &mut buf.content[start * width..end * width];
+    // The caller fills the vacated rows. Rotate owned cells so moving a
+    // grapheme or a graphics payload never needs to clone its storage.
     if delta_rows > 0 {
-        for row in 0..(height - shift) {
-            let dst = (start + row) * width;
-            let src = (start + row + shift) * width;
-            let (head, tail) = buf.content.split_at_mut(src);
-            head[dst..dst + width].clone_from_slice(&tail[..width]);
-        }
+        cells.rotate_left(shift * width);
     } else {
-        for row in (shift..height).rev() {
-            let dst = (start + row) * width;
-            let src = (start + row - shift) * width;
-            let (head, tail) = buf.content.split_at_mut(dst);
-            tail[..width].clone_from_slice(&head[src..src + width]);
-        }
+        cells.rotate_right(shift * width);
     }
 }
 
@@ -294,19 +286,6 @@ fn fill_buffer_rows(buf: &mut Buffer, rows: &Range<u16>, fill: &Cell) {
         let row_start = row * width;
         let row_end = row_start + width;
         buf.content[row_start..row_end].fill(fill.clone());
-    }
-}
-
-pub(super) fn replace_buffer_snapshot(slot: &mut Option<Buffer>, source: &Buffer) {
-    match slot {
-        Some(snapshot) if snapshot.area == source.area => {
-            snapshot.content.clone_from(&source.content);
-        }
-        Some(snapshot) => {
-            snapshot.resize(source.area);
-            snapshot.content.clone_from(&source.content);
-        }
-        None => *slot = Some(source.clone()),
     }
 }
 

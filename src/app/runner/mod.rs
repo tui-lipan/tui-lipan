@@ -377,15 +377,6 @@ pub struct AppRunner<C: Component> {
     graphics_plan_epoch: Option<graphics_plan::GraphicsPresentationEpochs>,
     #[cfg(feature = "terminal-images")]
     native_terminal_plans: std::collections::HashSet<NodeId>,
-    /// Scratch buffer used to build the pre-scroll diff baseline.
-    pub(crate) scroll_diff_snapshot: Option<ratatui::buffer::Buffer>,
-    /// Physical rows a terminal-damage repaint wrote straight to the host.
-    ///
-    /// Those writes bypass Ratatui's own previous buffer, which then claims the host still shows
-    /// what the last full draw put there. The next ordinary draw diffs against that stale record
-    /// and would skip a cell whose new content happens to match it, leaving the patch on screen.
-    /// The rows are replayed against the retained frame once, on that draw, and forgotten.
-    pub(crate) host_patched_rows: Vec<u16>,
     /// Where the latest draw's paint asked for the caret, before any cursor trail hid it.
     ///
     /// A repaint of nothing but animation areas changes no content, focus or layout, so the caret
@@ -754,8 +745,6 @@ impl<C: Component> AppRunner<C> {
             graphics_plan_epoch: None,
             #[cfg(feature = "terminal-images")]
             native_terminal_plans: Default::default(),
-            scroll_diff_snapshot: None,
-            host_patched_rows: Vec::new(),
             recorded_caret: None,
             #[cfg(not(target_arch = "wasm32"))]
             inline_commit_scratch: None,

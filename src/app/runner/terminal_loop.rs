@@ -22,11 +22,7 @@ pub(super) const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(in crate::app::runner) fn invalidate_previous_frame<B: ratatui::backend::Backend>(
     terminal: &mut RatatuiTerminal<B>,
 ) {
-    for cell in &mut terminal.previous_mut().content {
-        // Skip suppresses output only on the next frame. In the baseline
-        // it makes even unchanged spaces differ on the following draw.
-        cell.output = crate::render::buffer::Output::Skip;
-    }
+    terminal.invalidate();
 }
 
 /// Whether the terminal may have other colors after `event`.

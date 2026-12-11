@@ -105,7 +105,6 @@ impl<C: Component> AppRunner<C> {
 
         clear_inline_transcript_surface(terminal)?;
         self.presentation.invalidate();
-        self.scroll_diff_snapshot = None;
 
         self.flush_transcript_document_entries(terminal, document)
     }
@@ -151,7 +150,6 @@ impl<C: Component> AppRunner<C> {
 
         clear_inline_transcript_surface(terminal)?;
         self.presentation.invalidate();
-        self.scroll_diff_snapshot = None;
         Ok(())
     }
 
@@ -374,7 +372,6 @@ impl<C: Component> AppRunner<C> {
             self.surface.inline.last_terminal_size = (size.width, size.height);
         }
         self.presentation.invalidate();
-        self.scroll_diff_snapshot = None;
         self.last_scroll_frames.clear();
         Ok(())
     }

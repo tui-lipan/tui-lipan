@@ -295,7 +295,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     fn handle_resize(&mut self, dirty: &mut DirtyTracker) {
-        // In inline mode, ratatui computes the next viewport from the
+        // In inline mode, the next viewport follows the
         // previous cursor offset plus the live backend cursor. Repositioning
         // the cursor before draw pins the viewport and breaks shell reflow
         // following (fzf-style behavior).
@@ -310,7 +310,6 @@ impl<C: Component> AppRunner<C> {
             self.surface.inline.expanded_live_viewport_height = 0;
             self.surface.inline.last_terminal_size = (0, 0);
             self.presentation.invalidate();
-            self.scroll_diff_snapshot = None;
             self.last_scroll_frames.clear();
             crate::debug::internal_log!("[tui-lipan] dirty: resize (transcript expand)");
         } else {
@@ -432,7 +431,6 @@ impl<C: Component> AppRunner<C> {
                 if let Some(cause) = pass.redraw {
                     screen.forget(cause);
                     self.presentation.invalidate();
-                    self.scroll_diff_snapshot = None;
                 }
                 self.render(screen)?;
             }

@@ -1897,7 +1897,7 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
         runner.animation.spinner_frame = tick;
         assert!(runner.update_spinner_frames());
         runner.render_damage_paint_only(&mut terminal).unwrap();
-        assert_eq!(runner.host_patched_rows, vec![0]);
+        assert!(terminal.patched);
         assert!(runner.animation.paint_damage.nodes.is_empty());
         assert_eq!(views.get(), view_count);
         let frame = runner.presentation.frame.as_ref().unwrap();
@@ -1907,11 +1907,11 @@ fn spinner_paints_reuse_the_retained_frame_without_rebuilding_or_growing_damage(
             }
         }
     }
-    // Includes returning to the original glyph, followed by Ratatui's ordinary full diff.
+    // Includes returning to the original glyph, followed by an ordinary full draw.
     let patched = runner.presentation.frame.clone().unwrap();
     runner.render_paint_only(&mut terminal).unwrap();
     assert_eq!(runner.presentation.frame.as_ref(), Some(&patched));
-    assert!(runner.host_patched_rows.is_empty());
+    assert!(!terminal.patched);
 }
 
 #[test]

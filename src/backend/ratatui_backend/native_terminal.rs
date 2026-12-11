@@ -259,9 +259,15 @@ pub(crate) enum GraphicsPresentation {
     Discarded,
 }
 
+#[derive(Default)]
+struct OutputState {
+    active: std::cell::Cell<bool>,
+    cells_lost: std::cell::Cell<bool>,
+}
+
 /// Extends the graphics transaction through synchronized-output closure and cursor writes.
 pub(crate) struct HostFrame {
-    active: std::rc::Rc<std::cell::Cell<bool>>,
+    state: std::rc::Rc<OutputState>,
     dropped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     epoch: usize,
     committed: bool,
@@ -272,7 +278,12 @@ pub(crate) struct HostFrame {
 
 impl Drop for HostFrame {
     fn drop(&mut self) {
-        self.active.set(false);
+        self.state.active.set(false);
+        if self.paints_cells {
+            // Covers early returns during paint or cursor placement as well as
+            // writes that appeared successful but were discarded on suspend.
+            self.state.cells_lost.set(!self.committed);
+        }
         if !self.committed {
             // Invalidate every upload/scene staged by this abandoned output transaction.
             self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -410,7 +421,7 @@ impl SolidBackgroundMask {
 
 pub(crate) struct HostBackend<W: io::Write> {
     writer: W,
-    frame_active: std::rc::Rc<std::cell::Cell<bool>>,
+    frame_state: std::rc::Rc<OutputState>,
     frame_flush_time: std::rc::Rc<std::cell::Cell<Duration>>,
     title: Option<std::sync::Arc<str>>,
     pending_title: Option<(std::sync::Arc<str>, usize)>,
@@ -451,7 +462,7 @@ impl<W: io::Write> HostBackend<W> {
     pub(crate) fn new(writer: W) -> Self {
         Self {
             writer,
-            frame_active: Default::default(),
+            frame_state: Default::default(),
             frame_flush_time: Default::default(),
             title: None,
             pending_title: None,
@@ -493,8 +504,7 @@ impl<W: io::Write> HostBackend<W> {
     /// caret keeps a blink a blink. Until a caret has been shown, the cursor parks on the origin,
     /// so a surface that never shows one keeps a still cursor too.
     ///
-    /// Only a fullscreen surface asks for this. An inline viewport relies on ratatui's own record
-    /// of where the cursor is, which a move it did not make would falsify.
+    /// Inline viewports position their own cursor to track the shell's reflow.
     pub(crate) fn parking_hidden_caret(mut self) -> Self {
         self.parks_hidden_caret = true;
         self
@@ -559,12 +569,16 @@ impl<W: io::Write> HostBackend<W> {
         }
     }
 
+    pub(crate) fn cells_lost(&self) -> bool {
+        self.frame_state.cells_lost.get()
+    }
+
     pub(crate) fn begin_output_frame(&self) -> io::Result<HostFrame> {
         self.begin_frame(true)
     }
 
     fn begin_frame(&self, paints_cells: bool) -> io::Result<HostFrame> {
-        if self.frame_active.replace(true) {
+        if self.frame_state.active.replace(true) {
             return Err(io::Error::other("nested host output transaction"));
         }
         self.frame_flush_time.set(Duration::ZERO);
@@ -573,7 +587,7 @@ impl<W: io::Write> HostBackend<W> {
             metrics.frames_composed += u64::from(paints_cells);
         });
         Ok(HostFrame {
-            active: std::rc::Rc::clone(&self.frame_active),
+            state: std::rc::Rc::clone(&self.frame_state),
             dropped: std::sync::Arc::clone(&self.dropped),
             epoch: self.output_epoch(),
             committed: false,
@@ -588,7 +602,7 @@ impl<W: io::Write> HostBackend<W> {
         &mut self,
         mut frame: HostFrame,
     ) -> io::Result<PresentOutcome> {
-        frame.active.set(false);
+        frame.state.active.set(false);
         self.flush_frame()?;
         frame.committed = frame.epoch == self.output_epoch();
         if frame.committed {
@@ -614,7 +628,7 @@ impl<W: io::Write> HostBackend<W> {
         desired: super::renderers::image::DesiredScene,
     ) -> io::Result<super::renderers::image::SceneTransition> {
         if let Some((transition, epoch, ready)) = &self.pending_scene {
-            if self.frame_active.get() && *ready && *epoch == self.output_epoch() {
+            if self.frame_state.active.get() && *ready && *epoch == self.output_epoch() {
                 return transition.continue_with(desired);
             }
             return self.graphics_scene.prepare(desired, Some(&transition.next));
@@ -724,7 +738,7 @@ impl<W: io::Write> HostBackend<W> {
         crate::core::terminal_metrics::update(|metrics| {
             metrics.host_write_us += duration.as_micros().min(u128::from(u64::MAX)) as u64
         });
-        if self.frame_active.get() {
+        if self.frame_state.active.get() {
             return result;
         }
         if let Some((title, epoch)) = self.pending_title.take()

@@ -139,7 +139,6 @@ impl Screen for HostScreen {
 impl<C: Component> AppRunner<C> {
     fn draw_tree_to_host(&mut self, screen: &mut HostScreen) -> Result<Duration> {
         self.animation.paint_damage.clear();
-        self.host_patched_rows.clear();
         self.core.clear_pending_transcript_entries();
         self.images = screen.images.clone();
         self.sync_pointer_item_hover_suppression();
@@ -262,16 +261,8 @@ impl<C: Component> AppRunner<C> {
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let cursor_position = StdCell::new(None);
         let area = screen.area();
-        let mut painted = Vec::new();
         self.with_render_context(&cursor_position, |ctx| {
-            row_damage::paint_plan(
-                &mut screen.scratch,
-                ctx,
-                &mut retained,
-                area,
-                plan,
-                &mut painted,
-            )
+            row_damage::paint_plan(&mut screen.scratch, ctx, &mut retained, area, plan)
         })?;
         self.presentation.frame = Some(retained);
         self.presentation.take_images(&self.images);

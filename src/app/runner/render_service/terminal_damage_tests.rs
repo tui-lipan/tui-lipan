@@ -28,7 +28,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect as RatatuiRect};
 
 use super::AppRunner;
-use super::row_damage::{DamageRejection, RowDamagePlan, patch_area, patch_rows, place_caret};
+use super::row_damage::{DamageRejection, RowDamagePlan, patch_area, patch_rows};
 use crate::app::App;
 use crate::app::context::SurfaceMode;
 use crate::app::interaction_state::PaintDamage;
@@ -653,7 +653,7 @@ fn changed_cells(before: &Buffer, after: &Buffer) -> Vec<(u16, u16)> {
 
 /// Is there anything left to send to bring the host to `expected`?
 ///
-/// Cell-by-cell equality is the wrong question for a host. Ratatui never addresses the trailing
+/// Cell-by-cell equality is the wrong question for a host. A terminal never addresses the trailing
 /// half of a double-width glyph - writing the glyph covers both columns - so that column keeps
 /// whatever a simulated backend had there, and a real terminal keeps nothing. `diff` is the rule
 /// the protocol actually follows, and an empty diff is the strongest true statement available:
@@ -719,7 +719,8 @@ fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePl
         if plan.keeps_caret && cursor_position.get().is_none() {
             cursor_position.set(runner.recorded_caret);
         }
-        place_caret(term, cursor_position.get()).expect("placing the caret");
+        term.place_caret(cursor_position.get())
+            .expect("placing the caret");
     });
 
     let mut oracle = Terminal::new(TestBackend::new(COLS, ROWS)).expect("oracle terminal");
@@ -1711,13 +1712,10 @@ fn rows_beside_and_under_the_devtools_panel_match_a_full_paint() {
     assert!(plan.rows.contains(&0), "rows {:?}", plan.rows);
 }
 
-// ─── Ratatui bookkeeping ─────────────────────────────────────────────────────
-
 #[test]
 fn a_patched_row_survives_the_next_ordinary_draw() {
-    // Ratatui's previous buffer never saw the patch. If the next full draw diffs against it
-    // alone, a cell whose new content matches what Ratatui last drew there is skipped, and the
-    // patch stays on screen. This is the whole reason `host_patched_rows` exists.
+    // When the next frame restores the original text, a stale diff baseline
+    // would skip the changed row and leave the patch on screen.
     let mut harness = build(PaneCfg::new(), SETUP);
 
     harness.screen.borrow_mut().process_bytes(b"\rXXXXX");
@@ -1734,50 +1732,20 @@ fn a_patched_row_survives_the_next_ordinary_draw() {
             }
         });
     }
-    let host_rows: Vec<Buffer> = plan
-        .rows
-        .iter()
-        .map(|&row| {
-            let mut buffer = Buffer::empty(RatatuiRect::new(0, row, COLS, 1));
-            for x in 0..COLS {
-                buffer[(x, row)] = patched[(x, row)].clone();
-            }
-            buffer
-        })
-        .collect();
-    harness.retained = patched.into_cells();
-
-    // Restore the original text, so the next full frame equals what Ratatui's previous buffer
-    // still holds and its own diff has nothing to say about the row.
+    assert_host_matches(
+        harness.term.backend().buffer(),
+        &patched,
+        "host before restore",
+    );
     harness.screen.borrow_mut().process_bytes(b"\rfirst");
     harness.runner.core.tree.refresh_live_terminals();
 
-    let expected = {
-        let runner = &harness.runner;
-        let term = &mut harness.term;
-        let cursor_position = StdCell::new(None);
-        let drawn = runner.with_render_context(&cursor_position, |ctx| {
-            term.draw(|f| render(f, ctx)).expect("full paint").clone()
-        });
-        super::row_damage::resync_host_patched_rows(
-            term,
-            &host_rows,
-            &drawn,
-            cursor_position.get(),
-        )
-        .expect("resync should succeed");
-        drawn
-    };
-
+    let (expected, _) = full_paint(&harness.runner, &mut harness.term);
     assert_host_matches(harness.term.backend().buffer(), &expected, "host");
 }
 
 #[test]
-fn the_resync_puts_the_caret_back_after_re_sending_a_row() {
-    // The draw places the caret and the resync runs after it, so the cells it re-sends walk the
-    // caret to the end of the last row it touched. In a real session that is what a pane's border
-    // transition looks like: every cell in a patched row differs, the whole row is re-sent, and
-    // the caret sits at the right edge until the animation stops producing ordinary draws.
+fn a_full_draw_after_a_patch_restores_the_caret() {
     let cfg = PaneCfg {
         focused: true,
         ..PaneCfg::new()
@@ -1796,49 +1764,19 @@ fn the_resync_puts_the_caret_back_after_re_sending_a_row() {
                 patch_rows(term, ctx, &mut patched, frame_area(), row..row + 1)
                     .expect("patching a row");
             }
-            place_caret(term, cursor_position.get()).expect("placing the caret");
+            term.place_caret(cursor_position.get())
+                .expect("placing the caret");
         });
     }
-    let host_rows: Vec<Buffer> = plan
-        .rows
-        .iter()
-        .map(|&row| {
-            let mut buffer = Buffer::empty(RatatuiRect::new(0, row, COLS, 1));
-            for x in 0..COLS {
-                buffer[(x, row)] = patched[(x, row)].clone();
-            }
-            buffer
-        })
-        .collect();
-    harness.retained = patched.into_cells();
-
-    // Rewrite the row long, then send the cursor home. The resync now has cells to re-send well to
-    // the right of where the caret belongs, which is the arrangement that tells the two apart: a
-    // re-sent run that happens to end on the caret proves nothing.
+    // Put the last changed cell well to the right of the requested caret.
     harness
         .screen
         .borrow_mut()
         .process_bytes(b"\r\x1b[KZZZZZZZZZZZZZZZZZZZZ\x1b[1;1H");
     harness.runner.core.tree.refresh_live_terminals();
 
-    let caret = {
-        let runner = &harness.runner;
-        let term = &mut harness.term;
-        let cursor_position = StdCell::new(None);
-        let drawn = runner.with_render_context(&cursor_position, |ctx| {
-            term.draw(|f| render(f, ctx)).expect("full paint").clone()
-        });
-        super::row_damage::resync_host_patched_rows(
-            term,
-            &host_rows,
-            &drawn,
-            cursor_position.get(),
-        )
-        .expect("resync should succeed");
-        cursor_position
-            .get()
-            .expect("the focused terminal wants a caret")
-    };
+    let (_, caret) = full_paint(&harness.runner, &mut harness.term);
+    let caret = caret.expect("the focused terminal wants a caret");
 
     assert_eq!(
         harness
@@ -1847,7 +1785,7 @@ fn the_resync_puts_the_caret_back_after_re_sending_a_row() {
             .get_cursor_position()
             .expect("host caret"),
         caret,
-        "the resync left the caret where its last re-sent cell ended"
+        "the draw left the caret after the last changed cell"
     );
 }
 
@@ -2005,19 +1943,10 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
 
     let mut terminal = crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
     let mut last: RetainedFrame = Buffer::empty(frame_area()).into();
-    let mut diff = Buffer::empty(frame_area());
     let cursor = StdCell::new(None);
     harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
-        AppRunner::<Pane>::draw_incremental_scroll(
-            &mut terminal,
-            ctx,
-            &plan,
-            &mut last,
-            &mut diff,
-            false,
-        )
-        .unwrap();
+        AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, &mut last).unwrap();
     });
 
     let output = terminal.backend().test_output();
@@ -2822,6 +2751,26 @@ fn presentation_tokens_follow_successful_host_frames_and_ignore_failed_updates()
     }
 }
 
+#[test]
+fn a_lost_output_frame_resends_unchanged_cells() {
+    for discard in [false, true] {
+        let mut harness = build(PaneCfg::new(), b"stable");
+        let mut terminal =
+            crate::backend::ratatui_backend::create_test_terminal(COLS, ROWS).unwrap();
+        harness.runner.render_paint_only(&mut terminal).unwrap();
+        terminal.backend_mut().test_fail_next_flush(discard);
+        let result = harness.runner.render_paint_only(&mut terminal);
+        assert_eq!(result.is_ok(), discard);
+        let before = terminal.backend().test_output().len();
+        harness.runner.render_paint_only(&mut terminal).unwrap();
+        let recovered = terminal.backend().test_output();
+        assert!(String::from_utf8_lossy(&recovered[before..]).contains("stable"));
+        harness.runner.render_paint_only(&mut terminal).unwrap();
+        let stable = terminal.backend().test_output();
+        assert!(!String::from_utf8_lossy(&stable[recovered.len()..]).contains("stable"));
+    }
+}
+
 #[cfg(feature = "terminal-images")]
 #[test]
 fn metadata_modes_and_unchanged_graphics_do_not_write_or_present_frames() {
@@ -3401,7 +3350,7 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
                     .render_terminal_paint_only(&mut terminal)
                     .unwrap();
                 assert!(
-                    harness.runner.host_patched_rows.is_empty(),
+                    !terminal.patched,
                     "a row patch ran while the trail was on screen"
                 );
             }
@@ -3812,7 +3761,7 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
             .render_terminal_paint_only(&mut terminal)
             .unwrap();
         assert!(
-            !harness.runner.host_patched_rows.is_empty(),
+            terminal.patched,
             "only a partial paint proves anything here"
         );
         let after = harness.runner.presentation.frame.clone().unwrap();
@@ -3835,7 +3784,6 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let painted = harness.runner.presentation.frame.clone().unwrap();
     let mut scrolled = painted.clone();
-    let mut diff = Buffer::empty(frame_area());
     let plan = crate::app::runner::scroll_optimize::IncrementalScrollPlan {
         scroll_rows: 0..ROWS,
         delta_rows: 1,
@@ -3850,15 +3798,8 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
     harness
         .runner
         .with_render_context(&StdCell::new(None), |ctx| {
-            AppRunner::<Pane>::draw_incremental_scroll(
-                &mut terminal,
-                ctx,
-                &plan,
-                &mut scrolled,
-                &mut diff,
-                false,
-            )
-            .unwrap();
+            AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, &mut scrolled)
+                .unwrap();
         });
     for y in 1..ROWS - 1 {
         assert_eq!(scrolled.extras().row(y - 1), painted.extras().row(y));

@@ -42,6 +42,8 @@ pub(crate) struct Terminal<B: Backend> {
     inline_height: Option<u16>,
     cursor_offset: u16,
     restore_cursor: bool,
+    #[cfg(test)]
+    pub(crate) patched: bool,
     previous: Buffer,
     scratch: Buffer,
 }
@@ -71,6 +73,8 @@ impl<B: Backend> Terminal<B> {
             inline_height,
             cursor_offset: 0,
             restore_cursor: false,
+            #[cfg(test)]
+            patched: false,
             previous: Buffer::empty(area),
             scratch: Buffer::empty(area),
         }
@@ -93,6 +97,15 @@ impl<B: Backend> Terminal<B> {
     }
     pub(crate) fn previous_mut(&mut self) -> &mut Buffer {
         &mut self.previous
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.scratch.reset();
+        for cell in &mut self.previous.content {
+            // Skip suppresses output only on the next frame. In the baseline
+            // it makes even unchanged spaces differ on the following draw.
+            cell.output = Output::Skip;
+        }
     }
 
     pub(crate) fn autoresize(&mut self) -> io::Result<()> {
@@ -146,22 +159,28 @@ impl<B: Backend> Terminal<B> {
             paint(&mut frame);
             frame.cursor_position()
         };
-        // A draw with no changed text can still carry graphics transactions.
-        let updates = self.previous.diff(&self.scratch);
-        if let Err(error) = self.backend.draw(updates.into_iter()) {
-            // A native image may need an immediate retry through cell composition.
-            self.scratch.reset();
-            return Err(error);
-        }
         self.present(cursor)?;
         Ok(&self.previous)
     }
 
     pub(crate) fn present(&mut self, cursor: Option<Position>) -> io::Result<()> {
-        self.place_caret(cursor)?;
-        self.backend.flush()?;
+        // A draw with no changed text can still carry graphics transactions.
+        let updates = self.previous.diff(&self.scratch);
+        if let Err(error) = self.backend.draw(updates.into_iter()) {
+            // A native image may need an immediate retry through cell composition.
+            self.invalidate();
+            return Err(error);
+        }
+        if let Err(error) = self.place_caret(cursor).and_then(|_| self.backend.flush()) {
+            self.invalidate();
+            return Err(error);
+        }
         std::mem::swap(&mut self.scratch, &mut self.previous);
         self.scratch.reset();
+        #[cfg(test)]
+        {
+            self.patched = false;
+        }
         Ok(())
     }
 
