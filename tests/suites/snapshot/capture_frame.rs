@@ -1122,13 +1122,24 @@ fn to_ansi_text_styles_each_run_once() {
 }
 
 #[test]
-fn to_ansi_text_skips_the_column_a_wide_glyph_covers() {
+fn ansi_exports_skip_a_wide_glyph_continuation_and_repaint_it_when_exposed() {
     // A terminal capture leaves the covered column empty; a rendered UI leaves a space there.
     let terminal = symbol_frame(&[&["a", "中", "", "b"]]);
     let rendered = symbol_frame(&[&["a", "中", " ", "b"]]);
 
     assert_eq!(strip_sgr(&terminal.to_ansi_text()), "a中b\n");
     assert_eq!(strip_sgr(&rendered.to_ansi_text()), "a中b\n");
+
+    let emitted = |ansi: String| -> String {
+        tui_lipan::style::parse_ansi(&ansi)
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    };
+    assert_eq!(emitted(rendered.to_ansi()), "a中b");
+    let narrow = symbol_frame(&[&["a", "-", " ", "b"]]);
+    assert_eq!(emitted(narrow.to_ansi_diff(Some(&rendered))), "- ");
+    assert_eq!(emitted(rendered.to_ansi_diff(Some(&narrow))), "中");
 }
 
 #[test]
