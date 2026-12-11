@@ -88,9 +88,7 @@ pub(crate) fn glyph_width(symbol: &str) -> u16 {
     if symbol.len() == 1 {
         return 1;
     }
-    // Half-width voiced marks can occupy their own terminal columns.
-    let marks = symbol.chars().filter(|c| matches!(c, 'ﾞ' | 'ﾟ')).count();
-    u16::try_from(symbol.width() + marks).unwrap_or(u16::MAX)
+    u16::try_from(symbol.width()).unwrap_or(u16::MAX)
 }
 
 impl Cell {

@@ -244,6 +244,14 @@ mod tests {
     use crate::render::text::Span;
 
     #[test]
+    fn voiced_kana_leave_room_for_the_following_character() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
+        Paragraph::new("ﾊﾞX").render(buf.area, &mut buf);
+        assert_eq!(buf[(0, 0)].symbol(), "ﾊﾞ");
+        assert_eq!(buf[(2, 0)].symbol(), "X");
+    }
+
+    #[test]
     fn scrolled_rows_do_not_pull_a_later_span_across_a_partial_wide_glyph() {
         let line = Line::from(vec![
             Span::raw("a界"),
