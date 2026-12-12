@@ -1,7 +1,6 @@
 //! Stack layout computation logic.
 
 use std::borrow::Borrow;
-use std::sync::Arc;
 
 use crate::core::component::FocusContext;
 use crate::core::element::{Element, ElementKind};
@@ -144,8 +143,7 @@ pub(crate) struct InternalLayoutContext<'a> {
     pub focus_sizing: Option<FocusSizingContext>,
     pub policy_focus_min: u16,
     /// Key of the pseudo-focused child (sticky accordion, no real focus).
-    pub pinned_key: Option<Arc<str>>,
-    pub join_overlaps: Vec<bool>,
+    pub pinned_key: Option<&'a str>,
     pub join_count: u16,
     /// When the stack's main-axis budget is unknown (e.g. `measure_stack` with no
     /// parent height), flex children must size from **content** like `Length::Auto`,
@@ -245,24 +243,6 @@ fn build_child_base_layouts<C: Borrow<Element>>(
     let mut entries = Vec::with_capacity(children.len());
     let mut measured_sizes = vec![None; children.len()];
 
-    #[derive(Clone, Copy)]
-    struct ChildSeed {
-        len: Length,
-        base: u16,
-        constraint_min: u16,
-        min_content: u16,
-        shrink_min: u16,
-        collapse_main: Option<u16>,
-        force_compact: bool,
-        focus_min_main: u16,
-        protected: bool,
-        shrinkable: bool,
-        reflows: bool,
-        shrink_priority: ShrinkPriority,
-    }
-
-    let mut seeds = Vec::with_capacity(children.len());
-
     for (idx, child) in children.iter().enumerate() {
         let child = child.borrow();
 
@@ -276,7 +256,7 @@ fn build_child_base_layouts<C: Borrow<Element>>(
         };
 
         if matches!(drag_snapshot_slot, Some(DragSlot::Collapse)) {
-            let seed = ChildSeed {
+            entries.push(StackChildBaseLayout {
                 len: Length::Px(0),
                 base: 0,
                 constraint_min: 0,
@@ -289,8 +269,7 @@ fn build_child_base_layouts<C: Borrow<Element>>(
                 shrinkable: false,
                 reflows: false,
                 shrink_priority: ShrinkPriority::Normal,
-            };
-            seeds.push(seed);
+            });
             continue;
         }
 
@@ -315,7 +294,6 @@ fn build_child_base_layouts<C: Borrow<Element>>(
         };
         let child_is_pinned = ctx
             .pinned_key
-            .as_deref()
             .is_some_and(|pk| child.key.as_ref().is_some_and(|k| k.as_ref() == pk));
         let len = if let Some(override_len) = snapshot_drag_len {
             override_len
@@ -388,7 +366,7 @@ fn build_child_base_layouts<C: Borrow<Element>>(
             Length::Px(_) | Length::Percent(_) => constraint_min,
         };
 
-        seeds.push(ChildSeed {
+        entries.push(StackChildBaseLayout {
             len,
             base,
             constraint_min,
@@ -405,7 +383,7 @@ fn build_child_base_layouts<C: Borrow<Element>>(
     }
 
     if !ctx.intrinsic_main_axis {
-        let reserve_size = |seed: ChildSeed| -> u16 {
+        let reserve_size = |seed: &StackChildBaseLayout| -> u16 {
             if seed.force_compact
                 && let Some(collapse) = seed.collapse_main
             {
@@ -421,41 +399,18 @@ fn build_child_base_layouts<C: Borrow<Element>>(
             }
         };
 
-        let reserve_sizes: Vec<u16> = seeds.iter().copied().map(reserve_size).collect();
-        let reserve_gaps: Vec<u16> = reserve_sizes
-            .windows(2)
-            .map(|pair| {
-                if pair[0] > 0 && pair[1] > 0 {
-                    props.gap
-                } else {
-                    0
-                }
-            })
-            .collect();
-        let total_reserved = total_with_gaps(
-            &reserve_sizes
-                .iter()
-                .copied()
-                .map(|size| StackChildLayout {
-                    flex: 0,
-                    collapse_main: None,
-                    protected: false,
-                    size,
-                    compact: false,
-                    min_size: 0,
-                    min_content: 0,
-                    shrinkable: false,
-                    shrink_priority: ShrinkPriority::Normal,
-                    len: Length::Px(0),
-                    reflows: false,
-                })
-                .collect::<Vec<_>>(),
-            &reserve_gaps,
-        );
+        let mut total_reserved = 0u16;
+        let mut previous_visible = false;
+        for size in entries.iter().map(reserve_size) {
+            if previous_visible && size > 0 {
+                total_reserved = total_reserved.saturating_add(props.gap);
+            }
+            total_reserved = total_reserved.saturating_add(size);
+            previous_visible = size > 0;
+        }
         let effective_available = ctx.available.saturating_add(ctx.join_count);
 
-        for (idx, _child) in children.iter().enumerate() {
-            let seed = &mut seeds[idx];
+        for (seed, measurement) in entries.iter_mut().zip(&mut measured_sizes) {
             // Reflowing children keep their max-content base so the overflow
             // shrink can reduce them proportionally (largest first) and wrap them
             // gradually. Clamping their base to a fair budget here would tie their
@@ -470,7 +425,7 @@ fn build_child_base_layouts<C: Borrow<Element>>(
             }
 
             let budget = effective_available
-                .saturating_sub(total_reserved.saturating_sub(reserve_sizes[idx]));
+                .saturating_sub(total_reserved.saturating_sub(reserve_size(seed)));
             // When Px/Percent siblings oversubscribe `effective_available`, the
             // budget can drop below this child's visible floor. Don't squash
             // Auto/Flex below their intrinsic minimum here - leave the deficit
@@ -478,31 +433,13 @@ fn build_child_base_layouts<C: Borrow<Element>>(
             // oversubscribed Px sibling instead of pushing Auto siblings to 0.
             let clipped = seed.base.min(budget).max(seed.shrink_min.min(seed.base));
             seed.base = clipped;
-            if let Some(mut measured) = measured_sizes[idx] {
+            if let Some(measured) = measurement {
                 match axis {
                     Axis::Vertical => measured.h = seed.base,
                     Axis::Horizontal => measured.w = seed.base,
                 }
-                measured_sizes[idx] = Some(measured);
             }
         }
-    }
-
-    for seed in seeds {
-        entries.push(StackChildBaseLayout {
-            len: seed.len,
-            base: seed.base,
-            constraint_min: seed.constraint_min,
-            min_content: seed.min_content,
-            shrink_min: seed.shrink_min,
-            collapse_main: seed.collapse_main,
-            force_compact: seed.force_compact,
-            focus_min_main: seed.focus_min_main,
-            protected: seed.protected,
-            shrinkable: seed.shrinkable,
-            reflows: seed.reflows,
-            shrink_priority: seed.shrink_priority,
-        });
     }
 
     (entries, measured_sizes)
@@ -510,12 +447,10 @@ fn build_child_base_layouts<C: Borrow<Element>>(
 
 fn run_stack_layout_pass(
     props: &StackProps,
-    _axis: Axis,
     ctx: &InternalLayoutContext,
     child_bases: &[StackChildBaseLayout],
-    measured_sizes: Vec<Option<StackMeasuredSize>>,
     enforce_focus_min: bool,
-) -> StackMainLayout {
+) -> (Vec<u16>, Vec<u16>) {
     let mut entries = Vec::with_capacity(child_bases.len());
     for child in child_bases {
         let mut min_main = child.base.max(child.constraint_min);
@@ -603,37 +538,22 @@ fn run_stack_layout_pass(
     let base_gap = props.gap;
     let mut gaps = vec![0u16; child_bases.len().saturating_sub(1)];
     let effective_available = ctx.available.saturating_add(ctx.join_count);
-    let update_gaps = |gaps: &mut Vec<u16>, entries: &[StackChildLayout]| {
-        let occupies = |e: &StackChildLayout| e.size > 0 || (e.flex > 0 && !e.compact);
-        let compact_suppresses_gap = |e: &StackChildLayout| e.compact && e.size > 0;
-
-        // Reset before recomputing - callers may invoke this repeatedly as
-        // sizes change (e.g. drop-on-overflow), and stale `base_gap` values
-        // adjacent to newly-zeroed children would otherwise inflate
-        // `total_with_gaps` and trick overflow loops into over-dropping.
-        for gap in gaps.iter_mut() {
-            *gap = 0;
+    let update_gaps = |gaps: &mut [u16], entries: &[StackChildLayout]| {
+        if base_gap == 0 || gaps.is_empty() {
+            return;
         }
-
-        let occ: Vec<usize> = (0..entries.len())
-            .filter(|&i| occupies(&entries[i]))
-            .collect();
-        for w in occ.windows(2) {
-            let a = w[0];
-            let b = w[1];
-            if a + 1 == b {
-                let idx = a;
-                if compact_suppresses_gap(&entries[idx])
-                    || compact_suppresses_gap(&entries[idx + 1])
-                {
-                    continue;
-                }
-                gaps[idx] = base_gap;
-            } else {
-                if compact_suppresses_gap(&entries[b - 1]) || compact_suppresses_gap(&entries[b]) {
-                    continue;
-                }
-                gaps[b - 1] = base_gap;
+        // Collapse and drop passes can move a gap past newly hidden children.
+        // Each occupied slot after the first gets a gap immediately before it,
+        // unless a visible compact neighbour suppresses that gap.
+        gaps.fill(0);
+        let occupied = (0..entries.len()).filter(|&i| {
+            let e = &entries[i];
+            e.size > 0 || (e.flex > 0 && !e.compact)
+        });
+        let suppresses = |e: &StackChildLayout| e.compact && e.size > 0;
+        for i in occupied.skip(1) {
+            if !suppresses(&entries[i - 1]) && !suppresses(&entries[i]) {
+                gaps[i - 1] = base_gap;
             }
         }
     };
@@ -882,8 +802,7 @@ fn run_stack_layout_pass(
         }
         if flex_sum > 0 {
             let mut used = 0u16;
-            let mut flex_indices = Vec::new();
-            for (idx, entry) in entries.iter_mut().enumerate() {
+            for entry in &mut entries {
                 if entry.flex == 0 || entry.compact {
                     continue;
                 }
@@ -891,21 +810,17 @@ fn run_stack_layout_pass(
                     as u16;
                 entry.size = entry.size.saturating_add(add);
                 used = used.saturating_add(add);
-                flex_indices.push(idx);
             }
-            let mut remainder = extra.saturating_sub(used);
-            if !flex_indices.is_empty() {
-                let remainder_order: Vec<usize> = if props.even_flex {
-                    flex_indices.iter().rev().copied().collect()
+            // Rounding down leaves less than one cell per flex child on average.
+            let mut flex = entries.iter_mut().filter(|e| e.flex > 0 && !e.compact);
+            for _ in 0..extra.saturating_sub(used) {
+                let entry = if props.even_flex {
+                    flex.next_back()
                 } else {
-                    flex_indices.clone()
+                    flex.next()
                 };
-                let mut i = 0usize;
-                while remainder > 0 {
-                    let idx = remainder_order[i % remainder_order.len()];
-                    entries[idx].size = entries[idx].size.saturating_add(1);
-                    remainder = remainder.saturating_sub(1);
-                    i = i.saturating_add(1);
+                if let Some(entry) = entry {
+                    entry.size = entry.size.saturating_add(1);
                 }
             }
         }
@@ -939,13 +854,7 @@ fn run_stack_layout_pass(
         }
     }
 
-    StackMainLayout {
-        sizes,
-        gaps,
-        measured_sizes,
-        join_overlaps: ctx.join_overlaps.clone(),
-        join_count: ctx.join_count,
-    }
+    (sizes, gaps)
 }
 
 pub(crate) struct StackLayoutParams<'a, C> {
@@ -974,40 +883,35 @@ pub(crate) fn compute_stack_layout<C: Borrow<Element>>(
     } = params;
     // Only apply sticky pinning when no child has real focus - prevents marking
     // two children as protected simultaneously.
-    let effective_pinned = if children
-        .iter()
-        .any(|c| is_focus_protected(c.borrow(), focus))
-    {
-        None
-    } else {
-        pinned_key
-    };
+    let effective_pinned = pinned_key.filter(|_| {
+        !children
+            .iter()
+            .any(|c| is_focus_protected(c.borrow(), focus))
+    });
     let focus_sizing =
         focus_sizing_context(props, children, axis, available, focus, effective_pinned);
     let policy_focus_min = focus_sizing.map(|ctx| ctx.policy.focused_min).unwrap_or(0);
-    let mut ctx = InternalLayoutContext {
+    let join_overlaps = join_overlap_vector(children);
+    let ctx = InternalLayoutContext {
         available,
         available_cross,
         focus,
         focus_sizing,
         policy_focus_min,
-        pinned_key: effective_pinned.map(Arc::from),
-        join_overlaps: join_overlap_vector(children),
-        join_count: 0,
+        pinned_key: effective_pinned,
+        join_count: join_overlaps.iter().filter(|&&j| j).count() as u16,
         intrinsic_main_axis,
     };
-    ctx.join_count = ctx.join_overlaps.iter().filter(|&&j| j).count() as u16;
 
     let (child_bases, measured_sizes) = build_child_base_layouts(props, children, axis, &ctx);
-
-    let mut base = run_stack_layout_pass(
-        props,
-        axis,
-        &ctx,
-        &child_bases,
-        measured_sizes.clone(),
-        false,
-    );
+    let (sizes, gaps) = run_stack_layout_pass(props, &ctx, &child_bases, false);
+    let mut base = StackMainLayout {
+        sizes,
+        gaps,
+        measured_sizes,
+        join_overlaps,
+        join_count: ctx.join_count,
+    };
     fit_reflow_children_to_content(
         children,
         &child_bases,
@@ -1015,8 +919,7 @@ pub(crate) fn compute_stack_layout<C: Borrow<Element>>(
         axis,
         available_cross,
     );
-    let Some((focus_idx, focus_min)) =
-        focused_child_min(children, axis, focus, ctx.pinned_key.as_deref())
+    let Some((focus_idx, focus_min)) = focused_child_min(children, axis, focus, ctx.pinned_key)
     else {
         return base;
     };
@@ -1033,29 +936,19 @@ pub(crate) fn compute_stack_layout<C: Borrow<Element>>(
         return base;
     }
 
-    let mut enforced = run_stack_layout_pass(props, axis, &ctx, &child_bases, measured_sizes, true);
-    fit_reflow_children_to_content(
-        children,
-        &child_bases,
-        &mut enforced.sizes,
-        axis,
-        available_cross,
-    );
+    let (mut sizes, gaps) = run_stack_layout_pass(props, &ctx, &child_bases, true);
+    fit_reflow_children_to_content(children, &child_bases, &mut sizes, axis, available_cross);
 
-    let mut enforced_total = 0u16;
-    for size in &enforced.sizes {
-        enforced_total = enforced_total.saturating_add(*size);
+    let enforced_total = sizes
+        .iter()
+        .chain(&gaps)
+        .copied()
+        .fold(0u16, u16::saturating_add);
+    if enforced_total <= available.saturating_add(ctx.join_count) {
+        base.sizes = sizes;
+        base.gaps = gaps;
     }
-    for gap in &enforced.gaps {
-        enforced_total = enforced_total.saturating_add(*gap);
-    }
-    let effective_available = available.saturating_add(enforced.join_count);
-
-    if enforced_total > effective_available {
-        return base;
-    }
-
-    enforced
+    base
 }
 
 #[cfg(test)]

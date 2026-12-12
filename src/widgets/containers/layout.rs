@@ -222,7 +222,7 @@ pub(crate) fn measure_stack(
         return (0, 0);
     }
 
-    let layout_children: Vec<&Element> = children
+    let layout_children: smallvec::SmallVec<[&Element; 4]> = children
         .iter()
         .filter(|child| !matches!(child.kind, ElementKind::Portal(_)))
         .collect();
