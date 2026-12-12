@@ -384,7 +384,11 @@ impl Cell {
     // Reset stays Reset even when the pane owns the underline color.
     #[inline]
     pub(crate) fn same_output(&self, other: &Self) -> bool {
-        self.glyph == other.glyph
+        let same_glyph = match (&self.glyph, &other.glyph) {
+            (Glyph::Ascii(a), Glyph::Ascii(b)) => a == b,
+            _ => self.glyph == other.glyph,
+        };
+        same_glyph
             && self.same_paint_attributes(other)
             && ((self.underline_color == Color::Reset && other.underline_color == Color::Reset)
                 || self.terminal_underline_color() == other.terminal_underline_color())
