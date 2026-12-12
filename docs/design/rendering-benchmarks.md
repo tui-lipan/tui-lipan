@@ -48,7 +48,44 @@ change went from 8,002 requests for 416,512 bytes to one for 224 bytes. These co
 measure allocation traffic. Both renderers used 48 bytes per cell excluding shared
 or out-of-line data.
 
+## Terminal output optimizations
+
+A follow-up at `1fb9957` reduced output traffic and removed image processing from
+text-only updates. Each row compares two builds of the same workload in 12 paired
+rounds at 200×60. The reference is `34b2646`, except for the Kitty row, which uses
+`40da262` to isolate the placement changes. Times are medians in microseconds.
+
+| Workload | Before | After | Bytes per update, before → after |
+| --- | ---: | ---: | ---: |
+| Compare and encode, unchanged | 32.2 | 27.8 | 19 → 0 |
+| Compare and encode, all ASCII | 106.4 | 99.2 | 12,430 → 12,430 |
+| Compare and encode, all CJK | 231.6 | 76.9 | 67,819 → 18,430 |
+| Compare and encode, gradient | 266.4 | 231.3 | 392,024 → 224,038 |
+| Redraw and encode, all CJK | 351.1 | 196.1 | 67,819 → 18,430 |
+| Images enabled, ASCII without images | 433.9 | 68.0 | 12,430 → 12,430 |
+| ASCII with a retained Kitty image | 458.8 | 226.0 | 13,387 → 13,387 |
+| Capture to ANSI, gradient | 1,047.9 | 148.3 | 464,011 → 225,211 |
+| Capture to ANSI, one row | 22.6 | 22.7 | 217 → 217 |
+
+The encoder sends just the changed color channels and groups adjacent CJK letters.
+It still positions the cursor explicitly after complex wide clusters, forced
+widths and graphics. The browser and recording path shares RGB formatting.
+Replaying the output in libvterm verified text and colors in all 112 build and
+workload combinations across three sizes. On the all-CJK workload, libvterm's
+own parsing and screen update time fell from 218.6 to 116.3 µs.
+
+The two image workloads use the native host with `terminal-images` enabled and
+include a flush to a memory file. In the first, no placement needs processing.
+In the second, a 20×10 Kitty placement stays over changing text. The presenter
+indexes only the placement anchors. All 24 streams in that comparison matched
+byte for byte. This test excludes initial image encoding and physical display.
+Compare timings within each row because the host and isolated encoder probes use
+different writers and feature sets.
+
 ## Terminal grids
+
+The original four-engine comparison below used `de94165`, before the
+[terminal output optimizations](#terminal-output-optimizations).
 
 Each engine writes the full grid of text runs to a reusable screen, compares it to
 the previous screen and flushes the changes to a Linux memory file. Times include
@@ -79,7 +116,7 @@ gave 33.4 µs for tui-lipan, 64.5 µs for Ratatui and 152.6 µs for Termwiz.
 
 **Output size matters on a slow link.** Both tui-lipan and Ratatui sent 226 bytes
 for the row and 67,819 for the wide screen. Termwiz sent 207 and 18,408 respectively.
-tui-lipan explicitly positions the cursor after wide glyphs to tolerate differences
+That build explicitly positioned the cursor after wide glyphs to tolerate differences
 in terminal width rules. For the gradient, Termwiz averaged 236,002 bytes against
 392,024 for the other two. Termwiz and ncurses also emitted zero bytes for the
 unchanged screen, where the other presenters emitted 19 bytes of style resets.
