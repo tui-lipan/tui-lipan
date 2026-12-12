@@ -771,6 +771,8 @@ enum FilterMsg {
 
 #[derive(Default)]
 struct FilterState {
+    query_changes: usize,
+    open_changes: usize,
     open: bool,
     query: std::sync::Arc<str>,
     highlighted: Option<usize>,
@@ -787,8 +789,14 @@ impl Component for FilteredCombo {
 
     fn update(&mut self, msg: FilterMsg, ctx: &mut Context<Self>) -> Update {
         match msg {
-            FilterMsg::Open(open) => ctx.state.open = open,
-            FilterMsg::Query(query) => ctx.state.query = query,
+            FilterMsg::Open(open) => {
+                ctx.state.open_changes += 1;
+                ctx.state.open = open;
+            }
+            FilterMsg::Query(query) => {
+                ctx.state.query_changes += 1;
+                ctx.state.query = query;
+            }
             FilterMsg::Highlight(index) => ctx.state.highlighted = index,
             FilterMsg::Commit(index) => ctx.state.committed = index,
         }
@@ -824,6 +832,41 @@ impl Component for FilteredCombo {
             )
             .key("filter")
     }
+}
+
+#[test]
+fn combo_arrows_move_the_highlight_without_editing_or_reopening() {
+    let mut backend = TestBackend::new(FilteredCombo);
+    backend.render();
+    assert!(backend.focus_key(&Key::from("filter")));
+    press(&mut backend, KeyCode::Char('b'));
+    press(&mut backend, KeyCode::Char('l'));
+    let query_changes = backend.state().query_changes;
+    let open_changes = backend.state().open_changes;
+
+    // "bl" matches blue, black and blueberry at source indices 1, 2 and 4.
+    for (code, index) in [
+        (KeyCode::Down, 2),
+        (KeyCode::Up, 1),
+        (KeyCode::Down, 2),
+        (KeyCode::Up, 1),
+    ] {
+        press(&mut backend, code);
+        assert_eq!(backend.state().highlighted, Some(index));
+    }
+    assert_eq!(backend.state().query_changes, query_changes);
+    assert_eq!(backend.state().open_changes, open_changes);
+    press(&mut backend, KeyCode::Char('u'));
+    assert_eq!(backend.state().query.as_ref(), "blu");
+
+    // Shift+Up still selects the query back to the start.
+    backend
+        .send_key(KeyEvent::new(KeyCode::Up, KeyMods::SHIFT))
+        .unwrap();
+    backend.pump().unwrap();
+    backend.render();
+    press(&mut backend, KeyCode::Char('r'));
+    assert_eq!(backend.state().query.as_ref(), "r");
 }
 
 #[test]

@@ -624,16 +624,55 @@ impl From<ComboBox> for Element {
 
         {
             let filtered_indices = filtered_indices.clone();
-            let items = combo.items.clone();
-            let query = combo.query.clone();
-            let selected = combo.selected;
-            let allow_custom_value = combo.allow_custom_value;
             let open = combo.open;
             let on_open_change = combo.on_open_change.clone();
             let on_highlight = combo.on_highlight.clone();
-            let on_commit = combo.on_commit.clone();
             let caller_on_key = combo.on_key.clone();
             let rows = viewport_rows.clone();
+            // Plain arrows navigate results before the single-line editor can
+            // interpret them as Home/End. Leave modified keys to the editor.
+            input = input.key_interceptor(KeyHandler::new(move |key: KeyEvent| {
+                if !key.mods.is_empty() {
+                    return false;
+                }
+                let step = match key.code {
+                    KeyCode::Up | KeyCode::Down => 1,
+                    KeyCode::PageUp | KeyCode::PageDown if open => {
+                        rows.get().saturating_sub(1).max(1)
+                    }
+                    _ => return false,
+                };
+                if caller_on_key
+                    .as_ref()
+                    .is_some_and(|handler| handler.handle(key))
+                    || filtered_indices.is_empty()
+                {
+                    return true;
+                }
+                let current = list_selected.unwrap_or(0);
+                let next_pos = if matches!(key.code, KeyCode::Down | KeyCode::PageDown) {
+                    current.saturating_add(step).min(filtered_indices.len() - 1)
+                } else {
+                    current.saturating_sub(step)
+                };
+                if let Some(cb) = on_highlight.as_ref() {
+                    cb.emit(Some(filtered_indices[next_pos]));
+                }
+                if !open && let Some(cb) = on_open_change.as_ref() {
+                    cb.emit(true);
+                }
+                true
+            }));
+        }
+
+        {
+            let items = combo.items.clone();
+            let query = combo.query.clone();
+            let allow_custom_value = combo.allow_custom_value;
+            let open = combo.open;
+            let on_open_change = combo.on_open_change.clone();
+            let on_commit = combo.on_commit.clone();
+            let caller_on_key = combo.on_key;
             input = input.on_key(KeyHandler::new(move |key: KeyEvent| {
                 if caller_on_key
                     .as_ref()
@@ -656,44 +695,10 @@ impl From<ComboBox> for Element {
                             false
                         }
                     }
-                    KeyCode::Down | KeyCode::Up | KeyCode::PageUp | KeyCode::PageDown => {
-                        let page = matches!(key.code, KeyCode::PageUp | KeyCode::PageDown);
-                        if page && (!open || crate::widgets::scroll::has_command_modifier(&key)) {
-                            return false;
-                        }
-                        if filtered_indices.is_empty() {
-                            return true;
-                        }
-                        let step = if page {
-                            rows.get().saturating_sub(1).max(1)
-                        } else {
-                            1
-                        };
-                        let current = list_selected.unwrap_or(0);
-                        let next_pos = if matches!(key.code, KeyCode::Down | KeyCode::PageDown) {
-                            current.saturating_add(step).min(filtered_indices.len() - 1)
-                        } else {
-                            current.saturating_sub(step)
-                        };
-                        if let Some(cb) = on_highlight.as_ref() {
-                            cb.emit(Some(filtered_indices[next_pos]));
-                        }
-                        if let Some(cb) = on_open_change.as_ref() {
-                            cb.emit(true);
-                        }
-                        true
-                    }
                     KeyCode::Enter => {
                         let mut handled = false;
-
-                        let highlighted = effective_highlight
-                            .filter(|source_index| filtered_indices.contains(source_index));
-                        let selected =
-                            selected.filter(|source_index| filtered_indices.contains(source_index));
-                        let picked_index = highlighted.or(selected);
-
                         if let Some(cb) = on_commit.as_ref() {
-                            if let Some(index) = picked_index {
+                            if let Some(index) = effective_highlight {
                                 cb.emit(ComboBoxCommitEvent {
                                     index: Some(index),
                                     value: items[index].clone(),
