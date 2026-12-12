@@ -442,6 +442,12 @@ impl Buffer {
             }
         }
     }
+
+    /// A frame without a graphics plane has only normal output instructions.
+    pub(crate) fn has_graphics(&self) -> bool {
+        !self.graphics.is_empty()
+    }
+
     pub fn output(&self, x: u16, y: u16) -> &Output {
         self.graphics
             .get(self.index_of(x, y))
@@ -518,10 +524,10 @@ impl Buffer {
             let from = src.index_of(area.x, y);
             let to = self.index_of(area.x, y);
             self.content[to..to + width].clone_from_slice(&src.content[from..from + width]);
-            if !src.graphics.is_empty() {
+            if src.has_graphics() {
                 self.graphics.resize(self.content.len(), Output::Normal);
                 self.graphics[to..to + width].clone_from_slice(&src.graphics[from..from + width]);
-            } else if !self.graphics.is_empty() {
+            } else if self.has_graphics() {
                 self.graphics[to..to + width].fill(Output::Normal);
             }
         }
@@ -540,7 +546,7 @@ impl Buffer {
             let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
             self.content[range.clone()].fill(Cell::EMPTY);
-            if !self.graphics.is_empty() {
+            if self.has_graphics() {
                 self.graphics[range].fill(Output::Normal);
             }
         }
@@ -568,7 +574,7 @@ impl Buffer {
         };
         self.content[start..end].rotate_left(left);
         self.content[exposed.clone()].fill(fill.clone());
-        if !self.graphics.is_empty() {
+        if self.has_graphics() {
             self.graphics[start..end].rotate_left(left);
             self.graphics[exposed].fill(Output::Normal);
         }
