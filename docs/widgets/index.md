@@ -41,7 +41,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Spacer` | Flexible empty space |
 | `Divider` | Visual separator line |
 | `MouseRegion` | Pointer click, middle-click, context-menu, move and drag wrapper with optional hover style |
-| `Splitter` | Resizable panes with draggable handles |
+| `Splitter` | Resizable panes with draggable handles and [pane bounds for responsive layouts](layout.md#splitter) |
 | `ThemeProvider` | Applies a `Theme` to a subtree (see [styling.md](../styling.md)) |
 | `ContextProvider` | Provides typed context to a subtree (`ctx.use_context::<T>()`) |
 

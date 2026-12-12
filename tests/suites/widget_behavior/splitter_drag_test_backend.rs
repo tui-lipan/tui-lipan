@@ -127,6 +127,214 @@ fn border_riding_splitter_drag_works_through_child_hit_and_test_backend() {
     assert!(backend.state().committed);
 }
 
+struct ResponsiveSplit;
+
+impl Component for ResponsiveSplit {
+    type State = Vec<f32>;
+    type Message = SplitterResizeEvent;
+    type Properties = ();
+
+    fn create_state(&self, _: &()) -> Self::State {
+        Vec::new()
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        ctx.state = msg.weights;
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let split = Splitter::vertical()
+            .weights(ctx.state.clone())
+            .handle_size(2)
+            .pane_limits(vec![SplitterPaneLimits::max_size(19)])
+            .on_resize_live(ctx.link().callback(|event| event));
+        let content = split.pane_rects(ctx.viewport(), 2)[1];
+        let size = Breakpoint::for_width(content.w, 22, 26);
+        split
+            .child(Spacer::new())
+            .child(
+                Frame::new()
+                    .child(Text::new(format!("{size:?}")))
+                    .key("content"),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn pane_breakpoint_follows_limits_live_drags_and_viewport_changes() {
+    let mut backend = TestBackend::new(ResponsiveSplit);
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 43,
+        h: 5,
+    };
+    let check = |backend: &mut TestBackend<ResponsiveSplit>, x, w, label| {
+        backend.render();
+        assert_eq!(
+            backend.rect_of_key(&Key::from("content")),
+            Some(Rect { x, w, ..viewport })
+        );
+        assert!(backend.capture_frame().plain_text().contains(label));
+    };
+    backend.set_viewport(viewport);
+    // The sidebar hits its ceiling and the two-column gutter leaves 22 columns.
+    check(&mut backend, 21, 22, "Medium");
+    backend
+        .send_mouse(mouse(19, 2, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    backend
+        .send_mouse(mouse(15, 2, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    check(&mut backend, 17, 26, "Large");
+    backend
+        .send_mouse(mouse(15, 2, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    backend.set_viewport(Rect { w: 33, ..viewport });
+    check(&mut backend, 13, 20, "Small");
+}
+
+#[test]
+fn pane_rects_match_rendered_panes_across_full_reconciliations() {
+    struct ThreePanes(Splitter);
+
+    impl Component for ThreePanes {
+        type State = ();
+        type Message = Option<SplitterResizeEvent>;
+        type Properties = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, msg: Self::Message, _: &mut Context<Self>) -> Update {
+            if let Some(event) = msg {
+                self.0 = self.0.clone().weights(event.weights);
+            }
+            Update::full()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            self.0
+                .clone()
+                .on_resize_live(ctx.link().callback(Some))
+                .child(Frame::new().key("left"))
+                .child(Frame::new().key("center"))
+                .child(Frame::new().key("right"))
+                .into()
+        }
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 102,
+        h: 5,
+    };
+    let split = Splitter::vertical().weights([1.0, 10.0, 1.0]);
+    let preview = split.pane_rects(viewport, 3);
+    assert_eq!(preview.iter().map(|r| r.w).collect::<Vec<_>>(), [8, 84, 8]);
+
+    let mut backend = TestBackend::new_with_viewport(ThreePanes(split), viewport);
+    let rendered = |backend: &TestBackend<ThreePanes>| {
+        ["left", "center", "right"].map(|key| backend.rect_of_key(&Key::from(key)).unwrap())
+    };
+    assert_eq!(rendered(&backend).as_slice(), preview);
+    for pass in 1..=3 {
+        assert!(backend.dispatch(None).unwrap());
+        assert_eq!(
+            rendered(&backend).as_slice(),
+            preview,
+            "reconciliation {pass}"
+        );
+    }
+
+    // Only an explicit reset should replace the retained split.
+    let reset = Splitter::vertical().weights([6.0, 27.0, 3.0]);
+    backend.component_mut().0 = reset.clone();
+    backend.dispatch(None).unwrap();
+    assert_eq!(rendered(&backend).as_slice(), preview);
+    let new_preview = reset.pane_rects(viewport, 3);
+    backend.component_mut().0 = reset.weights_nonce(1);
+    backend.dispatch(None).unwrap();
+    assert_eq!(rendered(&backend).as_slice(), new_preview);
+
+    // Drag to 3:30:3 and feed the normalized callback weights back into the
+    // builder. At 102 columns the same rounding tie is visible again.
+    backend.set_viewport(Rect { w: 38, ..viewport });
+    backend.render();
+    for (x, kind) in [
+        (6, MouseKind::Down(MouseButton::Left)),
+        (3, MouseKind::Drag(MouseButton::Left)),
+        (3, MouseKind::Up(MouseButton::Left)),
+    ] {
+        backend.send_mouse(mouse(x, 2, kind)).unwrap();
+    }
+    backend.set_viewport(viewport);
+    backend.render();
+    assert_eq!(rendered(&backend).as_slice(), preview);
+    assert_eq!(backend.component().0.pane_rects(viewport, 3), preview);
+}
+
+#[test]
+fn weight_override_during_drag_applies_once_on_release() {
+    struct ControlledSplit;
+
+    impl Component for ControlledSplit {
+        type State = Splitter;
+        type Message = Splitter;
+        type Properties = ();
+
+        fn create_state(&self, _: &()) -> Splitter {
+            Splitter::vertical()
+        }
+
+        fn update(&mut self, split: Splitter, ctx: &mut Context<Self>) -> Update {
+            ctx.state = split;
+            Update::full()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            ctx.state
+                .clone()
+                .child(Frame::new().key("left"))
+                .child(Frame::new())
+                .into()
+        }
+    }
+
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 41,
+        h: 5,
+    };
+    let mut backend = TestBackend::new_with_viewport(ControlledSplit, viewport);
+    let left =
+        |backend: &TestBackend<ControlledSplit>| backend.rect_of_key(&Key::from("left")).unwrap();
+    let down = MouseKind::Down(MouseButton::Left);
+    let drag = MouseKind::Drag(MouseButton::Left);
+    let up = MouseKind::Up(MouseButton::Left);
+    backend.send_mouse(mouse(20, 2, down)).unwrap();
+    backend.send_mouse(mouse(24, 2, drag)).unwrap();
+
+    let reset = Splitter::vertical().weights([1.0, 3.0]).weights_nonce(1);
+    let preview = reset.pane_rects(viewport, 2)[0];
+    assert_eq!(preview.w, 10);
+    backend.dispatch(reset).unwrap();
+    assert_eq!(left(&backend).w, 24);
+    backend.send_mouse(mouse(26, 2, drag)).unwrap();
+    assert_eq!(left(&backend).w, 26);
+    backend.send_mouse(mouse(26, 2, up)).unwrap();
+    assert_eq!(left(&backend), preview);
+
+    // Keeping the same nonce must not undo the next drag.
+    backend.send_mouse(mouse(10, 2, down)).unwrap();
+    backend.send_mouse(mouse(14, 2, drag)).unwrap();
+    backend.send_mouse(mouse(14, 2, up)).unwrap();
+    assert_eq!(left(&backend).w, 14);
+}
+
 /// A sidebar-shaped split: the leading pane is bounded, the trailing one takes
 /// whatever is left.
 struct LimitedSplitter;
