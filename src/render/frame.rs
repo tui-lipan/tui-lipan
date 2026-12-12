@@ -56,8 +56,12 @@ impl<'a> Frame<'a> {
     /// Draw only the border ring. The caller must treat the interior as
     /// blank when looking at neighbors until the next buffer access.
     pub(super) fn border_buffer(&mut self, area: Rect, style: Style) -> &mut Buffer {
-        let buf = self.buffer_mut();
-        debug_assert_eq!(area.intersection(buf.area), area);
+        debug_assert_eq!(area.intersection(self.area()), area);
+        if matches!(self.background, Background::PendingReset) {
+            self.buffer.reset_outside(area);
+        } else {
+            self.buffer_mut();
+        }
         self.background = Background::PendingInterior(area, style);
         self.buffer
     }

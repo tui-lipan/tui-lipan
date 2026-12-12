@@ -410,10 +410,22 @@ impl Buffer {
         buf
     }
     pub fn reset(&mut self) {
+        self.reset_outside(Rect::default());
+    }
+
+    /// The caller will replace every cell in the interior. Discard old
+    /// graphics everywhere, including beneath that replacement.
+    pub(super) fn reset_outside(&mut self, interior: Rect) {
         for row in &mut self.graphics {
             row.clear();
         }
-        self.content.fill_with(Cell::default);
+        let mut start = 0;
+        for y in interior.y..interior.bottom() {
+            let end = self.index_of(interior.x, y);
+            self.content[start..end].fill_with(Cell::default);
+            start = end + usize::from(interior.width);
+        }
+        self.content[start..].fill_with(Cell::default);
     }
     pub fn resize(&mut self, area: Rect) {
         self.area = area;
