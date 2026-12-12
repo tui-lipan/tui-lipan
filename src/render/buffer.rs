@@ -124,14 +124,32 @@ pub(crate) struct Cell {
 }
 
 impl PartialEq for Cell {
-    #[inline]
+    #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        self.same_paint(other)
+        // Scan the ordinary case in the damage loop. Keep linked cells
+        // and multi-byte glyphs on the general comparison path.
+        if let (Glyph::Ascii(a), Glyph::Ascii(b), None, None) =
+            (&self.glyph, &other.glyph, &self.link, &other.link)
+        {
+            return a == b && self.same_attributes(other);
+        }
+        self.same_extended(other)
+    }
+}
+
+impl Cell {
+    #[inline(never)]
+    fn same_extended(&self, other: &Self) -> bool {
+        self.glyph == other.glyph && self.same_attributes(other) && self.link == other.link
+    }
+
+    #[inline(always)]
+    fn same_attributes(&self, other: &Self) -> bool {
+        self.same_paint_attributes(other)
             && self.transparent == other.transparent
             && self.underline == other.underline
             && self.underline_color == other.underline_color
             && self.pane_color == other.pane_color
-            && self.link == other.link
     }
 }
 
@@ -341,9 +359,8 @@ impl Cell {
 
     // Shared by full logical equality and the terminal's narrower output comparison.
     #[inline(always)]
-    fn same_paint(&self, other: &Self) -> bool {
+    fn same_paint_attributes(&self, other: &Self) -> bool {
         self.occupancy == other.occupancy
-            && self.glyph == other.glyph
             && self.fg == other.fg
             && self.bg == other.bg
             && self.modifier == other.modifier
@@ -353,7 +370,8 @@ impl Cell {
     // Reset stays Reset even when the pane owns the underline color.
     #[inline]
     pub(crate) fn same_output(&self, other: &Self) -> bool {
-        self.same_paint(other)
+        self.glyph == other.glyph
+            && self.same_paint_attributes(other)
             && ((self.underline_color == Color::Reset && other.underline_color == Color::Reset)
                 || self.terminal_underline_color() == other.terminal_underline_color())
     }
