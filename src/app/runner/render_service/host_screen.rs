@@ -198,12 +198,12 @@ impl<C: Component> AppRunner<C> {
                         painted.overlays.push(trail_surface);
                     }
                 }
-                presentation.painted(frame.buffer_mut());
+                presentation.exchange_host_frame(frame.buffer_mut());
                 presentation.set_overlays(painted.overlays);
                 overlay_cursor = painted.overlay_cursor;
             } else {
                 trail.draw(&mut frame, ctx, &cursor_position, screen.max_surfaces > 1);
-                presentation.painted(frame.buffer_mut());
+                presentation.exchange_host_frame(frame.buffer_mut());
                 presentation.clear_overlays();
             }
         });

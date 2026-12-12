@@ -49,6 +49,10 @@ impl DamageLog {
         let Self::Rows(rows) = self else {
             return;
         };
+        if rows.last().is_none_or(|last| last.row < damage.row) {
+            rows.push(damage);
+            return;
+        }
         match rows.binary_search_by_key(&damage.row, |known| known.row) {
             Ok(index) => {
                 let known = &mut rows[index].columns;
@@ -60,6 +64,10 @@ impl DamageLog {
     }
 
     fn merge(&mut self, other: Self) {
+        if self.is_empty() {
+            *self = other;
+            return;
+        }
         match other {
             Self::Full => *self = Self::Full,
             Self::Rows(rows) => rows.into_iter().for_each(|damage| self.add(damage)),
@@ -139,6 +147,31 @@ impl RetainedFrame {
         }
     }
 
+    /// A hosted full paint owns its scratch storage. Compare the edges of
+    /// each changed row, then exchange the two grids without copying cells.
+    fn exchange(&mut self, painted: &mut Buffer) {
+        painted.discard_output();
+        let area = self.cells.area;
+        if area != painted.area {
+            self.damage = DamageLog::Full;
+        } else if !matches!(self.damage, DamageLog::Full) && !area.is_empty() {
+            let width = usize::from(area.width);
+            let old = self.cells.content.chunks_exact(width);
+            let new = painted.content.chunks_exact(width);
+            for (row, (old, new)) in old.zip(new).enumerate() {
+                if let Some(changed) = changed_columns(old, new) {
+                    let before = whole_glyphs(old, changed.clone());
+                    let after = whole_glyphs(new, changed);
+                    self.damage.add(RowDamage {
+                        row: row as u16,
+                        columns: before.start.min(after.start)..before.end.max(after.end),
+                    });
+                }
+            }
+        }
+        std::mem::swap(&mut self.cells, painted);
+    }
+
     pub(crate) fn patch(&mut self, painted: &Buffer) {
         self.patch_area(painted, painted.area);
     }
@@ -159,28 +192,21 @@ impl RetainedFrame {
     fn replace_row(&mut self, y: u16, painted: &Buffer, columns: Range<u16>) {
         let old = row_cells(&self.cells, y, &columns);
         let new = row_cells(painted, y, &columns);
-        let mut pairs = old.iter().zip(new);
-        let Some(first) = pairs.position(|(a, b)| a != b) else {
+        let Some(changed) = changed_columns(old, new) else {
             return;
         };
-        // Search only the remaining suffix. Unchanged rows are scanned once.
-        let start = columns.start + first as u16;
-        let end = start + 1 + pairs.rposition(|(a, b)| a != b).map_or(0, |i| i as u16 + 1);
-        let changed = start..end;
         let left = self.cells.area.x;
-        let offset = usize::from(columns.start - left);
-        let local = changed.start - left..changed.end - left;
+        let offset = columns.start - left;
+        let local = offset + changed.start..offset + changed.end;
         let old = row_cells(&self.cells, y, &(left..self.cells.area.right()));
         let mut damage = whole_glyphs(old, local.clone());
         {
             let width = usize::from(self.cells.area.width);
             let start = usize::from(y - self.cells.area.y) * width;
             let row = &mut self.cells.content[start..start + width];
-            let range = usize::from(changed.start - left)..usize::from(changed.end - left);
-            for (old, new) in row[range.clone()]
-                .iter_mut()
-                .zip(&new[range.start - offset..range.end - offset])
-            {
+            let range = usize::from(local.start)..usize::from(local.end);
+            let source = usize::from(changed.start)..usize::from(changed.end);
+            for (old, new) in row[range].iter_mut().zip(&new[source]) {
                 if old != new {
                     old.clone_from(new);
                 }
@@ -195,6 +221,14 @@ impl RetainedFrame {
             columns: damage,
         });
     }
+}
+
+fn changed_columns(old: &[Cell], new: &[Cell]) -> Option<Range<u16>> {
+    let mut pairs = old.iter().zip(new);
+    let start = pairs.position(|(a, b)| a != b)?;
+    // Search only the remaining suffix. Unchanged rows are scanned once.
+    let end = start + 1 + pairs.rposition(|(a, b)| a != b).map_or(0, |i| i + 1);
+    Some(start as u16..end as u16)
 }
 
 fn row_cells<'a>(buffer: &'a Buffer, y: u16, columns: &Range<u16>) -> &'a [Cell] {
@@ -463,6 +497,18 @@ impl Presentation {
         }
     }
 
+    /// Return the previous grid for the host to reuse on the next paint.
+    pub(crate) fn exchange_host_frame(&mut self, scratch: &mut Buffer) {
+        if let Some(frame) = &mut self.frame
+            && frame.cells.area == scratch.area
+        {
+            frame.exchange(scratch);
+        } else {
+            let empty = Buffer::empty(scratch.area);
+            self.frame = Some(RetainedFrame::new(std::mem::replace(scratch, empty)));
+        }
+    }
+
     /// Drop any active split overlay surfaces (used when a frame falls back to a single surface).
     pub(crate) fn clear_overlays(&mut self) {
         if self.overlays.is_empty() {
@@ -591,7 +637,7 @@ impl Presentation {
         let mut next_ids = HashMap::with_capacity(painted.len());
         let mut structure_changed = false;
 
-        for item in painted {
+        for mut item in painted {
             if let Some(mut existing) = previous.remove(&item.key) {
                 if existing.origin != item.origin
                     || existing.clip != item.clip
@@ -616,7 +662,7 @@ impl Presentation {
                 }
                 existing.scroll_meta = item.scroll_meta;
                 existing.local_cursor = item.local_cursor;
-                existing.frame.replace(&item.cells);
+                existing.frame.exchange(&mut item.cells);
                 #[cfg(feature = "image")]
                 update_overlay_images(
                     &mut existing.images,
