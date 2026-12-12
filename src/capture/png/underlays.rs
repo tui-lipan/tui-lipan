@@ -153,7 +153,6 @@ mod tests {
             underline_color: Color::Reset,
             modifiers: Default::default(),
         };
-        let original = vec![cell(symbol), cell(next)];
         let mut frame = CapturedFrame {
             viewport: Rect {
                 x: 0,
@@ -163,7 +162,7 @@ mod tests {
             },
             width: 2,
             height: 1,
-            cells: original.clone(),
+            cells: vec![cell(symbol), cell(next)],
             cursor: None,
             images: Vec::new(),
         };
@@ -180,8 +179,8 @@ mod tests {
         );
         image.fill_cell_box = true;
         image.z_index = 1;
-        image.paint_half_blocks(&mut frame.cells, frame.width, 8, 16, &original);
         frame.images.push(image);
+        CapturedImage::paint_half_blocks(&mut frame.images, &mut frame.cells, frame.width, 8, 16);
         frame
     }
 

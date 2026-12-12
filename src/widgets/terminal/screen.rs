@@ -3016,24 +3016,23 @@ impl TerminalScreen {
         let display_offset = self.engine.display_offset();
         let width = self.cols;
         let height = self.rows;
-        let blank = CapturedCell {
-            symbol: " ".to_string(),
-            fg: UiColor::Reset,
-            bg: UiColor::Reset,
-            underline_color: UiColor::Reset,
-            modifiers: CellModifiers::default(),
-        };
-        let mut cells = vec![blank; usize::from(width) * usize::from(height)];
+        let columns = usize::from(width);
+        let mut cells = Vec::with_capacity(columns * usize::from(height));
 
         with_engine!(&self.engine, engine => {
             for row in 0..usize::from(height) {
-                let Some(absolute) = viewport_row_line(engine, display_offset, row) else {
-                    continue;
-                };
-                let grid_row = engine.row(absolute);
-                for (col, cell) in grid_row.cells().iter().enumerate().take(usize::from(width)) {
-                    cells[row * usize::from(width) + col] = capture_cell(cell);
+                if let Some(absolute) = viewport_row_line(engine, display_offset, row) {
+                    let grid_row = engine.row(absolute);
+                    cells.extend(grid_row.cells().iter().take(columns).map(capture_cell));
                 }
+                // Only missing rows and short lines need allocated blank cells.
+                cells.resize_with((row + 1) * columns, || CapturedCell {
+                    symbol: " ".to_owned(),
+                    fg: UiColor::Reset,
+                    bg: UiColor::Reset,
+                    underline_color: UiColor::Reset,
+                    modifiers: CellModifiers::default(),
+                });
             }
         });
 
@@ -3163,16 +3162,13 @@ impl TerminalScreen {
             images.push(image);
         }
         images.retain(|image| image.visible.contains(&true));
-        let original_cells = cells.to_vec();
-        for image in &mut images {
-            image.paint_half_blocks(
-                cells,
-                self.cols,
-                u32::from(self.cell_size.width),
-                u32::from(self.cell_size.height),
-                &original_cells,
-            );
-        }
+        crate::capture::CapturedImage::paint_half_blocks(
+            &mut images,
+            cells,
+            self.cols,
+            u32::from(self.cell_size.width),
+            u32::from(self.cell_size.height),
+        );
         images
     }
 
@@ -4175,7 +4171,7 @@ fn capture_cell(cell: &impl CellRead) -> CapturedCell {
         " ".to_string()
     } else {
         let mut symbol = String::new();
-        push_cell_text_str(&mut symbol, cell);
+        push_cell_text(&mut symbol, cell, attrs);
         symbol
     };
     CapturedCell {

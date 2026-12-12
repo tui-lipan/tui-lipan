@@ -326,29 +326,40 @@ fn captured_frame(
     cells.truncate(len);
     cells.reserve(len - cells.len());
 
-    for (i, cell) in rendered.grid().rows().flatten().enumerate() {
-        let modifiers = cell.modifiers();
-        // A continuation cell carries no independent text.
-        let text = if cell.is_continuation() || modifiers.hidden {
-            " "
-        } else {
-            cell.symbol()
-        };
-        if let Some(previous) = cells.get_mut(i) {
-            text.clone_into(&mut previous.symbol);
+    for (y, row) in rendered.grid().rows().enumerate() {
+        let mut painted = row.map(|cell| {
+            let modifiers = cell.modifiers();
+            // A continuation cell carries no independent text.
+            let text = if cell.is_continuation() || modifiers.hidden {
+                " "
+            } else {
+                cell.symbol()
+            };
+            (cell, text, modifiers)
+        });
+        // Keep growth out of the reused cells' loop. The caller can edit or
+        // truncate a capture, so refresh all fields even at the same size.
+        let start = y * usize::from(area.width);
+        for (previous, (cell, text, modifiers)) in cells[start..].iter_mut().zip(&mut painted) {
+            if let [byte] = text.as_bytes() {
+                // A one-byte str is ASCII. Avoid a variable-length copy per cell.
+                previous.symbol.clear();
+                previous.symbol.push(char::from(*byte));
+            } else {
+                text.clone_into(&mut previous.symbol);
+            }
             previous.fg = cell.fg();
             previous.bg = cell.bg();
             previous.underline_color = cell.underline_color();
             previous.modifiers = modifiers;
-        } else {
-            cells.push(CapturedCell {
-                symbol: text.to_owned(),
-                fg: cell.fg(),
-                bg: cell.bg(),
-                underline_color: cell.underline_color(),
-                modifiers,
-            });
         }
+        cells.extend(painted.map(|(cell, text, modifiers)| CapturedCell {
+            symbol: text.to_owned(),
+            fg: cell.fg(),
+            bg: cell.bg(),
+            underline_color: cell.underline_color(),
+            modifiers,
+        }));
     }
 
     #[cfg(feature = "terminal-images")]
@@ -423,26 +434,8 @@ fn captured_images(
     if drawn.is_empty() || width == 0 {
         return Vec::new();
     }
-    let restored_symbols: Vec<_> = cells
+    let mut images: Vec<_> = drawn
         .iter()
-        .enumerate()
-        .map(|(offset, cell)| {
-            let index = capture_image_mark_index(&cell.symbol)?;
-            let draw = drawn.get(index)?;
-            let x = (offset % usize::from(width)) as u16;
-            let y = (offset / usize::from(width)) as u16;
-            let col = x.checked_sub(draw.area.x)?;
-            let row = y.checked_sub(draw.area.y)?;
-            if col >= draw.area.width || row >= draw.area.height {
-                return None;
-            }
-            draw.symbols
-                .get(usize::from(row) * usize::from(draw.area.width) + usize::from(col))
-                .cloned()
-        })
-        .collect();
-    let (mut images, underlays): (Vec<_>, Vec<_>) = drawn
-        .into_iter()
         .map(|draw| {
             let rgba = draw.pixels.to_rgba8();
             let (pixel_width, pixel_height) = rgba.dimensions();
@@ -461,9 +454,9 @@ fn captured_images(
             image.fill_cell_box = true;
             image.z_index = draw.z_index;
             image.visible.fill(false);
-            (image, draw.underlays)
+            image
         })
-        .unzip();
+        .collect();
 
     for (offset, cell) in cells.iter_mut().enumerate() {
         let Some(index) = capture_image_mark_index(&cell.symbol) else {
@@ -471,30 +464,25 @@ fn captured_images(
         };
         let x = (offset % usize::from(width)) as u16;
         let y = (offset / usize::from(width)) as u16;
-        if images
-            .get(index)
-            .is_none_or(|image| image.area_offset(x, y).is_none())
-        {
+        let Some(local) = images.get(index).and_then(|image| image.area_offset(x, y)) else {
             continue;
-        }
-        if let Some(symbol) = &restored_symbols[offset] {
+        };
+        if let Some(symbol) = drawn[index].symbols.get(local) {
             cell.symbol.clone_from(symbol);
         }
-        show_capture_layers(&mut images, &underlays, index, x, y);
+        show_capture_layers(&mut images, &drawn, index, x, y);
     }
 
+    drop(drawn);
     images.retain(|image| image.visible.contains(&true));
     let font = crate::backend::image_support::capabilities().font_size();
-    let original_cells = cells.to_vec();
-    for image in &mut images {
-        image.paint_half_blocks(
-            cells,
-            width,
-            u32::from(font.width),
-            u32::from(font.height),
-            &original_cells,
-        );
-    }
+    crate::capture::CapturedImage::paint_half_blocks(
+        &mut images,
+        cells,
+        width,
+        u32::from(font.width),
+        u32::from(font.height),
+    );
     images
 }
 
@@ -502,7 +490,7 @@ fn captured_images(
 #[cfg(feature = "terminal-images")]
 fn show_capture_layers(
     images: &mut [crate::capture::CapturedImage],
-    underlays: &[Vec<Option<usize>>],
+    drawn: &[super::renderers::image::CaptureImageDraw],
     mut index: usize,
     x: u16,
     y: u16,
@@ -512,7 +500,7 @@ fn show_capture_layers(
             break;
         };
         image.visible[offset] = true;
-        let Some(previous) = underlays[index].get(offset).copied().flatten() else {
+        let Some(previous) = drawn[index].underlays.get(offset).copied().flatten() else {
             break;
         };
         index = previous;
