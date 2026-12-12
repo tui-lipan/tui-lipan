@@ -158,9 +158,8 @@ impl<C: Component> AppRunner<C> {
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         let mut presentation = std::mem::take(&mut self.presentation);
         let mut trail = self.begin_trail_pass();
-        let mut frame = crate::render::Frame::new(&mut screen.scratch);
+        let mut frame = crate::render::Frame::fresh(&mut screen.scratch);
         let area = frame.area();
-        frame.buffer_mut().reset();
         let split_surfaces = screen.max_surfaces > 1;
         let pixel_scroll = split_surfaces.then(|| self.active_pixel_scroll()).flatten();
         let mut overlay_cursor = None;

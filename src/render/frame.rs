@@ -8,8 +8,13 @@ use super::style::Style;
 pub(crate) struct Frame<'a> {
     buffer: &'a mut Buffer,
     cursor: Option<Position>,
-    // Valid only until another painter gets mutable access to the buffer.
-    blank: Option<(Rect, Style)>,
+    background: Background,
+}
+
+enum Background {
+    PendingReset,
+    Blank(Rect, Style),
+    Painted,
 }
 
 impl<'a> Frame<'a> {
@@ -17,7 +22,16 @@ impl<'a> Frame<'a> {
         Self {
             buffer,
             cursor: None,
-            blank: None,
+            background: Background::Painted,
+        }
+    }
+
+    /// Begin a full repaint of recycled storage. A first opaque fill can
+    /// initialize the cells itself. Every other access sees a reset buffer.
+    pub(crate) fn fresh(buffer: &'a mut Buffer) -> Self {
+        Self {
+            background: Background::PendingReset,
+            ..Self::new(buffer)
         }
     }
 
@@ -26,14 +40,17 @@ impl<'a> Frame<'a> {
     }
 
     pub(crate) fn buffer_mut(&mut self) -> &mut Buffer {
-        self.blank = None;
+        if matches!(self.background, Background::PendingReset) {
+            self.buffer.reset();
+        }
+        self.background = Background::Painted;
         self.buffer
     }
 
     /// Nested containers can request the same opaque fill. Only reuse cells
     /// painted in this pass, with the entire resolved style unchanged.
     pub(super) fn fill_blank(&mut self, area: Rect, style: Style) {
-        if let Some((outer, previous)) = self.blank
+        if let Background::Blank(outer, previous) = self.background
             && previous == style
             && outer.intersection(area) == area
         {
@@ -45,8 +62,14 @@ impl<'a> Frame<'a> {
             }
             return;
         }
-        self.buffer.paint_blanks(area, style, false);
-        self.blank = Some((area, style));
+        if matches!(self.background, Background::PendingReset) && area == self.area() {
+            // A plain fill preserves graphics commands from this pass.
+            // Recycled storage can still have commands from an earlier pass.
+            self.buffer.clear_styled(area, style);
+        } else {
+            self.buffer_mut().paint_blanks(area, style, false);
+        }
+        self.background = Background::Blank(area, style);
     }
 
     pub(crate) fn cursor_position(&self) -> Option<Position> {
