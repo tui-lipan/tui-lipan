@@ -226,13 +226,11 @@ fn fill_rect_clipped(
     let start_x = intersection.x.saturating_sub(buf.area.x) as usize;
     let start_y = intersection.y.saturating_sub(buf.area.y) as usize;
     let row_width = intersection.width as usize;
-    let mut fill_cell = Cell::EMPTY;
-    fill_cell.set_style(style);
 
     for row in 0..intersection.height as usize {
         let row_start = (start_y + row) * buf_width + start_x;
         let row_end = row_start + row_width;
-        buf.content[row_start..row_end].fill(fill_cell.clone());
+        Cell::fill_blank(&mut buf.content[row_start..row_end], style);
     }
 }
 

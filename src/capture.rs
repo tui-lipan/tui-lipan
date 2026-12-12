@@ -361,6 +361,15 @@ impl CapturedCell {
             && self.modifiers == other.modifiers
     }
 
+    #[inline]
+    fn matches_cell(&self, other: &Self) -> bool {
+        let same_symbol = match (self.symbol.as_bytes(), other.symbol.as_bytes()) {
+            ([a], [b]) => a == b,
+            (a, b) => a == b,
+        };
+        same_symbol && self.ansi_style_matches(other)
+    }
+
     /// An empty placeholder on its own or a wide glyph clipped by the right
     /// edge occupies one blank column. A continuation is skipped by the caller.
     fn ansi_glyph(&self, x: u16, width: u16) -> (&str, u16) {
@@ -509,7 +518,7 @@ impl CapturedFrame {
                 // Repaint an exposed continuation even when the new blank happens
                 // to equal the old placeholder. The former lead owned its style.
                 if let Some(old) = old
-                    && old[idx] == *cell
+                    && old[idx].matches_cell(cell)
                     && (x == 0 || !old[idx - 1].is_wide())
                 {
                     contiguous = false;

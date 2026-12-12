@@ -14,6 +14,29 @@ use super::text::{Line, Span};
 use crate::capture::UnderlineStyle;
 use crate::host::Hyperlink;
 
+// Validate the single-byte glyphs once at compile time. Hosts and captures
+// read these strings for every cell, including blank ones.
+const ASCII: [&str; 128] = {
+    const BYTES: [[u8; 1]; 128] = {
+        let mut bytes = [[0]; 128];
+        let mut i = 0;
+        while i < bytes.len() {
+            bytes[i] = [i as u8];
+            i += 1;
+        }
+        bytes
+    };
+    let mut symbols = [""; 128];
+    let mut i = 0;
+    while i < symbols.len() {
+        if let Ok(symbol) = std::str::from_utf8(&BYTES[i]) {
+            symbols[i] = symbol;
+        }
+        i += 1;
+    }
+    symbols
+};
+
 // Keep the common case small. Cloning long emoji clusters or graphics payloads shares their bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Glyph {
@@ -46,9 +69,7 @@ impl Glyph {
     }
     fn as_str(&self) -> &str {
         match self {
-            Self::Ascii(byte) => {
-                std::str::from_utf8(std::slice::from_ref(byte)).unwrap_or_default()
-            }
+            Self::Ascii(byte) => ASCII[usize::from(*byte)],
             Self::Inline { bytes, len } => {
                 std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap_or_default()
             }
@@ -204,6 +225,17 @@ impl Cell {
         cell.set_symbol(symbol);
         cell
     }
+    /// Fill a row with styled spaces. Neither glyphs nor links need cloning.
+    pub(super) fn fill_blank(cells: &mut [Self], style: Style) {
+        let mut blank = Self::EMPTY;
+        blank.set_style(style);
+        cells.fill_with(|| Self {
+            glyph: Glyph::SPACE,
+            link: None,
+            ..blank
+        });
+    }
+
     pub fn reset(&mut self) {
         *self = Self::EMPTY;
     }
