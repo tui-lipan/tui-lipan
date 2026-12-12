@@ -538,13 +538,16 @@ fn render_native_regions(
         });
         image.stage_placement(
             f,
-            KittyPlacement {
+            Arc::new(KittyPlacement {
+                id: KittyPlacementId {
+                    image: image.id,
+                    placement: p,
+                },
                 geometry: None,
                 anchor: region.anchor,
                 command: region.command(image, p),
-                delete: format!("\x1b_Ga=d,q=2,d=i,i={},p={p};\x1b\\", image.id),
                 upload: Arc::clone(&image.upload),
-            },
+            }),
             &mut transmit,
         );
     }

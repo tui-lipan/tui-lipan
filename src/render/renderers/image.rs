@@ -1046,17 +1046,17 @@ impl CompressedKitty {
     fn stage_placement(
         &self,
         f: &mut crate::render::Frame<'_>,
-        placement: KittyPlacement,
+        placement: Arc<KittyPlacement>,
         transmit: &mut Option<String>,
     ) {
         let anchor = placement.anchor;
-        let command = placement.command.clone();
+        let command = &placement.command;
         PENDING_KITTY_PLACEMENTS.with(|pending| {
             pending
                 .borrow_mut()
                 .entry(anchor)
                 .or_default()
-                .push(placement);
+                .push(Arc::clone(&placement));
         });
         let Some(cell) = f.buffer_mut().cell_mut(anchor) else {
             return;
@@ -1123,21 +1123,30 @@ pub(crate) struct PlacedRegion {
 }
 
 #[cfg(feature = "terminal-images")]
-#[derive(Clone)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct KittyPlacementId {
+    image: u32,
+    placement: u32,
+}
+
+#[cfg(feature = "terminal-images")]
 struct KittyPlacement {
+    id: KittyPlacementId,
     geometry: Option<composed_scene::RowGeometry>,
     anchor: (u16, u16),
     command: String,
-    delete: String,
     upload: Arc<KittyUpload>,
 }
+
+#[cfg(feature = "terminal-images")]
+type PendingPlacements = HashMap<(u16, u16), Vec<Arc<KittyPlacement>>>;
 
 #[cfg(feature = "terminal-images")]
 thread_local! {
     static PENDING_KITTY_UPLOADS: RefCell<Vec<Arc<KittyUpload>>> = const { RefCell::new(Vec::new()) };
     // Match only commands staged at the outgoing cell, rather than scanning every placement
     // for every image cell. Real browser scenes can have hundreds of retained patch rows.
-    static PENDING_KITTY_PLACEMENTS: RefCell<HashMap<(u16, u16), Vec<KittyPlacement>>> = RefCell::default();
+    static PENDING_KITTY_PLACEMENTS: RefCell<PendingPlacements> = RefCell::default();
     static NEXT_KITTY_PLACEMENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
@@ -1325,7 +1334,7 @@ fn prepare_placed_cell(
     anchor: (u16, u16),
     cell: &mut Cell,
     uploads: &mut Vec<Arc<KittyUpload>>,
-    placements_out: &mut Vec<KittyPlacement>,
+    placements_out: &mut Vec<Arc<KittyPlacement>>,
 ) {
     let mut symbol = cell.symbol().to_owned();
     let commands: HashSet<_> = cell
@@ -1346,7 +1355,7 @@ fn prepare_placed_cell(
             .iter()
             .filter(|p| commands.contains(p.command.as_str()))
         {
-            placements_out.push(placement.clone());
+            placements_out.push(Arc::clone(placement));
             let Ok(sequence) = placement.upload.transmit.lock() else {
                 continue;
             };
@@ -1532,7 +1541,7 @@ fn prepare_kitty_cells<'a>(
 #[cfg(feature = "terminal-images")]
 pub(crate) struct PreparedKittyDraw<'a> {
     pub(crate) restored_placements: Vec<String>,
-    placements: Vec<KittyPlacement>,
+    placements: Vec<Arc<KittyPlacement>>,
     cells: Vec<(u16, u16, &'a Cell)>,
     // Sorted by write index, since direct draws can revisit a coordinate.
     commands: Vec<(usize, Cell)>,

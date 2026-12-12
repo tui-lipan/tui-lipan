@@ -81,7 +81,7 @@ pub(super) struct RowGeometry {
 }
 
 impl RowGeometry {
-    pub(super) fn placement(self, upload: Arc<KittyUpload>) -> KittyPlacement {
+    pub(super) fn placement(self, upload: Arc<KittyUpload>) -> Arc<KittyPlacement> {
         let (left, right, y) = self.span;
         let p = span_id(&upload, self.image, self.origin, self.span, self.crop);
         let (crop, cols, rows) = (
@@ -96,7 +96,11 @@ impl RowGeometry {
         let sy = crop.y + row * crop.height / rows;
         let ex = (crop.x + (x + u32::from(right - left)) * crop.width / cols).max(sx + 1);
         let ey = (crop.y + (row + 1) * crop.height / rows).max(sy + 1);
-        KittyPlacement {
+        Arc::new(KittyPlacement {
+            id: KittyPlacementId {
+                image: self.image,
+                placement: p,
+            },
             geometry: Some(self),
             anchor: (left, y),
             command: format!(
@@ -107,13 +111,13 @@ impl RowGeometry {
                 right - left,
                 self.z,
             ),
-            delete: format!("\x1b_Ga=d,q=2,d=i,i={},p={p};\x1b\\", self.image),
             upload,
-        }
+        })
     }
 }
 
-type Placements = HashMap<String, KittyPlacement>;
+// Identify the placement by its protocol IDs. Only retirements need a delete string.
+type Placements = HashMap<KittyPlacementId, Arc<KittyPlacement>>;
 
 /// Only a successful, undiscarded flush confirms a placement. Keep attempted writes too, since a
 /// failed frame may already have reached the host and needs cleanup if the desired scene changes.
@@ -174,14 +178,22 @@ impl HostComposedScene {
         }
         let deletes = self
             .confirmed
-            .iter()
-            .chain(&self.attempted)
-            .filter(|(key, _)| !next.contains_key(*key))
-            .map(|(key, _)| key.clone())
+            .keys()
+            .chain(self.attempted.keys())
+            .filter(|key| !next.contains_key(*key))
+            .copied()
             .collect::<HashSet<_>>();
-        self.attempted.extend(next.clone());
+        self.attempted.extend(
+            next.iter()
+                .map(|(id, placement)| (*id, Arc::clone(placement))),
+        );
         self.pending = Some((next, epoch, false));
-        deletes.into_iter().collect()
+        deletes
+            .into_iter()
+            .map(|KittyPlacementId { image, placement }| {
+                format!("\x1b_Ga=d,q=2,d=i,i={image},p={placement};\x1b\\")
+            })
+            .collect()
     }
 
     pub(crate) fn drawn(&mut self) {
@@ -274,11 +286,11 @@ fn surviving_placements(
                 Some(&(_, last)) => draw
                     .command_index(last)
                     .is_some_and(|i| draw.commands[i].1.symbol().contains(&placement.command)),
-                None => active.get(&placement.delete).is_some_and(|old| {
+                None => active.get(&placement.id).is_some_and(|old| {
                     old.anchor == placement.anchor && old.command == placement.command
                 }),
             })
-            .map(|placement| (placement.delete.clone(), placement.clone()))
+            .map(|placement| (placement.id, Arc::clone(placement)))
             .collect()
     })
 }
@@ -318,7 +330,7 @@ fn preserve_unpainted(
         let (left, right, y) = geometry.span;
         for (start, end) in uncovered_x_spans(left, right, y, &damage) {
             let retained = if (start, end) == (left, right) {
-                placement.clone()
+                Arc::clone(placement)
             } else {
                 RowGeometry {
                     span: (start, end, y),
@@ -326,7 +338,7 @@ fn preserve_unpainted(
                 }
                 .placement(Arc::clone(&placement.upload))
             };
-            next.insert(retained.delete.clone(), retained);
+            next.insert(retained.id, retained);
         }
     }
 }
@@ -353,7 +365,7 @@ fn restore_retained(
     let staged: HashSet<_> = draw
         .placements
         .iter()
-        .map(|placement| &placement.delete)
+        .map(|placement| placement.id)
         .collect();
     for (key, placement) in next {
         if !staged.contains(key)
@@ -389,7 +401,7 @@ fn suppress_unchanged(
                 .transmit
                 .lock()
                 .is_ok_and(|upload| upload.is_none()))
-            && active.get(&placement.delete).is_some_and(|old| {
+            && active.get(&placement.id).is_some_and(|old| {
                 old.anchor == placement.anchor && old.command == placement.command
             })
             && let Some(&(index, _)) = anchors.get(&placement.anchor)
