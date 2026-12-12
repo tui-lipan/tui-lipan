@@ -382,3 +382,6 @@ required-features = ["terminal-images"]
 name = "tab_drop_target"
 harness = false
 
+[[bench]]
+name = "render_frame"
+harness = false
