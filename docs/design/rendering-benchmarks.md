@@ -299,6 +299,41 @@ from 43.3 to 35.0 µs. Single-pane edit p95 was inconclusive (28.8 versus
 timed Rozi update. Separate checks matched 10,240 captures and 4,290 hosted
 steps, including skipped and lost presentations.
 
+### Terminal rows and pixel scrolling
+
+The renderer streams positioned glyphs from the emulator and reuses a
+resolved style across a row when selection and link feedback allow it.
+It reads only the extra row needed at the viewport edge. A fresh frame
+can also paint headers before filling the rows below them, initialize
+rows from ASCII labels and reuse a prepared glyph along each border.
+
+Twelve paired blocks compared `78b32be` with `b7e2557`. The hosted scroll
+test reverses direction on every event, forcing a repaint of the scroll
+surface. Continuing in one direction can move the surface without painting.
+Each mixed row includes wide text, a combining mark, a joined emoji, a
+hyperlink and a curly underline. Snapshot timing begins after input parsing.
+
+| Workload | Before (µs) | After (µs) | After p95 (µs) |
+| --- | ---: | ---: | ---: |
+| Hosted pixel scroll, mixed Unicode at 200×60 | 2,129.0 | 553.1 | 566.7 |
+| Hosted pixel scroll, ASCII at 200×60 | 131.5 | 130.9 | 134.2 |
+| Terminal snapshot after scrolling at 200×60 | 24.8 | 19.0 | 19.3 |
+| Rozi, scroll a single full-size pane | 131.0 | 110.6 | 115.6 |
+| Rozi, scroll all sixteen panes | 256.3 | 247.0 | 256.1 |
+| Hosted text, change all ASCII rows at 160×50 | 53.6 | 48.0 | 50.4 |
+| Sixteen narrow frames | 87.5 | 78.6 | 81.7 |
+
+Mixed Unicode scrolling was **3.84×** faster (95% interval 3.835–3.867).
+A separate probe counted 48,807 allocation requests for 8,271,924 bytes
+before and 487 for 625,857 bytes after. Single-pane Rozi scrolling was
+**1.19×** faster (1.185–1.190). These hosted timings exclude physical display.
+
+The ordinary mixed-text control took 0.5% longer (1,746 to 1,755 µs).
+In longer runs of 2,048 edits per process, single-pane Rozi p99 fell
+from 33.3 to 30.7 µs. Editing one fixed pane of sixteen raised the observed
+p99 from 36.8 to 38.3 µs, with an inconclusive paired interval (0.950–1.022).
+Damage counts matched at every timed Rozi update.
+
 ## Terminal grids
 
 The original four-engine comparison below used `de94165`, before the
