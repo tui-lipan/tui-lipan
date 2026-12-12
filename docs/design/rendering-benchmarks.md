@@ -237,6 +237,38 @@ Edits rotating among sixteen panes showed a higher p95, from 43.3 to
 gap to 42.4 versus 42.7 µs. A single full-size pane improved from 27.7 to
 27.3 µs at p95 in the longer run.
 
+### Combining background fills and text writes
+
+The next pass combined the hosted scratch reset with the first full opaque
+fill. Bare terminal panes can also clear and write printable ASCII in one
+pass. Each row still clears crossing glyphs, graphics commands and the
+unused tail. Damage scans compare unlinked ASCII directly and check all
+the same cell attributes as before.
+
+The Rozi fixture compared `949daf2` with `004d94a` over 12 paired blocks.
+All seven scrolling cases improved. Single-pane scrolling was **1.11×**
+faster (95% interval 1.106–1.112). The longer edit checks with 2,048
+updates per process found no clear change in p95.
+
+| Workload | Before (µs) | After (µs) | After p95 (µs) |
+| --- | ---: | ---: | ---: |
+| Rozi, scroll a single full-size pane | 157.3 | 141.7 | 146.0 |
+| Rozi, scroll all four panes | 186.6 | 172.4 | 177.4 |
+| Rozi, scroll all sixteen panes | 289.5 | 275.2 | 282.3 |
+| Hosted text, change one row | 69.2 | 66.3 | 68.8 |
+| Hosted text, change one RGB row | 71.3 | 69.3 | 71.8 |
+
+Hosted text used 160×50 and the `7f3cd0e` reference build with the terminal
+widget disabled. A separate comparison matched 640 captured pane frames
+across resize, mixed-width text, focus, hover, padding and clipping.
+
+At `e4471b2`, the terminal output scan also compares ASCII bytes directly.
+Against `7f3cd0e` at 200×60, diff and encoding fell from 19.7 to 16.5 µs
+for unchanged cells and from 22.3 to 17.8 µs for one changed row
+(**1.25×**, 95% interval 1.242–1.257). Wide-character diffs took 45.1 µs
+versus 45.2 µs before. Including repaint, the wide case rose from 155.3
+to 156.0 µs. All 84 output streams matched the reference byte for byte.
+
 ## Terminal grids
 
 The original four-engine comparison below used `de94165`, before the
