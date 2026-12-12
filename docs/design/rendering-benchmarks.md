@@ -1,13 +1,91 @@
 # Rendering benchmarks
 
-On this Linux machine, a hosted update to one row took **81 µs** with the optimized
-renderer, down from **338 µs** with the Ratatui-backed framework. In Rozi, rendering
-and capturing eight panes fell from **1.49 ms to 0.94 ms**. Most of the time saved
-in Rozi came from capture.
+## Cross-platform results at `d805fa5`
 
-These tests answer different questions. Use the framework results for application
-work, the grid comparison for terminal output costs and the host results for
-input latency. Timings are local to the workloads and hardware below.
+On 12–13 December 2026 we compared the Ratatui-backed framework `27fdc6b`
+with `d805fa5`. For one changed row on a 160×50 hosted screen, Linux went
+from **334.9 to 64.6 µs**, Windows from **622.7 to 127.6 µs** and macOS from
+**584.6 to 106.8 µs**. Each update includes dispatch through
+presentation acknowledgement.
+
+| Workload | Linux | Windows | macOS |
+| --- | ---: | ---: | ---: |
+| Hosted, one row | 5.20× | 4.91× | 5.41× |
+| Hosted, all rows | 7.53× | 6.70× | 6.84× |
+| Export a fresh frame | 2.94× | 2.83× | 3.14× |
+| Encode one changed row from a capture | 2.15× | 1.76× | 1.88× |
+| Encode a full capture | 1.85× | 1.71× | 1.69× |
+| Record a change | 18.31× | 14.12× | 7.97× |
+| Select from 1,000 labels | 1.70× | 1.66× | 1.66× |
+| Select from 1,000 composed items | 1.91× | 1.58× | 1.86× |
+| Rozi, eight panes, view and layout | 1.21× | 1.33× | 1.11× |
+| Rozi, eight panes, including capture | 2.23× | 2.44× | 2.35× |
+
+These are speedups within each machine. Each of 12 blocks used a fresh process
+for each build in balanced order. We report the median of paired ratios of
+process medians. That can differ from dividing the displayed times. The
+framework skipped 25 warmups. Rozi `8fa1e0e4` skipped 20 before measuring 240
+updates per process. At 200×60 each pane received 64 KiB of styled text. Capturing
+a frame includes painting and exporting its cells. A live client avoids the
+export. On Linux the eight-pane view and layout pass fell from 235 to 194 µs.
+
+The three systems used a Ryzen 7 9700X with Rust 1.96.1, a Core i5-1135G7
+with Rust 1.97.1 and an Apple M1 with Rust 1.100.1. All used optimized builds.
+The cross-platform probes used one logical CPU on Linux and Windows.
+macOS scheduled normally.
+
+### Standalone grid output
+
+Here the baseline is Ratatui 0.30.2 with Crossterm. The same driver supplies
+all rows to both engines, diffs against a populated surface and encodes into
+a preallocated byte vector. Each process skipped 32 warmups. Together the engines
+passed 96 replayed states per platform, including the separate diff-only
+cases. This measures a 200×60 grid without widget layout, PTY I/O or display.
+
+| Workload | Linux | Windows | macOS |
+| --- | ---: | ---: | ---: |
+| One changed row | 5.07× | 4.52× | 3.39× |
+| All ASCII | 4.60× | 3.65× | 3.48× |
+| Double-width CJK | 2.70× | 2.45× | 2.63× |
+| Per-cell RGB gradient | 3.79× | 1.60× | 3.89× |
+
+A separate Linux comparison flushed to a memory file. For a full ASCII
+redraw, tui-lipan took 87.8 µs, Ratatui 317.5 µs, Termwiz 420.6 µs and
+ncursesw 300.2 µs. A single changed cell took 32.4 µs in tui-lipan but
+sent 29 bytes, compared with two bytes from ncursesw. Terminal policies
+affect both encoding time and traffic.
+
+### Live Rozi on Linux
+
+The same Rozi source used the default Alacritty emulator and local release
+profiles. Four panes wrote logs, one echoed input and eleven slept.
+CPU includes the session server and client. Each client had 12 balanced
+blocks, with 800 measured keys per terminal run and 160 per desktop run.
+
+| Client and renderer | CPU (ms/s) | Input p50 (ms) | Input p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Terminal, previous | 298.5 | 0.244 | 1.510 |
+| Terminal, native | 204.8 | 0.204 | 1.097 |
+| Desktop 0.6.0, previous | 161.6 | 5.022 | 8.217 |
+| Desktop 0.6.0, native | 82.6 | 4.424 | 8.101 |
+| Desktop cc3bf47, native | 72.9 | 4.320 | 8.078 |
+
+With the host held fixed, paired CPU use fell by **31.6% (30.1–32.1%)** in
+the terminal and **48.8% (48.4–49.3%)** on desktop. Parentheses give 95% intervals
+from 20,000 bootstrap resamples of whole blocks. An initial shorter study
+overlapped background builds. The table uses the separate sustained terminal
+run and a desktop run with load monitoring and a quiet-start requirement.
+
+Terminal input timing ends when the complete echo reaches the outer PTY.
+Desktop timing ends at the first Wayland buffer submission after the echo
+write on a 120 Hz headless Sway output. A log update can trigger that
+submission. Neither endpoint measures physical display latency. All 11
+settled desktop scenes matched pixel for pixel.
+
+---
+
+The studies below trace earlier revisions. Each comparison applies to the
+versions and workloads identified in its section.
 
 ## Framework
 
