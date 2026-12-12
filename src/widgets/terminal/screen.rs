@@ -1240,7 +1240,7 @@ impl TerminalColorPalette {
 
 impl TerminalScreen {
     /// Create an Alacritty terminal-backed screen with bounded scrollback.
-    /// At one column, double-width characters become `�`, including on resize.
+    /// At one column, wide characters become `�`, including on resize.
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
         Self::with_engine(default_engine(), rows, cols, scrollback)
     }
@@ -5193,8 +5193,9 @@ mod tests {
     #[test]
     fn single_column_handles_wide_input_and_reflows_the_hidden_primary_screen() {
         let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 4, 1, 10);
-        screen.process_bytes("中a".as_bytes());
-        assert_eq!(screen.capture_frame().to_fixed_grid(), "�\na\n \n ");
+        // U+17D8 has width three, while 中 has width two.
+        screen.process_bytes("中a\u{17d8}".as_bytes());
+        assert_eq!(screen.capture_frame().to_fixed_grid(), "�\na\n�\n ");
         screen.resize(4, 4);
         screen.process_bytes("\x1b[2J\x1b[H界b\x1b[?1049h\x1b[H猫".as_bytes());
         screen.resize(4, 1);

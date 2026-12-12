@@ -234,7 +234,7 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
     fn input(&mut self, c: char) {
         self.grid_mutated = true;
         // A one-column viewport can never fit Alacritty’s wide spacer.
-        let c = if !c.is_ascii() && self.inner.columns() == 1 && c.width() == Some(2) {
+        let c = if !c.is_ascii() && self.inner.columns() == 1 && c.width().unwrap_or(0) > 1 {
             char::REPLACEMENT_CHARACTER
         } else {
             c
