@@ -124,6 +124,7 @@ pub(crate) struct Cell {
 }
 
 impl PartialEq for Cell {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.same_paint(other)
             && self.transparent == other.transparent
@@ -339,7 +340,7 @@ impl Cell {
     }
 
     // Shared by full logical equality and the terminal's narrower output comparison.
-    #[inline]
+    #[inline(always)]
     fn same_paint(&self, other: &Self) -> bool {
         self.occupancy == other.occupancy
             && self.glyph == other.glyph
