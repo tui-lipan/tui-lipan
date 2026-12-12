@@ -186,6 +186,14 @@ pub(crate) fn draw_cells<'a>(
             after_wide = false;
             continue;
         }
+        if width == 2
+            && let Some(bytes) = cell.cjk()
+        {
+            out.write_all(bytes)?;
+            next = Some((x.saturating_add(2), y));
+            after_wide = true;
+            continue;
+        }
         let symbol = cell.symbol();
         out.write_all(symbol.as_bytes())?;
         // Keep ordinary CJK runs together. Reanchor on returning to
@@ -195,7 +203,6 @@ pub(crate) fn draw_cells<'a>(
             1 if !symbol.contains('\x1b') && crate::render::buffer::glyph_width(symbol) == 1 => {
                 Some((x.saturating_add(1), y))
             }
-            2 if crate::style::ansi::is_cjk_double_width(symbol) => Some((x.saturating_add(2), y)),
             _ => None,
         };
     }

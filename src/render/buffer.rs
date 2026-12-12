@@ -41,6 +41,7 @@ const ASCII: [&str; 128] = {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Glyph {
     Ascii(u8),
+    Cjk([u8; 3]),
     Inline {
         bytes: [u8; 14],
         len: u8,
@@ -57,6 +58,11 @@ impl Glyph {
         if let [byte] = symbol.as_bytes() {
             return Self::Ascii(*byte);
         }
+        if let [a, b, c] = symbol.as_bytes()
+            && crate::style::ansi::is_cjk_double_width(symbol)
+        {
+            return Self::Cjk([*a, *b, *c]);
+        }
         let mut bytes = [b' '; 14];
         if symbol.len() > bytes.len() {
             return Self::Long(Arc::new(symbol.to_owned()));
@@ -70,6 +76,7 @@ impl Glyph {
     fn as_str(&self) -> &str {
         match self {
             Self::Ascii(byte) => ASCII[usize::from(*byte)],
+            Self::Cjk(bytes) => std::str::from_utf8(bytes).unwrap_or_default(),
             Self::Inline { bytes, len } => {
                 std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap_or_default()
             }
@@ -255,6 +262,15 @@ impl Cell {
     pub(crate) fn ascii(&self) -> Option<u8> {
         match self.glyph {
             Glyph::Ascii(byte) => Some(byte),
+            _ => None,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(crate) fn cjk(&self) -> Option<&[u8; 3]> {
+        match &self.glyph {
+            Glyph::Cjk(bytes) => Some(bytes),
             _ => None,
         }
     }
