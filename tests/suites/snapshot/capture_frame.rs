@@ -1116,21 +1116,31 @@ fn to_ansi_text_is_a_fixed_width_sgr_only_document() {
 
 #[test]
 fn to_ansi_text_styles_each_run_once() {
-    let mut frame = symbol_frame(&[&["r", "e", "d", "x"]]);
+    let mut frame = symbol_frame(&[&["r", "e", "d", "x", "y"]]);
     for cell in &mut frame.cells[..3] {
         cell.fg = Color::Red;
     }
 
-    let ansi = frame.to_ansi_text();
-
-    assert_eq!(ansi.matches("\x1b[31m").count(), 1, "{ansi:?}");
-    let spans = tui_lipan::style::parse_ansi(&ansi);
-    let red: String = spans
-        .iter()
-        .filter(|span| span.style.fg == Some(Color::Red.into()))
-        .map(|span| span.content.as_ref())
-        .collect();
-    assert_eq!(red, "red");
+    // Change the background alone, then reset each channel independently.
+    let bg = Color::Rgb(7, 42, 255);
+    frame.cells[2].bg = bg;
+    frame.cells[3].bg = bg;
+    for ansi in [frame.to_ansi_text(), frame.to_ansi()] {
+        assert_eq!(ansi.matches("\x1b[31m").count(), 1, "{ansi:?}");
+        let spans = tui_lipan::style::parse_ansi(&ansi);
+        let style = |ch| {
+            spans
+                .iter()
+                .find(|span| span.content.contains(ch))
+                .unwrap()
+                .style
+        };
+        assert_eq!(style('d').fg, Some(Color::Red.into()));
+        assert_eq!(style('d').bg, Some(bg.into()));
+        assert_eq!(style('x').fg, None);
+        assert_eq!(style('x').bg, Some(bg.into()));
+        assert_eq!(style('y').bg, None);
+    }
 }
 
 #[test]

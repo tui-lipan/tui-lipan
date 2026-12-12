@@ -11,6 +11,8 @@ use crossterm::style::{
 
 use crate::render::buffer::Cell;
 use crate::render::style::{Color, Modifier};
+#[cfg(not(windows))]
+use crate::style::ansi::append_rgb;
 
 fn ink(color: Color) -> Ink {
     // Keep named colors distinct from indexed colors for the Windows console.
@@ -100,27 +102,7 @@ fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Resu
     Ok(())
 }
 
-// Emit a true-color change in one write without formatting each number.
-#[cfg(not(windows))]
-fn append_rgb(dst: &mut [u8], rgb: [u8; 3]) -> usize {
-    let mut len = 0;
-    for value in rgb {
-        dst[len] = b';';
-        len += 1;
-        if value >= 100 {
-            dst[len] = b'0' + value / 100;
-            len += 1;
-        }
-        if value >= 10 {
-            dst[len] = b'0' + value / 10 % 10;
-            len += 1;
-        }
-        dst[len] = b'0' + value % 10;
-        len += 1;
-    }
-    len
-}
-
+// Keep the formatter outside the per-cell loop for plain runs.
 #[inline(never)]
 fn set_colors(out: &mut impl Write, old: (Color, Color), new: (Color, Color)) -> io::Result<()> {
     let fg = (old.0 != new.0).then_some(new.0);

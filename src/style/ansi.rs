@@ -400,6 +400,28 @@ pub fn write_underline_color_sgr(out: &mut String, color: Color) {
     write_color_sgr(out, color, 58, &[]);
 }
 
+/// Append three semicolon-prefixed RGB components to an SGR sequence.
+/// Each needs up to four bytes including its separator.
+#[inline]
+pub(crate) fn append_rgb(dst: &mut [u8], rgb: [u8; 3]) -> usize {
+    let mut len = 0;
+    for value in rgb {
+        dst[len] = b';';
+        len += 1;
+        if value >= 100 {
+            dst[len] = b'0' + value / 100;
+            len += 1;
+        }
+        if value >= 10 {
+            dst[len] = b'0' + value / 10 % 10;
+            len += 1;
+        }
+        dst[len] = b'0' + value % 10;
+        len += 1;
+    }
+    len
+}
+
 fn write_color_sgr(out: &mut String, color: Color, channel: u8, named: &[&str]) {
     use std::fmt::Write;
 
@@ -409,7 +431,12 @@ fn write_color_sgr(out: &mut String, color: Color, channel: u8, named: &[&str]) 
             let _ = write!(out, "\x1b[{channel};5;{i}m");
         }
         Color::Rgb(r, g, b) => {
-            let _ = write!(out, "\x1b[{channel};2;{r};{g};{b}m");
+            let mut bytes = *b"\x1b[38;2;255;255;255m";
+            bytes[2] = b'0' + channel / 10;
+            let prefix = b"\x1b[38;2".len();
+            let end = prefix + append_rgb(&mut bytes[prefix..], [r, g, b]);
+            bytes[end] = b'm';
+            out.push_str(std::str::from_utf8(&bytes[..=end]).unwrap_or_default());
         }
         _ => {
             if let Some(sgr) = color.ansi_slot().and_then(|slot| named.get(slot)) {

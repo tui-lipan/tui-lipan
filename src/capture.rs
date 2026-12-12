@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use unicode_width::UnicodeWidthStr;
 
-use crate::style::ansi::write_cell_style_sgr;
+use crate::style::ansi::{write_bg_sgr, write_cell_style_sgr, write_fg_sgr};
 use crate::style::{Color, Rect, Style};
 
 mod cast;
@@ -353,6 +353,29 @@ impl CapturedCell {
         }
     }
 
+    // A color ramp changes one or both channels on each cell. Preserve the
+    // other channels and decorations until a full style reset is needed.
+    fn write_style_change(&self, out: &mut String, previous: Option<&Self>) {
+        let Some(old) = previous.filter(|old| {
+            old.modifiers == self.modifiers && old.underline_color == self.underline_color
+        }) else {
+            self.write_ansi_style(out);
+            return;
+        };
+        if old.fg != self.fg {
+            match self.fg {
+                Color::Reset | Color::Backdrop | Color::Transparent => out.push_str("\x1b[39m"),
+                fg => write_fg_sgr(out, fg),
+            }
+        }
+        if old.bg != self.bg {
+            match self.bg {
+                Color::Reset | Color::Backdrop | Color::Transparent => out.push_str("\x1b[49m"),
+                bg => write_bg_sgr(out, bg),
+            }
+        }
+    }
+
     /// Returns true when this cell's visual style matches `other`.
     pub fn ansi_style_matches(&self, other: &CapturedCell) -> bool {
         self.fg == other.fg
@@ -474,7 +497,7 @@ impl CapturedFrame {
             while x < self.width {
                 let cell = &row[usize::from(x)];
                 if !styled.is_some_and(|prev| prev.ansi_style_matches(cell)) {
-                    cell.write_ansi_style(&mut out);
+                    cell.write_style_change(&mut out, styled);
                     styled = Some(cell);
                 }
                 let (glyph, span) = cell.ansi_glyph(x, self.width);
@@ -551,10 +574,8 @@ impl CapturedFrame {
                 if !contiguous {
                     let _ = write!(out, "\x1b[{};{}H", y + 1, x + 1);
                 }
-                if !(contiguous
-                    && last_styled_cell.is_some_and(|prev_cell| prev_cell.ansi_style_matches(cell)))
-                {
-                    cell.write_ansi_style(&mut out);
+                if !last_styled_cell.is_some_and(|old| old.ansi_style_matches(cell)) {
+                    cell.write_style_change(&mut out, last_styled_cell);
                     last_styled_cell = Some(cell);
                 }
                 if let [byte] = glyph.as_bytes() {
