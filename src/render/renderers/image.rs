@@ -1512,14 +1512,15 @@ fn prepare_kitty_cells<'a>(
     let mut placements = Vec::new();
     let mut cells: Vec<_> = content
         .map(|(x, y, cell)| {
-            if cell.symbol().contains("\x1b_Ga=p,") {
+            let symbol = cell.symbol();
+            if symbol.contains("\x1b_Ga=p,") {
                 return (
                     x,
                     y,
                     prepare_placed_cell((x, y), cell, &mut uploads, &mut placements),
                 );
             }
-            let Some(upload) = kitty_upload_in_symbol(cell.symbol()) else {
+            let Some(upload) = kitty_upload_in_symbol(symbol) else {
                 return (x, y, std::borrow::Cow::Borrowed(cell));
             };
             let already_sent = uploads.iter().any(|entry| Arc::ptr_eq(entry, &upload));

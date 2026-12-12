@@ -155,7 +155,8 @@ impl HostComposedScene {
             .as_ref()
             .filter(|(_, e, ready)| *e == epoch && *ready)
             .map_or(&self.confirmed, |(placements, _, _)| placements);
-        let mut next = surviving_placements(draw, active);
+        let anchors = outgoing_anchors(draw);
+        let mut next = surviving_placements(draw, active, &anchors);
         PAINT.with(|slot| {
             let paint = slot.borrow();
             self.pending_complete = !paint.partial;
@@ -169,7 +170,7 @@ impl HostComposedScene {
         });
         restore_retained(draw, active, &next, known, recovering);
         if !recovering && !draw.placements.is_empty() && !active.is_empty() {
-            suppress_unchanged(draw, active, known);
+            suppress_unchanged(draw, active, known, &anchors);
         }
         let deletes = self
             .confirmed
@@ -225,21 +226,52 @@ fn placed_images(placements: &Placements) -> HashSet<u32> {
         .collect()
 }
 
-fn surviving_placements(draw: &PreparedKittyDraw<'_>, active: &Placements) -> Placements {
-    if PENDING_KITTY_PLACEMENTS.with(|slot| slot.borrow().is_empty()) {
-        return Placements::default();
-    }
-    let outgoing: HashMap<_, _> = draw
-        .cells
-        .iter()
-        .map(|(x, y, cell)| ((*x, *y), cell.symbol()))
-        .collect();
+// A diff may contain thousands of text cells and only a few placement
+// anchors. Index just those anchors, once for both retention and suppression.
+type Anchors = HashMap<(u16, u16), (usize, usize)>;
+
+fn outgoing_anchors(draw: &PreparedKittyDraw<'_>) -> Anchors {
+    PENDING_KITTY_PLACEMENTS.with(|slot| {
+        let pending = slot.borrow();
+        let cells = &draw.cells;
+        if pending.is_empty() || cells.is_empty() {
+            return Anchors::new();
+        }
+        // The terminal emits unique cells in row order, including for patches.
+        if cells.is_sorted_by(|a, b| (a.1, a.0) < (b.1, b.0)) {
+            return pending
+                .keys()
+                .filter_map(|&(x, y)| {
+                    let i = cells
+                        .binary_search_by_key(&(y, x), |cell| (cell.1, cell.0))
+                        .ok()?;
+                    Some(((x, y), (i, i)))
+                })
+                .collect();
+        }
+        // Direct draws may revisit a coordinate. The last write determines
+        // visibility and the first is where we suppress redundant placement.
+        let mut anchors = Anchors::new();
+        for (i, &(x, y, _)) in cells.iter().enumerate() {
+            if pending.contains_key(&(x, y)) {
+                anchors.entry((x, y)).or_insert((i, i)).1 = i;
+            }
+        }
+        anchors
+    })
+}
+
+fn surviving_placements(
+    draw: &PreparedKittyDraw<'_>,
+    active: &Placements,
+    anchors: &Anchors,
+) -> Placements {
     PENDING_KITTY_PLACEMENTS.with(|slot| {
         slot.borrow()
             .values()
             .flatten()
-            .filter(|placement| match outgoing.get(&placement.anchor) {
-                Some(symbol) => symbol.contains(&placement.command),
+            .filter(|placement| match anchors.get(&placement.anchor) {
+                Some(&(_, last)) => draw.cells[last].2.symbol().contains(&placement.command),
                 None => active.get(&placement.delete).is_some_and(|old| {
                     old.anchor == placement.anchor && old.command == placement.command
                 }),
@@ -258,11 +290,18 @@ fn preserve_unpainted(
     let mut damage = regions.to_vec();
     // Explicit regions include repainted-but-unchanged cells. Outgoing cells and staged spans
     // also cover direct backend users and row draws without an explicit region list.
-    damage.extend(
-        draw.cells
-            .iter()
-            .map(|(x, y, _)| crate::render::layout::Rect::new(*x, *y, 1, 1)),
-    );
+    // A row of changed text cuts one hole. Never bridge gaps between edits.
+    for &(x, y, _) in &draw.cells {
+        if let Some(last) = damage.last_mut()
+            && last.y == y
+            && last.height == 1
+            && last.right() == x
+        {
+            last.width = last.width.saturating_add(1);
+        } else {
+            damage.push(crate::render::layout::Rect::new(x, y, 1, 1));
+        }
+    }
     damage.extend(next.values().filter_map(|p| p.geometry).map(|geometry| {
         let (left, right, y) = geometry.span;
         crate::render::layout::Rect::new(left, y, right - left, 1)
@@ -339,11 +378,8 @@ fn suppress_unchanged(
     draw: &mut PreparedKittyDraw<'_>,
     active: &Placements,
     known: &HostKittyUploads,
+    anchors: &Anchors,
 ) {
-    let mut cell_at = HashMap::with_capacity(draw.cells.len());
-    for (index, (x, y, _)) in draw.cells.iter().enumerate() {
-        cell_at.entry((*x, *y)).or_insert(index);
-    }
     for placement in &draw.placements {
         if (known.contains(&placement.upload)
             || placement
@@ -354,7 +390,7 @@ fn suppress_unchanged(
             && active.get(&placement.delete).is_some_and(|old| {
                 old.anchor == placement.anchor && old.command == placement.command
             })
-            && let Some(&index) = cell_at.get(&placement.anchor)
+            && let Some(&(index, _)) = anchors.get(&placement.anchor)
         {
             let (_, _, cell) = &mut draw.cells[index];
             let symbol = cell.symbol().replace(&placement.command, "");
