@@ -36,30 +36,22 @@ pub(crate) fn reconcile_splitter(
     let (w, h) = measure_splitter(splitter, resolved_max_w, resolved_max_h);
     let rect = resolve_rect_with_auto(bounds, constraints, splitter.width, splitter.height, w, h);
 
-    let (prev_weights, active_handle, prev_weights_nonce) = {
-        let node = ctx.tree.node(parent);
-        if let NodeKind::Splitter(existing) = &node.kind {
-            (
-                existing.weights.clone(),
-                existing.active_handle,
-                existing.weights_nonce,
-            )
-        } else {
-            (Vec::new(), None, 0)
-        }
-    };
-
     let len = splitter.children.len();
-    let explicit = &splitter.weights;
-    let weights = if active_handle.is_some() {
-        resolve_weights(explicit, &prev_weights, len)
-    } else if splitter.weights_nonce > prev_weights_nonce
-        && explicit.len() == len
-        && !explicit.is_empty()
-    {
-        resolve_weights(explicit, &[], len)
-    } else {
-        resolve_weights(explicit, &prev_weights, len)
+    let (weights, active_handle) = match &ctx.tree.node(parent).kind {
+        NodeKind::Splitter(existing) => {
+            let override_weights = existing.active_handle.is_none()
+                && splitter.weights_nonce > existing.weights_nonce
+                && splitter.weights.len() == len;
+            // Normalizing retained weights again can change which pane wins a
+            // rounding tie, even when the bounds and builder are unchanged.
+            let weights = if existing.weights.len() == len && !override_weights {
+                existing.weights.clone()
+            } else {
+                resolve_weights(&splitter.weights, len)
+            };
+            (weights, existing.active_handle)
+        }
+        _ => (resolve_weights(&splitter.weights, len), None),
     };
     let layout = layout_splitter(splitter, &weights, rect);
 

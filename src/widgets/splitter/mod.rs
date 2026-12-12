@@ -198,7 +198,7 @@ impl Splitter {
     /// assert_eq!(Breakpoint::for_width(main.w, 48, 80), Breakpoint::Medium);
     /// ```
     pub fn pane_rects(&self, bounds: Rect, pane_count: usize) -> Vec<Rect> {
-        let weights = resolve_weights(&self.weights, &[], pane_count);
+        let weights = resolve_weights(&self.weights, pane_count);
         layout::layout_splitter(self, &weights, bounds).pane_rects
     }
 
@@ -404,10 +404,8 @@ impl Default for Splitter {
     }
 }
 
-pub(crate) fn resolve_weights(explicit: &[f32], previous: &[f32], len: usize) -> Vec<f32> {
-    let mut weights = if previous.len() == len && !previous.is_empty() {
-        previous.to_vec()
-    } else if explicit.len() == len && !explicit.is_empty() {
+fn resolve_weights(explicit: &[f32], len: usize) -> Vec<f32> {
+    let mut weights = if explicit.len() == len {
         explicit.to_vec()
     } else {
         vec![1.0; len]
@@ -419,13 +417,18 @@ pub(crate) fn resolve_weights(explicit: &[f32], previous: &[f32], len: usize) ->
         }
     }
 
-    let sum: f32 = weights.iter().sum();
-    if sum <= f32::EPSILON {
+    // Resize callbacks return normalized f32 shares. Sum in f64 so adding
+    // many panes doesn't turn their rounding error into a second normalization.
+    let sum: f64 = weights.iter().map(|&w| f64::from(w)).sum();
+    if sum <= f64::from(f32::EPSILON) {
         return vec![1.0; len];
+    }
+    if (sum - 1.0).abs() <= f64::from(f32::EPSILON) {
+        return weights;
     }
 
     for weight in &mut weights {
-        *weight /= sum;
+        *weight = (f64::from(*weight) / sum) as f32;
     }
 
     weights
