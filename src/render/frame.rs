@@ -27,7 +27,8 @@ impl<'a> Frame<'a> {
     }
 
     /// Begin a full repaint of recycled storage. A first opaque fill can
-    /// initialize the cells itself. Every other access sees a reset buffer.
+    /// initialize the cells itself. Finish through `buffer_mut` even for an
+    /// empty tree so the reset takes effect before presenting the buffer.
     pub(crate) fn fresh(buffer: &'a mut Buffer) -> Self {
         Self {
             background: Background::PendingReset,

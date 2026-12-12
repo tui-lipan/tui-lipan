@@ -257,6 +257,20 @@ impl Cell {
         solid_background: false,
     };
 
+    // Only these four style channels can change on an empty cell. Keep
+    // occupancy, links and flags constant in the inner loops of large fills.
+    #[inline(always)]
+    fn styled_ascii(byte: u8, style: Style) -> Self {
+        Self {
+            glyph: Glyph::Ascii(byte),
+            fg: style.fg.unwrap_or(Color::Reset),
+            bg: style.bg.unwrap_or(Color::Reset),
+            underline_color: style.underline_color.unwrap_or(Color::Reset),
+            modifier: style.add_modifier - style.sub_modifier,
+            ..Self::EMPTY
+        }
+    }
+
     pub fn new(symbol: &str) -> Self {
         let mut cell = Self::EMPTY;
         cell.set_symbol(symbol);
@@ -746,35 +760,56 @@ impl Buffer {
         self.paint_blanks(rect, style, true);
     }
 
+    fn clear_row_edges(&mut self, rect: Rect, y: u16) {
+        self.clear_crossing(rect.x, y);
+        if rect.right() < self.area.right() {
+            self.clear_crossing(rect.right(), y);
+        }
+        self.clear_output(rect.x, y, usize::from(rect.width));
+    }
+
+    /// Clear a clipped row and write printable ASCII over it in a single pass.
+    /// Every column gets a fresh cell, even when the source ends mid-row.
+    #[cfg(feature = "terminal")]
+    pub(super) fn replace_ascii_row<'a>(
+        &mut self,
+        area: Rect,
+        base: Style,
+        spans: impl IntoIterator<Item = Span<'a>>,
+    ) {
+        debug_assert_eq!(area.height, 1);
+        debug_assert_eq!(area.intersection(self.area), area);
+        self.clear_row_edges(area, area.y);
+        let start = self.index_of(area.x, area.y);
+        let mut tail = &mut self.content[start..start + usize::from(area.width)];
+        for span in spans {
+            let bytes = span.content.as_bytes();
+            debug_assert!(crate::utils::spans::is_printable_ascii(&span.content));
+            let (run, rest) = tail.split_at_mut(bytes.len().min(tail.len()));
+            let style = base.patch(span.style);
+            for (cell, &byte) in run.iter_mut().zip(bytes) {
+                *cell = Cell::styled_ascii(byte, style);
+            }
+            tail = rest;
+            if tail.is_empty() {
+                return;
+            }
+        }
+        tail.fill_with(|| Cell::styled_ascii(b' ', base));
+    }
+
     pub(super) fn paint_blanks(&mut self, rect: Rect, style: Style, clear: bool) {
         let rect = rect.intersection(self.area);
         if rect.is_empty() {
             return;
         }
-        // On an empty cell only these four channels can change. Keeping
-        // the occupancy and other flags constant avoids copying them one
-        // field at a time for every space in a large background.
-        let fg = style.fg.unwrap_or(Color::Reset);
-        let bg = style.bg.unwrap_or(Color::Reset);
-        let underline_color = style.underline_color.unwrap_or(Color::Reset);
-        let modifier = style.add_modifier - style.sub_modifier;
         for y in rect.y..rect.bottom() {
             if clear {
-                self.clear_crossing(rect.x, y);
-                if rect.right() < self.area.right() {
-                    self.clear_crossing(rect.right(), y);
-                }
-                self.clear_output(rect.x, y, usize::from(rect.width));
+                self.clear_row_edges(rect, y);
             }
             let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
-            self.content[range].fill_with(|| Cell {
-                fg,
-                bg,
-                underline_color,
-                modifier,
-                ..Cell::EMPTY
-            });
+            self.content[range].fill_with(|| Cell::styled_ascii(b' ', style));
         }
     }
 
@@ -855,6 +890,8 @@ mod tests {
             .fg(Color::White)
             .underline_color(Color::Red)
             .add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
+        #[cfg(feature = "terminal")]
+        let before = buf.clone();
         buf.clear_styled(Rect::new(1, 0, 5, 1), style);
 
         let mut expected = Cell::EMPTY;
@@ -864,6 +901,21 @@ mod tests {
         assert_eq!(buf[(6, 0)], Cell::EMPTY);
         assert_eq!(buf.output(2, 0), &Output::Normal);
         assert_eq!(buf.output(6, 0), &Output::Skip);
+
+        // A terminal can supply a shorter row during resize. The uncovered
+        // tail and both crossing glyphs must match a separate clear and write.
+        #[cfg(feature = "terminal")]
+        for text in ["", "xy", "more than fits"] {
+            let spans = [
+                Span::styled(text, Style::default().remove_modifier(Modifier::BOLD)),
+                Span::styled("!", Style::default().fg(Color::Green)),
+            ];
+            let mut actual = before.clone();
+            actual.replace_ascii_row(Rect::new(1, 0, 5, 1), style, spans.clone());
+            let mut reference = buf.clone();
+            reference.set_line(1, 0, &Line::from(spans.to_vec()), 5);
+            assert_eq!(actual, reference);
+        }
     }
 
     #[test]

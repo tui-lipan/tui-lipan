@@ -440,6 +440,7 @@ fn paint_terminal_rows(
     rows: std::ops::Range<usize>,
     area: crate::render::layout::Rect,
     dx: u16,
+    clear: Option<crate::render::style::Style>,
 ) {
     if rows.is_empty() || area.height == 0 {
         return;
@@ -474,12 +475,28 @@ fn paint_terminal_rows(
         };
         // A copy flash may carry an older snapshot, which must keep its own text.
         let flash_snapshot = flash_range.as_ref().and_then(|range| range.line(row));
-        if let Some(cells) = node
+        let cells = node
             .screen
             .as_ref()
             .filter(|_| flash_snapshot.is_none())
-            .and_then(|screen| screen.render_cell_row(row, &node.decorations))
-        {
+            .and_then(|screen| screen.render_cell_row(row, &node.decorations));
+        if let Some(base) = clear {
+            debug_assert_eq!(dx, 0);
+            debug_assert!(row_area.width <= content_w);
+            if cells.is_none()
+                && let Some(line) = node.lines.get(row)
+                && spans_are_printable_ascii(line)
+            {
+                let spans = line
+                    .iter()
+                    .map(|span| to_paint_span(span, paint.content_style));
+                buf.replace_ascii_row(row_area, base, spans);
+                paint_row_extras(buf, paint, row, row_area, dx);
+                continue;
+            }
+            buf.clear_styled(row_area, base);
+        }
+        if let Some(cells) = cells {
             paint_terminal_cell_row(buf, paint, row, row_area, dx, &cells);
             paint_row_extras(buf, paint, row, row_area, dx);
             continue;
@@ -751,14 +768,13 @@ pub(crate) fn render_terminal(
 
     let mut inner = rect;
     let paints_bg = style_paints_bg(chrome_style);
-    if paints_bg {
-        f.buffer_mut()
-            .clear_styled(rrect, to_cell_style(chrome_style));
-    }
+    let mut clear = paints_bg.then(|| to_cell_style(chrome_style));
     if node.border {
         let borders = calculate_visible_borders(rect, clip_rect);
         let mut block = Block::default().borders(borders, node.border_style);
-        if !paints_bg {
+        if let Some(style) = clear.take() {
+            f.buffer_mut().clear_styled(rrect, style);
+        } else {
             block = block.style(to_cell_style(chrome_style));
         }
         f.render_widget(block, rrect);
@@ -781,6 +797,9 @@ pub(crate) fn render_terminal(
 
     inner = inner.inset(node.padding);
     if inner.w == 0 || inner.h == 0 {
+        if let Some(style) = clear {
+            f.buffer_mut().clear_styled(rrect, style);
+        }
         return;
     }
 
@@ -800,6 +819,20 @@ pub(crate) fn render_terminal(
 
     let content_rrect = to_buffer_rect(content_rect);
     let effective = content_rrect.intersection(rrect);
+
+    // When the content covers the entire pane, its rows can initialize their
+    // own background. Keep the ordinary clear for clipped or restyled panes.
+    if let Some(style) = clear
+        && (content_rrect != rrect
+            || content_rect.x < 0
+            || content_rect.y < 0
+            || node.selection.is_some()
+            || node.link_hover.is_some()
+            || flash_range.is_some())
+    {
+        f.buffer_mut().clear_styled(rrect, style);
+        clear = None;
+    }
 
     let projected = node.selection.as_ref().and_then(|sel| {
         crate::widgets::to_viewport(
@@ -849,7 +882,14 @@ pub(crate) fn render_terminal(
         // still covers the whole clipped region, so rows past the end of the content stay blank.
         let first_row = dy as usize;
         let last_row = (first_row + effective.height as usize).min(content_rect.h as usize);
-        paint_terminal_rows(f.buffer_mut(), &paint, first_row..last_row, effective, dx);
+        paint_terminal_rows(
+            f.buffer_mut(),
+            &paint,
+            first_row..last_row,
+            effective,
+            dx,
+            clear,
+        );
         rendered_content = true;
 
         #[cfg(feature = "terminal-images")]
@@ -1382,6 +1422,7 @@ pub(crate) fn render_terminal_content_only(
         0..usize::from(vp_h),
         main_effective,
         0,
+        None,
     );
 
     if let Some(screen) = term.screen.as_ref() {
