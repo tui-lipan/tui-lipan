@@ -418,21 +418,21 @@ pub(crate) fn text_area_visual_line_for_cursor(
     lines: &[TextAreaVisualLine],
     cursor: usize,
 ) -> usize {
-    for (idx, line) in lines.iter().enumerate() {
-        if cursor == line.start && line.continuation {
-            return idx;
-        }
-        if cursor >= line.start && cursor < line.end {
-            return idx;
-        }
-        let next_starts_at_boundary = lines.get(idx + 1).is_some_and(|next| {
+    // Row ends are ordered. At a shared boundary the first continuation
+    // owns the caret, even when several empty rows cover the same byte.
+    let idx = lines.partition_point(|line| line.end < cursor);
+    let Some(line) = lines.get(idx).filter(|line| line.start <= cursor) else {
+        return lines.len().saturating_sub(1);
+    };
+    if cursor == line.end
+        && !(cursor == line.start && line.continuation)
+        && lines.get(idx + 1).is_some_and(|next| {
             next.line_num == line.line_num && next.continuation && next.start == cursor
-        });
-        if cursor == line.end && !next_starts_at_boundary {
-            return idx;
-        }
+        })
+    {
+        return idx + 1;
     }
-    lines.len().saturating_sub(1)
+    idx
 }
 
 fn cursor_visual_line_for_cursor(lines: &[TextAreaVisualLine], cursor: usize) -> usize {

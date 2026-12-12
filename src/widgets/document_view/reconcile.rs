@@ -217,13 +217,6 @@ pub fn reconcile_document_view(
         nat_h,
     );
 
-    // Content hash for cache invalidation.
-    let value_hash = {
-        let mut h = FxHasher::default();
-        dv.value.hash(&mut h);
-        h.finish()
-    };
-
     // Extract old state from an existing node, or from a keyed ScrollView row
     // that was virtualized out of the node tree and is now visible again.
     let old_node_state = {
@@ -305,27 +298,10 @@ pub fn reconcile_document_view(
         )
     };
 
-    let content_changed = old_content_hash != 0 && value_hash != old_content_hash;
-    #[cfg(feature = "diff-view")]
-    let scroll_anchor_source_line = if dv.diff_context_separator_click.is_some()
-        && content_changed
-        && dv.scroll_offset.is_none()
-        && dv.scroll_to_source_line.is_none()
-    {
-        old_visual_cache.source_line_map.get(old_offset).copied()
-    } else {
-        None
-    };
-    #[cfg(not(feature = "diff-view"))]
-    let scroll_anchor_source_line: Option<usize> = None;
-    #[cfg(not(feature = "diff-view"))]
-    let _ = content_changed;
-
     // Build the new node.
     let mut dv_node = DocumentViewNode::from(dv.clone());
     dv_node.parent_integrated_v = parent_integrated.v;
     dv_node.parent_integrated_h = parent_integrated.h;
-    dv_node.content_hash = value_hash;
     dv_node.format_cache = old_format_cache;
     dv_node.visual_cache = old_visual_cache;
     dv_node.smooth_scroll = old_smooth_scroll;
@@ -344,6 +320,27 @@ pub fn reconcile_document_view(
         dv_node.content_type.as_deref(),
         &dv_node.doc_styles,
     );
+
+    dv_node.content_hash = dv_node.format_cache.key.map_or(0, |key| key.value_hash);
+    let content_changed = old_content_hash != 0 && dv_node.content_hash != old_content_hash;
+    #[cfg(feature = "diff-view")]
+    let scroll_anchor_source_line = if dv.diff_context_separator_click.is_some()
+        && content_changed
+        && dv.scroll_offset.is_none()
+        && dv.scroll_to_source_line.is_none()
+    {
+        dv_node
+            .visual_cache
+            .source_line_map
+            .get(old_offset)
+            .copied()
+    } else {
+        None
+    };
+    #[cfg(not(feature = "diff-view"))]
+    let scroll_anchor_source_line: Option<usize> = None;
+    #[cfg(not(feature = "diff-view"))]
+    let _ = content_changed;
 
     // ── Compute inner dimensions (accounting for border + padding) ──────
     let inner = rect.inner(dv_node.border, dv_node.padding);
