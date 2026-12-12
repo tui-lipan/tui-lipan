@@ -418,6 +418,18 @@ fn viewport_resize_changes_captured_dimensions() {
     assert_eq!(first.height, 5);
     assert_eq!(second.width, 31);
     assert_eq!(second.height, 8);
+
+    let mut reused = first;
+    backend.capture_frame_into(&mut reused);
+    assert_eq!(reused, second);
+    backend.set_viewport(Rect {
+        w: 12,
+        h: 3,
+        ..second.viewport
+    });
+    backend.render();
+    backend.capture_frame_into(&mut reused);
+    assert_eq!(reused, backend.capture_frame());
 }
 
 #[test]

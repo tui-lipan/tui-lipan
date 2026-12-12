@@ -2,6 +2,10 @@
 
 `TestBackend` supports headless snapshot testing via `capture_frame()`. After a `render()` (or `dispatch()` / `send_key()` which implicitly re-render), call `capture_frame()` to get a `CapturedFrame` containing the full rendered buffer as crate-owned types.
 
+For repeated captures, keep the first frame and call `backend.capture_frame_into(&mut frame)`.
+It replaces the frame, including its cursor and images, and reuses cell strings across paints
+and viewport changes.
+
 `present()` hands the same frame to a host instead, as one outside a terminal gets it: cells, damage, and images to draw rather than half blocks. See [Hosting](hosting.md).
 
 ### Plain-text snapshot with `insta`

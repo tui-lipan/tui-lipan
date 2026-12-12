@@ -294,6 +294,20 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
+    fn record_frame(
+        &self,
+        cast: &mut crate::capture::CastRecording,
+        frames: &mut headless_record::FrameSink,
+        clock: std::time::Duration,
+        bounds: crate::style::Rect,
+    ) -> Result<()> {
+        let frame = self.capture_reusing(bounds, std::mem::take(&mut frames.cells));
+        let changed = cast.push_frame(clock.as_secs_f64(), &frame);
+        frames.capture(&frame, changed)?;
+        frames.cells = frame.cells;
+        Ok(())
+    }
+
     /// Advance the synthetic clock by `total`, capturing a frame every `step`.
     ///
     /// Animations tick in clamped increments so a long hold cannot skip a
@@ -353,9 +367,7 @@ impl<C: Component> AppRunner<C> {
             }
 
             *clock += frame_span;
-            let frame = self.capture_off_screen(bounds);
-            cast.push_frame(clock.as_secs_f64(), &frame);
-            frames.capture(&frame)?;
+            self.record_frame(cast, frames, *clock, bounds)?;
             remaining = remaining.saturating_sub(frame_span);
         }
         Ok(())
@@ -397,9 +409,7 @@ impl<C: Component> AppRunner<C> {
         let step = config.step();
         let mut clock = std::time::Duration::ZERO;
         let mut frames = headless_record::FrameSink::new(config.frames_dir.clone())?;
-        let first = self.capture_off_screen(bounds);
-        cast.push_frame(0.0, &first);
-        frames.capture(&first)?;
+        self.record_frame(&mut cast, &mut frames, clock, bounds)?;
 
         for action in &config.actions {
             // A wait spends timeline rather than taking a step plus a pause.
@@ -409,9 +419,7 @@ impl<C: Component> AppRunner<C> {
             }
             self.headless_action(action, bounds)?;
             clock += step;
-            let frame = self.capture_off_screen(bounds);
-            cast.push_frame(clock.as_secs_f64(), &frame);
-            frames.capture(&frame)?;
+            self.record_frame(&mut cast, &mut frames, clock, bounds)?;
             self.headless_hold(
                 &mut cast,
                 &mut frames,

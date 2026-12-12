@@ -105,6 +105,10 @@ fn bench(c: &mut criterion::Criterion) {
     c.bench_function("capture/frame", |b| {
         b.iter(|| black_box(app.capture_frame()))
     });
+    let mut reused = app.capture_frame();
+    c.bench_function("capture/reuse", |b| {
+        b.iter(|| app.capture_frame_into(black_box(&mut reused)))
+    });
     let prev = app.capture_frame();
     app.dispatch(()).unwrap();
     let next = app.capture_frame();

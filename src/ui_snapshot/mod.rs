@@ -55,6 +55,7 @@ pub(crate) fn build_ui_snapshot(
         interaction,
         effect_phase,
         screen_background,
+        Vec::new(),
     );
     let widgets = describe_widgets(tree, focused, hovered, options);
     UiSnapshot {

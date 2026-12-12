@@ -795,6 +795,14 @@ where
         self.runner.capture_off_screen(self.viewport())
     }
 
+    /// Replace a previous capture, reusing its cell strings where possible.
+    /// The frame follows the current viewport, including after a resize.
+    pub fn capture_frame_into(&self, frame: &mut CapturedFrame) {
+        *frame = self
+            .runner
+            .capture_reusing(self.viewport(), std::mem::take(&mut frame.cells));
+    }
+
     /// Paint the current frame for a host and let `show` present it.
     ///
     /// The frame is what a host outside a terminal gets: cells `cell_size` pixels large, with

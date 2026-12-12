@@ -231,6 +231,14 @@ impl<C: Component> AppRunner<C> {
         &self,
         bounds: crate::style::Rect,
     ) -> crate::capture::CapturedFrame {
+        self.capture_reusing(bounds, Vec::new())
+    }
+
+    pub(crate) fn capture_reusing(
+        &self,
+        bounds: crate::style::Rect,
+        cells: Vec<crate::capture::CapturedCell>,
+    ) -> crate::capture::CapturedFrame {
         let _animations = crate::animation::registry::set_render_registry(
             std::rc::Rc::clone(&self.core.ctx.env().animations),
             self.core.ctx.env().clock.elapsed(),
@@ -243,6 +251,7 @@ impl<C: Component> AppRunner<C> {
             self.capture_interaction(),
             self.core.ctx.env().effect_phase.get(),
             self.resolved_screen_background(),
+            cells,
         )
     }
 }

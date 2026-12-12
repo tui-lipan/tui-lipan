@@ -211,9 +211,13 @@ pub(crate) fn capture_live_frame(
     captured_frame(
         ctx.tree,
         viewport,
-        ctx.focused,
-        ctx.static_caret_node,
-        vim_mode,
+        CaptureInteraction {
+            focused: ctx.focused,
+            static_caret_node: ctx.static_caret_node,
+            vim_mode,
+            ..CaptureInteraction::default()
+        },
+        Vec::new(),
         &images,
         || {
             let mut hides_caret = false;
@@ -289,55 +293,56 @@ pub(crate) fn render_to_captured_frame_with_interaction(
     interaction: CaptureInteraction,
     effect_phase: u64,
     screen_background: Option<crate::render::style::Style>,
+    cells: Vec<CapturedCell>,
 ) -> CapturedFrame {
     let images = ImageTarget::capture();
-    captured_frame(
-        tree,
-        viewport,
-        interaction.focused,
-        interaction.static_caret_node,
-        interaction.vim_mode,
-        &images,
-        || {
-            render_headless(
-                tree,
-                viewport,
-                interaction,
-                effect_phase,
-                screen_background,
-                HeadlessPaint {
-                    images: images.clone(),
-                    ..HeadlessPaint::default()
-                },
-            )
-        },
-    )
+    captured_frame(tree, viewport, interaction, cells, &images, || {
+        render_headless(
+            tree,
+            viewport,
+            interaction,
+            effect_phase,
+            screen_background,
+            HeadlessPaint {
+                images: images.clone(),
+                ..HeadlessPaint::default()
+            },
+        )
+    })
 }
 
 /// Run `render` and convert what it drew, images included, into a [`CapturedFrame`].
 fn captured_frame(
     tree: &NodeTree,
     viewport: Rect,
-    focused: Option<NodeId>,
-    static_caret_node: Option<NodeId>,
-    vim_mode: Option<TextAreaVimMode>,
+    interaction: CaptureInteraction,
+    mut cells: Vec<CapturedCell>,
     target: &ImageTarget,
     render: impl FnOnce() -> RenderedBuffer,
 ) -> CapturedFrame {
     let rendered = render();
     let area = rendered.buffer.area;
-    let mut cells = Vec::with_capacity(usize::from(area.width) * usize::from(area.height));
+    let len = rendered.buffer.content.len();
+    cells.truncate(len);
+    cells.reserve(len - cells.len());
 
-    for row in rendered.grid().rows() {
-        for cell in row {
-            let modifiers = cell.modifiers();
+    for (i, cell) in rendered.grid().rows().flatten().enumerate() {
+        let modifiers = cell.modifiers();
+        // A continuation cell carries no independent text.
+        let text = if cell.is_continuation() || modifiers.hidden {
+            " "
+        } else {
+            cell.symbol()
+        };
+        if let Some(previous) = cells.get_mut(i) {
+            text.clone_into(&mut previous.symbol);
+            previous.fg = cell.fg();
+            previous.bg = cell.bg();
+            previous.underline_color = cell.underline_color();
+            previous.modifiers = modifiers;
+        } else {
             cells.push(CapturedCell {
-                // A continuation cell carries no independent text.
-                symbol: if cell.is_continuation() || modifiers.hidden {
-                    " ".to_owned()
-                } else {
-                    cell.symbol().to_owned()
-                },
+                symbol: text.to_owned(),
                 fg: cell.fg(),
                 bg: cell.bg(),
                 underline_color: cell.underline_color(),
@@ -355,7 +360,13 @@ fn captured_frame(
     };
 
     let cursor = rendered.cursor.map(|position| {
-        let cursor = frame_cursor(tree, focused, static_caret_node, vim_mode, position);
+        let cursor = frame_cursor(
+            tree,
+            interaction.focused,
+            interaction.static_caret_node,
+            interaction.vim_mode,
+            position,
+        );
         // A shape left to the host is a steady block in a capture, which has no host.
         let state = CursorState::new(cursor.column, cursor.row).color(cursor.color);
         match cursor.shape {
@@ -554,6 +565,7 @@ mod hscroll_clip_tests {
             CaptureInteraction::default(),
             0,
             None,
+            Vec::new(),
         );
         let row0 = frame.to_fixed_grid_lines()[0].clone();
         // Content cols: AAAA(0-3) BBBB(4-7) CCCC(8-11). With h_offset=2 the left
@@ -602,6 +614,7 @@ mod hscroll_clip_tests {
             CaptureInteraction::default(),
             0,
             None,
+            Vec::new(),
         );
         let row0 = frame.to_lines()[0].clone();
         // Row content per line: "rNNaaaa"(0-6) gap(7-8) "bbbbbb"(9-14)...
@@ -657,6 +670,7 @@ mod hscroll_clip_tests {
             CaptureInteraction::default(),
             0,
             None,
+            Vec::new(),
         );
         let row0 = frame.to_lines()[0].clone();
         // h_offset=3 -> left edge shows from col 3 ("345678"), not "012...".
