@@ -395,18 +395,22 @@ impl CapturedCell {
 
     /// An empty placeholder on its own or a wide glyph clipped by the right
     /// edge occupies one blank column. A continuation is skipped by the caller.
-    fn ansi_glyph(&self, x: u16, width: u16) -> (&str, u16) {
-        if self.symbol.is_empty() {
-            return (" ", 1);
+    /// The last flag permits writing the following glyph without reanchoring.
+    #[inline]
+    fn ansi_glyph(&self, x: u16, width: u16) -> (&str, u16, bool) {
+        let glyph = self.symbol.as_str();
+        if glyph.is_empty() {
+            return (" ", 1, true);
         }
-        if self.is_wide() {
+        let cjk = crate::style::ansi::is_cjk_double_width(glyph);
+        if cjk || self.is_wide() {
             return if x + 1 == width {
-                (" ", 1)
+                (" ", 1, true)
             } else {
-                (&self.symbol, 2)
+                (glyph, 2, cjk)
             };
         }
-        (&self.symbol, 1)
+        (glyph, 1, true)
     }
 
     #[inline]
@@ -500,7 +504,7 @@ impl CapturedFrame {
                     cell.write_style_change(&mut out, styled);
                     styled = Some(cell);
                 }
-                let (glyph, span) = cell.ansi_glyph(x, self.width);
+                let (glyph, span, _) = cell.ansi_glyph(x, self.width);
                 out.push_str(glyph);
                 x += span;
             }
@@ -560,7 +564,6 @@ impl CapturedFrame {
             while x < self.width {
                 let idx = usize::from(x);
                 let cell = &row[idx];
-                let (glyph, span) = cell.ansi_glyph(x, self.width);
                 // Repaint an exposed continuation even when the new blank happens
                 // to equal the old placeholder. The former lead owned its style.
                 if let Some(old) = old
@@ -568,7 +571,7 @@ impl CapturedFrame {
                     && (x == 0 || !old[idx - 1].is_wide())
                 {
                     contiguous = false;
-                    x += span;
+                    x += cell.span_at(x, self.width);
                     continue;
                 }
                 if !contiguous {
@@ -578,14 +581,16 @@ impl CapturedFrame {
                     cell.write_style_change(&mut out, last_styled_cell);
                     last_styled_cell = Some(cell);
                 }
-                if let [byte] = glyph.as_bytes() {
-                    out.push(char::from(*byte));
+                if cell.symbol.len() == 1 {
+                    out.push_str(&cell.symbol);
+                    contiguous = true;
+                    x += 1;
                 } else {
+                    let (glyph, span, can_chain) = cell.ansi_glyph(x, self.width);
                     out.push_str(glyph);
+                    contiguous = can_chain;
+                    x += span;
                 }
-                // Explicitly position the next cell if the terminal might disagree on width.
-                contiguous = span == 1 || crate::style::ansi::is_cjk_double_width(glyph);
-                x += span;
             }
         }
         if let Some(c) = self.cursor.as_ref().filter(|c| c.visible) {
