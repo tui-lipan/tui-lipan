@@ -485,59 +485,50 @@ fn paint_terminal_rows(
             .filter(|_| flash_snapshot.is_none())
             .and_then(|screen| screen.render_cell_row(row, &node.decorations))
         {
-            paint_terminal_cell_row(buf, paint, row, row_area, dx, cells);
+            paint_terminal_cell_row(buf, paint, row, row_area, dx, &cells);
             paint_row_extras(buf, paint, row, row_area, dx);
             continue;
         }
-        let spans = {
-            let source = match flash_range.as_ref() {
-                Some(range) if range.selection.columns_for_row(row, 0).is_some() => range.line(row),
-                _ => node.lines.get(row).map(Vec::as_slice),
-            };
-            let mut ranges: Vec<(std::ops::Range<usize>, Style)> = node
-                .link_hover
-                .iter()
-                .flat_map(|hover| hover.spans.iter().filter(|span| span.row == row))
-                .map(|span| (span.start_col..span.end_col, link_hover_style))
-                .collect();
-            let hovered = !ranges.is_empty();
-            let scanned = match (scan, paint_selection, source) {
-                (Some(scan), Some(selection), Some(line)) => {
-                    let scan_ranges =
-                        scan_ranges(scan, selection, row, line, content_w, selection_style);
-                    let scanned = !scan_ranges.is_empty();
-                    ranges.extend(scan_ranges);
-                    scanned
-                }
-                _ => false,
-            };
-            let restyled = source
-                .filter(|_| hovered || scanned)
-                .map(|line| restyle_columns(line, &ranges));
-            // A scanned row already carries its selection styles, cell by cell.
-            let row_selection = if scanned { &None } else { paint_selection };
-            if let Some(line) = restyled.as_deref() {
-                apply_selection_to_row(line, row, row_selection, selection_style, content_style)
-                    .into_iter()
-                    .map(|span| {
-                        crate::render::text::Span::styled(span.content.into_owned(), span.style)
-                    })
-                    .collect()
-            } else {
-                source
-                    .map(|line| {
-                        apply_selection_to_row(
-                            line,
-                            row,
-                            paint_selection,
-                            selection_style,
-                            content_style,
-                        )
-                    })
-                    .unwrap_or_default()
-            }
+        let source = match flash_range.as_ref() {
+            Some(range) if range.selection.columns_for_row(row, 0).is_some() => range.line(row),
+            _ => node.lines.get(row).map(Vec::as_slice),
         };
-        paint_terminal_row(buf, spans, row_area, content_w, dx);
+        let mut ranges: Vec<(std::ops::Range<usize>, Style)> = node
+            .link_hover
+            .iter()
+            .flat_map(|hover| hover.spans.iter().filter(|span| span.row == row))
+            .map(|span| (span.start_col..span.end_col, link_hover_style))
+            .collect();
+        let hovered = !ranges.is_empty();
+        let scanned = match (scan, paint_selection, source) {
+            (Some(scan), Some(selection), Some(line)) => {
+                let scan_ranges =
+                    scan_ranges(scan, selection, row, line, content_w, selection_style);
+                let scanned = !scan_ranges.is_empty();
+                ranges.extend(scan_ranges);
+                scanned
+            }
+            _ => false,
+        };
+        let restyled = source
+            .filter(|_| hovered || scanned)
+            .map(|line| restyle_columns(line, &ranges));
+        // A scanned row already carries its selection styles, cell by cell.
+        let selection = if scanned { &None } else { paint_selection };
+        if let Some(line) = restyled.as_deref().or(source) {
+            if selection.is_none() && dx == 0 && spans_are_printable_ascii(line) {
+                paint_ascii_row(
+                    buf,
+                    line.iter().map(|span| to_paint_span(span, content_style)),
+                    row_area,
+                    content_w,
+                );
+            } else {
+                let spans =
+                    apply_selection_to_row(line, row, selection, selection_style, content_style);
+                paint_terminal_row(buf, spans, row_area, content_w, dx);
+            }
+        }
         if flash_snapshot.is_none() {
             paint_row_extras(buf, paint, row, row_area, dx);
         }
@@ -591,9 +582,9 @@ fn paint_terminal_cell_row(
     row: usize,
     area: crate::render::layout::Rect,
     dx: u16,
-    cells: Vec<(u16, u16, Span)>,
+    cells: &[(u16, u16, Span)],
 ) {
-    for (col, width, span) in cells {
+    for &(col, width, ref span) in cells {
         let end = col.saturating_add(width);
         let right = dx.saturating_add(area.width.min(paint.content_w));
         let start = col.max(dx);
@@ -676,6 +667,31 @@ fn cell_symbol_for_width(text: &str, width: u16) -> std::borrow::Cow<'_, str> {
     text.into()
 }
 
+/// Stream already validated ASCII spans into the clipped row without a temporary line.
+fn paint_ascii_row<'a>(
+    buf: &mut crate::render::buffer::Buffer,
+    spans: impl IntoIterator<Item = crate::render::text::Span<'a>>,
+    area: crate::render::layout::Rect,
+    content_w: u16,
+) {
+    let end = area.x + area.width.min(content_w);
+    let mut x = area.x;
+    for span in spans {
+        if x == end {
+            break;
+        }
+        let bytes = span.content.as_bytes();
+        let count = bytes.len().min(usize::from(end - x));
+        buf.put_run(
+            x,
+            area.y,
+            crate::render::buffer::TextRun::Ascii(&bytes[..count]),
+            span.style,
+        );
+        x += count as u16;
+    }
+}
+
 /// Paint one row's spans into `row_area`, a one-row rect already inside `buf`.
 ///
 /// This runs for every visible cell of every terminal on every frame that repaints it, so it is
@@ -692,30 +708,14 @@ fn paint_terminal_row(
     dx: u16,
 ) {
     if dx == 0 && spans.iter().all(|span| is_printable_ascii(&span.content)) {
-        let limit = content_w.min(row_area.width);
-        let mut x = 0u16;
-        for span in &spans {
-            for byte in span.content.bytes() {
-                if x >= limit {
-                    return;
-                }
-                buf[(row_area.x + x, row_area.y)]
-                    .set_char(char::from(byte))
-                    .set_style(span.style);
-                x += 1;
-            }
-        }
+        paint_ascii_row(buf, spans, row_area, content_w);
         return;
     }
     let line = Line::from(clip_spans_no_ellipsis(spans, content_w));
     // `Buffer` rather than `Frame`: this is what `Widget::render` takes anyway, and a partial
     // repaint wants to paint a row into a buffer of its own rather than into the frame the
     // terminal is about to flush.
-    crate::render::primitives::Widget::render(
-        Paragraph::new(vec![line]).scroll((0, dx)),
-        row_area,
-        buf,
-    );
+    crate::render::primitives::Widget::render(Paragraph::new(line).scroll((0, dx)), row_area, buf);
 }
 
 pub(crate) fn render_terminal(
@@ -1484,7 +1484,7 @@ fn paint_terminal_overscan_row(
     selection_row: usize,
     row_area: crate::render::layout::Rect,
 ) {
-    if let Some(cells) = overscan.cell_layout.clone() {
+    if let Some(cells) = &overscan.cell_layout {
         paint_terminal_cell_row(buf, paint, selection_row, row_area, 0, cells);
     } else {
         let spans = apply_selection_to_row(
