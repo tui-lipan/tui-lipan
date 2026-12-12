@@ -58,6 +58,9 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
             .selected
             .and_then(|s| crate::widgets::List::nearest_selectable_index(&wrapped_items, s));
         let max_display = inner.h as usize;
+        if let Some(rows) = &list.viewport_rows {
+            rows.set(max_display.min(len));
+        }
         let viewport_changed = old_inner_h != max_display || old_inner_w != inner.w as usize;
         let visible_capacity = crate::widgets::list::utils::visible_items_for_height(
             &wrapped_items,
@@ -248,6 +251,7 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
             header_horizontal_padding: list.header_horizontal_padding,
             border: list.border,
             border_style: list.border_style,
+            border_color: list.border_color,
             title: list.title.clone(),
             title_style: list.title_style,
             padding: list.padding,

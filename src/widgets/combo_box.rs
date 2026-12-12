@@ -1,15 +1,16 @@
 //! Combo box widget.
 
 use crate::animation::VisibilityAnimation;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::Element;
 use crate::core::event::{KeyCode, KeyEvent};
-use crate::style::{BorderStyle, Length, Padding, ScrollbarConfig, Style, StyleSlot};
+use crate::style::{BorderStyle, Length, Padding, Paint, ScrollbarConfig, Style, StyleSlot};
 use crate::widgets::{
-    Input, InputEvent, List, ListConfig, ListEvent, ListItem, Popover, PopoverOffset,
-    PopoverPlacement,
+    Input, InputEvent, ListConfig, ListEvent, ListItem, Popover, PopoverOffset, PopoverPlacement,
 };
 
 /// Commit event emitted by [`ComboBox`].
@@ -37,7 +38,8 @@ pub struct ComboBox {
     allow_custom_value: bool,
     width: Length,
     list_width: Option<Length>,
-    list_height: Length,
+    list_height: Option<Length>,
+    list_border_color: Option<Paint>,
     match_input_width: bool,
     disabled: bool,
     placement: PopoverPlacement,
@@ -82,7 +84,7 @@ impl Default for ComboBox {
             allow_custom_value: false,
             width: Length::Flex(1),
             list_width: None,
-            list_height: Length::Px(8),
+            list_height: None,
             match_input_width: false,
             disabled: false,
             placement: PopoverPlacement::BelowStart,
@@ -101,29 +103,8 @@ impl Default for ComboBox {
             input_suffix_closed: " ▼".into(),
             input_suffix_style: Style::default(),
             input_focus_suffix_style: Style::default(),
-            list_config: ListConfig {
-                border: true,
-                border_style: BorderStyle::Plain,
-                padding: Padding::default(),
-                style: Style::default(),
-                selection_style: StyleSlot::Inherit,
-                unfocused_selection_style: StyleSlot::Inherit,
-                selection_full_width: false,
-                selection_symbol: None,
-                selection_symbol_right: None,
-                selection_symbol_style: None,
-                unfocused_selection_symbol_style: None,
-                symbol_column: true,
-                gutter_gap: 0,
-                gutter_for_non_selectable: false,
-                item_horizontal_padding: Padding::default(),
-                header_horizontal_padding: Padding::default(),
-                empty_text_style: Style::default(),
-                empty_text_padding: Padding::default(),
-                item_hover_style: None,
-                scrollbar: false,
-                scrollbar_config: ScrollbarConfig::default(),
-            },
+            list_config: ListConfig::dropdown(),
+            list_border_color: None,
             empty_text: Some("No matches".into()),
             on_query_change: None,
             on_open_change: None,
@@ -211,9 +192,10 @@ impl ComboBox {
         self
     }
 
-    /// Set dropdown height.
+    /// Override the total popup height, including padding and borders.
+    /// By default the popup fits up to eight options. Use `Length::Auto` for no cap.
     pub fn list_height(mut self, height: Length) -> Self {
-        self.list_height = height;
+        self.list_height = Some(height);
         self
     }
 
@@ -409,6 +391,12 @@ impl ComboBox {
         self
     }
 
+    /// Override the theme's border color without changing the option text.
+    pub fn list_border_color(mut self, color: impl Into<Paint>) -> Self {
+        self.list_border_color = Some(color.into());
+        self
+    }
+
     /// Set dropdown padding.
     pub fn list_padding(mut self, padding: impl Into<Padding>) -> Self {
         self.list_config.padding = padding.into();
@@ -581,6 +569,10 @@ impl From<ComboBox> for Element {
                 .position(|&candidate| candidate == source_index)
         });
 
+        let height = combo
+            .list_config
+            .dropdown_height(filtered_indices.len(), combo.list_height);
+        let viewport_rows = Rc::new(Cell::new(0usize));
         let mut input = Input::new(combo.query.clone())
             .width(combo.width)
             .style(combo.input_style)
@@ -632,15 +624,55 @@ impl From<ComboBox> for Element {
 
         {
             let filtered_indices = filtered_indices.clone();
-            let items = combo.items.clone();
-            let query = combo.query.clone();
-            let selected = combo.selected;
-            let allow_custom_value = combo.allow_custom_value;
             let open = combo.open;
             let on_open_change = combo.on_open_change.clone();
             let on_highlight = combo.on_highlight.clone();
-            let on_commit = combo.on_commit.clone();
             let caller_on_key = combo.on_key.clone();
+            let rows = viewport_rows.clone();
+            // Plain arrows navigate results before the single-line editor can
+            // interpret them as Home/End. Leave modified keys to the editor.
+            input = input.key_interceptor(KeyHandler::new(move |key: KeyEvent| {
+                if !key.mods.is_empty() {
+                    return false;
+                }
+                let step = match key.code {
+                    KeyCode::Up | KeyCode::Down => 1,
+                    KeyCode::PageUp | KeyCode::PageDown if open => {
+                        rows.get().saturating_sub(1).max(1)
+                    }
+                    _ => return false,
+                };
+                if caller_on_key
+                    .as_ref()
+                    .is_some_and(|handler| handler.handle(key))
+                    || filtered_indices.is_empty()
+                {
+                    return true;
+                }
+                let current = list_selected.unwrap_or(0);
+                let next_pos = if matches!(key.code, KeyCode::Down | KeyCode::PageDown) {
+                    current.saturating_add(step).min(filtered_indices.len() - 1)
+                } else {
+                    current.saturating_sub(step)
+                };
+                if let Some(cb) = on_highlight.as_ref() {
+                    cb.emit(Some(filtered_indices[next_pos]));
+                }
+                if !open && let Some(cb) = on_open_change.as_ref() {
+                    cb.emit(true);
+                }
+                true
+            }));
+        }
+
+        {
+            let items = combo.items.clone();
+            let query = combo.query.clone();
+            let allow_custom_value = combo.allow_custom_value;
+            let open = combo.open;
+            let on_open_change = combo.on_open_change.clone();
+            let on_commit = combo.on_commit.clone();
+            let caller_on_key = combo.on_key;
             input = input.on_key(KeyHandler::new(move |key: KeyEvent| {
                 if caller_on_key
                     .as_ref()
@@ -649,6 +681,12 @@ impl From<ComboBox> for Element {
                     return true;
                 }
                 match key.code {
+                    KeyCode::Tab | KeyCode::BackTab if open => {
+                        if let Some(cb) = on_open_change.as_ref() {
+                            cb.emit(false);
+                        }
+                        false // Let normal focus traversal continue.
+                    }
                     KeyCode::Esc if open => {
                         if let Some(cb) = on_open_change.as_ref() {
                             cb.emit(false);
@@ -657,42 +695,10 @@ impl From<ComboBox> for Element {
                             false
                         }
                     }
-                    KeyCode::Down | KeyCode::Up => {
-                        if filtered_indices.is_empty() {
-                            return true;
-                        }
-
-                        let current_pos = effective_highlight
-                            .and_then(|source_index| {
-                                filtered_indices
-                                    .iter()
-                                    .position(|&candidate| candidate == source_index)
-                            })
-                            .unwrap_or(0);
-                        let next_pos = if key.code == KeyCode::Down {
-                            (current_pos + 1).min(filtered_indices.len().saturating_sub(1))
-                        } else {
-                            current_pos.saturating_sub(1)
-                        };
-                        if let Some(cb) = on_highlight.as_ref() {
-                            cb.emit(Some(filtered_indices[next_pos]));
-                        }
-                        if let Some(cb) = on_open_change.as_ref() {
-                            cb.emit(true);
-                        }
-                        true
-                    }
                     KeyCode::Enter => {
                         let mut handled = false;
-
-                        let highlighted = effective_highlight
-                            .filter(|source_index| filtered_indices.contains(source_index));
-                        let selected =
-                            selected.filter(|source_index| filtered_indices.contains(source_index));
-                        let picked_index = highlighted.or(selected);
-
                         if let Some(cb) = on_commit.as_ref() {
-                            if let Some(index) = picked_index {
+                            if let Some(index) = effective_highlight {
                                 cb.emit(ComboBoxCommitEvent {
                                     index: Some(index),
                                     value: items[index].clone(),
@@ -721,62 +727,19 @@ impl From<ComboBox> for Element {
             }));
         }
 
-        let mut list = List::new()
+        let mut list = combo
+            .list_config
+            .into_dropdown(height, combo.list_border_color)
             .items(
                 filtered_indices
                     .iter()
                     .map(|&index| ListItem::new(combo.items[index].clone())),
             )
             .selected(list_selected)
-            .border(combo.list_config.border)
-            .border_style(combo.list_config.border_style)
-            .padding(combo.list_config.padding)
-            .style(combo.list_config.style)
-            .selection_symbol(combo.list_config.selection_symbol)
-            .selection_symbol_right(combo.list_config.selection_symbol_right)
-            .selection_symbol_style(
-                combo.list_config.selection_symbol_style.unwrap_or(
-                    combo
-                        .list_config
-                        .selection_style
-                        .explicit_style()
-                        .unwrap_or_default(),
-                ),
-            )
-            .unfocused_selection_symbol_style(
-                combo
-                    .list_config
-                    .unfocused_selection_symbol_style
-                    .or_else(|| combo.list_config.unfocused_selection_style.explicit_style())
-                    .unwrap_or(
-                        combo
-                            .list_config
-                            .selection_style
-                            .explicit_style()
-                            .unwrap_or_default(),
-                    ),
-            )
-            .symbol_column(combo.list_config.symbol_column)
-            .gutter_gap(combo.list_config.gutter_gap)
-            .gutter_for_non_selectable(combo.list_config.gutter_for_non_selectable)
-            .scrollbar(combo.list_config.scrollbar)
-            .scrollbar_config(combo.list_config.scrollbar_config)
             .width(combo.list_width.unwrap_or(combo.width))
-            .height(combo.list_height)
             .disabled(combo.disabled)
-            .item_horizontal_padding(combo.list_config.item_horizontal_padding)
-            .header_horizontal_padding(combo.list_config.header_horizontal_padding)
-            .empty_text_style(combo.list_config.empty_text_style)
-            .empty_text_padding(combo.list_config.empty_text_padding);
-        list = list
-            .selection_style_slot(combo.list_config.selection_style)
-            .unfocused_selection_style_slot(combo.list_config.unfocused_selection_style)
-            .item_hover_style_slot(
-                combo
-                    .list_config
-                    .item_hover_style
-                    .unwrap_or(combo.list_config.selection_style),
-            );
+            .focusable(false);
+        list.viewport_rows = Some(viewport_rows);
 
         let fit_trigger_width = combo.match_input_width && combo.list_width.is_none();
 
@@ -821,6 +784,7 @@ impl From<ComboBox> for Element {
         Popover::new()
             .animation(combo.animation.clone())
             .trigger(input)
+            .capture_focus(false)
             .content(list)
             .open(combo.open && !combo.disabled)
             .placement(combo.placement)

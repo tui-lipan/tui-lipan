@@ -259,6 +259,10 @@ normal tree without taking focus from its trigger, such as autocomplete suggesti
 `auto_focus` has no effect, keyboard input continues to route to the existing focused widget, and
 explicit focus requests are applied normally rather than deferred.
 
+`ComboBox` uses this mode to keep its query editable while results are visible.
+The results accept pointer input and stay out of Tab traversal. Use the input’s
+`on_key` to override [dropdown navigation](keybindings.md#dropdown-navigation).
+
 ## Widget Focus Controls
 
 `Accordion`, `Button`, `Checkbox`, `DocumentView`, `DraggableTabBar`, `FileTree`, `HexArea`,

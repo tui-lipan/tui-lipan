@@ -272,6 +272,11 @@ builder-style or typed configuration:
 | `scrollbar` | `bool` | Show a vertical scrollbar when content overflows |
 | `scrollbar_config` | `ScrollbarConfig` | Full scrollbar configuration |
 
+Use `ListConfig::dropdown()` for a bordered popup with a scrollbar on overflow.
+Passing a config to `list_config` replaces the whole list configuration, including
+the selection symbol. Add `.selection_symbol(Some("> "))` to keep the default
+`Select` marker.
+
 Prefer `ListConfig::new()`/`Default::default()` with builder methods over struct
 literals so newly added fields do not break app code.
 

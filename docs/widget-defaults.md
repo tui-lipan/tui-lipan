@@ -299,6 +299,8 @@ Source: `src/widgets/list/mod.rs` (`List`).
 | `header_horizontal_padding` | `Padding::default()` |
 | `border` | `false` |
 | `border_style` | `BorderStyle::Plain` |
+| `border_color` | `ListBorderColor::Text` |
+| `viewport_rows` | `None` |
 | `title` | `None` |
 | `title_style` | `Style::default()` |
 | `padding` | `Padding::default()` |
@@ -540,9 +542,10 @@ Source: `src/widgets/select/mod.rs` (`Select`).
 | `button_suffix_style` | `Style::default()` |
 | `list_title` | `None` |
 | `list_title_style` | `Style::default()` |
-| `list_config` | `ListConfig { border: true, border_style: BorderStyle::Plain, padding: Padding::default(), style: Style::default(), selection_style: StyleSlot::Inherit, unfocused_selection_style: StyleSlot::Inherit, selection_full_width: false, selection_symbol: Some("> ".into()), selection_symbol_right: None, selection_symbol_style: None, unfocused_selection_symbol_style: None, symbol_column: true, gutter_gap: 0, gutter_for_non_selectable: false, item_horizontal_padding: Padding::default(), header_horizontal_padding: Padding::default(), empty_text_style: Style::default(), empty_text_padding: Padding::default(), item_hover_style: None, scrollbar: false, scrollbar_config: ScrollbarConfig::default(), }` |
+| `list_config` | `ListConfig::dropdown().selection_symbol(Some("> "))` |
+| `list_border_color` | `None` |
 | `list_width` | `None` |
-| `list_height` | `Length::Px(6)` |
+| `list_height` | `None` |
 | `match_button_width` | `false` |
 | `list_empty_text` | `None` |
 | `list_disabled_style` | `Style::default()` |
@@ -568,7 +571,7 @@ Source: `src/widgets/combo_box.rs` (`ComboBox`).
 | `allow_custom_value` | `false` |
 | `width` | `Length::Flex(1)` |
 | `list_width` | `None` |
-| `list_height` | `Length::Px(8)` |
+| `list_height` | `None` |
 | `match_input_width` | `false` |
 | `disabled` | `false` |
 | `placement` | `PopoverPlacement::BelowStart` |
@@ -587,7 +590,8 @@ Source: `src/widgets/combo_box.rs` (`ComboBox`).
 | `input_suffix_closed` | `" ▼".into()` |
 | `input_suffix_style` | `Style::default()` |
 | `input_focus_suffix_style` | `Style::default()` |
-| `list_config` | `ListConfig { border: true, border_style: BorderStyle::Plain, padding: Padding::default(), style: Style::default(), selection_style: StyleSlot::Inherit, unfocused_selection_style: StyleSlot::Inherit, selection_full_width: false, selection_symbol: None, selection_symbol_right: None, selection_symbol_style: None, unfocused_selection_symbol_style: None, symbol_column: true, gutter_gap: 0, gutter_for_non_selectable: false, item_horizontal_padding: Padding::default(), header_horizontal_padding: Padding::default(), empty_text_style: Style::default(), empty_text_padding: Padding::default(), item_hover_style: None, scrollbar: false, scrollbar_config: ScrollbarConfig::default(), }` |
+| `list_config` | `ListConfig::dropdown()` |
+| `list_border_color` | `None` |
 | `empty_text` | `Some("No matches".into())` |
 | `on_query_change` | `None` |
 | `on_open_change` | `None` |

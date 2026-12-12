@@ -91,8 +91,8 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `DiffView` | Read-only diff viewer (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |
-| `Select` | Dropdown selector |
-| `ComboBox` | Input + filtered dropdown selector |
+| `Select` | Dropdown that fits up to eight options by default |
+| `ComboBox` | Searchable dropdown that resizes as you type |
 | `MultiSelect` | List with multi-row selection via space toggle |
 | `HexArea` | Hex/ASCII binary data viewer with cursor navigation |
 | `Slider` | Numeric slider with gradient support |

@@ -1,12 +1,13 @@
 //! List widget.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, ElementKind};
 use crate::core::event::{KeyEvent, MouseEvent};
-use crate::style::{BorderStyle, Length, Padding, ScrollbarConfig, Span, Style, StyleSlot};
+use crate::style::{BorderStyle, Length, Padding, Paint, ScrollbarConfig, Span, Style, StyleSlot};
 use unicode_width::UnicodeWidthStr;
 
 use super::{Spinner, SpinnerSpeed, SpinnerStyle};
@@ -108,7 +109,86 @@ impl Default for ListConfig {
     }
 }
 
+/// Standalone lists keep the text foreground. Dropdowns resolve their edge
+/// against the active theme at paint time, even under a nested ThemeProvider.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ListBorderColor {
+    Text,
+    Theme,
+    Custom(Paint),
+}
+
 impl ListConfig {
+    /// Start with the shared [`Select`](super::Select) and [`ComboBox`](super::ComboBox)
+    /// defaults, including a border and a scrollbar on overflow. Set the
+    /// selection symbol separately if the dropdown needs one.
+    pub fn dropdown() -> Self {
+        Self::new().border(true).scrollbar(true)
+    }
+
+    fn vertical_chrome(&self) -> u16 {
+        self.padding
+            .vertical()
+            .saturating_add(u16::from(self.border) * 2)
+    }
+
+    pub(crate) fn dropdown_height(&self, count: usize, height: Option<Length>) -> Length {
+        height.unwrap_or_else(|| {
+            const MAX_ROWS: u16 = 8;
+            let rows = if count == 0 {
+                self.empty_text_padding.vertical().saturating_add(1)
+            } else {
+                u16::try_from(count).unwrap_or(u16::MAX).min(MAX_ROWS)
+            };
+            Length::Px(rows.saturating_add(self.vertical_chrome()))
+        })
+    }
+
+    // Before opening there is no measured viewport. Match the list's one-row
+    // page overlap using the requested size, excluding padding and borders.
+    pub(crate) fn dropdown_page_size(&self, height: Length, count: usize) -> usize {
+        let rows = match height {
+            Length::Px(h) => usize::from(h.saturating_sub(self.vertical_chrome())),
+            // Relative heights have no viewport until the popup opens.
+            // Keep the existing fallback for explicit non-pixel sizes.
+            _ => return 5,
+        };
+        rows.min(count).saturating_sub(1).max(1)
+    }
+
+    pub(crate) fn into_dropdown(self, height: Length, color: Option<Paint>) -> List {
+        let selection = self.selection_style.explicit_style().unwrap_or_default();
+        let mut list = List::new()
+            .height(height)
+            .border(self.border)
+            .border_style(self.border_style)
+            .padding(self.padding)
+            .style(self.style)
+            .selection_full_width(self.selection_full_width)
+            .selection_symbol(self.selection_symbol)
+            .selection_symbol_right(self.selection_symbol_right)
+            .selection_symbol_style(self.selection_symbol_style.unwrap_or(selection))
+            .unfocused_selection_symbol_style(
+                self.unfocused_selection_symbol_style
+                    .or_else(|| self.unfocused_selection_style.explicit_style())
+                    .unwrap_or(selection),
+            )
+            .selection_style_slot(self.selection_style)
+            .unfocused_selection_style_slot(self.unfocused_selection_style)
+            .item_hover_style_slot(self.item_hover_style.unwrap_or(self.selection_style))
+            .symbol_column(self.symbol_column)
+            .gutter_gap(self.gutter_gap)
+            .gutter_for_non_selectable(self.gutter_for_non_selectable)
+            .scrollbar(self.scrollbar)
+            .scrollbar_config(self.scrollbar_config)
+            .item_horizontal_padding(self.item_horizontal_padding)
+            .header_horizontal_padding(self.header_horizontal_padding)
+            .empty_text_style(self.empty_text_style)
+            .empty_text_padding(self.empty_text_padding);
+        list.border_color = color.map_or(ListBorderColor::Theme, ListBorderColor::Custom);
+        list
+    }
+
     /// Create a new `ListConfig` with defaults.
     pub fn new() -> Self {
         Self::default()
@@ -1718,6 +1798,9 @@ pub struct List {
     pub(crate) header_horizontal_padding: Padding,
     pub(crate) border: bool,
     pub(crate) border_style: BorderStyle,
+    pub(crate) border_color: ListBorderColor,
+    // A composite that keeps its input focused can page by the actual clipped height.
+    pub(crate) viewport_rows: Option<Rc<Cell<usize>>>,
     pub(crate) title: Option<Arc<str>>,
     pub(crate) title_style: Style,
     pub(crate) padding: Padding,
@@ -1780,6 +1863,8 @@ impl Default for List {
             header_horizontal_padding: Padding::default(),
             border: false,
             border_style: BorderStyle::Plain,
+            border_color: ListBorderColor::Text,
+            viewport_rows: None,
             title: None,
             title_style: Style::default(),
             padding: Padding::default(),

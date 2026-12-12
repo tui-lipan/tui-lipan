@@ -24,7 +24,7 @@ use crate::core::node::NodeId;
 use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
 use crate::style::theme::merge_channel;
 use crate::style::{
-    BorderStyle, Padding, Rect, RowStylePolicy, ScrollbarVariant, Style, ThemeRole,
+    BorderStyle, Padding, Paint, Rect, RowStylePolicy, ScrollbarVariant, Style, ThemeRole,
     resolve_selection_slot, resolve_slot,
 };
 use crate::widgets::list::{
@@ -276,6 +276,7 @@ pub(crate) struct ListRenderParams<'f, 'b, 'a> {
     pub header_horizontal_padding: Padding,
     pub border: bool,
     pub border_style: BorderStyle,
+    pub border_color: Option<Paint>,
     pub title: Option<&'a str>,
     pub title_style: Style,
     pub padding: Padding,
@@ -658,6 +659,7 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
         header_horizontal_padding,
         border,
         border_style,
+        border_color,
         title,
         title_style,
         padding,
@@ -726,6 +728,15 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
             .border_type(to_ratatui_border_type(border_style))
             .style(to_ratatui_style(base_style));
 
+        if let Some(color) = border_color {
+            // Text contrast correction would brighten a deliberately subtle edge.
+            let edge = finalize_style(
+                Style::new().fg(color),
+                style_backdrop(base_style),
+                ContrastPolicy::Off,
+            );
+            block = block.border_style(to_ratatui_style(edge));
+        }
         if let Some(set) = to_ratatui_border_set(border_style) {
             block = block.border_set(set);
         }
@@ -1824,6 +1835,7 @@ fn render_list_node_inner(
         None
     };
 
+    use crate::widgets::list::ListBorderColor;
     let content_only = content_only_offset.is_some();
     render_list(ListRenderParams {
         f: state.f,
@@ -1850,6 +1862,11 @@ fn render_list_node_inner(
         header_horizontal_padding: list_node.header_horizontal_padding,
         border: !content_only && list_node.border,
         border_style: list_node.border_style,
+        border_color: match list_node.border_color {
+            ListBorderColor::Text => None,
+            ListBorderColor::Theme => theme.border.fg,
+            ListBorderColor::Custom(color) => Some(color),
+        },
         title: (!content_only)
             .then_some(list_node.title.as_deref())
             .flatten(),
@@ -2042,6 +2059,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2128,6 +2146,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2236,6 +2255,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2331,6 +2351,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2430,6 +2451,7 @@ mod tests {
                     header_horizontal_padding: Padding::from((0, 1)),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2524,6 +2546,7 @@ mod tests {
                     header_horizontal_padding: Padding::from((0, 1)),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2629,6 +2652,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2726,6 +2750,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2822,6 +2847,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -2917,6 +2943,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3014,6 +3041,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3108,6 +3136,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3201,6 +3230,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3291,6 +3321,7 @@ mod tests {
                         header_horizontal_padding: padding,
                         border: false,
                         border_style: BorderStyle::Plain,
+                        border_color: None,
                         title: None,
                         title_style: Style::default(),
                         padding: Padding::default(),
@@ -3392,6 +3423,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3555,6 +3587,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3647,6 +3680,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3737,6 +3771,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3829,6 +3864,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -3917,6 +3953,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4014,6 +4051,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4111,6 +4149,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4199,6 +4238,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4284,6 +4324,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4496,6 +4537,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4586,6 +4628,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4673,6 +4716,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
@@ -4757,6 +4801,7 @@ mod tests {
                     header_horizontal_padding: Padding::default(),
                     border: false,
                     border_style: BorderStyle::Plain,
+                    border_color: None,
                     title: None,
                     title_style: Style::default(),
                     padding: Padding::default(),
