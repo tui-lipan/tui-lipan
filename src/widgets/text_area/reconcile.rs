@@ -8,9 +8,8 @@ use crate::widgets::scroll::SmoothScrollState;
 use crate::widgets::text_area::TextArea;
 
 use super::layout::{
-    TextAreaGeometry, TextAreaVisualCache, calculate_text_area_visual_metrics, logical_line_count,
-    measure_text_area, text_area_auto_height_for_width, text_area_cursor_reserve,
-    text_area_pending_vim_search_row,
+    TextAreaGeometry, TextAreaVisualCache, calculate_text_area_visual_metrics, measure_text_area,
+    text_area_auto_height_for_width, text_area_cursor_reserve, text_area_pending_vim_search_row,
 };
 
 pub fn reconcile_text_area(
@@ -47,7 +46,6 @@ pub fn reconcile_text_area(
         };
 
     let value_hash = super::layout::hash_text(text_area.value.as_ref());
-    let (w, _) = measure_text_area(text_area);
     let parent_id = tree.node(id).parent;
 
     let parent_h_edge = tree.parent_frame_integrated_h_edge(id).unwrap_or(false);
@@ -61,7 +59,7 @@ pub fn reconcile_text_area(
     let avail_w = rect.w;
 
     if matches!(text_area.width, crate::style::Length::Auto) {
-        rect.w = w.min(rect.w);
+        rect.w = measure_text_area(text_area).0.min(rect.w);
     }
     rect.w = constraints.clamp_width(rect.w, avail_w).min(avail_w);
 
@@ -99,7 +97,7 @@ pub fn reconcile_text_area(
             old_vim_yank_feedback_range,
             old_smooth_scroll,
             old_cancelled_scroll_to_line,
-        ) = if let NodeKind::TextArea(node) = &node.kind {
+        ) = if let NodeKind::TextArea(node) = &mut node.kind {
             (
                 true,
                 node.scroll_offset,
@@ -108,13 +106,13 @@ pub fn reconcile_text_area(
                 node.scroll_override,
                 node.h_scroll_override,
                 node.h_scroll_offset,
-                node.visual_cache.clone(),
-                node.color_cache.clone(),
+                std::mem::take(&mut node.visual_cache),
+                std::mem::take(&mut node.color_cache),
                 node.vim_mode,
                 node.vim_visual_line_caret,
-                node.vim_search_feedback.clone(),
+                node.vim_search_feedback.take(),
                 node.vim_yank_feedback_range,
-                node.smooth_scroll.clone(),
+                std::mem::take(&mut node.smooth_scroll),
                 node.cancelled_scroll_to_line,
             )
         } else {
@@ -379,7 +377,6 @@ pub fn reconcile_text_area(
             node.scroll_behavior = text_area.scroll_behavior;
             node.smooth_scroll = smooth_scroll;
             node.visual_lines_count = geometry.total_visual_lines;
-            node.logical_lines_count = logical_line_count(node.value.as_ref());
             node.max_line_width = geometry.max_line_width;
             node.h_scroll_offset = h_scroll_offset;
             node.h_scroll_override = next_h_override;
@@ -439,43 +436,24 @@ fn smart_text_area_h_scroll_offset(
 
     let cursor = crate::utils::text::clamp_cursor(value, cursor);
 
-    let mut line_start = 0usize;
-    for line in value.split('\n') {
-        let line_len = line.len();
-        let line_end = line_start.saturating_add(line_len);
-        if cursor >= line_start && cursor <= line_end {
-            let cursor_in_line = cursor.saturating_sub(line_start);
-            let insertions = crate::widgets::inline_virtual_insertions_for_line(
-                value,
-                virtual_texts,
-                line_start,
-                line_end,
-            );
-            let cursor_col = crate::utils::text::visual_col_with_virtual(
-                &line[..cursor_in_line],
-                0,
-                tab_stop,
-                sentinel,
-                &insertions,
-            );
-
-            let visible_start = old_offset;
-            let visible_end = old_offset + content_width.saturating_sub(1);
-
-            if cursor_col >= visible_start && cursor_col <= visible_end {
-                return old_offset;
-            }
-
-            if cursor_col < visible_start {
-                return cursor_col;
-            } else {
-                return cursor_col.saturating_sub(content_width.saturating_sub(1));
-            }
-        }
-        line_start = line_start.saturating_add(line_len).saturating_add(1);
-    }
-
-    0
+    let line_start = value[..cursor].rfind('\n').map_or(0, |idx| idx + 1);
+    let line_end = value[cursor..]
+        .find('\n')
+        .map_or(value.len(), |idx| cursor + idx);
+    let insertions = crate::widgets::inline_virtual_insertions_for_line(
+        value,
+        virtual_texts,
+        line_start,
+        line_end,
+    );
+    let cursor_col = crate::utils::text::visual_col_with_virtual(
+        &value[line_start..cursor],
+        0,
+        tab_stop,
+        sentinel,
+        &insertions,
+    );
+    old_offset.clamp(cursor_col.saturating_sub(content_width - 1), cursor_col)
 }
 
 fn scroll_to_logical_line_offset(
