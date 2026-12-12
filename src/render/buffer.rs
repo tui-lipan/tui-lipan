@@ -322,6 +322,9 @@ impl Cell {
     pub fn set_symbol_width(&mut self, symbol: &str, width: u16) -> &mut Self {
         self.set_glyph(Glyph::new(symbol), width.max(1))
     }
+    pub(super) fn copy_glyph_from(&mut self, source: &Self) {
+        self.set_glyph(source.glyph.clone(), source.width().max(1));
+    }
     fn set_glyph(&mut self, glyph: Glyph, width: u16) -> &mut Self {
         self.glyph = glyph;
         self.transparent = false;
@@ -422,15 +425,23 @@ impl Buffer {
 
     /// Initialize the remaining full rows except the interior that a
     /// bordered frame is about to replace. Fill across row boundaries.
-    #[inline]
     pub(super) fn fill_outside(&mut self, first: u16, interior: Rect, style: Style) {
+        self.fill_remaining(first, interior, || Cell::styled_ascii(b' ', style));
+    }
+
+    pub(super) fn reset_outside(&mut self, interior: Rect) {
+        self.reset_graphics();
+        self.fill_remaining(self.area.y, interior, Cell::default);
+    }
+
+    fn fill_remaining(&mut self, first: u16, interior: Rect, blank: impl Fn() -> Cell) {
         let mut start = self.index_of(self.area.x, first);
         for y in first.max(interior.y)..interior.bottom() {
             let end = self.index_of(interior.x, y);
-            self.content[start..end].fill_with(|| Cell::styled_ascii(b' ', style));
+            self.content[start..end].fill_with(&blank);
             start = end + usize::from(interior.width);
         }
-        self.content[start..].fill_with(|| Cell::styled_ascii(b' ', style));
+        self.content[start..].fill_with(blank);
     }
 
     pub fn resize(&mut self, area: Rect) {

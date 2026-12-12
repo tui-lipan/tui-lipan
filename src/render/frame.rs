@@ -113,11 +113,7 @@ impl<'a> Frame<'a> {
     pub(super) fn border_buffer(&mut self, area: Rect, style: Style) -> &mut Buffer {
         debug_assert_eq!(area.intersection(self.area()), area);
         match self.background {
-            Background::PendingReset => {
-                self.buffer.reset_graphics();
-                self.buffer
-                    .fill_outside(self.area().y, area, Style::default());
-            }
+            Background::PendingReset => self.buffer.reset_outside(area),
             Background::PendingRows { first, style } => {
                 self.buffer.fill_outside(first, area, style)
             }

@@ -1,4 +1,4 @@
-use crate::render::buffer::{Buffer, glyph_width};
+use crate::render::buffer::{Buffer, Cell};
 use crate::render::layout::Alignment;
 use crate::render::symbols::is_box_drawing_symbol;
 use crate::render::text::{Line, Span};
@@ -28,8 +28,7 @@ pub(crate) struct FrameRenderCtx {
 }
 
 struct BorderCellDraw<'a> {
-    symbol: &'a str,
-    width: u16,
+    glyph: Cell,
     gradient: Option<(i32, &'a [Color])>,
     style: crate::render::style::Style,
     clip: &'a ClipBounds,
@@ -507,10 +506,10 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, draw: &BorderCellDraw<'_>)
     let existing = buf.content[index].symbol();
     if draw.border_merge_mode != BorderMergeMode::Replace
         && is_box_drawing_symbol(existing)
-        && is_box_drawing_symbol(draw.symbol)
+        && is_box_drawing_symbol(draw.glyph.symbol())
     {
         let cell = &mut buf.content[index];
-        cell.merge_symbol(draw.symbol, draw.border_merge_mode);
+        cell.merge_symbol(draw.glyph.symbol(), draw.border_merge_mode);
         set_border_style(cell, draw.style);
         return;
     }
@@ -528,7 +527,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, draw: &BorderCellDraw<'_>)
     }
 
     let cell = &mut buf.content[index];
-    cell.set_symbol_width(draw.symbol, draw.width);
+    cell.copy_glyph_from(&draw.glyph);
     let style = match draw.gradient {
         Some((origin, colors)) => draw.style.fg(to_cell_color(colors[(x - origin) as usize])),
         None => draw.style,
@@ -633,8 +632,7 @@ fn draw_symbol_rect(
     let start_y = y.max(clip.min_y);
     let end_y = (y + h - 1).min(clip.max_y);
     let border_draw = BorderCellDraw {
-        symbol,
-        width: glyph_width(symbol),
+        glyph: Cell::new(symbol),
         gradient: None,
         style,
         clip,
@@ -973,10 +971,9 @@ fn render_border_frame(
     let left_preserve = merging && col_has_box_drawing(buf, left, top, bottom);
     let right_preserve = merging && col_has_box_drawing(buf, right, top, bottom);
     let gradient = prepare_border_gradient(props, (right - left + 1) as usize);
-    // A custom edge can be a whole grapheme. Measure it once for the run.
+    // A custom edge can be a whole grapheme. Prepare it once for the run.
     let border_draw = |symbol, preserve_titles| BorderCellDraw {
-        symbol,
-        width: glyph_width(symbol),
+        glyph: Cell::new(symbol),
         gradient: gradient.as_deref().map(|colors| (left, colors)),
         style: border_rstyle,
         clip: &clip,
