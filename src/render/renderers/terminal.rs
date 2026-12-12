@@ -1227,17 +1227,24 @@ pub(crate) fn render_terminal_node(
         .copy_feedback
         .and_then(|feedback| feedback.active_range(node_id));
     #[cfg(feature = "terminal-images")]
-    let image_occlusions_mark =
-        state
-            .images
-            .push_occlusions(crate::render::tree::terminal_image_layer_occlusions(
-                state.ctx.tree,
-                node_id,
-                state.content,
-            ));
-    // A layer inside an occlusion cannot paint over a visible image.
-    #[cfg(feature = "terminal-images")]
+    let image_occlusions_mark = if term.images.is_empty()
+        && (state.images.host_cell().is_some() || state.images.capturing_images())
     {
+        // An empty hosted pane can retire its last placement. Keep the owner
+        // transaction, but there are no pixels to clip against later layers.
+        // Native terminals still need a plan for future graphics-only updates.
+        state.images.begin_owner(node_id, true);
+        None
+    } else {
+        let mark =
+            state
+                .images
+                .push_occlusions(crate::render::tree::terminal_image_layer_occlusions(
+                    state.ctx.tree,
+                    node_id,
+                    state.content,
+                ));
+        // A layer inside an occlusion cannot paint over a visible image.
         let uncertain = crate::render::tree::terminal_uncertain_layers(
             state.ctx.tree,
             node_id,
@@ -1246,7 +1253,8 @@ pub(crate) fn render_terminal_node(
         );
         state.images.begin_owner(node_id, uncertain.is_empty());
         state.images.set_uncertain_layers(uncertain);
-    }
+        Some(mark)
+    };
     let f = &mut *state.f;
     render_terminal(
         f,
@@ -1272,7 +1280,9 @@ pub(crate) fn render_terminal_node(
     );
     #[cfg(feature = "terminal-images")]
     {
-        state.images.truncate_occlusions(image_occlusions_mark);
+        if let Some(mark) = image_occlusions_mark {
+            state.images.truncate_occlusions(mark);
+        }
         state.images.end_owner();
     }
 }

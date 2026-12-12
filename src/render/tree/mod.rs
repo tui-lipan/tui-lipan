@@ -2808,7 +2808,8 @@ fn clipped_layer_rect(tree: &NodeTree, id: NodeId) -> Rect {
 /// smaller than the renderer's; paddings inside a clipping node are left in.
 #[cfg(feature = "terminal-images")]
 fn layer_paint_geometry(tree: &NodeTree, id: NodeId) -> (Rect, Option<Rect>) {
-    let mut path = vec![id];
+    let mut path = smallvec::SmallVec::<[NodeId; 16]>::new();
+    path.push(id);
     let mut offset = RenderOffset::ZERO;
     // Portal content is painted separately. Its zero-sized placeholder and ancestors in the
     // normal tree neither move nor clip it; only ancestors within the overlay subtree do.
