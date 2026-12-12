@@ -108,9 +108,9 @@ changes. Capture-to-ANSI cases end at `3830a81`. Times are medians in µs.
 The pane test times a callback through presentation acknowledgement in a
 200×60 `HostedApp`. When one terminal requests a full repaint and its effects
 stay local, the renderer can limit damage to that pane. The sixteen-pane
-speedup was **6.70×** (95% interval 6.63–6.73). Rozi renders and captures the
-whole scene, so this optimization has little impact there. The composed list
-case also took 1.5% longer.
+speedup was **6.70×** (95% interval 6.63–6.73). The Rozi fixture above captures
+the whole scene, masking most of the benefit of local updates. The composed
+list case also took 1.5% longer in that run.
 
 Screen capture, output and Rozi use 200×60. Capturing a text terminal screen
 with images enabled fell from 36,002 allocation requests to 12,001. All 24
@@ -120,6 +120,59 @@ by size, from 0.5 µs at 80×24 to 1.2 µs at 400×120.
 Document updates dispatch prebuilt, progressively longer strings at 110×38
 with the view scrolled to the end. They exclude capture and discard eight
 warmups. The pane test discards the initial paint and 25 updates.
+
+## Live Rozi updates and list allocation
+
+The next run compared `5b48141` with `a89f5e2` in 12 paired blocks. Rozi
+(`e46f0942`) received terminal output messages in a prefilled 200×60 grid.
+Timing starts at message delivery and includes terminal parsing, updating
+the app, building the hosted frame and acknowledging presentation. Workers
+were disabled and resize replies simulated. IPC, capture and display are
+outside the measurement. Each process discarded setup and 25 warmups.
+
+| Hosted update | Before (µs) | After (µs) | After p95 (µs) |
+| --- | ---: | ---: | ---: |
+| Edit a row in one of four panes | 43.3 | 28.7 | 29.1 |
+| Edit a row in one of sixteen panes | 208.8 | 41.8 | 43.5 |
+| Edit a row in all sixteen panes | 687.2 | 175.6 | 183.4 |
+| Scroll all sixteen panes | 899.2 | 391.5 | 404.3 |
+| Scroll one of sixteen panes | 43.4 | 39.1 | 40.0 |
+| Scroll one of four panes | 73.3 | 74.9 | 78.1 |
+| Scroll a single full-size pane | 251.2 | 267.6 | 276.3 |
+
+Hosted text terminals now skip the search for overlapping layers when they
+have no images. Editing one pane out of sixteen was **5.00×** faster (95%
+interval 4.98–5.02). Scrolling a single full-size pane took 6.5% longer.
+The extra time fell in frame preparation and acknowledgement. Median damage
+stayed at 550 cells. In a separate comparison of `f09a5b9` with `5b48141`,
+the earlier pane damage optimization cut scrolling one pane out of sixteen
+from 861.9 to 43.7 µs in this same fixture.
+
+The list cases rebuild the items, dispatch a full update and capture an
+80×24 frame. Allocation requests were counted in separate runs.
+
+| List | Before (µs) | After (µs) | Requests before → after |
+| --- | ---: | ---: | ---: |
+| 500 numbered rows, wrapping enabled, descriptions fit | 276.7 | 155.7 | 8,565 → 5,063 |
+| 1,000 long descriptions wrapping across lines | 791.8 | 690.5 | 16,005 → 12,004 |
+| 1,000 composed rows | 1,781.8 | 1,640.3 | 33,883 → 27,499 |
+| 1,000 plain rows | 185.8 | 163.4 | 8,015 → 6,015 |
+
+Storing one span inline increased requested bytes by 13.5% for rows with
+multiple spans, although time fell from 258.2 to 247.0 µs. Requested bytes
+measure allocation traffic. Peak memory can differ. For unchanged plain
+items, `items_rc` took 5.85 µs per dispatch, up from 5.62 µs. Rebuilding the
+same items took 112.5 µs per dispatch. Both timings exclude capture.
+
+The earlier ASCII slowdown was reversed in a separate encoder comparison
+of `3830a81` and `4615201`. Comparing modifier flags together cut full
+200×60 ASCII capture-to-ANSI time from 36.1 to 28.9 µs. All 28 libvterm
+replays passed. The two builds produced identical pixels in 42 paired
+screenshots across Kitty and Ghostty under headless Sway.
+
+We kept 48-byte cells. A 40-byte prototype saved 16.7% in cell storage but
+increased reusable capture time from 45.1 to 48.7 µs. With concurrent memory
+copies on the sibling hardware thread it rose from 63.9 to 70.1 µs.
 
 ## Terminal grids
 
@@ -241,7 +294,7 @@ Pixel hashes matched for both states of all eight scenes.
 - The framework and grid suites ran separately on logical CPU 6. Each workload
   ran in 12 blocks, with a fresh process for each build per block. Workloads were
   shuffled with a fixed seed and each build occupied each position equally often.
-- Framework processes discarded 25 warmups, Rozi 20 and grid tests 32.
+- Framework processes discarded 25 warmups, Rozi whole-scene captures 20 and grid tests 32.
   Each then recorded 30–2,000 updates depending on workload. Tables use the
   median of process medians and the median of within-process p95s.
 - Paired time ratios use the median of within-block ratios. Percentile intervals
