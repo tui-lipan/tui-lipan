@@ -396,13 +396,18 @@ fn parse_blocks(
                 let alignments = parse_table_alignments(row1);
                 i += 2;
 
-                let mut rows = Vec::new();
+                let mut row_spans = Vec::new();
                 while i < lines.len() {
                     let row = lines[i].1.as_str();
                     if row.trim().is_empty() || !looks_like_table_row(row) {
                         break;
                     }
-                    rows.push(parse_table_cells(row));
+                    row_spans.push(
+                        parse_table_cells(row)
+                            .into_iter()
+                            .map(|cell| parse_inline(cell, fmt, styles, Style::default()).0)
+                            .collect(),
+                    );
                     i += 1;
                 }
 
@@ -410,15 +415,6 @@ fn parse_blocks(
                     .iter()
                     .map(|cell| parse_inline(cell, fmt, styles, styles.table_header_style).0)
                     .collect();
-                let row_spans: Vec<Vec<Vec<Span>>> = rows
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|cell| parse_inline(cell, fmt, styles, Style::default()).0)
-                            .collect()
-                    })
-                    .collect();
-
                 parsed.push(ParsedBlock {
                     kind: ParsedBlockKind::Table,
                     block: FormattedBlock::Table(FormattedTable {
@@ -707,6 +703,28 @@ fn parse_inline(
     styles: &DocumentStyles,
     base_style: Style,
 ) -> (Vec<Span>, Vec<FormattedLink>) {
+    // Plain labels and numbers are common in tables. Only bypass Markdown
+    // when the entire input must be a single literal text event. In particular
+    // leave escapes, entities, block markers and edge whitespace to the parser.
+    if text
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && !text.ends_with(' ')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b':' | b',' | b'/'))
+    {
+        return (
+            vec![Span {
+                content: Arc::from(text),
+                style: Style::default().patch(base_style),
+                row_style_policy: RowStylePolicy::Full,
+            }],
+            Vec::new(),
+        );
+    }
+
     let mut spans = Vec::new();
     let mut links = Vec::new();
 
@@ -714,12 +732,14 @@ fn parse_inline(
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
     let inline_prefix_len = if needs_inline_prefix(text) { 1 } else { 0 };
+    let prefixed;
     let inline_source = if inline_prefix_len == 0 {
-        text.into()
+        text
     } else {
-        format!("x{text}")
+        prefixed = format!("x{text}");
+        &prefixed
     };
-    let parser = Parser::new_ext(&inline_source, options);
+    let parser = Parser::new_ext(inline_source, options);
 
     let mut style_stack = vec![base_style];
     let mut byte_cursor = 0usize;
@@ -939,19 +959,15 @@ fn parse_heading(trimmed: &str) -> Option<(usize, &str)> {
 }
 
 fn is_horizontal_rule(trimmed: &str) -> bool {
-    let s = trimmed.replace(' ', "");
-    if s.len() < 3 {
+    let mut marks = trimmed.bytes().filter(|&b| b != b' ');
+    let Some(mark @ (b'-' | b'*' | b'_')) = marks.next() else {
         return false;
-    }
-    let bytes = s.as_bytes();
-    bytes.iter().all(|&b| b == b'-')
-        || bytes.iter().all(|&b| b == b'*')
-        || bytes.iter().all(|&b| b == b'_')
+    };
+    marks.next() == Some(mark) && marks.next() == Some(mark) && marks.all(|b| b == mark)
 }
 
 fn looks_like_table_row(line: &str) -> bool {
-    let t = line.trim();
-    t.contains('|') && parse_table_cells(t).len() >= 2
+    table_body(line).contains('|')
 }
 
 fn looks_like_table_separator(line: &str) -> bool {
@@ -966,14 +982,17 @@ fn looks_like_table_separator(line: &str) -> bool {
     })
 }
 
-fn parse_table_cells(line: &str) -> Vec<String> {
+fn table_body(line: &str) -> &str {
     let trimmed = line.trim();
-    let inner = trimmed
+    trimmed
         .strip_prefix('|')
         .unwrap_or(trimmed)
         .strip_suffix('|')
-        .unwrap_or(trimmed);
-    inner.split('|').map(|c| c.trim().to_string()).collect()
+        .unwrap_or(trimmed)
+}
+
+fn parse_table_cells(line: &str) -> Vec<&str> {
+    table_body(line).split('|').map(str::trim).collect()
 }
 
 fn parse_table_alignments(sep_line: &str) -> Vec<ColumnAlign> {

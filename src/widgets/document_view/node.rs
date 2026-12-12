@@ -1160,27 +1160,28 @@ fn merge_spans(spans: &mut Vec<Span>) {
     if spans.len() <= 1 {
         return;
     }
-    let mut merged = Vec::with_capacity(spans.len());
-    let mut drain = spans.drain(..);
-    let mut current = drain.next().unwrap();
-    for next in drain {
-        if current.style == next.style && current.row_style_policy == next.row_style_policy {
-            // Coalesce: concatenate content.
-            let mut combined = String::with_capacity(current.content.len() + next.content.len());
-            combined.push_str(&current.content);
-            combined.push_str(&next.content);
-            current = Span {
-                content: Arc::from(combined),
-                style: current.style,
-                row_style_policy: current.row_style_policy,
-            };
-        } else {
-            merged.push(current);
-            current = next;
+    // Compact in place. Join each run once, even when a highlighter emits
+    // hundreds of adjacent tokens in the same style.
+    let mut write = 0;
+    let mut start = 0;
+    while start < spans.len() {
+        let mut end = start + 1;
+        while end < spans.len()
+            && spans[start].style == spans[end].style
+            && spans[start].row_style_policy == spans[end].row_style_policy
+        {
+            end += 1;
         }
+        if end > start + 1 {
+            spans[start].content = Arc::from(spans_plain_text(&spans[start..end]));
+        }
+        if start != write {
+            spans.swap(start, write);
+        }
+        write += 1;
+        start = end;
     }
-    merged.push(current);
-    *spans = merged;
+    spans.truncate(write);
 }
 
 /// Apply span merging to all span vectors inside a visual line.
@@ -1254,7 +1255,7 @@ fn flatten_text_lines(
                             spans: wline,
                             indent_cols,
                             continuation: i > 0,
-                            links: shift_links(&links, indent_cols as usize),
+                            links: shift_links(links, indent_cols as usize),
                             wrap_gap,
                         }
                     },
@@ -1276,7 +1277,7 @@ fn flatten_text_lines(
                         spans: fl.spans.clone(),
                         indent_cols,
                         continuation: false,
-                        links: shift_links(&visual_links(fl), indent_bytes),
+                        links: shift_links(visual_links(fl), indent_bytes),
                         wrap_gap: None,
                     }
                 },
@@ -1409,7 +1410,7 @@ fn flatten_block(
                                         let anchor = extract_bg_anchor(&fl.spans);
                                         for (mut wline, links, wrap_gap) in wrap_spans_with_links(
                                             &spans,
-                                            &shift_links(&visual_links(fl), line_prefix_bytes),
+                                            &shift_links(visual_links(fl), line_prefix_bytes),
                                             first_budget,
                                             cont_budget,
                                         ) {
@@ -1432,7 +1433,7 @@ fn flatten_block(
                                                 spans,
                                                 depth: bq_depth,
                                                 links: shift_links(
-                                                    &visual_links(fl),
+                                                    visual_links(fl),
                                                     line_prefix_bytes,
                                                 ),
                                                 wrap_gap: None,
@@ -1444,7 +1445,7 @@ fn flatten_block(
                                     let wrapped = wrap_spans_with_links(
                                         &spans,
                                         &shift_links(
-                                            &visual_links(fl),
+                                            visual_links(fl),
                                             if li == 0 { prefix.len() } else { 0 },
                                         ),
                                         first_budget,
@@ -1467,7 +1468,7 @@ fn flatten_block(
                                                 spans: wline,
                                                 indent_cols: w_indent_cols,
                                                 continuation: li > 0 || wi > 0,
-                                                links: shift_links(&links, w_indent_cols as usize),
+                                                links: shift_links(links, w_indent_cols as usize),
                                                 wrap_gap,
                                             },
                                             source_line: fl.source_line,
@@ -1475,7 +1476,7 @@ fn flatten_block(
                                     }
                                 } else {
                                     let links = if li == 0 {
-                                        shift_links(&visual_links(fl), prefix.len())
+                                        shift_links(visual_links(fl), prefix.len())
                                     } else {
                                         visual_links(fl)
                                     };
@@ -1583,7 +1584,6 @@ fn flatten_table(
         .collect();
 
     let source = table.source_line_start;
-    let mut logical_row_index = 0usize;
 
     // Top border
     if table_outer_frame {
@@ -1599,58 +1599,51 @@ fn flatten_table(
         });
     }
 
-    // Header row
-    if !table.headers.is_empty() {
-        let cells: Vec<Vec<Span>> = (0..ncols)
-            .map(|i| {
-                let mut cell = table
-                    .headers
-                    .get(i)
-                    .cloned()
-                    .unwrap_or_else(|| vec![Span::new("")]);
-                // Apply header bold style
+    let header = (!table.headers.is_empty()).then_some(&table.headers);
+    for (row_index, row) in header.into_iter().chain(&table.rows).enumerate() {
+        let is_header = row_index == 0 && header.is_some();
+        let row_source = if is_header {
+            source
+        } else {
+            source
+                .saturating_add(row_index)
+                .saturating_add(usize::from(header.is_some()))
+        };
+        let mut full_cell_texts = Vec::with_capacity(ncols);
+        let mut wrapped_cells = Vec::with_capacity(ncols);
+        let mut row_line_count = 1;
+        for (i, &col_w) in widths.iter().enumerate() {
+            let mut cell = row.get(i).cloned().unwrap_or_else(|| vec![Span::new("")]);
+            if is_header {
                 for span in &mut cell {
                     span.style = doc_styles.table_header_style.patch(span.style);
                 }
-                cell
-            })
-            .collect();
-
-        let full_cell_texts: Vec<Arc<str>> = cells
-            .iter()
-            .map(|cell| Arc::from(spans_plain_text(cell)))
-            .collect();
-        let wrapped_cells: Vec<Vec<Vec<Span>>> = cells
-            .iter()
-            .zip(widths.iter())
-            .map(|(cell, &col_w)| {
-                if table_wrap {
-                    let content_w = col_w
-                        .saturating_sub(table_cell_padding.saturating_mul(2))
-                        .max(1);
-                    crate::utils::text::wrap_spans_for_budgets(cell, content_w, content_w)
-                } else {
-                    vec![cell.clone()]
-                }
-            })
-            .collect();
-        let row_line_count = wrapped_cells.iter().map(Vec::len).max().unwrap_or(1);
+            }
+            full_cell_texts.push(shared_span_text(&cell));
+            let budget = col_w.saturating_sub(pad2).max(1);
+            // A printable, single-span cell that fits needs neither slicing
+            // nor whitespace processing. Empty spans still need normal wrapping.
+            let fits = matches!(cell.as_slice(), [span] if !span.content.is_empty()
+                && span.content.len() <= usize::from(budget)
+                && crate::utils::spans::is_printable_ascii(&span.content));
+            let lines = if table_wrap && !fits {
+                crate::utils::text::wrap_spans_for_budgets(&cell, budget, budget)
+            } else {
+                vec![cell]
+            };
+            row_line_count = row_line_count.max(lines.len());
+            wrapped_cells.push(lines.into_iter());
+        }
 
         for row_line_index in 0..row_line_count {
-            let row_cells: Vec<Vec<Span>> = wrapped_cells
-                .iter()
-                .map(|wrapped| {
-                    wrapped
-                        .get(row_line_index)
-                        .cloned()
-                        .unwrap_or_else(|| vec![Span::new("")])
-                })
+            let row_cells: Vec<_> = wrapped_cells
+                .iter_mut()
+                .map(|wrapped| wrapped.next().unwrap_or_else(|| vec![Span::new("")]))
                 .collect();
-            let cell_line_texts: Vec<Arc<str>> = row_cells
+            let cell_line_texts = row_cells
                 .iter()
-                .map(|cell| Arc::from(spans_plain_text(cell)))
+                .map(|cell| shared_span_text(cell))
                 .collect();
-
             accum.out.push(DocumentVisualLine {
                 kind: VisualLineKind::TableRow {
                     cell_line_texts,
@@ -1659,89 +1652,7 @@ fn flatten_table(
                     alignments: aligns.clone(),
                     widths: widths.clone(),
                     table_id,
-                    row_index: logical_row_index,
-                    row_line_index,
-                    border_variant: table_border_variant,
-                    outer_frame: table_outer_frame,
-                    column_separators: table_column_separators,
-                    cell_padding: table_cell_padding,
-                },
-                source_line: source,
-            });
-        }
-        logical_row_index = logical_row_index.saturating_add(1);
-
-        // Mid border (between header and data)
-        if matches!(
-            table_row_separators,
-            super::TableRowSeparators::Header | super::TableRowSeparators::All
-        ) {
-            accum.out.push(DocumentVisualLine {
-                kind: VisualLineKind::TableBorder {
-                    kind: TableBorderKind::Mid,
-                    widths: widths.clone(),
-                    border_variant: table_border_variant,
-                    outer_frame: table_outer_frame,
-                    column_separators: table_column_separators,
-                },
-                source_line: source,
-            });
-        }
-    }
-
-    // Data rows
-    for (ri, row) in table.rows.iter().enumerate() {
-        let cells: Vec<Vec<Span>> = (0..ncols)
-            .map(|i| row.get(i).cloned().unwrap_or_else(|| vec![Span::new("")]))
-            .collect();
-        let full_cell_texts: Vec<Arc<str>> = cells
-            .iter()
-            .map(|cell| Arc::from(spans_plain_text(cell)))
-            .collect();
-        let wrapped_cells: Vec<Vec<Vec<Span>>> = cells
-            .iter()
-            .zip(widths.iter())
-            .map(|(cell, &col_w)| {
-                if table_wrap {
-                    let content_w = col_w
-                        .saturating_sub(table_cell_padding.saturating_mul(2))
-                        .max(1);
-                    crate::utils::text::wrap_spans_for_budgets(cell, content_w, content_w)
-                } else {
-                    vec![cell.clone()]
-                }
-            })
-            .collect();
-        let row_line_count = wrapped_cells.iter().map(Vec::len).max().unwrap_or(1);
-
-        let row_source = source
-            .saturating_add(ri)
-            .saturating_add(if table.headers.is_empty() { 0 } else { 2 });
-
-        for row_line_index in 0..row_line_count {
-            let row_cells: Vec<Vec<Span>> = wrapped_cells
-                .iter()
-                .map(|wrapped| {
-                    wrapped
-                        .get(row_line_index)
-                        .cloned()
-                        .unwrap_or_else(|| vec![Span::new("")])
-                })
-                .collect();
-            let cell_line_texts: Vec<Arc<str>> = row_cells
-                .iter()
-                .map(|cell| Arc::from(spans_plain_text(cell)))
-                .collect();
-
-            accum.out.push(DocumentVisualLine {
-                kind: VisualLineKind::TableRow {
-                    cell_line_texts,
-                    full_cell_texts: full_cell_texts.clone(),
-                    cells: row_cells,
-                    alignments: aligns.clone(),
-                    widths: widths.clone(),
-                    table_id,
-                    row_index: logical_row_index,
+                    row_index,
                     row_line_index,
                     border_variant: table_border_variant,
                     outer_frame: table_outer_frame,
@@ -1751,12 +1662,17 @@ fn flatten_table(
                 source_line: row_source,
             });
         }
-        logical_row_index = logical_row_index.saturating_add(1);
 
-        // Mid border between data rows
-        if matches!(table_row_separators, super::TableRowSeparators::All)
-            && ri + 1 < table.rows.len()
-        {
+        let separator = if is_header {
+            matches!(
+                table_row_separators,
+                super::TableRowSeparators::Header | super::TableRowSeparators::All
+            )
+        } else {
+            matches!(table_row_separators, super::TableRowSeparators::All)
+                && row_index + 1 < table.rows.len() + usize::from(header.is_some())
+        };
+        if separator {
             accum.out.push(DocumentVisualLine {
                 kind: VisualLineKind::TableBorder {
                     kind: TableBorderKind::Mid,
@@ -2202,6 +2118,13 @@ pub(crate) fn span_width(spans: &[Span]) -> u16 {
         .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()) as u16)
         .sum()
 }
+fn shared_span_text(spans: &[Span]) -> Arc<str> {
+    match spans {
+        [span] => Arc::clone(&span.content),
+        _ => Arc::from(spans_plain_text(spans)),
+    }
+}
+
 fn spans_plain_text(spans: &[Span]) -> String {
     spans.iter().map(|s| s.content.as_ref()).collect()
 }
@@ -2263,15 +2186,12 @@ fn wrap_spans_with_links(
         .collect()
 }
 
-fn shift_links(links: &[VisualLink], shift_bytes: usize) -> Vec<VisualLink> {
+fn shift_links(mut links: Vec<VisualLink>, shift_bytes: usize) -> Vec<VisualLink> {
+    for link in &mut links {
+        link.start = link.start.saturating_add(shift_bytes);
+        link.end = link.end.saturating_add(shift_bytes);
+    }
     links
-        .iter()
-        .map(|link| VisualLink {
-            start: link.start.saturating_add(shift_bytes),
-            end: link.end.saturating_add(shift_bytes),
-            ..link.clone()
-        })
-        .collect()
 }
 
 /// A formatted line's links, each knowing its whole extent before wrapping splits it into rows.
@@ -2306,7 +2226,16 @@ pub(crate) fn build_visual_text_index(
     let mut active_diagram_start: Option<(usize, usize)> = None;
 
     for (i, line) in lines.iter().enumerate() {
-        let text = visual_line_plain_text(line, hr_width);
+        let text = match &line.kind {
+            VisualLineKind::Text {
+                spans,
+                indent_cols: 0,
+                ..
+            }
+            | VisualLineKind::CodeLine { spans, .. }
+            | VisualLineKind::BlockQuoteLine { spans, .. } => shared_span_text(spans),
+            _ => Arc::from(visual_line_plain_text(line, hr_width)),
+        };
         let is_code_chrome = matches!(line.kind, VisualLineKind::CodeBlockChrome { .. });
         let is_diagram_row = matches!(line.kind, VisualLineKind::DiagramRow { .. });
         let is_diagram_continuation = is_diagram_row
@@ -2345,7 +2274,7 @@ pub(crate) fn build_visual_text_index(
         }
         line_starts.push(start);
         line_lengths.push(len);
-        line_texts.push(Arc::from(text));
+        line_texts.push(text);
     }
 
     (line_texts, line_starts, line_lengths, Arc::from(flat))
@@ -2417,7 +2346,7 @@ pub(crate) fn visual_line_plain_text(vline: &DocumentVisualLine, hr_width: u16) 
             out
         }
         VisualLineKind::TableRow {
-            cells,
+            cell_line_texts,
             alignments,
             widths,
             border_variant,
@@ -2431,13 +2360,12 @@ pub(crate) fn visual_line_plain_text(vline: &DocumentVisualLine, hr_width: u16) 
             if *outer_frame {
                 out.push_str(glyphs.left);
             }
-            for (i, (cell, &w)) in cells.iter().zip(widths.iter()).enumerate() {
+            for (i, (content, &w)) in cell_line_texts.iter().zip(widths.iter()).enumerate() {
                 let align = alignments
                     .get(i)
                     .copied()
                     .unwrap_or(super::ColumnAlign::Left);
-                let content: String = cell.iter().map(|s| s.content.as_ref()).collect();
-                let content_w = unicode_width::UnicodeWidthStr::width(content.as_str());
+                let content_w = unicode_width::UnicodeWidthStr::width(content.as_ref());
                 let content_col_w =
                     (w as usize).saturating_sub(cell_padding.saturating_mul(2) as usize);
                 let pad = content_col_w.saturating_sub(content_w);
@@ -2446,15 +2374,10 @@ pub(crate) fn visual_line_plain_text(vline: &DocumentVisualLine, hr_width: u16) 
                     super::ColumnAlign::Right => (pad, 0),
                     super::ColumnAlign::Center => (pad / 2, pad - pad / 2),
                 };
-                if *cell_padding > 0 {
-                    out.push_str(&" ".repeat(*cell_padding as usize));
-                }
-                out.push_str(&" ".repeat(lpad));
-                out.push_str(&content);
-                out.push_str(&" ".repeat(rpad));
-                if *cell_padding > 0 {
-                    out.push_str(&" ".repeat(*cell_padding as usize));
-                }
+                let padding = usize::from(*cell_padding);
+                out.extend(std::iter::repeat_n(' ', padding + lpad));
+                out.push_str(content);
+                out.extend(std::iter::repeat_n(' ', padding + rpad));
                 let has_next = i + 1 < widths.len();
                 if has_next && *column_separators {
                     out.push_str(glyphs.center);
