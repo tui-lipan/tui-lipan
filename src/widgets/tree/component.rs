@@ -698,8 +698,8 @@ fn build_item(entry: &TreeEntry<'_>, props: &TreeProps, max_depth: usize) -> Lis
     // the label so they keep reading as part of it.
     let tree_width = spans_width(&spans);
     let mut item = entry.node.item.clone();
-    spans.append(&mut item.spans);
-    item.spans = spans;
+    spans.extend(item.spans);
+    item.spans = spans.into();
     item.label_prefix_width = tree_width;
     item.extra_line_indent = item.extra_line_indent.saturating_add(tree_width);
     item.primary_max_label_width = item

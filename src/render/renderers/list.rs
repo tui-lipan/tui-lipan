@@ -1007,7 +1007,7 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
                 .saturating_sub(selection_right_symbol_width.min(u16::MAX as usize) as u16);
         }
 
-        if let Some(rule_style) = item.rule {
+        if let Some(&rule_style) = item.rule.as_deref() {
             let row_style = item_row_style;
             let rule_rs = to_cell_style(finalize_style(
                 row_style.patch(rule_style),
@@ -1047,8 +1047,8 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
                 label_spinner,
             ) = if sub_line == 0 {
                 (
-                    &item.spans,
-                    &item.description_spans,
+                    item.spans.as_slice(),
+                    item.description_spans.as_slice(),
                     item.style,
                     item.primary_selection_label,
                     item.primary_selection_description,
@@ -1070,8 +1070,8 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
             } else {
                 let line = &item.extra_lines[sub_line - 1];
                 (
-                    &line.spans,
-                    &line.description_spans,
+                    line.spans.as_slice(),
+                    line.description_spans.as_slice(),
                     line.style,
                     line.selection_label,
                     line.selection_description,

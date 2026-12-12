@@ -622,10 +622,10 @@ pub(crate) struct ListItemSemantic {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListItem {
     pub(crate) pointer_shape: Option<crate::PointerShape>,
-    pub(crate) spans: Vec<Span>,
+    pub(crate) spans: smallvec::SmallVec<[Span; 1]>,
     /// Width of tree chrome prepended to the label, before its spinner.
     pub(crate) label_prefix_width: u16,
-    pub(crate) description_spans: Vec<Span>,
+    pub(crate) description_spans: smallvec::SmallVec<[Span; 1]>,
     pub(crate) label_spinner: Option<ListItemSpinnerSlot>,
     pub(crate) label_spinner_position: ListSymbolPosition,
     pub(crate) description_spinner: Option<ListItemSpinnerSlot>,
@@ -658,7 +658,7 @@ pub struct ListItem {
     pub(crate) symbol_line: usize,
     /// When set, the row is drawn as a horizontal rule in this style with the label centered on
     /// it. See [`ListItem::divider`].
-    pub(crate) rule: Option<Style>,
+    pub(crate) rule: Option<Arc<Style>>,
     /// Element drawn in place of the label. See [`ListItem::content`].
     pub(crate) content: Option<ElementSlot>,
     pub(crate) content_height: u16,
@@ -983,7 +983,7 @@ impl ListItem {
     /// Draw this row as a horizontal rule in `style`, with its label centered on the rule. The
     /// label keeps its own span styles. Intended for [`ListItemRole::Header`] rows.
     pub fn rule(mut self, style: Style) -> Self {
-        self.rule = Some(style);
+        self.rule = Some(Arc::new(style));
         self
     }
 
@@ -998,7 +998,7 @@ impl ListItem {
             pointer_shape: None,
             spans: spans.into_iter().collect(),
             label_prefix_width: 0,
-            description_spans: Vec::new(),
+            description_spans: Default::default(),
             label_spinner: None,
             label_spinner_position: ListSymbolPosition::Left,
             description_spinner: None,
@@ -1074,7 +1074,7 @@ impl ListItem {
 
     /// Set description as plain text (creates a single unstyled span).
     pub fn description(mut self, text: impl Into<Arc<str>>) -> Self {
-        self.description_spans = vec![Span::new(text)];
+        self.description_spans = smallvec::smallvec![Span::new(text)];
         self
     }
 

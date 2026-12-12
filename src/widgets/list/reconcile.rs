@@ -332,7 +332,7 @@ pub(crate) fn wrap_right_lines_for_runtime(list: &List, inner_w: u16) -> Rc<[Lis
         return list.items.clone();
     }
 
-    if !list_has_wrap_markers(list) {
+    if !list.items.iter().any(has_wrap_markers) {
         return list.items.clone();
     }
 
@@ -347,36 +347,50 @@ pub(crate) fn wrap_right_lines_for_runtime(list: &List, inner_w: u16) -> Rc<[Lis
     };
 
     let columns = ListColumns::new(list);
-    let wrapped: Vec<ListItem> = list
-        .items
-        .iter()
-        .enumerate()
-        .map(|(idx, item)| {
-            wrap_item_right_lines(item, list, &columns, max_text_w, list.selected == Some(idx))
-        })
-        .collect();
-
-    wrapped.into()
+    // Keep the shared slice when wrapping fits. On the first split, copy it
+    // once and replace only the display fields of rows that need reflow.
+    let mut wrapped = list.items.clone();
+    for idx in 0..list.items.len() {
+        wrap_item_right_lines(&mut wrapped, idx, list, &columns, max_text_w);
+    }
+    wrapped
 }
 
-fn list_has_wrap_markers(list: &List) -> bool {
-    list.items.iter().any(|item| {
-        item.primary_wrap_label
-            || item.primary_wrap_description
-            || item
-                .extra_lines
-                .iter()
-                .any(|line| line.wrap_label || line.wrap_description)
-    })
+fn has_wrap_markers(item: &ListItem) -> bool {
+    item.primary_wrap_label
+        || item.primary_wrap_description
+        || item
+            .extra_lines
+            .iter()
+            .any(|line| line.wrap_label || line.wrap_description)
+}
+
+// An intact single ASCII span needs neither segmentation nor style merging.
+// Empty spans still go through the wrapper, which removes them.
+fn fits_first_line(spans: &[Span], budget: u16) -> bool {
+    match spans {
+        [] => true,
+        [span] => {
+            !span.content.is_empty()
+                && span.content.len() <= usize::from(budget)
+                && span.content.is_ascii()
+        }
+        _ => false,
+    }
 }
 
 fn wrap_item_right_lines(
-    item: &ListItem,
+    wrapped: &mut Rc<[ListItem]>,
+    idx: usize,
     list: &List,
     columns: &ListColumns,
     max_text_w: u16,
-    is_selected: bool,
-) -> ListItem {
+) {
+    let item = &list.items[idx];
+    if !has_wrap_markers(item) {
+        return;
+    }
+    let is_selected = list.selected == Some(idx);
     let row_padding = if matches!(item.role, crate::widgets::ListItemRole::Header) {
         list.header_horizontal_padding
     } else {
@@ -398,8 +412,8 @@ fn wrap_item_right_lines(
 
     let mut wrapped_lines = Vec::new();
 
-    let mut primary_spans = item.spans.clone();
-    let mut primary_description_spans = item.description_spans.clone();
+    let mut wrapped_label = None;
+    let mut wrapped_description = None;
 
     let budget_for_original_line = |line_no: usize, prefix_or_indent_width: u16| {
         let mut budget = common_budget.saturating_sub(prefix_or_indent_width);
@@ -413,18 +427,18 @@ fn wrap_item_right_lines(
 
     let primary_first_budget = budget_for_original_line(0, prefix_width);
 
-    if item.primary_wrap_label && primary_description_spans.is_empty() {
+    if item.primary_wrap_label && item.description_spans.is_empty() {
         let label_spinner_w = item
             .label_spinner
             .as_ref()
             .map_or(0, |spinner| spinner.anchored_width(true));
-        let (first, rest) = split_for_wrap(
-            &primary_spans,
-            primary_first_budget.saturating_sub(label_spinner_w),
-            primary_cont_budget,
-        );
+        let budget = primary_first_budget.saturating_sub(label_spinner_w);
+        if item.extra_lines.is_empty() && fits_first_line(&item.spans, budget) {
+            return;
+        }
+        let (first, rest) = split_for_wrap(&item.spans, budget, primary_cont_budget);
         let rest_count = rest.len();
-        primary_spans = first;
+        wrapped_label = Some(first);
         if original_symbol_line > 0 {
             symbol_line = symbol_line.saturating_add(rest_count);
         }
@@ -447,7 +461,8 @@ fn wrap_item_right_lines(
     }
 
     if item.primary_wrap_description {
-        let left_w = spans_width(&primary_spans) as u16;
+        let primary_spans = wrapped_label.as_deref().unwrap_or(&item.spans);
+        let left_w = spans_width(primary_spans) as u16;
         let spinner_w = item
             .description_spinner
             .as_ref()
@@ -457,18 +472,23 @@ fn wrap_item_right_lines(
             }));
         let gap = description_gap_width(
             item.primary_description_gap,
-            &primary_spans,
+            primary_spans,
             item.label_spinner.is_some(),
         );
         let first_budget = primary_first_budget
             .saturating_sub(left_w)
             .saturating_sub(spinner_w)
             .saturating_sub(gap);
-        let cont_budget = primary_cont_budget;
+        if wrapped_label.is_none()
+            && item.extra_lines.is_empty()
+            && fits_first_line(&item.description_spans, first_budget)
+        {
+            return;
+        }
         let (first, rest) =
-            split_description_for_wrap(&primary_description_spans, first_budget, cont_budget);
+            split_description_for_wrap(&item.description_spans, first_budget, primary_cont_budget);
         let rest_count = rest.len();
-        primary_description_spans = first;
+        wrapped_description = Some(first);
         if original_symbol_line > 0 {
             symbol_line = symbol_line.saturating_add(rest_count);
         }
@@ -490,36 +510,6 @@ fn wrap_item_right_lines(
             );
         }
     }
-
-    let mut out = ListItem::from_spans(primary_spans)
-        .description_spans(primary_description_spans)
-        .style(item.style)
-        .role(item.role)
-        .active(item.active)
-        .primary_selection_label(item.primary_selection_label)
-        .primary_selection_description(item.primary_selection_description)
-        .primary_hover_label(item.primary_hover_label)
-        .primary_hover_description(item.primary_hover_description)
-        .primary_truncate_description_first(item.primary_truncate_description_first)
-        .primary_description_truncation(item.primary_description_truncation)
-        .primary_description_gap(item.primary_description_gap)
-        .primary_wrap_label(false)
-        .primary_wrap_description(false)
-        .symbol_line(symbol_line);
-    out.status = item.status.clone();
-    out.prefix = item.prefix.clone();
-    out.prefix_kind = item.prefix_kind.clone();
-    out.prefix_style = item.prefix_style;
-    out.extra_line_indent = extra_line_indent;
-    out.label_prefix_width = item.label_prefix_width;
-    out.gutter = item.gutter.clone();
-    out.gutter_line = gutter_line;
-    out.description_spinner = item.description_spinner.clone();
-    out.description_spinner_position = item.description_spinner_position;
-    out.label_spinner = item.label_spinner.clone();
-    out.label_spinner_position = item.label_spinner_position;
-    out.effects = item.effects.clone();
-    out.semantic = item.semantic.clone();
 
     for (extra_idx, line) in item.extra_lines.iter().enumerate() {
         let original_line_no = extra_idx + 1;
@@ -631,9 +621,19 @@ fn wrap_item_right_lines(
         }
     }
 
-    out.symbol_line(symbol_line)
-        .gutter_line(gutter_line)
-        .lines(wrapped_lines)
+    let out = &mut Rc::make_mut(wrapped)[idx];
+    if let Some(spans) = wrapped_label {
+        out.spans = spans.into();
+    }
+    if let Some(spans) = wrapped_description {
+        out.description_spans = spans.into();
+    }
+    out.primary_wrap_label = false;
+    out.primary_wrap_description = false;
+    out.extra_line_indent = extra_line_indent;
+    out.symbol_line = symbol_line;
+    out.gutter_line = gutter_line;
+    out.extra_lines = wrapped_lines;
 }
 
 /// Continuation lines drop the spinners: they belong to the first visual line of a
@@ -711,11 +711,16 @@ mod tests {
     #[test]
     fn wrap_right_lines_uses_runtime_inner_width() {
         let list = List::new().items([ListItem::new("Label")
+            .disabled(true)
             .description_spans([Span::new(" DescLong")])
             .primary_wrap_description(true)]);
 
         let wrapped = wrap_right_lines_for_runtime(&list, 8);
         assert_eq!(wrapped.len(), 1);
+        assert!(
+            !wrapped[0].is_selectable(),
+            "wrapping must keep disabled rows disabled"
+        );
         assert!(!wrapped[0].description_spans.is_empty());
         assert!(!wrapped[0].extra_lines.is_empty());
     }

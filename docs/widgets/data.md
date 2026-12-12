@@ -4,6 +4,11 @@
 
 Selectable list of items with optional headers, spacers, prefixes, left gutters, and scrollbar.
 
+When moving the selection through unchanged rows, keep an `Rc<[ListItem]>` in
+component state and pass `.items_rc(rows.clone())` to each view. Rebuild the
+slice when the row data changes. This avoids constructing every label and
+description on each keypress. Composed rows still build their widget wrappers.
+
 In `PointerMode::Interactive`, actionable list and table rows use a pointing hand. List-backed
 `Tree`, `FileTree`, and `SearchPalette` rows share that behavior. `ListItem::pointer_shape(shape)`
 overrides one row's semantic pointer without changing keyboard selection. For example,
@@ -17,7 +22,8 @@ State-style setters use [StyleSlot semantics](../styling.md#state-style-slots):
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `items` | `impl Iterator<Item = ListItem>` | List items |
+| `items` | `impl IntoIterator<Item = ListItem>` | List items |
+| `items_rc` | `Rc<[ListItem]>` | Reuse an existing slice of rows |
 | `selected` | `Option<usize>` | Selected index; pass `None` for no current row (no selection highlight). Bare integers still work (`list.selected(0)`) |
 | `scroll_keys` | `bool` | Enable keyboard scroll keys; Ctrl, Alt, and Super chords are left to the app |
 | `navigation_wrap` | `bool` | Wrap Up/Down at the first and last selectable rows (default: `false`). Page/Home/End still stop at the ends. |
