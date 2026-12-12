@@ -1459,17 +1459,6 @@ pub(crate) fn reserved_symbol_width_for_items(
         .min(u16::MAX as usize) as u16
 }
 
-pub(crate) fn reserved_symbol_width(list: &List) -> u16 {
-    reserved_symbol_width_for_items(
-        &list.items,
-        list.symbol_column,
-        list.active_symbol_position,
-        list.active_symbol.as_deref(),
-        list.selection_symbol.as_deref(),
-        list.unselected_symbol.as_deref(),
-    )
-}
-
 pub(crate) struct ListSymbolWidthCtx<'a> {
     pub active_symbol_position: ListSymbolPosition,
     pub active_symbol: Option<&'a str>,
@@ -1513,20 +1502,6 @@ pub(crate) fn item_symbol_width_for_reserved(
     unselected_symbol
         .map(|symbol| UnicodeWidthStr::width(symbol).min(u16::MAX as usize) as u16)
         .unwrap_or(reserved)
-}
-
-pub(crate) fn item_symbol_width(list: &List, item: &ListItem, is_selected: bool) -> u16 {
-    item_symbol_width_for_reserved(
-        reserved_symbol_width(list),
-        item,
-        is_selected,
-        ListSymbolWidthCtx {
-            active_symbol_position: list.active_symbol_position,
-            active_symbol: list.active_symbol.as_deref(),
-            selection_symbol: list.selection_symbol.as_deref(),
-            unselected_symbol: list.unselected_symbol.as_deref(),
-        },
-    )
 }
 
 pub(crate) fn item_active_right_symbol_width(list: &List, item: &ListItem) -> u16 {
@@ -1585,59 +1560,93 @@ pub(crate) fn reserved_gutter_width_for_items(
     }
 }
 
-pub(crate) fn reserved_gutter_width(list: &List) -> u16 {
-    reserved_gutter_width_for_items(&list.items, list.gutter_gap, list.gutter_for_non_selectable)
+/// Shared by every row in one measurement or wrapping pass. Derive these
+/// widths from the current items once, including rows outside the viewport.
+struct ListColumns {
+    symbol: u16,
+    gutter: u16,
+    numbered_prefix: u16,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListLeadingMetrics {
+struct ListLeadingMetrics {
     pub symbol_width: u16,
     pub gutter_width: u16,
     pub active_right_symbol_width: u16,
     pub selection_right_symbol_width: u16,
+    pub prefix_width: usize,
+    pub extra_line_indent: u16,
 }
 
-pub(crate) fn leading_metrics(
-    list: &List,
-    item: &ListItem,
-    is_selected: bool,
-) -> ListLeadingMetrics {
-    ListLeadingMetrics {
-        symbol_width: item_symbol_width(list, item, is_selected),
-        gutter_width: if item_uses_gutter(item, list.gutter_for_non_selectable) {
-            reserved_gutter_width(list)
-        } else {
-            0
-        },
-        active_right_symbol_width: item_active_right_symbol_width(list, item),
-        selection_right_symbol_width: item_selection_right_symbol_width(list, item, is_selected),
+impl ListColumns {
+    fn new(list: &List) -> Self {
+        Self {
+            symbol: reserved_symbol_width_for_items(
+                &list.items,
+                list.symbol_column,
+                list.active_symbol_position,
+                list.active_symbol.as_deref(),
+                list.selection_symbol.as_deref(),
+                list.unselected_symbol.as_deref(),
+            ),
+            gutter: reserved_gutter_width_for_items(
+                &list.items,
+                list.gutter_gap,
+                list.gutter_for_non_selectable,
+            ),
+            numbered_prefix: max_numbered_prefix_width_for_items(&list.items),
+        }
+    }
+
+    fn leading_metrics(
+        &self,
+        list: &List,
+        item: &ListItem,
+        is_selected: bool,
+    ) -> ListLeadingMetrics {
+        ListLeadingMetrics {
+            symbol_width: item_symbol_width_for_reserved(
+                self.symbol,
+                item,
+                is_selected,
+                ListSymbolWidthCtx {
+                    active_symbol_position: list.active_symbol_position,
+                    active_symbol: list.active_symbol.as_deref(),
+                    selection_symbol: list.selection_symbol.as_deref(),
+                    unselected_symbol: list.unselected_symbol.as_deref(),
+                },
+            ),
+            gutter_width: if item_uses_gutter(item, list.gutter_for_non_selectable) {
+                self.gutter
+            } else {
+                0
+            },
+            active_right_symbol_width: item_active_right_symbol_width(list, item),
+            selection_right_symbol_width: item_selection_right_symbol_width(
+                list,
+                item,
+                is_selected,
+            ),
+            prefix_width: match item.prefix_kind {
+                ListItemPrefixKind::Numbered(_) => usize::from(self.numbered_prefix),
+                ListItemPrefixKind::Plain => {
+                    item.prefix.as_deref().map_or(0, UnicodeWidthStr::width)
+                }
+            },
+            extra_line_indent: effective_extra_line_indent_for_width(item, self.numbered_prefix),
+        }
     }
 }
 
-pub(crate) fn max_numbered_prefix_width(list: &List) -> u16 {
-    list.items
-        .iter()
-        .filter_map(|item| match item.prefix_kind {
-            ListItemPrefixKind::Numbered(n) => Some(n),
-            ListItemPrefixKind::Plain => None,
-        })
-        .map(|n| UnicodeWidthStr::width(format!("{n}. ").as_str()))
-        .max()
-        .unwrap_or(0)
-        .min(u16::MAX as usize) as u16
-}
-
 pub(crate) fn max_numbered_prefix_width_for_items(items: &[ListItem]) -> u16 {
+    // Decimal digits and the trailing ". " each take one cell.
     items
         .iter()
         .filter_map(|item| match item.prefix_kind {
             ListItemPrefixKind::Numbered(n) => Some(n),
             ListItemPrefixKind::Plain => None,
         })
-        .map(|n| UnicodeWidthStr::width(format!("{n}. ").as_str()))
         .max()
-        .unwrap_or(0)
-        .min(u16::MAX as usize) as u16
+        .map_or(0, |n| n.max(1).ilog10() as u16 + 3)
 }
 
 pub(crate) fn effective_prefix_for_width<'a>(
@@ -1645,16 +1654,10 @@ pub(crate) fn effective_prefix_for_width<'a>(
     numbered_prefix_width: u16,
 ) -> Option<std::borrow::Cow<'a, str>> {
     match (&item.prefix, &item.prefix_kind) {
-        (Some(prefix), ListItemPrefixKind::Numbered(n)) => {
-            let target_width = numbered_prefix_width as usize;
-            let text = format!("{n}. ");
-            let width = UnicodeWidthStr::width(text.as_str());
-            if target_width > width {
-                Some(std::borrow::Cow::Owned(format!(
-                    "{}{}",
-                    " ".repeat(target_width - width),
-                    text
-                )))
+        (Some(prefix), ListItemPrefixKind::Numbered(_)) => {
+            let target_width = usize::from(numbered_prefix_width);
+            if target_width > prefix.len() {
+                Some(std::borrow::Cow::Owned(format!("{prefix:>target_width$}")))
             } else {
                 Some(std::borrow::Cow::Borrowed(prefix.as_ref()))
             }
@@ -1676,17 +1679,6 @@ pub(crate) fn effective_extra_line_indent_for_width(
         }
         ListItemPrefixKind::Plain => item.extra_line_indent,
     }
-}
-
-pub(crate) fn effective_prefix<'a>(
-    list: &List,
-    item: &'a ListItem,
-) -> Option<std::borrow::Cow<'a, str>> {
-    effective_prefix_for_width(item, max_numbered_prefix_width(list))
-}
-
-pub(crate) fn effective_extra_line_indent(list: &List, item: &ListItem) -> u16 {
-    effective_extra_line_indent_for_width(item, max_numbered_prefix_width(list))
 }
 
 /// A vertically scrolling list.

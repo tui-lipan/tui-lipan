@@ -1,8 +1,8 @@
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::Rect;
 use crate::style::Span;
+use crate::widgets::list::ListColumns;
 use crate::widgets::list::layout::measure_list;
-use crate::widgets::list::{effective_extra_line_indent, effective_prefix, leading_metrics};
 use crate::widgets::{List, ListItem, ListItemLine};
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -12,15 +12,16 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
     let auto_width = matches!(list.width, crate::style::Length::Auto);
     let auto_height = matches!(list.height, crate::style::Length::Auto);
 
-    let (w, h) = if auto_width || auto_height {
-        if auto_height {
-            let mut measured = list.clone();
-            let inner_for_wrap = rect.inner(list.border, list.padding);
-            measured.items = wrap_right_lines_for_runtime(list, inner_for_wrap.w);
-            measure_list(&measured)
-        } else {
-            measure_list(list)
-        }
+    let original_inner_w = rect.inner(list.border, list.padding).w;
+    let mut measured_items = None;
+    let (w, h) = if auto_height {
+        let mut measured = list.clone();
+        measured.items = wrap_right_lines_for_runtime(list, original_inner_w);
+        let size = measure_list(&measured);
+        measured_items = Some(measured.items);
+        size
+    } else if auto_width {
+        measure_list(list)
     } else {
         (0, 0)
     };
@@ -52,7 +53,9 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
             };
 
         let inner = rect.inner(list.border, list.padding);
-        let wrapped_items = wrap_right_lines_for_runtime(list, inner.w);
+        let wrapped_items = measured_items
+            .filter(|_| inner.w == original_inner_w)
+            .unwrap_or_else(|| wrap_right_lines_for_runtime(list, inner.w));
         let len = wrapped_items.len();
         let selected = list
             .selected
@@ -343,12 +346,13 @@ pub(crate) fn wrap_right_lines_for_runtime(list: &List, inner_w: u16) -> Rc<[Lis
         inner_w
     };
 
+    let columns = ListColumns::new(list);
     let wrapped: Vec<ListItem> = list
         .items
         .iter()
         .enumerate()
         .map(|(idx, item)| {
-            wrap_item_right_lines(item, list, max_text_w, list.selected == Some(idx))
+            wrap_item_right_lines(item, list, &columns, max_text_w, list.selected == Some(idx))
         })
         .collect();
 
@@ -369,6 +373,7 @@ fn list_has_wrap_markers(list: &List) -> bool {
 fn wrap_item_right_lines(
     item: &ListItem,
     list: &List,
+    columns: &ListColumns,
     max_text_w: u16,
     is_selected: bool,
 ) -> ListItem {
@@ -377,12 +382,9 @@ fn wrap_item_right_lines(
     } else {
         list.item_horizontal_padding
     };
-    let leading = leading_metrics(list, item, is_selected);
-    let prefix_width = effective_prefix(list, item)
-        .as_ref()
-        .map(|p| UnicodeWidthStr::width(p.as_ref()) as u16)
-        .unwrap_or(0);
-    let extra_line_indent = effective_extra_line_indent(list, item);
+    let leading = columns.leading_metrics(list, item, is_selected);
+    let prefix_width = leading.prefix_width as u16;
+    let extra_line_indent = leading.extra_line_indent;
     let common_budget = max_text_w
         .saturating_sub(leading.symbol_width)
         .saturating_sub(leading.gutter_width)
