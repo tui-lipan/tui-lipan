@@ -39,7 +39,7 @@ use crate::backend::image_support;
 use crate::backend::shared_frame::{self, SharedFrame};
 use crate::host::PixelSize;
 #[cfg(feature = "terminal-images")]
-use crate::render::buffer::Output;
+use crate::render::buffer::{Cell, Output};
 use crate::render::common::{BackdropBackgroundEffect, to_buffer_rect, to_cell_style};
 use crate::render::layout::Alignment;
 use crate::render::layout::Size;
@@ -1305,34 +1305,28 @@ fn kitty_upload_in_symbol(symbol: &str) -> Option<Arc<KittyUpload>> {
 }
 
 #[cfg(feature = "terminal-images")]
-fn kitty_cell_with_upload<'a>(
-    cell: &'a crate::render::buffer::Cell,
-    upload: &KittyUpload,
-    already_sent: bool,
-) -> std::borrow::Cow<'a, crate::render::buffer::Cell> {
+fn stage_kitty_upload(cell: &mut Cell, upload: &KittyUpload, already_sent: bool) {
     let Ok(sequence) = upload.transmit.lock() else {
-        return std::borrow::Cow::Borrowed(cell);
+        return;
     };
     let Some(sequence) = sequence.as_ref() else {
-        return std::borrow::Cow::Borrowed(cell);
+        return;
     };
     let symbol = match (already_sent, cell.symbol().strip_prefix(sequence)) {
         (true, Some(rest)) => rest.to_owned(),
         (false, None) => format!("{sequence}{}", cell.symbol()),
-        _ => return std::borrow::Cow::Borrowed(cell),
+        _ => return,
     };
-    let mut cell = cell.clone();
     cell.replace_glyph(&symbol);
-    std::borrow::Cow::Owned(cell)
 }
 
 #[cfg(feature = "terminal-images")]
-fn prepare_placed_cell<'a>(
+fn prepare_placed_cell(
     anchor: (u16, u16),
-    cell: &'a crate::render::buffer::Cell,
+    cell: &mut Cell,
     uploads: &mut Vec<Arc<KittyUpload>>,
     placements_out: &mut Vec<KittyPlacement>,
-) -> std::borrow::Cow<'a, crate::render::buffer::Cell> {
+) {
     let mut symbol = cell.symbol().to_owned();
     let commands: HashSet<_> = cell
         .symbol()
@@ -1372,14 +1366,12 @@ fn prepare_placed_cell<'a>(
         }
     });
     symbol.insert_str(0, &transmissions);
-    let mut cell = cell.clone();
     cell.replace_glyph(&symbol);
-    std::borrow::Cow::Owned(cell)
 }
 
 #[cfg(feature = "terminal-images")]
 fn renew_kitty_uploads(
-    cells: &mut [(u16, u16, std::borrow::Cow<'_, crate::render::buffer::Cell>)],
+    commands: &mut [(usize, Cell)],
     uploads: &[Arc<KittyUpload>],
     known: &HostKittyUploads,
 ) -> std::io::Result<()> {
@@ -1387,7 +1379,7 @@ fn renew_kitty_uploads(
     // including after draw itself failed, and replace the escape only in this outgoing diff.
     for upload in uploads {
         if known.contains(upload) {
-            remove_upload_sequence(cells, upload);
+            remove_upload_sequence(commands, upload);
             continue;
         }
         upload.reused.store(false, Ordering::Relaxed);
@@ -1402,10 +1394,10 @@ fn renew_kitty_uploads(
             continue;
         };
         if *original != sequence {
-            for (_, _, cell) in cells.iter_mut() {
+            for (_, cell) in commands.iter_mut() {
                 if cell.symbol().contains(original) {
                     let symbol = cell.symbol().replace(original, &sequence);
-                    cell.to_mut().replace_glyph(&symbol);
+                    cell.replace_glyph(&symbol);
                 }
             }
         }
@@ -1414,10 +1406,7 @@ fn renew_kitty_uploads(
 }
 
 #[cfg(feature = "terminal-images")]
-fn remove_upload_sequence(
-    cells: &mut [(u16, u16, std::borrow::Cow<'_, crate::render::buffer::Cell>)],
-    upload: &KittyUpload,
-) {
+fn remove_upload_sequence(commands: &mut [(usize, Cell)], upload: &KittyUpload) {
     upload.reused.store(true, Ordering::Relaxed);
     let sequence = upload
         .transmit
@@ -1426,10 +1415,10 @@ fn remove_upload_sequence(
     let Some(sequence) = sequence.as_ref() else {
         return;
     };
-    for (_, _, cell) in cells {
+    for (_, cell) in commands {
         if cell.symbol().contains(sequence) {
             let symbol = cell.symbol().replace(sequence, "");
-            cell.to_mut().replace_glyph(&symbol);
+            cell.replace_glyph(&symbol);
         }
     }
 }
@@ -1510,30 +1499,30 @@ fn prepare_kitty_cells<'a>(
 ) -> std::io::Result<PreparedKittyDraw<'a>> {
     let mut uploads = Vec::new();
     let mut placements = Vec::new();
-    let mut cells: Vec<_> = content
-        .map(|(x, y, cell)| {
-            let symbol = cell.symbol();
-            if symbol.contains("\x1b_Ga=p,") {
-                return (
-                    x,
-                    y,
-                    prepare_placed_cell((x, y), cell, &mut uploads, &mut placements),
-                );
+    let mut cells = Vec::with_capacity(content.size_hint().0);
+    let mut commands = Vec::new();
+    for (x, y, cell) in content {
+        // Only escapes can carry an upload, placement or placeholder. Keep
+        // text borrowed even when thousands of cells share a diff with one image.
+        if cell.ascii().is_none() && cell.symbol().as_bytes().contains(&0x1b) {
+            let mut command = cell.clone();
+            if cell.symbol().contains("\x1b_Ga=p,") {
+                prepare_placed_cell((x, y), &mut command, &mut uploads, &mut placements);
+            } else if let Some(upload) = kitty_upload_in_symbol(cell.symbol()) {
+                let already_sent = uploads.iter().any(|entry| Arc::ptr_eq(entry, &upload));
+                stage_kitty_upload(&mut command, &upload, already_sent);
+                if !already_sent {
+                    uploads.push(upload);
+                }
             }
-            let Some(upload) = kitty_upload_in_symbol(symbol) else {
-                return (x, y, std::borrow::Cow::Borrowed(cell));
-            };
-            let already_sent = uploads.iter().any(|entry| Arc::ptr_eq(entry, &upload));
-            let cell = kitty_cell_with_upload(cell, &upload, already_sent);
-            if !already_sent {
-                uploads.push(upload);
-            }
-            (x, y, cell)
-        })
-        .collect();
-    renew_kitty_uploads(&mut cells, &uploads, known)?;
+            commands.push((cells.len(), command));
+        }
+        cells.push((x, y, cell));
+    }
+    renew_kitty_uploads(&mut commands, &uploads, known)?;
     Ok(PreparedKittyDraw {
         cells,
+        commands,
         uploads,
         placements,
         restored_placements: Vec::new(),
@@ -1544,8 +1533,27 @@ fn prepare_kitty_cells<'a>(
 pub(crate) struct PreparedKittyDraw<'a> {
     pub(crate) restored_placements: Vec<String>,
     placements: Vec<KittyPlacement>,
-    pub(crate) cells: Vec<(u16, u16, std::borrow::Cow<'a, crate::render::buffer::Cell>)>,
+    cells: Vec<(u16, u16, &'a Cell)>,
+    // Sorted by write index, since direct draws can revisit a coordinate.
+    commands: Vec<(usize, Cell)>,
     pub(crate) uploads: Vec<Arc<KittyUpload>>,
+}
+
+#[cfg(feature = "terminal-images")]
+impl PreparedKittyDraw<'_> {
+    fn command_index(&self, write: usize) -> Option<usize> {
+        self.commands.binary_search_by_key(&write, |&(i, _)| i).ok()
+    }
+
+    /// Apply the sparse edits only after scene reconciliation has finished.
+    pub(crate) fn take_cells(&mut self) -> Vec<(u16, u16, &Cell)> {
+        let original = std::mem::take(&mut self.cells);
+        let mut cells: Vec<(u16, u16, &Cell)> = original;
+        for (i, command) in &self.commands {
+            cells[*i].2 = command;
+        }
+        cells
+    }
 }
 
 #[cfg(feature = "terminal-images")]
@@ -4709,10 +4717,11 @@ mod tests {
             .draw(|frame| encoded.render(frame, frame.area(), &mut paint))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        let PreparedKittyDraw { cells, uploads, .. } = HostKittyUploads::default()
+        let mut prepared = HostKittyUploads::default()
             .prepare([(0, 1, &buffer[(0, 1)]), (0, 0, &buffer[(0, 0)])].into_iter())
             .unwrap();
-        assert_eq!(uploads.len(), 1);
+        assert_eq!(prepared.uploads.len(), 1);
+        let cells = prepared.take_cells();
         assert!(cells[0].2.symbol().starts_with("\x1b_G"));
         assert!(!cells[1].2.symbol().contains("\x1b_G"));
         begin_kitty_frame();

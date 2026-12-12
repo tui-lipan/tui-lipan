@@ -271,7 +271,9 @@ fn surviving_placements(
             .values()
             .flatten()
             .filter(|placement| match anchors.get(&placement.anchor) {
-                Some(&(_, last)) => draw.cells[last].2.symbol().contains(&placement.command),
+                Some(&(_, last)) => draw
+                    .command_index(last)
+                    .is_some_and(|i| draw.commands[i].1.symbol().contains(&placement.command)),
                 None => active.get(&placement.delete).is_some_and(|old| {
                     old.anchor == placement.anchor && old.command == placement.command
                 }),
@@ -391,10 +393,11 @@ fn suppress_unchanged(
                 old.anchor == placement.anchor && old.command == placement.command
             })
             && let Some(&(index, _)) = anchors.get(&placement.anchor)
+            && let Some(i) = draw.command_index(index)
         {
-            let (_, _, cell) = &mut draw.cells[index];
+            let cell = &mut draw.commands[i].1;
             let symbol = cell.symbol().replace(&placement.command, "");
-            cell.to_mut().replace_glyph(&symbol);
+            cell.replace_glyph(&symbol);
         }
     }
 }

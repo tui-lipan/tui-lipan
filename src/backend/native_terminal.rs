@@ -737,10 +737,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 }
                 draw_cells(
                     &mut self.writer,
-                    prepared
-                        .cells
-                        .iter()
-                        .map(|(x, y, cell)| (*x, *y, cell.as_ref())),
+                    prepared.take_cells().into_iter(),
                     self.default_background,
                 )?;
                 for command in &prepared.restored_placements {
