@@ -34,6 +34,7 @@ impl<'a> Frame<'a> {
     /// initialize the cells itself. Finish through `buffer_mut` even for an
     /// empty tree so the reset takes effect before presenting the buffer.
     pub(crate) fn fresh(buffer: &'a mut Buffer) -> Self {
+        buffer.track_uniform_rows();
         Self {
             background: Background::PendingReset,
             ..Self::new(buffer)

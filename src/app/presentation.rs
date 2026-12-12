@@ -160,7 +160,10 @@ impl RetainedFrame {
             let old = self.cells.as_slice().chunks_exact(width);
             let new = painted.as_slice().chunks_exact(width);
             for (row, (old, new)) in old.zip(new).enumerate() {
-                if let Some(changed) = changed_columns(old, new) {
+                let a = self.cells.uniform_run(row);
+                let b = painted.uniform_run(row);
+                let shared = a.start.max(b.start)..a.end.min(b.end);
+                if let Some(changed) = changed_around_run(old, new, shared) {
                     let before = whole_glyphs(old, changed.clone());
                     let after = whole_glyphs(new, changed);
                     self.damage.add(RowDamage {
@@ -222,6 +225,22 @@ impl RetainedFrame {
             columns: damage,
         });
     }
+}
+
+/// If both painters emitted a uniform run, one cell comparison proves
+/// equality over the intersection. The border beyond it can still change.
+fn changed_around_run(old: &[Cell], new: &[Cell], run: Range<u16>) -> Option<Range<u16>> {
+    let start = usize::from(run.start);
+    let end = usize::from(run.end);
+    if start >= end || old[start] != new[start] {
+        return changed_columns(old, new);
+    }
+    debug_assert_eq!(&old[start..end], &new[start..end]);
+    let left = changed_columns(&old[..start], &new[..start]);
+    let Some(right) = changed_columns(&old[end..], &new[end..]) else {
+        return left;
+    };
+    Some(left.map_or(right.start + run.end, |r| r.start)..right.end + run.end)
 }
 
 fn changed_columns(old: &[Cell], new: &[Cell]) -> Option<Range<u16>> {

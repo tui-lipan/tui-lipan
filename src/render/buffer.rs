@@ -2,7 +2,7 @@
 //! Cell-local effects can edit symbols directly. Finish those writes with `normalize` before
 //! the affected rows enter the retained frame.
 
-use std::ops::{Index, IndexMut};
+use std::ops::{Index, IndexMut, Range};
 use std::sync::Arc;
 
 use unicode_segmentation::{Graphemes, UnicodeSegmentation};
@@ -398,20 +398,53 @@ impl Cell {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Eq)]
 pub(crate) struct Buffer {
     pub area: Rect,
     content: Vec<Cell>,
+    // At most one run of identical single-column cells per row, relative
+    // to the grid origin. An empty range makes no claim about the row.
+    uniform: Vec<Range<u16>>,
     // Allocated only for protocol graphics, never compared as logical cell content.
     graphics: Vec<Vec<Output>>,
 }
 
+impl PartialEq for Buffer {
+    fn eq(&self, other: &Self) -> bool {
+        self.area == other.area && self.content == other.content && self.graphics == other.graphics
+    }
+}
+
 impl Buffer {
+    pub(crate) fn uniform_run(&self, row: usize) -> Range<u16> {
+        self.uniform.get(row).cloned().unwrap_or_default()
+    }
+
+    fn invalidate_row(&mut self, y: u16) {
+        if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y)) {
+            *run = 0..0;
+        }
+    }
+
+    /// Only a hosted full paint exchanges buffers and can use these runs.
+    pub(super) fn track_uniform_rows(&mut self) {
+        self.uniform.clear();
+        self.uniform.resize(usize::from(self.area.height), 0..0);
+    }
+
+    fn record_padding(&mut self, area: Rect, len: usize) {
+        if let Some(run) = self.uniform.get_mut(usize::from(area.y - self.area.y)) {
+            let end = area.right() - self.area.x;
+            *run = end - len as u16..end;
+        }
+    }
+
     pub(crate) fn as_slice(&self) -> &[Cell] {
         &self.content
     }
 
     pub(crate) fn as_mut_slice(&mut self) -> &mut [Cell] {
+        self.uniform.clear();
         &mut self.content
     }
 
@@ -422,6 +455,7 @@ impl Buffer {
     }
     pub fn reset(&mut self) {
         self.reset_graphics();
+        self.uniform.fill(0..0);
         self.content.fill_with(Cell::default);
     }
 
@@ -443,6 +477,7 @@ impl Buffer {
     }
 
     fn fill_remaining(&mut self, first: u16, interior: Rect, blank: impl Fn() -> Cell) {
+        self.uniform.fill(0..0);
         let mut start = self.index_of(self.area.x, first);
         for y in first.max(interior.y)..interior.bottom() {
             let end = self.index_of(interior.x, y);
@@ -455,6 +490,7 @@ impl Buffer {
     pub fn resize(&mut self, area: Rect) {
         self.area = area;
         self.graphics.clear();
+        self.uniform.clear();
         self.content.clear();
         self.content.resize_with(
             usize::from(area.width) * usize::from(area.height),
@@ -478,6 +514,7 @@ impl Buffer {
             return;
         }
         for y in area.y..area.bottom() {
+            self.invalidate_row(y);
             let start = self.index_of(area.x, y);
             for cell in &mut self.content[start..start + usize::from(area.width)] {
                 cell.set_style(style);
@@ -545,6 +582,7 @@ impl Buffer {
         }
         let start = self.index_of(left, y);
         let visible = &bytes[usize::from(left - x)..];
+        self.invalidate_row(y);
         let cells = &mut self.content[start..start + visible.len()];
         for (cell, &byte) in cells.iter_mut().zip(visible) {
             cell.set_glyph(Glyph::Ascii(byte), 1).set_style(style);
@@ -646,6 +684,10 @@ impl Buffer {
                     continue;
                 }
                 if x + width > left {
+                    // A direct glyph edit may have widened into a known run.
+                    if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y)) {
+                        *run = 0..0;
+                    }
                     for (i, cell) in row[x + 1..x + width].iter_mut().enumerate() {
                         if cell.glyph != Glyph::SPACE {
                             cell.set_symbol(" ");
@@ -694,6 +736,7 @@ impl Buffer {
             };
             self.set_output(x, y, Output::Underlay(Box::new(underlay)));
         }
+        self.invalidate_row(y);
         let cell = &mut self.content[index];
         let width = if keeps_text { cell.width().max(1) } else { 1 };
         cell.set_glyph(Glyph::Command(command), width);
@@ -703,6 +746,9 @@ impl Buffer {
     #[cfg(feature = "image")]
     pub fn finish_graphics(&mut self) {
         let width = usize::from(self.area.width);
+        if !self.graphics.is_empty() {
+            self.uniform.clear();
+        }
         for (i, row) in self.graphics.iter_mut().enumerate() {
             if row.is_empty() {
                 continue;
@@ -764,6 +810,7 @@ impl Buffer {
     /// belong only to the physical terminal that emitted them.
     pub(crate) fn clone_cells_from(&mut self, src: &Self) {
         self.area = src.area;
+        self.uniform.clear();
         self.content.clone_from(&src.content);
         self.discard_output();
     }
@@ -778,6 +825,7 @@ impl Buffer {
         for y in area.y..area.bottom() {
             let from = src.index_of(area.x, y);
             let to = self.index_of(area.x, y);
+            self.invalidate_row(y);
             self.content[to..to + width].clone_from_slice(&src.content[from..from + width]);
             let actions = src.output_row(y);
             if actions.is_empty() {
@@ -819,6 +867,7 @@ impl Buffer {
     ) {
         debug_assert_eq!(area.height, 1);
         debug_assert_eq!(area.intersection(self.area), area);
+        self.invalidate_row(area.y);
         self.clear_row_edges(area, area.y);
         let start = self.index_of(area.x, area.y);
         let mut tail = &mut self.content[start..start + usize::from(area.width)];
@@ -832,10 +881,23 @@ impl Buffer {
             }
             tail = rest;
             if tail.is_empty() {
+                // A terminal snapshot already includes its right padding.
+                if !self.uniform.is_empty() {
+                    let visible = &bytes[..run.len()];
+                    let chunks = visible
+                        .rchunks_exact(16)
+                        .take_while(|chunk| *chunk == [b' '; 16])
+                        .count();
+                    if chunks > 0 {
+                        self.record_padding(area, chunks * 16);
+                    }
+                }
                 return;
             }
         }
+        let padding = tail.len();
         tail.fill_with(|| Cell::styled_ascii(b' ', base));
+        self.record_padding(area, padding);
     }
 
     pub(super) fn paint_blanks(&mut self, rect: Rect, style: Style, clear: bool) {
@@ -846,6 +908,10 @@ impl Buffer {
         for y in rect.y..rect.bottom() {
             if clear {
                 self.clear_row_edges(rect, y);
+            }
+            if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y)) {
+                let left = rect.x - self.area.x;
+                *run = left..left + rect.width;
             }
             let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
@@ -873,6 +939,7 @@ impl Buffer {
         } else {
             start..start + count
         };
+        self.uniform.clear();
         self.content[start * width..end * width].rotate_left(left * width);
         self.content[exposed.start * width..exposed.end * width].fill(fill.clone());
         if !self.graphics.is_empty() {
@@ -895,6 +962,12 @@ impl<P: Into<Position>> IndexMut<P> for Buffer {
     fn index_mut(&mut self, point: P) -> &mut Cell {
         let p = point.into();
         let index = self.index_of(p.x, p.y);
+        // An integrated scrollbar touches the border just beyond the run.
+        if let Some(run) = self.uniform.get_mut(usize::from(p.y - self.area.y))
+            && run.contains(&(p.x - self.area.x))
+        {
+            *run = 0..0;
+        }
         &mut self.content[index]
     }
 }
