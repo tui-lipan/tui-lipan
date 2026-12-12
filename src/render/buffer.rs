@@ -420,9 +420,13 @@ impl Buffer {
         self.uniform.get(row).cloned().unwrap_or_default()
     }
 
-    fn invalidate_row(&mut self, y: u16) {
+    /// Keep a known run in a neighboring pane when the write misses it.
+    fn invalidate_columns(&mut self, x: u16, y: u16, width: u16) {
         if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y)) {
-            *run = 0..0;
+            let left = x - self.area.x;
+            if left < run.end && left + width > run.start {
+                *run = 0..0;
+            }
         }
     }
 
@@ -433,7 +437,9 @@ impl Buffer {
     }
 
     fn record_padding(&mut self, area: Rect, len: usize) {
-        if let Some(run) = self.uniform.get_mut(usize::from(area.y - self.area.y)) {
+        if let Some(run) = self.uniform.get_mut(usize::from(area.y - self.area.y))
+            && len > run.len()
+        {
             let end = area.right() - self.area.x;
             *run = end - len as u16..end;
         }
@@ -514,7 +520,7 @@ impl Buffer {
             return;
         }
         for y in area.y..area.bottom() {
-            self.invalidate_row(y);
+            self.invalidate_columns(area.x, y, area.width);
             let start = self.index_of(area.x, y);
             for cell in &mut self.content[start..start + usize::from(area.width)] {
                 cell.set_style(style);
@@ -582,7 +588,7 @@ impl Buffer {
         }
         let start = self.index_of(left, y);
         let visible = &bytes[usize::from(left - x)..];
-        self.invalidate_row(y);
+        self.invalidate_columns(left, y, visible.len() as u16);
         let cells = &mut self.content[start..start + visible.len()];
         for (cell, &byte) in cells.iter_mut().zip(visible) {
             cell.set_glyph(Glyph::Ascii(byte), 1).set_style(style);
@@ -664,40 +670,51 @@ impl Buffer {
         if area.is_empty() {
             return;
         }
+        let left = usize::from(area.x - self.area.x);
+        let right = usize::from(area.right() - self.area.x);
         for y in area.y..area.bottom() {
             let begin = self.index_of(self.area.x, y);
             let row = &mut self.content[begin..begin + usize::from(self.area.width)];
             let mut x = 0;
-            let left = usize::from(area.x - self.area.x);
-            let right = usize::from(area.right() - self.area.x);
-            while x < right {
-                let width = usize::from(row[x].width());
-                if width == 1 {
-                    x += 1;
-                    continue;
-                }
-                if width == 0 || x + width > row.len() {
-                    if x >= left {
-                        row[x].set_symbol(" ");
-                    }
-                    x += 1;
-                    continue;
-                }
-                if x + width > left {
-                    // A direct glyph edit may have widened into a known run.
-                    if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y)) {
-                        *run = 0..0;
-                    }
-                    for (i, cell) in row[x + 1..x + width].iter_mut().enumerate() {
-                        if cell.glyph != Glyph::SPACE {
-                            cell.set_symbol(" ");
-                        }
-                        cell.occupancy = Occupancy::Continuation((i + 1) as u16);
-                    }
-                }
-                x += width;
+            if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y))
+                && !run.is_empty()
+                && usize::from(run.start) < right
+            {
+                // A custom glyph edit left of the run can consume its first
+                // columns. Resume beyond both the glyph and the blank run.
+                x = Self::normalize_until(row, 0, left, usize::from(run.start));
+                run.start = run.end.min(x as u16);
+                x = x.max(usize::from(run.end));
             }
+            Self::normalize_until(row, x, left, right);
         }
+    }
+
+    fn normalize_until(row: &mut [Cell], mut x: usize, left: usize, right: usize) -> usize {
+        while x < right {
+            let width = usize::from(row[x].width());
+            if width == 1 {
+                x += 1;
+                continue;
+            }
+            if width == 0 || x + width > row.len() {
+                if x >= left {
+                    row[x].set_symbol(" ");
+                }
+                x += 1;
+                continue;
+            }
+            if x + width > left {
+                for (i, cell) in row[x + 1..x + width].iter_mut().enumerate() {
+                    if cell.glyph != Glyph::SPACE {
+                        cell.set_symbol(" ");
+                    }
+                    cell.occupancy = Occupancy::Continuation((i + 1) as u16);
+                }
+            }
+            x += width;
+        }
+        x
     }
 
     /// Rows without protocol instructions keep an empty slice, even in a mixed frame.
@@ -736,7 +753,7 @@ impl Buffer {
             };
             self.set_output(x, y, Output::Underlay(Box::new(underlay)));
         }
-        self.invalidate_row(y);
+        self.invalidate_columns(x, y, 1);
         let cell = &mut self.content[index];
         let width = if keeps_text { cell.width().max(1) } else { 1 };
         cell.set_glyph(Glyph::Command(command), width);
@@ -825,7 +842,7 @@ impl Buffer {
         for y in area.y..area.bottom() {
             let from = src.index_of(area.x, y);
             let to = self.index_of(area.x, y);
-            self.invalidate_row(y);
+            self.invalidate_columns(area.x, y, area.width);
             self.content[to..to + width].clone_from_slice(&src.content[from..from + width]);
             let actions = src.output_row(y);
             if actions.is_empty() {
@@ -867,7 +884,7 @@ impl Buffer {
     ) {
         debug_assert_eq!(area.height, 1);
         debug_assert_eq!(area.intersection(self.area), area);
-        self.invalidate_row(area.y);
+        self.invalidate_columns(area.x, area.y, area.width);
         self.clear_row_edges(area, area.y);
         let start = self.index_of(area.x, area.y);
         let mut tail = &mut self.content[start..start + usize::from(area.width)];
@@ -911,7 +928,10 @@ impl Buffer {
             }
             if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y)) {
                 let left = rect.x - self.area.x;
-                *run = left..left + rect.width;
+                let right = left + rect.width;
+                if rect.width >= run.end - run.start || (left < run.end && right > run.start) {
+                    *run = left..right;
+                }
             }
             let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
@@ -962,12 +982,7 @@ impl<P: Into<Position>> IndexMut<P> for Buffer {
     fn index_mut(&mut self, point: P) -> &mut Cell {
         let p = point.into();
         let index = self.index_of(p.x, p.y);
-        // An integrated scrollbar touches the border just beyond the run.
-        if let Some(run) = self.uniform.get_mut(usize::from(p.y - self.area.y))
-            && run.contains(&(p.x - self.area.x))
-        {
-            *run = 0..0;
-        }
+        self.invalidate_columns(p.x, p.y, 1);
         &mut self.content[index]
     }
 }
@@ -975,6 +990,60 @@ impl<P: Into<Position>> IndexMut<P> for Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_damage_includes_edits_in_and_around_padded_rows() {
+        use crate::app::presentation::Presentation;
+        use crate::host::{Damage, PixelSize, PresentOutcome, RowDamage};
+
+        let area = Rect::new(0, 0, 48, 1);
+        let mut scratch = Buffer::empty(area);
+        let mut host = Presentation::default();
+        let mut paint = |bg, edit: fn(&mut Buffer), expected: Option<Range<u16>>| {
+            scratch.reset();
+            scratch.track_uniform_rows();
+            scratch.replace_ascii_row(
+                Rect::new(2, 0, 36, 1),
+                Style::default().bg(bg),
+                [Span::raw("ab")],
+            );
+            edit(&mut scratch);
+            scratch.normalize(area);
+            host.exchange_host_frame(&mut scratch);
+            let frame = host
+                .frame(
+                    PixelSize {
+                        width: 8,
+                        height: 16,
+                    },
+                    None,
+                )
+                .unwrap();
+            if let Some(columns) = expected {
+                assert_eq!(
+                    frame.surfaces[0].damage,
+                    Damage::Rows(&[RowDamage { row: 0, columns }])
+                );
+            }
+            let generation = frame.generation;
+            host.presented(generation, PresentOutcome::Presented)
+                .unwrap();
+        };
+        paint(Color::Blue, |_| {}, None);
+        paint(Color::Blue, |b| b[(42, 0)].transparent = true, Some(42..43));
+        paint(Color::Blue, |b| b[(0, 0)].transparent = true, Some(0..43));
+        paint(Color::Red, |_| {}, Some(0..38));
+        // A cell effect can widen the final letter into the first padding cell.
+        paint(
+            Color::Red,
+            |b| {
+                b[(3, 0)].set_symbol("界");
+            },
+            Some(3..5),
+        );
+        paint(Color::Red, |_| {}, Some(3..5));
+        paint(Color::Red, |b| b[(15, 0)].transparent = true, Some(15..16));
+    }
 
     #[test]
     fn clipped_text_replaces_crossing_glyphs_and_keeps_combining_marks() {

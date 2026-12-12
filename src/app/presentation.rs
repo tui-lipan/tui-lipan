@@ -227,20 +227,32 @@ impl RetainedFrame {
     }
 }
 
-/// If both painters emitted a uniform run, one cell comparison proves
-/// equality over the intersection. The border beyond it can still change.
+/// The intersection of two uniform runs is either entirely equal or
+/// entirely changed. Scan only the edges that can extend the damage.
 fn changed_around_run(old: &[Cell], new: &[Cell], run: Range<u16>) -> Option<Range<u16>> {
-    let start = usize::from(run.start);
-    let end = usize::from(run.end);
-    if start >= end || old[start] != new[start] {
+    if run.is_empty() {
         return changed_columns(old, new);
     }
-    debug_assert_eq!(&old[start..end], &new[start..end]);
-    let left = changed_columns(&old[..start], &new[..start]);
-    let Some(right) = changed_columns(&old[end..], &new[end..]) else {
-        return left;
-    };
-    Some(left.map_or(right.start + run.end, |r| r.start)..right.end + run.end)
+    let start = usize::from(run.start);
+    let end = usize::from(run.end);
+    debug_assert!(old[start..end].iter().all(|cell| cell == &old[start]));
+    debug_assert!(new[start..end].iter().all(|cell| cell == &new[start]));
+    let mut left = old[..start].iter().zip(&new[..start]);
+    let mut right = old[end..].iter().zip(&new[end..]);
+    let first = left.position(|(a, b)| a != b);
+    let last = right.rposition(|(a, b)| a != b).map(|i| end + i + 1);
+    if first.is_some() && last.is_some() || old[start] != new[start] {
+        return Some(first.unwrap_or(start) as u16..last.unwrap_or(end) as u16);
+    }
+    // A change on just one side can end before the run or start after it.
+    if let Some(first) = first {
+        let width = left.rposition(|(a, b)| a != b).map_or(1, |i| i + 2);
+        return Some(first as u16..(first + width) as u16);
+    }
+    last.map(|last| {
+        let offset = right.position(|(a, b)| a != b).unwrap_or(last - 1 - end);
+        (end + offset) as u16..last as u16
+    })
 }
 
 fn changed_columns(old: &[Cell], new: &[Cell]) -> Option<Range<u16>> {
