@@ -620,6 +620,9 @@ mod tests {
             };
             let mut tree = NodeTree::new();
 
+            // Visit the destination before the end caret establishes the
+            // continuation. Returning there must keep the new wrap.
+            LayoutEngine::reconcile_with_focus(&mut tree, &root(moved_cursor), bounds, None);
             LayoutEngine::reconcile_with_focus(&mut tree, &root(value.len()), bounds, None);
             LayoutEngine::reconcile_with_focus(&mut tree, &root(moved_cursor), bounds, None);
 

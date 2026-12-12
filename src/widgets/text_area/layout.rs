@@ -162,9 +162,14 @@ impl TextAreaVisualCache {
     }
 
     fn insert(&mut self, entry: TextAreaVisualCacheEntry) {
-        if let Some(idx) = self.entries.iter().position(|old| old.key == entry.key) {
-            self.entries.remove(idx);
-        }
+        self.entries.retain(|old| {
+            // Once the caret has reflowed a row, revisiting an earlier cursor
+            // position must not restore the unadjusted break for this layout.
+            let superseded = entry.caret_adjusted
+                && !old.caret_adjusted
+                && old.key.matches_without_caret(&entry.key);
+            old.key != entry.key && !superseded
+        });
         self.entries.push(entry);
         if self.entries.len() > 2 {
             self.entries.remove(0);
@@ -1571,7 +1576,7 @@ mod tests {
 
         assert_eq!(start_geometry.total_visual_lines, 1);
         assert_eq!(end_geometry.total_visual_lines, 2);
-        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(end_geometry.cursor_visual_line, 1);
     }
 
     #[test]
