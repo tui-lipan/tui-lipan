@@ -491,6 +491,29 @@ impl CapturedFrame {
     /// When `prev` is `None` or dimensions differ, emits a full clear + home cursor prelude
     /// suitable for terminal backends (including xterm.js).
     pub fn to_ansi_diff(&self, prev: Option<&CapturedFrame>) -> String {
+        self.ansi_rows(prev, self.changed_rows(prev))
+    }
+
+    // Compare each unchanged edge row once. A recording can also use these
+    // bounds to update its baseline without copying the entire screen.
+    fn changed_rows(&self, prev: Option<&Self>) -> std::ops::Range<u16> {
+        let Some(old) = prev.filter(|p| p.width == self.width && p.height == self.height) else {
+            return 0..self.height;
+        };
+        let changed = |&y: &u16| {
+            self.row(y)
+                .iter()
+                .zip(old.row(y))
+                .any(|(a, b)| !a.matches_cell(b))
+        };
+        let mut rows = 0..self.height;
+        let Some(start) = rows.find(changed) else {
+            return 0..0;
+        };
+        start..rows.rfind(changed).unwrap_or(start) + 1
+    }
+
+    fn ansi_rows(&self, prev: Option<&Self>, rows: std::ops::Range<u16>) -> String {
         let full_repaint = prev
             .map(|p| p.width != self.width || p.height != self.height)
             .unwrap_or(true);
@@ -505,7 +528,7 @@ impl CapturedFrame {
         }
 
         let previous = prev.filter(|_| !full_repaint);
-        for y in 0..self.height {
+        for y in rows {
             let row = self.row(y);
             let old = previous.map(|frame| frame.row(y));
             let mut last_styled_cell: Option<&CapturedCell> = None;
