@@ -334,6 +334,37 @@ from 33.3 to 30.7 µs. Editing one fixed pane of sixteen raised the observed
 p99 from 36.8 to 38.3 µs, with an inconclusive paired interval (0.950–1.022).
 Damage counts matched at every timed Rozi update.
 
+### Hosted row damage and animated colors
+
+On a full hosted paint, the renderer remembers one run of identical blank
+cells per row. Comparing one cell tells it whether the overlapping runs
+match, even if a scrollbar changed just beyond them. Animated colors reuse
+the screen areas recorded on each animation entry within a paint epoch.
+
+Twelve paired blocks compared `52fe594` with `834dc3d` on Linux. Rozi and
+the log fixture use 200×60 grids. Timings include hosted acknowledgement
+and exclude physical display.
+
+| Workload | Before (µs) | After (µs) | After p95 (µs) |
+| --- | ---: | ---: | ---: |
+| Rozi, edit a single full-size pane | 26.3 | 21.8 | 22.3 |
+| Rozi, scroll a single full-size pane | 109.6 | 77.0 | 89.5 |
+| Rozi, scroll all sixteen panes | 247.8 | 232.5 | 241.4 |
+| Log, scroll lines of varied length | 80.7 | 71.0 | 75.2 |
+| Log, replace one short line | 77.7 | 51.6 | 54.1 |
+| Log, scroll 199-character lines | 70.0 | 71.1 | 74.4 |
+| Sixteen narrow frames at 160×50 | 78.8 | 80.3 | 84.5 |
+
+All 14 Rozi cases improved. Single-pane scrolling was **1.43×** faster
+(95% paired interval 1.420–1.440). Over 2,048 edits per process, single-pane
+p99 fell from 31.8 to 25.6 µs. Damage counts matched on every timed update
+in Rozi and the log fixture.
+
+Tracking costs four bytes per row per hosted grid. In a separate probe with
+1,024 independent animated colors, moving paint areas onto animation entries
+saved 1,024 allocations per update and 74 KiB of live heap. Transitions
+resolved in the view cost 24 extra bytes each.
+
 ## Terminal grids
 
 The original four-engine comparison below used `de94165`, before the
