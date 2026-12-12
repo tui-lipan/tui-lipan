@@ -157,7 +157,7 @@ enum Msg {
 impl SearchPaletteHub {
     fn view_uncontrolled_palette(&self, ctx: &Context<Self>) -> Element {
         let hint = if ctx.state.palette_show {
-            "Esc close  |  t transparent frame (Ctrl+t from filter)  |  ↑↓  |  Enter"
+            "Esc close  |  Ctrl+t frame tint  |  ↑↓ select  |  Enter or double-click to open"
         } else {
             "Press '/' to open this palette"
         };
@@ -240,7 +240,7 @@ impl SearchPaletteHub {
 
         if let Some(path) = &ctx.state.palette_last_selected {
             body = body
-                .child(Text::new(format!("Opened: {path}")).style(Style::new().fg(Color::Green)));
+                .child(Text::new(format!("Selected: {path}")).style(Style::new().fg(Color::Green)));
         }
 
         if ctx.state.palette_show {
@@ -350,6 +350,7 @@ impl SearchPaletteHub {
             .list_selection_full_width(true)
             .list_scrollbar(true)
             .list_item_hover_style(Style::new().bg(Color::Indexed(237)))
+            .activate_on_click(true)
             .on_activate(ctx.link().callback(Msg::ControlledActivated));
 
         let query_input = Element::from(
@@ -366,25 +367,31 @@ impl SearchPaletteHub {
         .min_width(Length::Px(18))
         .max_width(Length::Px(36));
 
-        let mut body = VStack::new().gap(1);
+        // Keep the list at the same position and preserve its selection on the first click.
+        let status = match &ctx.state.controlled_last_activated {
+            Some(path) => {
+                Text::new(format!("Opened: {path}")).style(Style::new().fg(Color::LightGreen))
+            }
+            None => Text::new("No file opened").style(Style::new().fg(Color::DarkGray)),
+        };
 
-        if let Some(path) = &ctx.state.controlled_last_activated {
-            body = body.child(
-                Text::new(format!("Opened: {path}")).style(Style::new().fg(Color::LightGreen)),
-            );
-        }
-
-        body.child(
-            Frame::new()
-                .title("Files")
-                .border_style(BorderStyle::Rounded)
-                .height(Length::Flex(1))
-                .title_content(query_input)
-                .title_padding(5)
-                .child(VStack::new().gap(0).child(palette)),
-        )
-        .child(Text::new("↑↓ navigate  Enter open  q quit").style(Style::new().fg(Color::DarkGray)))
-        .into()
+        VStack::new()
+            .gap(1)
+            .child(status)
+            .child(
+                Frame::new()
+                    .title("Files")
+                    .border_style(BorderStyle::Rounded)
+                    .height(Length::Flex(1))
+                    .title_content(query_input)
+                    .title_padding(5)
+                    .child(VStack::new().gap(0).child(palette)),
+            )
+            .child(
+                Text::new("↑↓ navigate  Enter or click to open  q quit")
+                    .style(Style::new().fg(Color::DarkGray)),
+            )
+            .into()
     }
 
     fn view_delete_palette(&self, ctx: &Context<Self>) -> Element {
@@ -649,7 +656,7 @@ impl Component for SearchPaletteHub {
 
         let mode_hint = match ctx.state.active_tab {
             0 => "Palette mode: / open, t/Ctrl+t toggle frame tint, q quit when closed",
-            1 => "Controlled mode: type in header input, Enter activate, q quit",
+            1 => "Controlled mode: type in the header to filter files",
             2 => "Delete mode: / open, Ctrl+d twice to delete selected, q quit when closed",
             3 => "Description mode: Left/Right or h/l, d/w toggles, q quit",
             4 => "Overlays mode: p toggle, Esc close, Left/Right or h/l placement, q quit",

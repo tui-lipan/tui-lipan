@@ -639,7 +639,7 @@ the theme's muted style with dim text, including custom-rendered text, status an
 gutter content, and label/description spinners with their labels. Explicit slot
 colours are muted even while the row is selected. Disabled
 rows remain selectable for inspection and emit `on_select`, but never emit
-`on_activate` through Enter or mouse double-click. Navigation and result counts
+`on_activate` through the keyboard or mouse. Navigation and result counts
 include them. CommandPalette uses this behaviour for `show_disabled(true)`.
 
 For async or server-backed filtering, use `.match_mode(SearchMatchMode::External)`
@@ -689,6 +689,7 @@ order is the visual order navigation walks.
 | `initial_query` | `impl Into<Arc<str>>` | Pre-populate search field |
 | `reset_key` | `Option<Arc<str>>` | Changing the value returns the search field to `initial_query` with an empty undo history and the highlight to `initial_selected_item_index` while the palette stays mounted, so focus and the state of `results_header` survive. Use it when one palette presents several pages, such as category tabs |
 | `initial_selected_item_index` | `Option<usize>` | Seed selection from this `items` index (else first row); changing the prop reseeds, while an unchanged value does not override navigation during refresh/reranking |
+| `activate_on_click` | `bool` | Activate an enabled result with one left click. Defaults to `false` so one click selects the row for preview. |
 | `navigation_wrap` | `bool` | Wrap Up/Down at the first and last result (default: `true`). Forwards to the inner `List` and uses `List::step_index` for input-focused navigation |
 | `placeholder` | `impl Into<Arc<str>>` | Input placeholder (default: `"Search..."`) |
 | `width` | `Length` | Requested palette width (default: `Flex(1)`) |
@@ -702,7 +703,7 @@ order is the visual order navigation walks.
 |------|------|-------------|
 | `on_query_change` | `Callback<Arc<str>>` | Fired when the query text changes |
 | `on_select` | `Callback<SearchEvent<T>>` | Fired when selection moves; with `sync_selection(true)` also fires for initial/result-driven source-item changes |
-| `on_activate` | `Callback<SearchEvent<T>>` | Fired on Enter or double-click |
+| `on_activate` | `Callback<SearchEvent<T>>` | Fired on Enter, double-click, or a single click with `activate_on_click(true)` |
 | `on_context_menu` | `Callback<(SearchEvent<T>, MouseEvent)>` | Right-button press on an enabled result without changing selection or focus |
 
 ### Input forwarding

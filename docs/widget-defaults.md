@@ -1218,6 +1218,7 @@ Source: `src/widgets/search_palette/mod.rs` (`SearchPalette`).
 | `results_header` | `None` |
 | `input_accessory` | `None` |
 | `auto_select` | `true` |
+| `activate_on_click` | `false` |
 | `width` | `Length::Flex(1)` |
 | `height` | `Length::Flex(1)` |
 | `max_width` | `None` |

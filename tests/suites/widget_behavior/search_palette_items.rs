@@ -90,6 +90,57 @@ fn item_colours_and_match_highlights_survive_selection_on_active_multiline_row()
     assert_eq!(frame.cell(hx, hy).bg, Color::Blue);
 }
 
+fn click(backend: &mut TestBackend<Palette>, x: u16, y: u16) {
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        backend
+            .send_mouse(MouseEvent {
+                x,
+                y,
+                kind,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+        backend.render();
+    }
+}
+
+#[test]
+fn single_click_activates_the_clicked_filtered_result_when_enabled() {
+    let activations = Rc::new(RefCell::new(Vec::new()));
+    let seen = activations.clone();
+    let mut backend = backend(
+        SearchPalette::new()
+            .items([
+                SearchItem::new("other", 0),
+                SearchItem::new("match A", 1),
+                SearchItem::new("match B", 2),
+                SearchItem::new("match C", 3).disabled(true),
+            ])
+            .initial_query("match")
+            .preserve_item_order(true)
+            .list_focusable(false)
+            .activate_on_click(true)
+            .on_activate(Callback::new(move |event: SearchEvent<usize>| {
+                seen.borrow_mut()
+                    .push((event.match_index, event.item_index, event.item.value))
+            })),
+    );
+    backend.focus_next();
+    let frame = backend.capture_frame();
+    let (x, y) = find(&frame, "C");
+    click(&mut backend, x, y);
+    assert!(activations.borrow().is_empty());
+
+    let (x, y) = find(&frame, "B");
+    click(&mut backend, x, y);
+    assert_eq!(*activations.borrow(), [(1, 2, 2)]);
+    key(&mut backend, KeyCode::Enter);
+    assert_eq!(*activations.borrow(), [(1, 2, 2), (1, 2, 2)]);
+}
+
 #[test]
 fn disabled_rows_allow_inspection_but_block_keyboard_and_mouse_activation() {
     let activations = Rc::new(RefCell::new(Vec::new()));
@@ -111,22 +162,8 @@ fn disabled_rows_allow_inspection_but_block_keyboard_and_mouse_activation() {
     let frame = backend.capture_frame();
     let (x, y) = find(&frame, "d");
     assert!(frame.cell(x, y).modifiers.dim);
-    for _ in 0..2 {
-        for kind in [
-            MouseKind::Down(MouseButton::Left),
-            MouseKind::Up(MouseButton::Left),
-        ] {
-            backend
-                .send_mouse(MouseEvent {
-                    x,
-                    y,
-                    kind,
-                    mods: KeyMods::NONE,
-                })
-                .unwrap();
-            backend.render();
-        }
-    }
+    click(&mut backend, x, y);
+    click(&mut backend, x, y);
     assert!(activations.borrow().is_empty());
     key(&mut backend, KeyCode::Down);
     key(&mut backend, KeyCode::Enter);
@@ -135,22 +172,9 @@ fn disabled_rows_allow_inspection_but_block_keyboard_and_mouse_activation() {
     let (x, disabled_y) = find(&frame, "d");
     let y = disabled_y + 1;
     // Positive control: the same mouse sequence activates an enabled result.
-    for _ in 0..2 {
-        for kind in [
-            MouseKind::Down(MouseButton::Left),
-            MouseKind::Up(MouseButton::Left),
-        ] {
-            backend
-                .send_mouse(MouseEvent {
-                    x,
-                    y,
-                    kind,
-                    mods: KeyMods::NONE,
-                })
-                .unwrap();
-            backend.render();
-        }
-    }
+    click(&mut backend, x, y);
+    assert_eq!(*activations.borrow(), [1]);
+    click(&mut backend, x, y);
     assert_eq!(*activations.borrow(), [1, 1]);
 }
 
