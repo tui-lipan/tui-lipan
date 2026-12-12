@@ -5,8 +5,8 @@
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_segmentation::{Graphemes, UnicodeSegmentation};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::layout::{Position, Rect};
 use super::style::{Color, Modifier, Style};
@@ -17,6 +17,7 @@ use crate::host::Hyperlink;
 // Keep the common case small. Cloning long emoji clusters or graphics payloads shares their bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Glyph {
+    Ascii(u8),
     Inline {
         bytes: [u8; 14],
         len: u8,
@@ -27,20 +28,11 @@ enum Glyph {
 }
 
 impl Glyph {
-    const SPACE: Self = Self::Inline {
-        bytes: *b"              ",
-        len: 1,
-    };
-
-    fn ascii(byte: u8) -> Self {
-        let mut bytes = [b' '; 14];
-        bytes[0] = byte;
-        Self::Inline { bytes, len: 1 }
-    }
+    const SPACE: Self = Self::Ascii(b' ');
 
     fn new(symbol: &str) -> Self {
         if let [byte] = symbol.as_bytes() {
-            return Self::ascii(*byte);
+            return Self::Ascii(*byte);
         }
         let mut bytes = [b' '; 14];
         if symbol.len() > bytes.len() {
@@ -54,6 +46,9 @@ impl Glyph {
     }
     fn as_str(&self) -> &str {
         match self {
+            Self::Ascii(byte) => {
+                std::str::from_utf8(std::slice::from_ref(byte)).unwrap_or_default()
+            }
             Self::Inline { bytes, len } => {
                 std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap_or_default()
             }
@@ -84,7 +79,7 @@ pub(crate) enum Output {
     Command(Box<Cell>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Cell {
     glyph: Glyph,
     occupancy: Occupancy,
@@ -100,6 +95,30 @@ pub(crate) struct Cell {
     pub solid_background: bool,
 }
 
+impl Clone for Cell {
+    fn clone(&self) -> Self {
+        Self {
+            glyph: self.glyph.clone(),
+            link: self.link.clone(),
+            ..*self
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        // Retaining a painted row usually copies unlinked ASCII, including blanks.
+        // Keep the shared glyph and link clones out of that inner loop.
+        if let (Glyph::Ascii(byte), None) = (&source.glyph, &source.link) {
+            *self = Self {
+                glyph: Glyph::Ascii(*byte),
+                link: None,
+                ..*source
+            };
+        } else {
+            *self = source.clone();
+        }
+    }
+}
+
 impl Default for Cell {
     fn default() -> Self {
         Self::EMPTY
@@ -111,6 +130,58 @@ pub(crate) fn glyph_width(symbol: &str) -> u16 {
         return 1;
     }
     u16::try_from(symbol.width()).unwrap_or(u16::MAX)
+}
+
+/// A contiguous run of single-column bytes or one indivisible Unicode cluster.
+pub(super) enum TextRun<'a> {
+    Ascii(&'a [u8]),
+    Cluster(&'a str, u16),
+}
+
+impl<'a> TextRun<'a> {
+    #[inline]
+    pub(super) fn next(text: &mut Graphemes<'a>, limit: u16) -> Option<Self> {
+        if limit == 0 {
+            return None;
+        }
+        loop {
+            let rest = text.as_str();
+            let bytes = rest.as_bytes();
+            if matches!(bytes.first(), Some(b' '..=b'~')) {
+                // The final ASCII base before a non-ASCII byte may belong to a larger
+                // cluster, even if its combining mark falls beyond the column limit.
+                let count = usize::from(limit).min(bytes.len());
+                let len = bytes[..(count + 1).min(bytes.len())]
+                    .iter()
+                    .position(|b| !matches!(b, b' '..=b'~'))
+                    .map_or(count, |i| i.saturating_sub(1));
+                if len > 0 {
+                    *text = rest[len..].graphemes(true);
+                    return Some(Self::Ascii(&bytes[..len]));
+                }
+            }
+            let symbol = text.next()?;
+            let first = symbol.chars().next()?;
+            let width = if first.len_utf8() == symbol.len() {
+                // A control character has no display width.
+                first.width().unwrap_or_default() as u16
+            } else if symbol.chars().any(char::is_control) {
+                continue;
+            } else {
+                glyph_width(symbol)
+            };
+            if width > 0 {
+                return Some(Self::Cluster(symbol, width));
+            }
+        }
+    }
+
+    pub(super) fn width(&self) -> u16 {
+        match self {
+            Self::Ascii(bytes) => bytes.len() as u16,
+            Self::Cluster(_, width) => *width,
+        }
+    }
 }
 
 impl Cell {
@@ -169,7 +240,7 @@ impl Cell {
         self
     }
     pub fn set_char(&mut self, ch: char) -> &mut Self {
-        self.set_symbol(ch.encode_utf8(&mut [0; 4]))
+        self.set_symbol_width(ch.encode_utf8(&mut [0; 4]), ch.width().unwrap_or(1) as u16)
     }
     #[cfg(any(test, feature = "image"))]
     pub fn set_fg(&mut self, color: Color) -> &mut Self {
@@ -231,23 +302,22 @@ pub(crate) struct Buffer {
 
 impl Buffer {
     pub fn empty(area: Rect) -> Self {
-        Self {
-            area,
-            graphics: Vec::new(),
-            content: vec![Cell::EMPTY; usize::from(area.width) * usize::from(area.height)],
-        }
+        let mut buf = Self::default();
+        buf.resize(area);
+        buf
     }
     pub fn reset(&mut self) {
         self.graphics.clear();
-        self.content.fill(Cell::EMPTY);
+        self.content.fill_with(Cell::default);
     }
     pub fn resize(&mut self, area: Rect) {
         self.area = area;
-        self.content.resize(
+        self.graphics.clear();
+        self.content.clear();
+        self.content.resize_with(
             usize::from(area.width) * usize::from(area.height),
-            Cell::EMPTY,
+            Cell::default,
         );
-        self.reset();
     }
     pub fn index_of(&self, x: u16, y: u16) -> usize {
         usize::from(y - self.area.y) * usize::from(self.area.width) + usize::from(x - self.area.x)
@@ -306,6 +376,18 @@ impl Buffer {
         }
     }
 
+    pub(super) fn repeat_symbol(
+        &mut self,
+        positions: impl Iterator<Item = (u16, u16)>,
+        symbol: &str,
+    ) {
+        let glyph = Glyph::new(symbol);
+        let width = glyph_width(symbol).max(1);
+        for pos in positions {
+            self[pos].set_glyph(glyph.clone(), width);
+        }
+    }
+
     /// One printable byte per cell, already limited to the right edge.
     fn write_ascii(&mut self, x: u16, y: u16, bytes: &[u8], style: Style) {
         let right = x + bytes.len() as u16;
@@ -323,7 +405,15 @@ impl Buffer {
         let visible = &bytes[usize::from(left - x)..];
         let cells = &mut self.content[start..start + visible.len()];
         for (cell, &byte) in cells.iter_mut().zip(visible) {
-            cell.set_glyph(Glyph::ascii(byte), 1).set_style(style);
+            cell.set_glyph(Glyph::Ascii(byte), 1).set_style(style);
+        }
+    }
+
+    #[inline]
+    pub(super) fn put_run(&mut self, x: u16, y: u16, run: TextRun<'_>, style: Style) {
+        match run {
+            TextRun::Ascii(bytes) => self.write_ascii(x, y, bytes, style),
+            TextRun::Cluster(symbol, width) => self.put(x, y, symbol, width, style),
         }
     }
 
@@ -339,30 +429,13 @@ impl Buffer {
             .area
             .right()
             .min(x.saturating_add(u16::try_from(limit).unwrap_or(u16::MAX)));
-        let text = text.as_ref();
-        let count = usize::from(end.saturating_sub(x)).min(text.len());
-        if count == 0 {
-            return (x, y);
-        }
-        // A combining mark just beyond the limit can belong to the last visible
-        // character, so inspect one byte past the run before skipping segmentation.
-        let bytes = text.as_bytes();
-        if bytes[..(count + 1).min(bytes.len())]
-            .iter()
-            .all(|&b| matches!(b, b' '..=b'~'))
-        {
-            self.write_ascii(x, y, &bytes[..count], style);
-            return (x + count as u16, y);
-        }
-        for grapheme in text.graphemes(true) {
-            if grapheme.chars().any(char::is_control) {
-                continue;
-            }
-            let width = glyph_width(grapheme);
-            if width > end.saturating_sub(x) {
+        let mut text = text.as_ref().graphemes(true);
+        while let Some(run) = TextRun::next(&mut text, end.saturating_sub(x)) {
+            let width = run.width();
+            if width > end - x {
                 break;
             }
-            self.put(x, y, grapheme, width, style);
+            self.put_run(x, y, run, style);
             x += width;
         }
         (x, y)
@@ -545,7 +618,7 @@ impl Buffer {
             }
             let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
-            self.content[range.clone()].fill(Cell::EMPTY);
+            self.content[range.clone()].fill_with(Cell::default);
             if self.has_graphics() {
                 self.graphics[range].fill(Output::Normal);
             }

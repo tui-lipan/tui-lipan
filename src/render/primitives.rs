@@ -2,7 +2,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::buffer::{Buffer, glyph_width};
+use super::buffer::{Buffer, TextRun};
 use super::layout::{Alignment, Rect};
 use super::style::Style;
 use super::text::{Line, Text};
@@ -80,13 +80,12 @@ impl Widget for Block<'_> {
 
         // Corners require both incident edges. When edges coincide in a
         // one-cell region the top and left edges take precedence.
-        for y in (y0 + u16::from(top))..(area.bottom() - u16::from(bottom)) {
-            if right {
-                buf[(x1, y)].set_symbol(glyphs.right);
-            }
-            if left {
-                buf[(x0, y)].set_symbol(glyphs.left);
-            }
+        let rows = (y0 + u16::from(top))..(area.bottom() - u16::from(bottom));
+        if right {
+            buf.repeat_symbol(rows.clone().map(|y| (x1, y)), glyphs.right);
+        }
+        if left {
+            buf.repeat_symbol(rows.map(|y| (x0, y)), glyphs.left);
         }
         let start = x0 + u16::from(left);
         let end = area.right() - u16::from(right);
@@ -103,9 +102,7 @@ impl Widget for Block<'_> {
             if !draw {
                 continue;
             }
-            for x in start..end {
-                buf[(x, y)].set_symbol(edge);
-            }
+            buf.repeat_symbol((start..end).map(|x| (x, y)), edge);
             if right {
                 buf[(x1, y)].set_symbol(last);
             }
@@ -173,8 +170,8 @@ impl Widget for Paragraph<'_> {
             let alignment = line.alignment.unwrap_or(self.alignment);
             if alignment == Alignment::Left
                 && columns == 0
-                && ((area.width > 1 && line.spans.len() == 1)
-                    || line.spans.iter().all(|span| span.content.is_ascii()))
+                && area.width > 1
+                && line.spans.len() == 1
             {
                 buf.set_line(area.x, y, line, area.width);
                 continue;
@@ -185,7 +182,7 @@ impl Widget for Paragraph<'_> {
             let offset = if alignment == Alignment::Left {
                 0
             } else {
-                let width = paint_row(line, area.width, 0, |_, _, _, _| {});
+                let width = paint_row(line, area.width, 0, |_, _, _| {});
                 match alignment {
                     Alignment::Center => area.width / 2 - width / 2,
                     Alignment::Right => area.width - width,
@@ -197,8 +194,8 @@ impl Widget for Paragraph<'_> {
             } else {
                 0
             };
-            paint_row(line, area.width, skip, |col, symbol, width, style| {
-                buf.put(area.x + offset + col, y, symbol, width, style);
+            paint_row(line, area.width, skip, |col, run, style| {
+                buf.put_run(area.x + offset + col, y, run, style);
             });
         }
     }
@@ -210,25 +207,30 @@ fn paint_row(
     line: &Line<'_>,
     width: u16,
     mut skip: u16,
-    mut paint: impl FnMut(u16, &str, u16, Style),
+    mut paint: impl FnMut(u16, TextRun<'_>, Style),
 ) -> u16 {
     let mut col = 0;
     for span in &line.spans {
         let style = line.style.patch(span.style);
-        for symbol in span.content.graphemes(true) {
-            let size = glyph_width(symbol);
-            if size == 0 || size > width || symbol.chars().any(char::is_control) {
+        let mut text = span.content.graphemes(true);
+        while let Some(mut run) = TextRun::next(&mut text, (width - col).saturating_add(skip)) {
+            let mut size = run.width();
+            if size > width && matches!(run, TextRun::Cluster(..)) {
                 continue;
             }
             if skip >= size {
                 skip -= size;
                 continue;
             }
+            if let TextRun::Ascii(bytes) = run {
+                run = TextRun::Ascii(&bytes[usize::from(skip)..]);
+                size -= skip;
+            }
             skip = 0;
             if size > width - col {
                 return col;
             }
-            paint(col, symbol, size, style);
+            paint(col, run, style);
             col += size;
             if col == width {
                 return col;
