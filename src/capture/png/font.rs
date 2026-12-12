@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use fontdb::{Database, Family, ID, Query, Source, Style};
 use image::{RgbImage, Rgba, RgbaImage};
-use ttf_parser::{Face, GlyphId, OutlineBuilder, RasterImageFormat};
+use ttf_parser::{Face, GlyphId, OutlineBuilder, RasterImageFormat, Tag};
 use unicode_width::UnicodeWidthChar;
 
 use super::{CellPixels, Rgb8, blend_rgb, bold_offset};
@@ -386,6 +386,13 @@ impl FontRenderer {
             .with_face_data(id, |data, index| {
                 let face = Face::parse(data, index).ok()?;
                 let glyph = face.glyph_index(ch)?;
+                // OpenType head.flags bit 14 marks range placeholders, not actual coverage.
+                // Caching such a face after a missing icon would mask later fallback fonts.
+                let head = face.raw_face().table(Tag::from_bytes(b"head"))?;
+                let flags = u16::from_be_bytes(head.get(16..18)?.try_into().ok()?);
+                if flags & (1 << 14) != 0 {
+                    return None;
+                }
                 Some(Probe {
                     outline: face.outline_glyph(glyph, &mut NoOutline).map(|_| glyph),
                     image: face
@@ -844,6 +851,21 @@ mod tests {
             fit_image(&RgbaImage::new(0, 0), 16, 16).dimensions(),
             (0, 0)
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn missing_icon_does_not_turn_later_ideographs_into_the_same_placeholder() {
+        let mut renderer = FontRenderer::new(&FontKey {
+            path: None,
+            family: None,
+        })
+        .unwrap();
+        // A private-use icon can select the system LastResort face before any CJK text.
+        renderer.source('\u{10fffd}', false);
+        let first = renderer.source('界', false).unwrap();
+        let second = renderer.source('漢', false).unwrap();
+        assert_ne!(first, second);
     }
 
     #[test]
