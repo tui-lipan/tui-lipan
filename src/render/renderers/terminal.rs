@@ -597,6 +597,10 @@ fn terminal_cell_writer<'a>(
         .as_ref()
         .and_then(|selection| selection.columns_for_row(row, usize::from(paint.content_w)));
     let right = dx.saturating_add(area.width.min(paint.content_w));
+    // The resolved style is constant across equal spans in this row unless
+    // selection or link feedback changes it by column.
+    let uniform = selection.is_none() && paint.node.link_hover.is_none();
+    let mut previous = None;
     move |col, width, text, style| {
         let end = col.saturating_add(width);
         let start = col.max(dx);
@@ -604,12 +608,23 @@ fn terminal_cell_writer<'a>(
         if start >= stop {
             return;
         }
-        let style = terminal_cell_style(paint, row, col, end, style, selection);
+        let resolved = if let Some((last, resolved)) = previous
+            && style == last
+        {
+            resolved
+        } else {
+            let resolved =
+                to_cell_style(terminal_cell_style(paint, row, col, end, style, selection));
+            if uniform {
+                previous = Some((style, resolved));
+            }
+            resolved
+        };
         if start != col || stop != end {
             for x in start..stop {
                 let cell = &mut buf[(area.x + x - dx, area.y)];
                 cell.reset();
-                cell.set_style(to_cell_style(style));
+                cell.set_style(resolved);
             }
             return;
         }
@@ -617,11 +632,11 @@ fn terminal_cell_writer<'a>(
         let symbol = cell_symbol_for_width(text, width);
         buf[(x, area.y)]
             .set_symbol_width(&symbol, width)
-            .set_style(to_cell_style(style));
+            .set_style(resolved);
         for offset in 1..width {
             let spacer = &mut buf[(x + offset, area.y)];
             spacer.reset();
-            spacer.set_style(to_cell_style(style));
+            spacer.set_style(resolved);
         }
     }
 }

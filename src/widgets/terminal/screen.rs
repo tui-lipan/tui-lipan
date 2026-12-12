@@ -495,6 +495,7 @@ impl TerminalScreenHandle {
             .unwrap_or(false)
     }
 
+    /// The visitor runs with this screen borrowed and must not mutate it.
     pub(crate) fn visit_cell_row(
         &self,
         row: usize,
@@ -4008,7 +4009,9 @@ fn renderable_content_lines<E: TerminalEngine>(
     let mut run_text = String::with_capacity(usize::from(cols));
 
     for (row, absolute) in rows {
-        let line = &mut lines[row];
+        let Some(line) = lines.get_mut(row) else {
+            continue;
+        };
         let old = previous.get(row).map_or(&[][..], Vec::as_slice);
         line.reserve_exact(old.len().min(usize::from(cols)));
         let mut run_key = None;
