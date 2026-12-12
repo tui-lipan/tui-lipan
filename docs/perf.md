@@ -579,6 +579,10 @@ view/reconcile/layout work without terminal variance. Construct and warm the
 backend outside the timed loop, then benchmark representative mutations such as
 a streamed update, cache miss, width change, reorder, or far scroll jump. Call
 `capture_frame()` when the benchmark should include backend painting.
+For repeated captures, `capture_frame_into(&mut frame)` reuses the cell strings.
+The `render_frame` benchmark measures both paths alongside hosted rendering,
+ANSI encoding and recording. In `document_view_wrap`, alternating between two
+widths measures cache reuse. The resize sweeps measure fresh wrapping.
 
 Use a separate PTY/process harness for startup, ready-frame latency, aggregate
 CPU, and resident memory. Keep data, features, viewport, power state, terminal,
@@ -588,6 +592,7 @@ tui-lipan's Criterion targets are:
 
 ```bash
 cargo bench --bench document_view_markdown --features markdown
+cargo bench --bench render_frame
 cargo bench --bench text_area_reconcile
 cargo bench --bench document_view_wrap --features markdown
 cargo bench --bench scroll_view_rich_children --features markdown
