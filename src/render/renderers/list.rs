@@ -389,14 +389,14 @@ fn push_gutter_spans<'v, 's>(
             let virtual_y = content_inner.y.saturating_add(virtual_line_idx as i16);
             let style = finalize_style(
                 left_base_style
-                    .patch(spinner.style)
+                    .patch(spinner.glyph_style())
                     .patch(left_style_override),
                 style_backdrop(left_base_style),
                 contrast_policy,
             );
             let label_style = finalize_style(
                 left_base_style
-                    .patch(spinner.label_style)
+                    .patch(spinner.label_style())
                     .patch(left_style_override),
                 style_backdrop(left_base_style),
                 contrast_policy,
@@ -483,12 +483,16 @@ fn push_line_spinner_draw(
         .saturating_add(slot_x.saturating_add(inset) as i16);
     let virtual_y = content_inner.y.saturating_add(virtual_line_idx as i16);
     let style = finalize_style(
-        base_style.patch(spinner.style).patch(style_override),
+        base_style
+            .patch(spinner.glyph_style())
+            .patch(style_override),
         style_backdrop(base_style),
         contrast_policy,
     );
     let label_style = finalize_style(
-        base_style.patch(spinner.label_style).patch(style_override),
+        base_style
+            .patch(spinner.label_style())
+            .patch(style_override),
         style_backdrop(base_style),
         contrast_policy,
     );
@@ -562,14 +566,14 @@ fn push_status_symbol_spans<'v, 's>(
             let virtual_y = content_inner.y.saturating_add(virtual_line_idx as i16);
             let style = finalize_style(
                 left_base_style
-                    .patch(spinner.style)
+                    .patch(spinner.glyph_style())
                     .patch(left_style_override),
                 style_backdrop(left_base_style),
                 contrast_policy,
             );
             let label_style = finalize_style(
                 left_base_style
-                    .patch(spinner.label_style)
+                    .patch(spinner.label_style())
                     .patch(left_style_override),
                 style_backdrop(left_base_style),
                 contrast_policy,

@@ -404,6 +404,14 @@ pub(crate) enum ListItemStatusKind {
     Spinner(ListItemSpinnerSlot),
 }
 
+/// Keep the two styles out of the four optional slots in every ListItem.
+/// Wrapped rows share them while their animation frames advance independently.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListSpinnerStyles {
+    pub glyph: Style,
+    pub label: Style,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ListItemSpinnerSlot {
     pub spinner_style: SpinnerStyle,
@@ -414,8 +422,7 @@ pub(crate) struct ListItemSpinnerSlot {
     pub gap: u16,
     /// Blank cells before the glyph, so a 1-cell frame can match text markers like `" ●"`.
     pub leading: u16,
-    pub style: Style,
-    pub label_style: Style,
+    pub styles: Option<Arc<ListSpinnerStyles>>,
     /// Keep semantic foregrounds when the row selection supplies its own colour.
     pub preserve_foreground: bool,
 }
@@ -431,10 +438,28 @@ impl ListItemSpinnerSlot {
             label: spinner.label,
             gap: spinner.gap,
             leading: 0,
-            style: spinner.style,
-            label_style: spinner.label_style,
+            styles: (!spinner.style.is_empty() || !spinner.label_style.is_empty()).then(|| {
+                Arc::new(ListSpinnerStyles {
+                    glyph: spinner.style,
+                    label: spinner.label_style,
+                })
+            }),
             preserve_foreground: false,
         }
+    }
+
+    pub(crate) fn glyph_style(&self) -> Style {
+        self.styles
+            .as_ref()
+            .map(|styles| styles.glyph)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn label_style(&self) -> Style {
+        self.styles
+            .as_ref()
+            .map(|styles| styles.label)
+            .unwrap_or_default()
     }
 
     /// Columns the spinner itself occupies, including its own label and leading inset.
@@ -513,18 +538,7 @@ impl ListItemGutter {
 impl From<Spinner> for ListItemGutter {
     fn from(spinner: Spinner) -> Self {
         Self {
-            kind: ListItemGutterKind::Spinner(ListItemSpinnerSlot {
-                spinner_style: spinner.spinner_style,
-                speed: spinner.speed,
-                frame: spinner.frame.unwrap_or(0),
-                auto_frame: spinner.frame.is_none(),
-                label: spinner.label,
-                gap: spinner.gap,
-                leading: 0,
-                style: spinner.style,
-                label_style: spinner.label_style,
-                preserve_foreground: false,
-            }),
+            kind: ListItemGutterKind::Spinner(ListItemSpinnerSlot::from_spinner(spinner)),
         }
     }
 }
@@ -571,20 +585,12 @@ impl ListItemStatus {
 }
 
 impl From<Spinner> for ListItemStatus {
-    fn from(spinner: Spinner) -> Self {
+    fn from(mut spinner: Spinner) -> Self {
+        // Only the glyph belongs in the status column.
+        spinner.label = None;
+        spinner.gap = 0;
         Self {
-            kind: ListItemStatusKind::Spinner(ListItemSpinnerSlot {
-                spinner_style: spinner.spinner_style,
-                speed: spinner.speed,
-                frame: spinner.frame.unwrap_or(0),
-                auto_frame: spinner.frame.is_none(),
-                label: None,
-                gap: 0,
-                leading: 0,
-                style: spinner.style,
-                label_style: spinner.label_style,
-                preserve_foreground: false,
-            }),
+            kind: ListItemStatusKind::Spinner(ListItemSpinnerSlot::from_spinner(spinner)),
         }
     }
 }
