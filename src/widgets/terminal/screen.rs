@@ -2846,7 +2846,7 @@ impl TerminalScreen {
                 visible_wrapped_rows(engine, display_offset, rows)
             });
 
-            let mut text = String::new();
+            let mut text = String::with_capacity(visible.len() * (usize::from(cols) + 1));
             for (idx, line) in visible.iter().enumerate() {
                 if idx > 0 {
                     text.push('\n');
@@ -3993,7 +3993,9 @@ fn renderable_content_lines<E: TerminalEngine>(
     let mut current_row: Option<usize> = None;
     let mut run_style: Option<Style> = None;
     let mut run_key: Option<StyleRunKey> = None;
-    let mut run_text = String::new();
+    // Span copies into Arc<str>. Reuse the scratch string across every
+    // style run and row, including long runs of trailing spaces.
+    let mut run_text = String::with_capacity(usize::from(cols));
 
     let flush_run = |row: usize,
                      run_style: &mut Option<Style>,
@@ -4001,14 +4003,10 @@ fn renderable_content_lines<E: TerminalEngine>(
                      run_text: &mut String,
                      lines: &mut Vec<Vec<Span>>| {
         *run_key = None;
-        if run_text.is_empty() {
-            *run_style = None;
-            return;
-        }
-        if let Some(style) = run_style.take() {
-            lines[row].push(Span::new(std::mem::take(run_text)).style(style));
-        } else {
-            lines[row].push(Span::new(std::mem::take(run_text)));
+        let style = run_style.take();
+        if !run_text.is_empty() {
+            lines[row].push(Span::new(run_text.as_str()).style(style.unwrap_or_default()));
+            run_text.clear();
         }
     };
 
