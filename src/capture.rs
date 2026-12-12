@@ -88,6 +88,29 @@ pub struct CellModifiers {
     pub hidden: bool,
 }
 
+impl CellModifiers {
+    #[inline]
+    fn matches(&self, other: &Self) -> bool {
+        // Compare the flags together, avoiding a branch for every modifier.
+        let Self {
+            bold,
+            dim,
+            italic,
+            reverse,
+            strikethrough,
+            hidden,
+            underline,
+        } = *self;
+        (bold == other.bold)
+            & (dim == other.dim)
+            & (italic == other.italic)
+            & (reverse == other.reverse)
+            & (strikethrough == other.strikethrough)
+            & (hidden == other.hidden)
+            & (underline == other.underline)
+    }
+}
+
 /// Shape of an underline, as `SGR 4:n` selects it.
 ///
 /// Widgets draw [`Self::Single`]; a terminal pane keeps what its program asked for.
@@ -357,7 +380,7 @@ impl CapturedCell {
     // other channels and decorations until a full style reset is needed.
     fn write_style_change(&self, out: &mut String, previous: Option<&Self>) {
         let Some(old) = previous.filter(|old| {
-            old.modifiers == self.modifiers && old.underline_color == self.underline_color
+            old.modifiers.matches(&self.modifiers) && old.underline_color == self.underline_color
         }) else {
             self.write_ansi_style(out);
             return;
@@ -377,11 +400,12 @@ impl CapturedCell {
     }
 
     /// Returns true when this cell's visual style matches `other`.
+    #[inline]
     pub fn ansi_style_matches(&self, other: &CapturedCell) -> bool {
         self.fg == other.fg
             && self.bg == other.bg
             && self.underline_color == other.underline_color
-            && self.modifiers == other.modifiers
+            && self.modifiers.matches(&other.modifiers)
     }
 
     #[inline]
