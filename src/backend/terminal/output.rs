@@ -152,13 +152,14 @@ pub(crate) fn draw_cells<'a>(
 ) -> io::Result<()> {
     let mut painted = false;
     let mut next = None;
+    let mut after_wide = false;
     let mut modifiers = Modifier::empty();
     let mut colors = (Color::Reset, Color::Reset);
     let mut underline = Color::Reset;
     for (x, y, cell) in cells {
         painted = true;
         let width = cell.width();
-        if next != Some((x, y, width)) {
+        if next != Some((x, y)) || (after_wide && width != 2) {
             queue!(out, MoveTo(x, y))?;
         }
         if modifiers != cell.modifier {
@@ -179,20 +180,22 @@ pub(crate) fn draw_cells<'a>(
             underline = cell.terminal_underline_color();
             queue!(out, SetUnderlineColor(ink(underline)))?;
         }
+        if let Some(byte) = cell.ascii() {
+            out.write_all(&[byte])?;
+            next = (width == 1 && !byte.is_ascii_control()).then_some((x.saturating_add(1), y));
+            after_wide = false;
+            continue;
+        }
         let symbol = cell.symbol();
         out.write_all(symbol.as_bytes())?;
-        // Keep a run of ordinary CJK text together. Reanchor at width changes,
-        // after emoji and graphics, and when the emulator forced a width.
+        // Keep ordinary CJK runs together. Reanchor on returning to
+        // narrow text, after emoji and graphics, and after forced widths.
+        after_wide = width == 2;
         next = match width {
-            1 if symbol.len() == 1
-                || (!symbol.contains('\x1b')
-                    && crate::render::buffer::glyph_width(symbol) == 1) =>
-            {
-                Some((x.saturating_add(1), y, 1))
+            1 if !symbol.contains('\x1b') && crate::render::buffer::glyph_width(symbol) == 1 => {
+                Some((x.saturating_add(1), y))
             }
-            2 if crate::style::ansi::is_cjk_double_width(symbol) => {
-                Some((x.saturating_add(2), y, 2))
-            }
+            2 if crate::style::ansi::is_cjk_double_width(symbol) => Some((x.saturating_add(2), y)),
             _ => None,
         };
     }

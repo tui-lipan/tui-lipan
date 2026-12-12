@@ -239,6 +239,15 @@ impl Cell {
     pub fn reset(&mut self) {
         *self = Self::EMPTY;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(crate) fn ascii(&self) -> Option<u8> {
+        match self.glyph {
+            Glyph::Ascii(byte) => Some(byte),
+            _ => None,
+        }
+    }
+
     pub fn symbol(&self) -> &str {
         self.glyph.as_str()
     }
