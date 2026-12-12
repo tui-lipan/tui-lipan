@@ -922,7 +922,6 @@ mod tests {
             .fg(Color::White)
             .underline_color(Color::Red)
             .add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
-        #[cfg(feature = "terminal")]
         let before = buf.clone();
         buf.clear_styled(Rect::new(1, 0, 5, 1), style);
 
