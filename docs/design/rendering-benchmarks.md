@@ -269,6 +269,36 @@ for unchanged cells and from 22.3 to 17.8 µs for one changed row
 versus 45.2 µs before. Including repaint, the wide case rose from 155.3
 to 156.0 µs. All 84 output streams matched the reference byte for byte.
 
+### Frame interiors and clipped subtrees
+
+The renderer skips descendants when their clip is empty and no image
+passes need to be retired. A bordered frame can defer its opaque fill
+until another painter reads the cells. A child that replaces the entire
+interior can avoid that fill. The first such frame also avoids clearing
+the same cells in the recycled buffer. Each border edge measures its
+repeated glyph once.
+
+The same 200×60 Rozi fixture and eight 160×50 hosted frame cases compared
+`a858ce7` with `531837f` in 12 paired blocks. The frame cases change the
+title and request a full update. All 22 medians improved. Scrolling one
+of sixteen panes was **1.43×** faster (95% interval 1.425–1.432).
+
+| Hosted update | Before (µs) | After (µs) | After p95 (µs) |
+| --- | ---: | ---: | ---: |
+| Rozi, scroll a single full-size pane | 142.0 | 131.2 | 138.3 |
+| Rozi, scroll one of sixteen panes | 33.0 | 23.1 | 23.6 |
+| Rozi, scroll all sixteen panes | 274.6 | 258.9 | 280.6 |
+| Rozi, edit a row in all sixteen panes | 166.3 | 136.2 | 148.1 |
+| Frame with text | 47.6 | 41.7 | 45.4 |
+| Frame with a second opaque fill | 58.4 | 43.4 | 46.4 |
+| Sixteen narrow frames | 94.4 | 87.4 | 92.3 |
+
+With 2,048 edits per process, editing one of sixteen panes reduced p95
+from 43.3 to 35.0 µs. Single-pane edit p95 was inconclusive (28.8 versus
+28.7 µs), and p99 rose from 35.3 to 38.4 µs. Damage counts matched at every
+timed Rozi update. Separate checks matched 10,240 captures and 4,290 hosted
+steps, including skipped and lost presentations.
+
 ## Terminal grids
 
 The original four-engine comparison below used `de94165`, before the
