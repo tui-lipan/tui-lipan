@@ -163,7 +163,10 @@ impl RetainedFrame {
                 let a = self.cells.uniform_run(row);
                 let b = painted.uniform_run(row);
                 let shared = a.start.max(b.start)..a.end.min(b.end);
-                if let Some(changed) = changed_around_run(old, new, shared) {
+                let changed = changed_around_run(old, new, shared);
+                #[cfg(test)]
+                assert_eq!(changed, changed_columns(old, new), "damage on row {row}");
+                if let Some(changed) = changed {
                     let before = whole_glyphs(old, changed.clone());
                     let after = whole_glyphs(new, changed);
                     self.damage.add(RowDamage {

@@ -6,9 +6,9 @@
 //! builds, and that is what these tests exist for: every case here goes through
 //! `AppRunner::with_render_context`, the same construction `draw_current_tree` uses.
 //!
-//! Each accepted case asserts three things:
+//! Each accepted case compares the planned update and a recycled hosted paint with a clean draw:
 //!
-//! - the patched retained frame equals a full paint of the same tree, cell for cell;
+//! - both produce the same cells as a full paint of the same tree;
 //! - what the *host* was sent equals it too, which is the assertion that catches a row the patch
 //!   silently failed to send;
 //! - every row that moved is in the plan, which is the assertion that catches the emulator
@@ -731,6 +731,17 @@ fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePl
 
     let mut oracle = Terminal::new(TestBackend::new(COLS, ROWS)).expect("oracle terminal");
     let (expected, expected_caret) = full_paint(runner, &mut oracle);
+
+    // A hosted full paint can defer fills and reuse rows. Start with the
+    // old frame so any missed clear is visible against the clean draw.
+    let mut recycled = harness.retained.clone();
+    {
+        let _scope = crate::widgets::presentation::PresentationScope::suspend();
+        runner.with_render_context(&StdCell::new(None), |ctx| {
+            render(&mut crate::render::Frame::fresh(&mut recycled), ctx);
+        });
+    }
+    assert_same(&recycled, &expected, "recycled host frame");
 
     // Damage has to be complete, not merely correct where it was reported. A cell that moved and
     // was not planned is left stale by the patch and matches on both sides of the comparison.
