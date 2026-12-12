@@ -236,7 +236,9 @@ impl Splitter {
         self
     }
 
-    /// Bump when pane weights should override the last reconciled split.
+    /// Increase to replace the retained split with [`Self::weights`].
+    /// During a drag, keep the new weights and nonce on the builder through
+    /// release. The first layout after release applies the override once.
     pub fn weights_nonce(mut self, nonce: u32) -> Self {
         self.weights_nonce = nonce;
         self

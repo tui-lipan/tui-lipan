@@ -1031,7 +1031,9 @@ The calculation reads the builder. To follow a drag, store `event.weights` in
 `Msg::Resizing(event)` and return `Update::full()`. If the app supplies new
 weights independently, for example to keep a sidebar at a fixed width after a
 viewport resize, increase `weights_nonce` so they replace the retained split.
-An active drag takes precedence until release.
+An active drag takes precedence until release. Keep the requested weights and
+increased nonce on the builder through release. The first layout after release
+applies the override once, so the next drag can move the divider normally.
 
 **Handle pointers** are opt-in and independent of the pane contents. Use `EwResize` for a vertical
 handle and `NsResize` for a horizontal handle. The chosen shape remains active while dragging,

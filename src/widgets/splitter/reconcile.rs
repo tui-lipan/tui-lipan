@@ -37,6 +37,7 @@ pub(crate) fn reconcile_splitter(
     let rect = resolve_rect_with_auto(bounds, constraints, splitter.width, splitter.height, w, h);
 
     let len = splitter.children.len();
+    let mut weights_nonce = splitter.weights_nonce;
     let (weights, active_handle) = match &ctx.tree.node(parent).kind {
         NodeKind::Splitter(existing) => {
             let override_weights = existing.active_handle.is_none()
@@ -45,6 +46,10 @@ pub(crate) fn reconcile_splitter(
             // Normalizing retained weights again can change which pane wins a
             // rounding tie, even when the bounds and builder are unchanged.
             let weights = if existing.weights.len() == len && !override_weights {
+                // Keep the override pending until the first layout after release.
+                if existing.active_handle.is_some() {
+                    weights_nonce = existing.weights_nonce;
+                }
                 existing.weights.clone()
             } else {
                 resolve_weights(&splitter.weights, len)
@@ -77,7 +82,7 @@ pub(crate) fn reconcile_splitter(
     node.kind = NodeKind::Splitter(SplitterNode {
         orientation: splitter.orientation,
         weights,
-        weights_nonce: splitter.weights_nonce,
+        weights_nonce,
         split_id: splitter.split_id.clone(),
         on_resize_live: splitter.on_resize_live.clone(),
         on_resize: splitter.on_resize.clone(),
