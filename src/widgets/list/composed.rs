@@ -305,7 +305,7 @@ pub(crate) fn row_style(
     hovered: bool,
     selected: bool,
 ) -> Style {
-    let theme = ctx.theme();
+    let theme = ctx.theme_ref();
     let list = &ctx.props.list;
     let mut style = item.style;
     if item.active {
@@ -372,9 +372,12 @@ fn view(ctx: &Context<ComposedList>) -> Element {
             .reveal_key(row_key(index, &list.items[index]))
             .reveal_margin(2);
     }
-    for (index, item) in list.items.iter().enumerate() {
-        view = view.child(row(ctx, index, item, selected == Some(index)));
-    }
+    view = view.children(
+        list.items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| row(ctx, index, item, selected == Some(index))),
+    );
     if list.items.is_empty()
         && let Some(text) = &list.empty_text
     {
@@ -478,7 +481,7 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
             None => Length::Auto,
         })
         .style(style)
-        .child(content)
+        .children([content])
         .into();
     if item.content.is_some() && item.content_height == 0 {
         row_body = row_body.min_height(Length::Px(0));

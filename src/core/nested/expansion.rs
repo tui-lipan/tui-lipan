@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// Ordinary widgets already have the shape needed by layout. Walk the host
+/// once before allocating paths and rebuilding every container. Animated
+/// visibility can replace its child even when no component is mounted.
+pub(super) fn needs_expansion(element: &Element) -> bool {
+    match &element.kind {
+        ElementKind::Component(_)
+        | ElementKind::ThemeProvider(_)
+        | ElementKind::ContextProvider(_)
+        | ElementKind::Memo(_)
+        | ElementKind::Animated(_) => true,
+        _ => {
+            // Match the fresh caches produced by ElementMetadata::rebuild.
+            element.clear_caches();
+            element.kind.children().into_iter().any(needs_expansion)
+        }
+    }
+}
+
 impl ComponentRegistry {
     // Keep this dispatcher small. Moving every variant and its expansion temporaries into one
     // match gives debug builds a stack frame containing storage for all branches at every depth.
