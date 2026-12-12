@@ -538,6 +538,11 @@ impl Buffer {
         let end = start
             .saturating_add(self[(start, y)].width())
             .min(self.area.right());
+        // A direct edit can narrow the lead before normalization repairs
+        // the old continuation. Keep the replacement if it ends before x.
+        if x >= end {
+            return;
+        }
         for col in start..end {
             self[(col, y)].set_symbol(" ");
         }
@@ -866,11 +871,16 @@ impl Buffer {
         self.paint_blanks(rect, style, true);
     }
 
-    fn clear_row_edges(&mut self, rect: Rect, y: u16) {
+    /// Break glyphs at either edge before a clipped row loses its offsets.
+    pub(super) fn clear_crossing_glyphs(&mut self, rect: Rect, y: u16) {
         self.clear_crossing(rect.x, y);
         if rect.right() < self.area.right() {
             self.clear_crossing(rect.right(), y);
         }
+    }
+
+    fn clear_row_edges(&mut self, rect: Rect, y: u16) {
+        self.clear_crossing_glyphs(rect, y);
         self.clear_output(rect.x, y, usize::from(rect.width));
     }
 
@@ -1060,6 +1070,12 @@ mod tests {
         buf.set_stringn(6, 2, "xe\u{301}y", 2, Style::default());
         assert_eq!(buf[(7, 2)].symbol(), "e\u{301}");
         assert_eq!(buf[(8, 2)].symbol(), "d");
+
+        // A border can replace a lead before its neighbor is drawn.
+        buf.put(5, 2, "界", 2, style);
+        buf[(5, 2)].set_char('A');
+        buf.put(6, 2, "B", 1, style);
+        assert_eq!(buf[(5, 2)].symbol(), "A");
     }
 
     #[test]

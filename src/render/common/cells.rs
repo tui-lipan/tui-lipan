@@ -228,15 +228,15 @@ pub(crate) fn fill_rect_clipped_style(
     }
 
     let buf = f.buffer_mut();
-    for y in intersection.y..intersection.y.saturating_add(intersection.height) {
-        for x in intersection.x..intersection.x.saturating_add(intersection.width) {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                let resolved = resolve_style_for_cell(style, cell, terminal_bg);
-                let solid = cell.solid_background;
-                cell.reset();
-                cell.set_style(resolved);
-                cell.solid_background = solid && resolved.blends_background;
-            }
+    for y in intersection.y..intersection.bottom() {
+        buf.clear_crossing_glyphs(intersection, y);
+        for x in intersection.x..intersection.right() {
+            let cell = &mut buf[(x, y)];
+            let resolved = resolve_style_for_cell(style, cell, terminal_bg);
+            let solid = cell.solid_background;
+            cell.reset();
+            cell.set_style(resolved);
+            cell.solid_background = solid && resolved.blends_background;
         }
     }
 }
@@ -251,24 +251,21 @@ pub(crate) fn clear_fg_preserve_bg_clipped(
         draw_rect = draw_rect.intersection(&clip);
     }
 
-    if draw_rect.is_empty() {
+    let area = f.area().intersection(to_buffer_rect(draw_rect));
+    if area.is_empty() {
         return;
     }
 
     let buf = f.buffer_mut();
-    let bounds = ClipBounds::from_rrect(buf.area);
-    for y in draw_rect.y..draw_rect.y.saturating_add(draw_rect.h as i16) {
-        for x in draw_rect.x..draw_rect.x.saturating_add(draw_rect.w as i16) {
-            if !bounds.contains(x as i32, y as i32) {
-                continue;
-            }
-            if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-                cell.set_symbol(" ");
-                cell.fg = RColor::Reset;
-                clear_modifiers(cell);
-                cell.underline_color = RColor::Reset;
-                buf.set_output(x as u16, y as u16, crate::render::buffer::Output::Normal);
-            }
+    for y in area.y..area.bottom() {
+        buf.clear_crossing_glyphs(area, y);
+        for x in area.x..area.right() {
+            let cell = &mut buf[(x, y)];
+            cell.set_symbol(" ");
+            cell.fg = RColor::Reset;
+            clear_modifiers(cell);
+            cell.underline_color = RColor::Reset;
+            buf.set_output(x, y, crate::render::buffer::Output::Normal);
         }
     }
 }

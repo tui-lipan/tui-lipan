@@ -22,6 +22,43 @@ use std::sync::Arc;
 use crate::utils::scrollbar::ScrollbarMetrics;
 
 #[test]
+fn clipped_fills_leave_room_for_text_on_a_wide_glyph_boundary() {
+    use crate::render::{Frame, buffer::Buffer};
+
+    for background in [
+        Some(Paint::from(Color::Blue)),
+        Some(Paint::rgba(0, 0, 255, 128)),
+        None,
+    ] {
+        let mut buf = Buffer::with_lines(["界ab界"]);
+        let area = buf.area;
+        let mut frame = Frame::new(&mut buf);
+        let row = Rect {
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 1,
+        };
+        let clip = Some(Rect {
+            x: 1,
+            y: 0,
+            w: 4,
+            h: 1,
+        });
+        if let Some(bg) = background {
+            super::fill_rect_clipped_style(&mut frame, row, Style::default().bg(bg), clip, None);
+        } else {
+            super::clear_fg_preserve_bg_clipped(&mut frame, row, clip);
+        }
+        frame.write_ascii(1, 0, "text", Default::default());
+        buf.normalize(area);
+        let actual: String = buf.as_slice().iter().map(|c| c.symbol()).collect();
+        assert_eq!(actual, " text ", "{background:?}");
+        assert!(buf.as_slice().iter().all(|c| c.width() == 1));
+    }
+}
+
+#[test]
 fn truncates_with_ellipsis_when_too_wide() {
     let out = truncate_end_with_ellipsis("hello world", 5);
     assert_eq!(out.as_ref(), "hell…");

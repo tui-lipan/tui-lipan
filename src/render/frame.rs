@@ -175,10 +175,10 @@ impl<'a> Frame<'a> {
             if first <= area.y && pending == style {
                 return;
             }
-            self.buffer_for_rows(area).paint_blanks(area, style, false);
+            self.buffer_for_rows(area).clear_styled(area, style);
             return;
         }
-        self.replacing(area).paint_blanks(area, style, false);
+        self.replacing(area).clear_styled(area, style);
         self.background = Background::Blank(area, style);
     }
 
