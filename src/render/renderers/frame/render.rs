@@ -37,6 +37,8 @@ struct BorderCellDraw<'a> {
     /// Computed from the buffer *before* this frame paints its own border, so overlaying a
     /// modal/frame over ordinary content still replaces those cells.
     preserve_titles: bool,
+    /// An opaque interior can still hold the previous painter's cells.
+    pending_interior: Option<&'a ClipBounds>,
 }
 
 struct CapDraw<'a> {
@@ -523,7 +525,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &Borde
     // Replace mode still overwrites so occluding frames win.
     if draw.preserve_titles
         && draw.border_merge_mode != BorderMergeMode::Replace
-        && should_preserve_border_content(buf, x, y, existing)
+        && should_preserve_border_content(buf, x, y, existing, draw.pending_interior)
     {
         return;
     }
@@ -550,13 +552,22 @@ fn set_border_style(cell: &mut crate::render::buffer::Cell, style: crate::render
     cell.set_style(style);
 }
 
-fn should_preserve_border_content(buf: &Buffer, x: i32, y: i32, existing: &str) -> bool {
+fn should_preserve_border_content(
+    buf: &Buffer,
+    x: i32,
+    y: i32,
+    existing: &str,
+    pending: Option<&ClipBounds>,
+) -> bool {
     if is_box_drawing_symbol(existing) {
         return false;
     }
     if existing.is_empty() || existing == " " {
-        return neighbor_is_border_title_content(buf, x - 1, y)
-            || neighbor_is_border_title_content(buf, x + 1, y);
+        let is_title = |col| {
+            !pending.is_some_and(|area| area.contains(col, y))
+                && neighbor_is_border_title_content(buf, col, y)
+        };
+        return is_title(x - 1) || is_title(x + 1);
     }
     true
 }
@@ -633,6 +644,7 @@ fn draw_symbol_rect(
         buf_bounds,
         border_merge_mode,
         preserve_titles: false,
+        pending_interior: None,
     };
 
     for cy in start_y..=end_y {
@@ -906,8 +918,8 @@ fn render_border_frame(
     // rect rather than bleeding into the neighbor it draws its shared border onto.
     let fill_rect = rect.inset(geometry.border_padding);
     let interior = to_buffer_rect(fill_rect);
+    let mut pending_interior = None;
     let buf = if geometry.border_padding == crate::style::Padding::BORDER
-        && interior.width > 2
         && !interior.is_empty()
         && ctx
             .clip_rect
@@ -918,6 +930,7 @@ fn render_border_frame(
     {
         let fill = to_cell_style_with_terminal_bg(block_style, ctx.terminal_bg);
         if fill.bg.is_some() {
+            pending_interior = Some(ClipBounds::from_rrect(interior));
             f.border_buffer(interior, fill)
         } else {
             f.buffer_mut()
@@ -969,6 +982,7 @@ fn render_border_frame(
         buf_bounds: &buf_bounds,
         border_merge_mode,
         preserve_titles,
+        pending_interior: pending_interior.as_ref(),
     };
 
     draw_border_cell(
