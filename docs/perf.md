@@ -1,5 +1,8 @@
 # Performance
 
+See [Native rendering measurements](design/native-renderer.md#migration-measurements)
+for the renderer baseline and quick comparison command.
+
 Performance work on [opencode-tui](https://github.com/tui-lipan/opencode-tui) found
 several hot paths caused by doing valid work at the wrong scope or frequency.
 Large transcripts, streamed updates, syntax-highlighted documents, and diff

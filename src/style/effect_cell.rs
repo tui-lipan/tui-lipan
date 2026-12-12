@@ -95,6 +95,11 @@ const VISIBLE_MODIFIERS: Modifier = Modifier::BOLD
 pub struct EffectCell(pub(crate) Cell);
 
 impl EffectCell {
+    /// Create an unstyled cell with the given symbol, for example to test an effect.
+    pub fn new(symbol: &str) -> Self {
+        Self(Cell::new(symbol))
+    }
+
     /// The grapheme drawn in this cell.
     #[inline]
     pub fn symbol(&self) -> &str {

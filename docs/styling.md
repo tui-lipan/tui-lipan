@@ -399,6 +399,9 @@ let inherited_opacity = Style::new().transform_fg(ColorTransform::opacity(0.6));
 
 ## Visual Effects
 
+See [Custom effects](widgets/effects.md#custom-effects) for the painted cell API
+and migration examples for `EffectCell`.
+
 `VisualEffect` is a value-based post-processing model for `EffectScope`. Unlike `Style`, these effects do not describe widget-local text styling; they mutate the already-rendered cells inside an `EffectScope` rect.
 
 ```rust

@@ -128,7 +128,6 @@ impl Cell {
         solid_background: false,
     };
 
-    #[cfg(test)]
     pub fn new(symbol: &str) -> Self {
         let mut cell = Self::EMPTY;
         cell.set_symbol(symbol);

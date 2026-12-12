@@ -114,7 +114,8 @@ Nested `Clipped` layers compose; each layer’s `bounds` / `mask` uses the same 
 `VisualEffect::Custom(Arc<dyn CellEffect>)` lets applications add their own per-cell post-processing pass without forking the renderer. The effect receives an `EffectCell` plus an `EffectContext` containing the absolute cell position, the absolute effect-scope bounds, the animation `phase`, the monotonic runtime clock `elapsed`, and the host terminal background when known. Use `symbol()` for the grapheme and `TerminalColor` for painted colors. Its `Reset` variant selects the host default.
 
 When migrating a custom effect from 0.55, import `EffectCell` and `TerminalColor` from `tui_lipan`.
-The same accessors work in prepared effects and on the backdrop.
+The same accessors work in prepared effects and on the backdrop. Existing tests can
+keep constructing cells with `EffectCell::new("x")`.
 
 | Previous access | Native cell |
 | --- | --- |
