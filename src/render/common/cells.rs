@@ -194,46 +194,6 @@ pub(crate) fn draw_cell_clipped(
     }
 }
 
-fn fill_rect_clipped(
-    f: &mut crate::render::Frame<'_>,
-    rect: Rect,
-    style: RStyle,
-    clip_rect: Option<Rect>,
-) {
-    if style.bg.is_none() {
-        return;
-    }
-
-    let mut draw_rect = rect;
-    if let Some(clip) = clip_rect {
-        draw_rect = draw_rect.intersection(&clip);
-    }
-
-    if draw_rect.is_empty() {
-        return;
-    }
-
-    let buf_area = f.area();
-    let r_rect = to_buffer_rect(draw_rect);
-
-    let intersection = buf_area.intersection(r_rect);
-    if intersection.width == 0 || intersection.height == 0 {
-        return;
-    }
-
-    let buf = f.buffer_mut();
-    let buf_width = buf.area.width as usize;
-    let start_x = intersection.x.saturating_sub(buf.area.x) as usize;
-    let start_y = intersection.y.saturating_sub(buf.area.y) as usize;
-    let row_width = intersection.width as usize;
-
-    for row in 0..intersection.height as usize {
-        let row_start = (start_y + row) * buf_width + start_x;
-        let row_end = row_start + row_width;
-        Cell::fill_blank(&mut buf.content[row_start..row_end], style);
-    }
-}
-
 pub(crate) fn fill_rect_clipped_style(
     f: &mut crate::render::Frame<'_>,
     rect: Rect,
@@ -242,12 +202,6 @@ pub(crate) fn fill_rect_clipped_style(
     terminal_bg: Option<Color>,
 ) {
     if !style_paints_bg(style) {
-        return;
-    }
-
-    let rt_style = to_cell_style_with_terminal_bg(style, terminal_bg);
-    if !style_has_alpha_paint(style) {
-        fill_rect_clipped(f, rect, rt_style, clip_rect);
         return;
     }
 
@@ -262,6 +216,14 @@ pub(crate) fn fill_rect_clipped_style(
     let buf_area = f.area();
     let intersection = buf_area.intersection(to_buffer_rect(draw_rect));
     if intersection.width == 0 || intersection.height == 0 {
+        return;
+    }
+
+    if !style_has_alpha_paint(style) {
+        let resolved = to_cell_style_with_terminal_bg(style, terminal_bg);
+        if resolved.bg.is_some() {
+            f.fill_blank(intersection, resolved);
+        }
         return;
     }
 

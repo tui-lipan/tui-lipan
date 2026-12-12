@@ -1,7 +1,7 @@
 use crate::utils::spans::is_printable_ascii;
 use std::cell::RefCell;
 
-use crate::render::primitives::{Block, Borders, Clear, Paragraph};
+use crate::render::primitives::{Block, Borders, Paragraph};
 use crate::render::text::Line;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -750,14 +750,16 @@ pub(crate) fn render_terminal(
     }
 
     let mut inner = rect;
+    let paints_bg = style_paints_bg(chrome_style);
+    if paints_bg {
+        f.buffer_mut()
+            .clear_styled(rrect, to_cell_style(chrome_style));
+    }
     if node.border {
         let borders = calculate_visible_borders(rect, clip_rect);
-        let block = Block::default()
-            .borders(borders, node.border_style)
-            .style(to_cell_style(chrome_style));
-
-        if style_paints_bg(chrome_style) {
-            f.render_widget(Clear, rrect);
+        let mut block = Block::default().borders(borders, node.border_style);
+        if !paints_bg {
+            block = block.style(to_cell_style(chrome_style));
         }
         f.render_widget(block, rrect);
 
@@ -775,9 +777,6 @@ pub(crate) fn render_terminal(
         if borders.contains(Borders::BOTTOM) {
             inner.h = inner.h.saturating_sub(1);
         }
-    } else if style_paints_bg(chrome_style) {
-        f.render_widget(Clear, rrect);
-        f.render_widget(Block::default().style(to_cell_style(chrome_style)), rrect);
     }
 
     inner = inner.inset(node.padding);

@@ -243,17 +243,6 @@ impl Cell {
         cell.set_symbol(symbol);
         cell
     }
-    /// Fill a row with styled spaces. Neither glyphs nor links need cloning.
-    pub(super) fn fill_blank(cells: &mut [Self], style: Style) {
-        let mut blank = Self::EMPTY;
-        blank.set_style(style);
-        cells.fill_with(|| Self {
-            glyph: Glyph::SPACE,
-            link: None,
-            ..blank
-        });
-    }
-
     pub fn reset(&mut self) {
         *self = Self::EMPTY;
     }
@@ -350,6 +339,7 @@ impl Cell {
     }
 
     // Shared by full logical equality and the terminal's narrower output comparison.
+    #[inline]
     fn same_paint(&self, other: &Self) -> bool {
         self.occupancy == other.occupancy
             && self.glyph == other.glyph
@@ -725,19 +715,44 @@ impl Buffer {
     }
 
     pub fn clear(&mut self, rect: Rect) {
+        self.clear_styled(rect, Style::default());
+    }
+
+    /// Erase crossing glyphs and graphics just like a clear, applying the
+    /// replacement style in the same pass instead of revisiting every cell.
+    pub(super) fn clear_styled(&mut self, rect: Rect, style: Style) {
+        self.paint_blanks(rect, style, true);
+    }
+
+    pub(super) fn paint_blanks(&mut self, rect: Rect, style: Style, clear: bool) {
         let rect = rect.intersection(self.area);
         if rect.is_empty() {
             return;
         }
+        // On an empty cell only these four channels can change. Keeping
+        // the occupancy and other flags constant avoids copying them one
+        // field at a time for every space in a large background.
+        let fg = style.fg.unwrap_or(Color::Reset);
+        let bg = style.bg.unwrap_or(Color::Reset);
+        let underline_color = style.underline_color.unwrap_or(Color::Reset);
+        let modifier = style.add_modifier - style.sub_modifier;
         for y in rect.y..rect.bottom() {
-            self.clear_crossing(rect.x, y);
-            if rect.right() < self.area.right() {
-                self.clear_crossing(rect.right(), y);
+            if clear {
+                self.clear_crossing(rect.x, y);
+                if rect.right() < self.area.right() {
+                    self.clear_crossing(rect.right(), y);
+                }
+                self.clear_output(rect.x, y, usize::from(rect.width));
             }
             let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
-            self.content[range].fill_with(Cell::default);
-            self.clear_output(rect.x, y, usize::from(rect.width));
+            self.content[range].fill_with(|| Cell {
+                fg,
+                bg,
+                underline_color,
+                modifier,
+                ..Cell::EMPTY
+            });
         }
     }
 
@@ -806,6 +821,27 @@ mod tests {
         buf.set_stringn(6, 2, "xe\u{301}y", 2, Style::default());
         assert_eq!(buf[(7, 2)].symbol(), "e\u{301}");
         assert_eq!(buf[(8, 2)].symbol(), "d");
+    }
+
+    #[test]
+    fn styled_clear_erases_crossing_glyphs_and_only_the_covered_graphics() {
+        let mut buf = Buffer::with_lines(["界abc界"]);
+        buf.set_output(2, 0, Output::Skip);
+        buf.set_output(6, 0, Output::Skip);
+        let style = Style::default()
+            .bg(Color::Blue)
+            .fg(Color::White)
+            .underline_color(Color::Red)
+            .add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
+        buf.clear_styled(Rect::new(1, 0, 5, 1), style);
+
+        let mut expected = Cell::EMPTY;
+        expected.set_style(style);
+        assert!(buf.content[1..6].iter().all(|cell| *cell == expected));
+        assert_eq!(buf[(0, 0)], Cell::EMPTY);
+        assert_eq!(buf[(6, 0)], Cell::EMPTY);
+        assert_eq!(buf.output(2, 0), &Output::Normal);
+        assert_eq!(buf.output(6, 0), &Output::Skip);
     }
 
     #[test]
