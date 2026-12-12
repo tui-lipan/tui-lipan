@@ -302,10 +302,9 @@ impl<C: Component> AppRunner<C> {
         bounds: crate::style::Rect,
     ) -> Result<()> {
         let frame = self.capture_reusing(bounds, std::mem::take(&mut frames.cells));
-        let changed = cast.push_frame(clock.as_secs_f64(), &frame);
-        frames.capture(&frame, changed)?;
-        frames.cells = frame.cells;
-        Ok(())
+        let (current, changed) =
+            cast.push_owned_frame(clock.as_secs_f64(), frame, &mut frames.cells);
+        frames.capture(current, changed)
     }
 
     /// Advance the synthetic clock by `total`, capturing a frame every `step`.

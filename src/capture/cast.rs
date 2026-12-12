@@ -112,14 +112,9 @@ impl CastRecording {
     ///
     /// Returns whether an event was recorded.
     pub fn push_frame(&mut self, time_secs: f64, frame: &CapturedFrame) -> bool {
-        // Compared against the last frame only while it still describes the
-        // screen: a resize or raw output since then clears it.
-        if self.last_frame.as_ref() == Some(frame) {
+        if !self.record_change(time_secs, frame) {
             return false;
         }
-        self.push_resize(time_secs, frame.width, frame.height);
-        let data = frame.to_ansi_diff(self.last_frame.as_ref());
-        self.push_event(time_secs, CastEventKind::Output, data);
         // The recording owns its baseline, but an ordinary update can reuse
         // every cell string. A resize or raw output drops the baseline above.
         if let Some(last) = &mut self.last_frame
@@ -140,6 +135,34 @@ impl CastRecording {
         } else {
             self.last_frame = Some(frame.clone());
         }
+        true
+    }
+
+    /// The headless runner owns both frames. Move the new baseline into the
+    /// recording and return the old strings for the next paint.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn push_owned_frame(
+        &mut self,
+        time_secs: f64,
+        frame: CapturedFrame,
+        spare: &mut Vec<super::CapturedCell>,
+    ) -> (&CapturedFrame, bool) {
+        let changed = self.record_change(time_secs, &frame);
+        if let Some(previous) = self.last_frame.take() {
+            *spare = previous.cells;
+        }
+        (self.last_frame.insert(frame), changed)
+    }
+
+    fn record_change(&mut self, time_secs: f64, frame: &CapturedFrame) -> bool {
+        // Compared against the last frame only while it still describes the
+        // screen: a resize or raw output since then clears it.
+        if self.last_frame.as_ref() == Some(frame) {
+            return false;
+        }
+        self.push_resize(time_secs, frame.width, frame.height);
+        let data = frame.to_ansi_diff(self.last_frame.as_ref());
+        self.push_event(time_secs, CastEventKind::Output, data);
         true
     }
 
