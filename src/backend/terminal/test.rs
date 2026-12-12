@@ -130,21 +130,34 @@ fn inline_history_larger_than_the_screen_keeps_the_tail_above_live_content() {
 }
 
 #[test]
-fn changed_intensity_preserves_dim_and_a_wide_cluster_reanchors_the_run() {
+fn wide_runs_reanchor_at_width_changes_and_preserve_dim() {
     use crate::render::style::Modifier;
     let mut wide = Cell::new("界");
     wide.modifier = Modifier::BOLD | Modifier::DIM;
+    let mut forced = Cell::new("!");
+    forced.set_symbol_width("!", 2);
     let mut narrow = Cell::new("x");
     narrow.modifier = Modifier::DIM;
     let mut bytes = Vec::new();
     draw_cells(
         &mut bytes,
-        [(0, 3, &wide), (2, 3, &narrow)].into_iter(),
+        [
+            (0, 3, &wide),
+            (2, 3, &wide),
+            (4, 3, &narrow),
+            (5, 3, &forced),
+            (7, 3, &wide),
+        ]
+        .into_iter(),
         None,
     )
     .unwrap();
     let output = String::from_utf8(bytes).unwrap();
-    assert!(output.contains("界\x1b[4;3H\x1b[22m\x1b[2mx"), "{output:?}");
+    assert!(
+        output.contains("界界\x1b[4;5H\x1b[22m\x1b[2mx"),
+        "{output:?}"
+    );
+    assert!(output.contains("!\x1b[4;8H"), "{output:?}");
 }
 
 #[cfg(not(windows))]
@@ -153,13 +166,17 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
     use crate::render::style::Color;
     use crossterm::style::{Color as Ink, Colors, SetColors};
 
-    let mut next = Buffer::empty(Rect::new(0, 0, 3, 1));
+    let mut next = Buffer::empty(Rect::new(0, 0, 7, 1));
     let mut expected = Vec::new();
     crossterm::queue!(expected, crossterm::cursor::MoveTo(0, 0)).unwrap();
     for (x, (fg, bg)) in [
         ([0, 9, 10], Some([99, 100, 255])),
         ([255; 3], Some([255; 3])),
         ([100, 10, 1], None),
+        ([255, 0, 12], None),
+        ([255, 0, 12], Some([0, 9, 255])),
+        ([255, 0, 12], None),
+        ([0, 1, 200], None),
     ]
     .into_iter()
     .enumerate()
@@ -170,7 +187,17 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
         next.content[x].fg = color(fg);
         next.content[x].bg = bg.map_or(Color::Reset, color);
         let ink = |[r, g, b]: [u8; 3]| Ink::Rgb { r, g, b };
-        let pair = Colors::new(ink(fg), bg.map_or(Ink::Reset, ink));
+        let pair = match x {
+            3 | 6 => Colors {
+                foreground: Some(ink(fg)),
+                background: None,
+            },
+            4 | 5 => Colors {
+                foreground: None,
+                background: Some(bg.map_or(Ink::Reset, ink)),
+            },
+            _ => Colors::new(ink(fg), bg.map_or(Ink::Reset, ink)),
+        };
         crossterm::queue!(expected, SetColors(pair)).unwrap();
         expected.push(b' ');
     }

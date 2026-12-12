@@ -563,7 +563,7 @@ impl CapturedFrame {
                     out.push_str(glyph);
                 }
                 // Explicitly position the next cell if the terminal might disagree on width.
-                contiguous = span == 1;
+                contiguous = span == 1 || crate::style::ansi::is_cjk_double_width(glyph);
                 x += span;
             }
         }

@@ -100,8 +100,7 @@ fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Resu
     Ok(())
 }
 
-// A true-color gradient can change both channels for every cell. Emit the same
-// bytes as SetColors in a single write without running each number through fmt.
+// Emit a true-color change in one write without formatting each number.
 #[cfg(not(windows))]
 fn append_rgb(dst: &mut [u8], rgb: [u8; 3]) -> usize {
     let mut len = 0;
@@ -122,28 +121,46 @@ fn append_rgb(dst: &mut [u8], rgb: [u8; 3]) -> usize {
     len
 }
 
-fn set_colors(out: &mut impl Write, fg: Color, bg: Color) -> io::Result<()> {
+#[inline(never)]
+fn set_colors(out: &mut impl Write, old: (Color, Color), new: (Color, Color)) -> io::Result<()> {
+    let fg = (old.0 != new.0).then_some(new.0);
+    let bg = (old.1 != new.1).then_some(new.1);
     #[cfg(not(windows))]
-    if let Color::Rgb(r, g, b) = fg
-        && matches!(bg, Color::Rgb(..) | Color::Reset)
-        && !crossterm::style::Colored::ansi_color_disabled_memoized()
-    {
+    if !crossterm::style::Colored::ansi_color_disabled_memoized() {
         let mut bytes = *b"\x1b[38;2;255;255;255;48;2;255;255;255m";
         let mut len = b"\x1b[38;2".len();
-        len += append_rgb(&mut bytes[len..], [r, g, b]);
-        if let Color::Rgb(r, g, b) = bg {
-            bytes[len..len + 5].copy_from_slice(b";48;2");
-            len += 5;
-            len += append_rgb(&mut bytes[len..], [r, g, b]);
+        let rgb = match (fg, bg) {
+            (Some(Color::Rgb(r, g, b)), None) => Some([r, g, b]),
+            (None, Some(Color::Rgb(r, g, b))) => {
+                bytes[2] = b'4';
+                Some([r, g, b])
+            }
+            (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(br, bg, bb))) => {
+                len += append_rgb(&mut bytes[len..], [r, g, b]);
+                bytes[len..len + 5].copy_from_slice(b";48;2");
+                len += 5;
+                Some([br, bg, bb])
+            }
+            (Some(Color::Rgb(r, g, b)), Some(Color::Reset)) => {
+                len += append_rgb(&mut bytes[len..], [r, g, b]);
+                bytes[len..len + 4].copy_from_slice(b";49m");
+                return out.write_all(&bytes[..len + 4]);
+            }
+            _ => None,
+        };
+        if let Some(rgb) = rgb {
+            len += append_rgb(&mut bytes[len..], rgb);
             bytes[len] = b'm';
-            len += 1;
-        } else {
-            bytes[len..len + 4].copy_from_slice(b";49m");
-            len += 4;
+            return out.write_all(&bytes[..=len]);
         }
-        return out.write_all(&bytes[..len]);
     }
-    queue!(out, SetColors(Colors::new(ink(fg), ink(bg))))
+    queue!(
+        out,
+        SetColors(Colors {
+            foreground: fg.map(ink),
+            background: bg.map(ink)
+        })
+    )
 }
 
 pub(crate) fn draw_cells<'a>(
@@ -151,12 +168,15 @@ pub(crate) fn draw_cells<'a>(
     cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
     default_background: Option<Color>,
 ) -> io::Result<()> {
+    let mut painted = false;
     let mut next = None;
     let mut modifiers = Modifier::empty();
     let mut colors = (Color::Reset, Color::Reset);
     let mut underline = Color::Reset;
     for (x, y, cell) in cells {
-        if next != Some((x, y)) {
+        painted = true;
+        let width = cell.width();
+        if next != Some((x, y, width)) {
             queue!(out, MoveTo(x, y))?;
         }
         if modifiers != cell.modifier {
@@ -170,21 +190,34 @@ pub(crate) fn draw_cells<'a>(
         };
         let pair = (cell.fg, background);
         if colors != pair {
-            set_colors(out, pair.0, pair.1)?;
+            set_colors(out, colors, pair)?;
             colors = pair;
         }
         if cell.terminal_underline_color() != underline {
             underline = cell.terminal_underline_color();
             queue!(out, SetUnderlineColor(ink(underline)))?;
         }
-        let bytes = cell.symbol().as_bytes();
-        out.write_all(bytes)?;
-        // Explicitly position the next cell after a wide cluster or a
-        // graphics payload. The host can advance by a different width.
-        next = (cell.width() == 1 && (bytes.len() == 1 || !bytes.contains(&0x1b)))
-            .then_some((x.saturating_add(1), y));
+        let symbol = cell.symbol();
+        out.write_all(symbol.as_bytes())?;
+        // Keep a run of ordinary CJK text together. Reanchor at width changes,
+        // after emoji and graphics, and when the emulator forced a width.
+        next = match width {
+            1 if symbol.len() == 1
+                || (!symbol.contains('\x1b')
+                    && crate::render::buffer::glyph_width(symbol) == 1) =>
+            {
+                Some((x.saturating_add(1), y, 1))
+            }
+            2 if crate::style::ansi::is_cjk_double_width(symbol) => {
+                Some((x.saturating_add(2), y, 2))
+            }
+            _ => None,
+        };
     }
-    reset_style(out)
+    if painted {
+        reset_style(out)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn exit_style(cell: &Cell) -> ContentStyle {
