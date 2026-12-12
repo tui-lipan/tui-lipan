@@ -151,6 +151,7 @@ dunce = "1.0.5"
 typed-path = "0.12.3"
 
 [target.'cfg(windows)'.dependencies]
+unicode-normalization = "0.1.26"
 windows-sys = { version = "0.61", features = ["Win32_System_Console"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

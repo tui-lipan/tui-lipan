@@ -161,6 +161,24 @@ fn wide_runs_reanchor_at_width_changes_and_preserve_dim() {
     assert!(output.contains("!\x1b[4;8H"), "{output:?}");
 }
 
+#[cfg(windows)]
+#[test]
+fn combining_marks_do_not_shift_the_next_windows_column() {
+    let accent = Cell::new("e\u{301}");
+    let uncomposable = Cell::new("x\u{301}");
+    let edge = Cell::new("|");
+    let mut bytes = Vec::new();
+    draw_cells(
+        &mut bytes,
+        [(0, 0, &accent), (1, 0, &uncomposable), (2, 0, &edge)].into_iter(),
+        None,
+    )
+    .unwrap();
+    let output = String::from_utf8(bytes).unwrap();
+    assert!(output.contains("éx\u{301}\x1b[1;3H|"), "{output:?}");
+    assert_eq!(accent.symbol(), "e\u{301}");
+}
+
 #[cfg(not(windows))]
 #[test]
 fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {

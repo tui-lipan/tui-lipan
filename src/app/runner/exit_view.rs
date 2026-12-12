@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 
-use crate::backend::terminal::{exit_style, reset_style};
+use crate::backend::terminal::{exit_style, reset_style, terminal_symbol};
 use crate::render::buffer::{Buffer, Cell as PaintCell, Output};
 use crate::render::style::Color as CellColor;
 use crossterm::style::{Print, PrintStyledContent};
@@ -121,7 +121,7 @@ fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Resul
             queue!(
                 writer,
                 crossterm::cursor::MoveToColumn(x),
-                PrintStyledContent(exit_style(cell).apply(cell.symbol()))
+                PrintStyledContent(exit_style(cell).apply(terminal_symbol(cell, &mut [0; 4])))
             )?;
         }
         x = x.saturating_add(width).min(area.width);

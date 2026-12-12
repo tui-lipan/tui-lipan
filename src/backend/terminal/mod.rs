@@ -8,7 +8,7 @@ use crate::render::buffer::{Buffer, Cell, Output};
 use crate::render::layout::{Position, Rect, Size};
 
 mod output;
-pub(crate) use output::{draw_cells, exit_style, reset_style};
+pub(crate) use output::{draw_cells, exit_style, reset_style, terminal_symbol};
 #[cfg(test)]
 mod test;
 #[cfg(test)]

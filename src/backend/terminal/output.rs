@@ -145,6 +145,25 @@ fn set_colors(out: &mut impl Write, old: (Color, Color), new: (Color, Color)) ->
     )
 }
 
+/// ConPTY can count a combining mark as a second column and wrap the rest
+/// of the frame early. Prefer a single equivalent scalar on the wire only.
+#[inline]
+pub(crate) fn terminal_symbol<'a>(cell: &'a Cell, _utf8: &'a mut [u8; 4]) -> &'a str {
+    let symbol = cell.symbol();
+    #[cfg(windows)]
+    if cell.width() == 1 && symbol.chars().nth(1).is_some() && !symbol.contains('\x1b') {
+        use unicode_normalization::UnicodeNormalization;
+        let mut composed = symbol.nfc();
+        if let Some(ch) = composed.next()
+            && composed.next().is_none()
+            && unicode_width::UnicodeWidthChar::width(ch) == Some(1)
+        {
+            return ch.encode_utf8(_utf8);
+        }
+    }
+    symbol
+}
+
 pub(crate) fn draw_cells<'a>(
     out: &mut impl Write,
     cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
@@ -194,13 +213,17 @@ pub(crate) fn draw_cells<'a>(
             after_wide = true;
             continue;
         }
-        let symbol = cell.symbol();
+        let mut utf8 = [0; 4];
+        let symbol = terminal_symbol(cell, &mut utf8);
         out.write_all(symbol.as_bytes())?;
         // Keep ordinary CJK runs together. Reanchor on returning to
         // narrow text, after emoji and graphics, and after forced widths.
         after_wide = width == 2;
         next = match width {
-            1 if !symbol.contains('\x1b') && crate::render::buffer::glyph_width(symbol) == 1 => {
+            1 if (!cfg!(windows) || symbol.chars().nth(1).is_none())
+                && !symbol.contains('\x1b')
+                && crate::render::buffer::glyph_width(symbol) == 1 =>
+            {
                 Some((x.saturating_add(1), y))
             }
             _ => None,
