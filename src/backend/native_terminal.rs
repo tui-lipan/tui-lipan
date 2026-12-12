@@ -727,29 +727,33 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 write!(self.writer, "\x1b_Ga=d,q=2,d=I,i={id};\x1b\\")?;
             }
             self.retired_native_epoch = Some(epoch);
-            let mut prepared = self.kitty_uploads.prepare(content)?;
-            for delete in self
-                .composed_scene
-                .prepare(&mut prepared, epoch, &self.kitty_uploads)
-            {
-                self.writer.write_all(delete.as_bytes())?;
+            if self.composed_scene.needs_preparation() {
+                let mut prepared = self.kitty_uploads.prepare(content)?;
+                for delete in self
+                    .composed_scene
+                    .prepare(&mut prepared, epoch, &self.kitty_uploads)
+                {
+                    self.writer.write_all(delete.as_bytes())?;
+                }
+                draw_cells(
+                    &mut self.writer,
+                    prepared
+                        .cells
+                        .iter()
+                        .map(|(x, y, cell)| (*x, *y, cell.as_ref())),
+                    self.default_background,
+                )?;
+                for command in &prepared.restored_placements {
+                    self.writer.write_all(command.as_bytes())?;
+                }
+                self.composed_scene.drawn();
+                // Draw may only fill BufWriter. Acknowledge after flush, provided FrameOutput
+                // has not discarded any part of this frame during terminal release.
+                self.uploads
+                    .extend(prepared.uploads.into_iter().map(|upload| (upload, epoch)));
+            } else {
+                draw_cells(&mut self.writer, content, self.default_background)?;
             }
-            draw_cells(
-                &mut self.writer,
-                prepared
-                    .cells
-                    .iter()
-                    .map(|(x, y, cell)| (*x, *y, cell.as_ref())),
-                self.default_background,
-            )?;
-            for command in &prepared.restored_placements {
-                self.writer.write_all(command.as_bytes())?;
-            }
-            self.composed_scene.drawn();
-            // Draw may only fill BufWriter. Acknowledge after flush, provided FrameOutput
-            // has not discarded any part of this frame during terminal release.
-            self.uploads
-                .extend(prepared.uploads.into_iter().map(|upload| (upload, epoch)));
             if let Some((_, _, ready)) = self.pending_scene.as_mut() {
                 *ready = true;
             }

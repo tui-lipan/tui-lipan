@@ -128,6 +128,17 @@ pub(crate) struct HostComposedScene {
 }
 
 impl HostComposedScene {
+    /// With no current or retained Kitty work, text can go straight to the
+    /// writer. Even an empty diff must still retire or retry old placements.
+    pub(crate) fn needs_preparation(&self) -> bool {
+        !self.confirmed.is_empty()
+            || !self.attempted.is_empty()
+            || self.pending.is_some()
+            || PENDING_KITTY_UPLOADS.with(|uploads| !uploads.borrow().is_empty())
+            || PENDING_KITTY_PLACEMENTS.with(|placements| !placements.borrow().is_empty())
+            || SPAN_IDS.with(|ids| !ids.borrow().is_empty())
+    }
+
     pub(crate) fn prepare(
         &mut self,
         draw: &mut PreparedKittyDraw<'_>,
@@ -149,13 +160,15 @@ impl HostComposedScene {
             let paint = slot.borrow();
             self.pending_complete = !paint.partial;
             if paint.partial {
-                preserve_unpainted(draw, active, &mut next, &paint.regions);
+                if !active.is_empty() {
+                    preserve_unpainted(draw, active, &mut next, &paint.regions);
+                }
             } else {
                 SPAN_IDS.with(|ids| ids.borrow_mut().retain(|_, entry| entry.used));
             }
         });
         restore_retained(draw, active, &next, known, recovering);
-        if !recovering {
+        if !recovering && !draw.placements.is_empty() && !active.is_empty() {
             suppress_unchanged(draw, active, known);
         }
         let deletes = self
@@ -213,6 +226,9 @@ fn placed_images(placements: &Placements) -> HashSet<u32> {
 }
 
 fn surviving_placements(draw: &PreparedKittyDraw<'_>, active: &Placements) -> Placements {
+    if PENDING_KITTY_PLACEMENTS.with(|slot| slot.borrow().is_empty()) {
+        return Placements::default();
+    }
     let outgoing: HashMap<_, _> = draw
         .cells
         .iter()
