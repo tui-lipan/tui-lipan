@@ -3068,3 +3068,101 @@ fn scroll_view_reveals_inline_target_after_wrap_and_block_resize() {
         }
     }
 }
+
+#[test]
+fn scroll_view_keeps_unwrapped_panes_horizontally_scrollable() {
+    use crate::core::event::{MouseButton, MouseKind};
+    use crate::prelude::*;
+
+    struct Review(DiffViewMode, DiffViewBackend, bool);
+    impl Component for Review {
+        type State = ();
+        type Properties = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let code = format!("start {} END", "x".repeat(90));
+            let mut diff = DiffView::with_content(code.clone(), code)
+                .mode(self.0)
+                .backend(self.1)
+                .panels_border(false);
+            if self.2 {
+                diff = diff.inline_block(DiffInlineBlock::after(
+                    DiffLineAnchor::new(Some(1), Some(1)),
+                    Text::new("note\nmore\nlast"),
+                ));
+            }
+            diff.into_scroll_view().into()
+        }
+    }
+
+    for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
+        for kind in [DiffViewBackend::DocumentView, DiffViewBackend::TextArea] {
+            for inline in [false, true] {
+                let viewport = Rect {
+                    x: 0,
+                    y: 0,
+                    w: 60,
+                    h: 4,
+                };
+                let mut backend =
+                    crate::TestBackend::new_with_viewport(Review(mode, kind, inline), viewport);
+                backend.render();
+                let initial = backend.capture_frame().plain_text();
+                assert!(
+                    initial.contains("start")
+                        && !initial.contains("END")
+                        && !initial.contains("last"),
+                    "{initial}"
+                );
+
+                // Hit the rightmost pane just beyond the line number gutter.
+                let start = if mode == DiffViewMode::Split { 38 } else { 8 };
+                let mouse = |backend: &mut crate::TestBackend<Review>, kind, x, y, mods| {
+                    backend.send_mouse(MouseEvent { kind, x, y, mods }).unwrap();
+                    backend.render();
+                };
+                if kind == DiffViewBackend::TextArea {
+                    mouse(
+                        &mut backend,
+                        MouseKind::ScrollDown,
+                        start,
+                        0,
+                        KeyMods::SHIFT,
+                    );
+                    assert_ne!(backend.capture_frame().plain_text(), initial);
+                    mouse(&mut backend, MouseKind::ScrollUp, start, 0, KeyMods::SHIFT);
+                    assert_eq!(backend.capture_frame().plain_text(), initial);
+                }
+                // Drag the thumb on the row immediately beneath the code.
+                for (event, x) in [
+                    (MouseKind::Down(MouseButton::Left), start),
+                    (MouseKind::Drag(MouseButton::Left), 58),
+                    (MouseKind::Up(MouseButton::Left), 58),
+                ] {
+                    mouse(&mut backend, event, x, 1, KeyMods::NONE);
+                }
+                let frame = backend.capture_frame().plain_text();
+                assert!(
+                    frame.contains("END"),
+                    "{mode:?} {kind:?} inline={inline}:\n{frame}"
+                );
+                if mode == DiffViewMode::Split {
+                    assert!(frame.contains("start"), "left pane moved:\n{frame}");
+                }
+                if inline {
+                    assert!(frame.contains("note") && !frame.contains("last"), "{frame}");
+                    mouse(&mut backend, MouseKind::ScrollDown, start, 0, KeyMods::NONE);
+                    let frame = backend.capture_frame().plain_text();
+                    assert!(
+                        frame.contains("last"),
+                        "vertical wheel did not reach parent:\n{frame}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -925,8 +925,9 @@ When at least one inline block matches a visible row, `DiffView` divides the
 render into synchronized auto-height segments and places each block between
 them across the complete width. Each segment performs split-wrap synchronization
 independently, so soft-wrapped rows remain aligned and line-number gutter widths
-stay constant between segments. Inline blocks force the outer height to `Auto`;
-segment-local vertical/horizontal scrollbars and wheel handling are suppressed.
+stay constant between segments. Converting the diff directly to an `Element`
+with inline blocks forces the outer height to `Auto` and suppresses segment
+scrollbars and wheel handling.
 Every row in an anchored range is pinned so context collapsing cannot hide
 part of an existing editor or saved comment.
 
@@ -943,8 +944,11 @@ Use `DiffView::into_scroll_view()` to place code segments and inline blocks
 directly in one scrollable viewport. Give the active editor or marker a key
 and call `reveal_key` on the returned `ScrollView`. Its layout accounts for
 soft wraps and the measured heights of earlier blocks. Set the viewport's
-height, scroll targets and scrollbar on the returned builder. Pane-local
-scroll targets are inactive in this mode, even when no blocks match.
+height, vertical scroll targets and vertical scrollbar on the returned builder.
+Pane-local vertical targets are inactive even when no blocks match. With
+wrapping off, drag a pane’s horizontal scrollbar to read long lines without
+moving the other pane or inline comments. Set `DiffView::h_scrollbar(false)`
+before conversion to hide those bars.
 
 ```rust
 use tui_lipan::prelude::*;

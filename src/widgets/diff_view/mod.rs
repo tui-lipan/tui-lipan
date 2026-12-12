@@ -1185,9 +1185,11 @@ impl DiffView {
     ///
     /// Give an inline block's content a key and use [`ScrollView::reveal_key`]
     /// to follow it across wrapping, resizing and edits to earlier blocks.
-    /// The returned scroll view owns scrolling even when no blocks match.
-    /// It inherits the diff's width, outer border and explicit height (default
-    /// `Flex(1)`). Configure its scrollbar and scroll targets on the result.
+    /// The returned scroll view owns vertical scrolling even when no blocks
+    /// match. Unwrapped panes keep their horizontal scrollbars so each can
+    /// pan independently of other panes and inline blocks.
+    /// The viewport inherits the diff's width, outer border and explicit height
+    /// (default `Flex(1)`). Configure vertical scroll targets on the result.
     pub fn into_scroll_view(self) -> ScrollView {
         let scroll = ScrollView::new()
             .width(self.resolved_width())
@@ -1199,6 +1201,9 @@ impl DiffView {
 
     fn build_content(self, parent_scroll: bool) -> Vec<Element> {
         let view = self;
+        // Auto-height panes pass vertical wheel events up to the viewport.
+        // Keep their own horizontal controls when the viewport only scrolls vertically.
+        let keep_horizontal_scroll = parent_scroll && !view.effective_wrap();
         let use_auto_pane_height = matches!(view.resolved_height(), Length::Auto);
         let config = DiffDataConfig {
             prefixes: view.prefixes.clone(),
@@ -1431,8 +1436,9 @@ impl DiffView {
             }
             if segmented {
                 area = area.scrollbar(false);
-                area = area.h_scrollbar(false);
-                area = area.scroll_wheel(false);
+                if !keep_horizontal_scroll {
+                    area = area.h_scrollbar(false).scroll_wheel(false);
+                }
                 area.pin_scrollbar_focus_style = false;
             }
 
@@ -1577,8 +1583,9 @@ impl DiffView {
             }
             if segmented {
                 doc = doc.scrollbar(false);
-                doc = doc.h_scrollbar(false);
-                doc = doc.scroll_wheel(false);
+                if !keep_horizontal_scroll {
+                    doc = doc.h_scrollbar(false).scroll_wheel(false);
+                }
                 doc.pin_scrollbar_focus_style = false;
             }
 
