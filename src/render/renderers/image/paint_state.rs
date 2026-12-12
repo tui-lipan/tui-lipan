@@ -281,6 +281,10 @@ impl ImagePaintState {
         self.pending_occlusions.clear();
     }
 
+    pub(crate) fn has_pending_passes(&self) -> bool {
+        !self.pending_effects.is_empty() || !self.pending_occlusions.is_empty()
+    }
+
     /// Drop passes and local-modal occlusions owned by `node` once it has run (or skipped) them.
     pub(crate) fn image_effects_applied(&mut self, node: NodeId) {
         if !self.pending_effects.is_empty() {

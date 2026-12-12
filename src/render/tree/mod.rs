@@ -1144,6 +1144,15 @@ fn render_subtree_skipping(
                 if defer_mouse_region_post {
                     stack.push(RenderStackItem::MouseRegionPost(id, node_clip, node_offset));
                 }
+                // Animated moves translate an inherited clip but cannot give
+                // an empty one any area. Keep the post-paint work above, and
+                // still visit pending image owners to retire their passes.
+                let clipped_out = child_clip.is_some_and(|clip| clip.is_empty());
+                #[cfg(feature = "image")]
+                let clipped_out = clipped_out && !state.images.has_pending_passes();
+                if clipped_out {
+                    continue;
+                }
                 for &child in node.children.iter().rev() {
                     if tree.is_valid(child)
                         && node.kind.root_portal_content() != Some(child)
