@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
-use crate::style::{Length, Style};
+use crate::style::{Length, Rect, Style};
 use crate::widgets::Orientation;
 
 /// Where a [`Splitter`] places its drag handles relative to pane borders.
@@ -175,6 +175,31 @@ impl Splitter {
             width: Length::Flex(1),
             height: Length::Flex(1),
         }
+    }
+
+    /// Compute the allocation of each pane before building the children.
+    ///
+    /// Pass the splitter's final bounds and the intended number of panes. The
+    /// returned rectangles include the bounds' origin and exclude handle gutters.
+    /// They account for [`Self::pane_limits`], [`Self::min_size`] and [`Self::weights`].
+    /// Missing or mismatched weights give the panes equal shares before limits.
+    ///
+    /// This reads only the builder. Feed [`SplitterResizeEvent::weights`] from
+    /// [`Self::on_resize_live`] back into [`Self::weights`] to follow a drag.
+    /// Increase [`Self::weights_nonce`] to override retained weights programmatically.
+    ///
+    /// ```
+    /// use tui_lipan::{Breakpoint, Rect, Splitter};
+    ///
+    /// let bounds = Rect { x: 2, y: 1, w: 81, h: 12 };
+    /// let split = Splitter::vertical().weights(vec![1.0, 3.0]);
+    /// let main = split.pane_rects(bounds, 2)[1];
+    /// assert_eq!(main, Rect { x: 23, y: 1, w: 60, h: 12 });
+    /// assert_eq!(Breakpoint::for_width(main.w, 48, 80), Breakpoint::Medium);
+    /// ```
+    pub fn pane_rects(&self, bounds: Rect, pane_count: usize) -> Vec<Rect> {
+        let weights = resolve_weights(&self.weights, &[], pane_count);
+        layout::layout_splitter(self, &weights, bounds).pane_rects
     }
 
     /// Add a child pane.

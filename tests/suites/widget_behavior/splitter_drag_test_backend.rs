@@ -127,6 +127,75 @@ fn border_riding_splitter_drag_works_through_child_hit_and_test_backend() {
     assert!(backend.state().committed);
 }
 
+struct ResponsiveSplit;
+
+impl Component for ResponsiveSplit {
+    type State = Vec<f32>;
+    type Message = SplitterResizeEvent;
+    type Properties = ();
+
+    fn create_state(&self, _: &()) -> Self::State {
+        Vec::new()
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        ctx.state = msg.weights;
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let split = Splitter::vertical()
+            .weights(ctx.state.clone())
+            .handle_size(2)
+            .pane_limits(vec![SplitterPaneLimits::max_size(19)])
+            .on_resize_live(ctx.link().callback(|event| event));
+        let content = split.pane_rects(ctx.viewport(), 2)[1];
+        let size = Breakpoint::for_width(content.w, 22, 26);
+        split
+            .child(Spacer::new())
+            .child(
+                Frame::new()
+                    .child(Text::new(format!("{size:?}")))
+                    .key("content"),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn pane_breakpoint_follows_limits_live_drags_and_viewport_changes() {
+    let mut backend = TestBackend::new(ResponsiveSplit);
+    let viewport = Rect {
+        x: 0,
+        y: 0,
+        w: 43,
+        h: 5,
+    };
+    let check = |backend: &mut TestBackend<ResponsiveSplit>, x, w, label| {
+        backend.render();
+        assert_eq!(
+            backend.rect_of_key(&Key::from("content")),
+            Some(Rect { x, w, ..viewport })
+        );
+        assert!(backend.capture_frame().plain_text().contains(label));
+    };
+    backend.set_viewport(viewport);
+    // The sidebar hits its ceiling and the two-column gutter leaves 22 columns.
+    check(&mut backend, 21, 22, "Medium");
+    backend
+        .send_mouse(mouse(19, 2, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    backend
+        .send_mouse(mouse(15, 2, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    check(&mut backend, 17, 26, "Large");
+    backend
+        .send_mouse(mouse(15, 2, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    backend.set_viewport(Rect { w: 33, ..viewport });
+    check(&mut backend, 13, 20, "Small");
+}
+
 /// A sidebar-shaped split: the leading pane is bounded, the trailing one takes
 /// whatever is left.
 struct LimitedSplitter;

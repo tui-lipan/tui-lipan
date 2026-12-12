@@ -983,6 +983,9 @@ Resizable container with draggable handles between panes.
 |------|------|-------------|
 | `orientation` | - | Use `Splitter::horizontal()` (top/bottom) or `Splitter::vertical()` (left/right) |
 | `weights` | `Vec<f32>` | Initial weight for each pane |
+| `weights_nonce` | `u32` | Increase to apply programmatic weights to an existing split |
+| `on_resize_live` | `Callback<SplitterResizeEvent>` | Receive normalized weights as the handle moves |
+| `on_resize` | `Callback<SplitterResizeEvent>` | Receive normalized weights at the end of a drag |
 | `min_size` | `u16` | Minimum size in cells, shared by every pane |
 | `pane_limits` | `Vec<SplitterPaneLimits>` | Per-pane size bounds, indexed like the children |
 | `handle_size` | `u16` | Handle gutter width/height |
@@ -1003,6 +1006,32 @@ Splitter::vertical()   // Left/Right split
     .child(sidebar)
     .child(main_content)
 ```
+
+**Pane breakpoints.** A divider can move while the viewport stays the same size.
+Call `splitter.pane_rects(bounds, pane_count)` before building the children to get
+one `Rect` per pane in child order. Supply the space assigned to the splitter,
+including its origin. Use `ctx.viewport()` when the splitter fills the viewport.
+For nested splits use the outer pane's rectangle after any padding or borders.
+The calculation accounts for handle gutters, rounding, weights and pane limits.
+
+```rust
+let split = Splitter::vertical()
+    .weights(ctx.state.weights.clone())
+    .on_resize_live(ctx.link().callback(Msg::Resizing));
+let main = split.pane_rects(ctx.viewport(), 2)[1];
+let heading = match Breakpoint::for_width(main.w, 40, 80) {
+    Breakpoint::Small => "Log",
+    Breakpoint::Medium => "Build log",
+    Breakpoint::Large => "Build log and diagnostics",
+};
+split.child(sidebar).child(Text::new(heading))
+```
+
+The calculation reads the builder. To follow a drag, store `event.weights` in
+`Msg::Resizing(event)` and return `Update::full()`. If the app supplies new
+weights independently, for example to keep a sidebar at a fixed width after a
+viewport resize, increase `weights_nonce` so they replace the retained split.
+An active drag takes precedence until release.
 
 **Handle pointers** are opt-in and independent of the pane contents. Use `EwResize` for a vertical
 handle and `NsResize` for a horizontal handle. The chosen shape remains active while dragging,

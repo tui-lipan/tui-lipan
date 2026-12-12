@@ -812,7 +812,7 @@ pub trait Component: Sized + 'static {
     fn unmount(&mut self, _ctx: &mut Context<Self>) {}
 }
 
-/// Simple width breakpoint derived from the current viewport.
+/// Width category for a viewport or a container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Breakpoint {
     /// Narrow terminal / compact layout.
@@ -821,6 +821,27 @@ pub enum Breakpoint {
     Medium,
     /// Wide terminal.
     Large,
+}
+
+impl Breakpoint {
+    /// Classify a container width in cells with the same thresholds as [`Context::breakpoint`].
+    ///
+    /// The lower threshold starts [`Medium`](Self::Medium) and the higher one
+    /// starts [`Large`](Self::Large). Passing equal thresholds skips the medium range.
+    pub const fn for_width(width: u16, medium: u16, large: u16) -> Self {
+        let (medium, large) = if medium <= large {
+            (medium, large)
+        } else {
+            (large, medium)
+        };
+        if width < medium {
+            Self::Small
+        } else if width < large {
+            Self::Medium
+        } else {
+            Self::Large
+        }
+    }
 }
 
 /// Resolved scrollbar visibility for a keyed [`TextArea`](crate::widgets::TextArea).
@@ -2243,26 +2264,10 @@ impl<C: Component> Context<C> {
 
     /// Convenience helper for responsive layouts based on viewport width.
     ///
-    /// Returns:
-    /// - `Breakpoint::Small` if `viewport().w < medium`,
-    /// - `Breakpoint::Medium` if `viewport().w < large`,
-    /// - `Breakpoint::Large` otherwise.
+    /// The two thresholds can be given in either order. To classify an
+    /// individual pane, pass its width to [`Breakpoint::for_width`].
     pub fn breakpoint(&self, medium: u16, large: u16) -> Breakpoint {
-        let (medium, large) = if medium <= large {
-            (medium, large)
-        } else {
-            (large, medium)
-        };
-
-        self.env.note_memo_dependency(MemoDependency::Viewport);
-        let w = self.viewport.w;
-        if w < medium {
-            Breakpoint::Small
-        } else if w < large {
-            Breakpoint::Medium
-        } else {
-            Breakpoint::Large
-        }
+        Breakpoint::for_width(self.viewport().w, medium, large)
     }
 
     pub(crate) fn env(&self) -> &RuntimeEnv {
