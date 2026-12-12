@@ -13,6 +13,8 @@ pub(crate) struct Frame<'a> {
 
 enum Background {
     PendingReset,
+    // A full opaque fill on fresh storage. Rows before first are initialized.
+    PendingRows { first: u16, style: Style },
     PendingInterior(Rect, Style),
     Blank(Rect, Style),
     Painted,
@@ -44,6 +46,9 @@ impl<'a> Frame<'a> {
     pub(crate) fn buffer_mut(&mut self) -> &mut Buffer {
         match self.background {
             Background::PendingReset => self.buffer.reset(),
+            Background::PendingRows { first, style } => {
+                self.buffer.fill_outside(first, Rect::default(), style);
+            }
             Background::PendingInterior(area, style) => {
                 self.buffer.paint_blanks(area, style, false)
             }
@@ -53,14 +58,42 @@ impl<'a> Frame<'a> {
         self.buffer
     }
 
+    /// For painters confined to the rows of `area`. Materialize a prefix
+    /// so that headers can paint before a pane covers the rows below them.
+    pub(super) fn buffer_for_rows(&mut self, area: Rect) -> &mut Buffer {
+        let Background::PendingRows { first, style } = self.background else {
+            return self.buffer_mut();
+        };
+        let bounds = self.area();
+        let end = area.bottom().min(bounds.bottom());
+        if end > first {
+            let rows = Rect::new(bounds.x, first, bounds.width, end - first);
+            self.buffer.paint_blanks(rows, style, false);
+            self.background = if end == bounds.bottom() {
+                Background::Painted
+            } else {
+                Background::PendingRows { first: end, style }
+            };
+        }
+        self.buffer
+    }
+
     /// Draw only the border ring. The caller must treat the interior as
     /// blank when looking at neighbors until the next buffer access.
     pub(super) fn border_buffer(&mut self, area: Rect, style: Style) -> &mut Buffer {
         debug_assert_eq!(area.intersection(self.area()), area);
-        if matches!(self.background, Background::PendingReset) {
-            self.buffer.reset_outside(area);
-        } else {
-            self.buffer_mut();
+        match self.background {
+            Background::PendingReset => {
+                self.buffer.reset_graphics();
+                self.buffer
+                    .fill_outside(self.area().y, area, Style::default());
+            }
+            Background::PendingRows { first, style } => {
+                self.buffer.fill_outside(first, area, style)
+            }
+            _ => {
+                self.buffer_mut();
+            }
         }
         self.background = Background::PendingInterior(area, style);
         self.buffer
@@ -100,12 +133,25 @@ impl<'a> Frame<'a> {
             return;
         }
         if matches!(self.background, Background::PendingReset) && area == self.area() {
-            // A plain fill preserves graphics commands from this pass.
-            // Recycled storage can still have commands from an earlier pass.
-            self.buffer.clear_styled(area, style);
-        } else {
-            self.replacing(area).paint_blanks(area, style, false);
+            self.buffer.reset_graphics();
+            self.background = Background::PendingRows {
+                first: area.y,
+                style,
+            };
+            return;
         }
+        if let Background::PendingRows {
+            first,
+            style: pending,
+        } = self.background
+        {
+            if first <= area.y && pending == style {
+                return;
+            }
+            self.buffer_for_rows(area).paint_blanks(area, style, false);
+            return;
+        }
+        self.replacing(area).paint_blanks(area, style, false);
         self.background = Background::Blank(area, style);
     }
 
@@ -118,6 +164,6 @@ impl<'a> Frame<'a> {
     }
 
     pub(crate) fn render_widget(&mut self, widget: impl Widget, area: Rect) {
-        widget.render(area, self.buffer_mut());
+        widget.render(area, self.buffer_for_rows(area));
     }
 }

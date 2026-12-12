@@ -33,7 +33,6 @@ pub(crate) fn render_text(
     overflow: Overflow,
     ctx: TextRenderCtx,
 ) {
-    let buf = f.buffer_mut();
     let overflow = match overflow {
         Overflow::Auto => {
             if ctx.rect.h <= 1 {
@@ -56,6 +55,7 @@ pub(crate) fn render_text(
         return;
     }
 
+    let buf = f.buffer_for_rows(effective_rrect);
     if text_needs_cell_aware_render(spans, style) {
         render_text_cell_aware(
             buf,
