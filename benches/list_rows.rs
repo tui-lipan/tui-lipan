@@ -1,5 +1,5 @@
-//! A selection step across a large list, as text rows and as composed rows. Both paths render the
-//! same items; the composed one builds a row element per item.
+//! A selection step across large lists. Text and composed rows show the same data.
+//! Numbered rows exercise shared column widths, wrapping and automatic height.
 use std::hint::black_box;
 use std::time::Duration;
 
@@ -7,10 +7,19 @@ use criterion::{Criterion, SamplingMode, criterion_group, criterion_main};
 use tui_lipan::TestBackend;
 use tui_lipan::prelude::*;
 
-const ROWS: usize = 1000;
+enum Rows {
+    Text,
+    Composed,
+    Numbered,
+}
 
-struct Rows {
-    composed: bool,
+impl Rows {
+    fn count(&self) -> usize {
+        match self {
+            Self::Text | Self::Composed => 1000,
+            Self::Numbered => 500,
+        }
+    }
 }
 
 impl Component for Rows {
@@ -23,34 +32,36 @@ impl Component for Rows {
     }
 
     fn update(&mut self, _msg: (), ctx: &mut Context<Self>) -> Update {
-        ctx.state = (ctx.state + 1) % ROWS;
+        ctx.state = (ctx.state + 1) % self.count();
         Update::full()
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        let composed = self.composed;
-        List::new()
-            .items((0..ROWS).map(|index| {
-                let label = format!("row-{index:04}");
-                let item = ListItem::new(label.clone()).description("12m");
-                if composed {
-                    item.key(label.clone()).content(
-                        HStack::new()
-                            .child(Text::new(label).width(Length::Flex(1)))
-                            .child(Text::new("12m")),
-                    )
-                } else {
-                    item
-                }
-            }))
-            .selected(ctx.state)
-            .force_scroll_to_selected(true)
-            .into()
+        let mut list = List::new();
+        if matches!(self, Self::Numbered) {
+            list = list.height(Length::Auto);
+        }
+        list.items((0..self.count()).map(|index| {
+            let label = format!("row-{index:04}");
+            let item = ListItem::new(label.clone()).description("12m");
+            match self {
+                Self::Text => item,
+                Self::Numbered => item.numbered(index).primary_wrap_description(true),
+                Self::Composed => item.key(label.clone()).content(
+                    HStack::new()
+                        .child(Text::new(label).width(Length::Flex(1)))
+                        .child(Text::new("12m")),
+                ),
+            }
+        }))
+        .selected(ctx.state)
+        .force_scroll_to_selected(true)
+        .into()
     }
 }
 
-fn backend(composed: bool) -> TestBackend<Rows> {
-    let mut backend = TestBackend::new(Rows { composed });
+fn backend(rows: Rows) -> TestBackend<Rows> {
+    let mut backend = TestBackend::new(rows);
     backend.set_viewport(Rect {
         x: 0,
         y: 0,
@@ -68,8 +79,12 @@ fn bench_list_rows(c: &mut Criterion) {
     group.sample_size(40);
     group.sampling_mode(SamplingMode::Flat);
 
-    for (name, composed) in [("text_select_1000", false), ("composed_select_1000", true)] {
-        let mut backend = backend(composed);
+    for (name, rows) in [
+        ("text_select_1000", Rows::Text),
+        ("composed_select_1000", Rows::Composed),
+        ("numbered_wrap_select_500", Rows::Numbered),
+    ] {
+        let mut backend = backend(rows);
         group.bench_function(name, |b| {
             b.iter(|| {
                 backend.dispatch(()).expect("dispatch should succeed");
