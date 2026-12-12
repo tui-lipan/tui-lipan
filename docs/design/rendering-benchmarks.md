@@ -478,6 +478,35 @@ row. The full ASCII render call fell from 1,272 to 458 µs. This measures submis
 excluding final readback. Eight balanced rounds compared `3974a0a` with `eb21db8`.
 Pixel hashes matched for both states of all eight scenes.
 
+### Live Rozi under mixed load
+
+Rozi `83b561dc` ran with the same custom effects on the Ratatui-backed
+core `27fdc6b` and native core `369c818`. Four panes streamed colored logs,
+one echoed keys and eleven slept. Each run delivered 386,688 bytes of log
+input in 5.2 seconds. CPU is combined client and server time in milliseconds
+per second. The last row changes only the desktop host.
+
+| Client | Core | CPU (ms/s) | Input p50 (ms) | Input p99 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Terminal | Ratatui | 317.8 | 0.262 | 1.496 |
+| Terminal | Native | 214.8 | 0.223 | 1.029 |
+| Desktop 0.6.0 | Ratatui | 172.9 | 5.19 | 8.21 |
+| Desktop 0.6.0 | Native | 92.1 | 4.52 | 8.13 |
+| Desktop `cc3bf47` | Native | 83.0 | 4.43 | 8.09 |
+
+Compare within each client. Terminal timing ends when the matching echo
+reaches the outer PTY at 200×60. Desktop timing runs from the Wayland key
+event to the first buffer commit after the child writes its echo. A log
+update can trigger that commit. Neither endpoint measures visible pixels.
+
+These are medians of per-run results on Linux with Alacritty pane emulation.
+The terminal used 12 balanced blocks of 200 keys per build. Desktop used
+six blocks of 160 keys on headless Sway at 1280×800 and 120 Hz, with the
+Ryzen integrated GPU. All 11 settled desktop scenes matched the published
+Rozi build pixel for pixel, including detached windows and resize recovery.
+The three desktop configurations above each went three 20-second idle
+windows without committing a buffer.
+
 ## Measurement protocol
 
 - Linux 7.3.6 x86-64, Ryzen 7 9700X, performance governor, Rust 1.96.1 release
