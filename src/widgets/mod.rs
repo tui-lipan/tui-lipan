@@ -169,7 +169,7 @@ pub use diff_view::{
     DiffContextExpansion, DiffContextRange, DiffContextSeparatorDirection,
     DiffContextSeparatorEvent, DiffData, DiffDataConfig, DiffHunkAnchor, DiffInlineBlock,
     DiffLineAnchor, DiffLineClickEvent, DiffLineRange, DiffLineRangeEvent, DiffLineSide, DiffPane,
-    DiffPrefixes, DiffScrollEvent, DiffView, DiffViewBackend, DiffViewMode,
+    DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView, DiffViewBackend, DiffViewMode,
 };
 pub use divider::{Divider, Orientation};
 pub use document_view::diagram::{
