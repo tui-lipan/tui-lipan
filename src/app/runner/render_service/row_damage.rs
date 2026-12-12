@@ -34,7 +34,7 @@ pub(crate) enum DamageRejection {
     /// More than half the frame's rows changed, so patching them costs more than an ordinary
     /// single tree walk.
     DenseDamage,
-    /// The terminal reported `Full` - a resize, a screen swap, decorations.
+    /// The terminal reported `Full` and its entire paint cannot be isolated to a small pane.
     #[cfg(feature = "terminal")]
     FullDamage,
     /// A snapshot changed but its damage was already consumed by another screen observer.
@@ -66,16 +66,15 @@ pub(crate) enum DamageRejection {
 /// Live content and runtime-owned damage, resolved to physical frame rows and areas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RowDamagePlan {
-    /// Physical frame rows this repaint has to paint across the whole frame width, ascending,
-    /// each inside the frame: every row the terminal moved, every row of a damaged node, plus the
-    /// row the focused widget's caret sits on unless the plan [keeps the caret](Self::keeps_caret).
+    /// Physical frame rows to paint across the whole width, ascending and inside the frame.
+    /// Include the caret row unless an area paints the caret or the plan [keeps it](Self::keeps_caret).
     ///
     /// Resolved here rather than in the draw: the mapping from a viewport row to a screen row is
     /// geometry, and geometry is what the planner is for. The draw only paints rows.
     pub rows: Vec<u16>,
-    /// Frame areas to paint on their own, narrower than the frame: where render-resolved
-    /// animations that changed are painted. Inside the frame, clear of [`rows`](Self::rows), and
-    /// clear of any double-width glyph straddling their edges in the retained frame.
+    /// Frame areas to paint on their own, narrower than the frame: changed animations and
+    /// terminal panes. Inside the frame, clear of any double-width glyph straddling their
+    /// edges in the retained frame.
     pub areas: Vec<BufferRect>,
     /// Whether the caret stays where the latest draw recorded it. Only animation areas changed,
     /// which moves no content, focus or layout, so the caret's row is not repainted to place it.
@@ -232,45 +231,28 @@ where
         let colours_only =
             refresh.damage.is_empty() && refresh.text_damage.is_empty() && damage.nodes.is_empty();
         let mut rows = Vec::new();
+        let mut areas = std::borrow::Cow::Borrowed(damage.areas.as_slice());
         for (node, damage) in &refresh.damage {
-            self.add_terminal_damage(&mut rows, *node, damage, frame_area)?;
+            self.add_terminal_damage(&mut rows, &mut areas, *node, damage, frame_area)?;
         }
         self.add_node_damage(&mut rows, &refresh.text_damage, frame_area)?;
         self.add_node_damage(&mut rows, &damage.nodes, frame_area)?;
-        self.finish_damage_plan(rows, &damage.areas, colours_only, frame_area)
+        self.finish_damage_plan(rows, &areas, colours_only, frame_area)
     }
 
     #[cfg(feature = "terminal")]
     fn add_terminal_damage(
         &self,
         rows: &mut Vec<u16>,
+        areas: &mut std::borrow::Cow<'_, [crate::style::Rect]>,
         node: NodeId,
         damage: &TerminalDamage,
         frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
-        let damaged = match damage {
-            TerminalDamage::Rows(rows) => rows,
-            TerminalDamage::Full => return Err(DamageRejection::FullDamage),
-            // Shared screen observers can consume damage before another mounted widget sees
-            // the newer snapshot. Without its own rows that widget needs a complete paint.
-            TerminalDamage::None => return Err(DamageRejection::MissingDamage),
-        };
-        let (content_top, content_rows) = self.terminal_damage_geometry(node)?;
-        let frame_top = i32::from(frame_area.y);
-        let frame_bottom = frame_top + i32::from(frame_area.height);
-        rows.extend(
-            damaged
-                .iter()
-                .filter(|row| row.row < content_rows)
-                .map(|row| content_top + i32::from(row.row))
-                .filter(|row| *row >= frame_top && *row < frame_bottom)
-                .map(|row| row as u16),
-        );
-        Ok(())
-    }
-
-    #[cfg(feature = "terminal")]
-    fn terminal_damage_geometry(&self, node: NodeId) -> Result<(i32, u16), DamageRejection> {
+        if matches!(damage, TerminalDamage::None) {
+            // A shared screen observer already consumed this widget's damage.
+            return Err(DamageRejection::MissingDamage);
+        }
         if !self.core.tree.is_valid(node) {
             return Err(DamageRejection::NodeMissing);
         }
@@ -291,12 +273,75 @@ where
         if node.rect.w == 0 || node.rect.h == 0 {
             return Err(DamageRejection::NoMatchingRetainedFrame);
         }
-        Ok((
-            i32::from(node.rect.y) + i32::from(terminal.padding.top),
-            node.rect
-                .h
-                .saturating_sub(terminal.padding.top.saturating_add(terminal.padding.bottom)),
-        ))
+        let TerminalDamage::Rows(damaged) = damage else {
+            let pane = self.full_pane_area(node, terminal, frame_area)?;
+            areas.to_mut().push(pane);
+            return Ok(());
+        };
+        let content_top = i32::from(node.rect.y) + i32::from(terminal.padding.top);
+        let content_rows = node.rect.h.saturating_sub(terminal.padding.vertical());
+        let frame_top = i32::from(frame_area.y);
+        let frame_bottom = frame_top + i32::from(frame_area.height);
+        rows.extend(
+            damaged
+                .iter()
+                .filter(|row| row.row < content_rows)
+                .map(|row| content_top + i32::from(row.row))
+                .filter(|row| *row >= frame_top && *row < frame_bottom)
+                .map(|row| row as u16),
+        );
+        Ok(())
+    }
+
+    /// A scroll or screen swap can replace a whole pane while its neighbours stay put.
+    /// Include the track on an ancestor frame when the pane paints its scrollbar there.
+    #[cfg(feature = "terminal")]
+    fn full_pane_area(
+        &self,
+        node: &crate::core::node::Node,
+        terminal: &crate::widgets::internal::TerminalNode,
+        frame: BufferRect,
+    ) -> Result<crate::style::Rect, DamageRejection> {
+        use crate::style::{Rect, ScrollbarVariant, VisualEffect};
+
+        let tree = &self.core.tree;
+        let mut pane = node.rect;
+        if terminal.scrollbar
+            && terminal.scrollbar_variant == ScrollbarVariant::Integrated
+            && let Some(x) = tree.ancestor_frame_integrated_vscrollbar_x(node.parent)
+        {
+            pane = pane.bounding(&Rect { x, w: 1, ..pane });
+        }
+        if frame.x != 0
+            || frame.y != 0
+            || u32::from(pane.w) * u32::from(pane.h)
+                > u32::from(frame.width) * u32::from(frame.height) / 2
+        {
+            return Err(DamageRejection::FullDamage);
+        }
+        // Even a now-empty pane can owe an image retirement. A cached layout plan alone
+        // says nothing about image usage, as text-only panes also have one on Kitty.
+        #[cfg(feature = "terminal-images")]
+        if terminal.live_graphics_generation != 0 || !terminal.images.is_empty() {
+            return Err(DamageRejection::HasImages);
+        }
+        let mut parent = node.parent;
+        while let Some(id) = parent {
+            let ancestor = tree.node(id);
+            let contained = match &ancestor.kind {
+                NodeKind::EffectScope(scope) => scope
+                    .effects
+                    .iter()
+                    .all(|effect| matches!(effect, VisualEffect::ColorTransform { .. })),
+                NodeKind::Animated(animated) => animated.visual_position_offset_cells() == (0, 0),
+                _ => true,
+            };
+            if !contained {
+                return Err(DamageRejection::CompositeSurface);
+            }
+            parent = ancestor.parent;
+        }
+        Ok(pane)
     }
 
     /// Fixed-allocation nodes without live terminals use the same planner and retained-row draw.
@@ -393,6 +438,7 @@ where
             && i32::from(caret.y) >= frame_top
             && i32::from(caret.y) < frame_bottom
             && !rows.contains(&caret.y)
+            && !areas.iter().any(|area| area.contains(caret))
         {
             rows.push(caret.y);
             rows.sort_unstable();

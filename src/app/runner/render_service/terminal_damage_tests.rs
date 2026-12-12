@@ -61,8 +61,9 @@ struct PaneCfg {
     blink_hidden: bool,
     /// Terminal rows. Fewer than `ROWS` leaves blank frame rows under the content.
     grid_rows: u16,
-    /// Mount a second terminal beside the first.
+    /// Mount a second terminal below the first, or beside it when `side_by_side` is set.
     second_terminal: bool,
+    side_by_side: bool,
     /// Display the same screen in both terminal widgets.
     shared_screen: bool,
     /// Focus the second terminal rather than the first, so the caret sits on a row the first
@@ -162,6 +163,10 @@ impl Component for Pane {
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         let mut body: Element = match &self.second {
+            Some(second) if self.cfg.side_by_side => crate::widgets::HStack::new()
+                .child(self.terminal(&self.screen))
+                .child(self.terminal(second))
+                .into(),
             Some(second) => VStack::new()
                 .child(self.terminal(&self.screen))
                 .child(self.terminal(second))
@@ -525,9 +530,10 @@ struct Harness {
 }
 
 fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
+    let columns = if cfg.side_by_side { COLS / 2 } else { COLS };
     let screen = Rc::new(RefCell::new(TerminalScreen::new(
         cfg.grid_rows(),
-        COLS,
+        columns,
         500,
     )));
     screen.borrow_mut().process_bytes(setup);
@@ -537,7 +543,7 @@ fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
         }
         let screen = Rc::new(RefCell::new(TerminalScreen::new(
             cfg.grid_rows(),
-            COLS,
+            columns,
             500,
         )));
         screen.borrow_mut().process_bytes(setup);
@@ -1323,6 +1329,50 @@ fn a_screen_swap_is_rejected_as_full_damage() {
     // The alternate screen replaces the whole grid, which the emulator reports as full damage.
     harness.screen.borrow_mut().process_bytes(b"\x1b[?1049h");
     assert_eq!(plan_for(&mut harness), Err(DamageRejection::FullDamage));
+}
+
+#[test]
+fn a_screen_swap_in_one_pane_repaints_that_pane_and_places_its_caret() {
+    let mut harness = build(
+        PaneCfg {
+            second_terminal: true,
+            side_by_side: true,
+            focus_second: true,
+            ..PaneCfg::new()
+        },
+        SETUP,
+    );
+    for update in ["\x1b[?1049h\x1b[2;1H界 pane", "\x1b[?1049l"] {
+        harness
+            .second
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .process_bytes(update.as_bytes());
+        let plan = assert_harness_patch_matches_full_paint(&mut harness);
+        assert!(plan.rows.is_empty());
+        assert_eq!(plan.areas, [BufferRect::new(COLS / 2, 0, COLS / 2, ROWS)]);
+    }
+}
+
+#[test]
+fn a_screen_swap_repaints_the_panes_scrollbar_on_its_parent_frame() {
+    let mut harness = build(
+        PaneCfg {
+            framed_scrollbar_pulse: 1,
+            controlled_clock: true,
+            ..PaneCfg::new()
+        },
+        "line\r\n".repeat(60).as_bytes(),
+    );
+    // The alternate screen has no scrollback. Its parent frame's border replaces the thumb.
+    harness.screen.borrow_mut().process_bytes(b"\x1b[?1049h");
+    let plan = assert_harness_patch_matches_full_paint(&mut harness);
+    assert!(
+        plan.areas
+            .iter()
+            .any(|area| area.contains(Position::new(13, 1)))
+    );
 }
 
 #[test]
