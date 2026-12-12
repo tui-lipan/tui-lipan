@@ -1,4 +1,4 @@
-use crate::render::buffer::Buffer;
+use crate::render::buffer::{Buffer, glyph_width};
 use crate::render::layout::Alignment;
 use crate::render::symbols::is_box_drawing_symbol;
 use crate::render::text::{Line, Span};
@@ -28,6 +28,8 @@ pub(crate) struct FrameRenderCtx {
 }
 
 struct BorderCellDraw<'a> {
+    symbol: &'a str,
+    width: u16,
     gradient: Option<(i32, &'a [Color])>,
     style: crate::render::style::Style,
     clip: &'a ClipBounds,
@@ -497,23 +499,18 @@ fn decoration_band_border(frame_rect: Rect, _body_rect: Rect, decoration: &EdgeD
     }
 }
 
-fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &BorderCellDraw<'_>) {
+fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, draw: &BorderCellDraw<'_>) {
     if !draw.clip.contains(x, y) || !draw.buf_bounds.contains(x, y) {
         return;
     }
-    let Some(existing) = buf.cell((x as u16, y as u16)).map(|cell| cell.symbol()) else {
-        return;
-    };
-
-    let should_merge = draw.border_merge_mode != BorderMergeMode::Replace
+    let index = buf.index_of(x as u16, y as u16);
+    let existing = buf.content[index].symbol();
+    if draw.border_merge_mode != BorderMergeMode::Replace
         && is_box_drawing_symbol(existing)
-        && is_box_drawing_symbol(symbol);
-
-    if should_merge {
-        let Some(cell) = buf.cell_mut((x as u16, y as u16)) else {
-            return;
-        };
-        cell.merge_symbol(symbol, draw.border_merge_mode);
+        && is_box_drawing_symbol(draw.symbol)
+    {
+        let cell = &mut buf.content[index];
+        cell.merge_symbol(draw.symbol, draw.border_merge_mode);
         set_border_style(cell, draw.style);
         return;
     }
@@ -530,10 +527,8 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, symbol: &str, draw: &Borde
         return;
     }
 
-    let Some(cell) = buf.cell_mut((x as u16, y as u16)) else {
-        return;
-    };
-    cell.set_symbol(symbol);
+    let cell = &mut buf.content[index];
+    cell.set_symbol_width(draw.symbol, draw.width);
     let style = match draw.gradient {
         Some((origin, colors)) => draw.style.fg(to_cell_color(colors[(x - origin) as usize])),
         None => draw.style,
@@ -638,6 +633,8 @@ fn draw_symbol_rect(
     let start_y = y.max(clip.min_y);
     let end_y = (y + h - 1).min(clip.max_y);
     let border_draw = BorderCellDraw {
+        symbol,
+        width: glyph_width(symbol),
         gradient: None,
         style,
         clip,
@@ -649,7 +646,7 @@ fn draw_symbol_rect(
 
     for cy in start_y..=end_y {
         for cx in start_x..=end_x {
-            draw_border_cell(buf, cx, cy, symbol, &border_draw);
+            draw_border_cell(buf, cx, cy, &border_draw);
         }
     }
 }
@@ -970,12 +967,16 @@ fn render_border_frame(
     let border_merge_mode = props.border_merge_mode;
     // Snapshot before we paint: only preserve titles on seams that already carry a neighbor's
     // border. Detecting after our own corners land would also "preserve" plain underlay text.
-    let top_preserve = row_has_box_drawing(buf, top, left, right);
-    let bottom_preserve = row_has_box_drawing(buf, bottom, left, right);
-    let left_preserve = col_has_box_drawing(buf, left, top, bottom);
-    let right_preserve = col_has_box_drawing(buf, right, top, bottom);
+    let merging = border_merge_mode != BorderMergeMode::Replace;
+    let top_preserve = merging && row_has_box_drawing(buf, top, left, right);
+    let bottom_preserve = merging && row_has_box_drawing(buf, bottom, left, right);
+    let left_preserve = merging && col_has_box_drawing(buf, left, top, bottom);
+    let right_preserve = merging && col_has_box_drawing(buf, right, top, bottom);
     let gradient = prepare_border_gradient(props, (right - left + 1) as usize);
-    let border_draw = |preserve_titles| BorderCellDraw {
+    // A custom edge can be a whole grapheme. Measure it once for the run.
+    let border_draw = |symbol, preserve_titles| BorderCellDraw {
+        symbol,
+        width: glyph_width(symbol),
         gradient: gradient.as_deref().map(|colors| (left, colors)),
         style: border_rstyle,
         clip: &clip,
@@ -989,52 +990,46 @@ fn render_border_frame(
         buf,
         left,
         top,
-        set.top_left,
-        &border_draw(top_preserve || left_preserve),
+        &border_draw(set.top_left, top_preserve || left_preserve),
     );
     draw_border_cell(
         buf,
         right,
         top,
-        set.top_right,
-        &border_draw(top_preserve || right_preserve),
+        &border_draw(set.top_right, top_preserve || right_preserve),
     );
     draw_border_cell(
         buf,
         left,
         bottom,
-        set.bottom_left,
-        &border_draw(bottom_preserve || left_preserve),
+        &border_draw(set.bottom_left, bottom_preserve || left_preserve),
     );
     draw_border_cell(
         buf,
         right,
         bottom,
-        set.bottom_right,
-        &border_draw(bottom_preserve || right_preserve),
+        &border_draw(set.bottom_right, bottom_preserve || right_preserve),
     );
 
-    let h_char = set.top;
-    let b_char = set.bottom;
     let start_x = (left + 1).max(clip.min_x);
     let end_x = right.min(clip.max_x);
-    let top_draw = border_draw(top_preserve);
-    let bottom_draw = border_draw(bottom_preserve);
+    let top_draw = border_draw(set.top, top_preserve);
+    let bottom_draw = border_draw(set.bottom, bottom_preserve);
     for cx in start_x..end_x {
-        draw_border_cell(buf, cx, top, h_char, &top_draw);
-        draw_border_cell(buf, cx, bottom, b_char, &bottom_draw);
+        draw_border_cell(buf, cx, top, &top_draw);
+        draw_border_cell(buf, cx, bottom, &bottom_draw);
     }
 
     let start_y = (top + 1).max(clip.min_y);
     let end_y = bottom.min(clip.max_y);
-    let left_draw = border_draw(left_preserve);
-    let right_draw = border_draw(right_preserve);
+    let left_draw = border_draw(set.left, left_preserve);
+    let right_draw = border_draw(set.right, right_preserve);
     for cy in start_y..end_y {
         if props.border_edges.has_left() {
-            draw_border_cell(buf, left, cy, set.left, &left_draw);
+            draw_border_cell(buf, left, cy, &left_draw);
         }
         if props.border_edges.has_right() {
-            draw_border_cell(buf, right, cy, set.right, &right_draw);
+            draw_border_cell(buf, right, cy, &right_draw);
         }
     }
 
@@ -1049,7 +1044,7 @@ fn render_border_frame(
         block_style: label_style,
         active: ctx.active,
         hovered_label: ctx.hovered_label,
-        fill_char: h_char,
+        fill_char: set.top,
         clip_rect: ctx.clip_rect,
         terminal_bg: ctx.terminal_bg,
     };
@@ -1062,7 +1057,7 @@ fn render_border_frame(
         block_style: label_style,
         active: ctx.active,
         hovered_label: ctx.hovered_label,
-        fill_char: b_char,
+        fill_char: set.bottom,
         clip_rect: ctx.clip_rect,
         terminal_bg: ctx.terminal_bg,
     };

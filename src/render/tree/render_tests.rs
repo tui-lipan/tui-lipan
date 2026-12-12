@@ -4082,6 +4082,17 @@ impl Component for OverlappingBorderTitlePreserveComponent {
     fn view(&self, _ctx: &Context<Self>) -> crate::core::element::Element {
         // Lower titled frame first, untitled upper frame last (bottom edge shares the title row).
         Canvas::new()
+            // The upper frame covers this text next to its left edge. It
+            // must not turn a blank on the edge into a preserved title gap.
+            .child_at(
+                Rect {
+                    x: 1,
+                    y: 2,
+                    w: 1,
+                    h: 1,
+                },
+                Text::new("x"),
+            )
             .child_at(
                 Rect {
                     x: 0,
@@ -4105,7 +4116,7 @@ impl Component for OverlappingBorderTitlePreserveComponent {
                 Frame::new()
                     .border(true)
                     .border_merge_mode(BorderMergeMode::Fuzzy)
-                    .style(Style::new().fg(Color::Cyan))
+                    .style(Style::new().fg(Color::Cyan).bg(Color::Blue))
                     .child(Text::new("above")),
             )
             .into()
@@ -4170,6 +4181,7 @@ fn fuzzy_merge_preserves_neighbor_border_title_on_shared_seam() {
         .expect("render should succeed");
 
     let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(0, 2)].symbol(), "│");
     let mut seam = String::new();
     for x in 0..20 {
         seam.push_str(buffer[(x, 3)].symbol());
