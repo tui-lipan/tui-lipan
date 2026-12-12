@@ -140,28 +140,33 @@ impl RetainedFrame {
     }
 
     pub(crate) fn patch(&mut self, painted: &Buffer) {
-        let area = painted.area.intersection(self.cells.area);
+        self.patch_area(painted, painted.area);
+    }
+
+    /// The scratch buffer may also hold stale rows outside this paint.
+    pub(crate) fn patch_area(&mut self, painted: &Buffer, area: crate::render::layout::Rect) {
+        let area = area
+            .intersection(painted.area)
+            .intersection(self.cells.area);
+        if area.is_empty() {
+            return;
+        }
         for y in area.top()..area.bottom() {
-            self.replace_row(y, painted);
+            self.replace_row(y, painted, area.left()..area.right());
         }
     }
 
-    /// Copy row `y` of `painted`, as far as it reaches, and record what that changes.
-    fn replace_row(&mut self, y: u16, painted: &Buffer) {
-        let area = painted.area.intersection(self.cells.area);
-        let columns = area.left()..area.right();
+    fn replace_row(&mut self, y: u16, painted: &Buffer, columns: Range<u16>) {
         let old = row_cells(&self.cells, y, &columns);
         let new = row_cells(painted, y, &columns);
-        let differs = |(old, new): (&Cell, &Cell)| old != new;
-        let first = old.iter().zip(new).position(differs);
-        let last = old.iter().zip(new).rposition(differs);
-        let cells = first
-            .zip(last)
-            .map(|(first, last)| first as u16..last as u16 + 1)
-            .map(|changed| columns.start + changed.start..columns.start + changed.end);
-        let Some(changed) = cells else {
+        let mut pairs = old.iter().zip(new);
+        let Some(first) = pairs.position(|(a, b)| a != b) else {
             return;
         };
+        // Search only the remaining suffix. Unchanged rows are scanned once.
+        let start = columns.start + first as u16;
+        let end = start + 1 + pairs.rposition(|(a, b)| a != b).map_or(0, |i| i as u16 + 1);
+        let changed = start..end;
         let left = self.cells.area.x;
         let offset = usize::from(columns.start - left);
         let local = changed.start - left..changed.end - left;
