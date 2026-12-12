@@ -677,7 +677,7 @@ impl Buffer {
             let row = &mut self.content[begin..begin + usize::from(self.area.width)];
             let mut x = 0;
             if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y))
-                && !run.is_empty()
+                && !Range::is_empty(run)
                 && usize::from(run.start) < right
             {
                 // A custom glyph edit left of the run can consume its first
