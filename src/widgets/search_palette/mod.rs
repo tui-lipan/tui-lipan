@@ -653,6 +653,7 @@ pub(crate) struct SearchPaletteProps<T> {
     results_header: Option<Rc<Element>>,
     input_accessory: Option<Rc<Element>>,
     auto_select: bool,
+    activate_on_click: bool,
     // Layout
     width: Length,
     height: Length,
@@ -770,6 +771,7 @@ impl<T: PartialEq> PartialEq for SearchPaletteProps<T> {
                 _ => false,
             }
             && self.auto_select == other.auto_select
+            && self.activate_on_click == other.activate_on_click
             && self.width == other.width
             && self.height == other.height
             && self.max_width == other.max_width
@@ -942,6 +944,7 @@ impl<T: Clone + PartialEq> Default for SearchPalette<T> {
                 results_header: None,
                 input_accessory: None,
                 auto_select: true,
+                activate_on_click: false,
                 width: Length::Flex(1),
                 height: Length::Flex(1),
                 max_width: None,
@@ -1283,7 +1286,17 @@ impl<T: Clone + PartialEq> SearchPalette<T> {
         self
     }
 
-    /// Set activation callback.
+    /// Activate enabled results on a single left click.
+    ///
+    /// By default, one click selects a result for preview and a double-click activates it.
+    /// Enter activates the selected result in either mode.
+    pub fn activate_on_click(mut self, activate: bool) -> Self {
+        self.props.activate_on_click = activate;
+        self
+    }
+
+    /// Handle activation by Enter, double-click, or a single click when
+    /// [`activate_on_click`](Self::activate_on_click) is enabled.
     pub fn on_activate(mut self, cb: Callback<SearchEvent<T>>) -> Self {
         self.props.on_activate = Some(cb);
         self
