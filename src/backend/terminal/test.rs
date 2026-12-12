@@ -164,7 +164,9 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
     .into_iter()
     .enumerate()
     {
-        let color = |[r, g, b]: [u8; 3]| Color::Rgb(r, g, b);
+        fn color([r, g, b]: [u8; 3]) -> Color {
+            Color::Rgb(r, g, b)
+        }
         next.content[x].fg = color(fg);
         next.content[x].bg = bg.map_or(Color::Reset, color);
         let ink = |[r, g, b]: [u8; 3]| Ink::Rgb { r, g, b };
