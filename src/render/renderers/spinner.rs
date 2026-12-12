@@ -184,7 +184,7 @@ pub(crate) fn render_spinner(
                 lipan_style: style,
             };
             *rc.borrow_mut()
-                .spinner_rat_style
+                .spinner_cell_style
                 .entry(key)
                 .or_insert_with(|| to_cell_style(style))
         },

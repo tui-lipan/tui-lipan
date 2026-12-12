@@ -451,7 +451,7 @@ pub(super) fn wrap_transcript_visual_lines(
     for line in lines {
         for logical_line in crate::widgets::internal::split_spans_on_newlines(&line.spans) {
             for wrapped in crate::utils::text::wrap_spans_for_budgets(&logical_line, width, width) {
-                let rat_spans = wrapped
+                let paint_spans = wrapped
                     .into_iter()
                     .map(|span| {
                         crate::render::text::Span::styled(
@@ -460,7 +460,7 @@ pub(super) fn wrap_transcript_visual_lines(
                         )
                     })
                     .collect::<Vec<_>>();
-                visual_lines.push(Line::from(rat_spans));
+                visual_lines.push(Line::from(paint_spans));
             }
         }
     }

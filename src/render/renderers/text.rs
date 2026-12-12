@@ -1,4 +1,4 @@
-use crate::render::buffer::Buffer;
+use crate::render::buffer::{Buffer, TextRun};
 use crate::render::common::{
     ClipBounds, DrawCellStyledCtx, draw_cell_styled, style_has_alpha_paint,
     to_cell_style_with_terminal_bg, truncate_spans, truncate_spans_start,
@@ -72,17 +72,19 @@ pub(crate) fn render_text(
     // A fitting, left-aligned label needs no line vectors, wrapping or
     // ellipsis work. Keep clipping and cell writes in the native buffer.
     if let [span] = spans
-        && matches!(overflow, Overflow::Clip | Overflow::Ellipsis)
+        && (matches!(overflow, Overflow::Clip | Overflow::Ellipsis)
+            || (overflow == Overflow::Wrap && effective_rrect.width == ctx.rect.w))
         && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
         && i32::from(effective_rrect.y) == i32::from(ctx.rect.y)
         && span.content.len() <= usize::from(ctx.rect.w)
         && spans::is_printable_ascii(&span.content)
     {
-        buf.set_stringn(
+        let right = effective_rrect.right().min(buf.area.right());
+        let visible = usize::from(right.saturating_sub(effective_rrect.x)).min(span.content.len());
+        buf.put_run(
             effective_rrect.x,
             effective_rrect.y,
-            &span.content,
-            usize::from(effective_rrect.width),
+            TextRun::Ascii(&span.content.as_bytes()[..visible]),
             to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg),
         );
         return;
@@ -523,7 +525,7 @@ fn wrap_text_spans(
         let visual_lines =
             crate::utils::text::wrap_spans_for_budgets(&logical_line, wrap_width, wrap_width);
         for vline in visual_lines {
-            let rat_spans: Vec<crate::render::text::Span<'static>> = vline
+            let paint_spans: Vec<crate::render::text::Span<'static>> = vline
                 .into_iter()
                 .map(|s| {
                     let content = crate::utils::text::strip_controls(s.content.as_ref());
@@ -533,7 +535,7 @@ fn wrap_text_spans(
                     )
                 })
                 .collect();
-            result.push(Line::from(rat_spans));
+            result.push(Line::from(paint_spans));
         }
     }
 
