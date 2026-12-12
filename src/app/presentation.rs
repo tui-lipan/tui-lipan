@@ -157,8 +157,8 @@ impl RetainedFrame {
             self.damage = DamageLog::Full;
         } else if !matches!(self.damage, DamageLog::Full) && !area.is_empty() {
             let width = usize::from(area.width);
-            let old = self.cells.content.chunks_exact(width);
-            let new = painted.content.chunks_exact(width);
+            let old = self.cells.as_slice().chunks_exact(width);
+            let new = painted.as_slice().chunks_exact(width);
             for (row, (old, new)) in old.zip(new).enumerate() {
                 if let Some(changed) = changed_columns(old, new) {
                     let before = whole_glyphs(old, changed.clone());
@@ -204,7 +204,7 @@ impl RetainedFrame {
         {
             let width = usize::from(self.cells.area.width);
             let start = usize::from(y - self.cells.area.y) * width;
-            let row = &mut self.cells.content[start..start + width];
+            let row = &mut self.cells.as_mut_slice()[start..start + width];
             let range = usize::from(local.start)..usize::from(local.end);
             let source = usize::from(changed.start)..usize::from(changed.end);
             for (old, new) in row[range].iter_mut().zip(&new[source]) {
@@ -234,7 +234,7 @@ fn changed_columns(old: &[Cell], new: &[Cell]) -> Option<Range<u16>> {
 
 fn row_cells<'a>(buffer: &'a Buffer, y: u16, columns: &Range<u16>) -> &'a [Cell] {
     let start = buffer.index_of(columns.start, y);
-    &buffer.content[start..start + usize::from(columns.end - columns.start)]
+    &buffer.as_slice()[start..start + usize::from(columns.end - columns.start)]
 }
 
 /// Widen `columns` of a row until no glyph reaches across either end.
@@ -981,7 +981,7 @@ impl Presentation {
                     }
                 };
                 let fg = (overlay.backdrop_channels == BackdropChannels::All).then_some(transform);
-                for cell in &mut flat.cells.content {
+                for cell in flat.cells.as_mut_slice() {
                     apply_color_transforms_to_cell(cell, fg, Some(transform), terminal_bg);
                 }
             }
@@ -1012,7 +1012,7 @@ impl Presentation {
                         continue;
                     }
                     let idx = usize::from(ly) * usize::from(o_area.width) + usize::from(lx);
-                    if overlay.frame.cells.content[idx].transparent {
+                    if overlay.frame.cells.as_slice()[idx].transparent {
                         continue;
                     }
                     let dst = (sx as u16, sy as u16);

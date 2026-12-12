@@ -689,7 +689,7 @@ fn paint_overlay_surface(
     // Under PreserveBackgroundOnly, any cell with bg == Reset would inherit the cell beneath it
     // in one-surface mode; reject so this overlay merges cleanly into surface 0.
     if restore_mode == OverlayClearRestoreMode::PreserveBackgroundOnly
-        && cells.content.iter().any(|cell| cell.bg == RColor::Reset)
+        && cells.as_slice().iter().any(|cell| cell.bg == RColor::Reset)
     {
         return None;
     }
@@ -1287,11 +1287,11 @@ fn paint_pane_surface(
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
         let mut frame = Frame::new(&mut cells);
         if see_through {
-            for cell in &mut frame.buffer_mut().content {
+            for cell in frame.buffer_mut().as_mut_slice() {
                 cell.transparent = true;
             }
         } else if seed_bg != RColor::Reset {
-            for cell in &mut frame.buffer_mut().content {
+            for cell in frame.buffer_mut().as_mut_slice() {
                 cell.set_bg(seed_bg);
             }
         }
@@ -1323,7 +1323,7 @@ fn paint_pane_surface(
     // A see-through surface leaves every cell nothing painted transparent, and gives a cell
     // painted without a background of its own the inherited one.
     if see_through {
-        for cell in &mut cells.content {
+        for cell in cells.as_mut_slice() {
             if !cell.transparent && cell.bg == RColor::Reset {
                 cell.set_bg(seed_bg);
             }
@@ -1981,7 +1981,7 @@ fn paint_scroll_surface(
         let _memo_guard = ActiveMemoGuard::install(local_ctx.paint_glyph_caches.clone());
         let mut frame = Frame::new(&mut cells);
         if seed_bg != RColor::Reset {
-            for cell in &mut frame.buffer_mut().content {
+            for cell in frame.buffer_mut().as_mut_slice() {
                 cell.set_bg(seed_bg);
             }
         }

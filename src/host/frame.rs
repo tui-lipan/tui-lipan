@@ -300,7 +300,7 @@ impl<'a> CellGrid<'a> {
         CellRow {
             cells: self
                 .cells
-                .content
+                .as_slice()
                 .get(start..start + width)
                 .unwrap_or_default(),
         }

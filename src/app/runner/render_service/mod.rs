@@ -4205,7 +4205,7 @@ mod tests {
 
         let ownership = |frame: &crate::app::presentation::RetainedFrame| {
             frame
-                .content
+                .as_slice()
                 .iter()
                 .map(|cell| cell.solid_background)
                 .collect::<Vec<_>>()

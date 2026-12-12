@@ -1388,7 +1388,7 @@ pub(crate) fn render_terminal_content_only(
     }
     if style_paints_bg(content_style) {
         let bg = to_cell_style(content_style);
-        for cell in &mut state.f.buffer_mut().content {
+        for cell in state.f.buffer_mut().as_mut_slice() {
             cell.set_style(bg);
         }
     }

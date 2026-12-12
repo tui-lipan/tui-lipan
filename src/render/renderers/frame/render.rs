@@ -503,12 +503,12 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, draw: &BorderCellDraw<'_>)
         return;
     }
     let index = buf.index_of(x as u16, y as u16);
-    let existing = buf.content[index].symbol();
+    let existing = buf.as_slice()[index].symbol();
     if draw.border_merge_mode != BorderMergeMode::Replace
         && is_box_drawing_symbol(existing)
         && is_box_drawing_symbol(draw.glyph.symbol())
     {
-        let cell = &mut buf.content[index];
+        let cell = &mut buf.as_mut_slice()[index];
         cell.merge_symbol(draw.glyph.symbol(), draw.border_merge_mode);
         set_border_style(cell, draw.style);
         return;
@@ -526,7 +526,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, draw: &BorderCellDraw<'_>)
         return;
     }
 
-    let cell = &mut buf.content[index];
+    let cell = &mut buf.as_mut_slice()[index];
     cell.copy_glyph_from(&draw.glyph);
     let style = match draw.gradient {
         Some((origin, colors)) => draw.style.fg(to_cell_color(colors[(x - origin) as usize])),
@@ -1290,12 +1290,12 @@ mod tests {
                     );
                     let buf = frame.buffer_mut();
                     let label = buf
-                        .content
+                        .as_slice()
                         .iter()
                         .find(|cell| cell.symbol() == "L")
                         .unwrap();
                     let tab = buf
-                        .content
+                        .as_slice()
                         .iter()
                         .find(|cell| cell.symbol() == "T")
                         .unwrap();

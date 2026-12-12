@@ -482,7 +482,7 @@ impl SceneRecorder {
     ) {
         if self.area != buffer.area {
             self.area = buffer.area;
-            self.top = vec![0; buffer.content.len()];
+            self.top = vec![0; buffer.as_slice().len()];
         }
         let ordinal = self.images.iter().filter(|image| image.owner.0 == owner);
         let owner = (owner, u32::try_from(ordinal.count()).unwrap_or(u32::MAX));
@@ -534,7 +534,7 @@ impl SceneRecorder {
         keeps_text: bool,
     ) {
         let at = buffer.index_of(x, y);
-        let cell = &mut buffer.content[at];
+        let cell = &mut buffer.as_mut_slice()[at];
         let has_background = cell.bg != crate::render::style::Color::Reset
             || cell
                 .modifier
@@ -565,7 +565,7 @@ impl SceneRecorder {
     pub(super) fn finish(mut self, buffer: &mut Buffer) -> RecordedScene {
         if !self.layers.is_empty() && self.area == buffer.area {
             let width = usize::from(self.area.width.max(1));
-            for (at, cell) in buffer.content.iter_mut().enumerate() {
+            for (at, cell) in buffer.as_mut_slice().iter_mut().enumerate() {
                 if cell.symbol() != MARK {
                     continue;
                 }

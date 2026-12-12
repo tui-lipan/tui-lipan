@@ -568,7 +568,7 @@ fn render_wrapped_text_via_temp_buffer(
     // temporary buffer's blank initialization. Plain text strips control characters before this
     // path, so NUL cannot collide with a rendered glyph.
     const UNTOUCHED: &str = "\0";
-    for cell in &mut temp_buf.content {
+    for cell in temp_buf.as_mut_slice() {
         cell.set_symbol(UNTOUCHED);
     }
 
@@ -722,7 +722,7 @@ mod tests {
             let mut terminal = Terminal::new(backend).expect("terminal should init");
             terminal
                 .draw(|f| {
-                    for cell in &mut f.buffer_mut().content {
+                    for cell in f.buffer_mut().as_mut_slice() {
                         cell.set_symbol("─");
                     }
                     render_text(
@@ -767,7 +767,7 @@ mod tests {
 
         terminal
             .draw(|f| {
-                for cell in &mut f.buffer_mut().content {
+                for cell in f.buffer_mut().as_mut_slice() {
                     cell.bg = panel_bg;
                 }
                 render_text(
@@ -811,7 +811,7 @@ mod tests {
 
         terminal
             .draw(|f| {
-                for cell in &mut f.buffer_mut().content {
+                for cell in f.buffer_mut().as_mut_slice() {
                     cell.set_symbol("x");
                     cell.bg = panel_bg;
                 }

@@ -185,7 +185,7 @@ impl<C: Component> AppRunner<C> {
                     || !self.presentation.frame.as_ref().is_some_and(|frame| {
                         let start = frame.index_of(frame_area.x, plan.scroll_rows.start);
                         let end = frame.index_of(frame_area.x, plan.scroll_rows.end);
-                        frame.content[start..end]
+                        frame.as_slice()[start..end]
                             .iter()
                             .any(|cell| cell.solid_background)
                     })

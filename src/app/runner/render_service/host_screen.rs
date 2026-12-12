@@ -455,7 +455,7 @@ fn paint_cursor_trail_surface(
 
     let mut any_opaque = false;
     trail_buf.normalize(area);
-    for (after, before) in trail_buf.content.iter_mut().zip(&seeded.content) {
+    for (after, before) in trail_buf.as_mut_slice().iter_mut().zip(seeded.as_slice()) {
         after.transparent = after == before;
         any_opaque |= !after.transparent;
     }
@@ -538,7 +538,7 @@ fn seed_under_trail(
                     continue;
                 }
                 let src_idx = usize::from(row) * usize::from(ow) + usize::from(col);
-                if overlay.cells.content[src_idx].transparent {
+                if overlay.cells.as_slice()[src_idx].transparent {
                     continue;
                 }
                 if let (Some(src), Some(dst)) = (
@@ -599,7 +599,7 @@ fn apply_backdrop(
         RColor::Reset => default,
         other => rgb(other),
     };
-    for cell in &mut buffer.content {
+    for cell in buffer.as_mut_slice() {
         if let Some(bg) = resolve(cell.bg, host_bg).and_then(transform) {
             cell.bg = bg;
         }

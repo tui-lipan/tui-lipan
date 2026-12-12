@@ -322,7 +322,7 @@ fn captured_frame(
 ) -> CapturedFrame {
     let rendered = render();
     let area = rendered.buffer.area;
-    let len = rendered.buffer.content.len();
+    let len = rendered.buffer.as_slice().len();
     cells.truncate(len);
     cells.reserve(len - cells.len());
 

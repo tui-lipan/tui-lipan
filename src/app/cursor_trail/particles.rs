@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn sparks_in_one_cell_share_a_braille_glyph() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 2));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
         }
         let sparks = [

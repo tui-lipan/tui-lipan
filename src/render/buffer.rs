@@ -401,12 +401,20 @@ impl Cell {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Buffer {
     pub area: Rect,
-    pub content: Vec<Cell>,
+    content: Vec<Cell>,
     // Allocated only for protocol graphics, never compared as logical cell content.
     graphics: Vec<Vec<Output>>,
 }
 
 impl Buffer {
+    pub(crate) fn as_slice(&self) -> &[Cell] {
+        &self.content
+    }
+
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [Cell] {
+        &mut self.content
+    }
+
     pub fn empty(area: Rect) -> Self {
         let mut buf = Self::default();
         buf.resize(area);

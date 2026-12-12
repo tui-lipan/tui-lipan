@@ -347,7 +347,7 @@ impl<'a> Changes<'a> {
         self.column = 0;
         let row = |buf: &'a Buffer| {
             let start = buf.index_of(self.area.x, self.y);
-            &buf.content[start..start + usize::from(self.area.width)]
+            &buf.as_slice()[start..start + usize::from(self.area.width)]
         };
         let actions = |buf: &'a Buffer| {
             buf.output_row(self.y)

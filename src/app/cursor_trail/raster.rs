@@ -1167,7 +1167,7 @@ mod tests {
         ];
         for set in [GlyphSet::Blocks, GlyphSet::Sextants, GlyphSet::Octants] {
             let mut buffer = Buffer::empty(Rect::new(0, 0, 26, 12));
-            for cell in buffer.content.iter_mut() {
+            for cell in buffer.as_mut_slice() {
                 cell.bg = RColor::Rgb(under.0, under.1, under.2);
             }
             SmearPaint {
@@ -1187,7 +1187,7 @@ mod tests {
                 (f32::from(r) - f32::from(under.0)) / f32::from(trail.0 - under.0)
             };
             let mut painted = 0;
-            for (index, cell) in buffer.content.iter().enumerate() {
+            for (index, cell) in buffer.as_slice().iter().enumerate() {
                 let parts = if cell.symbol() == " " {
                     vec![shade(cell.bg)]
                 } else {
@@ -1242,7 +1242,7 @@ mod tests {
             ),
         ] {
             let mut buffer = Buffer::empty(Rect::new(0, 0, 26, 11));
-            for cell in buffer.content.iter_mut() {
+            for cell in buffer.as_mut_slice() {
                 cell.bg = RColor::Rgb(0, 0, 0);
                 cell.set_char('.');
             }
@@ -1367,7 +1367,7 @@ mod tests {
 
     fn paint(fill: CursorTrailFill, hull: Hull) -> Buffer {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.set_char('x');
             cell.bg = RColor::Rgb(0, 0, 0);
             cell.fg = RColor::Rgb(200, 200, 200);
@@ -1412,7 +1412,7 @@ mod tests {
     #[test]
     fn a_tint_draws_smooth_edges_over_blank_cells() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for (index, cell) in buffer.content.iter_mut().enumerate() {
+        for (index, cell) in buffer.as_mut_slice().iter_mut().enumerate() {
             if index % 12 < 6 {
                 cell.set_char('x');
             }
@@ -1465,7 +1465,7 @@ mod tests {
     #[test]
     fn taper_fades_along_the_pieces() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
         }
         SmearPaint {
@@ -1493,7 +1493,7 @@ mod tests {
     #[test]
     fn taper_fades_the_tail() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
         }
         SmearPaint {

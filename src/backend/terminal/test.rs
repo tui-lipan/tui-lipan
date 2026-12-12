@@ -27,7 +27,8 @@ impl TestBackend {
 
     fn scroll(&mut self, rows: Range<u16>, count: u16, down: bool) {
         let width = self.cells.area.width as usize;
-        let cells = &mut self.cells.content[rows.start as usize * width..rows.end as usize * width];
+        let cells =
+            &mut self.cells.as_mut_slice()[rows.start as usize * width..rows.end as usize * width];
         let n = cells.len().min(count as usize * width);
         let tail = cells.len() - n;
         if down {
@@ -76,7 +77,7 @@ impl Backend for TestBackend {
         } else {
             self.cursor.y as usize * self.cells.area.width as usize + self.cursor.x as usize
         };
-        self.cells.content[start..].fill(Cell::default());
+        self.cells.as_mut_slice()[start..].fill(Cell::default());
         Ok(())
     }
     fn append_lines(&mut self, count: u16) -> io::Result<()> {
@@ -184,8 +185,8 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
         fn color([r, g, b]: [u8; 3]) -> Color {
             Color::Rgb(r, g, b)
         }
-        next.content[x].fg = color(fg);
-        next.content[x].bg = bg.map_or(Color::Reset, color);
+        next.as_mut_slice()[x].fg = color(fg);
+        next.as_mut_slice()[x].bg = bg.map_or(Color::Reset, color);
         let ink = |[r, g, b]: [u8; 3]| Ink::Rgb { r, g, b };
         let pair = match x {
             3 | 6 => Colors {

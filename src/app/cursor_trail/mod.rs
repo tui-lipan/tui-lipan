@@ -2391,7 +2391,7 @@ mod tests {
         let frame = state.frame(tint).expect("running");
         assert!(!frame.hides_caret());
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
             cell.set_symbol("x");
         }
@@ -2474,7 +2474,7 @@ mod tests {
         };
         frame.paint(&mut buffer, Some(host));
         assert!(
-            buffer.content.iter().any(
+            buffer.as_slice().iter().any(
                 |cell| cell.bg == RColor::Rgb(9, 99, 199) || cell.fg == RColor::Rgb(9, 99, 199)
             ),
             "painted in the host's cursor color"

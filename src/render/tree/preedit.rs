@@ -146,7 +146,7 @@ mod tests {
         let selection = Style::new().bg(Color::Blue);
         let _scope = PreeditScope::install(Some(preedit));
         paint(&mut buffer, &cursor, selection);
-        let cells = buffer.content;
+        let cells = buffer.as_slice();
         let text = cells
             .iter()
             .map(crate::render::buffer::Cell::symbol)
@@ -191,7 +191,7 @@ mod tests {
         text_line(caret, end);
         paint(&mut buffer, &cursor, Style::new());
         let text = buffer
-            .content
+            .as_slice()
             .iter()
             .map(crate::render::buffer::Cell::symbol)
             .collect();

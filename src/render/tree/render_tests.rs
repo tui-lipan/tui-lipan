@@ -2603,7 +2603,7 @@ fn toast_transition_dims_foreground_only_decorations_over_terminal_background() 
 
     let buffer = render_runtime_with_hover(&runtime, viewport, None, None);
     let decoration = buffer
-        .content
+        .as_slice()
         .iter()
         .find(|cell| cell.fg == crate::render::style::Color::LightBlue && cell.symbol() != " ")
         .expect("toast decoration should render");
@@ -5935,7 +5935,7 @@ mod local_layers_over_images {
         let placeholders = loop {
             let buffer = render_with_images(&runtime, viewport);
             let placeholders: Vec<_> = buffer
-                .content
+                .as_slice()
                 .iter()
                 .filter(|cell| cell.symbol().contains('\u{10EEEE}'))
                 .map(|cell| cell.fg)
@@ -6024,7 +6024,7 @@ mod local_layers_over_images {
         let placeholders = loop {
             let buffer = render_with_images(&runtime, viewport);
             let placeholders = buffer
-                .content
+                .as_slice()
                 .iter()
                 .filter(|cell| cell.symbol().contains('\u{10EEEE}'))
                 .count();
