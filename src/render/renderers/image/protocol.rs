@@ -60,14 +60,20 @@ impl EncodedProtocol {
         protocol: ImageProtocol,
         tmux: bool,
     ) -> Option<Self> {
+        let mut clear_underlay = false;
         let data = match protocol {
-            ImageProtocol::Sixel => icy_sixel::SixelImage::from_rgba(
-                image.to_rgba8().into_raw(),
-                image.width() as usize,
-                image.height() as usize,
-            )
-            .encode()
-            .ok()?,
+            ImageProtocol::Sixel => {
+                let pixels = image.to_rgba8();
+                clear_underlay =
+                    image.color().has_alpha() && pixels.pixels().any(|pixel| pixel[3] < 255);
+                icy_sixel::SixelImage::from_rgba(
+                    pixels.into_raw(),
+                    image.width() as usize,
+                    image.height() as usize,
+                )
+                .encode()
+                .ok()?
+            }
             ImageProtocol::Iterm2 => {
                 let pixels = png(image)?;
                 let mut command = format!(
@@ -84,7 +90,24 @@ impl EncodedProtocol {
         };
         // A raster can move the host cursor vertically. Restore it to the anchor
         // before any further text or cursor positioning in the same diff.
-        let escape = format!("\x1b[s{}\x1b[u", image_support::passthrough(data, tmux));
+        let mut escape = String::new();
+        if clear_underlay {
+            // The final cell may only be partially covered. Erase stale text or the
+            // previous animation frame under transparent pixels. Sixel's opaque mode
+            // can fill an extra six-pixel band beyond the image on some hosts.
+            escape.push_str("\x1b[s");
+            let erase = format!("\x1b[{}X", size.width);
+            for row in 0..size.height {
+                if row != 0 {
+                    escape.push_str("\x1b[B");
+                }
+                escape.push_str(&erase);
+            }
+            escape.push_str("\x1b[u");
+        }
+        escape.push_str("\x1b[s");
+        escape.push_str(&image_support::passthrough(data, tmux));
+        escape.push_str("\x1b[u");
         Some(Self::Raster {
             size,
             escape: Arc::new(escape),
@@ -144,7 +167,6 @@ impl EncodedProtocol {
                 let [extra, r, g, b] = id.to_be_bytes();
                 // Keep the command in the cached representation. The output diff suppresses
                 // identical anchors, and a lost baseline automatically resends the upload.
-
                 let mut symbol = String::new();
                 for y in 0..size.height.min(area.height) {
                     for x in 0..size.width.min(area.width) {
@@ -249,6 +271,27 @@ fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &Arc<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn sixel_clears_the_loading_border_inside_the_image_only() {
+        let mut pixels = image::RgbaImage::new(8, 12);
+        pixels.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        let EncodedProtocol::Raster { escape, .. } = EncodedProtocol::raster(
+            &DynamicImage::ImageRgba8(pixels),
+            Size::new(2, 2),
+            ImageProtocol::Sixel,
+            false,
+        )
+        .unwrap() else {
+            unreachable!()
+        };
+        let mut screen = crate::TerminalScreen::new(3, 4, 0);
+        screen.process_bytes(b"A++B\r\nC++D\r\nEFGH\x1b[1;2H");
+        screen.process_bytes(escape.as_bytes());
+        screen.process_bytes(b"!");
+        assert_eq!(screen.render_snapshot().text.as_ref(), "A! B\nC  D\nEFGH");
+    }
 
     #[test]
     fn inline_images_survive_tmux_and_skip_exactly_the_covered_cells() {
