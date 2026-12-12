@@ -417,6 +417,8 @@ pub(crate) struct TerminalRenderCtx<'a> {
 /// Everything one terminal row needs in order to be painted, so the full and partial paths share
 /// the row-to-spans conversion rather than each having their own copy of it.
 struct TerminalRowPaint<'a> {
+    /// Only a new scroll surface has the same known blank under every cell.
+    blank: Option<&'a crate::render::buffer::Cell>,
     node: &'a crate::widgets::internal::TerminalNode,
     flash_range: &'a Option<CopyFeedbackRange>,
     scan: Option<FeedbackFrame>,
@@ -697,6 +699,7 @@ fn paint_ascii_row<'a>(
     spans: impl IntoIterator<Item = crate::render::text::Span<'a>>,
     area: crate::render::layout::Rect,
     content_w: u16,
+    blank: Option<&crate::render::buffer::Cell>,
 ) {
     let end = area.x + area.width.min(content_w);
     let mut x = area.x;
@@ -706,10 +709,20 @@ fn paint_ascii_row<'a>(
         }
         let bytes = span.content.as_bytes();
         let count = bytes.len().min(usize::from(end - x));
+        // Emulators pad rows to the viewport width. Skip that padding only
+        // when styling it would leave the fresh surface unchanged. Advance
+        // by the full run so later spans and link ranges keep their columns.
+        let mut visible = &bytes[..count];
+        if let Some(blank) = blank
+            && visible.last() == Some(&b' ')
+            && blank.clone().set_style(span.style) == blank
+        {
+            visible = visible.trim_ascii_end();
+        }
         buf.put_run(
             x,
             area.y,
-            crate::render::buffer::TextRun::Ascii(&bytes[..count]),
+            crate::render::buffer::TextRun::Ascii(visible),
             span.style,
         );
         x += count as u16;
@@ -732,7 +745,7 @@ fn paint_terminal_row(
     dx: u16,
 ) {
     if dx == 0 && spans.iter().all(|span| is_printable_ascii(&span.content)) {
-        paint_ascii_row(buf, spans, row_area, content_w);
+        paint_ascii_row(buf, spans, row_area, content_w, None);
         return;
     }
     let line = Line::from(clip_spans_no_ellipsis(spans, content_w));
@@ -885,6 +898,7 @@ pub(crate) fn render_terminal(
             None => &projected,
         };
         let paint = TerminalRowPaint {
+            blank: None,
             node,
             flash_range: &flash_range,
             scan,
@@ -1115,7 +1129,7 @@ fn paint_terminal_spans(
             .iter()
             .map(|span| to_paint_span(span, paint.content_style));
         if dx == 0 && spans_are_printable_ascii(line) {
-            paint_ascii_row(buf, plain, area, paint.content_w);
+            paint_ascii_row(buf, plain, area, paint.content_w, paint.blank);
             return;
         }
         plain.collect()
@@ -1421,7 +1435,9 @@ pub(crate) fn render_terminal_content_only(
     crate::widgets::presentation::stage(term.presentation);
 
     let main_effective = crate::render::layout::Rect::new(0, extra_top, local_area.width, vp_h);
+    let blank = state.f.buffer_mut()[(local_area.x, local_area.y)].clone();
     let paint = TerminalRowPaint {
+        blank: Some(&blank),
         node: term,
         flash_range: &flash_range,
         scan,
