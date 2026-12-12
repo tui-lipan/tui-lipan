@@ -13,6 +13,7 @@ pub(crate) struct Frame<'a> {
 
 enum Background {
     PendingReset,
+    PendingInterior(Rect, Style),
     Blank(Rect, Style),
     Painted,
 }
@@ -41,11 +42,48 @@ impl<'a> Frame<'a> {
     }
 
     pub(crate) fn buffer_mut(&mut self) -> &mut Buffer {
-        if matches!(self.background, Background::PendingReset) {
-            self.buffer.reset();
+        match self.background {
+            Background::PendingReset => self.buffer.reset(),
+            Background::PendingInterior(area, style) => {
+                let middle = Rect::new(area.x + 1, area.y, area.width - 2, area.height);
+                self.buffer.paint_blanks(middle, style, false)
+            }
+            _ => {}
         }
         self.background = Background::Painted;
         self.buffer
+    }
+
+    /// The border reads the adjacent symbols to preserve titles on shared
+    /// seams. Paint both sides now and defer only the middle of the interior.
+    pub(super) fn border_buffer(&mut self, area: Rect, style: Style) -> &mut Buffer {
+        let buf = self.buffer_mut();
+        debug_assert_eq!(area.intersection(buf.area), area);
+        debug_assert!(area.width > 2);
+        let side = Rect::new(area.x, area.y, 1, area.height);
+        buf.paint_blanks(side, style, false);
+        let right = Rect {
+            x: area.right() - 1,
+            ..side
+        };
+        buf.paint_blanks(right, style, false);
+        self.background = Background::PendingInterior(area, style);
+        self.buffer
+    }
+
+    /// Only a writer replacing the whole interior may discard the fill.
+    /// A continuation just outside the right edge can refer back into the
+    /// interior during crossing-glyph cleanup, so settle that case first.
+    pub(super) fn replacing(&mut self, area: Rect) -> &mut Buffer {
+        if let Background::PendingInterior(pending, _) = self.background
+            && area == pending
+            && (area.right() == self.area().right()
+                || (area.y..area.bottom()).all(|y| self.buffer[(area.right(), y)].offset() == 0))
+        {
+            self.background = Background::Painted;
+            return self.buffer;
+        }
+        self.buffer_mut()
     }
 
     /// Nested containers can request the same opaque fill. Only reuse cells
@@ -68,7 +106,7 @@ impl<'a> Frame<'a> {
             // Recycled storage can still have commands from an earlier pass.
             self.buffer.clear_styled(area, style);
         } else {
-            self.buffer_mut().paint_blanks(area, style, false);
+            self.replacing(area).paint_blanks(area, style, false);
         }
         self.background = Background::Blank(area, style);
     }

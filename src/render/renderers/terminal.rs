@@ -882,14 +882,12 @@ pub(crate) fn render_terminal(
         // still covers the whole clipped region, so rows past the end of the content stay blank.
         let first_row = dy as usize;
         let last_row = (first_row + effective.height as usize).min(content_rect.h as usize);
-        paint_terminal_rows(
-            f.buffer_mut(),
-            &paint,
-            first_row..last_row,
-            effective,
-            dx,
-            clear,
-        );
+        let buf = if clear.is_some() {
+            f.replacing(effective)
+        } else {
+            f.buffer_mut()
+        };
+        paint_terminal_rows(buf, &paint, first_row..last_row, effective, dx, clear);
         rendered_content = true;
 
         #[cfg(feature = "terminal-images")]

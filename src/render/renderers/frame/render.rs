@@ -5,8 +5,8 @@ use crate::render::text::{Line, Span};
 
 use crate::render::common::{
     ClipBounds, border_horizontal_char, clear_fg_preserve_bg_clipped, fill_rect_clipped_style,
-    render_line_clipped, style_paints_bg, style_uses_backdrop_bg, to_cell_color, to_cell_style,
-    to_cell_style_with_terminal_bg, truncate_spans,
+    render_line_clipped, style_has_alpha_paint, style_paints_bg, style_uses_backdrop_bg,
+    to_buffer_rect, to_cell_color, to_cell_style, to_cell_style_with_terminal_bg, truncate_spans,
 };
 use crate::render::renderers::frame::utils::build_tabs_line;
 use crate::style::{Color, Edge, Paint, Rect, Style};
@@ -905,13 +905,31 @@ fn render_border_frame(
     // the unshifted border padding so a `join_frame` frame still keeps its fill inside its own
     // rect rather than bleeding into the neighbor it draws its shared border onto.
     let fill_rect = rect.inset(geometry.border_padding);
-    if style_uses_backdrop_bg(block_style) {
-        clear_fg_preserve_bg_clipped(f, fill_rect, ctx.clip_rect);
-    } else if style_paints_bg(block_style) {
-        fill_rect_clipped_style(f, fill_rect, block_style, ctx.clip_rect, ctx.terminal_bg);
-    }
-
-    let buf = f.buffer_mut();
+    let interior = to_buffer_rect(fill_rect);
+    let buf = if geometry.border_padding == crate::style::Padding::BORDER
+        && interior.width > 2
+        && !interior.is_empty()
+        && ctx
+            .clip_rect
+            .is_none_or(|clip| clip.contains_rect(&fill_rect))
+        && f.area().intersection(interior) == interior
+        && style_paints_bg(block_style)
+        && !style_has_alpha_paint(block_style)
+    {
+        let fill = to_cell_style_with_terminal_bg(block_style, ctx.terminal_bg);
+        if fill.bg.is_some() {
+            f.border_buffer(interior, fill)
+        } else {
+            f.buffer_mut()
+        }
+    } else {
+        if style_uses_backdrop_bg(block_style) {
+            clear_fg_preserve_bg_clipped(f, fill_rect, ctx.clip_rect);
+        } else if style_paints_bg(block_style) {
+            fill_rect_clipped_style(f, fill_rect, block_style, ctx.clip_rect, ctx.terminal_bg);
+        }
+        f.buffer_mut()
+    };
     let x = rect.x as i32;
     let y = rect.y as i32;
     let w = rect.w as i32;
