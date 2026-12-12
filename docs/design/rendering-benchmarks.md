@@ -1,0 +1,165 @@
+# Rendering benchmarks
+
+On this Linux machine, a hosted update to one row took **81 µs** with the optimized
+renderer, down from **338 µs** with the Ratatui-backed framework. In Rozi, rendering
+and capturing eight panes fell from **1.49 ms to 0.94 ms**. Most of the time saved
+in Rozi came from capture.
+
+These tests answer different questions. Use the framework results for application
+work, the grid comparison for terminal output costs and the host results for
+input latency. Timings are local to the workloads and hardware below.
+
+## Framework
+
+Times are medians in microseconds. The columns track the original framework
+(`27fdc6b`), first native version (`a2748d1`) and optimized version (`068620f`).
+The runtime code at `de94165` is identical to `068620f`.
+
+| Workload | Original | First native | Optimized | Optimized p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Hosted, one row | 338.1 | 241.3 | 81.4 | 83.9 |
+| Hosted, every row | 344.2 | 257.9 | 48.1 | 49.9 |
+| Fresh capture | 665.8 | 299.8 | 224.1 | 229.8 |
+| Capture to ANSI, one row | 29.3 | 57.7 | 17.0 | 17.1 |
+| Capture to ANSI, full | 35.3 | 48.2 | 26.6 | 26.9 |
+| Record a change | 261.5 | 291.2 | 17.6 | 18.0 |
+| Select from 1,000 text rows | 293.4 | 209.3 | 185.0 | 188.9 |
+| Select from 1,000 composed rows | 3,051 | 2,986 | 1,798 | 2,093 |
+| Select from 500 numbered rows with wrapping | 36,185 | 35,562 | 265 | 285 |
+| Rozi, one pane | 991 | 998 | 520 | 525 |
+| Rozi, four panes | 1,249 | 1,207 | 702 | 710 |
+| Rozi, eight panes | 1,490 | 1,459 | 935 | 948 |
+
+The first six cases use 160×50 ASCII frames. Hosted timing includes dispatch through
+presentation acknowledgement. Changing every row lets the damage scan stop at
+the two edges of each row. When one row changes the scan compares many more equal
+cells. List timings cover selection and capture at 80×24. Sharing number widths
+removes a quadratic scan specific to numbered lists.
+
+Rozi (`e46f0942` with effect API adjustments) uses a 200×60 viewport and 64 KiB of
+styled terminal output preloaded in each pane. In the eight-pane case, render alone
+fell from 232 to 205 µs and fresh capture from 1,257 to 729 µs. Reusing the capture
+buffer brought the combined time to 671 µs. These timings exclude ingestion,
+terminal I/O and GPU work.
+
+A separate allocator probe counted 1,080 requests for 1,035,038 bytes in the original
+hosted one-row update and 275 for 91,398 bytes in the optimized build. Recording a
+change went from 8,002 requests for 416,512 bytes to one for 224 bytes. These counts
+measure allocation traffic. Both renderers used 48 bytes per cell excluding shared
+or out-of-line data.
+
+## Terminal grids
+
+Each engine writes the full grid of text runs to a reusable screen, compares it to
+the previous screen and flushes the changes to a Linux memory file. Times include
+painting, comparison and encoding. They exclude widget layout, terminal parsing and
+display. The test alternates two populated screens at 200×60.
+
+| Change between screens | tui-lipan | Ratatui | Termwiz | ncursesw |
+| --- | ---: | ---: | ---: | ---: |
+| None | 44.7 µs | 169.9 µs | 328.4 µs | 205.1 µs |
+| One cell | 44.8 µs | 169.8 µs | 328.5 µs | 206.8 µs |
+| One row | 46.0 µs | 172.6 µs | 329.6 µs | 205.6 µs |
+| Every 333rd cell | 46.8 µs | 173.1 µs | 336.3 µs | 238.3 µs |
+| All ASCII | 118.6 µs | 318.6 µs | 421.8 µs | 301.6 µs |
+| All double-width CJK | 350.3 µs | 434.7 µs | **305.1 µs** | — |
+| Six-column RGB spans | 188.1 µs | 555.9 µs | 1,120.7 µs | — |
+| Per-cell RGB gradient | 442.8 µs | 1,558.6 µs | 3,114.1 µs | — |
+
+The Rust paths use native buffer writes and the terminal presenter, Ratatui 0.30.2
+with Crossterm, and Termwiz 0.23.3 with Surface and TerminfoRenderer. ncursesw
+6.6 uses row writes and `doupdate` for plain ASCII. Each engine has its own update
+and cursor policies. This workload supplies complete rows even when most cells
+are unchanged. Applications that already know the damaged regions can avoid work.
+
+The paired Ratatui to tui-lipan time ratio for one changed row was **3.76×**
+(95% interval 3.74–3.78). At 80×24 and 400×120 it was 3.54× and 3.80×.
+Starting with populated buffers and timing just comparison and output at 200×60
+gave 33.4 µs for tui-lipan, 64.5 µs for Ratatui and 152.6 µs for Termwiz.
+
+**Output size matters on a slow link.** Both tui-lipan and Ratatui sent 226 bytes
+for the row and 67,819 for the wide screen. Termwiz sent 207 and 18,408 respectively.
+tui-lipan explicitly positions the cursor after wide glyphs to tolerate differences
+in terminal width rules. For the gradient, Termwiz averaged 236,002 bytes against
+392,024 for the other two. Termwiz and ncurses also emitted zero bytes for the
+unchanged screen, where the other presenters emitted 19 bytes of style resets.
+An idle application can skip presentation entirely.
+
+All 93 engine, size and workload combinations passed replay of the initial screen
+and both transitions in libvterm 0.3.3. Checks covered glyphs, continuation cells,
+foreground, background and unexpected text attributes. The verifier converted
+Termwiz colon-separated RGB to equivalent semicolon syntax for libvterm. Timing
+and byte counts used the original output. Cursor state and graphics were outside
+this comparison.
+
+A separate libvterm test measured parsing and updating the emulated screen.
+The all-ASCII streams took about 110 µs each. The wide streams took 217 µs for
+tui-lipan and Ratatui, which sent identical bytes, and 116 µs for Termwiz.
+These figures exclude transport and rasterization.
+
+## Editing and document layout
+
+Criterion used 70 flat samples per case after two seconds of warmup, with a
+ten-second measurement target. These are medians per operation in microseconds.
+
+| Workload | Original | First native | Optimized |
+| --- | ---: | ---: | ---: |
+| Move the caret in unchanged text | 57.4 | 57.1 | 6.0 |
+| Change the text value | 57.8 | 58.5 | 34.4 |
+| Toggle wrapping on a large multiline value | 359.8 | 358.8 | 202.4 |
+| Resize a plain document | 282.7 | 282.3 | 131.8 |
+| Resize Markdown | 100.1 | 100.3 | 78.4 |
+| Resize a table | 1,026.2 | 1,016.2 | 872.7 |
+
+Each document sweep cycles through 49 widths, one width per iteration. Alternating
+two cached table widths took 5.6 µs on the optimized build. Use the sweep to
+estimate the cost of dragging a window through many sizes.
+
+To run these workloads at the current revision, use
+`cargo bench --features markdown --bench text_area_reconcile --bench document_view_wrap -- --noplot`.
+
+## Desktop and terminal hosts
+
+Five runs of the same `gate_b_bench` app used tui-lipan-desktop `cc3bf47` and
+the terminal runner inside Ghostty 1.4.0. Headless Sway ran at 2000×1500, scale
+1.25 and 60 Hz. The comparison includes each host's scheduling and presentation
+policy. Client timestamps end at a Wayland surface commit, before compositor
+scanout. The echo test uses the first commit after the child writes its response.
+
+| Measurement | Desktop | Ghostty + app |
+| --- | ---: | ---: |
+| Input to commit, p50 / p99 | 0.42 / 0.67 ms | 16.03 / 25.14 ms |
+| Input to post-echo commit, 15 busy neighbors, p50 / p99 | 3.8 / 4.6 ms | 17.5 / 25.4 ms |
+| Output rate with that echo workload | 105.1 MB/s | 110.2 MB/s |
+| Flood only, 1 / 4 / 16 panes, MB/s | 70.0 / 132.9 / 106.6 | 70.0 / 133.3 / 108.9 |
+| Animation frame interval, p99 | 16.88 ms | 17.14 ms |
+| Launch to first app paint, median | 24.4 ms | 148.2 ms |
+| Process tree memory, 16 panes, median PSS | 50.85 MiB | 126.49 MiB |
+| Context switches per settled 30 s, median | 0 | 1,055 |
+
+Both hosts matched all 2,600 input events, echoed all 200 keys during the 15-pane
+flood and finished each resize run with zero differing pixels against their own
+reference. Input percentiles pool individual samples. Launch starts fresh processes
+with normal filesystem caches. Idle counts sum thread context switches. No desktop
+CPU ticks or commits were recorded in any of the five idle windows.
+
+In a separate offscreen test with the core held constant, desktop scene conversion
+for 200×60 ASCII went from 705 to 144 µs for all rows and 12.7 to 3.4 µs for one
+row. The full ASCII render call fell from 1,272 to 458 µs. This measures submission,
+excluding final readback. Eight balanced rounds compared `3974a0a` with `eb21db8`.
+Pixel hashes matched for both states of all eight scenes.
+
+## Measurement protocol
+
+- Linux 7.3.6 x86-64, Ryzen 7 9700X, performance governor, Rust 1.96.1 release
+  builds. The offscreen probe used a Radeon RX 9070 XT and Mesa RADV 26.3.1.
+- The framework and grid suites ran separately on logical CPU 6. Each workload
+  ran in 12 blocks, with a fresh process for each build per block. Workloads were
+  shuffled with a fixed seed and each build occupied each position equally often.
+- Framework processes discarded 25 warmups, Rozi 20 and grid tests 32.
+  Each then recorded 30–2,000 updates depending on workload. Tables use the
+  median of process medians and the median of within-process p95s.
+- Paired time ratios use the median of within-block ratios. Percentile intervals
+  resample whole paired blocks 20,000 times. They describe run-to-run variation
+  on this machine. CPU frequency, other hardware, terminal capabilities and
+  application workload can change results.

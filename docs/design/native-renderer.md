@@ -35,47 +35,6 @@ These samples flag workloads to investigate. They do not establish release perfo
 
 ## Local measurements
 
-Times are microseconds on a Ryzen 7 9700X running Linux x86-64 with Rust 1.96.1.
-The columns compare the Ratatui-backed framework, the initial native renderer and
-the optimized renderer. For each workload a release harness ran all six build
-orders on one CPU core. Each entry is the median of the six warmed medians.
-
-| Workload | `27fdc6b` | `a2748d1` | `068620f` |
-| --- | ---: | ---: | ---: |
-| Hosted, change one row | 339 | 242 | 82 |
-| Hosted, change every row | 345 | 259 | 48 |
-| Capture a new frame | 671 | 300 | 224 |
-| ANSI diff, one changed row | 29 | 58 | 17 |
-| Record one changed row | 263 | 290 | 18 |
-| Select from 1,000 text rows | 294 | 210 | 186 |
-| Select from 1,000 composed rows | 2,970 | 2,996 | 1,797 |
-| Select from 500 numbered rows with wrapping | 36,354 | 35,826 | 264 |
-| Rozi, one pane | 992 | 1,002 | 522 |
-| Rozi, four panes | 1,252 | 1,211 | 705 |
-| Rozi, eight panes | 1,500 | 1,462 | 939 |
-
-The first five cases use the 160×50 ASCII workload in `benches/render_frame.rs`.
-Hosted timing includes dispatch through presentation acknowledgement. When
-every row changes, the damage scan usually stops at the first and last cells
-of each row. A single changed row requires comparing many more equal cells.
-Reusing a capture took 57 µs. A separate allocator probe counted one allocation
-of 224 bytes for the recording update, down from 8,002 requesting 416,512 bytes.
-
-List timings include dispatch and capture at 80×24. Sharing number widths removes
-a quadratic scan specific to numbered lists. Rozi timings include render and fresh
-capture at 200×60 after loading each pane with 64 KiB of styled terminal output.
-They exclude ingestion, terminal I/O and GPU work.
-
-The document benchmark alternates two widths that fit in the cache. To measure
-new wraps, use its 49-width sweeps. Criterion quick estimates for the reference
-and optimized builds were 285 and 134 µs for plain text, 101 and 82 µs for Markdown,
-and 1,012 and 884 µs for a table. Moving the text area caret took 58 and 6 µs.
-
-In a separate 200×60 encoder probe, a sparse change took 75 µs with Ratatui
-0.30.2 and 49 µs with native output. A foreground gradient took 1,088 and
-263 µs. The probe compared diffing and drawing into buffered memory over
-11 batches. It bypassed the runner and physical terminal.
-
-A cell occupied 48 bytes in both renderers, excluding long glyphs, link targets
-and graphics. These local runs do not measure startup, idle wakeups or resident
-memory in a live application.
+[Rendering benchmarks](rendering-benchmarks.md) compares the original and native
+renderers, isolates grid output across four engines, and measures the same app on
+desktop and in a terminal.
