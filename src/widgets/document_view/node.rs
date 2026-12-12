@@ -219,12 +219,20 @@ pub(crate) struct DocumentVisualLine {
     pub source_line: usize,
 }
 
-pub(crate) type VisualCacheKey = (u64, u64, u64, u16, bool, u64, u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct VisualCacheKey {
+    pub format: super::format::FormatCacheKey,
+    pub inner_width: u16,
+    pub scrollbar_cols: u16,
+    pub layout_hash: u64,
+    pub split_wrap_hash: u64,
+}
 
 /// One cached flattened visual-line result.
 #[derive(Clone, Debug)]
 pub(crate) struct VisualCacheEntry {
-    pub key: VisualCacheKey,
+    pub(super) key: VisualCacheKey,
+    pub content_width: u16,
     pub lines: Vec<DocumentVisualLine>,
     pub source_line_map: Vec<usize>,
     pub line_texts: Vec<Arc<str>>,
@@ -237,8 +245,9 @@ pub(crate) struct VisualCacheEntry {
 /// Cache for flattened visual lines (avoids re-flattening on every frame).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct VisualCache {
-    /// Cache key: (content_hash, formatter_hash, syntax_hash, inner_width, wrap, table_config_hash, peer_hash).
-    pub key: Option<VisualCacheKey>,
+    pub(super) key: Option<VisualCacheKey>,
+    /// Final width after any second pass for visual line numbering.
+    pub content_width: u16,
     /// Flattened visual lines.
     pub lines: Vec<DocumentVisualLine>,
     /// Source-line mapping: visual_line_idx → source_line.
@@ -279,6 +288,7 @@ impl VisualCache {
     fn take_active_entry(&mut self) -> Option<VisualCacheEntry> {
         Some(VisualCacheEntry {
             key: self.key.take()?,
+            content_width: self.content_width,
             lines: std::mem::take(&mut self.lines),
             source_line_map: std::mem::take(&mut self.source_line_map),
             line_texts: std::mem::take(&mut self.line_texts),
@@ -289,7 +299,7 @@ impl VisualCache {
         })
     }
 
-    pub(crate) fn promote(&mut self, key: &VisualCacheKey) -> bool {
+    pub(super) fn promote(&mut self, key: &VisualCacheKey) -> bool {
         if self.key.as_ref() == Some(key) {
             return true;
         }
@@ -304,6 +314,7 @@ impl VisualCache {
 
         let active = self.take_active_entry().map(Box::new);
         self.key = Some(previous.key);
+        self.content_width = previous.content_width;
         self.lines = std::mem::take(&mut previous.lines);
         self.source_line_map = std::mem::take(&mut previous.source_line_map);
         self.line_texts = std::mem::take(&mut previous.line_texts);
@@ -315,7 +326,7 @@ impl VisualCache {
         true
     }
 
-    pub(crate) fn preserve_active_for_insert(&mut self, incoming_key: &VisualCacheKey) {
+    pub(super) fn preserve_active_for_insert(&mut self, incoming_key: &VisualCacheKey) {
         if self.key.as_ref().is_none_or(|key| key == incoming_key) {
             return;
         }
