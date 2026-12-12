@@ -82,6 +82,45 @@ byte for byte. This test excludes initial image encoding and physical display.
 Compare timings within each row because the host and isolated encoder probes use
 different writers and feature sets.
 
+## Pane damage, graphics and documents
+
+These December 12, 2026 measurements compare `f09a5b9` with `a2a2991` in 12
+paired rounds. Document cases start at `38d06b6`, just before the layout
+changes. Capture-to-ANSI cases end at `3830a81`. Times are medians in µs.
+
+| Workload | Before | After | After p95 |
+| --- | ---: | ---: | ---: |
+| Hosted, one row at 160×50 | 80.4 | 73.2 | 76.3 |
+| Scroll one of two terminal panes | 140.1 | 93.8 | 97.9 |
+| Scroll one of four terminal panes | 117.7 | 47.7 | 50.6 |
+| Scroll one of sixteen terminal panes | 130.6 | 19.5 | 19.9 |
+| Rozi, sixteen panes with reused capture | 1,036.3 | 1,015.6 | 1,038.1 |
+| Rozi, sixteen panes with fresh capture | 1,300.0 | 1,305.7 | 1,339.5 |
+| Capture a text terminal screen | 499.0 | 245.2 | 251.6 |
+| Redraw and encode all CJK | 196.0 | 161.7 | 165.6 |
+| Change one row under a retained Kitty image | 74.5 | 32.6 | 33.6 |
+| Change all ASCII under a retained Kitty image | 218.0 | 81.2 | 84.0 |
+| Capture to ANSI, all CJK | 53.3 | 38.4 | 39.8 |
+| Capture to ANSI, all ASCII | 34.9 | 36.0 | 37.9 |
+| Update Markdown with a 256-row table | 1,052.0 | 372.9 | 383.0 |
+| Update 150 sections of mixed Markdown | 976.8 | 704.6 | 719.0 |
+
+The pane test times a callback through presentation acknowledgement in a
+200×60 `HostedApp`. When one terminal requests a full repaint and its effects
+stay local, the renderer can limit damage to that pane. The sixteen-pane
+speedup was **6.70×** (95% interval 6.63–6.73). Rozi renders and captures the
+whole scene, so this optimization has little impact there. The composed list
+case also took 1.5% longer.
+
+Screen capture, output and Rozi use 200×60. Capturing a text terminal screen
+with images enabled fell from 36,002 allocation requests to 12,001. All 24
+Kitty streams matched byte for byte. The ASCII capture-to-ANSI slowdown varied
+by size, from 0.5 µs at 80×24 to 1.2 µs at 400×120.
+
+Document updates dispatch prebuilt, progressively longer strings at 110×38
+with the view scrolled to the end. They exclude capture and discard eight
+warmups. The pane test discards the initial paint and 25 updates.
+
 ## Terminal grids
 
 The original four-engine comparison below used `de94165`, before the
@@ -179,6 +218,15 @@ flood and finished each resize run with zero differing pixels against their own
 reference. Input percentiles pool individual samples. Launch starts fresh processes
 with normal filesystem caches. Idle counts sum thread context switches. No desktop
 CPU ticks or commits were recorded in any of the five idle windows.
+
+With core `a2a2991` and the same desktop revision, five four-second runs per
+host matched the animation rate to each headless Sway mode. These are pooled
+intervals between Wayland commits. They exclude physical display latency.
+
+| Refresh rate | Desktop p50 / p99 | Ghostty + app p50 / p99 |
+| --- | ---: | ---: |
+| 120 Hz | 8.33 / 8.55 ms | 8.15 / 9.00 ms |
+| 240 Hz | 4.16 / 4.38 ms | 4.11 / 5.24 ms |
 
 In a separate offscreen test with the core held constant, desktop scene conversion
 for 200×60 ASCII went from 705 to 144 µs for all rows and 12.7 to 3.4 µs for one
