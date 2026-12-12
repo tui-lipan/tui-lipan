@@ -206,7 +206,6 @@ fn select_expanded_chrome() -> Element {
                 .selected(Some(1))
                 .expanded(true)
                 .width(Length::Px(16))
-                .list_height(Length::Px(5))
                 .key("select"),
         )
         .into()

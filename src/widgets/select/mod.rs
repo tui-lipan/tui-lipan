@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::Element;
 use crate::core::event::{KeyCode, KeyEvent, MouseEvent};
-use crate::style::{Align, BorderStyle, Length, Padding, ScrollbarConfig, Style, StyleSlot};
+use crate::style::{Align, BorderStyle, Length, Padding, Paint, ScrollbarConfig, Style, StyleSlot};
 use crate::widgets::button::ButtonVariant;
 use crate::widgets::scroll::{
     ScrollAction, ScrollKeymap, has_command_modifier, scroll_action_from_key,
@@ -56,7 +56,8 @@ pub struct Select {
     pub(crate) list_config: ListConfig,
 
     pub(crate) list_width: Option<Length>,
-    pub(crate) list_height: Length,
+    pub(crate) list_height: Option<Length>,
+    pub(crate) list_border_color: Option<Paint>,
     pub(crate) match_button_width: bool,
     pub(crate) list_empty_text: Option<Arc<str>>,
     pub(crate) list_disabled_style: Style,
@@ -94,31 +95,10 @@ impl Default for Select {
             button_suffix_style: Style::default(),
             list_title: None,
             list_title_style: Style::default(),
-            list_config: ListConfig {
-                border: true,
-                border_style: BorderStyle::Plain,
-                padding: Padding::default(),
-                style: Style::default(),
-                selection_style: StyleSlot::Inherit,
-                unfocused_selection_style: StyleSlot::Inherit,
-                selection_full_width: false,
-                selection_symbol: Some("> ".into()),
-                selection_symbol_right: None,
-                selection_symbol_style: None,
-                unfocused_selection_symbol_style: None,
-                symbol_column: true,
-                gutter_gap: 0,
-                gutter_for_non_selectable: false,
-                item_horizontal_padding: Padding::default(),
-                header_horizontal_padding: Padding::default(),
-                empty_text_style: Style::default(),
-                empty_text_padding: Padding::default(),
-                item_hover_style: None,
-                scrollbar: false,
-                scrollbar_config: ScrollbarConfig::default(),
-            },
+            list_config: ListConfig::dropdown().selection_symbol(Some("> ")),
+            list_border_color: None,
             list_width: None,
-            list_height: Length::Px(6),
+            list_height: None,
             match_button_width: false,
             list_empty_text: None,
             list_disabled_style: Style::default(),
@@ -370,6 +350,12 @@ impl Select {
         self
     }
 
+    /// Override the theme's border color without changing the option text.
+    pub fn list_border_color(mut self, color: impl Into<Paint>) -> Self {
+        self.list_border_color = Some(color.into());
+        self
+    }
+
     /// Set list padding.
     pub fn list_padding(mut self, padding: impl Into<Padding>) -> Self {
         self.list_config.padding = padding.into();
@@ -491,9 +477,10 @@ impl Select {
         self
     }
 
-    /// Set list height.
+    /// Override the total popup height, including padding and borders.
+    /// By default the popup fits up to eight options. Use `Length::Auto` for no cap.
     pub fn list_height(mut self, height: Length) -> Self {
-        self.list_height = height;
+        self.list_height = Some(height);
         self
     }
 
@@ -603,6 +590,9 @@ impl From<Select> for Element {
 
         let options: Arc<[Arc<str>]> = select.options.into();
 
+        let height = select
+            .list_config
+            .dropdown_height(options.len(), select.list_height);
         if !select.disabled {
             if select.expanded {
                 let on_toggle = select.on_toggle.clone();
@@ -629,11 +619,7 @@ impl From<Select> for Element {
                 let selected = select.selected;
                 let on_select = select.on_select.clone();
                 let caller_on_key = select.on_key.clone();
-                let page_size = closed_page_size(
-                    select.list_height,
-                    select.list_config.border,
-                    select.list_config.padding,
-                );
+                let page_size = select.list_config.dropdown_page_size(height, options.len());
                 button = button.on_key(KeyHandler::new(move |key: KeyEvent| {
                     if caller_on_key
                         .as_ref()
@@ -660,66 +646,15 @@ impl From<Select> for Element {
             button = button.on_key(handler);
         }
 
-        let list_hover_slot = select
+        let mut list = select
             .list_config
-            .item_hover_style
-            .unwrap_or(select.list_config.selection_style);
-
-        let mut list = List::new()
+            .into_dropdown(height, select.list_border_color)
             .items(options.iter().map(|s| ListItem::new(s.clone())))
             .selected(select.selected)
             .title_style(select.list_title_style)
-            .border(select.list_config.border)
-            .border_style(select.list_config.border_style)
-            .padding(select.list_config.padding)
-            .style(select.list_config.style)
-            .selection_full_width(select.list_config.selection_full_width)
-            .selection_symbol_style(
-                select.list_config.selection_symbol_style.unwrap_or(
-                    select
-                        .list_config
-                        .selection_style
-                        .explicit_style()
-                        .unwrap_or_default(),
-                ),
-            )
-            .unfocused_selection_symbol_style(
-                select
-                    .list_config
-                    .unfocused_selection_symbol_style
-                    .or_else(|| {
-                        select
-                            .list_config
-                            .unfocused_selection_style
-                            .explicit_style()
-                    })
-                    .unwrap_or(
-                        select
-                            .list_config
-                            .selection_style
-                            .explicit_style()
-                            .unwrap_or_default(),
-                    ),
-            )
-            .selection_symbol(select.list_config.selection_symbol)
-            .selection_symbol_right(select.list_config.selection_symbol_right)
-            .symbol_column(select.list_config.symbol_column)
-            .gutter_gap(select.list_config.gutter_gap)
-            .gutter_for_non_selectable(select.list_config.gutter_for_non_selectable)
-            .scrollbar(select.list_config.scrollbar)
-            .scrollbar_config(select.list_config.scrollbar_config)
             .width(select.list_width.unwrap_or(select.width))
-            .height(select.list_height)
-            .item_horizontal_padding(select.list_config.item_horizontal_padding)
-            .header_horizontal_padding(select.list_config.header_horizontal_padding)
-            .empty_text_style(select.list_config.empty_text_style)
-            .empty_text_padding(select.list_config.empty_text_padding)
             .disabled_style(select.list_disabled_style)
             .disabled(select.disabled);
-        list = list
-            .selection_style_slot(select.list_config.selection_style)
-            .unfocused_selection_style_slot(select.list_config.unfocused_selection_style)
-            .item_hover_style_slot(list_hover_slot);
 
         if let Some(title) = select.list_title {
             list = list.title(title);
@@ -830,16 +765,6 @@ impl crate::Component for SelectList {
             .on_select(ctx.link().callback(|ev: ListEvent| ev.index))
             .into()
     }
-}
-
-fn closed_page_size(list_height: Length, border: bool, padding: Padding) -> usize {
-    const DEFAULT_PAGE_SIZE: usize = 5;
-    let Length::Px(height) = list_height else {
-        return DEFAULT_PAGE_SIZE;
-    };
-    let chrome = u16::from(border) * 2 + padding.top + padding.bottom;
-    let visible = usize::from(height.saturating_sub(chrome));
-    visible.saturating_sub(1).max(1)
 }
 
 fn closed_trigger_action(key: &KeyEvent, page_size: usize) -> Option<ScrollAction> {

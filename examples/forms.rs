@@ -145,7 +145,6 @@ impl Component for FormsDemo {
                             .allow_custom_value(true)
                             .placeholder("Start typing...")
                             .match_input_width(true)
-                            .list_height(Length::Px(6))
                             .on_query_change(ctx.link().callback(Msg::ComboQueryChanged))
                             .on_open_change(ctx.link().callback(Msg::ComboOpenChanged))
                             .on_highlight(ctx.link().callback(Msg::ComboHighlightChanged))

@@ -1100,7 +1100,17 @@ Radio::new(vec!["Option A".into(), "Option B".into(), "Option C".into()])
 
 ## Select
 
-Dropdown select widget.
+The popup fits the number of options, up to eight rows by default. A border and
+vertical padding add to that height. With three options, the default popup is
+five rows tall. The scrollbar appears only when the options overflow. An empty
+list reserves one row for its message, plus any empty-text padding.
+
+`ComboBox` uses the same rules after filtering. Override the **total** popup
+height with `list_height(Length::Px(n))`, or use `list_height(Length::Auto)`
+to fit all options within the space available. To keep the previous fixed
+sizes, use six rows for `Select` and eight for `ComboBox`. Set
+`list_scrollbar(false)` to hide the scrollbar and `list_border_color(color)`
+to match an existing text foreground.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -1134,8 +1144,10 @@ Dropdown select widget.
 | `button_suffix_style` | `Style` | Trigger suffix style |
 | `list_title` | `String` | Dropdown title (bordered list) |
 | `list_title_style` | `Style` | Dropdown title style |
-| `list_border` | `bool` | Dropdown list border |
-| `list_border_style` | `BorderStyle` | Dropdown border style |
+| `list_config` | `ListConfig` | Replace the inner list configuration |
+| `list_border` | `bool` | Show the dropdown border (default `true`) |
+| `list_border_style` | `BorderStyle` | Dropdown border glyphs |
+| `list_border_color` | `impl Into<Paint>` | Border foreground (defaults to the active theme’s border color) |
 | `list_padding` | `impl Into<Padding>` | Dropdown padding |
 | `list_style` | `Style` | Dropdown list style |
 | `list_selection_style` | `Style` | Selected item style |
@@ -1149,9 +1161,9 @@ Dropdown select widget.
 | `list_hover_style` | `Style` | Hover style in list |
 | `extend_list_hover_style` / `inherit_list_hover_style` | `Style` / `()` | Extend or inherit the list hover theme role |
 | `list_width` | `Length` | Dropdown width override |
-| `list_height` | `Length` | Dropdown height override |
+| `list_height` | `Length` | Override the total height including borders and padding |
 | `match_button_width` | `bool` | Force dropdown width to trigger width |
-| `list_scrollbar` | `bool` | Scrollbar in list |
+| `list_scrollbar` | `bool` | Show a scrollbar on overflow (default `true`) |
 | `list_scrollbar_config` | `ScrollbarConfig` | Full scrollbar configuration (variant, gap, thumb, thumb styles) |
 | `list_empty_text` | `String` | Dropdown empty text |
 | `list_empty_text_style` | `Style` | Dropdown empty text style |
@@ -1169,7 +1181,8 @@ leading adornment alignment.
 
 ## ComboBox
 
-Controlled input + dropdown list for searchable selection.
+The input filters a controlled list of options. The popup follows the
+[Select sizing rules](#select) using the current number of matches.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -1183,7 +1196,15 @@ Controlled input + dropdown list for searchable selection.
 | `allow_custom_value` | `bool` | Allow Enter to commit free-form query |
 | `width` | `Length` | Input width |
 | `list_width` | `Length` | Dropdown width override |
-| `list_height` | `Length` | Dropdown height |
+| `list_height` | `Length` | Override the total height including borders and padding |
+| `list_config` | `ListConfig` | Replace the inner list configuration |
+| `list_border` | `bool` | Show the dropdown border (default `true`) |
+| `list_border_style` | `BorderStyle` | Dropdown border glyphs |
+| `list_border_color` | `impl Into<Paint>` | Border foreground (defaults to the active theme’s border color) |
+| `list_style` | `Style` | Dropdown list style |
+| `list_padding` | `impl Into<Padding>` | Dropdown padding |
+| `list_scrollbar` | `bool` | Show a scrollbar on overflow (default `true`) |
+| `list_scrollbar_config` | `ScrollbarConfig` | Scrollbar appearance |
 | `list_selection_style` | `Style` | Active dropdown item style |
 | `extend_list_selection_style` / `inherit_list_selection_style` | `Style` / `()` | Extend or inherit the selection theme role instead of replacing it |
 | `list_unfocused_selection_style` | `Style` | Active dropdown item style while dropdown list is not focused; defaults to `list_selection_style` |
@@ -1216,6 +1237,10 @@ Controlled input + dropdown list for searchable selection.
 - `from_custom_value: bool`
 
 Interaction notes:
+- The input keeps focus while the popup is open. Type to filter, move the highlight with
+  `Up` and `Down`, and page through matches with `PageUp` and `PageDown`. The app receives
+  source indices through `on_highlight`. Enter commits a match and Esc dismisses the popup.
+  Tab and Shift+Tab request dismissal and continue focus traversal.
 - With `match_input_width(true)`, dropdown width follows the rendered trigger/input width.
 - ComboBox forwards dropdown-list chrome through `ListConfig`, including
   `symbol_column`, `gutter_gap`, and `gutter_for_non_selectable`.

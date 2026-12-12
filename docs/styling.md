@@ -525,6 +525,10 @@ Main-axis alignment for stacks:
 
 ### BorderStyle
 
+For `Select` and `ComboBox`, `list_border_style` chooses the glyphs. The edge uses
+the active theme’s border foreground independently of the option text. Override
+it with `list_border_color` or remove the edge with `list_border(false)`.
+
 | Value | Appearance |
 |-------|-----------|
 | `BorderStyle::Plain` | `─ │ ┌ ┐ └ ┘` |

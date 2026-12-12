@@ -42,6 +42,7 @@ pub struct ListNode {
     pub header_horizontal_padding: Padding,
     pub border: bool,
     pub border_style: BorderStyle,
+    pub(crate) border_color: super::ListBorderColor,
     pub title: Option<Arc<str>>,
     pub title_style: Style,
     pub padding: Padding,

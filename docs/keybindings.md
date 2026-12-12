@@ -370,6 +370,14 @@ Bindings that cannot be expressed as discrete events fail with `KeyEventExpansio
 
 ---
 
+## Dropdown navigation
+
+An open [Select](widgets/input.md#select) or [ComboBox](widgets/input.md#combobox)
+pages through visible options with `PageUp` and `PageDown`. Consecutive pages overlap
+by one item when possible. A closed `Select` pages by its configured option capacity,
+excluding the border and padding. Explicit non-pixel heights retain a five-item step
+while closed. `ComboBox` leaves page keys unhandled while closed.
+
 ## TextArea newline and Tab keys
 
 Configure Enter behavior for `TextArea` only (does not affect single-line `Input`):
