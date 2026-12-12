@@ -45,7 +45,10 @@ impl TaskExecutor {
                             },
                             Err(_) => break,
                         };
-                        task.run();
+                        // A keyed task can enqueue its replacement while unwinding.
+                        // Keep this worker alive to receive it, even in a one-worker pool.
+                        let _ =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task.run()));
                     }
                 });
         }
@@ -738,14 +741,14 @@ mod tests {
         let key = test_key("panic-cleanup");
         let (panicking_started_tx, panicking_started_rx) = mpsc::channel();
         let (ran_tx, ran_rx) = mpsc::channel();
-        let previous_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
+        let (release_tx, release_rx) = mpsc::channel();
 
         executor.execute_keyed(
             key.clone(),
             TaskPolicy::LatestOnly,
             task(move || {
                 let _ = panicking_started_tx.send(());
+                release_rx.recv().unwrap();
                 panic!("intentional keyed task panic");
             }),
         );
@@ -753,8 +756,6 @@ mod tests {
         panicking_started_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("panicking task should start");
-        std::thread::sleep(Duration::from_millis(60));
-        std::panic::set_hook(previous_hook);
 
         executor.execute_keyed(
             key,
@@ -763,6 +764,9 @@ mod tests {
                 let _ = ran_tx.send("recovered");
             }),
         );
+
+        // The replacement must already be pending when the only worker unwinds.
+        release_tx.send(()).unwrap();
 
         assert_eq!(
             ran_rx
