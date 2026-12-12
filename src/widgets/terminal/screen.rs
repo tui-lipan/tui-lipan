@@ -2790,10 +2790,10 @@ impl TerminalScreen {
                         engine,
                         damaged.iter().map(|row| usize::from(row.row)),
                         display_offset,
-                        rows,
                         cols,
                         palette,
                         lines,
+                        &self.cache.color_lines,
                     )
                 });
                 let kept =
@@ -2820,10 +2820,12 @@ impl TerminalScreen {
                         engine,
                         0..usize::from(rows),
                         display_offset,
-                        rows,
                         cols,
                         palette,
                         vec![Vec::new(); usize::from(rows)],
+                        // Output often scrolls by one row. This is only a hint
+                        // for sharing identical strings, never proof of a scroll.
+                        self.cache.color_lines.get(1..).unwrap_or_default(),
                     )
                 });
                 self.cell_layout_rows = std::mem::take(&mut content.cell_layout_rows);
@@ -2915,10 +2917,10 @@ impl TerminalScreen {
                 engine,
                 std::iter::once(row),
                 display_offset,
-                rows,
                 cols,
                 palette,
                 vec![Vec::new(); usize::from(rows)],
+                &[],
             )
         });
         let spans = content.lines.into_iter().nth(row)?;
@@ -3982,55 +3984,44 @@ fn renderable_content_lines<E: TerminalEngine>(
     engine: &E,
     rows: impl Iterator<Item = usize>,
     display_offset: usize,
-    viewport_rows: u16,
     cols: u16,
     palette: TerminalColorPalette,
     mut lines: Vec<Vec<Span>>,
+    previous: &[Vec<Span>],
 ) -> ViewportContent {
-    let mut cell_layout_rows = vec![false; usize::from(viewport_rows)];
+    let mut cell_layout_rows = vec![false; lines.len()];
     let mut hyperlinks: Vec<TerminalHyperlink> = Vec::new();
     let mut underlines: Vec<TerminalUnderline> = Vec::new();
-    let mut current_row: Option<usize> = None;
-    let mut run_style: Option<Style> = None;
-    let mut run_key: Option<StyleRunKey> = None;
-    // Span copies into Arc<str>. Reuse the scratch string across every
-    // style run and row, including long runs of trailing spaces.
     let mut run_text = String::with_capacity(usize::from(cols));
 
-    let flush_run = |row: usize,
-                     run_style: &mut Option<Style>,
-                     run_key: &mut Option<StyleRunKey>,
-                     run_text: &mut String,
-                     lines: &mut Vec<Vec<Span>>| {
-        *run_key = None;
-        let style = run_style.take();
-        if !run_text.is_empty() {
-            lines[row].push(Span::new(run_text.as_str()).style(style.unwrap_or_default()));
-            run_text.clear();
-        }
-    };
-
     for row in rows {
-        if row >= usize::from(viewport_rows) {
+        let Some(line) = lines.get_mut(row) else {
             continue;
-        }
+        };
         let Some(absolute) = viewport_row_line(engine, display_offset, row) else {
             continue;
         };
-        if let Some(prev_row) = current_row {
-            flush_run(
-                prev_row,
-                &mut run_style,
-                &mut run_key,
-                &mut run_text,
-                &mut lines,
-            );
-        }
-        current_row = Some(row);
+        let old = previous.get(row).map_or(&[][..], Vec::as_slice);
+        line.reserve_exact(old.len().min(usize::from(cols)));
+        let mut run_key = None;
+        let mut flush_run = |key: StyleRunKey, text: &mut String| {
+            // Share only the bytes. A repaint can change every decoration
+            // while leaving the text identical.
+            let content = match old.get(line.len()) {
+                Some(span) if span.content.as_ref() == text.as_str() => span.content.clone(),
+                _ => Arc::from(text.as_str()),
+            };
+            let style = style_from_mapped(key.mapped_fg, key.mapped_bg, key.bits);
+            line.push(Span::new(content).style(style));
+            text.clear();
+        };
 
         let grid_row = engine.row(absolute);
         let mut underlined = false;
-        for (col, cell) in grid_row.cells().iter().enumerate().take(usize::from(cols)) {
+        let cells = grid_row.cells();
+        let cells = &cells[..cells.len().min(usize::from(cols))];
+        let mut col = 0;
+        while let Some(cell) = cells.get(col) {
             if let Some(link) = cell.hyperlink() {
                 if let Some(previous) = hyperlinks.last_mut()
                     && previous.row == row
@@ -4042,6 +4033,7 @@ fn renderable_content_lines<E: TerminalEngine>(
                     hyperlinks.push(TerminalHyperlink::new(link.uri(), row, col..col + 1));
                 }
             }
+            col += 1;
             let attrs = cell.attrs();
             if attrs.intersects(CellAttrs::SPACERS) {
                 continue;
@@ -4051,31 +4043,45 @@ fn renderable_content_lines<E: TerminalEngine>(
             cell_layout_rows[row] = cell_layout_rows[row] || cells::needs_cell_layout(cell, attrs);
             let bits = style_run_bits(attrs);
             let (fg, bg) = (cell.fg(), cell.bg());
-            match style_run_progress(run_key.as_mut(), fg, bg, bits, &palette) {
-                None => {}
-                Some((mapped_fg, mapped_bg)) => {
-                    underlined |= bits & RUN_UNDERLINE != 0;
-                    flush_run(row, &mut run_style, &mut run_key, &mut run_text, &mut lines);
-                    run_style = Some(style_from_mapped(mapped_fg, mapped_bg, bits));
-                    run_key = Some(StyleRunKey {
-                        fg,
-                        bg,
-                        mapped_fg,
-                        mapped_bg,
-                        bits,
-                    });
+            if let Some((mapped_fg, mapped_bg)) =
+                style_run_progress(run_key.as_mut(), fg, bg, bits, &palette)
+            {
+                if let Some(key) = run_key {
+                    flush_run(key, &mut run_text);
                 }
+                underlined |= bits & RUN_UNDERLINE != 0;
+                run_key = Some(StyleRunKey {
+                    fg,
+                    bg,
+                    mapped_fg,
+                    mapped_bg,
+                    bits,
+                });
             }
             push_cell_text(&mut run_text, cell, attrs);
+
+            // Continue a run without resolving the same style for each ordinary
+            // column. Leave every exceptional cell to the full path above.
+            if !attrs.intersects(CellAttrs::HIDDEN | CellAttrs::WIDE_CHAR) {
+                while let Some(next) = cells.get(col)
+                    && matches!(next.ch(), ' '..='~')
+                    && next.attrs() == attrs
+                    && next.fg() == fg
+                    && next.bg() == bg
+                    && next.zerowidth().is_empty()
+                    && next.hyperlink().is_none()
+                {
+                    run_text.push(next.ch());
+                    col += 1;
+                }
+            }
+        }
+        if let Some(key) = run_key {
+            flush_run(key, &mut run_text);
         }
         if underlined {
-            let cells = grid_row.cells().iter().take(usize::from(cols));
-            collect_underlines(&mut underlines, row, cells, &palette);
+            collect_underlines(&mut underlines, row, cells.iter(), &palette);
         }
-    }
-
-    if let Some(row) = current_row {
-        flush_run(row, &mut run_style, &mut run_key, &mut run_text, &mut lines);
     }
 
     for line in &mut lines {
