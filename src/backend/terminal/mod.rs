@@ -358,8 +358,8 @@ impl<'a> Changes<'a> {
         self.old = self.previous.map(row);
         self.before = self.previous.map_or(&[][..], actions);
         self.after = actions(self.next);
-        // Most rows in a full draw are unchanged. Walk their common prefix as
-        // paired slices without checking output instructions at every column.
+        // Text rows often change at just one column. Find both edges with
+        // paired slices so the encoder loop only visits the changed range.
         if self.before.is_empty()
             && self.after.is_empty()
             && let Some(old) = self.old
@@ -369,9 +369,20 @@ impl<'a> Changes<'a> {
                 .zip(self.cells)
                 .position(|(a, b)| !a.same_output(b))
                 .unwrap_or(self.cells.len());
+            if self.column < self.cells.len() {
+                let end = last_change(old, self.cells, self.column);
+                self.cells = &self.cells[..end];
+            }
         }
         Some(())
     }
+}
+
+#[inline(never)]
+fn last_change(old: &[Cell], new: &[Cell], first: usize) -> usize {
+    let tail = first + 1;
+    let suffix = old[tail..].iter().zip(&new[tail..]);
+    new.len() - suffix.rev().take_while(|(a, b)| a.same_output(b)).count()
 }
 
 impl<'a> Iterator for Changes<'a> {

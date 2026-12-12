@@ -100,7 +100,7 @@ pub(crate) enum Output {
     Command(Box<Cell>),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Eq)]
 pub(crate) struct Cell {
     glyph: Glyph,
     occupancy: Occupancy,
@@ -114,6 +114,17 @@ pub(crate) struct Cell {
     pub transparent: bool,
     /// A visible background pulse needs a concrete color even at its trough.
     pub solid_background: bool,
+}
+
+impl PartialEq for Cell {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_paint(other)
+            && self.transparent == other.transparent
+            && self.underline == other.underline
+            && self.underline_color == other.underline_color
+            && self.pane_color == other.pane_color
+            && self.link == other.link
+    }
 }
 
 impl Clone for Cell {
@@ -322,14 +333,19 @@ impl Cell {
         }
     }
 
-    pub(crate) fn same_output(&self, other: &Self) -> bool {
+    // Shared by full logical equality and the terminal's narrower output comparison.
+    fn same_paint(&self, other: &Self) -> bool {
         self.occupancy == other.occupancy
             && self.glyph == other.glyph
             && self.fg == other.fg
             && self.bg == other.bg
             && self.modifier == other.modifier
-            && self.terminal_underline_color() == other.terminal_underline_color()
             && self.solid_background == other.solid_background
+    }
+
+    pub(crate) fn same_output(&self, other: &Self) -> bool {
+        self.same_paint(other)
+            && self.terminal_underline_color() == other.terminal_underline_color()
     }
 }
 
