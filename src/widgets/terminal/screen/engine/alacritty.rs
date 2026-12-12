@@ -398,6 +398,34 @@ impl AlacrittyEngine {
         relocated
     }
 
+    /// Alacritty reflows a wide lead onto the next line until it fits.
+    /// At one column that never terminates. Keep the two cell positions
+    /// as a replacement character and a blank, including in scrollback.
+    fn prepare_single_column(&mut self) {
+        fn narrow(grid: &mut alacritty_terminal::grid::Grid<TermCell>) {
+            for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+                for cell in &mut grid[Line(line)] {
+                    if cell.flags.contains(CellFlags::WIDE_CHAR) {
+                        cell.clear_wide();
+                        cell.c = char::REPLACEMENT_CHARACTER;
+                    }
+                    cell.flags
+                        .remove(CellFlags::WIDE_CHAR_SPACER | CellFlags::LEADING_WIDE_CHAR_SPACER);
+                }
+            }
+        }
+        narrow(self.term.grid_mut());
+        // The primary grid still reflows while hidden. Returning to the
+        // alternate screen clears it, so preserve its cells and cursors.
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            let alternate = self.term.grid().clone();
+            self.term.swap_alt();
+            narrow(self.term.grid_mut());
+            self.term.swap_alt();
+            *self.term.grid_mut() = alternate;
+        }
+    }
+
     /// Erase the active semantic prompt and reflow its anchor as the cursor; see
     /// [`ResizeRequest::prompt`].
     fn prepare_prompt_resize(&mut self, mark: PromptAnchor, rows: u16) -> Option<PromptResize> {
@@ -682,6 +710,9 @@ impl TerminalEngine for AlacrittyEngine {
             track,
         } = request;
         let reflowed = usize::from(cols) != self.term.columns();
+        if reflowed && cols == 1 {
+            self.prepare_single_column();
+        }
         let prompt_resize = prompt.and_then(|mark| self.prepare_prompt_resize(mark, rows));
         let dimensions = TermDimensions {
             rows: prompt_resize
