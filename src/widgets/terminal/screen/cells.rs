@@ -3,13 +3,31 @@
 use super::*;
 use unicode_width::UnicodeWidthChar;
 
-pub(super) fn render_row<E: TerminalEngine>(
+/// Live rows stream directly to the painter. Only labels and decorations
+/// that can edit previously visited cells need a mutable list of spans.
+pub(super) fn visit_row<E: TerminalEngine>(
     engine: &E,
     row: usize,
     palette: &TerminalColorPalette,
     decorations: &[TerminalDecoration],
-) -> Option<Vec<(u16, u16, Span)>> {
-    render_row_at(engine, engine.display_offset(), row, palette, decorations)
+    mut visit: impl FnMut(u16, u16, &str, Style),
+) -> bool {
+    let offset = engine.display_offset();
+    if decorations.iter().any(|d| d.row == row) {
+        let Some(mut cells) = render_row_at(engine, offset, row, palette) else {
+            return false;
+        };
+        decorate_cell_row(&mut cells, row, decorations);
+        for (col, width, span) in cells {
+            visit(col, width, &span.content, span.style);
+        }
+    } else {
+        let Some(absolute) = viewport_row_line(engine, offset, row) else {
+            return false;
+        };
+        visit_cells(&engine.row(absolute), palette, visit);
+    }
+    true
 }
 
 pub(super) fn render_row_at<E: TerminalEngine>(
@@ -17,36 +35,41 @@ pub(super) fn render_row_at<E: TerminalEngine>(
     display_offset: usize,
     row: usize,
     palette: &TerminalColorPalette,
-    decorations: &[TerminalDecoration],
 ) -> Option<Vec<(u16, u16, Span)>> {
     let absolute = viewport_row_line(engine, display_offset, row)?;
     let grid = engine.row(absolute);
-    let mut cells = grid
-        .cells()
-        .iter()
-        .enumerate()
-        .filter_map(|(col, cell)| {
-            let attrs = cell.attrs();
-            if attrs.intersects(CellAttrs::SPACERS) {
-                return None;
-            }
-            let width = if attrs.contains(CellAttrs::WIDE_CHAR) {
-                2
-            } else {
-                1
-            };
-            let mut text = String::new();
-            push_cell_text(&mut text, cell, attrs);
-            let style = style_from_mapped(
-                map_term_color(cell.fg(), palette),
-                map_term_color(cell.bg(), palette),
-                style_run_bits(attrs),
-            );
-            Some((col as u16, width, Span::new(text).style(style)))
-        })
-        .collect();
-    decorate_cell_row(&mut cells, row, decorations);
+    let mut cells = Vec::with_capacity(grid.cells().len());
+    visit_cells(&grid, palette, |col, width, text, style| {
+        cells.push((col, width, Span::new(Arc::<str>::from(text)).style(style)));
+    });
     Some(cells)
+}
+
+fn visit_cells(
+    grid: &impl RowRead,
+    palette: &TerminalColorPalette,
+    mut visit: impl FnMut(u16, u16, &str, Style),
+) {
+    let mut text = String::new();
+    for (col, cell) in grid.cells().iter().enumerate() {
+        let attrs = cell.attrs();
+        if attrs.intersects(CellAttrs::SPACERS) {
+            continue;
+        }
+        let width = if attrs.contains(CellAttrs::WIDE_CHAR) {
+            2
+        } else {
+            1
+        };
+        text.clear();
+        push_cell_text(&mut text, cell, attrs);
+        let style = style_from_mapped(
+            map_term_color(cell.fg(), palette),
+            map_term_color(cell.bg(), palette),
+            style_run_bits(attrs),
+        );
+        visit(col as u16, width, &text, style);
+    }
 }
 
 pub(super) fn needs_cell_layout(cell: &impl CellRead, attrs: CellAttrs) -> bool {

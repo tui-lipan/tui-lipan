@@ -486,12 +486,25 @@ impl TerminalScreenHandle {
         self.0.borrow_mut().render_snapshot()
     }
 
-    pub(crate) fn render_cell_row(
+    pub(crate) fn uses_cell_layout(&self, row: usize) -> bool {
+        self.0
+            .borrow()
+            .cell_layout_rows
+            .get(row)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn visit_cell_row(
         &self,
         row: usize,
         decorations: &[TerminalDecoration],
-    ) -> Option<Vec<(u16, u16, Span)>> {
-        self.0.borrow().render_cell_row(row, decorations)
+        visit: impl FnMut(u16, u16, &str, Style),
+    ) -> bool {
+        let screen = self.0.borrow();
+        with_engine!(&screen.engine, engine => {
+            cells::visit_row(engine, row, &screen.palette, decorations, visit)
+        })
     }
 
     pub(crate) fn snapshot_overscan_row(
@@ -2893,19 +2906,6 @@ impl TerminalScreen {
         self.cache.clone()
     }
 
-    pub(crate) fn render_cell_row(
-        &self,
-        row: usize,
-        decorations: &[TerminalDecoration],
-    ) -> Option<Vec<(u16, u16, Span)>> {
-        if !self.cell_layout_rows.get(row).copied().unwrap_or(false) {
-            return None;
-        }
-        with_engine!(&self.engine, engine => {
-            cells::render_row(engine, row, &self.palette, decorations)
-        })
-    }
-
     /// Snapshot one single overscan row at `display_offset` and viewport index `row`, without
     /// mutating the engine's display offset.
     pub(crate) fn snapshot_overscan_row(
@@ -2932,7 +2932,7 @@ impl TerminalScreen {
         });
         let cell_layout = if content.cell_layout_rows[0] {
             with_engine!(&self.engine, engine => {
-                cells::render_row_at(engine, display_offset, row, &self.palette, &[])
+                cells::render_row_at(engine, display_offset, row, &self.palette)
             })
         } else {
             None

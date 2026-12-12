@@ -475,15 +475,14 @@ fn paint_terminal_rows(
         };
         // A copy flash may carry an older snapshot, which must keep its own text.
         let flash_snapshot = flash_range.as_ref().and_then(|range| range.line(row));
-        let cells = node
+        let positioned = node
             .screen
             .as_ref()
-            .filter(|_| flash_snapshot.is_none())
-            .and_then(|screen| screen.render_cell_row(row, &node.decorations));
+            .filter(|screen| flash_snapshot.is_none() && screen.uses_cell_layout(row));
         if let Some(base) = clear {
             debug_assert_eq!(dx, 0);
             debug_assert!(row_area.width <= content_w);
-            if cells.is_none()
+            if positioned.is_none()
                 && let Some(line) = node.lines.get(row)
                 && spans_are_printable_ascii(line)
             {
@@ -496,8 +495,13 @@ fn paint_terminal_rows(
             }
             buf.clear_styled(row_area, base);
         }
-        if let Some(cells) = cells {
-            paint_terminal_cell_row(buf, paint, row, row_area, dx, &cells);
+        if let Some(screen) = positioned
+            && screen.visit_cell_row(
+                row,
+                &node.decorations,
+                terminal_cell_writer(buf, paint, row, row_area, dx),
+            )
+        {
             paint_row_extras(buf, paint, row, row_area, dx);
             continue;
         }
@@ -581,37 +585,36 @@ fn paint_row_extras(
     }
 }
 
-fn paint_terminal_cell_row(
-    buf: &mut crate::render::buffer::Buffer,
-    paint: &TerminalRowPaint<'_>,
+fn terminal_cell_writer<'a>(
+    buf: &'a mut crate::render::buffer::Buffer,
+    paint: &'a TerminalRowPaint<'_>,
     row: usize,
     area: crate::render::layout::Rect,
     dx: u16,
-    cells: &[(u16, u16, Span)],
-) {
+) -> impl FnMut(u16, u16, &str, Style) + 'a {
     let selection = paint
         .paint_selection
         .as_ref()
         .and_then(|selection| selection.columns_for_row(row, usize::from(paint.content_w)));
     let right = dx.saturating_add(area.width.min(paint.content_w));
-    for &(col, width, ref span) in cells {
+    move |col, width, text, style| {
         let end = col.saturating_add(width);
         let start = col.max(dx);
         let stop = end.min(right);
         if start >= stop {
-            continue;
+            return;
         }
-        let style = terminal_cell_style(paint, row, col, end, span.style, selection);
+        let style = terminal_cell_style(paint, row, col, end, style, selection);
         if start != col || stop != end {
             for x in start..stop {
                 let cell = &mut buf[(area.x + x - dx, area.y)];
                 cell.reset();
                 cell.set_style(to_cell_style(style));
             }
-            continue;
+            return;
         }
         let x = area.x + col - dx;
-        let symbol = cell_symbol_for_width(&span.content, width);
+        let symbol = cell_symbol_for_width(text, width);
         buf[(x, area.y)]
             .set_symbol_width(&symbol, width)
             .set_style(to_cell_style(style));
@@ -1521,7 +1524,10 @@ fn paint_terminal_overscan_row(
     row_area: crate::render::layout::Rect,
 ) {
     if let Some(cells) = &overscan.cell_layout {
-        paint_terminal_cell_row(buf, paint, selection_row, row_area, 0, cells);
+        let mut write = terminal_cell_writer(buf, paint, selection_row, row_area, 0);
+        for (col, width, span) in cells {
+            write(*col, *width, &span.content, span.style);
+        }
     } else {
         paint_terminal_spans(
             buf,
