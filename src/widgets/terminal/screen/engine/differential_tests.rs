@@ -7,15 +7,8 @@
 use std::ops::ControlFlow;
 
 use super::super::{SemanticMark, TerminalScreen};
-use super::TerminalEngineKind;
+use super::{ENGINES, TerminalEngineKind};
 use crate::style::Span;
-
-/// Engines compared against Alacritty.
-const ENGINES: &[TerminalEngineKind] = &[
-    TerminalEngineKind::Alacritty,
-    #[cfg(feature = "terminal-ghostty")]
-    TerminalEngineKind::Ghostty,
-];
 
 /// Everything a screen reports that an engine decides.
 #[derive(Debug, PartialEq)]

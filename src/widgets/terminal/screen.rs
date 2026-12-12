@@ -6316,10 +6316,7 @@ mod tests {
     /// stop at column 223. Both engines have to hold the mode, answer its probe, and replay it.
     #[test]
     fn tracks_reports_and_replays_the_childs_request_for_urxvt_mouse_reports() {
-        let mut engines = vec![TerminalEngineKind::Alacritty];
-        #[cfg(feature = "terminal-ghostty")]
-        engines.push(TerminalEngineKind::Ghostty);
-        for engine in engines {
+        for &engine in engine::ENGINES {
             let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
             screen.process_bytes(b"\x1b[?1000h");
             let mutation = screen.process_bytes(b"\x1b[?1015h\x1b[?1015$p");
@@ -6359,10 +6356,7 @@ mod tests {
     /// the screen holds beside the emulator, or the child's next tracking request inherits them.
     #[test]
     fn a_hard_reset_clears_the_pointer_encodings_the_child_asked_for() {
-        let mut engines = vec![TerminalEngineKind::Alacritty];
-        #[cfg(feature = "terminal-ghostty")]
-        engines.push(TerminalEngineKind::Ghostty);
-        for engine in engines {
+        for &engine in engine::ENGINES {
             for encoding in [&b"1015"[..], b"1016"] {
                 let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
                 let mut chunk = b"\x1b[?1000;".to_vec();
@@ -6388,10 +6382,7 @@ mod tests {
     /// one.
     #[test]
     fn each_dec_tracking_mode_maps_to_its_own_mouse_mode_and_survives_replay() {
-        let mut engines = vec![TerminalEngineKind::Alacritty];
-        #[cfg(feature = "terminal-ghostty")]
-        engines.push(TerminalEngineKind::Ghostty);
-        for engine in engines {
+        for &engine in engine::ENGINES {
             for (input, expected) in [
                 (&b"\x1b[?9h"[..], MouseMode::X10),
                 (b"\x1b[?1000h", MouseMode::Normal),
@@ -6432,10 +6423,7 @@ mod tests {
     /// once, in order with the engine's own replies.
     #[test]
     fn tracking_mode_queries_answer_the_mode_in_effect_at_the_query() {
-        let mut engines = vec![TerminalEngineKind::Alacritty];
-        #[cfg(feature = "terminal-ghostty")]
-        engines.push(TerminalEngineKind::Ghostty);
-        for engine in engines {
+        for &engine in engine::ENGINES {
             let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
             screen.process_bytes(
                 b"\x1b[?1002h\x1b[?1002$p\x1b[?25$p\x1b[?1000h\x1b[?1002$p\x1b[?1000$p\x1b[?9$p",

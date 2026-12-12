@@ -58,6 +58,13 @@ pub enum TerminalEngineKind {
     Ghostty,
 }
 
+#[cfg(test)]
+pub(super) const ENGINES: &[TerminalEngineKind] = &[
+    TerminalEngineKind::Alacritty,
+    #[cfg(feature = "terminal-ghostty")]
+    TerminalEngineKind::Ghostty,
+];
+
 /// DEC private mode for SGR-pixel mouse reporting.
 pub(super) const SGR_PIXELS_MOUSE: u16 = 1016;
 
