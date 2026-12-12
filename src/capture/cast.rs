@@ -120,7 +120,26 @@ impl CastRecording {
         self.push_resize(time_secs, frame.width, frame.height);
         let data = frame.to_ansi_diff(self.last_frame.as_ref());
         self.push_event(time_secs, CastEventKind::Output, data);
-        self.last_frame = Some(frame.clone());
+        // The recording owns its baseline, but an ordinary update can reuse
+        // every cell string. A resize or raw output drops the baseline above.
+        if let Some(last) = &mut self.last_frame
+            && last.cells.len() == frame.cells.len()
+        {
+            last.viewport = frame.viewport;
+            last.width = frame.width;
+            last.height = frame.height;
+            last.cursor.clone_from(&frame.cursor);
+            last.images.clone_from(&frame.images);
+            for (dst, src) in last.cells.iter_mut().zip(&frame.cells) {
+                dst.symbol.clone_from(&src.symbol);
+                dst.fg = src.fg;
+                dst.bg = src.bg;
+                dst.underline_color = src.underline_color;
+                dst.modifiers = src.modifiers;
+            }
+        } else {
+            self.last_frame = Some(frame.clone());
+        }
         true
     }
 

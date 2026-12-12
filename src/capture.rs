@@ -364,15 +364,22 @@ impl CapturedCell {
     /// An empty placeholder on its own or a wide glyph clipped by the right
     /// edge occupies one blank column. A continuation is skipped by the caller.
     fn ansi_glyph(&self, x: u16, width: u16) -> (&str, u16) {
-        let span = self.span_at(x, width);
-        let text = if self.symbol.is_empty()
-            || (x + 1 == width && UnicodeWidthStr::width(self.symbol.as_str()) > 1)
-        {
-            " "
-        } else {
-            &self.symbol
-        };
-        (text, span)
+        if self.symbol.is_empty() {
+            return (" ", 1);
+        }
+        if self.is_wide() {
+            return if x + 1 == width {
+                (" ", 1)
+            } else {
+                (&self.symbol, 2)
+            };
+        }
+        (&self.symbol, 1)
+    }
+
+    #[inline]
+    fn is_wide(&self) -> bool {
+        self.symbol.len() > 1 && UnicodeWidthStr::width(self.symbol.as_str()) >= 2
     }
 
     /// Columns this cell covers at column `x` of a `frame_width`-wide row.
@@ -381,7 +388,7 @@ impl CapturedCell {
     /// symbol from a terminal capture, or a space from a rendered UI. At the last column there is
     /// nothing left to cover.
     pub(crate) fn span_at(&self, x: u16, frame_width: u16) -> u16 {
-        if UnicodeWidthStr::width(self.symbol.as_str()) >= 2 && x + 1 < frame_width {
+        if x + 1 < frame_width && self.is_wide() {
             2
         } else {
             1
@@ -479,30 +486,31 @@ impl CapturedFrame {
             .map(|p| p.width != self.width || p.height != self.height)
             .unwrap_or(true);
         let mut out = String::with_capacity(if full_repaint {
-            usize::from(self.width) * usize::from(self.height) * 12 + 64
+            (usize::from(self.width) + 32) * usize::from(self.height) + 64
         } else {
-            usize::from(self.width) * usize::from(self.height) * 3 + 512
+            usize::from(self.width) + 64
         });
 
         if full_repaint {
             out.push_str("\x1b[2J\x1b[3J\x1b[H\x1b[?25l");
         }
 
-        let w = usize::from(self.width);
         let previous = prev.filter(|_| !full_repaint);
         for y in 0..self.height {
+            let row = self.row(y);
+            let old = previous.map(|frame| frame.row(y));
             let mut last_styled_cell: Option<&CapturedCell> = None;
             let mut contiguous = false;
             let mut x = 0;
             while x < self.width {
-                let idx = usize::from(y) * w + usize::from(x);
-                let cell = &self.cells[idx];
+                let idx = usize::from(x);
+                let cell = &row[idx];
                 let (glyph, span) = cell.ansi_glyph(x, self.width);
                 // Repaint an exposed continuation even when the new blank happens
                 // to equal the old placeholder. The former lead owned its style.
-                if let Some(old) = previous
-                    && old.cells[idx] == *cell
-                    && (x == 0 || old.cells[idx - 1].span_at(x - 1, self.width) == 1)
+                if let Some(old) = old
+                    && old[idx] == *cell
+                    && (x == 0 || !old[idx - 1].is_wide())
                 {
                     contiguous = false;
                     x += span;
@@ -517,7 +525,11 @@ impl CapturedFrame {
                     cell.write_ansi_style(&mut out);
                     last_styled_cell = Some(cell);
                 }
-                out.push_str(glyph);
+                if let [byte] = glyph.as_bytes() {
+                    out.push(char::from(*byte));
+                } else {
+                    out.push_str(glyph);
+                }
                 // Explicitly position the next cell if the terminal might disagree on width.
                 contiguous = span == 1;
                 x += span;
