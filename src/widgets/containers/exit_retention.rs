@@ -1500,6 +1500,7 @@ mod tests {
     /// `auto_exit` is implemented per container, so an unsupported parent silently does nothing.
     /// The diagnostic is what stops that from reading as a broken feature.
     #[test]
+    #[cfg(debug_assertions)]
     fn unsupported_parents_and_missing_keys_are_reported() {
         use crate::core::node::NodeKind;
         use crate::widgets::Grid;
@@ -1548,6 +1549,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     fn a_supported_parent_with_a_key_is_not_reported() {
         use crate::core::node::NodeKind;
 
