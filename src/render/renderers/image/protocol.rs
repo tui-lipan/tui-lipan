@@ -145,7 +145,6 @@ impl EncodedProtocol {
     }
 
     pub(super) fn render(&self, frame: &mut Frame<'_>, area: Rect, paint: &mut ImagePaintState) {
-        let _ = paint;
         match self {
             Self::Blocks { size, cells } => {
                 let buffer = frame.buffer_mut();
@@ -164,6 +163,7 @@ impl EncodedProtocol {
             Self::DirectKitty { size, id, upload } => {
                 use image_support::kitty::{PLACEHOLDER, diacritic};
                 let buffer = frame.buffer_mut();
+                paint.mark_placeholders_painted();
                 let [extra, r, g, b] = id.to_be_bytes();
                 // Keep the command in the cached representation. The output diff suppresses
                 // identical anchors, and a lost baseline automatically resends the upload.

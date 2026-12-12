@@ -135,10 +135,14 @@ pub(crate) fn render_overlay_backdrop(
         return;
     }
     #[cfg(feature = "image")]
-    let placeholders: Vec<_> = regions
-        .iter()
-        .flat_map(|&region| kitty_placeholder_foregrounds(state.f, region))
-        .collect();
+    let placeholders = if state.images.placeholders_painted() {
+        regions
+            .iter()
+            .flat_map(|&region| kitty_placeholder_foregrounds(state.f, region))
+            .collect()
+    } else {
+        Vec::new()
+    };
     for region in regions {
         paint_overlay_backdrop(state, region, style, overlay_opacity);
     }

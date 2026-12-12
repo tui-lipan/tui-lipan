@@ -167,10 +167,10 @@ pub(crate) struct RenderState<'a, 'b, 'c> {
 }
 
 impl RenderState<'_, '_, '_> {
-    fn layer_draws_images(&self) -> bool {
+    fn placeholders_painted(&self) -> bool {
         #[cfg(feature = "image")]
         {
-            self.images.layer_draws_images()
+            self.images.placeholders_painted()
         }
         #[cfg(not(feature = "image"))]
         {
@@ -1180,18 +1180,24 @@ fn render_subtree_skipping(
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
                 let terminal_bg = state.ctx.terminal_bg;
-                let draws_images = state.layer_draws_images();
-                keeping_kitty_placeholders(state.f, rect, current_clip, draws_images, |f| {
-                    apply_visual_effects_over_backdrop(
-                        f,
-                        rect,
-                        &scope.effects,
-                        effect_phase,
-                        current_clip,
-                        terminal_bg,
-                        backdrop.as_ref(),
-                    );
-                });
+                let placeholders_painted = state.placeholders_painted();
+                keeping_kitty_placeholders(
+                    state.f,
+                    rect,
+                    current_clip,
+                    placeholders_painted,
+                    |f| {
+                        apply_visual_effects_over_backdrop(
+                            f,
+                            rect,
+                            &scope.effects,
+                            effect_phase,
+                            current_clip,
+                            terminal_bg,
+                            backdrop.as_ref(),
+                        );
+                    },
+                );
             }
             RenderStackItem::AnimatedPost(id, current_clip, node_offset, restore_snapshot) => {
                 #[cfg(feature = "image")]
@@ -1210,17 +1216,23 @@ fn render_subtree_skipping(
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
                 let terminal_bg = state.ctx.terminal_bg;
-                let draws_images = state.layer_draws_images();
-                keeping_kitty_placeholders(state.f, rect, current_clip, draws_images, |f| {
-                    render_animated(
-                        f,
-                        animated,
-                        rect,
-                        current_clip,
-                        restore_snapshot.as_ref(),
-                        terminal_bg,
-                    );
-                });
+                let placeholders_painted = state.placeholders_painted();
+                keeping_kitty_placeholders(
+                    state.f,
+                    rect,
+                    current_clip,
+                    placeholders_painted,
+                    |f| {
+                        render_animated(
+                            f,
+                            animated,
+                            rect,
+                            current_clip,
+                            restore_snapshot.as_ref(),
+                            terminal_bg,
+                        );
+                    },
+                );
                 if let Some(effect) = animated
                     .visibility
                     .as_ref()
@@ -1665,8 +1677,8 @@ fn render_node(
         NodeKind::Canvas(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            let draws_images = state.layer_draws_images();
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
+            let placeholders_painted = state.placeholders_painted();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, placeholders_painted, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             child_clip = Some(intersect_clip(rect));
@@ -1674,8 +1686,8 @@ fn render_node(
         NodeKind::Center(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            let draws_images = state.layer_draws_images();
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
+            let placeholders_painted = state.placeholders_painted();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, placeholders_painted, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             child_clip = Some(intersect_clip(rect));
@@ -1701,8 +1713,8 @@ fn render_node(
         NodeKind::CenterPin(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            let draws_images = state.layer_draws_images();
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
+            let placeholders_painted = state.placeholders_painted();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, placeholders_painted, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             child_clip = Some(intersect_clip(rect));
@@ -1710,8 +1722,8 @@ fn render_node(
         NodeKind::StatusBarLayout(node) => {
             let style = resolve_base_style(active_theme, node.style);
             let terminal_bg = state.ctx.terminal_bg;
-            let draws_images = state.layer_draws_images();
-            keeping_kitty_placeholders(state.f, rect, clip_bounds, draws_images, |f| {
+            let placeholders_painted = state.placeholders_painted();
+            keeping_kitty_placeholders(state.f, rect, clip_bounds, placeholders_painted, |f| {
                 render_zstack_center(f, &style, rect, rrect, clip_bounds, terminal_bg);
             });
             let inner = rect.inner(false, node.padding);
@@ -3116,7 +3128,6 @@ fn pending_image_effects_with_offset(
     PendingImageLayer {
         effects,
         occlusions,
-        draws_images: true,
     }
 }
 
@@ -3157,18 +3168,18 @@ fn keeping_kitty_placeholders(
     f: &mut crate::render::Frame<'_>,
     rect: Rect,
     clip: Option<Rect>,
-    layer_draws_images: bool,
+    placeholders_painted: bool,
     pass: impl FnOnce(&mut crate::render::Frame<'_>),
 ) {
     #[cfg(feature = "image")]
-    if layer_draws_images {
+    if placeholders_painted {
         let area = clip.map_or(rect, |clip| rect.intersection(&clip));
         let placeholders = kitty_placeholder_foregrounds(f, area);
         pass(f);
         restore_kitty_placeholder_foregrounds(f, placeholders);
         return;
     }
-    let _ = (rect, clip, layer_draws_images);
+    let _ = (rect, clip, placeholders_painted);
     pass(f);
 }
 

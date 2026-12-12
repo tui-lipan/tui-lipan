@@ -32,14 +32,12 @@ pub(crate) struct ImagePaintState {
     backdrops: Vec<ImageBackdrop>,
     pending_effects: Vec<PendingImageEffect>,
     pending_occlusions: Vec<(NodeId, crate::render::layout::Rect)>,
-    layer_draws_images: bool,
     #[cfg(feature = "terminal-images")]
     occlusions: Vec<crate::render::layout::Rect>,
     #[cfg(feature = "terminal-images")]
     painted_occlusions: Vec<crate::render::layout::Rect>,
     #[cfg(feature = "terminal-images")]
     uncertain_layers: Vec<crate::render::layout::Rect>,
-    #[cfg(feature = "terminal-images")]
     placeholders_painted: bool,
     #[cfg(feature = "terminal-images")]
     capture_images: Option<Vec<CaptureImageDraw>>,
@@ -275,14 +273,12 @@ impl ImagePaintState {
     pub(crate) fn set_pending_effects(&mut self, layer: PendingImageLayer) {
         self.pending_effects = layer.effects;
         self.pending_occlusions = layer.occlusions;
-        self.layer_draws_images = layer.draws_images;
     }
 
     /// Clear remaining pending passes at the end of a layer.
     pub(crate) fn clear_pending_effects(&mut self) {
         self.pending_effects.clear();
         self.pending_occlusions.clear();
-        self.layer_draws_images = false;
     }
 
     /// Drop passes and local-modal occlusions owned by `node` once it has run (or skipped) them.
@@ -293,11 +289,6 @@ impl ImagePaintState {
         if !self.pending_occlusions.is_empty() {
             self.pending_occlusions.retain(|&(owner, _)| owner != node);
         }
-    }
-
-    /// Whether the layer currently painting contains any image-drawing widget.
-    pub(crate) fn layer_draws_images(&self) -> bool {
-        self.layer_draws_images
     }
 
     /// Rects that `Local` modals still to draw in this layer will cover.
@@ -463,12 +454,10 @@ impl ImagePaintState {
             .all(|y| uncovered_x_spans(area.x, right, y, &holes).is_empty())
     }
 
-    #[cfg(feature = "terminal-images")]
     pub(crate) fn mark_placeholders_painted(&mut self) {
         self.placeholders_painted = true;
     }
 
-    #[cfg(feature = "terminal-images")]
     pub(crate) fn placeholders_painted(&self) -> bool {
         self.placeholders_painted
     }

@@ -3677,7 +3677,6 @@ mod tests {
         let mut paint = ImagePaintState::default();
         paint.set_pending_effects(PendingImageLayer {
             occlusions: vec![(dialog, crate::render::layout::Rect::new(0, 0, 20, 20))],
-            draws_images: true,
             ..PendingImageLayer::default()
         });
         assert!(paint.area_fully_occluded(area), "the dialog will cover it");

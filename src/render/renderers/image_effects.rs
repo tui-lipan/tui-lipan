@@ -118,7 +118,6 @@ pub(crate) struct PendingImageEffect {
 pub(crate) struct PendingImageLayer {
     pub(crate) effects: Vec<PendingImageEffect>,
     pub(crate) occlusions: Vec<(NodeId, crate::render::layout::Rect)>,
-    pub(crate) draws_images: bool,
 }
 
 /// What a node does to the cells beneath it.
