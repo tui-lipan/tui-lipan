@@ -1,9 +1,10 @@
 //! A single paint pass, shared by all presentation targets.
 
-use super::buffer::Buffer;
+use super::buffer::{Buffer, TextRun};
 use super::layout::{Position, Rect};
 use super::primitives::Widget;
 use super::style::Style;
+use super::text::Span;
 
 pub(crate) struct Frame<'a> {
     buffer: &'a mut Buffer,
@@ -69,13 +70,42 @@ impl<'a> Frame<'a> {
         if end > first {
             let rows = Rect::new(bounds.x, first, bounds.width, end - first);
             self.buffer.paint_blanks(rows, style, false);
-            self.background = if end == bounds.bottom() {
-                Background::Painted
-            } else {
-                Background::PendingRows { first: end, style }
-            };
+            self.advance_rows(end, style);
         }
         self.buffer
+    }
+
+    fn advance_rows(&mut self, first: u16, style: Style) {
+        self.background = if first == self.area().bottom() {
+            Background::Painted
+        } else {
+            Background::PendingRows { first, style }
+        };
+    }
+
+    /// A left-aligned label can initialize the next untouched row in one
+    /// pass. The tail still gets the pending background, even outside the label.
+    pub(super) fn write_ascii(&mut self, x: u16, y: u16, text: &str, style: Style) {
+        let bounds = self.area();
+        if x == bounds.x && y < bounds.bottom() {
+            let base = match self.background {
+                Background::PendingReset if y == bounds.y => {
+                    self.buffer.reset_graphics();
+                    Some(Style::default())
+                }
+                Background::PendingRows { first, style } if y == first => Some(style),
+                _ => None,
+            };
+            if let Some(base) = base {
+                let row = Rect::new(x, y, bounds.width, 1);
+                self.buffer
+                    .replace_ascii_row(row, base, [Span::styled(text, style)]);
+                self.advance_rows(y + 1, base);
+                return;
+            }
+        }
+        self.buffer_for_rows(Rect::new(x, y, text.len() as u16, 1))
+            .put_run(x, y, TextRun::Ascii(text.as_bytes()), style);
     }
 
     /// Draw only the border ring. The caller must treat the interior as

@@ -1,4 +1,4 @@
-use crate::render::buffer::{Buffer, TextRun};
+use crate::render::buffer::Buffer;
 use crate::render::common::{
     ClipBounds, DrawCellStyledCtx, draw_cell_styled, style_has_alpha_paint,
     to_cell_style_with_terminal_bg, truncate_spans, truncate_spans_start,
@@ -55,10 +55,9 @@ pub(crate) fn render_text(
         return;
     }
 
-    let buf = f.buffer_for_rows(effective_rrect);
     if text_needs_cell_aware_render(spans, style) {
         render_text_cell_aware(
-            buf,
+            f.buffer_for_rows(effective_rrect),
             spans,
             style,
             overflow,
@@ -79,17 +78,18 @@ pub(crate) fn render_text(
         && span.content.len() <= usize::from(ctx.rect.w)
         && spans::is_printable_ascii(&span.content)
     {
-        let right = effective_rrect.right().min(buf.area.right());
+        let right = effective_rrect.right().min(f.area().right());
         let visible = usize::from(right.saturating_sub(effective_rrect.x)).min(span.content.len());
-        buf.put_run(
+        f.write_ascii(
             effective_rrect.x,
             effective_rrect.y,
-            TextRun::Ascii(&span.content.as_bytes()[..visible]),
+            &span.content[..visible],
             to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg),
         );
         return;
     }
 
+    let buf = f.buffer_for_rows(effective_rrect);
     match overflow {
         Overflow::Clip => {
             let lines = split_styled_lines(spans, style, ctx.terminal_bg);

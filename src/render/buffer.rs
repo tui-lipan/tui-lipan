@@ -422,6 +422,7 @@ impl Buffer {
 
     /// Initialize the remaining full rows except the interior that a
     /// bordered frame is about to replace. Fill across row boundaries.
+    #[inline]
     pub(super) fn fill_outside(&mut self, first: u16, interior: Rect, style: Style) {
         let mut start = self.index_of(self.area.x, first);
         for y in first.max(interior.y)..interior.bottom() {
@@ -791,7 +792,6 @@ impl Buffer {
 
     /// Clear a clipped row and write printable ASCII over it in a single pass.
     /// Every column gets a fresh cell, even when the source ends mid-row.
-    #[cfg(feature = "terminal")]
     pub(super) fn replace_ascii_row<'a>(
         &mut self,
         area: Rect,
@@ -925,7 +925,6 @@ mod tests {
 
         // A terminal can supply a shorter row during resize. The uncovered
         // tail and both crossing glyphs must match a separate clear and write.
-        #[cfg(feature = "terminal")]
         for text in ["", "xy", "more than fits"] {
             let spans = [
                 Span::styled(text, Style::default().remove_modifier(Modifier::BOLD)),
