@@ -174,6 +174,37 @@ We kept 48-byte cells. A 40-byte prototype saved 16.7% in cell storage but
 increased reusable capture time from 45.1 to 48.7 µs. With concurrent memory
 copies on the sibling hardware thread it rose from 63.9 to 70.1 µs.
 
+## Scrolling and terminal snapshots
+
+The next 12 paired blocks compared `e63040b` with `7f3cd0e` using the same
+live Rozi fixture. Both scrolling regressions above were reversed. The
+renderer clears and styles a terminal together. A nested container can reuse
+an opaque fill only when its bounds and full style are covered by the last
+fill and no painter has since had mutable access to the buffer.
+
+| Workload | Before (µs) | After (µs) | After p95 (µs) |
+| --- | ---: | ---: | ---: |
+| Rozi, scroll a single full-size pane | 269.4 | 188.9 | 195.6 |
+| Rozi, scroll one of four panes | 75.2 | 57.4 | 59.8 |
+| Rozi, scroll all sixteen panes | 393.8 | 310.3 | 318.3 |
+| Hosted text, change one row at 160×50 | 70.1 | 65.2 | 67.6 |
+| Terminal diff, one row at 200×60 | 25.7 | 22.4 | 22.6 |
+| Terminal diff, all ASCII at 200×60 | 89.2 | 78.1 | 85.7 |
+| List, 1,000 long descriptions wrapping across lines | 687.4 | 706.6 | 716.1 |
+
+Single-pane scrolling was **1.42×** faster (95% interval 1.419–1.428).
+All 14 Rozi cases improved. The multiline list took 2.8% longer and reusable
+capture rose from 44.2 to 44.7 µs. Terminal diffs start with painted grids
+and include encoding and flushing to a memory file. All 84 initial, forward
+and reverse streams matched byte for byte across 28 grid cases.
+
+The terminal snapshot builder reuses one string across style runs. An
+isolated 200×60 scroll snapshot fell from 67.7 to 60.2 µs and from 643 to
+191 allocation requests. This probe starts after parsing and uses the
+unchanged snapshot code from `5b48141` as its reference. Styled text,
+Unicode, hyperlinks, scrolling regions and screen switches were checked
+against the reference at five points per workload.
+
 ## Terminal grids
 
 The original four-engine comparison below used `de94165`, before the
