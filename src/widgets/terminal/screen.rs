@@ -2780,7 +2780,7 @@ impl TerminalScreen {
             };
             let (rows, cols, palette) = (self.rows, self.cols, self.palette);
             self.cell_layout_rows.resize(usize::from(rows), false);
-            let content = if let Some(damaged) = partial {
+            let (content, wrapped_rows) = if let Some(damaged) = partial {
                 let mut lines = self.cache.color_lines.to_vec();
                 for row in damaged {
                     lines[usize::from(row.row)].clear();
@@ -2788,13 +2788,21 @@ impl TerminalScreen {
                 let mut content = with_engine!(&self.engine, engine => {
                     renderable_content_lines(
                         engine,
-                        damaged.iter().map(|row| usize::from(row.row)),
-                        display_offset,
+                        viewport_rows(
+                            engine,
+                            display_offset,
+                            damaged.iter().map(|row| usize::from(row.row)),
+                        ),
                         cols,
                         palette,
                         lines,
                         &self.cache.color_lines,
+                        &mut [],
                     )
+                });
+                // A wrap can change outside the rows with changed cells.
+                let wrapped_rows = with_engine!(&self.engine, engine => {
+                    visible_wrapped_rows(engine, display_offset, rows)
                 });
                 let kept =
                     |row: usize| !damaged.iter().any(|damage| usize::from(damage.row) == row);
@@ -2813,23 +2821,24 @@ impl TerminalScreen {
                 content
                     .underlines
                     .sort_by_key(|underline| (underline.row, underline.start_col));
-                content
+                (content, wrapped_rows)
             } else {
+                let mut wraps = vec![false; usize::from(rows)];
                 let mut content = with_engine!(&self.engine, engine => {
                     renderable_content_lines(
                         engine,
-                        0..usize::from(rows),
-                        display_offset,
+                        viewport_rows(engine, display_offset, 0..usize::from(rows)),
                         cols,
                         palette,
                         vec![Vec::new(); usize::from(rows)],
                         // Output often scrolls by one row. This is only a hint
                         // for sharing identical strings, never proof of a scroll.
                         self.cache.color_lines.get(1..).unwrap_or_default(),
+                        &mut wraps,
                     )
                 });
                 self.cell_layout_rows = std::mem::take(&mut content.cell_layout_rows);
-                content
+                (content, wraps)
             };
             let ViewportContent {
                 lines: mut visible,
@@ -2843,10 +2852,6 @@ impl TerminalScreen {
 
             #[cfg(feature = "terminal-images")]
             let images = self.visible_images(display_offset, mode.contains(ModeFlags::ALT_SCREEN));
-
-            let wrapped_rows = with_engine!(&self.engine, engine => {
-                visible_wrapped_rows(engine, display_offset, rows)
-            });
 
             let mut text = String::with_capacity(visible.len() * (usize::from(cols) + 1));
             for (idx, line) in visible.iter().enumerate() {
@@ -2911,38 +2916,31 @@ impl TerminalScreen {
         if display_offset > self.engine.history_size() || row >= usize::from(self.rows) {
             return None;
         }
-        let (rows, cols, palette) = (self.rows, self.cols, self.palette);
-        let content = with_engine!(&self.engine, engine => {
+        // The extra row is painted separately. Use row zero for
+        // its spans and decorations, even when reading the bottom edge.
+        let mut content = with_engine!(&self.engine, engine => {
+            let absolute = viewport_row_line(engine, display_offset, row)?;
             renderable_content_lines(
                 engine,
-                std::iter::once(row),
-                display_offset,
-                cols,
-                palette,
-                vec![Vec::new(); usize::from(rows)],
+                std::iter::once((0, absolute)),
+                self.cols,
+                self.palette,
+                vec![Vec::new()],
                 &[],
+                &mut [],
             )
         });
-        let spans = content.lines.into_iter().nth(row)?;
-        let cell_layout = if content.cell_layout_rows.get(row).copied().unwrap_or(false) {
+        let cell_layout = if content.cell_layout_rows[0] {
             with_engine!(&self.engine, engine => {
                 cells::render_row_at(engine, display_offset, row, &self.palette, &[])
             })
         } else {
             None
         };
-        let mut hyperlinks = content.hyperlinks;
-        for link in &mut hyperlinks {
-            link.row = 0;
-        }
-        let mut underlines = content.underlines;
-        for underline in &mut underlines {
-            underline.row = 0;
-        }
         Some(TerminalOverscanRow {
-            spans,
-            hyperlinks,
-            underlines,
+            spans: content.lines.pop()?,
+            hyperlinks: content.hyperlinks,
+            underlines: content.underlines,
             cell_layout,
         })
     }
@@ -3930,10 +3928,25 @@ fn viewport_row_line<E: TerminalEngine>(
     display_offset: usize,
     row: usize,
 ) -> Option<usize> {
-    let line = engine::viewport_line(display_offset, row);
-    let history = engine.history_size() as i32;
-    (line >= -history && line < engine.screen_lines() as i32)
-        .then(|| engine::absolute_line(engine.history_size(), line))
+    viewport_rows(engine, display_offset, std::iter::once(row))
+        .next()
+        .map(|(_, line)| line)
+}
+
+/// Pair output rows with absolute grid lines. Read the engine dimensions
+/// once per walk, including when those queries cross an FFI boundary.
+fn viewport_rows<E: TerminalEngine>(
+    engine: &E,
+    display_offset: usize,
+    rows: impl Iterator<Item = usize>,
+) -> impl Iterator<Item = (usize, usize)> {
+    let history = engine.history_size();
+    let height = engine.screen_lines() as i32;
+    rows.filter_map(move |row| {
+        let line = engine::viewport_line(display_offset, row);
+        (line >= -(history as i32) && line < height)
+            .then(|| (row, engine::absolute_line(history, line)))
+    })
 }
 
 /// Visit plain-text grid lines in `[start, end)`; see [`TerminalScreen::try_for_each_text_line`].
@@ -3982,25 +3995,20 @@ struct ViewportContent {
 /// Styled spans, hyperlinks and underlines for the viewport `rows` given, written into `lines`.
 fn renderable_content_lines<E: TerminalEngine>(
     engine: &E,
-    rows: impl Iterator<Item = usize>,
-    display_offset: usize,
+    rows: impl Iterator<Item = (usize, usize)>,
     cols: u16,
     palette: TerminalColorPalette,
     mut lines: Vec<Vec<Span>>,
     previous: &[Vec<Span>],
+    wrapped_rows: &mut [bool],
 ) -> ViewportContent {
     let mut cell_layout_rows = vec![false; lines.len()];
     let mut hyperlinks: Vec<TerminalHyperlink> = Vec::new();
     let mut underlines: Vec<TerminalUnderline> = Vec::new();
     let mut run_text = String::with_capacity(usize::from(cols));
 
-    for row in rows {
-        let Some(line) = lines.get_mut(row) else {
-            continue;
-        };
-        let Some(absolute) = viewport_row_line(engine, display_offset, row) else {
-            continue;
-        };
+    for (row, absolute) in rows {
+        let line = &mut lines[row];
         let old = previous.get(row).map_or(&[][..], Vec::as_slice);
         line.reserve_exact(old.len().min(usize::from(cols)));
         let mut run_key = None;
@@ -4017,6 +4025,9 @@ fn renderable_content_lines<E: TerminalEngine>(
         };
 
         let grid_row = engine.row(absolute);
+        if let Some(wrapped) = wrapped_rows.get_mut(row) {
+            *wrapped = grid_row.wrapped();
+        }
         let mut underlined = false;
         let cells = grid_row.cells();
         let cells = &cells[..cells.len().min(usize::from(cols))];
@@ -4065,11 +4076,7 @@ fn renderable_content_lines<E: TerminalEngine>(
             if !attrs.intersects(CellAttrs::HIDDEN | CellAttrs::WIDE_CHAR) {
                 while let Some(next) = cells.get(col)
                     && matches!(next.ch(), ' '..='~')
-                    && next.attrs() == attrs
-                    && next.fg() == fg
-                    && next.bg() == bg
-                    && next.zerowidth().is_empty()
-                    && next.hyperlink().is_none()
+                    && next.continues_run(cell)
                 {
                     run_text.push(next.ch());
                     col += 1;
@@ -4204,12 +4211,11 @@ fn visible_wrapped_rows<E: TerminalEngine>(
     display_offset: usize,
     rows: u16,
 ) -> Vec<bool> {
-    (0..usize::from(rows))
-        .map(|row| {
-            viewport_row_line(engine, display_offset, row)
-                .is_some_and(|absolute| engine.row_wrapped(absolute))
-        })
-        .collect()
+    let mut wrapped = vec![false; usize::from(rows)];
+    for (row, absolute) in viewport_rows(engine, display_offset, 0..wrapped.len()) {
+        wrapped[row] = engine.row_wrapped(absolute);
+    }
+    wrapped
 }
 
 fn display_line_width(row: &impl RowRead) -> usize {

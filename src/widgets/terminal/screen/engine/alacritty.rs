@@ -981,6 +981,17 @@ impl CellRead for TermCell {
     }
 
     #[inline]
+    fn continues_run(&self, first: &Self) -> bool {
+        // Compare native colors before mapping. Cell extras hold both
+        // links and combining marks, and are absent from ordinary text.
+        self.flags == first.flags
+            && self.fg == first.fg
+            && self.bg == first.bg
+            && (self.extra.is_none()
+                || (CellRead::zerowidth(self).is_empty() && self.hyperlink().is_none()))
+    }
+
+    #[inline]
     fn is_empty(&self) -> bool {
         alacritty_terminal::grid::GridCell::is_empty(self)
     }
