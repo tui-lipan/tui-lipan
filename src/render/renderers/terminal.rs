@@ -33,45 +33,41 @@ use crate::widgets::TerminalImageCrop;
 use crate::widgets::internal::terminal_content_layout;
 
 fn clip_spans_no_ellipsis<'a>(
-    spans: Vec<crate::render::text::Span<'a>>,
+    mut spans: Vec<crate::render::text::Span<'a>>,
     max_width: u16,
 ) -> Vec<crate::render::text::Span<'a>> {
-    if max_width == 0 {
-        return Vec::new();
-    }
-
-    let mut out = Vec::new();
     let mut used = 0u16;
-
-    for span in spans {
+    spans.retain_mut(|span| {
         if used >= max_width {
-            break;
+            return false;
         }
-
-        let mut chunk = String::new();
+        let mut end = 0;
         for grapheme in span.content.graphemes(true) {
-            let w = if grapheme.chars().all(char::is_control) {
+            let width = if grapheme.chars().all(char::is_control) {
                 0
             } else {
                 UnicodeWidthStr::width(grapheme).min(u16::MAX as usize) as u16
             };
-            if w == 0 {
-                chunk.push_str(grapheme);
-                continue;
-            }
-            if used.saturating_add(w) > max_width {
+            let next = used.saturating_add(width);
+            if next > max_width {
+                // A later span can still fit in the column left by a partial wide glyph.
                 break;
             }
-            chunk.push_str(grapheme);
-            used = used.saturating_add(w);
+            used = next;
+            end += grapheme.len();
         }
-
-        if !chunk.is_empty() {
-            out.push(crate::render::text::Span::styled(chunk, span.style));
+        if end == 0 {
+            return false;
         }
-    }
-
-    out
+        if end < span.content.len() {
+            match &mut span.content {
+                std::borrow::Cow::Borrowed(text) => *text = &text[..end],
+                std::borrow::Cow::Owned(text) => text.truncate(end),
+            }
+        }
+        true
+    });
+    spans
 }
 
 /// Paint the child program's image z planes after drawing its text.
@@ -455,7 +451,6 @@ fn paint_terminal_rows(
         paint_selection,
         link_hover_style,
         selection_style,
-        content_style,
         content_w,
         ..
     } = *paint;
@@ -514,20 +509,13 @@ fn paint_terminal_rows(
             .filter(|_| hovered || scanned)
             .map(|line| restyle_columns(line, &ranges));
         // A scanned row already carries its selection styles, cell by cell.
-        let selection = if scanned { &None } else { paint_selection };
         if let Some(line) = restyled.as_deref().or(source) {
-            if selection.is_none() && dx == 0 && spans_are_printable_ascii(line) {
-                paint_ascii_row(
-                    buf,
-                    line.iter().map(|span| to_paint_span(span, content_style)),
-                    row_area,
-                    content_w,
-                );
+            let selection = if scanned {
+                None
             } else {
-                let spans =
-                    apply_selection_to_row(line, row, selection, selection_style, content_style);
-                paint_terminal_row(buf, spans, row_area, content_w, dx);
-            }
+                paint_selection.as_ref()
+            };
+            paint_terminal_spans(buf, paint, row, row_area, dx, line, selection);
         }
         if flash_snapshot.is_none() {
             paint_row_extras(buf, paint, row, row_area, dx);
@@ -584,15 +572,19 @@ fn paint_terminal_cell_row(
     dx: u16,
     cells: &[(u16, u16, Span)],
 ) {
+    let selection = paint
+        .paint_selection
+        .as_ref()
+        .and_then(|selection| selection.columns_for_row(row, usize::from(paint.content_w)));
+    let right = dx.saturating_add(area.width.min(paint.content_w));
     for &(col, width, ref span) in cells {
         let end = col.saturating_add(width);
-        let right = dx.saturating_add(area.width.min(paint.content_w));
         let start = col.max(dx);
         let stop = end.min(right);
         if start >= stop {
             continue;
         }
-        let style = terminal_cell_style(paint, row, col, end, span.style);
+        let style = terminal_cell_style(paint, row, col, end, span.style, selection);
         if start != col || stop != end {
             for x in start..stop {
                 let cell = &mut buf[(area.x + x - dx, area.y)];
@@ -620,11 +612,8 @@ fn terminal_cell_style(
     col: u16,
     end: u16,
     base: Style,
+    selection: Option<(usize, usize)>,
 ) -> Style {
-    let selection = paint
-        .paint_selection
-        .as_ref()
-        .and_then(|selection| selection.columns_for_row(row, usize::from(paint.content_w)));
     let mut style = paint.content_style.patch(base);
     if paint.node.link_hover.as_ref().is_some_and(|hover| {
         hover.spans.iter().any(|range| {
@@ -1009,11 +998,7 @@ fn scan_ranges(
     content_w: u16,
     selection_style: Style,
 ) -> Vec<(std::ops::Range<usize>, Style)> {
-    if selection.is_empty() {
-        return Vec::new();
-    }
-    let line_width = crate::utils::spans::line_width(line);
-    let Some((col_start, col_end)) = selection.columns_for_row(row, line_width) else {
+    let Some((col_start, col_end)) = selection_columns(selection, row, line) else {
         return Vec::new();
     };
     // Sweep across the whole content width rather than the selection's own, so the line moves at
@@ -1034,44 +1019,53 @@ fn scan_ranges(
     ranges
 }
 
-fn apply_selection_to_row<'a>(
-    spans: &'a [Span],
+/// Only selected rows before the endpoint extend to the end of their line.
+/// Every other row, including a single-row selection, needs no width measurement.
+fn selection_columns(
+    selection: &GridSelection,
     row: usize,
-    selection: &'a Option<GridSelection>,
-    selection_style: Style,
-    base_style: Style,
-) -> Vec<crate::render::text::Span<'a>> {
-    let Some(sel) = selection else {
-        return spans
-            .iter()
-            .map(|span| to_paint_span(span, base_style))
-            .collect();
-    };
-
-    // Asking about the row first keeps the width measurement - a grapheme walk of the whole row -
-    // to the rows the selection actually touches. Every other row is painted on every frame while
-    // a selection drag autoscrolls.
-    if sel.is_empty() || sel.columns_for_row(row, 0).is_none() {
-        return spans
-            .iter()
-            .map(|span| to_paint_span(span, base_style))
-            .collect();
-    }
-
-    let line_width = if spans_are_printable_ascii(spans) {
-        spans.iter().map(|span| span.content.len()).sum()
+    line: &[Span],
+) -> Option<(usize, usize)> {
+    let (start, end) = selection.normalized();
+    let width = if (start.row..end.row).contains(&row) {
+        crate::utils::spans::line_width(line)
     } else {
-        crate::utils::spans::line_width(spans)
+        0
     };
+    selection
+        .columns_for_row(row, width)
+        .filter(|(start, end)| start < end)
+}
 
-    let Some((col_start, col_end)) = sel.columns_for_row(row, line_width) else {
-        return spans
+fn paint_terminal_spans(
+    buf: &mut crate::render::buffer::Buffer,
+    paint: &TerminalRowPaint<'_>,
+    row: usize,
+    area: crate::render::layout::Rect,
+    dx: u16,
+    line: &[Span],
+    selection: Option<&GridSelection>,
+) {
+    let spans = if let Some((start, end)) = selection.and_then(|s| selection_columns(s, row, line))
+    {
+        apply_column_selection_to_spans(
+            line,
+            start,
+            end,
+            paint.selection_style,
+            paint.content_style,
+        )
+    } else {
+        let plain = line
             .iter()
-            .map(|span| to_paint_span(span, base_style))
-            .collect();
+            .map(|span| to_paint_span(span, paint.content_style));
+        if dx == 0 && spans_are_printable_ascii(line) {
+            paint_ascii_row(buf, plain, area, paint.content_w);
+            return;
+        }
+        plain.collect()
     };
-
-    apply_column_selection_to_spans(spans, col_start, col_end, selection_style, base_style)
+    paint_terminal_row(buf, spans, area, paint.content_w, dx);
 }
 
 fn apply_column_selection_to_spans(
@@ -1081,12 +1075,6 @@ fn apply_column_selection_to_spans(
     selection_style: Style,
     base_style: Style,
 ) -> Vec<crate::render::text::Span<'_>> {
-    if col_start >= col_end {
-        return spans
-            .iter()
-            .map(|span| to_paint_span(span, base_style))
-            .collect();
-    }
     if spans_are_printable_ascii(spans) {
         return select_ascii_columns(spans, col_start, col_end, selection_style, base_style);
     }
@@ -1487,14 +1475,15 @@ fn paint_terminal_overscan_row(
     if let Some(cells) = &overscan.cell_layout {
         paint_terminal_cell_row(buf, paint, selection_row, row_area, 0, cells);
     } else {
-        let spans = apply_selection_to_row(
-            &overscan.spans,
+        paint_terminal_spans(
+            buf,
+            paint,
             selection_row,
-            paint.paint_selection,
-            paint.selection_style,
-            paint.content_style,
+            row_area,
+            0,
+            &overscan.spans,
+            paint.paint_selection.as_ref(),
         );
-        paint_terminal_row(buf, spans, row_area, paint.content_w, 0);
     }
     let limit = usize::from(row_area.width.min(paint.content_w));
     for underline in &overscan.underlines {
@@ -1643,6 +1632,27 @@ mod row_paint_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn clipped_wide_glyph_leaves_room_for_the_next_styled_span() {
+        let area = RRect::new(0, 0, 5, 1);
+        let mut actual = painted_buffer(area);
+        let mut expected = actual.clone();
+        let red = RStyle::new().fg(RColor::Red);
+        let blue = RStyle::new().bg(RColor::Blue);
+        let spans = vec![
+            RSpan::styled("e\u{301}👩‍💻界", red),
+            RSpan::styled(String::from("βγ"), blue),
+        ];
+        // Four columns fit the accented e, the joined emoji and β. Scroll past the e.
+        paint_terminal_row(&mut actual, spans, area, 4, 1);
+        Paragraph::new(Line::from(vec![
+            RSpan::styled("👩‍💻", red),
+            RSpan::styled("β", blue),
+        ]))
+        .render(area, &mut expected);
+        assert_eq!(actual, expected);
     }
 
     #[test]
