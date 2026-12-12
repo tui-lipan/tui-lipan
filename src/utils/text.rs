@@ -991,6 +991,21 @@ pub(crate) fn next_char_cursor(
             continue;
         }
 
+        // A printable ASCII byte followed by another ASCII byte ends a
+        // grapheme. Keep non-ASCII lookahead on the Unicode path for marks,
+        // variation selectors and keycaps. CRLF also stays on that path.
+        let bytes = content.as_bytes();
+        let byte = bytes[byte_idx];
+        if matches!(byte, b' '..=b'~') && bytes.get(byte_idx + 1).is_none_or(u8::is_ascii) {
+            return Some((
+                SpanCursor {
+                    span_idx,
+                    byte_idx: byte_idx + 1,
+                },
+                char::from(byte),
+                1,
+            ));
+        }
         let grapheme = content[byte_idx..].graphemes(true).next()?;
         let ch = grapheme.chars().next()?;
         let next = SpanCursor {

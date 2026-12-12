@@ -69,6 +69,25 @@ pub(crate) fn render_text(
         return;
     }
 
+    // A fitting, left-aligned label needs no line vectors, wrapping or
+    // ellipsis work. Keep clipping and cell writes in the native buffer.
+    if let [span] = spans
+        && matches!(overflow, Overflow::Clip | Overflow::Ellipsis)
+        && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
+        && i32::from(effective_rrect.y) == i32::from(ctx.rect.y)
+        && span.content.len() <= usize::from(ctx.rect.w)
+        && spans::is_printable_ascii(&span.content)
+    {
+        buf.set_stringn(
+            effective_rrect.x,
+            effective_rrect.y,
+            &span.content,
+            usize::from(effective_rrect.width),
+            to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg),
+        );
+        return;
+    }
+
     match overflow {
         Overflow::Clip => {
             let lines = split_styled_lines(spans, style, ctx.terminal_bg);

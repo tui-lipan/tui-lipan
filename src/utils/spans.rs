@@ -15,10 +15,19 @@ use unicode_width::UnicodeWidthStr;
 use crate::style::{Span, Style};
 use crate::utils::text::push_span_slice_styled;
 
+/// Whether every byte of `text` is printable ASCII, which makes it exactly one cell per byte.
+#[inline]
+pub(crate) fn is_printable_ascii(text: &str) -> bool {
+    text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+}
+
 /// Return the number of terminal columns occupied by `text`.
 ///
 /// Unicode control characters, including tabs, occupy zero columns.
 pub(crate) fn display_width(text: &str) -> usize {
+    if text.is_ascii() {
+        return text.bytes().filter(|b| !b.is_ascii_control()).count();
+    }
     text.graphemes(true).map(grapheme_width).sum()
 }
 
@@ -102,6 +111,12 @@ pub(crate) fn split_spans_on_newlines(spans: &[Span]) -> Vec<Vec<Span>> {
     let mut current = Vec::new();
 
     for span in spans {
+        if !span.content.contains('\n') {
+            if !span.content.is_empty() {
+                current.push(span.clone());
+            }
+            continue;
+        }
         for (index, part) in span.content.split('\n').enumerate() {
             if index > 0 {
                 lines.push(std::mem::take(&mut current));

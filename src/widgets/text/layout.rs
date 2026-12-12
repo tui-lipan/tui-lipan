@@ -11,26 +11,28 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
         None
     };
 
-    let logical_lines = split_spans_on_newlines(&text.spans);
+    // Most labels occupy one logical line. Measure the borrowed spans directly.
+    let split;
+    let logical_lines = if text.spans.iter().any(|span| span.content.contains('\n')) {
+        split = split_spans_on_newlines(&text.spans);
+        split.as_slice()
+    } else {
+        std::slice::from_ref(&text.spans)
+    };
     let mut max_line_w = 0usize;
     let mut total_h = 0usize;
 
-    for logical_line in &logical_lines {
+    for logical_line in logical_lines {
         let logical_w = spans_width(logical_line);
         max_line_w = max_line_w.max(logical_w);
 
-        match wrap_width {
-            Some(ww) if ww > 0 => {
-                let wrapped = crate::utils::text::wrap_spans_for_budgets(logical_line, ww, ww);
-                total_h += wrapped.len();
+        total_h += match wrap_width {
+            Some(0) => 0,
+            Some(ww) if logical_w > usize::from(ww) => {
+                crate::utils::text::count_wrapped_lines_for_budgets(logical_line, ww, ww)
             }
-            Some(_) => {
-                // Zero wrap width: contributes 0 height.
-            }
-            None => {
-                total_h += 1;
-            }
-        }
+            _ => 1,
+        };
     }
 
     let width = max_w

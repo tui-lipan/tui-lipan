@@ -1,3 +1,4 @@
+use crate::utils::spans::is_printable_ascii;
 use std::cell::RefCell;
 
 use crate::render::primitives::{Block, Borders, Clear, Paragraph};
@@ -1090,11 +1091,6 @@ fn apply_column_selection_to_spans(
         return select_ascii_columns(spans, col_start, col_end, selection_style, base_style);
     }
     select_columns_by_grapheme(spans, col_start, col_end, selection_style, base_style)
-}
-
-/// Whether every byte of `text` is printable ASCII, which makes it exactly one cell per byte.
-fn is_printable_ascii(text: &str) -> bool {
-    text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
 }
 
 fn spans_are_printable_ascii(spans: &[Span]) -> bool {
