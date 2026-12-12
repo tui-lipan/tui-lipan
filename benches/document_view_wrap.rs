@@ -146,6 +146,25 @@ impl Component for TableBenchDoc {
     }
 }
 
+fn resize<C: Component>(
+    backend: &mut TestBackend<C>,
+    widths: impl IntoIterator<Item = u16, IntoIter: Clone>,
+) -> impl FnMut(&mut criterion::Bencher<'_>) {
+    let mut widths = widths.into_iter().cycle();
+    move |b| {
+        b.iter(|| {
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: widths.next().unwrap(),
+                h: 34,
+            });
+            backend.render();
+            black_box(backend.element());
+        });
+    }
+}
+
 fn bench_document_view_wrap(c: &mut Criterion) {
     let plain_doc: Arc<str> = Arc::from(build_plain_document(96));
     let markdown_doc: Arc<str> = Arc::from(build_markdown_document(48));
@@ -175,53 +194,26 @@ fn bench_document_view_wrap(c: &mut Criterion) {
     group.sample_size(70);
     group.sampling_mode(SamplingMode::Flat);
 
-    let mut plain_wide = false;
-    group.bench_function("plain_wrap_reflow_on_width_change", |b| {
-        b.iter(|| {
-            plain_wide = !plain_wide;
-            let width = if plain_wide { 134 } else { 86 };
-            plain_backend.set_viewport(Rect {
-                x: 0,
-                y: 0,
-                w: width,
-                h: 34,
-            });
-            plain_backend.render();
-            black_box(plain_backend.element());
-        });
-    });
-
-    let mut markdown_wide = false;
-    group.bench_function("markdown_wrap_reflow_on_width_change", |b| {
-        b.iter(|| {
-            markdown_wide = !markdown_wide;
-            let width = if markdown_wide { 130 } else { 82 };
-            markdown_backend.set_viewport(Rect {
-                x: 0,
-                y: 0,
-                w: width,
-                h: 34,
-            });
-            markdown_backend.render();
-            black_box(markdown_backend.element());
-        });
-    });
-
-    let mut table_wide = false;
-    group.bench_function("table_wrap_reflow_on_width_change", |b| {
-        b.iter(|| {
-            table_wide = !table_wide;
-            let width = if table_wide { 144 } else { 96 };
-            table_backend.set_viewport(Rect {
-                x: 0,
-                y: 0,
-                w: width,
-                h: 34,
-            });
-            table_backend.render();
-            black_box(table_backend.element());
-        });
-    });
+    // Two alternating widths can both be cached. A sweep also measures
+    // building new wrap plans during a continuous window resize.
+    group.bench_function(
+        "plain_wrap_reflow_on_width_change",
+        resize(&mut plain_backend, [134, 86]),
+    );
+    group.bench_function(
+        "markdown_wrap_reflow_on_width_change",
+        resize(&mut markdown_backend, [130, 82]),
+    );
+    group.bench_function(
+        "table_wrap_reflow_on_width_change",
+        resize(&mut table_backend, [144, 96]),
+    );
+    group.bench_function("plain_resize_sweep", resize(&mut plain_backend, 86..=134));
+    group.bench_function(
+        "markdown_resize_sweep",
+        resize(&mut markdown_backend, 82..=130),
+    );
+    group.bench_function("table_resize_sweep", resize(&mut table_backend, 96..=144));
 
     group.bench_function("warm_cache_render", |b| {
         b.iter(|| {
