@@ -166,9 +166,10 @@ impl<B: Backend> Terminal<B> {
 
     /// A patch updates the same terminal baseline used by full frames and physical scrolls.
     /// The enclosing output transaction invalidates the baseline if the flush is discarded.
-    pub(crate) fn patch(&mut self, next: &Buffer) -> io::Result<()> {
+    pub(crate) fn patch(&mut self, area: Rect) -> io::Result<&Buffer> {
         let result = {
-            let mut updates = changes(self.valid.then_some(&self.previous), next).peekable();
+            let mut updates =
+                changes_in(self.valid.then_some(&self.previous), &self.scratch, area).peekable();
             if updates.peek().is_some() || self.backend.has_pending_graphics() {
                 self.backend.draw(updates)
             } else {
@@ -179,12 +180,12 @@ impl<B: Backend> Terminal<B> {
             self.invalidate();
             return Err(error);
         }
-        self.previous.copy_from(next, next.area);
+        self.previous.copy_from(&self.scratch, area);
         #[cfg(test)]
         {
             self.patched = true;
         }
-        Ok(())
+        Ok(&self.scratch)
     }
 
     pub(crate) fn present(&mut self, cursor: Option<Position>) -> io::Result<()> {
@@ -296,23 +297,66 @@ pub(crate) fn changes<'a>(
     previous: Option<&'a Buffer>,
     next: &'a Buffer,
 ) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
-    let area = next.area;
+    changes_in(previous, next, next.area)
+}
+
+fn changes_in<'a>(
+    previous: Option<&'a Buffer>,
+    next: &'a Buffer,
+    area: Rect,
+) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
+    let area = area.intersection(next.area);
     let previous = previous.filter(|buf| buf.area.intersection(area) == area);
-    area.positions().filter_map(move |Position { x, y }| {
-        let cell = next.output_cell(x, y);
-        let action = next.output(x, y);
-        if cell.width() == 0 || *action == Output::Skip {
-            return None;
-        }
-        #[cfg(feature = "terminal-images")]
-        if *action == Output::Force {
-            return Some((x, y, cell));
-        }
-        let unchanged = previous.is_some_and(|buf| {
-            buf.output(x, y) != &Output::Skip && buf.output_cell(x, y).same_output(cell)
-        });
-        (!unchanged).then_some((x, y, cell))
+    let graphics = next.has_graphics() || previous.is_some_and(Buffer::has_graphics);
+
+    // In a text-only frame walk adjacent cells, resolving the origin and stride once per row.
+    // Both buffers can be larger than the patch.
+    let bottom = if area.is_empty() {
+        area.y
+    } else {
+        area.bottom()
+    };
+    (area.y..bottom).flat_map(move |y| {
+        let row = |buf: &'a Buffer| {
+            let start = buf.index_of(area.x, y);
+            &buf.content[start..start + usize::from(area.width)]
+        };
+        let old = previous.map(row);
+        row(next)
+            .iter()
+            .enumerate()
+            .filter_map(move |(column, cell)| {
+                let x = area.x + column as u16;
+                if graphics {
+                    return graphic_change(previous, next, x, y);
+                }
+                if cell.width() == 0 || old.is_some_and(|cells| cells[column].same_output(cell)) {
+                    return None;
+                }
+                Some((x, y, cell))
+            })
     })
+}
+
+fn graphic_change<'a>(
+    previous: Option<&Buffer>,
+    next: &'a Buffer,
+    x: u16,
+    y: u16,
+) -> Option<(u16, u16, &'a Cell)> {
+    let cell = next.output_cell(x, y);
+    let action = next.output(x, y);
+    if cell.width() == 0 || *action == Output::Skip {
+        return None;
+    }
+    #[cfg(feature = "terminal-images")]
+    if *action == Output::Force {
+        return Some((x, y, cell));
+    }
+    let unchanged = previous.is_some_and(|buf| {
+        buf.output(x, y) != &Output::Skip && buf.output_cell(x, y).same_output(cell)
+    });
+    (!unchanged).then_some((x, y, cell))
 }
 
 /// Reserve space by moving down from the physical cursor. On reflow the

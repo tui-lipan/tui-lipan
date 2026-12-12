@@ -100,6 +100,52 @@ fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Resu
     Ok(())
 }
 
+// A true-color gradient can change both channels for every cell. Emit the same
+// bytes as SetColors in a single write without running each number through fmt.
+#[cfg(not(windows))]
+fn append_rgb(dst: &mut [u8], rgb: [u8; 3]) -> usize {
+    let mut len = 0;
+    for value in rgb {
+        dst[len] = b';';
+        len += 1;
+        if value >= 100 {
+            dst[len] = b'0' + value / 100;
+            len += 1;
+        }
+        if value >= 10 {
+            dst[len] = b'0' + value / 10 % 10;
+            len += 1;
+        }
+        dst[len] = b'0' + value % 10;
+        len += 1;
+    }
+    len
+}
+
+fn set_colors(out: &mut impl Write, fg: Color, bg: Color) -> io::Result<()> {
+    #[cfg(not(windows))]
+    if let Color::Rgb(r, g, b) = fg
+        && matches!(bg, Color::Rgb(..) | Color::Reset)
+        && !crossterm::style::Colored::ansi_color_disabled_memoized()
+    {
+        let mut bytes = *b"\x1b[38;2;255;255;255;48;2;255;255;255m";
+        let mut len = b"\x1b[38;2".len();
+        len += append_rgb(&mut bytes[len..], [r, g, b]);
+        if let Color::Rgb(r, g, b) = bg {
+            bytes[len..len + 5].copy_from_slice(b";48;2");
+            len += 5;
+            len += append_rgb(&mut bytes[len..], [r, g, b]);
+            bytes[len] = b'm';
+            len += 1;
+        } else {
+            bytes[len..len + 4].copy_from_slice(b";49m");
+            len += 4;
+        }
+        return out.write_all(&bytes[..len]);
+    }
+    queue!(out, SetColors(Colors::new(ink(fg), ink(bg))))
+}
+
 pub(crate) fn draw_cells<'a>(
     out: &mut impl Write,
     cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
@@ -124,7 +170,7 @@ pub(crate) fn draw_cells<'a>(
         };
         let pair = (cell.fg, background);
         if colors != pair {
-            queue!(out, SetColors(Colors::new(ink(pair.0), ink(pair.1))))?;
+            set_colors(out, pair.0, pair.1)?;
             colors = pair;
         }
         if cell.terminal_underline_color() != underline {

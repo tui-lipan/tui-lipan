@@ -146,3 +146,34 @@ fn changed_intensity_preserves_dim_and_a_wide_cluster_reanchors_the_run() {
     let output = String::from_utf8(bytes).unwrap();
     assert!(output.contains("界\x1b[4;3H\x1b[22m\x1b[2mx"), "{output:?}");
 }
+
+#[cfg(not(windows))]
+#[test]
+fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
+    use crate::render::style::Color;
+    use crossterm::style::{Color as Ink, Colors, SetColors};
+
+    let mut next = Buffer::empty(Rect::new(0, 0, 3, 1));
+    let mut expected = Vec::new();
+    crossterm::queue!(expected, crossterm::cursor::MoveTo(0, 0)).unwrap();
+    for (x, (fg, bg)) in [
+        ([0, 9, 10], Some([99, 100, 255])),
+        ([255; 3], Some([255; 3])),
+        ([100, 10, 1], None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let color = |[r, g, b]: [u8; 3]| Color::Rgb(r, g, b);
+        next.content[x].fg = color(fg);
+        next.content[x].bg = bg.map_or(Color::Reset, color);
+        let ink = |[r, g, b]: [u8; 3]| Ink::Rgb { r, g, b };
+        let pair = Colors::new(ink(fg), bg.map_or(Ink::Reset, ink));
+        crossterm::queue!(expected, SetColors(pair)).unwrap();
+        expected.push(b' ');
+    }
+    reset_style(&mut expected).unwrap();
+    let mut bytes = Vec::new();
+    draw_cells(&mut bytes, changes(None, &next), None).unwrap();
+    assert_eq!(bytes, expected);
+}

@@ -479,15 +479,16 @@ where
 /// read the retained frame and damage after all the patches have landed.
 pub(super) trait PatchTarget {
     fn scratch_frame(&mut self) -> crate::render::Frame<'_>;
-    fn send_patch(&mut self, next: &Buffer) -> std::io::Result<()>;
+    /// Return the painted buffer only once the target has accepted this patch.
+    fn send_patch(&mut self, area: BufferRect) -> std::io::Result<&Buffer>;
 }
 
 impl PatchTarget for Buffer {
     fn scratch_frame(&mut self) -> crate::render::Frame<'_> {
         crate::render::Frame::new(self)
     }
-    fn send_patch(&mut self, _: &Buffer) -> std::io::Result<()> {
-        Ok(())
+    fn send_patch(&mut self, _: BufferRect) -> std::io::Result<&Buffer> {
+        Ok(self)
     }
 }
 
@@ -497,8 +498,8 @@ impl<B: Backend> PatchTarget for Terminal<B> {
         self.get_frame()
     }
 
-    fn send_patch(&mut self, next: &Buffer) -> std::io::Result<()> {
-        self.patch(next)
+    fn send_patch(&mut self, area: BufferRect) -> std::io::Result<&Buffer> {
+        self.patch(area)
     }
 }
 
@@ -573,7 +574,7 @@ fn paint_and_send(
         return Ok(true);
     }
 
-    let next = {
+    let splits = {
         let mut frame = terminal.scratch_frame();
         // Unpainted cells must match a fresh draw, including the space after
         // a glyph that used to occupy two columns.
@@ -598,20 +599,16 @@ fn paint_and_send(
         );
         // The cells left of the area are not painted here and still hold what the host shows,
         // which `plan_areas` checked. The paint can only put a new glyph across the right edge.
-        let splits = check_edges && spills_right(frame.buffer_mut(), area);
-        let mut next = Buffer::empty(area);
-        next.copy_from(frame.buffer_mut(), area);
-        frame.buffer_mut().clear(area);
-        if splits {
-            return Ok(false);
-        }
-        next
+        check_edges && spills_right(frame.buffer_mut(), area)
     };
 
-    terminal.send_patch(&next)?;
-    // The host has these cells. Recording them cannot wait for the rest of the frame to succeed.
-    snapshot.patch(&next);
-    Ok(true)
+    if !splits {
+        // Record each accepted patch before clearing the scratch cells it borrows.
+        // On output failure the terminal invalidates and clears the whole scratch buffer.
+        snapshot.patch_area(terminal.send_patch(area)?, area);
+    }
+    terminal.scratch_frame().buffer_mut().clear(area);
+    Ok(!splits)
 }
 
 /// A forced-width glyph may reach across a boundary from several columns away.
