@@ -338,7 +338,7 @@ pub(crate) struct Buffer {
     pub area: Rect,
     pub content: Vec<Cell>,
     // Allocated only for protocol graphics, never compared as logical cell content.
-    graphics: Vec<Output>,
+    graphics: Vec<Vec<Output>>,
 }
 
 impl Buffer {
@@ -348,7 +348,9 @@ impl Buffer {
         buf
     }
     pub fn reset(&mut self) {
-        self.graphics.clear();
+        for row in &mut self.graphics {
+            row.clear();
+        }
         self.content.fill_with(Cell::default);
     }
     pub fn resize(&mut self, area: Rect) {
@@ -557,14 +559,16 @@ impl Buffer {
         }
     }
 
-    /// A frame without a graphics plane has only normal output instructions.
-    pub(crate) fn has_graphics(&self) -> bool {
-        !self.graphics.is_empty()
+    /// Rows without protocol instructions keep an empty slice, even in a mixed frame.
+    pub(crate) fn output_row(&self, y: u16) -> &[Output] {
+        self.graphics
+            .get(usize::from(y - self.area.y))
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn output(&self, x: u16, y: u16) -> &Output {
-        self.graphics
-            .get(self.index_of(x, y))
+        self.output_row(y)
+            .get(usize::from(x - self.area.x))
             .unwrap_or(&Output::Normal)
     }
 
@@ -599,15 +603,21 @@ impl Buffer {
     /// Move surviving terminal commands out of the logical grid before damage comparison.
     #[cfg(feature = "image")]
     pub fn finish_graphics(&mut self) {
-        for (cell, action) in self.content.iter_mut().zip(&mut self.graphics) {
-            if !matches!(action, Output::Underlay(_)) {
+        let width = usize::from(self.area.width);
+        for (i, row) in self.graphics.iter_mut().enumerate() {
+            if row.is_empty() {
                 continue;
             }
-            if let Output::Underlay(mut underlay) = std::mem::take(action)
-                && matches!(cell.glyph, Glyph::Command(_))
-            {
-                std::mem::swap(cell, &mut underlay);
-                *action = Output::Command(underlay);
+            for (cell, action) in self.content[i * width..].iter_mut().zip(row) {
+                if !matches!(action, Output::Underlay(_)) {
+                    continue;
+                }
+                if let Output::Underlay(mut underlay) = std::mem::take(action)
+                    && matches!(cell.glyph, Glyph::Command(_))
+                {
+                    std::mem::swap(cell, &mut underlay);
+                    *action = Output::Command(underlay);
+                }
             }
         }
     }
@@ -616,15 +626,39 @@ impl Buffer {
         self.graphics = Vec::new();
     }
 
-    pub fn set_output(&mut self, x: u16, y: u16, action: Output) {
+    fn ensure_output_row(&mut self, y: u16) -> &mut [Output] {
         if self.graphics.is_empty() {
-            if action == Output::Normal {
-                return;
-            }
-            self.graphics.resize(self.content.len(), Output::Normal);
+            self.graphics
+                .resize_with(usize::from(self.area.height), Vec::new);
         }
-        let index = self.index_of(x, y);
-        self.graphics[index] = action;
+        let row = &mut self.graphics[usize::from(y - self.area.y)];
+        if row.is_empty() {
+            row.resize(usize::from(self.area.width), Output::Normal);
+        }
+        row
+    }
+
+    pub fn set_output(&mut self, x: u16, y: u16, action: Output) {
+        if action == Output::Normal && self.output_row(y).is_empty() {
+            return;
+        }
+        let column = usize::from(x - self.area.x);
+        self.ensure_output_row(y)[column] = action;
+    }
+
+    fn clear_output(&mut self, x: u16, y: u16, width: usize) {
+        let Some(row) = self.graphics.get_mut(usize::from(y - self.area.y)) else {
+            return;
+        };
+        if row.is_empty() {
+            return;
+        }
+        if width == row.len() {
+            row.clear();
+        } else {
+            let start = usize::from(x - self.area.x);
+            row[start..start + width].fill(Output::Normal);
+        }
     }
 
     /// Copy a logical paint, reusing this grid's allocation. Protocol commands
@@ -646,11 +680,14 @@ impl Buffer {
             let from = src.index_of(area.x, y);
             let to = self.index_of(area.x, y);
             self.content[to..to + width].clone_from_slice(&src.content[from..from + width]);
-            if src.has_graphics() {
-                self.graphics.resize(self.content.len(), Output::Normal);
-                self.graphics[to..to + width].clone_from_slice(&src.graphics[from..from + width]);
-            } else if self.has_graphics() {
-                self.graphics[to..to + width].fill(Output::Normal);
+            let actions = src.output_row(y);
+            if actions.is_empty() {
+                self.clear_output(area.x, y, width);
+            } else {
+                let from = usize::from(area.x - src.area.x);
+                let to = usize::from(area.x - self.area.x);
+                self.ensure_output_row(y)[to..to + width]
+                    .clone_from_slice(&actions[from..from + width]);
             }
         }
     }
@@ -667,10 +704,8 @@ impl Buffer {
             }
             let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
-            self.content[range.clone()].fill_with(Cell::default);
-            if self.has_graphics() {
-                self.graphics[range].fill(Output::Normal);
-            }
+            self.content[range].fill_with(Cell::default);
+            self.clear_output(rect.x, y, usize::from(rect.width));
         }
     }
 
@@ -681,9 +716,9 @@ impl Buffer {
             return;
         }
         let width = usize::from(area.width);
-        let start = usize::from(rows.start - area.y) * width;
-        let end = usize::from(rows.end - area.y) * width;
-        let count = (usize::from(delta.unsigned_abs()) * width).min(end - start);
+        let start = usize::from(rows.start - area.y);
+        let end = usize::from(rows.end - area.y);
+        let count = usize::from(delta.unsigned_abs()).min(end - start);
         let left = if delta > 0 {
             count
         } else {
@@ -694,11 +729,13 @@ impl Buffer {
         } else {
             start..start + count
         };
-        self.content[start..end].rotate_left(left);
-        self.content[exposed.clone()].fill(fill.clone());
-        if self.has_graphics() {
+        self.content[start * width..end * width].rotate_left(left * width);
+        self.content[exposed.start * width..exposed.end * width].fill(fill.clone());
+        if !self.graphics.is_empty() {
             self.graphics[start..end].rotate_left(left);
-            self.graphics[exposed].fill(Output::Normal);
+            for row in &mut self.graphics[exposed] {
+                row.clear();
+            }
         }
     }
 }

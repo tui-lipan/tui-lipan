@@ -307,56 +307,128 @@ fn changes_in<'a>(
 ) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
     let area = area.intersection(next.area);
     let previous = previous.filter(|buf| buf.area.intersection(area) == area);
-    let graphics = next.has_graphics() || previous.is_some_and(Buffer::has_graphics);
 
-    // In a text-only frame walk adjacent cells, resolving the origin and stride once per row.
-    // Both buffers can be larger than the patch.
-    let bottom = if area.is_empty() {
-        area.y
-    } else {
-        area.bottom()
-    };
-    (area.y..bottom).flat_map(move |y| {
-        let row = |buf: &'a Buffer| {
-            let start = buf.index_of(area.x, y);
-            &buf.content[start..start + usize::from(area.width)]
-        };
-        let old = previous.map(row);
-        row(next)
-            .iter()
-            .enumerate()
-            .filter_map(move |(column, cell)| {
-                let x = area.x + column as u16;
-                if graphics {
-                    return graphic_change(previous, next, x, y);
-                }
-                if cell.width() == 0 || old.is_some_and(|cells| cells[column].same_output(cell)) {
-                    return None;
-                }
-                Some((x, y, cell))
-            })
-    })
+    Changes {
+        previous,
+        next,
+        area,
+        y: area.y,
+        column: 0,
+        cells: &[],
+        old: None,
+        before: &[],
+        after: &[],
+    }
 }
 
-fn graphic_change<'a>(
-    previous: Option<&Buffer>,
+/// Resolve the two strides and the graphics instructions once per row.
+/// Keep row setup out of the encoder loop, which consumes one change at a time.
+struct Changes<'a> {
+    previous: Option<&'a Buffer>,
     next: &'a Buffer,
-    x: u16,
+    area: Rect,
     y: u16,
-) -> Option<(u16, u16, &'a Cell)> {
-    let cell = next.output_cell(x, y);
-    let action = next.output(x, y);
-    if cell.width() == 0 || *action == Output::Skip {
+    column: usize,
+    cells: &'a [Cell],
+    old: Option<&'a [Cell]>,
+    before: &'a [Output],
+    after: &'a [Output],
+}
+
+impl<'a> Changes<'a> {
+    #[inline(never)]
+    fn advance_row(&mut self) -> Option<()> {
+        if !self.cells.is_empty() {
+            self.y = self.y.checked_add(1)?;
+        }
+        if self.area.is_empty() || self.y >= self.area.bottom() {
+            return None;
+        }
+        self.column = 0;
+        let row = |buf: &'a Buffer| {
+            let start = buf.index_of(self.area.x, self.y);
+            &buf.content[start..start + usize::from(self.area.width)]
+        };
+        let actions = |buf: &'a Buffer| {
+            buf.output_row(self.y)
+                .get(usize::from(self.area.x - buf.area.x)..)
+                .unwrap_or_default()
+        };
+        self.cells = row(self.next);
+        self.old = self.previous.map(row);
+        self.before = self.previous.map_or(&[][..], actions);
+        self.after = actions(self.next);
+        // Most rows in a full draw are unchanged. Walk their common prefix as
+        // paired slices without checking output instructions at every column.
+        if self.before.is_empty()
+            && self.after.is_empty()
+            && let Some(old) = self.old
+        {
+            self.column = old
+                .iter()
+                .zip(self.cells)
+                .position(|(a, b)| !a.same_output(b))
+                .unwrap_or(self.cells.len());
+        }
+        Some(())
+    }
+}
+
+impl<'a> Iterator for Changes<'a> {
+    type Item = (u16, u16, &'a Cell);
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            while self.column == self.cells.len() {
+                self.advance_row()?;
+            }
+            let i = self.column;
+            self.column += 1;
+            let cell = &self.cells[i];
+            let x = self.area.x + i as u16;
+            if !self.before.is_empty() || !self.after.is_empty() {
+                if let Some(cell) = graphic_change(self.old, cell, self.before, self.after, i) {
+                    return Some((x, self.y, cell));
+                }
+            } else if cell.width() != 0 && !self.old.is_some_and(|prior| prior[i].same_output(cell))
+            {
+                return Some((x, self.y, cell));
+            }
+        }
+    }
+}
+
+#[inline(never)]
+fn graphic_change<'a>(
+    previous: Option<&[Cell]>,
+    next: &'a Cell,
+    before: &[Output],
+    after: &'a [Output],
+    column: usize,
+) -> Option<&'a Cell> {
+    let cell = match after.get(column) {
+        Some(Output::Skip) => return None,
+        #[cfg(feature = "terminal-images")]
+        Some(Output::Force) => return (next.width() != 0).then_some(next),
+        #[cfg(feature = "image")]
+        Some(Output::Command(cell)) => cell.as_ref(),
+        _ => next,
+    };
+    if cell.width() == 0 {
         return None;
     }
-    #[cfg(feature = "terminal-images")]
-    if *action == Output::Force {
-        return Some((x, y, cell));
+    if let Some(old) = previous {
+        let prior = match before.get(column) {
+            Some(Output::Skip) => return Some(cell),
+            #[cfg(feature = "image")]
+            Some(Output::Command(cell)) => cell.as_ref(),
+            _ => &old[column],
+        };
+        if prior.same_output(cell) {
+            return None;
+        }
     }
-    let unchanged = previous.is_some_and(|buf| {
-        buf.output(x, y) != &Output::Skip && buf.output_cell(x, y).same_output(cell)
-    });
-    (!unchanged).then_some((x, y, cell))
+    Some(cell)
 }
 
 /// Reserve space by moving down from the physical cursor. On reflow the

@@ -206,3 +206,30 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
     draw_cells(&mut bytes, changes(None, &next), None).unwrap();
     assert_eq!(bytes, expected);
 }
+
+#[test]
+fn a_scrolled_graphic_releases_text_only_in_the_cleared_patch() {
+    let area = Rect::new(4, 6, 8, 4);
+    let mut previous = Buffer::empty(area);
+    let patch = Rect::new(6, 7, 3, 2);
+    let mut source = Buffer::empty(patch);
+    source[(7, 8)].set_char('t');
+    source.set_output(7, 8, Output::Skip);
+    previous.copy_from(&source, patch);
+    previous.set_output(10, 7, Output::Skip);
+    previous.scroll(&(7..10), 1, &Cell::default());
+
+    let mut next = previous.clone();
+    next.clear(Rect::new(7, 7, 1, 1));
+    next[(7, 7)].set_char('t');
+    next.set_output(8, 7, Output::Skip);
+    next[(8, 7)].set_char('x');
+    next[(6, 8)].set_char('y');
+
+    let sent: Vec<_> = changes_in(Some(&previous), &next, patch)
+        .map(|(x, y, c)| (x, y, c.symbol()))
+        .collect();
+    assert_eq!(sent, [(7, 7, "t"), (6, 8, "y")]);
+    previous.copy_from(&next, patch);
+    assert!(changes(Some(&previous), &next).next().is_none());
+}
