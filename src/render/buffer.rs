@@ -350,9 +350,12 @@ impl Cell {
             && self.solid_background == other.solid_background
     }
 
+    // Reset stays Reset even when the pane owns the underline color.
+    #[inline]
     pub(crate) fn same_output(&self, other: &Self) -> bool {
         self.same_paint(other)
-            && self.terminal_underline_color() == other.terminal_underline_color()
+            && ((self.underline_color == Color::Reset && other.underline_color == Color::Reset)
+                || self.terminal_underline_color() == other.terminal_underline_color())
     }
 }
 
