@@ -588,7 +588,7 @@ impl<C: Component> AppRunner<C> {
             let mut frame = terminal.get_frame();
             {
                 let rendered = frame.buffer_mut();
-                rendered.clone_from(retained);
+                rendered.clone_cells_from(retained);
                 apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows);
             }
             render_regions(&mut frame, ctx, &plan.repaint_regions);

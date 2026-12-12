@@ -618,6 +618,14 @@ impl Buffer {
         self.graphics[index] = action;
     }
 
+    /// Copy a logical paint, reusing this grid's allocation. Protocol commands
+    /// belong only to the physical terminal that emitted them.
+    pub(crate) fn clone_cells_from(&mut self, src: &Self) {
+        self.area = src.area;
+        self.content.clone_from(&src.content);
+        self.discard_output();
+    }
+
     /// Copy an aligned patch, including any graphics instructions that cover its cells.
     pub fn copy_from(&mut self, src: &Self, area: Rect) {
         let area = self.area.intersection(src.area).intersection(area);

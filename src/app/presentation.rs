@@ -141,7 +141,8 @@ impl RetainedFrame {
 
     pub(crate) fn replace(&mut self, painted: &Buffer) {
         if self.cells.area != painted.area {
-            *self = Self::new(painted.clone());
+            self.cells.clone_cells_from(painted);
+            self.damage = DamageLog::Full;
         } else {
             self.patch(painted);
         }
@@ -491,10 +492,9 @@ impl Presentation {
 
     /// Take over a whole paint of surface 0.
     pub(crate) fn painted(&mut self, cells: &Buffer) {
-        match &mut self.frame {
-            Some(frame) => frame.replace(cells),
-            None => self.frame = Some(RetainedFrame::new(cells.clone())),
-        }
+        self.frame
+            .get_or_insert_with(|| RetainedFrame::new(Buffer::default()))
+            .replace(cells);
     }
 
     /// Return the previous grid for the host to reuse on the next paint.
