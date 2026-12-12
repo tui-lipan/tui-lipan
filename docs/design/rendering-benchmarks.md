@@ -205,6 +205,38 @@ unchanged snapshot code from `5b48141` as its reference. Styled text,
 Unicode, hyperlinks, scrolling regions and screen switches were checked
 against the reference at five points per workload.
 
+### Sharing text across terminal updates
+
+At `949daf2`, the snapshot builder handles adjacent printable ASCII cells
+with matching attributes and colors as a run. For full refreshes it checks
+the previous row one line below, where text often comes from during a scroll.
+For partial updates it checks the same row. Only identical text is shared.
+Styles, links and underline details come from the current grid.
+
+These are 12 paired blocks against `7f3cd0e` at 200×60. Rozi timings include
+message handling through hosted acknowledgement. Snapshot timings exclude
+parsing. All 5,000 randomized reference snapshots matched across edits,
+scroll regions, screen switches, decoration changes and resizes.
+
+| Workload | Before (µs) | After (µs) | After p95 (µs) |
+| --- | ---: | ---: | ---: |
+| Rozi, scroll a single full-size pane | 188.9 | 157.0 | 162.4 |
+| Rozi, scroll one of four panes | 57.3 | 50.0 | 53.9 |
+| Rozi, scroll all sixteen panes | 310.2 | 289.6 | 298.8 |
+| Snapshot, scroll one row | 60.5 | 30.9 | 31.3 |
+| Snapshot, repeated styled runs | 228.1 | 135.8 | 139.9 |
+| Snapshot, Unicode and links | 131.3 | 129.1 | 136.1 |
+
+Single-pane scrolling was **1.20×** faster (95% interval 1.197–1.208).
+A separate probe counted 73 allocation requests per scroll snapshot, down
+from 191, and 157 for repeated styled runs, down from 5,197. The latter
+workload repeats the same short strings across rows.
+
+Edits rotating among sixteen panes showed a higher p95, from 43.3 to
+47.8 µs. A longer follow-up with 2,048 updates per process narrowed that
+gap to 42.4 versus 42.7 µs. A single full-size pane improved from 27.7 to
+27.3 µs at p95 in the longer run.
+
 ## Terminal grids
 
 The original four-engine comparison below used `de94165`, before the
