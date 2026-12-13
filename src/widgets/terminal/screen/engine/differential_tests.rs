@@ -628,13 +628,21 @@ fn primary_reads_leave_the_alternate_screen_application_untouched() {
         screen.write_replay_bytes(&mut replay).unwrap();
         replay
     };
-    // The replay export repaints the primary screen from the engine's reads with shared code, so
-    // it is byte for byte the same on every engine when the reads are.
+    // Some engines also export a saved cursor or a pending wrap. Check
+    // the restored state on the same receiver for each producer.
     let reference_replay = replay_of(TerminalEngineKind::Alacritty);
     for &kind in ENGINES {
         assert_eq!(
-            String::from_utf8_lossy(&replay_of(kind)),
-            String::from_utf8_lossy(&reference_replay),
+            observe(
+                TerminalEngineKind::Alacritty,
+                &[&replay_of(kind)],
+                (4, 24, 5)
+            ),
+            observe(
+                TerminalEngineKind::Alacritty,
+                &[&reference_replay],
+                (4, 24, 5)
+            ),
             "{kind:?} replay export"
         );
     }
@@ -815,10 +823,26 @@ fn every_engine_is_chunk_invariant() {
     let patterns: [&[usize]; 3] = [&[1], &[2, 3, 1], &[7, 1, 4]];
     let mut failures = Vec::new();
     for (name, size, steps) in &scenarios {
-        let reference = run_steps(TerminalEngineKind::Alacritty, *size, steps, Split::Whole);
+        // Engines can encode extra cursor state. Compare the restored
+        // screen across engines, retaining exact bytes for each split.
+        let restored = |kind| {
+            let mut state = run_steps(kind, *size, steps, Split::Whole);
+            for (_, bytes) in &mut state.reads {
+                let mut target = TerminalScreen::with_engine(
+                    TerminalEngineKind::Alacritty,
+                    size.0,
+                    size.1,
+                    size.2,
+                );
+                target.process_bytes(bytes);
+                *bytes = target.export_replay_bytes();
+            }
+            state
+        };
+        let reference = restored(TerminalEngineKind::Alacritty);
         for &kind in ENGINES {
             let whole = run_steps(kind, *size, steps, Split::Whole);
-            if whole != reference {
+            if restored(kind) != reference {
                 failures.push(format!(
                     "{kind:?} differs from Alacritty on {name}:\n  alacritty: {reference:?}\n  {kind:?}: {whole:?}"
                 ));
