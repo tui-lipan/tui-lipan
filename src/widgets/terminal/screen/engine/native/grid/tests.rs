@@ -374,7 +374,7 @@ fn dense_wide_text_needs_one_style_run_and_round_trips_at_odd_widths() {
     let mut grid = Grid::new(1, 128, 128);
     let style = Rc::new(Style::default());
     let line = grid.line_mut(0);
-    for (i, pair) in line.chunks_exact_mut(2).enumerate() {
+    for (i, pair) in line.as_chunks_mut::<2>().0.iter_mut().enumerate() {
         pair[0].c = char::from_u32(0x4e00 + i as u32).unwrap();
         pair[0].flags = CellAttrs::WIDE_CHAR.bits();
         pair[1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
