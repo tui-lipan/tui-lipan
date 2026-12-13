@@ -1196,19 +1196,29 @@ pub(crate) fn calculate_text_area_visual_metrics(
                         0
                     }
                     Some(row) if additive_width && row.end == range.start => row.visual_end_col,
-                    Some(_) => str_visual_width_with_tabs(
-                        &value[source.start..range.start],
-                        sentinel.as_ref(),
-                        0,
-                        text_area.tab_display_width as usize,
-                    ),
+                    Some(_) => {
+                        // A lone CR can split a prepared line without starting a
+                        // new source line. Tabs then have different origins.
+                        additive_width = false;
+                        str_visual_width_with_tabs(
+                            &value[source.start..range.start],
+                            sentinel.as_ref(),
+                            0,
+                            text_area.tab_display_width as usize,
+                        )
+                    }
                 };
-                let end_col = start_col.saturating_add(str_visual_width_with_tabs(
-                    &value[range.start..range.end],
-                    sentinel.as_ref(),
-                    start_col,
-                    text_area.tab_display_width as usize,
-                ));
+                let columns = if additive_width {
+                    range.columns
+                } else {
+                    str_visual_width_with_tabs(
+                        &value[range.start..range.end],
+                        sentinel.as_ref(),
+                        start_col,
+                        text_area.tab_display_width as usize,
+                    )
+                };
+                let end_col = start_col.saturating_add(columns);
                 visual_lines.push(TextAreaVisualLine {
                     line_num,
                     continuation,
