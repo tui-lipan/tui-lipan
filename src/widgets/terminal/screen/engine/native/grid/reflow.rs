@@ -1,8 +1,9 @@
 //! Stream the affected logical lines through one output row. Cold rows
 //! that still fit and do not belong to a wrapped line move as-is. Rows
-//! without anchors are split and joined as text with style spans, and a
-//! split row that differs from a recent output row in a few columns
-//! shares its base like a scrolled row does. The queue stays bounded
+//! without anchors are split and joined as UTF-8 text with style spans,
+//! and a split row that differs from a recent output row in a few columns
+//! shares its base like a scrolled row does. ASCII text needs no column
+//! table, so plain history moves as byte slices. The queue stays bounded
 //! even when a wide history shrinks to one column.
 use std::rc::Rc;
 
@@ -26,16 +27,107 @@ struct Span {
     style: Option<Rc<Style>>,
 }
 
-// The unread tail of a logical line, one scalar per column.
+// The unread tail of a logical line, one scalar per column. ASCII columns
+// take one byte each, so only multibyte scalars record a position.
 #[derive(Default)]
 struct Pending {
-    chars: Vec<char>,
+    text: String,
+    // Each multibyte scalar's column and the extra bytes up to its end.
+    multibyte: Vec<(usize, usize)>,
     spans: Vec<Span>,
 }
 
 impl Pending {
     fn is_empty(&self) -> bool {
-        self.chars.is_empty()
+        self.text.is_empty()
+    }
+
+    fn extra(&self) -> usize {
+        self.multibyte.last().map_or(0, |m| m.1)
+    }
+
+    fn len(&self) -> usize {
+        self.text.len() - self.extra()
+    }
+
+    fn byte(&self, col: usize) -> usize {
+        let i = self.multibyte.partition_point(|m| m.0 < col);
+        col + i.checked_sub(1).map_or(0, |i| self.multibyte[i].1)
+    }
+
+    // Append `text`; `ascii` skips the scan for multibyte scalars.
+    fn push(&mut self, text: &str, ascii: bool) {
+        if !ascii && !text.is_ascii() {
+            let (mut col, mut extra) = (self.len(), self.extra());
+            for c in text.chars() {
+                if c.len_utf8() > 1 {
+                    extra += c.len_utf8() - 1;
+                    self.multibyte.push((col, extra));
+                }
+                col += 1;
+            }
+        }
+        self.text.push_str(text);
+    }
+
+    // Append the first `cols` scalars of `text` with `edits` applied. Edit
+    // columns ascend, as `Saved::patch` and `diff` write them.
+    fn append(&mut self, text: &str, cols: usize, edits: Option<&Edits>) {
+        let ascii = text.is_ascii();
+        let count = if ascii {
+            text.len()
+        } else {
+            text.chars().count()
+        };
+        let text = if count <= cols {
+            text
+        } else if ascii {
+            &text[..cols]
+        } else {
+            text.char_indices()
+                .nth(cols)
+                .map_or(text, |(end, _)| &text[..end])
+        };
+        let taken = count.min(cols);
+        // `from` is the byte where column `col` of `text` starts.
+        let (mut from, mut col) = (0, 0);
+        for (&x, &c) in edits.iter().flat_map(|e| e.columns.iter().zip(&e.chars)) {
+            let x = usize::from(x);
+            if x >= taken || x < col {
+                break;
+            }
+            let at = if ascii {
+                x
+            } else {
+                from + text[from..]
+                    .char_indices()
+                    .nth(x - col)
+                    .map_or(0, |(i, _)| i)
+            };
+            self.push(&text[from..at], ascii);
+            self.push(c.encode_utf8(&mut [0; 4]), c.is_ascii());
+            from = at + text[at..].chars().next().map_or(0, char::len_utf8);
+            col = x + 1;
+        }
+        self.push(&text[from..], ascii);
+    }
+
+    // Pad with blanks or cut to `cols` columns.
+    fn resize(&mut self, cols: usize) {
+        let len = self.len();
+        if cols < len {
+            self.text.truncate(self.byte(cols));
+            let keep = self.multibyte.partition_point(|m| m.0 < cols);
+            self.multibyte.truncate(keep);
+        } else {
+            self.text.extend(std::iter::repeat_n(' ', cols - len));
+        }
+    }
+
+    fn clear(&mut self) {
+        self.text.clear();
+        self.multibyte.clear();
+        self.spans.clear();
     }
 
     fn flags_at(&self, x: usize) -> u16 {
@@ -71,7 +163,14 @@ impl Pending {
         if read == 0 {
             return;
         }
-        self.chars.drain(..read);
+        let bytes = self.byte(read);
+        self.text.drain(..bytes);
+        let first = self.multibyte.partition_point(|m| m.0 < read);
+        self.multibyte.drain(..first);
+        for m in &mut self.multibyte {
+            m.0 -= read;
+            m.1 -= bytes - read;
+        }
         self.spans.retain_mut(|s| {
             s.start = s.start.saturating_sub(read);
             s.end = s.end.saturating_sub(read);
@@ -81,7 +180,7 @@ impl Pending {
 
     fn drain_cells(&mut self, out: &mut Vec<Cell>) {
         let mut spans = self.spans.drain(..).peekable();
-        for (x, c) in self.chars.drain(..).enumerate() {
+        for (x, c) in self.text.chars().enumerate() {
             while spans.next_if(|s| s.end <= x).is_some() {}
             let (flags, style) = match spans.peek() {
                 Some(s) if s.start <= x => (s.flags, s.style.clone()),
@@ -89,6 +188,8 @@ impl Pending {
             };
             out.push(Cell { c, flags, style });
         }
+        drop(spans);
+        self.clear();
     }
 }
 
@@ -107,7 +208,7 @@ struct Reflow {
     current: Vec<Cell>,
     pending: Pending,
     recent: Vec<Recent>,
-    text: Vec<char>,
+    text: String,
     runs: Vec<Run>,
     evicted: usize,
     marks: Vec<(usize, usize, Target)>,
@@ -195,20 +296,10 @@ impl Reflow {
                 spacer = true;
             }
         }
-        let start = self.pending.chars.len();
-        self.pending.chars.extend(record.text.chars().take(len));
-        if let Some(edits) = edits {
-            for (&x, &c) in edits.columns.iter().zip(&edits.chars) {
-                if x == u16::MAX {
-                    break;
-                }
-                if let Some(cell) = self.pending.chars.get_mut(start + usize::from(x)) {
-                    *cell = c;
-                }
-            }
-        }
+        let start = self.pending.len();
+        self.pending.append(&record.text, len, edits);
         let len = len - usize::from(spacer);
-        self.pending.chars.resize(start + len, ' ');
+        self.pending.resize(start + len);
         for run in &record.runs {
             let end = usize::from(run.end).min(len);
             self.pending.push_span(
@@ -220,12 +311,12 @@ impl Reflow {
         }
 
         let mut read = 0;
-        while self.pending.chars.len() - read >= self.cols {
+        while self.pending.len() - read >= self.cols {
             let last = read + self.cols - 1;
             if self.cols > 1 && self.pending.flags_at(last) & CellAttrs::WIDE_CHAR.bits() != 0 {
                 self.emit(read, last, true, true);
                 read = last;
-            } else if self.pending.chars.len() - read > self.cols {
+            } else if self.pending.len() - read > self.cols {
                 self.emit(read, read + self.cols, false, true);
                 read += self.cols;
             } else {
@@ -235,9 +326,8 @@ impl Reflow {
         if row.wrapped {
             self.pending.consume(read);
         } else {
-            self.emit(read, self.pending.chars.len(), false, false);
-            self.pending.chars.clear();
-            self.pending.spans.clear();
+            self.emit(read, self.pending.len(), false, false);
+            self.pending.clear();
         }
         true
     }
@@ -246,7 +336,8 @@ impl Reflow {
     // leading wide spacer when a wide glyph moves to the next row.
     fn emit(&mut self, start: usize, end: usize, spacer: bool, wrapped: bool) {
         self.text.clear();
-        self.text.extend_from_slice(&self.pending.chars[start..end]);
+        self.text
+            .push_str(&self.pending.text[self.pending.byte(start)..self.pending.byte(end)]);
         self.runs.clear();
         let first = self.pending.spans.partition_point(|s| s.end <= start);
         for span in self.pending.spans[first..]
@@ -270,16 +361,14 @@ impl Reflow {
                 style: None,
             });
         }
-        let used = self
-            .text
-            .iter()
-            .rposition(|&c| c != ' ')
-            .map_or(0, |i| i + 1)
-            .max(self.runs.last().map_or(0, |r| usize::from(r.end)));
-        self.text.truncate(used);
+        // Blanks are one byte each, so trailing columns map to bytes.
+        let cols = end - start + usize::from(spacer);
+        let blanks = self.text.len() - self.text.trim_end_matches(' ').len();
+        let used = (cols - blanks).max(self.runs.last().map_or(0, |r| usize::from(r.end)));
+        self.text.truncate(self.text.len() + used - cols);
         let data = self.share().unwrap_or_else(|| {
             Content::Full(Record {
-                text: self.text.iter().collect(),
+                text: self.text.as_str().into(),
                 runs: std::mem::take(&mut self.runs),
             })
         });
@@ -434,7 +523,7 @@ impl Grid {
             current: Vec::new(),
             pending: Pending::default(),
             recent: Vec::with_capacity(RECENT),
-            text: Vec::new(),
+            text: String::new(),
             runs: Vec::new(),
             evicted: 0,
             marks,
@@ -457,7 +546,7 @@ impl Grid {
             flow.append(index, row, old_width);
         }
         if !flow.pending.is_empty() {
-            let end = flow.pending.chars.len();
+            let end = flow.pending.len();
             flow.emit(0, end, false, false);
         }
         if !flow.current.is_empty() {
@@ -500,7 +589,10 @@ impl Grid {
 }
 
 // The edits that turn `record` into the row `text` with `runs`, if any.
-fn diff(record: &Record, text: &[char], runs: &[Run]) -> Option<Edits> {
+// The edits that turn `record` into the row `text` with `runs`, if any.
+// Equal bytes are skipped in chunks, and scalars are decoded only where
+// the bytes differ.
+fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
     if record.runs.len() != runs.len()
         || record.runs.iter().zip(runs).any(|(a, b)| {
             a.start != b.start
@@ -511,15 +603,60 @@ fn diff(record: &Record, text: &[char], runs: &[Run]) -> Option<Edits> {
     {
         return None;
     }
+    let (mut old, mut new) = (record.text.as_str(), text);
+    // Each edit changes the length by at most 3 bytes.
+    if old.len().abs_diff(new.len()) > 3 * NO_EDITS.columns.len() {
+        return None;
+    }
     let mut edits = NO_EDITS;
     let mut n = 0;
-    let mut chars = record.text.chars();
-    for (x, &c) in text.iter().enumerate() {
-        if chars.next()? != c {
-            *edits.columns.get_mut(n)? = x as u16;
-            edits.chars[n] = c;
-            n += 1;
+    let mut x = 0;
+    loop {
+        // Equal bytes end on the same scalar boundary in both texts.
+        let mut same = common_prefix(old.as_bytes(), new.as_bytes());
+        while !new.is_char_boundary(same) {
+            same -= 1;
+        }
+        let equal = &new.as_bytes()[..same];
+        x += if equal.is_ascii() {
+            same
+        } else {
+            equal.iter().filter(|&&b| !is_continuation(b)).count()
+        };
+        (old, new) = (old.get(same..)?, &new[same..]);
+        let mut chars = (old.chars(), new.chars());
+        match (chars.0.next(), chars.1.next()) {
+            (None, None) => return Some(edits),
+            (Some(a), Some(c)) => {
+                *edits.columns.get_mut(n)? = x as u16;
+                edits.chars[n] = c;
+                n += 1;
+                x += 1;
+                (old, new) = (&old[a.len_utf8()..], &new[c.len_utf8()..]);
+            }
+            _ => return None,
         }
     }
-    chars.next().is_none().then_some(edits)
+}
+
+// The length of the longest common prefix, found a word at a time.
+fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let words = a.chunks_exact(8).zip(b.chunks_exact(8));
+    for (i, (x, y)) in words.enumerate() {
+        let word = |w: &[u8]| <[u8; 8]>::try_from(w).map_or(0, u64::from_le_bytes);
+        let bits = word(x) ^ word(y);
+        if bits != 0 {
+            return i * 8 + (bits.trailing_zeros() / 8) as usize;
+        }
+    }
+    let i = a.len().min(b.len()) / 8 * 8;
+    i + a[i..]
+        .iter()
+        .zip(&b[i..])
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+fn is_continuation(byte: u8) -> bool {
+    byte & 0xC0 == 0x80
 }
