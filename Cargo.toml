@@ -201,6 +201,8 @@ terminal-serde = ["terminal", "dep:serde", "alacritty_terminal/serde"]
 # An opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17). The default engine is
 # unchanged.
 terminal-ghostty = ["terminal", "dep:ghostty-vt-sys"]
+# Experimental Rust grid and VT handler. Selection is explicit per screen.
+terminal-native = ["terminal"]
 profiling-tracing = ["dep:tracing"]
 # Investigation-only allocation attribution hooks; see src/alloc_probe.rs.
 alloc-probe = []
