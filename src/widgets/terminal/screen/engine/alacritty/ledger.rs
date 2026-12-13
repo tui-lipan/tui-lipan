@@ -11,7 +11,7 @@
 //! drives and observes it at that point:
 //!
 //! - the grid is built with `scrollback_len + rows` of capacity, and
-//! - after every handler call, anything above `scrollback_len` is trimmed and
+//! - after every delegated handler call, anything above `scrollback_len` is trimmed and
 //!   counted.
 //!
 //! Only the methods `Term` actually implements are delegated; the rest are
@@ -22,14 +22,14 @@
 //! A single handler call can push at most `rows` lines into history
 //! (`Term::scroll_up_relative` clamps to the scroll region, which is at most
 //! the screen), so history can never reach the capacity mid-call and no scroll
-//! is ever hidden. Every delegation is the same shape, which is why none of
-//! Alacritty's scrolling semantics are reimplemented here - the count comes
-//! from the grid itself, not from a model of when it scrolls.
+//! is ever hidden. Printable ASCII inside a row can go straight to the grid.
+//! Alacritty still handles every operation that might wrap or scroll.
 
 use super::super::semantic::is_mouse_tracking_mode;
 use super::super::{GridStep, PRIMARY_DEVICE_ATTRIBUTES, SGR_PIXELS_MOUSE, URXVT_MOUSE};
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{
     Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
@@ -124,6 +124,8 @@ pub(super) struct LedgerTerm<'a, T: EventListener> {
     capacity: usize,
     evicted: usize,
     grid_mutated: bool,
+    /// Number of ordinary single-cell writes left before the right margin.
+    ascii_remaining: usize,
     /// The child sent `RIS` while this wrapper was driving the term.
     ///
     /// A reset replaces both grids, not only their history, so it is reported on its own rather
@@ -153,6 +155,7 @@ impl<'a, T: EventListener> LedgerTerm<'a, T> {
             capacity,
             evicted: 0,
             grid_mutated: false,
+            ascii_remaining: 0,
             reset: false,
             left_alt_screen: false,
         }
@@ -177,7 +180,50 @@ impl<'a, T: EventListener> LedgerTerm<'a, T> {
     /// Trim history back to the exposed limit, counting whatever was dropped.
     #[inline]
     fn settle(&mut self) {
+        // Every call into Term can change the cursor, template or character sets.
+        self.ascii_remaining = 0;
         self.evicted += settle_history(self.inner, self.limit, self.capacity);
+    }
+
+    /// Only write within the current row. The last column belongs to Term,
+    /// which owns wrapping, scroll regions and the corresponding damage.
+    #[inline]
+    fn write_ascii(&mut self, c: char) -> bool {
+        if self.ascii_remaining == 0 {
+            let grid = self.inner.grid();
+            // The active charset is private. All four must be plain ASCII.
+            if grid.cursor.input_needs_wrap
+                || self.inner.mode().contains(TermMode::INSERT)
+                || grid.cursor.charsets != Default::default()
+                || grid.cursor.template.extra.is_some()
+            {
+                return false;
+            }
+            self.ascii_remaining = grid.last_column().0 - grid.cursor.point.column.0;
+            if self.ascii_remaining == 0 {
+                return false;
+            }
+        }
+
+        let grid = self.inner.grid_mut();
+        let template = &grid.cursor.template;
+        let (fg, bg, flags) = (template.fg, template.bg, template.flags);
+        let cell = grid.cursor_cell();
+        // Let Term repair adjacent cells and retire combining marks or links.
+        if cell.extra.is_some()
+            || cell
+                .flags
+                .intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+        {
+            return false;
+        }
+        cell.c = c;
+        cell.fg = fg;
+        cell.bg = bg;
+        cell.flags = flags;
+        grid.cursor.point.column.0 += 1;
+        self.ascii_remaining -= 1;
+        true
     }
 
     /// Run `apply`, counting any history it discards as evicted.
@@ -233,6 +279,9 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
     }
     fn input(&mut self, c: char) {
         self.grid_mutated = true;
+        if (' '..='~').contains(&c) && self.write_ascii(c) {
+            return;
+        }
         // A one-column viewport can never fit Alacritty’s wide spacer.
         let c = if !c.is_ascii() && self.inner.columns() == 1 && c.width().unwrap_or(0) > 1 {
             char::REPLACEMENT_CHARACTER
@@ -569,28 +618,12 @@ impl<'a> HostModes<'a> {
 #[cfg(test)]
 mod tests {
     use alacritty_terminal::event::VoidListener;
-    use alacritty_terminal::index::{Column, Line};
+    use alacritty_terminal::index::Line;
     use alacritty_terminal::term::Config as TermConfig;
-    use alacritty_terminal::term::cell::Cell;
     use alacritty_terminal::term::test::TermSize;
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 
     use super::*;
-
-    /// Visible screen as plain text, one string per row.
-    fn render_plain<T: EventListener>(term: &Term<T>) -> Vec<String> {
-        let grid = term.grid();
-        (0..grid.screen_lines())
-            .map(|row| {
-                (0..grid.columns())
-                    .map(|col| {
-                        let cell: &Cell = &grid[Line(row as i32)][Column(col)];
-                        cell.c
-                    })
-                    .collect()
-            })
-            .collect()
-    }
 
     /// Driving `Term` through `LedgerTerm` must produce the same screen as driving it
     /// directly.
@@ -605,6 +638,11 @@ mod tests {
         // erase/insert/delete, alt screen, tabs and OSC - i.e. the delegated surface.
         let corpus: &[&[u8]] = &[
             b"plain text\r\n",
+            b"abc\x1b[31mred\x1b[0mxyz\x1b[?7loverwrites\x1b[?7h\r\n",
+            b"abc\x1b(0qqq\x1b(Bxyz\x1b[4h!\x1b[4l\r\n",
+            "x界e\u{301}界\r12345".as_bytes(),
+            b"\rpre\x1b]8;id=a;https://example.com\x1b\\lnk\x1b]8;;\x1b\\post\rwrite\r\n",
+            b"ab\x1b[?2026h123456789xyz\x1b[?2026l\r\n",
             b"\x1b[1;32mbold green\x1b[0m\r\n",
             b"wrap-me-across-the-right-edge-of-the-screen-and-keep-going\r\n",
             b"\x1b[2;5r\x1b[3;1Hscroll region\r\n\r\n\r\n",
@@ -646,18 +684,16 @@ mod tests {
             wrapped_parser.advance(&mut ledger, chunk);
             assert_eq!(ledger.evicted(), 0);
 
-            assert_eq!(
-                render_plain(&wrapped),
-                render_plain(&direct),
-                "screens diverged after {:?} - a Handler method is not delegated",
-                String::from_utf8_lossy(chunk)
-            );
-            assert_eq!(
-                wrapped.grid().cursor.point,
-                direct.grid().cursor.point,
-                "cursor diverged after {:?}",
-                String::from_utf8_lossy(chunk)
-            );
+            assert_eq!(wrapped.history_size(), direct.history_size());
+            for row in direct.grid().topmost_line().0..=direct.grid().bottommost_line().0 {
+                assert_eq!(
+                    &wrapped.grid()[Line(row)][..],
+                    &direct.grid()[Line(row)][..],
+                    "cells diverged on row {row} after {:?}",
+                    String::from_utf8_lossy(chunk)
+                );
+            }
+            assert_eq!(wrapped.grid().cursor, direct.grid().cursor);
             assert_eq!(*wrapped.mode(), *direct.mode());
         }
     }
