@@ -199,11 +199,11 @@ jobs:
         uses: ./.github/actions/libghostty-vt
         timeout-minutes: 25
 
-      # Darwin POSIX shm descriptors cannot be read or sought. Exercise the actual mmap
-      # acquisition and cleanup here; Linux cannot detect a regression to descriptor reads.
       - name: Exercise Native on a live pseudo-terminal
         run: cargo test --all-features --lib widgets::terminal::pty::native_tests::native_pty_roundtrip
 
+      # Darwin POSIX shm descriptors cannot be read or sought. Exercise the actual mmap
+      # acquisition and cleanup here; Linux cannot detect a regression to descriptor reads.
       - name: Run out-of-band media tests
         run: cargo test --all-features --lib widgets::terminal::graphics_media::tests::posix_shm
 
