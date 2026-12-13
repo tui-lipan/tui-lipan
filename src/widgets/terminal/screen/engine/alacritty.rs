@@ -503,6 +503,29 @@ impl AlacrittyEngine {
         prompt
     }
 
+    /// Whether the prompt and the start of its logical line are in the dense grid.
+    fn prompt_in_tail(&self, mark: PromptAnchor) -> bool {
+        let Some(dense) = mark.absolute_line.checked_sub(self.history.len()) else {
+            return false;
+        };
+        let grid = self.term.grid();
+        let top = grid.topmost_line().0;
+        let mut line = top + dense as i32;
+        while line > top
+            && grid[Line(line - 1)][grid.last_column()]
+                .flags
+                .contains(CellFlags::WRAPLINE)
+        {
+            line -= 1;
+        }
+        line > top
+            || self
+                .history
+                .len()
+                .checked_sub(1)
+                .is_none_or(|last| !self.history.wrapped(last, grid.columns()))
+    }
+
     /// Erase an active semantic prompt before grid reflow.
     ///
     /// Shells receive `SIGWINCH` after a PTY resize and redraw their current prompt. Leaving the
@@ -512,8 +535,10 @@ impl AlacrittyEngine {
             return None;
         }
         let rows = self.term.screen_lines();
+        // Archived rows precede the dense grid's topmost line.
+        let dense = mark.absolute_line.checked_sub(self.history.len())?;
         let grid = self.term.grid_mut();
-        let line = grid.topmost_line().0 + mark.absolute_line as i32;
+        let line = grid.topmost_line().0 + dense as i32;
         let screen_lines = grid.screen_lines() as i32;
         if !(grid.topmost_line().0..screen_lines).contains(&line) {
             return None;
@@ -738,9 +763,11 @@ impl TerminalEngine for AlacrittyEngine {
         let archived = self.history.len() > 0;
         // A height change normally consumes only the editable tail. If the
         // width also changes, rule out any reflow across the storage boundary.
+        // An active prompt is erased and tracked within the tail. Its logical
+        // line can reach back into the archive only through a wrapped row.
         let retain = archived
             && !hidden
-            && prompt.is_none()
+            && prompt.is_none_or(|mark| self.prompt_in_tail(mark))
             && usize::from(rows) < self.term.total_lines()
             && (!reflowed
                 || (cols > 1

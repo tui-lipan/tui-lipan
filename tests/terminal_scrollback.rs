@@ -1,38 +1,59 @@
-//! A process-wide heap counter needs its own test binary. Track live bytes,
+//! A heap counter needs its own test binary. Track live and peak bytes,
 //! including the terminal's row pool, independently of allocator RSS policies.
+//! Counters are per thread so parallel tests do not see each other.
 #![cfg(all(feature = "terminal", not(target_arch = "wasm32")))]
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 use tui_lipan::TerminalScreen;
 
 struct Heap;
 #[global_allocator]
 static HEAP: Heap = Heap;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
 
-// SAFETY: System owns every allocation. The counter does not allocate or
-// panic, and pointers and layouts are forwarded unchanged.
+thread_local! {
+    static LIVE: Cell<usize> = const { Cell::new(0) };
+    static PEAK: Cell<usize> = const { Cell::new(0) };
+}
+
+// SAFETY: System owns every allocation. The counters are const-initialized
+// thread locals that do not allocate or panic, and pointers and layouts are
+// forwarded unchanged.
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
-            LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+            let _ = LIVE.try_with(|live| {
+                let bytes = live.get().wrapping_add(layout.size());
+                live.set(bytes);
+                let _ = PEAK.try_with(|peak| peak.set(peak.get().max(bytes)));
+            });
         }
         p
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        let _ = LIVE.try_with(|live| live.set(live.get().wrapping_sub(layout.size())));
         unsafe {
             System.dealloc(ptr, layout);
         }
     }
 }
 
-#[test]
-fn styled_scrollback_stays_compact_through_readback_and_resize() {
-    const DEPTH: usize = 5000;
-    let start = LIVE.load(Ordering::Relaxed);
+fn live() -> usize {
+    LIVE.with(Cell::get)
+}
+
+/// Bytes allocated on this thread beyond `start` at the highest point of `run`.
+fn peak_during(run: impl FnOnce()) -> usize {
+    let start = live();
+    PEAK.with(|peak| peak.set(start));
+    run();
+    PEAK.with(Cell::get).wrapping_sub(start)
+}
+
+const DEPTH: usize = 5000;
+
+fn filled_screen() -> TerminalScreen {
     let mut screen = TerminalScreen::new(24, 120, DEPTH);
     for i in 0..DEPTH + 24 {
         screen.process_bytes(
@@ -40,10 +61,17 @@ fn styled_scrollback_stays_compact_through_readback_and_resize() {
                 .as_bytes(),
         );
     }
+    screen
+}
+
+#[test]
+fn styled_scrollback_stays_compact_through_readback_and_resize() {
+    let start = live();
+    let mut screen = filled_screen();
     // A dense 5,000 × 120 history alone costs over 13 MiB on 64-bit.
     // Allow ample room for the live grid, cache and optional features.
     let check = || {
-        let bytes = LIVE.load(Ordering::Relaxed).saturating_sub(start);
+        let bytes = live().wrapping_sub(start);
         assert!(bytes < 8 * 1024 * 1024, "retained {bytes} bytes");
     };
     check();
@@ -56,4 +84,27 @@ fn styled_scrollback_stays_compact_through_readback_and_resize() {
     assert_eq!(screen.export_text(0, DEPTH), text);
     assert_eq!(screen.scrollback_offset(), DEPTH);
     check();
+}
+
+#[test]
+fn height_resize_with_active_prompt_keeps_history_compact() {
+    let mut screen = filled_screen();
+    screen.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07ls -la");
+    for rows in [16, 24, 12] {
+        // Rebuilding the dense history would need over 13 MiB.
+        let peak = peak_during(|| screen.resize(rows, 120));
+        assert!(
+            peak < 2 * 1024 * 1024,
+            "resize to {rows} rows peaked at {peak} bytes"
+        );
+        // Only the active prompt row is erased for the shell's redraw.
+        let line = screen.total_scrollback_rows() + screen.render_snapshot().cursor_row as usize;
+        assert_eq!(
+            screen.text_lines(line - 1, line + 1),
+            ["✓ task 5023 tests::hosted::pane_updates", ""]
+        );
+        // Readline redraws in place without a new OSC 133;A.
+        screen.process_bytes(b"\r$ ls -la");
+        assert_eq!(screen.text_lines(line, line + 1), ["$ ls -la"]);
+    }
 }
