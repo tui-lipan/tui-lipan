@@ -1649,7 +1649,8 @@ record. A read expands only the requested rows. `compress_idle()` returns
 still fit without decoding them. Reflow runs synchronously and can still be
 expensive on heavily styled wrapped lines.
 
-Native discards cancelled OSC commands and payloads above 4 MiB, even across
+Native drops OSC payloads above 4 MiB. On CAN or SUB it keeps the shared
+prompt lifecycle but drops partial title, clipboard and query actions across
 multiple reads. Each cell retains at most 1,024 suffix characters. These
 limits bound memory when a child never terminates a command or keeps adding
 combining marks without advancing the cursor.
