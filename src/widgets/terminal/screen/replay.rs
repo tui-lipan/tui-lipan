@@ -1,6 +1,7 @@
 //! Replay streams: terminal state written back out as VT bytes, for any engine.
 
 use std::io::{self, Write};
+use unicode_width::UnicodeWidthChar;
 
 use super::engine::{
     CellAttrs, CellColor, CellRead, CursorTemplate, LinkRead, NamedColor, RowRead, TerminalEngine,
@@ -29,6 +30,10 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut hyperlink: Option<E::Link> = None;
     let mut pending_wrap = false;
     let mut used_saved_cursor = false;
+    // The receiver may reset DEC 2027 to a different value. Establish it
+    // explicitly before the first glyph whose width could depend on it.
+    let modes = engine.replay_grapheme_modes();
+    let mut clustered = None;
 
     for absolute in start..end {
         before_line(writer, absolute - start, pending_wrap)?;
@@ -68,10 +73,34 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 next_style.write_sgr(writer)?;
                 style = next_style;
             }
+            if modes.is_some()
+                && (!cell.zerowidth().is_empty()
+                    || matches!(cell.ch(), '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}')
+                    || (clustered == Some(true) && !cell.ch().is_ascii()))
+            {
+                let needed = needs_clustering(cell);
+                if Some(needed) != clustered {
+                    write_dec_mode(writer, 2027, needed)?;
+                    clustered = Some(needed);
+                }
+            }
             // HT annotates an existing blank on some engines. Paint the
             // cell first so it carries the right pen, marks and pending wrap.
             let tab = cell.ch() == '\t';
+            // After reflow a text-presentation glyph can occupy only the
+            // final column. Keep its initially wide base here until VS15.
+            let narrow_margin = clustered == Some(true)
+                && col > 0
+                && col + 1 == cells.len()
+                && !cell.attrs().contains(CellAttrs::WIDE_CHAR)
+                && cell.ch().width() == Some(2);
+            if narrow_margin {
+                writer.write_all(b"\x1b[?7l")?;
+            }
             write_cell_text(writer, cell, if tab { ' ' } else { cell.ch() })?;
+            if narrow_margin {
+                writer.write_all(b"\x1b[?7h")?;
+            }
             if tab && wrapline && col + 1 == cells.len() {
                 // HT with a pending wrap would advance a row instead of marking
                 // the blank. Save that wrap with DECSC, cancel it with CUF
@@ -96,6 +125,16 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     if hyperlink.is_some() {
         write_replay_hyperlink::<_, E::Link>(writer, None)?;
     }
+    if let Some((reset, active)) = modes {
+        let restore = match clustered {
+            Some(last) => active != last,
+            // Default ASCII replay stays byte-identical across engines.
+            None => reset || active,
+        };
+        if restore {
+            write_dec_mode(writer, 2027, active)?;
+        }
+    }
     writer.write_all(b"\x1b[0m")?;
     if used_saved_cursor {
         // Recreate the reset saved cursor before write_cursor installs the
@@ -103,6 +142,18 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         writer.write_all(b"\x1b[H\x1b7")?;
     }
     Ok(())
+}
+
+/// Use scalar mode for separate cells even when a neighboring glyph could
+/// join them. A width change (VS15/VS16 or a regional indicator) or a
+/// nonzero-width suffix (flags, modifiers and ZWJ emoji) requires mode 2027.
+fn needs_clustering(cell: &impl CellRead) -> bool {
+    let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
+    wide != (cell.ch().width() == Some(2))
+        || cell
+            .zerowidth()
+            .iter()
+            .any(|c| c.width().is_some_and(|width| width != 0))
 }
 
 /// Restore the cursor position and its pen.

@@ -1661,9 +1661,16 @@ set DEC mode 2027. Flags, emoji ZWJ sequences and keycaps then share one
 cell of up to two columns. A variation selector can change its width even
 in a later write. Native retains combining marks in the cell and examines
 the base and up to 32 recent suffix characters to bound the work per input
-character. For longer clusters the column width stays fixed. Replay into
-a screen with the same clustering default. A replay stream does not track
-mode changes between individual cells.
+character. For longer clusters the column width stays fixed.
+
+When an application switches between scalar and grapheme widths, Native
+replay uses DEC mode 2027 to reconstruct cell widths and restores the
+active mode for subsequent input. The stream describes the saved cells
+and current mode, so it need not reproduce each historical mode change.
+For compatibility across engines, sessions using the default scalar mode
+omit mode 2027 when no cell needs an explicit width choice. Use the same
+clustering default on both screens for these streams and for consistent
+behavior after resets.
 
 Keep the default engine for production while evaluating the prototype.
 Native supports soft reset (DECSTR), saving and restoring selected private

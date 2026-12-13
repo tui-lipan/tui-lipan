@@ -146,7 +146,18 @@ struct Run {
 // positions as a replacement character and a blank, as on Alacritty.
 fn narrow(cell: &mut Cell) {
     if cell.flags & CellAttrs::WIDE_CHAR.bits() != 0 {
+        use unicode_width::UnicodeWidthChar;
         cell.c = char::REPLACEMENT_CHARACTER;
+        // A flag's second indicator or a joined emoji cannot stand on
+        // its own after the glyph is replaced. Keep ordinary accents.
+        if let Some(style) = &mut cell.style
+            && style
+                .combining
+                .iter()
+                .any(|c| c.width().is_some_and(|width| width != 0))
+        {
+            Rc::make_mut(style).combining.clear();
+        }
     }
     cell.flags &=
         !(CellAttrs::WIDE_CHAR | CellAttrs::WIDE_CHAR_SPACER | CellAttrs::LEADING_WIDE_CHAR_SPACER)
