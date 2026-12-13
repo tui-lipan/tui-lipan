@@ -1,7 +1,7 @@
 //! Present a cell grid to a terminal. Only this path needs a previous frame,
 //! physical scroll operations or a cursor query. Off-screen paints use a Buffer directly.
 
-use std::{io, ops::Range};
+use std::{io, ops::Range, rc::Rc};
 
 use crate::render::Frame;
 use crate::render::buffer::{Buffer, Cell, Output};
@@ -49,7 +49,7 @@ pub(crate) struct Terminal<B: Backend> {
     #[cfg(test)]
     pub(crate) patched: bool,
     valid: bool,
-    previous: Buffer,
+    previous: Rc<Buffer>,
     scratch: Buffer,
 }
 
@@ -81,7 +81,7 @@ impl<B: Backend> Terminal<B> {
             #[cfg(test)]
             patched: false,
             valid: true,
-            previous: Buffer::empty(area),
+            previous: Rc::new(Buffer::empty(area)),
             scratch: Buffer::empty(area),
         }
     }
@@ -101,8 +101,14 @@ impl<B: Backend> Terminal<B> {
     pub(crate) fn get_frame(&mut self) -> Frame<'_> {
         Frame::new(&mut self.scratch)
     }
+
+    /// The completed grid can also serve as the runner's read-only snapshot.
+    pub(crate) fn previous(&self) -> &Rc<Buffer> {
+        &self.previous
+    }
+
     pub(crate) fn previous_mut(&mut self) -> &mut Buffer {
-        &mut self.previous
+        Rc::make_mut(&mut self.previous)
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -128,7 +134,13 @@ impl<B: Backend> Terminal<B> {
     fn set_area(&mut self, size: Size, area: Rect) {
         self.screen = size;
         self.scratch.resize(area);
-        self.previous.resize(area);
+        // A retained viewport can still refer to the old grid. There
+        // is no need to copy it just to discard its contents.
+        if let Some(previous) = Rc::get_mut(&mut self.previous) {
+            previous.resize(area);
+        } else {
+            self.previous = Rc::new(Buffer::empty(area));
+        }
         self.cursor_offset = self.cursor_offset.min(area.height.saturating_sub(1));
     }
 
@@ -150,7 +162,11 @@ impl<B: Backend> Terminal<B> {
         } else {
             self.backend.clear()?;
         }
-        self.previous.reset();
+        if let Some(previous) = Rc::get_mut(&mut self.previous) {
+            previous.reset();
+        } else {
+            self.previous = Rc::new(Buffer::empty(self.area()));
+        }
         self.scratch.reset();
         Ok(())
     }
@@ -181,7 +197,7 @@ impl<B: Backend> Terminal<B> {
             self.invalidate();
             return Err(error);
         }
-        self.previous.copy_from(&self.scratch, area);
+        Rc::make_mut(&mut self.previous).copy_from(&self.scratch, area);
         #[cfg(test)]
         {
             self.patched = true;
@@ -204,7 +220,7 @@ impl<B: Backend> Terminal<B> {
             return Err(error);
         }
         self.valid = true;
-        std::mem::swap(&mut self.scratch, &mut self.previous);
+        std::mem::swap(&mut self.scratch, Rc::make_mut(&mut self.previous));
         self.scratch.reset();
         #[cfg(test)]
         {
@@ -247,7 +263,7 @@ impl<B: Backend> Terminal<B> {
         if free > 0 {
             self.backend
                 .scroll_region_down(area.y..area.bottom() + free, free)?;
-            self.previous.area.y = top;
+            self.previous_mut().area.y = top;
             self.scratch.area.y = top;
             self.write_rows(&lines, 0..free, area.y)?;
         }

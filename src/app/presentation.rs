@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::ops::{Deref, Range};
+use std::rc::Rc;
 
 use crate::render::buffer::{Buffer, Cell};
 use crate::render::layout::Position;
@@ -85,13 +86,13 @@ impl DamageLog {
 /// Latest logical paint and the rows pending presentation.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedFrame {
-    cells: Buffer,
+    cells: Rc<Buffer>,
     damage: DamageLog,
 }
 
 impl PartialEq for RetainedFrame {
     fn eq(&self, other: &Self) -> bool {
-        self.cells == other.cells
+        self.cells.area == other.cells.area && self.cells.as_slice() == other.cells.as_slice()
     }
 }
 
@@ -107,7 +108,7 @@ impl From<Buffer> for RetainedFrame {
 #[cfg(all(test, feature = "terminal"))]
 impl RetainedFrame {
     pub(crate) fn into_cells(self) -> Buffer {
-        self.cells
+        Rc::unwrap_or_clone(self.cells)
     }
 }
 
@@ -123,9 +124,25 @@ impl RetainedFrame {
     pub(crate) fn new(mut cells: Buffer) -> Self {
         cells.discard_output();
         Self {
-            cells,
+            cells: Rc::new(cells),
             damage: DamageLog::Full,
         }
+    }
+
+    /// The native backend has already sent the output diff. Its runner
+    /// reads the logical cells for later paints and never consumes row
+    /// damage. Protocol instructions stay on the terminal's grid.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native(cells: &Rc<Buffer>) -> Self {
+        Self {
+            cells: Rc::clone(cells),
+            damage: DamageLog::Full,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn shares(&self, cells: &Rc<Buffer>) -> bool {
+        Rc::ptr_eq(&self.cells, cells)
     }
 
     pub(crate) fn cell_grid(&self) -> CellGrid<'_> {
@@ -137,15 +154,6 @@ impl RetainedFrame {
         let mut cell = self.cells.cell((x, y))?.clone();
         cell.link = None;
         Some(cell)
-    }
-
-    pub(crate) fn replace(&mut self, painted: &Buffer) {
-        if self.cells.area != painted.area {
-            self.cells.clone_cells_from(painted);
-            self.damage = DamageLog::Full;
-        } else {
-            self.patch(painted);
-        }
     }
 
     /// A hosted full paint owns its scratch storage. Compare the edges of
@@ -174,11 +182,7 @@ impl RetainedFrame {
                 }
             }
         }
-        std::mem::swap(&mut self.cells, painted);
-    }
-
-    pub(crate) fn patch(&mut self, painted: &Buffer) {
-        self.patch_area(painted, painted.area);
+        std::mem::swap(Rc::make_mut(&mut self.cells), painted);
     }
 
     /// The scratch buffer may also hold stale rows outside this paint.
@@ -208,7 +212,7 @@ impl RetainedFrame {
         {
             let width = usize::from(self.cells.area.width);
             let start = usize::from(y - self.cells.area.y) * width;
-            let row = &mut self.cells.as_mut_slice()[start..start + width];
+            let row = &mut Rc::make_mut(&mut self.cells).as_mut_slice()[start..start + width];
             let range = usize::from(local.start)..usize::from(local.end);
             let source = usize::from(changed.start)..usize::from(changed.end);
             for (old, new) in row[range].iter_mut().zip(&new[source]) {
@@ -524,13 +528,6 @@ impl Presentation {
         self.clear_overlays();
         self.pending.damage = DamageLog::Full;
         self.pending.images = true;
-    }
-
-    /// Take over a whole paint of surface 0.
-    pub(crate) fn painted(&mut self, cells: &Buffer) {
-        self.frame
-            .get_or_insert_with(|| RetainedFrame::new(Buffer::default()))
-            .replace(cells);
     }
 
     /// Return the previous grid for the host to reuse on the next paint.
@@ -862,13 +859,9 @@ impl Presentation {
         self.pending.hold(tokens);
     }
 
-    /// The frame to present, or `None` when a host that showed the last one shows this one. A
-    /// frame handed out earlier and not answered for was not presented.
-    pub(crate) fn frame(
-        &mut self,
-        cell_size: PixelSize,
-        background: Option<Color>,
-    ) -> Option<PresentationFrame<'_>> {
+    /// Hand off the pending damage and tokens. A native terminal has
+    /// already written its diff, so it only needs the generation to settle.
+    pub(crate) fn begin_presentation(&mut self) -> Option<u64> {
         if let Some(mut unanswered) = self.in_flight.take() {
             unanswered.merge(std::mem::take(&mut self.pending));
             self.pending = unanswered;
@@ -899,7 +892,6 @@ impl Presentation {
             return None;
         }
         self.generation += 1;
-        let frame: &RetainedFrame = frame;
         #[cfg(test)]
         {
             show(&mut self.shown, frame, &self.pending.damage);
@@ -915,7 +907,20 @@ impl Presentation {
                 show(slot, &overlay.frame, &damage);
             }
         }
-        let changes = self.in_flight.insert(std::mem::take(&mut self.pending));
+        self.in_flight = Some(std::mem::take(&mut self.pending));
+        Some(self.generation)
+    }
+
+    /// The frame to present, or `None` when a host that showed the last one shows this one. A
+    /// frame handed out earlier and not answered for was not presented.
+    pub(crate) fn frame(
+        &mut self,
+        cell_size: PixelSize,
+        background: Option<Color>,
+    ) -> Option<PresentationFrame<'_>> {
+        let generation = self.begin_presentation()?;
+        let frame = self.frame.as_ref()?;
+        let changes = self.in_flight.as_ref()?;
         let mut surfaces = Vec::with_capacity(1 + self.overlays.len());
         surfaces.push(Surface::whole(
             frame.cell_grid(),
@@ -952,7 +957,7 @@ impl Presentation {
             });
         }
         Some(PresentationFrame {
-            generation: self.generation,
+            generation,
             surfaces,
             cursor: self.cursor,
             background,
@@ -1017,7 +1022,7 @@ impl Presentation {
                     }
                 };
                 let fg = (overlay.backdrop_channels == BackdropChannels::All).then_some(transform);
-                for cell in flat.cells.as_mut_slice() {
+                for cell in Rc::make_mut(&mut flat.cells).as_mut_slice() {
                     apply_color_transforms_to_cell(cell, fg, Some(transform), terminal_bg);
                 }
             }
@@ -1052,7 +1057,8 @@ impl Presentation {
                         continue;
                     }
                     let dst = (sx as u16, sy as u16);
-                    flat.cells[dst] = overlay.frame.cells[(o_area.x + lx, o_area.y + ly)].clone();
+                    Rc::make_mut(&mut flat.cells)[dst] =
+                        overlay.frame.cells[(o_area.x + lx, o_area.y + ly)].clone();
                 }
             }
         }
@@ -1102,14 +1108,16 @@ pub(crate) struct Released {
 #[cfg(test)]
 fn show(shown: &mut Option<RetainedFrame>, frame: &RetainedFrame, damage: &DamageLog) {
     let (Some(shown), DamageLog::Rows(rows)) = (shown.as_mut(), damage) else {
-        *shown = Some(frame.clone());
+        // Keep the test oracle independent without pinning a live terminal buffer.
+        *shown = Some(RetainedFrame::new((*frame.cells).clone()));
         return;
     };
     let area = frame.cells.area;
+    let cells = Rc::make_mut(&mut shown.cells);
     for row in rows {
         for column in row.columns.clone() {
             let position = (area.x + column, area.y + row.row);
-            shown.cells[position] = frame.cells[position].clone();
+            cells[position] = frame.cells[position].clone();
         }
     }
     assert_eq!(*shown, *frame, "the damage left out a change: {damage:?}");
@@ -1131,7 +1139,7 @@ mod tests {
         ] {
             let mut retained = RetainedFrame::from(frame(old));
             retained.damage = DamageLog::default();
-            retained.replace(&frame(new));
+            retained.patch_area(&frame(new), retained.area);
             let damage = RowDamage { row: 0, columns };
             assert_eq!(
                 retained.damage,
@@ -1152,7 +1160,7 @@ mod tests {
         assert!(!retained.cell_grid().cell(1, 0).unwrap().is_transparent());
 
         buf[(2, 0)].transparent = false;
-        retained.replace(&buf);
+        retained.patch_area(&buf, buf.area);
         assert_eq!(
             retained.damage,
             DamageLog::Rows(vec![RowDamage {
