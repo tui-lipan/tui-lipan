@@ -184,7 +184,6 @@ struct State {
     sync: bool,
     default_grapheme_clustering: bool,
     grapheme_clustering: bool,
-    alternate_scroll: bool,
     saved_modes: control::SavedModes,
     dcs: dcs::DcsState,
 }
@@ -222,7 +221,6 @@ impl State {
             sync: false,
             default_grapheme_clustering,
             grapheme_clustering: default_grapheme_clustering,
-            alternate_scroll: true,
             saved_modes: control::SavedModes::default(),
             dcs: dcs::DcsState::default(),
         }
@@ -509,7 +507,6 @@ impl TerminalEngine for NativeEngine {
             | (u64::from(s.insert) << 60)
             | (u64::from(s.newline) << 61)
             | (u64::from(s.origin) << 62)
-            | (u64::from(s.alternate_scroll) << 63)
     }
     fn cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;

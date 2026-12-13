@@ -181,7 +181,7 @@ fn decrqss_and_xtgettcap_match_ghostty_on_shared_queries() {
     ghostty.set_cell_size(cell);
     let controls = b"\x1b[?47ha\x1b[?1049h\x1b[?1049l\
                      \x1b[?1;66;1004;2004h\x1b[?1;66;1004;2004s\x1b[?1;66;1004;2004l\
-                     \x1b[?1;66;1004;2004r\x1b[?66$p\x1b[?1007$p\x1b[?117$p\
+                     \x1b[?1;66;1004;2004r\x1b[?66$p\x1b[?117$p\
                      \x1b[3;7r\x1b[?6h\x1b[2;4H\x1b[6n\x1b[?6n\
                      \x1b[!p\x1b[?6$p\x1bP$qr\x1b\\\
                      \x1bZ\x1b[=c\x1b[16t\x1b[19t";
@@ -252,11 +252,11 @@ fn decstr_soft_reset_restores_modes_pen_margins_and_cursor_style_without_clearin
 #[test]
 fn xtsave_and_xtrestore_preserve_private_modes_with_safe_defaults() {
     let mut screen = native_screen(6, 20);
-    // Restoring unsaved modes keeps safe defaults (cursor visible, autowrap on, alt-scroll on).
+    // Restoring unsaved modes keeps the cursor and autowrap enabled and ignores unknown modes.
     screen.process_bytes(b"\x1b[?25;7;1007r");
     assert_eq!(
         replies_concat(&mut screen, b"\x1b[?25$p\x1b[?7$p\x1b[?1007$p"),
-        "\x1b[?25;1$y\x1b[?7;1$y\x1b[?1007;1$y"
+        "\x1b[?25;1$y\x1b[?7;1$y\x1b[?1007;0$y"
     );
 
     // Save custom mode set, flip every mode, then restore.
@@ -271,7 +271,7 @@ fn xtsave_and_xtrestore_preserve_private_modes_with_safe_defaults() {
             &mut screen,
             b"\x1b[?1$p\x1b[?12$p\x1b[?25$p\x1b[?66$p\x1b[?1004$p\x1b[?1006$p\x1b[?1007$p\x1b[?2004$p",
         ),
-        "\x1b[?1;1$y\x1b[?12;2$y\x1b[?25;2$y\x1b[?66;1$y\x1b[?1004;1$y\x1b[?1006;1$y\x1b[?1007;2$y\x1b[?2004;1$y"
+        "\x1b[?1;1$y\x1b[?12;2$y\x1b[?25;2$y\x1b[?66;1$y\x1b[?1004;1$y\x1b[?1006;1$y\x1b[?1007;0$y\x1b[?2004;1$y"
     );
 
     // XTRESTORE on alt-screen mode 1049 must not spuriously switch screens.
@@ -284,6 +284,19 @@ fn xtsave_and_xtrestore_preserve_private_modes_with_safe_defaults() {
     assert!(!screen.key_modes().app_cursor);
     assert!(!screen.key_modes().app_keypad);
     assert!(!screen.key_modes().bracketed_paste);
+}
+
+#[test]
+fn alternate_scroll_remains_unsupported_on_the_alternate_screen() {
+    let mut screen = native_screen(6, 20);
+    screen.process_bytes(b"\x1b[?1049h");
+    for change in [b"\x1b[?1007h", b"\x1b[?1007l"] {
+        assert!(!screen.process_bytes(change).modes_changed);
+        assert_eq!(
+            replies_concat(&mut screen, b"\x1b[?1007$p"),
+            "\x1b[?1007;0$y"
+        );
+    }
 }
 
 #[test]
@@ -301,18 +314,6 @@ fn mode_queries_device_queries_and_vim_tmux_sequences_match_references() {
     screen.process_bytes(b"\x1b[?66l");
     assert!(!screen.key_modes().app_keypad);
     assert_eq!(replies_concat(&mut screen, b"\x1b[?66$p"), "\x1b[?66;2$y");
-
-    // Mode 1007 (alternate scroll) defaults to set, toggles, and updates mode_fingerprint.
-    assert_eq!(
-        replies_concat(&mut screen, b"\x1b[?1007$p"),
-        "\x1b[?1007;1$y"
-    );
-    let mutation = screen.process_bytes(b"\x1b[?1007l");
-    assert!(mutation.modes_changed);
-    assert_eq!(
-        replies_concat(&mut screen, b"\x1b[?1007$p"),
-        "\x1b[?1007;2$y"
-    );
 
     // DECECM (?117) is permanently reset (4); unsupported modes (?2048, ?69, ?2031) stay 0.
     assert_eq!(

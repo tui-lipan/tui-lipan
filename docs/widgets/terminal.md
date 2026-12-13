@@ -1666,8 +1666,11 @@ modes, window and cell size queries, and bounded DCS queries terminated by
 ESC followed by a backslash. DECRQSS reports rendition, cursor style and
 scrolling margins. XTGETTCAP answers a fixed set of capabilities. Other
 DCS commands and character sets beyond ASCII and DEC line drawing remain
-unsupported. Clearing an
-already blank primary screen with ED 2 adds no history row. When a wide
+unsupported. Native reports alternate scroll (DEC mode 1007) as unsupported
+because it does not translate wheel events into arrow keys on the alternate
+screen.
+
+Clearing an already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
 These details can change line counts or cursor positions relative to
 Alacritty. Use the same engine throughout a session when exact replay matters.

@@ -25,7 +25,6 @@ impl ModeStatus {
 pub(super) struct SavedModes {
     flags: ModeFlags,
     origin: bool,
-    alternate_scroll: bool,
     blink: Option<bool>,
 }
 
@@ -36,7 +35,6 @@ impl Default for SavedModes {
         Self {
             flags,
             origin: false,
-            alternate_scroll: true,
             blink: None,
         }
     }
@@ -91,7 +89,6 @@ impl State {
                 self.position(0, 0);
             }
             12 => self.blink = Some(on),
-            1007 => self.alternate_scroll = on,
             47 | 1047 | 1049 => self.switch_alt_screen(code, on),
             1048 => {
                 if on {
@@ -165,7 +162,6 @@ impl State {
         match code {
             6 => self.saved_modes.origin = self.origin,
             12 => self.saved_modes.blink = self.blink,
-            1007 => self.saved_modes.alternate_scroll = self.alternate_scroll,
             _ => {}
         }
     }
@@ -179,7 +175,6 @@ impl State {
         match code {
             6 => self.private(6, self.saved_modes.origin),
             12 => self.blink = self.saved_modes.blink,
-            1007 => self.alternate_scroll = self.saved_modes.alternate_scroll,
             _ => {}
         }
     }
@@ -201,7 +196,6 @@ impl State {
             47 | 1047 | 1049 => ModeStatus::from_bool(self.alt()),
             // DECECM: erasing always fills with the active background color (permanently reset).
             117 => ModeStatus::PermanentlyReset,
-            1007 => ModeStatus::from_bool(self.alternate_scroll),
             2026 => ModeStatus::from_bool(self.sync),
             2027 => ModeStatus::from_bool(self.grapheme_clustering),
             _ => private_flag(code).map_or(ModeStatus::NotRecognized, |flag| {
