@@ -1,5 +1,32 @@
 # Rendering benchmarks
 
+## Terminal throughput at `1cd9de7`
+
+On 13 December 2026 we compared `898f00d` with `1cd9de7` on a Linux
+Ryzen 7 9700X. The grid driver repaints all 200 × 60 cells, finds changes,
+encodes ANSI and flushes to a memory file. These are medians across 12
+paired blocks with alternating build order. The sample archive and rerun
+scripts are in `tui-benchmarks` at `193d5fd`, under `results/throughput`.
+
+| Changed cells | Before (µs) | After (µs) | Bytes before → after |
+| --- | ---: | ---: | ---: |
+| One | 31.8 | 20.3 | 29 → 14 |
+| One row | 30.8 | 21.3 | 226 → 209 |
+| Full ASCII | 89.5 | 82.3 | 12,430 → 12,295 |
+| Full CJK | 155.3 | 61.8 | 18,430 → 18,295 |
+| RGB gradient | 377.6 | 286.7 | 224,038 → 223,903 |
+
+The comparison writer forwards individual writes. With a direct 64 KiB
+buffered writer, full ASCII rose from **57.5 to 59.8 µs**. One cell fell
+from 29.7 to 20.4 µs and full CJK from 142.7 to 52.3 µs. Most of the CJK
+gain came from painting runs of double-width characters. Encoding two
+prepainted CJK grids with the comparison writer took 44.2 and 42.6 µs.
+
+The 20-row list application sent 67 bytes per key over a PTY, down from 86.
+The paired latency intervals included zero change. Replaying all eight
+framework PTY fixtures preserved text, colors, attributes and cursor positions
+across 44 synchronized frames and eight teardown states.
+
 ## Cross-platform results at `d805fa5`
 
 On 12–13 December 2026 we compared the Ratatui-backed framework `27fdc6b`
