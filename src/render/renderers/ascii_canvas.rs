@@ -245,44 +245,19 @@ fn render_cell_slice(
 
             let ch = cell.ch;
             let w = UnicodeWidthChar::width(ch).unwrap_or(1).max(1);
-            let symbol = ch.to_string();
-
-            if w == 1 {
-                draw_cell(
-                    f.buffer_mut(),
-                    x,
-                    y,
-                    &symbol,
-                    rstyle,
-                    DrawCellClip { clip, buf_bounds },
-                );
-                x += 1;
-                remaining = remaining.saturating_sub(1);
-            } else {
-                if remaining < w as u16 {
-                    break;
-                }
-                draw_cell(
-                    f.buffer_mut(),
-                    x,
-                    y,
-                    &symbol,
-                    rstyle,
-                    DrawCellClip { clip, buf_bounds },
-                );
-                for fill in 1..w {
-                    draw_cell(
-                        f.buffer_mut(),
-                        x + fill as i32,
-                        y,
-                        " ",
-                        rstyle,
-                        DrawCellClip { clip, buf_bounds },
-                    );
-                }
-                x += w as i32;
-                remaining = remaining.saturating_sub(w as u16);
+            if remaining < w as u16 {
+                break;
             }
+            draw_cell(
+                f.buffer_mut(),
+                x,
+                y,
+                ch.encode_utf8(&mut [0; 4]),
+                rstyle,
+                DrawCellClip { clip, buf_bounds },
+            );
+            x += w as i32;
+            remaining -= w as u16;
             idx += 1;
         }
 
@@ -357,29 +332,64 @@ fn render_lines(
                 row_base
             };
 
-            let symbol = ch.to_string();
             draw_cell(
                 f.buffer_mut(),
                 x,
                 y,
-                &symbol,
+                ch.encode_utf8(&mut [0; 4]),
                 rstyle,
                 DrawCellClip { clip, buf_bounds },
             );
-            if w > 1 {
-                for fill in 1..w {
-                    draw_cell(
-                        f.buffer_mut(),
-                        x + fill as i32,
-                        y,
-                        " ",
-                        rstyle,
-                        DrawCellClip { clip, buf_bounds },
-                    );
-                }
-            }
             x += w as i32;
-            remaining = remaining.saturating_sub(w as u16);
+            remaining -= w as u16;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::{Frame, buffer::Buffer, common::draw_cell_clipped};
+    use crate::widgets::AsciiCanvas;
+
+    #[test]
+    fn canvas_glyphs_respect_later_writes_and_the_right_clip() {
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 1,
+        };
+        let theme = Theme::default();
+        for canvas in [
+            AsciiCanvas::new(["你界"]),
+            AsciiCanvas::with_cell_fn(4, 1, |x, _| {
+                AsciiCell::new(if x == 0 { '你' } else { '界' })
+            }),
+        ] {
+            let node = AsciiCanvasNode::from(canvas);
+            for (w, expected) in [(4, "你 界 "), (3, "你 --")] {
+                let mut buf = Buffer::with_lines(["----"]);
+                render_ascii_canvas(
+                    &mut Frame::new(&mut buf),
+                    &node,
+                    &theme,
+                    rect,
+                    Some(Rect { w, ..rect }),
+                    None,
+                );
+                let row = |buf: &Buffer| {
+                    buf.as_slice()
+                        .iter()
+                        .map(|cell| cell.symbol())
+                        .collect::<String>()
+                };
+                assert_eq!(row(&buf), expected);
+                draw_cell_clipped(&mut buf, 1, 0, "x", Default::default(), None);
+                buf.set_string(3, 0, "y", Default::default());
+                buf.normalize(buf.area);
+                assert_eq!(row(&buf), if w == 4 { " x y" } else { " x-y" });
+            }
         }
     }
 }

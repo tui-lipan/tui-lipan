@@ -96,8 +96,15 @@ pub(crate) fn draw_cell(
     if !clip.clip.contains(x, y) || !clip.buf_bounds.contains(x, y) {
         return;
     }
-    if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-        cell.set_symbol(symbol).set_style(style);
+    let width = glyph_width(symbol).max(1);
+    if x + i32::from(width) > clip.clip.max_x.min(clip.buf_bounds.max_x) {
+        return;
+    }
+    let (x, y) = (x as u16, y as u16);
+    buf.put(x, y, symbol, width, style);
+    // Keep the fill on every covered column without replacing the continuation.
+    for offset in 1..width {
+        buf[(x + offset, y)].set_style(style);
     }
 }
 
@@ -188,12 +195,17 @@ pub(crate) fn draw_cell_clipped(
         .unwrap_or_else(ClipBounds::unbounded);
     let buf_bounds = ClipBounds::from_rrect(buf.area);
 
-    if !clip.contains(x, y) || !buf_bounds.contains(x, y) {
-        return;
-    }
-    if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-        cell.set_symbol(symbol).set_style(style);
-    }
+    draw_cell(
+        buf,
+        x,
+        y,
+        symbol,
+        style,
+        DrawCellClip {
+            clip: &clip,
+            buf_bounds: &buf_bounds,
+        },
+    );
 }
 
 pub(crate) fn fill_rect_clipped_style(
