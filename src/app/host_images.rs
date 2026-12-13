@@ -141,7 +141,7 @@ impl HostImages {
 
     /// Take a pane's new pixels without a paint: `placements` are what it shows now. `false`, and
     /// nothing taken, unless each is the image recorded at the same place.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn refresh(
         &mut self,
         owner: crate::core::node::NodeId,
@@ -351,7 +351,7 @@ fn pixel_region(image: &RecordedImage, cell: PixelSize) -> Option<Vec<PixelRect>
     (!region.is_empty()).then_some(region)
 }
 
-#[cfg(all(test, feature = "terminal-images"))]
+#[cfg(all(test, feature = "terminal-core-images"))]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;

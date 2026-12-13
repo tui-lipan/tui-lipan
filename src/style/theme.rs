@@ -16,7 +16,7 @@ use super::{Color, EffectAmount, HostTerminalColors, Paint};
 /// [`Context::pulsing_amount`](crate::Context::pulsing_amount) that the renderer resolves while
 /// painting.
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -300,7 +300,7 @@ impl fmt::Debug for ThemeExtensions {
 
 /// Styling information (kept backend-agnostic).
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default)]
@@ -367,7 +367,7 @@ impl PartialEq for Style {
 
 impl Eq for Style {}
 
-#[cfg(all(test, feature = "terminal-serde"))]
+#[cfg(all(test, feature = "terminal-core-serde"))]
 mod terminal_serde_tests {
     use super::*;
 

@@ -1630,6 +1630,18 @@ To build only the Rust engine, use `features = ["terminal-rust"]` in place of
 `TerminalScreen::new` and `ManagedTerminal` use Native. The Alacritty variant and
 its dependency are absent. This is an opt-in experimental configuration.
 
+To use Kitty images and serialize terminal data in a Native-only application,
+enable the shared capabilities directly. Each is optional.
+
+```toml
+tui-lipan = { version = "0.55", features = ["terminal-rust", "terminal-core-images", "terminal-core-serde"] }
+```
+
+These capabilities expose the same graphics and serialization APIs as
+`terminal-images` and `terminal-serde`. The latter two keep their original
+engine selection. Use `cargo tree -e features -i alacritty_terminal` to
+identify any dependency that still enables Alacritty.
+
 Cargo combines features across the dependency graph. Any request for
 `terminal` (including through `terminal-images`, `terminal-serde`,
 `terminal-ghostty` or `terminal-native`) restores Alacritty as the default.

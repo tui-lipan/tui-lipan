@@ -7,28 +7,28 @@ pub(crate) use host_scene::{
     CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
 };
 pub(crate) use paint_state::ImagePaintState;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod composed_scene;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) use composed_scene::HostComposedScene;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod native_patches;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod native_scene;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) use native_patches::{
     NativeImageLease, render_native_terminal_images, take_retired_native_ids,
 };
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) use native_scene::{
     CommittedPlans, DesiredScene, HostGraphicsScene, SceneTransition, native_source_unavailable,
 };
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -36,10 +36,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::backend::image_support;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use crate::backend::shared_frame::{self, SharedFrame};
 use crate::host::PixelSize;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use crate::render::buffer::{Cell, Output};
 use crate::render::common::{BackdropBackgroundEffect, to_buffer_rect, to_cell_style};
 use crate::render::layout::Alignment;
@@ -53,9 +53,9 @@ use crate::widgets::internal::ImageNode;
 use crate::widgets::{ImageFit, ImageProtocol};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use flate2::Compression;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use flate2::write::ZlibEncoder;
 
 /// A recolor the renderer will apply over `rect` after the images under it have drawn.
@@ -450,23 +450,23 @@ impl<'a> Recolorer<'a> {
 /// plane 15, and Kitty's placeholder is U+10EEEE), so the mark leads with a Unicode noncharacter,
 /// which no text may contain. The variation selectors after it are zero width, so the whole mark is
 /// one grapheme one cell wide, and a buffer diff treats it like any narrow symbol.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 const CAPTURE_MARK_LEAD: char = '\u{FFFF}';
 
 /// The first of the 240 variation selectors (U+E0100-U+E01EF) a mark's index is written in.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 const CAPTURE_MARK_DIGIT: u32 = 0xE0100;
 
 /// How many values one index digit holds.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 const CAPTURE_MARK_BASE: usize = 240;
 
 /// How many images one capture can mark.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) const CAPTURE_IMAGE_LIMIT: usize = CAPTURE_MARK_BASE * CAPTURE_MARK_BASE;
 
 /// The mark for the image at `index`, which must be below [`CAPTURE_IMAGE_LIMIT`].
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn capture_image_mark(index: usize) -> String {
     debug_assert!(index < CAPTURE_IMAGE_LIMIT);
     let digit = |value: usize| {
@@ -482,7 +482,7 @@ pub(crate) fn capture_image_mark(index: usize) -> String {
 }
 
 /// The image index `symbol` marks, if it is a mark.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn capture_image_mark_index(symbol: &str) -> Option<usize> {
     let mut chars = symbol.chars();
     let digit = |ch: char| {
@@ -504,7 +504,7 @@ pub(crate) fn capture_image_mark_index(symbol: &str) -> Option<usize> {
 
 /// One image [`draw_encoded_image`] drew during a frame capture: the cells it covers, and the
 /// pixels scaled into them.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone)]
 pub(crate) struct CaptureImageDraw {
     pub(crate) area: crate::render::layout::Rect,
@@ -515,7 +515,7 @@ pub(crate) struct CaptureImageDraw {
     pub(crate) underlays: Vec<Option<usize>>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl std::fmt::Debug for CaptureImageDraw {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CaptureImageDraw")
@@ -528,7 +528,7 @@ impl std::fmt::Debug for CaptureImageDraw {
 }
 
 /// Record an image for the frame capture in progress and mark the cells it covers.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn record_capture_image(
     f: &mut crate::render::Frame<'_>,
     area: crate::render::layout::Rect,
@@ -572,7 +572,7 @@ fn record_capture_image(
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn capture_underlying_symbol(
     paint: &ImagePaintState,
     cell: &crate::render::buffer::Cell,
@@ -595,7 +595,7 @@ fn capture_underlying_symbol(
         .unwrap_or_else(|| cell.symbol().to_owned())
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn capture_cell_shows_image(
     buffer: &crate::render::buffer::Buffer,
     (x, y): (u16, u16),
@@ -660,7 +660,7 @@ fn uncovered_x_spans(
 ///
 /// Everywhere else a row stays one span: a placement per cell of a large pane is a megabyte of
 /// commands per frame, and more placements than the host can draw at the frame's rate.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn terminal_image_cell_spans(
     spans: Vec<(u16, u16)>,
     y: u16,
@@ -687,7 +687,7 @@ fn terminal_image_cell_spans(
 }
 
 /// Columns a later layer may overwrite, as half-open runs within the row span.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn uncertain_x_spans(
     (left, right): (u16, u16),
     y: u16,
@@ -707,14 +707,14 @@ fn uncertain_x_spans(
     covered
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 struct PlaceholderSpan {
     anchor: (u16, u16),
     source: (u16, u16),
     width: u16,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 struct CompressedKitty {
     id: u32,
     z_index: i32,
@@ -725,7 +725,7 @@ struct CompressedKitty {
     size: crate::render::layout::Size,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl CompressedKitty {
     fn new(
         image: &image::DynamicImage,
@@ -1090,7 +1090,7 @@ impl CompressedKitty {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn compressed_kitty_payload(pixels: &[u8], limit: usize) -> Option<Vec<u8>> {
     if pixels.len() > limit {
         return None;
@@ -1102,7 +1102,7 @@ fn compressed_kitty_payload(pixels: &[u8], limit: usize) -> Option<Vec<u8>> {
 
 /// An encode stays pending until its escape survives clipping/effects and the native backend
 /// confirms a flush without failed or discarded output. Offscreen paints cannot consume it.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) struct KittyUpload {
     cache_key: OnceLock<(u32, RenderCacheKey)>,
     native_lease: OnceLock<native_patches::NativeImageOwnership>,
@@ -1116,21 +1116,21 @@ pub(crate) struct KittyUpload {
 }
 
 /// The part of an encoded image a placement shows, and the cells it is stretched over.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlacedRegion {
     pub(crate) crop: crate::widgets::TerminalImageCrop,
     pub(crate) cells: (u16, u16),
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct KittyPlacementId {
     image: u32,
     placement: u32,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 struct KittyPlacement {
     id: KittyPlacementId,
     geometry: Option<composed_scene::RowGeometry>,
@@ -1139,10 +1139,10 @@ struct KittyPlacement {
     upload: Arc<KittyUpload>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 type PendingPlacements = HashMap<(u16, u16), Vec<Arc<KittyPlacement>>>;
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 thread_local! {
     static PENDING_KITTY_UPLOADS: RefCell<Vec<Arc<KittyUpload>>> = const { RefCell::new(Vec::new()) };
     // Match only commands staged at the outgoing cell, rather than scanning every placement
@@ -1151,7 +1151,7 @@ thread_local! {
     static NEXT_KITTY_PLACEMENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl KittyUpload {
     fn attempt_native_sequence(&self) -> std::io::Result<Option<String>> {
         // Native scenes own ordinary placements. Upload only source data; the scene
@@ -1235,7 +1235,7 @@ impl KittyUpload {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn finish_upload_resource<T>(
     slot: &Mutex<Option<T>>,
     reused: bool,
@@ -1252,7 +1252,7 @@ fn finish_upload_resource<T>(
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl Drop for KittyUpload {
     fn drop(&mut self) {
         let pending = self
@@ -1272,14 +1272,14 @@ impl Drop for KittyUpload {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn begin_partial_image_scene(regions: &[Rect]) {
     composed_scene::begin_partial_frame(regions);
 }
 
 /// Keep this frame's uploads alive through cache eviction, but release discarded paints on the
 /// next frame. Captures must not clear uploads staged by an outer live paint.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn begin_kitty_frame() {
     composed_scene::begin_frame();
     PENDING_KITTY_UPLOADS.with(|pending| pending.borrow_mut().clear());
@@ -1293,7 +1293,7 @@ fn begin_kitty_frame() {
 
 /// Match exact payloads first because stream frames reuse IDs. A row whose original upload was
 /// clipped uses the latest upload staged for that image in this paint.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn kitty_upload_in_symbol(symbol: &str) -> Option<Arc<KittyUpload>> {
     if !symbol.starts_with("\x1b_G") && !symbol.starts_with("\x1b[s") {
         return None;
@@ -1314,7 +1314,7 @@ fn kitty_upload_in_symbol(symbol: &str) -> Option<Arc<KittyUpload>> {
     })
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn stage_kitty_upload(cell: &mut Cell, upload: &KittyUpload, already_sent: bool) {
     let Ok(sequence) = upload.transmit.lock() else {
         return;
@@ -1330,7 +1330,7 @@ fn stage_kitty_upload(cell: &mut Cell, upload: &KittyUpload, already_sent: bool)
     cell.replace_glyph(&symbol);
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn prepare_placed_cell(
     anchor: (u16, u16),
     cell: &mut Cell,
@@ -1379,7 +1379,7 @@ fn prepare_placed_cell(
     cell.replace_glyph(&symbol);
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn renew_kitty_uploads(
     commands: &mut [(usize, Cell)],
     uploads: &[Arc<KittyUpload>],
@@ -1415,7 +1415,7 @@ fn renew_kitty_uploads(
     Ok(())
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn remove_upload_sequence(commands: &mut [(usize, Cell)], upload: &KittyUpload) {
     upload.reused.store(true, Ordering::Relaxed);
     let sequence = upload
@@ -1434,13 +1434,13 @@ fn remove_upload_sequence(commands: &mut [(usize, Cell)], upload: &KittyUpload) 
 }
 
 /// Host acknowledgements survive eviction of an encode from the bounded CPU-side cache.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Default)]
 pub(crate) struct HostKittyUploads {
     images: HashMap<u32, RenderCacheKey>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl HostKittyUploads {
     fn contains(&self, upload: &KittyUpload) -> bool {
         upload
@@ -1502,7 +1502,7 @@ impl HostKittyUploads {
 
 /// Place each upload before its first surviving row in the actual host diff. Effects can remove
 /// the cell where rendering originally put it while leaving other rows visible.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn prepare_kitty_cells<'a>(
     content: impl Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
     known: &HostKittyUploads,
@@ -1539,7 +1539,7 @@ fn prepare_kitty_cells<'a>(
     })
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) struct PreparedKittyDraw<'a> {
     pub(crate) restored_placements: Vec<String>,
     placements: Vec<Arc<KittyPlacement>>,
@@ -1549,7 +1549,7 @@ pub(crate) struct PreparedKittyDraw<'a> {
     pub(crate) uploads: Vec<Arc<KittyUpload>>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl PreparedKittyDraw<'_> {
     fn command_index(&self, write: usize) -> Option<usize> {
         self.commands.binary_search_by_key(&write, |&(i, _)| i).ok()
@@ -1566,7 +1566,7 @@ impl PreparedKittyDraw<'_> {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn shared_frame(pixels: &[u8]) -> Option<SharedFrame> {
     let medium = shared_frame::host_medium()?;
     // A name only means something to a terminal reading this machine's own shared memory or
@@ -1579,7 +1579,7 @@ fn shared_frame(pixels: &[u8]) -> Option<SharedFrame> {
 }
 
 /// A `t=s` or `t=t` transmission: the pixels are in `name`, and this only says where.
-#[cfg(all(feature = "terminal-images", test, unix))]
+#[cfg(all(feature = "terminal-core-images", test, unix))]
 pub(crate) fn kitty_transmit_shared_memory(
     name: &str,
     medium: shared_frame::Medium,
@@ -1592,7 +1592,7 @@ pub(crate) fn kitty_transmit_shared_memory(
     kitty_transmit_shared_memory_at_z(name, medium, width, height, format, id, cells, 0)
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[allow(clippy::too_many_arguments)]
 fn kitty_transmit_shared_memory_at_z(
     name: &str,
@@ -1619,7 +1619,7 @@ fn kitty_transmit_shared_memory_at_z(
     data
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn kitty_transmit_compressed_format(
     payload: &[u8],
     width: u32,
@@ -1640,7 +1640,7 @@ fn kitty_transmit_compressed_format(
     )
 }
 
-#[cfg(all(feature = "terminal-images", test))]
+#[cfg(all(feature = "terminal-core-images", test))]
 pub(crate) fn kitty_transmit_compressed_for(
     payload: &[u8],
     width: u32,
@@ -1741,7 +1741,7 @@ struct CacheEntry {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+#[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
 enum CacheRetention {
     Variants,
     LatestOnly,
@@ -1800,7 +1800,7 @@ impl EncodeRequest {
     /// the two cell shapes differ, and one row more or fewer moves the picture on the host, which
     /// fits it into whatever box it is given. Keeping the box also keeps it the same for every
     /// variant of the stream, dimmed or not.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn filling_its_box(mut self) -> Self {
         self.fills_box = true;
         self
@@ -1862,7 +1862,7 @@ struct ImageRenderCache {
 }
 
 impl ImageRenderCache {
-    #[cfg(all(test, feature = "terminal-images"))]
+    #[cfg(all(test, feature = "terminal-core-images"))]
     fn remove_unattempted_native_images(&mut self) {
         for index in (0..self.entries.len()).rev() {
             let EncodedProtocol::CompressedKitty(image) = &*self.entries[index].protocol else {
@@ -1884,7 +1884,7 @@ impl ImageRenderCache {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn remove_kitty_images(&mut self, ids: &[u32]) {
         for index in (0..self.entries.len()).rev() {
             if matches!(&*self.entries[index].protocol,
@@ -1895,7 +1895,7 @@ impl ImageRenderCache {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn remove_unowned_native_images(&mut self) {
         for index in (0..self.entries.len()).rev() {
             let EncodedProtocol::CompressedKitty(image) = &*self.entries[index].protocol else {
@@ -2000,7 +2000,7 @@ impl ImageRenderCache {
         // Per-cell senders can have hundreds of tiny encodes in one visible scene. The byte
         // budget below still bounds large images; this cap only bounds cache metadata.
         const MAX_ENTRIES: usize = 4096;
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         if let EncodedProtocol::CompressedKitty(image) = &*protocol {
             let _ = image.upload.cache_key.set((image.id, key));
         }
@@ -2047,10 +2047,10 @@ impl ImageRenderCache {
         }
 
         self.insertions += 1;
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         let shares_host_image = matches!(retention, CacheRetention::LatestOnly)
             && matches!(*protocol, EncodedProtocol::CompressedKitty(_));
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let shares_host_image = false;
         self.entries.push(CacheEntry {
             stream_key,
@@ -2281,9 +2281,9 @@ impl AsyncEncoder {
 
         loop {
             inner.cache.evict_expired(Instant::now());
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             shared_frame::trim_idle_pool();
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             crate::backend::file_frame::reap_host_links();
             let queued_count = inner.queue.len();
             for _ in 0..queued_count {
@@ -2344,7 +2344,7 @@ impl AsyncEncoder {
         wake_for_ready_protocol();
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn release_closed_terminals(&self) {
         let Ok(mut inner) = self.inner.lock() else {
             return;
@@ -2421,7 +2421,7 @@ fn wake_for_ready_protocol() {
 
 static ENCODER: OnceLock<Arc<AsyncEncoder>> = OnceLock::new();
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn release_closed_terminal_images() {
     if let Some(encoder) = ENCODER.get() {
         encoder.release_closed_terminals();
@@ -2459,14 +2459,14 @@ fn async_encoder() -> &'static Arc<AsyncEncoder> {
 /// tenths. What the trade turns on is how much bigger the source is: a window drawn at twice the
 /// cell resolution is worth passing on whole, while a twelve-megapixel photograph shown in a corner
 /// would mean transmitting all of it for the host to discard almost all of it.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 const HOST_SCALE_MAX_OVERSAMPLE: u32 = 2;
 
 /// Whether the host can be left to scale this image into its cell box.
 ///
 /// Only for the fits that mean "the whole picture, shrunk to taste": a crop has to choose which
 /// pixels to keep, and choosing is not something the box dimensions can express.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn host_scales_into_cells(
     fit: ImageFit,
     image: &image::DynamicImage,
@@ -2836,12 +2836,12 @@ fn encode_request(request: &EncodeRequest) -> Option<EncodedProtocol> {
     let encode = |image: &image::DynamicImage, size| match key.resolved_protocol {
         ImageProtocol::Kitty => {
             let id = kitty_image_id(request);
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             {
                 CompressedKitty::new(image, size, id, key.z_index)
                     .map(EncodedProtocol::CompressedKitty)
             }
-            #[cfg(not(feature = "terminal-images"))]
+            #[cfg(not(feature = "terminal-core-images"))]
             {
                 EncodedProtocol::direct_kitty(image, size, id, host.tmux)
             }
@@ -2897,7 +2897,7 @@ fn encode_request(request: &EncodeRequest) -> Option<EncodedProtocol> {
     };
     let width = u32::from(size.width) * cell.0;
     let height = u32::from(size.height) * cell.1;
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     if key.resolved_protocol == ImageProtocol::Kitty
         && host_scales_into_cells(key.fit, source, width, height)
     {
@@ -2992,7 +2992,7 @@ fn resolve_protocol_async(
     encoder.resolve_miss(request, EncodeWait::Always)
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone)]
 pub(crate) struct TerminalImageRender {
     pub(crate) alive: Option<Arc<AtomicBool>>,
@@ -3000,7 +3000,7 @@ pub(crate) struct TerminalImageRender {
 }
 
 /// Record a terminal's images for a host that draws them, if this paints for one.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn record_terminal_images(
     f: &mut crate::render::Frame<'_>,
     owner: crate::core::node::NodeId,
@@ -3020,7 +3020,7 @@ pub(crate) fn record_terminal_images(
 }
 
 /// Upload a cell-aligned immutable file without decoding or allocating host shared memory.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_file_terminal_image(
     f: &mut crate::render::Frame<'_>,
@@ -3106,7 +3106,7 @@ pub(crate) fn draw_file_terminal_image(
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn render_terminal_protocol(
     protocol: &EncodedProtocol,
     f: &mut crate::render::Frame<'_>,
@@ -3136,7 +3136,7 @@ fn render_terminal_protocol(
 /// Nothing is drawn while the stream's first encode is still running. After that, the last encoded
 /// frame remains visible until its replacement is ready, so a graphics-heavy terminal cannot blink
 /// between every producer frame. Returns whether the frame was given something to draw.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_encoded_image(
     f: &mut crate::render::Frame<'_>,
@@ -3157,7 +3157,7 @@ pub(crate) fn draw_encoded_image(
         w: area.width,
         h: area.height,
     };
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     if paint.capturing_images() {
         // The capture paints its half-block stand-ins from these pixels after the backdrop has
         // run, so they are dimmed here whatever the host protocol would be.
@@ -3238,7 +3238,7 @@ pub(crate) fn draw_encoded_image(
 ///
 /// `None` means this path does not apply - a capture, a non-Kitty host, placeholder rendering or a
 /// dimmed backdrop - and the caller draws the crop on its own instead.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_encoded_region(
     f: &mut crate::render::Frame<'_>,
@@ -3555,7 +3555,7 @@ mod tests {
 
     /// A mark must survive a buffer diff as one narrow cell, round-trip its index, and never match
     /// anything a widget draws, private-use icons included.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn capture_image_marks_are_one_cell_and_never_text() {
         use unicode_width::UnicodeWidthStr as _;
@@ -3584,7 +3584,7 @@ mod tests {
 
     /// A hole in the middle of a row must split it, and stacked holes must merge, so a placeholder
     /// walk never writes into a cell an overlay is about to own.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn overlay_rects_punch_holes_in_a_placeholder_row() {
         let hole = crate::render::layout::Rect {
@@ -3628,7 +3628,7 @@ mod tests {
 
     /// A placement with nowhere to draw must be found out before it is decoded, not after: the
     /// discovery is worth a whole frame of pipeline.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_placement_entirely_under_an_overlay_is_known_to_be_invisible() {
         let area = crate::render::layout::Rect {
@@ -3686,7 +3686,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_local_dialog_still_to_draw_is_a_hole_until_it_draws() {
         use crate::render::renderers::image_effects::PendingImageLayer;
@@ -3706,7 +3706,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn scoped_terminal_layer_holes_restore_the_frame_wide_occlusions() {
         let area = crate::render::layout::Rect::new(0, 0, 2, 1);
@@ -3729,7 +3729,7 @@ mod tests {
 
     /// Overlay columns stay writable so later paint can put text there; uncovered cells stay Skip
     /// so the first-cell walk is the only thing that draws them.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_kitty_row_does_not_skip_cells_under_an_opaque_overlay() {
         let kitty = CompressedKitty {
@@ -3828,7 +3828,7 @@ mod tests {
     /// frame over as it arrived - so the case that has to stay on the cheap side is a window drawn
     /// at some multiple of the cell resolution, which is what any program asking the terminal how
     /// big a cell is will produce.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_frame_near_its_box_is_scaled_by_the_host_and_a_far_larger_one_here() {
         fn image(width: u32, height: u32) -> image::DynamicImage {
@@ -3918,7 +3918,7 @@ mod tests {
 
     /// A Kitty placement whose top row is above the screen starts its first visible row at image
     /// row one, and draws nothing outside the clip.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn clipped_kitty_placeholders_name_the_rows_they_show() {
         let image = image::DynamicImage::ImageRgba8(image::RgbaImage::new(40, 60));
@@ -4378,7 +4378,7 @@ mod tests {
 
     /// A terminal stream keeps one host image id across frames, so the dimmed variant needs its
     /// own: transmitting it under the shared id would overwrite the undimmed pixels on the host.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_dimmed_terminal_stream_gets_its_own_kitty_image() {
         let mask = Arc::new(BackdropMask {
@@ -4535,7 +4535,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn kitty_protocol(sent: bool) -> Arc<EncodedProtocol> {
         let encoded = CompressedKitty::new(
             &image::DynamicImage::new_rgba8(1, 1),
@@ -4565,7 +4565,7 @@ mod tests {
         Arc::new(EncodedProtocol::CompressedKitty(encoded))
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn returning_to_earlier_terminal_pixels_sends_them_again() {
         let (green, blue) = (key(10), key(11));
@@ -4629,7 +4629,7 @@ mod tests {
         assert!(cache.get(&dimmed).is_some());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn discarded_frame_keeps_its_kitty_upload_pending() {
         let encoded = CompressedKitty::new(
@@ -4668,7 +4668,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn clipped_upload_moves_before_the_first_surviving_placeholder() {
         begin_kitty_frame();
@@ -4707,7 +4707,7 @@ mod tests {
         assert!(!encoded.transmission_pending());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_relocated_upload_is_not_sent_again_at_its_original_cell() {
         begin_kitty_frame();
@@ -4737,7 +4737,7 @@ mod tests {
         begin_kitty_frame();
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn queued_upload_survives_cache_eviction_until_host_write() {
         begin_kitty_frame();
@@ -4770,7 +4770,7 @@ mod tests {
         assert!(upload.upgrade().is_none());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn next_frame_releases_discarded_uploads() {
         begin_kitty_frame();
@@ -4789,11 +4789,11 @@ mod tests {
         assert!(upload.upgrade().is_none());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[derive(Clone, Default)]
     struct GraphicsOutput(std::rc::Rc<RefCell<Vec<u8>>>);
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     impl std::io::Write for GraphicsOutput {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             self.0.borrow_mut().extend_from_slice(bytes);
@@ -4804,7 +4804,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn paint_terminal_scene(
         screen: &mut crate::widgets::TerminalScreen,
         frame: &mut crate::backend::terminal::Terminal<crate::backend::terminal::TestBackend>,
@@ -4877,7 +4877,7 @@ mod tests {
         String::from_utf8(output.0.borrow()[before..].to_vec()).unwrap()
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn evict_terminal_scene_encodes(screen: &mut crate::widgets::TerminalScreen, size: (u16, u16)) {
         use std::hash::{Hash, Hasher};
         let snapshot = screen.render_snapshot();
@@ -4909,7 +4909,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn yazi_per_cell_stream_keeps_all_592_cells_and_is_quiet_on_repaint() {
         use crate::widgets::{TerminalCellSize, TerminalScreen};
@@ -4966,7 +4966,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn an_image_placed_again_after_leaving_the_host_scene_uploads_again() {
         use crate::widgets::{TerminalCellSize, TerminalScreen};
@@ -5010,7 +5010,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn changing_one_source_pixel_only_uploads_its_composed_tile() {
         use crate::widgets::{TerminalCellSize, TerminalScreen};
@@ -5050,7 +5050,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn ordinary_kitty_planes_preserve_text_and_cleanup_on_the_next_frame() {
         use crate::backend::terminal::Backend;
@@ -5109,7 +5109,7 @@ mod tests {
         assert!(output.find("a=T").unwrap() < output.find("a=p,").unwrap());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn composed_placements_survive_text_updates_and_retire_overwritten_anchors() {
         use crate::backend::terminal::Backend;
@@ -5164,7 +5164,7 @@ mod tests {
         assert!(!wire.contains("a=p,"));
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn composed_partial_repaints_preserve_untouched_rows_and_span_ids() {
         use crate::backend::terminal::Backend;
@@ -5229,7 +5229,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn composed_partial_repaint_splits_only_the_damaged_span() {
         use crate::backend::terminal::Backend;
@@ -5299,7 +5299,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn composed_partial_upload_restores_unpainted_rows_after_replacing_the_image_id() {
         use crate::backend::terminal::Backend;
@@ -5367,7 +5367,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn discarded_placement_cleanup_is_retried_after_recovery() {
         use crate::backend::terminal::Backend;
@@ -5408,7 +5408,7 @@ mod tests {
         assert_eq!(cleanup.matches("a=d,").count(), 1);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn buffered_upload_survives_discarded_flush_and_retransmits_after_recovery() {
         use crate::backend::terminal::Backend;
@@ -5449,7 +5449,7 @@ mod tests {
         assert!(!encoded.transmission_pending());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn retry_consumed_media(encoded: CompressedKitty, pixels: &[u8]) {
         use crate::backend::terminal::Backend;
 
@@ -5550,7 +5550,7 @@ mod tests {
         assert_eq!(state.pixels, vec![pixels.to_vec(), pixels.to_vec()]);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn auto_flushed_temporary_file_upload_retries_after_host_consumption() {
         use std::io::Write as _;
@@ -5571,7 +5571,7 @@ mod tests {
         retry_consumed_media(encoded, &pixels);
     }
 
-    #[cfg(all(feature = "terminal-images", target_os = "linux"))]
+    #[cfg(all(feature = "terminal-core-images", target_os = "linux"))]
     #[test]
     fn auto_flushed_shared_memory_upload_retries_after_host_consumption() {
         let pixels = [1, 2, 3, 255];
@@ -5596,7 +5596,7 @@ mod tests {
         retry_consumed_media(encoded, &pixels);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn buffered_upload_survives_failed_flush() {
         use crate::backend::terminal::Backend;
@@ -5636,7 +5636,7 @@ mod tests {
         assert!(encoded.transmission_pending());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn failed_host_write_keeps_the_upload_pending() {
         struct Reject;
@@ -5674,7 +5674,7 @@ mod tests {
         assert!(encoded.transmission_pending());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn host_write_acknowledges_the_payload_not_a_reused_image_id() {
         let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
@@ -5718,7 +5718,7 @@ mod tests {
         assert!(newer.transmission_pending());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn raw_file_upload_names_an_immutable_host_link() {
         use crate::backend::file_frame::FilePixels;
@@ -5754,7 +5754,7 @@ mod tests {
         crate::backend::file_frame::reap_host_links();
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn terminal_kitty_image_id_stays_stable_across_frames() {
         assert_eq!(
@@ -5763,7 +5763,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn terminal_kitty_image_id_is_isolated_per_stream() {
         assert_ne!(
@@ -5772,7 +5772,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn terminal_kitty_frame_can_encode_without_worker_round_trip() {
         let encoder = AsyncEncoder::default();
@@ -5788,7 +5788,7 @@ mod tests {
         assert!(encoder.cache_get(&key).is_some());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn terminal_kitty_encoding_preserves_the_child_z_index() {
         let mut request = request(7, 10);
@@ -5812,7 +5812,7 @@ mod tests {
     /// A terminal placement is encoded onto the cells the pane laid it out on. The picture here
     /// was drawn for a cell shorter than the host's, so its pixels alone would round to six rows,
     /// and the host would fit it into a box two rows short of the placement.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_terminal_placement_is_encoded_onto_its_own_cells() {
         let font = image_support::capabilities().font_size();
@@ -5851,7 +5851,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn widget_kitty_image_id_remains_frame_specific() {
         let mut first = request(7, 10);
@@ -5875,7 +5875,7 @@ mod tests {
         assert_eq!(cache.total_estimated_bytes, 50);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn latest_only_cache_replaces_pending_work_before_presented_pixels() {
         let mut cache = ImageRenderCache::default();
@@ -5901,7 +5901,7 @@ mod tests {
         assert_eq!(cache.total_estimated_bytes, 40);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pending_compatible_frame_bootstraps_before_exact_frame_is_ready() {
         let mut cache = ImageRenderCache::default();
@@ -6035,7 +6035,7 @@ mod tests {
 
     /// Recoloring a large video frame outlasts the frame, so only the first one under a backdrop may
     /// hold up a paint.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_dimmed_stream_waits_only_for_its_first_frame() {
         let frame = |source_hash| {
@@ -6093,7 +6093,7 @@ mod tests {
     }
 
     /// Only the cells a later layer may overwrite get placements of their own.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn rows_split_into_cells_only_under_uncertain_layers() {
         let layers = [crate::render::layout::Rect::new(4, 1, 2, 1)];
@@ -6185,7 +6185,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn closing_a_terminal_releases_encodes_and_rejects_late_worker_results() {
         let encoder = AsyncEncoder::default();
         let alive = Arc::new(AtomicBool::new(true));
@@ -6270,7 +6270,7 @@ mod tests {
         assert_eq!(cell.fg, crate::render::style::Color::Rgb(0, 0, 8));
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn compressed_kitty_releases_transmission_after_host_write() {
         let image = image::DynamicImage::new_rgba8(400, 200);
@@ -6299,7 +6299,7 @@ mod tests {
         assert!(protocol.upload.transmit.lock().unwrap().is_none());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn compressed_kitty_transmits_before_switching_native_placeholders() {
         let image = image::DynamicImage::new_rgb8(10, 20);

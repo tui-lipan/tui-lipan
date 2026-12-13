@@ -700,7 +700,7 @@ impl NodeTree {
         refresh
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn live_terminal_geometry(
         &self,
     ) -> Vec<(NodeId, crate::style::Rect, usize, usize, usize)> {

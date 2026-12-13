@@ -362,9 +362,9 @@ fn captured_frame(
         }));
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     let images = captured_images(&mut cells, area.width, target.captured());
-    #[cfg(not(feature = "terminal-images"))]
+    #[cfg(not(feature = "terminal-core-images"))]
     let images = {
         let _ = target;
         Vec::new()
@@ -423,7 +423,7 @@ pub(crate) fn frame_cursor(
 /// A cell still holding an image's marker shows that image and any markers it retained beneath
 /// translucent pixels. Later text or surfaces replace the marker and hide the entire stack.
 /// Visible layers get half-block approximations in draw order; fully hidden images are dropped.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn captured_images(
     cells: &mut [CapturedCell],
     width: u16,
@@ -487,7 +487,7 @@ fn captured_images(
 }
 
 /// Follow only markers actually covered by this image, so later UI surfaces still occlude panes.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn show_capture_layers(
     images: &mut [crate::capture::CapturedImage],
     drawn: &[super::renderers::image::CaptureImageDraw],

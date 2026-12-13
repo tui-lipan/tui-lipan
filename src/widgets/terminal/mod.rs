@@ -8,14 +8,14 @@ mod drag_and_drop;
 mod events;
 #[cfg(feature = "terminal-ghostty")]
 mod ghostty;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod graphics;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod graphics_media;
 mod keys;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod media_work;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use media_work::{TerminalMediaWork, TerminalPreparedInput};
 mod history_read;
 pub use history_read::{
@@ -26,14 +26,14 @@ mod layout;
 mod mod_private;
 mod node;
 mod osc;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod output;
 mod pointer;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod relay_edit;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod zlib_bands;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use output::{
     GraphicsDependency, TerminalImmutableFile, TerminalOutputClass, TerminalOutputMedia,
     TerminalOutputTransaction,
@@ -68,18 +68,18 @@ pub use events::{
     TerminalPasteShortcutBehavior, TerminalPathFilter, encode_mouse_event, encode_paste,
     focus_sequences, mouse_event_to_bytes, paste_sequences, terminal_selection_text,
 };
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use graphics::{
     ImagePlacementIdentity, ImagePlacementKey, ImageSourceKey, ImageSourceRevision, TerminalImage,
     TerminalImageCrop, TerminalImagePlacement,
 };
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) use graphics::{
     PLACEHOLDER as KITTY_PLACEHOLDER, composite_terminal_images, crop_for_visible_cells,
     diacritic as kitty_diacritic, image_cell_has_pixels, image_cell_is_opaque, image_covers_cell,
     terminal_images_use_placements, unoccluded_terminal_images,
 };
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use graphics_media::{GraphicsMediaPolicy, GraphicsRelayPolicy};
 pub use keys::{
     KittyKeyboardFlags, ModifyOtherKeys, TerminalKeyEncoder, TerminalKeyModes, key_event_to_bytes,
@@ -174,7 +174,7 @@ impl Default for Terminal {
             total_scrollback_rows: 0,
             mouse_mode: MouseModeState::default(),
             key_modes: TerminalKeyModes::default(),
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             images: Arc::from([]),
             paste_shortcut_behavior: TerminalPasteShortcutBehavior::Forward,
             selection: None,
@@ -353,7 +353,7 @@ impl Terminal {
         self.total_scrollback_rows = snapshot.total_scrollback_rows;
         self.mouse_mode = snapshot.mouse_mode;
         self.key_modes = snapshot.key_modes;
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             self.images = snapshot.images;
         }

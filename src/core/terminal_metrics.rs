@@ -12,7 +12,7 @@ use crate::widgets::{GraphicsDamage, TerminalDamage, TerminalMutation};
 /// counted separately; inspect an outgoing-wire trace when measuring partially written failures.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct TerminalGraphicsMetrics {

@@ -171,7 +171,7 @@ impl PathStyle {
 /// directory to start it in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct ProgramResume {
