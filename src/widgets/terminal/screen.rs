@@ -2679,7 +2679,7 @@ impl TerminalScreen {
             let replay = self.replay_context();
             with_engine!(&self.engine, engine => {
                 replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
-                replay::write_cursor(engine, writer, replay.rows, replay.cols)?;
+                replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
                 write_modes(engine, writer)
             })
         });
@@ -3623,8 +3623,9 @@ impl TerminalScreen {
             rows: self.rows,
             cols: self.cols,
         };
+        let visible = !self.engine.alt_screen();
         with_engine!(&mut self.engine, engine => {
-            engine.with_primary_screen(|engine| replay.write_primary_replay(engine, writer))
+            engine.with_primary_screen(|engine| replay.write_primary_replay(engine, writer, visible))
         })
     }
 }
@@ -3643,6 +3644,7 @@ impl ReplayContext<'_> {
         &self,
         engine: &E,
         writer: &mut W,
+        visible: bool,
     ) -> io::Result<()> {
         writer.write_all(b"\x1bc")?;
         // RIS clears both pointer stacks. Seed the inactive stack before restoring primary
@@ -3653,7 +3655,7 @@ impl ReplayContext<'_> {
         #[cfg(feature = "terminal-images")]
         self.graphics.write_replay_transmissions(writer)?;
         self.write_active_grid_repaint(engine, writer, true, Some(false))?;
-        replay::write_cursor(engine, writer, self.rows, self.cols)?;
+        replay::write_cursor(engine, writer, self.rows, self.cols, visible)?;
         write_title(engine, writer)?;
         self.pointer.write_stack(writer, false)?;
         write_modes(engine, writer)

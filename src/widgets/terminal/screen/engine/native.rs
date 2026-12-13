@@ -49,6 +49,18 @@ impl LinkRead for Rc<str> {
     }
 }
 
+impl Cell {
+    fn cursor_pen(&self) -> CursorTemplate<Rc<str>> {
+        CursorTemplate {
+            fg: self.fg(),
+            bg: self.bg(),
+            attrs: self.attrs(),
+            underline_color: self.underline_color(),
+            hyperlink: self.hyperlink(),
+        }
+    }
+}
+
 impl CellRead for Cell {
     type Link = Rc<str>;
     fn ch(&self) -> char {
@@ -132,6 +144,13 @@ struct SavedCursor {
     pen: Cell,
     charsets: [bool; 4],
     charset: usize,
+}
+
+impl SavedCursor {
+    fn pending_wrap(&self, cols: usize) -> bool {
+        // A backtab can leave the pending advance away from the margin.
+        self.wrapped && (self.cols == cols || self.x + 1 >= cols)
+    }
 }
 
 struct Screen {
@@ -545,15 +564,29 @@ impl TerminalEngine for NativeEngine {
         self.state.cursor_color
     }
     fn cursor_template(&self) -> CursorTemplate<Self::Link> {
-        let c = &self.state.screen.pen;
-        CursorTemplate {
-            fg: c.fg(),
-            bg: c.bg(),
-            attrs: c.attrs(),
-            underline_color: c.underline_color(),
-            hyperlink: c.hyperlink(),
-        }
+        self.state.screen.pen.cursor_pen()
     }
+
+    fn replay_state(&self) -> Option<ReplayState<Self::Link>> {
+        let s = &self.state;
+        let saved = &s.screen.saved;
+        Some(ReplayState {
+            saved: (saved.cols != 0).then(|| ReplayPosition {
+                point: GridPoint {
+                    line: saved.y as i32,
+                    column: saved.x,
+                },
+                pen: saved.pen.cursor_pen(),
+                pending_wrap: saved.pending_wrap(s.screen.grid.cols),
+            }),
+            pending_wrap: s.screen.grid.pending_wrap,
+            insert: s.insert,
+            newline: s.newline,
+            origin: s.origin,
+            margins: s.top..s.bottom,
+        })
+    }
+
     fn title(&self) -> Option<String> {
         self.state.title.clone()
     }
