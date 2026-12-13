@@ -249,9 +249,8 @@ impl State {
                 }
             }
             self.last = Some(char::from(bytes[len - 1]));
-            let g = &mut self.screen.grid;
-            g.pending_wrap = x + len == g.cols;
-            g.x = x + len - usize::from(g.pending_wrap);
+            self.screen.grid.x = x + len - 1;
+            self.advance();
             self.damage(y, x, x + len - 1);
             bytes = &bytes[len..];
         }
@@ -322,6 +321,9 @@ impl State {
     fn advance(&mut self) {
         let grid = &mut self.screen.grid;
         if grid.x + 1 == grid.cols {
+            // Overwriting the last cell removes its old continuation.
+            // Only a subsequent autowrap can join the rows again.
+            grid.set_wrapped(grid.y, false);
             grid.pending_wrap = true;
         } else {
             grid.x += 1;
