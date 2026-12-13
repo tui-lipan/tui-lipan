@@ -43,13 +43,22 @@ impl DragAndDropCapture {
             return Vec::new();
         }
         let mut replies = Vec::new();
-        for (index, &byte) in bytes.iter().enumerate() {
+        let mut index = 0;
+        while index < bytes.len() {
+            if !self.after_escape && self.scanner.at_ground() {
+                let Some(skip) = memchr::memchr(0x1b, &bytes[index..]) else {
+                    break;
+                };
+                index += skip;
+            }
+            let byte = bytes[index];
+            index += 1;
             let reset = self.after_escape && byte == b'c';
             self.after_escape = byte == 0x1b && !self.scanner.in_escape_code();
             if let Some(body) = self.scanner.step(byte) {
                 for tagged in self.decoder.push_body(&body) {
                     if let Some(reply) = self.apply(tagged) {
-                        replies.push((index + 1, reply));
+                        replies.push((index, reply));
                     }
                 }
             } else if reset {
@@ -154,6 +163,32 @@ mod tests {
         let mut bytes = Vec::new();
         command.encode(client_id, &mut bytes);
         screen.process_bytes(&bytes);
+    }
+
+    #[test]
+    fn skipping_plain_output_preserves_query_offsets_at_every_split() {
+        let mut bytes = b"abc".repeat(90);
+        bytes.extend_from_slice(b"\x1b[32mtext\x1b[0m\x1bPqdata\x1b\\\x1b]72;t=q:i=5\x1b\\");
+        let first = bytes.len();
+        bytes.extend_from_slice(b"\x1bc\x1b]0;title\x07text\x1b]72;t=q:i=6\x07");
+        let second = bytes.len();
+        bytes.extend_from_slice(b"tail");
+        for split in 0..=bytes.len() {
+            let mut capture = super::DragAndDropCapture::default();
+            capture.set_enabled(true);
+            let mut replies = capture.scan(&bytes[..split]);
+            replies.extend(
+                capture
+                    .scan(&bytes[split..])
+                    .into_iter()
+                    .map(|(i, r)| (i + split, r)),
+            );
+            assert_eq!(
+                replies.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+                [first, second],
+                "split {split}"
+            );
+        }
     }
 
     #[test]

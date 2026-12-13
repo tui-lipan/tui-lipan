@@ -584,9 +584,11 @@ impl GraphicsScanner {
     /// A chunk ending on a bare `ESC` is never plain: the `_` that would make it a graphics
     /// introducer is in the next chunk, and taking this path would leave the scanner unaware.
     pub(super) fn is_plain(&self, bytes: &[u8]) -> bool {
+        static INTRODUCER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+            std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\x1b_"));
         self.state == ScanState::Ground
             && bytes.last() != Some(&0x1b)
-            && !bytes.windows(2).any(|pair| pair == b"\x1b_")
+            && INTRODUCER.find(bytes).is_none()
     }
 
     /// Split `bytes`, in order.

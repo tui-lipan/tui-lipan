@@ -362,6 +362,13 @@ enum ScanState {
 const MAX_BODY: usize = MAX_PAYLOAD + 512;
 
 impl OscScanner {
+    /// Only Ground can skip bytes up to the next ESC. A partial prefix
+    /// or a string belonging to another protocol still needs framing.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn at_ground(&self) -> bool {
+        self.state == ScanState::Ground
+    }
+
     /// A scanner for a terminal's input, which skips the contents of bracketed pastes.
     pub fn for_terminal_input() -> Self {
         Self {
