@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 use web_time::Instant;
 
 use chrono::{DateTime, Local, Timelike, Utc};
-use nucleo::pattern::{CaseMatching, Normalization};
+use nucleo_matcher::pattern::{CaseMatching, Normalization};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::FocusPolicy;

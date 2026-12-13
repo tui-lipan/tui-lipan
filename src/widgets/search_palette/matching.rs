@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
-use nucleo::Utf32String;
-use nucleo::pattern::{CaseMatching, Normalization};
+use nucleo_matcher::Utf32String;
+use nucleo_matcher::pattern::{CaseMatching, Normalization};
 
 use super::{SearchItem, SearchMatchMode};
 #[cfg(not(target_arch = "wasm32"))]
@@ -205,7 +205,7 @@ fn match_items_fuzzy(
 /// together, per field, so a real substring/prefix match always outranks a
 /// fuzzy one and weak scattered fuzzy matches are rejected.
 mod hybrid {
-    use nucleo::pattern::CaseMatching;
+    use nucleo_matcher::pattern::CaseMatching;
 
     use super::{SearchEntry, SearchResult};
 
@@ -449,8 +449,8 @@ mod hybrid {
         case_matching: CaseMatching,
         matcher: &mut FuzzyMatcher,
     ) -> Option<(u32, Vec<u32>)> {
-        use nucleo::Utf32String;
-        use nucleo::pattern::Normalization;
+        use nucleo_matcher::Utf32String;
+        use nucleo_matcher::pattern::Normalization;
 
         let haystack_utf32 = Utf32String::from(haystack);
         let mut hits = Vec::new();
@@ -797,7 +797,7 @@ mod hybrid {
 
 #[cfg(test)]
 mod tests {
-    use nucleo::pattern::{CaseMatching, Normalization};
+    use nucleo_matcher::pattern::{CaseMatching, Normalization};
 
     use super::{SearchEntry, SearchItem, SearchMatchMode, all_item_results, match_items};
     use crate::widgets::search_palette::ItemDescription;
