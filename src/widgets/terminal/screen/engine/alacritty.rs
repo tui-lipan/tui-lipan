@@ -25,13 +25,13 @@ use alacritty_terminal::term::cell::{
 use alacritty_terminal::term::{
     ClipboardType as TermClipboardType, Config as TermConfig, Term, TermDamage, TermMode,
 };
-use alacritty_terminal::vte::Parser as SemanticVteParser;
 use alacritty_terminal::vte::ansi::Processor as VteProcessor;
 use alacritty_terminal::vte::ansi::Timeout as _;
 use alacritty_terminal::vte::ansi::{
     Color as TermColor, CursorShape as TermCursorShape, CursorStyle as TermCursorStyle,
     NamedColor as TermNamedColor, Rgb as TermRgb,
 };
+use vte::Parser as SemanticVteParser;
 
 use super::super::super::damage::{DamageAccumulator, TerminalDamage};
 use super::super::{
@@ -129,23 +129,7 @@ impl ResponseCapture {
     /// `0..16` themed ANSI, `16..256` the standard 256-color cube/grayscale
     /// ramp, `256` foreground, `257`/`268` background, others foreground-ish.
     fn resolve_query_color(&self, index: usize) -> TermRgb {
-        use crate::style::Color as UiColor;
-        let palette = self.palette.borrow();
-        let standard = |i: usize| UiColor::Indexed(i as u8).to_rgb().unwrap_or((0, 0, 0));
-        let (r, g, b) = match index {
-            0..=15 => palette.ansi[index]
-                .to_rgb()
-                .unwrap_or_else(|| standard(index)),
-            16..=255 => standard(index),
-            257 | 268 => palette
-                .background
-                .and_then(UiColor::to_rgb)
-                .unwrap_or((0, 0, 0)),
-            _ => palette
-                .foreground
-                .and_then(UiColor::to_rgb)
-                .unwrap_or((255, 255, 255)),
-        };
+        let (r, g, b) = super::query_color(&self.palette.borrow(), index);
         TermRgb { r, g, b }
     }
 }

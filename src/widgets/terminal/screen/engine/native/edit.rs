@@ -1,0 +1,380 @@
+//! Editing is confined to live rows. All scrolls go through one eviction path.
+use super::*;
+use unicode_width::UnicodeWidthChar;
+
+impl State {
+    fn damage(&mut self, y: usize, left: usize, right: usize) {
+        let grid = &self.screen.grid;
+        self.step.grid_mutated = true;
+        self.damage.add_row(y + grid.offset, left, right, grid.rows);
+    }
+
+    pub(super) fn scroll(&mut self, top: usize, bottom: usize, n: usize, up: bool) {
+        if top >= bottom || n == 0 {
+            return;
+        }
+        let blank = self.blank();
+        let grid = &mut self.screen.grid;
+        let n = n.min(bottom - top);
+        if up {
+            let lost = grid.scroll_up(top, bottom, n, &blank);
+            if !self.flags.contains(ModeFlags::ALT_SCREEN) {
+                self.step.evicted += lost;
+            }
+        } else {
+            grid.scroll_down(top, bottom, n, &blank);
+        }
+        self.step.grid_mutated = true;
+        if top == 0 || grid.offset != 0 {
+            self.damage.mark_full();
+        } else {
+            for y in top..bottom {
+                self.damage.add_row(y, 0, grid.cols - 1, grid.rows);
+            }
+        }
+    }
+
+    pub(super) fn index(&mut self, down: bool) {
+        let grid = &mut self.screen.grid;
+        if down && grid.y + 1 == self.bottom || !down && grid.y == self.top {
+            self.scroll(self.top, self.bottom, 1, down);
+        } else if down {
+            grid.y = (grid.y + 1).min(grid.rows - 1);
+        } else {
+            grid.y = grid.y.saturating_sub(1);
+        }
+    }
+
+    pub(super) fn position(&mut self, row: usize, col: usize) {
+        let grid = &mut self.screen.grid;
+        grid.y = if self.origin {
+            (self.top + row).min(self.bottom - 1)
+        } else {
+            row.min(grid.rows - 1)
+        };
+        grid.x = col.min(grid.cols - 1);
+        grid.pending_wrap = false;
+    }
+
+    pub(super) fn relative(&mut self, dy: isize, dx: isize) {
+        let grid = &mut self.screen.grid;
+        let top = if grid.y >= self.top { self.top } else { 0 };
+        let bottom = if grid.y < self.bottom {
+            self.bottom
+        } else {
+            grid.rows
+        };
+        grid.y = grid.y.saturating_add_signed(dy).clamp(top, bottom - 1);
+        grid.x = grid.x.saturating_add_signed(dx).min(grid.cols - 1);
+        grid.pending_wrap = false;
+    }
+
+    fn wrap(&mut self) {
+        if self.flags.contains(ModeFlags::LINE_WRAP) {
+            let g = &mut self.screen.grid;
+            g.set_wrapped(g.y, true);
+            g.x = 0;
+            g.pending_wrap = false;
+            let (y, x) = (g.y, g.cols - 1);
+            self.damage(y, x, x);
+            self.index(true);
+        }
+    }
+
+    pub(super) fn tab(&mut self, n: usize, forward: bool, write: bool) {
+        if write && self.screen.grid.pending_wrap {
+            self.wrap();
+            return;
+        }
+        let g = &mut self.screen.grid;
+        let old = g.x;
+        for _ in 0..n {
+            if forward {
+                if write && g.line(g.y)[g.x].c == ' ' {
+                    let x = g.x;
+                    g.line_mut(g.y)[x].c = '\t';
+                }
+                if g.x + 1 == g.cols {
+                    break;
+                }
+                g.x += 1;
+                while g.x + 1 < g.cols && !self.tabs[g.x] {
+                    g.x += 1;
+                }
+            } else {
+                if g.x == 0 {
+                    break;
+                }
+                g.x -= 1;
+                while g.x > 0 && !self.tabs[g.x] {
+                    g.x -= 1;
+                }
+            }
+        }
+        if write {
+            let (x, y) = (g.x, g.y);
+            self.damage(y, old, x);
+        }
+    }
+
+    fn combine(&mut self, c: char) {
+        let g = &mut self.screen.grid;
+        let y = g.y;
+        let mut x = if g.pending_wrap {
+            g.x
+        } else {
+            g.x.saturating_sub(1)
+        };
+        if g.line(y)[x].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
+            x = x.saturating_sub(1);
+        }
+        let cell = &mut g.line_mut(y)[x];
+        // An unstyled run often repeats the same accent. Share one
+        // immutable suffix, detaching if another mark is appended.
+        if cell.style.is_none() {
+            if self.accent.as_ref().is_none_or(|s| s.combining != [c]) {
+                self.accent = Some(Rc::new(Style {
+                    combining: vec![c],
+                    ..Style::default()
+                }));
+            }
+            cell.style.clone_from(&self.accent);
+        } else if let Some(style) = &mut cell.style {
+            Rc::make_mut(style).combining.push(c);
+        }
+        self.damage(y, x, x);
+    }
+
+    // A contiguous overwrite needs only one row lookup and one damage
+    // span. Fall back to the scalar path at either half of a wide glyph.
+    pub(super) fn print_ascii(&mut self, mut bytes: &[u8]) {
+        if self.insert || self.screen.charsets[self.screen.charset] {
+            for &b in bytes {
+                self.put(char::from(b));
+            }
+            return;
+        }
+        while !bytes.is_empty() {
+            let g = &mut self.screen.grid;
+            if g.pending_wrap {
+                self.put(char::from(bytes[0]));
+                bytes = &bytes[1..];
+                continue;
+            }
+            let (x, y) = (g.x, g.y);
+            let len = bytes.len().min(g.cols - x);
+            let dest = &mut g.line_mut(y)[x..x + len];
+            if dest[0].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
+                || dest[len - 1].attrs().contains(CellAttrs::WIDE_CHAR)
+            {
+                for &b in &bytes[..len] {
+                    self.put(char::from(b));
+                }
+            } else {
+                let pen = &self.screen.pen;
+                for (cell, &b) in dest.iter_mut().zip(bytes) {
+                    cell.c = char::from(b);
+                    cell.flags = pen.flags;
+                    cell.style.clone_from(&pen.style);
+                }
+                self.last = Some(char::from(bytes[len - 1]));
+                g.pending_wrap = x + len == g.cols;
+                g.x = x + len - usize::from(g.pending_wrap);
+                self.damage(y, x, x + len - 1);
+            }
+            bytes = &bytes[len..];
+        }
+    }
+
+    #[inline]
+    pub(super) fn put(&mut self, mut c: char) {
+        self.last = Some(c);
+        let mut width = if c.is_ascii() {
+            1
+        } else {
+            let Some(w) = c.width() else { return };
+            if w == 0 {
+                self.combine(c);
+                return;
+            }
+            w.min(2)
+        };
+        if self.screen.grid.pending_wrap {
+            self.wrap();
+        }
+        if self.screen.charsets[self.screen.charset] {
+            c = vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing.map(c);
+        }
+        if width == 2 && self.screen.grid.x + 1 == self.screen.grid.cols {
+            if self.screen.grid.cols == 1 {
+                width = 1;
+                c = char::REPLACEMENT_CHARACTER;
+            } else if self.flags.contains(ModeFlags::LINE_WRAP) {
+                self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
+                self.wrap();
+            } else {
+                self.screen.grid.pending_wrap = true;
+                return;
+            }
+        }
+        if self.insert {
+            self.shift(width, true);
+        }
+        if width == 2 {
+            self.write(c, CellAttrs::WIDE_CHAR);
+            self.screen.grid.x += 1;
+            self.write(' ', CellAttrs::WIDE_CHAR_SPACER);
+        } else {
+            self.write(c, CellAttrs::empty());
+        }
+        let grid = &mut self.screen.grid;
+        if grid.x + 1 == grid.cols {
+            grid.pending_wrap = true;
+        } else {
+            grid.x += 1;
+        }
+    }
+
+    #[inline]
+    fn write(&mut self, c: char, extra: CellAttrs) {
+        let grid = &mut self.screen.grid;
+        let (x, y) = (grid.x, grid.y);
+        let row = grid.line_mut(y);
+        let old = row[x].flags;
+        let mut left = x;
+        let mut right = x;
+        if old & CellAttrs::WIDE_CHAR.bits() != 0 && x + 1 < row.len() {
+            row[x + 1] = Cell::default();
+            right += 1;
+        }
+        if old & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
+            && x > 0
+            && extra != CellAttrs::WIDE_CHAR_SPACER
+        {
+            row[x - 1] = Cell::default();
+            left -= 1;
+        }
+        let pen = &self.screen.pen;
+        row[x] = Cell {
+            c,
+            flags: pen.flags | extra.bits(),
+            style: pen.style.clone(),
+        };
+        self.damage(y, left, right);
+    }
+
+    pub(super) fn shift(&mut self, n: usize, right: bool) {
+        let blank = self.blank();
+        let grid = &mut self.screen.grid;
+        let (x, y, end) = (grid.x, grid.y, grid.cols);
+        let n = n.min(end - x);
+        let row = grid.line_mut(y);
+        if right {
+            row[x..].rotate_right(n);
+            row[x..x + n].fill(blank);
+        } else {
+            row[x..].rotate_left(n);
+            row[end - n..].fill(blank);
+        }
+        // A shift can split a wide glyph at either boundary.
+        repair_wide(row);
+        grid.set_wrapped(y, false);
+        self.damage(y, x.saturating_sub(1), end - 1);
+    }
+
+    pub(super) fn erase(&mut self, y: usize, start: usize, end: usize) {
+        if start >= end {
+            return;
+        }
+        let blank = self.blank();
+        let grid = &mut self.screen.grid;
+        let row = grid.line_mut(y);
+        let start = if row[start].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
+            start.saturating_sub(1)
+        } else {
+            start
+        };
+        let end = if end < row.len() && row[end - 1].attrs().contains(CellAttrs::WIDE_CHAR) {
+            end + 1
+        } else {
+            end
+        };
+        row[start..end].fill(blank);
+        if end == grid.cols {
+            grid.set_wrapped(y, false);
+        }
+        self.damage(y, start, end - 1);
+    }
+
+    pub(super) fn clear(&mut self, mode: u16) {
+        let grid = &mut self.screen.grid;
+        let (x, y, cols, rows) = (grid.x, grid.y, grid.cols, grid.rows);
+        match mode {
+            0 => {
+                self.erase(y, x, cols);
+                for i in y + 1..rows {
+                    self.erase(i, 0, cols);
+                }
+            }
+            1 => {
+                for i in 0..y {
+                    self.erase(i, 0, cols);
+                }
+                self.erase(y, 0, x + 1);
+            }
+            2 => {
+                let count = if self.flags.contains(ModeFlags::ALT_SCREEN) {
+                    0
+                } else {
+                    (0..rows)
+                        .rfind(|&i| grid.line(i).iter().any(|c| !c.is_empty()))
+                        .map_or(0, |i| i + 1)
+                };
+                self.scroll(0, rows, count, true);
+                for i in 0..rows - count {
+                    self.erase(i, 0, cols);
+                }
+            }
+            3 => {
+                self.step.evicted += grid.clear_history();
+                self.step.grid_mutated = true;
+                self.damage.mark_full();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn save(&mut self) {
+        let s = &mut self.screen;
+        s.saved = SavedCursor {
+            x: s.grid.x,
+            y: s.grid.y,
+            wrapped: s.grid.pending_wrap,
+            pen: s.pen.clone(),
+            charset: s.charset,
+            charsets: s.charsets,
+        };
+    }
+    pub(super) fn restore(&mut self) {
+        let s = &mut self.screen;
+        s.grid.x = s.saved.x.min(s.grid.cols - 1);
+        s.grid.y = s.saved.y.min(s.grid.rows - 1);
+        s.grid.pending_wrap = s.saved.wrapped && s.grid.x + 1 == s.grid.cols;
+        s.pen = s.saved.pen.clone();
+        s.charset = s.saved.charset;
+        s.charsets = s.saved.charsets;
+    }
+}
+
+fn repair_wide(row: &mut [Cell]) {
+    for i in 0..row.len() {
+        let flags = row[i].attrs();
+        if (flags.contains(CellAttrs::WIDE_CHAR)
+            && (i + 1 == row.len() || !row[i + 1].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)))
+            || (flags.contains(CellAttrs::WIDE_CHAR_SPACER)
+                && (i == 0 || !row[i - 1].attrs().contains(CellAttrs::WIDE_CHAR)))
+        {
+            row[i] = Cell::default();
+        }
+    }
+}

@@ -1,0 +1,518 @@
+//! Only the live rows are edited. Scrolling recycles their buffers while
+//! appending text and non-default style runs to a separate history ring.
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
+
+mod reflow;
+
+pub(super) struct Grid {
+    pub(super) rows: usize,
+    pub(super) cols: usize,
+    pub(super) x: usize,
+    pub(super) y: usize,
+    pub(super) pending_wrap: bool,
+    pub(super) offset: usize,
+    limit: usize,
+    live: VecDeque<Line>,
+    history: VecDeque<Saved>,
+    // The full line that the newest record (or its patch) refers to.
+    // A miss swaps out the predictor and reuses its buffer for the next
+    // blank live row. Invalidate it on any other change to the back.
+    predictor: Option<Line>,
+}
+
+struct Line {
+    cells: Vec<Cell>,
+    wrapped: bool,
+}
+
+impl Line {
+    fn new(cols: usize) -> Self {
+        Self {
+            cells: vec![Cell::default(); cols],
+            wrapped: false,
+        }
+    }
+
+    fn erase(&mut self, blank: &Cell) {
+        self.cells.fill(blank.clone());
+        self.wrapped = false;
+    }
+}
+
+// One scalar per column including wide spacers. All column bounds fit
+// u16 because the public dimensions are u16, including an exclusive end.
+#[derive(Default)]
+struct Saved {
+    data: Content,
+    used: u16,
+    wrapped: bool,
+}
+
+// Keep edits inline so a line differing only in a counter, timestamp
+// or other short field does not own any heap allocation. Patches always
+// refer directly to the base record, never another patch.
+enum Content {
+    Full(Record),
+    Patch { base: Rc<Record>, edits: Edits },
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Self::Full(Record::default())
+    }
+}
+
+// Six column/value pairs fit beside the base pointer without making
+// a patch larger than a full record. Column u16::MAX is never addressable.
+#[derive(Clone, Copy)]
+struct Edits {
+    columns: [u16; 6],
+    chars: [char; 6],
+}
+const NO_EDITS: Edits = Edits {
+    columns: [u16::MAX; 6],
+    chars: [' '; 6],
+};
+
+#[derive(Default)]
+struct Record {
+    text: String,
+    runs: Vec<Run>,
+}
+
+struct Run {
+    style: Option<Rc<Style>>,
+    start: u16,
+    end: u16,
+    flags: u16,
+}
+
+// Single-column grids cannot fit a wide glyph. Keep its two cell
+// positions as a replacement character and a blank, as on Alacritty.
+fn narrow(cell: &mut Cell) {
+    if cell.flags & CellAttrs::WIDE_CHAR.bits() != 0 {
+        cell.c = char::REPLACEMENT_CHARACTER;
+    }
+    cell.flags &=
+        !(CellAttrs::WIDE_CHAR | CellAttrs::WIDE_CHAR_SPACER | CellAttrs::LEADING_WIDE_CHAR_SPACER)
+            .bits();
+}
+
+fn used_columns(cells: &[Cell]) -> usize {
+    cells
+        .iter()
+        .rposition(|cell| cell.c != ' ' || cell.flags != 0 || cell.style.is_some())
+        .map_or(0, |i| i + 1)
+}
+
+impl Record {
+    fn write(&mut self, cells: &[Cell]) {
+        let used = cells.len();
+        self.text.clear();
+        self.runs.clear();
+        // Leave enough extra room for a Unicode status glyph in an ASCII log.
+        if used > 0 {
+            self.text.reserve(used + 3);
+        }
+        let mut start = 0;
+        while start < used {
+            let first = &cells[start];
+            let mut end = start;
+            for cell in &cells[start..used] {
+                if cell.flags != first.flags
+                    || cell.style.as_ref().map(Rc::as_ptr) != first.style.as_ref().map(Rc::as_ptr)
+                {
+                    break;
+                }
+                self.text.push(cell.c);
+                end += 1;
+            }
+            if first.flags != 0 || first.style.is_some() {
+                self.runs.push(Run {
+                    start: start as u16,
+                    end: end as u16,
+                    flags: first.flags,
+                    style: first.style.clone(),
+                });
+            }
+            start = end;
+        }
+    }
+
+    fn decode(&self, cols: usize) -> Line {
+        let mut line = Line::new(cols);
+        for run in &self.runs {
+            for cell in &mut line.cells[usize::from(run.start)..usize::from(run.end)] {
+                cell.style.clone_from(&run.style);
+                cell.flags = run.flags;
+            }
+        }
+        for (cell, c) in line.cells.iter_mut().zip(self.text.chars()) {
+            cell.c = c;
+        }
+        line
+    }
+}
+
+impl Saved {
+    fn write(&mut self, cells: &[Cell], wrapped: bool) {
+        self.write_trimmed(&cells[..used_columns(cells)], wrapped);
+    }
+
+    fn write_trimmed(&mut self, cells: &[Cell], wrapped: bool) {
+        self.used = cells.len() as u16;
+        self.wrapped = wrapped;
+        if !matches!(self.data, Content::Full(_)) {
+            self.data = Content::default();
+        }
+        if let Content::Full(data) = &mut self.data {
+            data.write(cells);
+        }
+    }
+
+    fn decode(&self, cols: usize) -> Line {
+        let mut line = match &self.data {
+            Content::Full(data) => data.decode(cols),
+            Content::Patch { base, edits } => {
+                let mut line = base.decode(cols);
+                for (col, c) in edits.columns.into_iter().zip(edits.chars) {
+                    if col == u16::MAX {
+                        break;
+                    }
+                    line.cells[usize::from(col)].c = c;
+                }
+                line
+            }
+        };
+        line.wrapped = self.wrapped;
+        line
+    }
+
+    fn patch(&mut self, old: &Line, new: &Line, used: usize) -> Option<Self> {
+        if used == 0 || usize::from(self.used) != used {
+            return None;
+        }
+        let mut edits = NO_EDITS;
+        let mut n = 0;
+        for (i, (a, b)) in old.cells[..used].iter().zip(&new.cells).enumerate() {
+            if a.flags != b.flags
+                || a.style.as_ref().map(Rc::as_ptr) != b.style.as_ref().map(Rc::as_ptr)
+            {
+                return None;
+            }
+            if a.c != b.c {
+                *edits.columns.get_mut(n)? = i as u16;
+                edits.chars[n] = b.c;
+                n += 1;
+            }
+        }
+        let base = match &mut self.data {
+            Content::Full(record) => {
+                let base = Rc::new(std::mem::take(record));
+                self.data = Content::Patch {
+                    base: base.clone(),
+                    edits: NO_EDITS,
+                };
+                base
+            }
+            Content::Patch { base, .. } => base.clone(),
+        };
+        Some(Self {
+            used: used as u16,
+            wrapped: new.wrapped,
+            data: Content::Patch { base, edits },
+        })
+    }
+}
+
+impl Grid {
+    pub(super) fn new(rows: usize, cols: usize, limit: usize) -> Self {
+        let rows = rows.max(1);
+        let cols = cols.max(1);
+        Self {
+            rows,
+            cols,
+            x: 0,
+            y: 0,
+            pending_wrap: false,
+            offset: 0,
+            limit,
+            live: (0..rows).map(|_| Line::new(cols)).collect(),
+            history: VecDeque::new(),
+            predictor: None,
+        }
+    }
+
+    pub(super) fn history_size(&self) -> usize {
+        self.history.len()
+    }
+
+    pub(super) fn row(&self, absolute: usize) -> Cow<'_, [Cell]> {
+        if let Some(row) = self.history.get(absolute) {
+            return Cow::Owned(row.decode(self.cols).cells);
+        }
+        Cow::Borrowed(self.line(absolute - self.history.len()))
+    }
+
+    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String) -> bool {
+        let Some(row) = self.history.get(absolute) else {
+            return false;
+        };
+        let (record, edits) = match &row.data {
+            Content::Full(data) => (data, &NO_EDITS),
+            Content::Patch { base, edits } => (base.as_ref(), edits),
+        };
+        // Redaction, spacers, combining glyphs and styled trailing blanks
+        // all use the same cell semantics as snapshots. Keep those on the
+        // existing path. In ASCII records column offsets are byte offsets.
+        let used = usize::from(row.used);
+        if record.text.len() != used
+            || record.runs.iter().any(|run| {
+                run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
+                    || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())
+            })
+        {
+            return false;
+        }
+        let start = out.len();
+        let mut from = 0;
+        for (col, c) in edits.columns.into_iter().zip(edits.chars) {
+            if col == u16::MAX {
+                break;
+            }
+            if !c.is_ascii() {
+                out.truncate(start);
+                return false;
+            }
+            let col = usize::from(col);
+            out.push_str(&record.text[from..col]);
+            out.push(c);
+            from = col + 1;
+        }
+        out.push_str(&record.text[from..]);
+        if row.wrapped {
+            out.extend(std::iter::repeat_n(' ', self.cols - used));
+        } else if out[start..].ends_with([' ', '\t']) {
+            out.truncate(start);
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn wrapped(&self, absolute: usize) -> bool {
+        if let Some(row) = self.history.get(absolute) {
+            return row.wrapped;
+        }
+        self.live[absolute - self.history.len()].wrapped
+    }
+
+    pub(super) fn line_mut(&mut self, y: usize) -> &mut [Cell] {
+        &mut self.live[y].cells
+    }
+    pub(super) fn line(&self, y: usize) -> &[Cell] {
+        &self.live[y].cells
+    }
+    pub(super) fn set_wrapped(&mut self, y: usize, wrapped: bool) {
+        self.live[y].wrapped = wrapped;
+    }
+
+    pub(super) fn scroll_up(
+        &mut self,
+        top: usize,
+        bottom: usize,
+        count: usize,
+        blank: &Cell,
+    ) -> usize {
+        let bottom = bottom.min(self.rows);
+        let count = count.min(bottom.saturating_sub(top));
+        if count == 0 {
+            return 0;
+        }
+        if top != 0 {
+            self.live.make_contiguous()[top..bottom].rotate_left(count);
+            for row in self.live.range_mut(bottom - count..bottom) {
+                row.erase(blank);
+            }
+            return 0;
+        }
+        let evicted = (self.history.len() + count).saturating_sub(self.limit);
+        for _ in 0..count {
+            let Some(mut row) = self.live.pop_front() else {
+                break;
+            };
+            if self.limit > 0 {
+                let used = used_columns(&row.cells);
+                let patch = self
+                    .predictor
+                    .as_ref()
+                    .and_then(|base| self.history.back_mut()?.patch(base, &row, used));
+                let mut saved = if self.history.len() == self.limit {
+                    self.history.pop_front().unwrap_or_default()
+                } else {
+                    Saved::default()
+                };
+                // Cap growth at the configured retention limit even when
+                // the next geometric allocation would overshoot it.
+                if self.history.len() == self.history.capacity() {
+                    let additional = self
+                        .history
+                        .len()
+                        .max(16)
+                        .min(self.limit - self.history.len());
+                    self.history.reserve_exact(additional);
+                }
+                if let Some(patch) = patch {
+                    self.history.push_back(patch);
+                } else {
+                    saved.write_trimmed(&row.cells[..used], row.wrapped);
+                    self.history.push_back(saved);
+                    std::mem::swap(
+                        &mut row,
+                        self.predictor.get_or_insert_with(|| Line::new(self.cols)),
+                    );
+                }
+            }
+            row.erase(blank);
+            if bottom == self.rows {
+                self.live.push_back(row);
+            } else {
+                self.live.insert(bottom - 1, row);
+            }
+        }
+        if self.offset > 0 {
+            self.offset = (self.offset + count).min(self.history.len());
+        }
+        evicted
+    }
+
+    pub(super) fn scroll_down(&mut self, top: usize, bottom: usize, count: usize, blank: &Cell) {
+        let bottom = bottom.min(self.rows);
+        let count = count.min(bottom.saturating_sub(top));
+        if count == 0 {
+            return;
+        }
+        self.live.make_contiguous()[top..bottom].rotate_right(count);
+        for row in self.live.range_mut(top..top + count) {
+            row.erase(blank);
+        }
+    }
+
+    pub(super) fn clear_history(&mut self) -> usize {
+        self.offset = 0;
+        let old = self.history.len();
+        self.history = VecDeque::new();
+        self.predictor = None;
+        old
+    }
+
+    pub(super) fn resize(&mut self, request: &ResizeRequest<'_>, alternate: bool) -> ResizeOutcome {
+        self.predictor = None;
+        let rows = usize::from(request.rows.max(1));
+        let cols = usize::from(request.cols.max(1));
+        let mut prompt = request
+            .prompt
+            .filter(|p| !alternate && p.absolute_line < self.history.len() + self.rows);
+        let distance = prompt.map_or(0, |p| {
+            (self.history.len() + self.y).saturating_sub(p.absolute_line)
+        });
+        if let Some(mark) = prompt {
+            self.clear_prompt(mark);
+            self.pending_wrap = false;
+        }
+        let mut evicted = 0;
+        if rows > self.rows {
+            let pull = (rows - self.rows).min(self.history.len());
+            for old in self.history.drain(self.history.len() - pull..).rev() {
+                self.live.push_front(old.decode(self.cols));
+            }
+            self.y += pull;
+            self.offset = self.offset.saturating_sub(pull);
+            self.live.resize_with(rows, || Line::new(self.cols));
+        } else if rows < self.rows {
+            let scroll = (self.y + 1).saturating_sub(rows);
+            evicted = self.scroll_up(0, self.rows, scroll, &Cell::default());
+            self.y -= scroll;
+            self.live.truncate(rows);
+        }
+        self.rows = rows;
+        self.predictor = None;
+        let mut relocated = None;
+        if cols != self.cols {
+            let reflow = !alternate
+                && (prompt.map_or(self.x + usize::from(self.pending_wrap), |p| p.column) > cols
+                    || self
+                        .live
+                        .iter()
+                        .any(|r| r.wrapped || used_columns(&r.cells) > cols)
+                    || self
+                        .history
+                        .iter()
+                        .any(|r| r.wrapped || usize::from(r.used) > cols));
+            if reflow {
+                let result = self.reflow(request, prompt, distance, evicted);
+                evicted += result.evicted;
+                prompt = result.prompt;
+                relocated = result.relocated;
+            } else {
+                for row in &mut self.live {
+                    row.cells.resize(cols, Cell::default());
+                    if alternate {
+                        row.wrapped = false;
+                        if cols == 1 {
+                            narrow(&mut row.cells[0]);
+                        } else if let Some(last) = row.cells.last_mut()
+                            && last.flags & CellAttrs::WIDE_CHAR.bits() != 0
+                        {
+                            *last = Cell::default();
+                        }
+                    }
+                }
+                if let Some(anchor) = &mut prompt {
+                    anchor.column = anchor.column.min(cols - 1);
+                } else if !alternate {
+                    self.x += usize::from(self.pending_wrap);
+                    self.pending_wrap = self.x == cols;
+                }
+                self.x = self.x.min(cols - 1);
+            }
+            self.cols = cols;
+        }
+        ResizeOutcome {
+            evicted,
+            prompt,
+            relocated,
+        }
+    }
+
+    fn clear_prompt(&mut self, mark: PromptAnchor) {
+        let start = mark.column.min(self.cols);
+        for (i, row) in self.history.iter_mut().enumerate().skip(mark.absolute_line) {
+            if mark.absolute_line == i && start > 0 {
+                let line = row.decode(self.cols);
+                row.write(&line.cells[..start], false);
+            } else {
+                *row = Saved::default();
+            }
+        }
+        for (y, row) in self
+            .live
+            .iter_mut()
+            .enumerate()
+            .skip(mark.absolute_line.saturating_sub(self.history.len()))
+        {
+            let col = if y + self.history.len() == mark.absolute_line {
+                start
+            } else {
+                0
+            };
+            row.cells[col..].fill(Cell::default());
+            row.wrapped = false;
+        }
+    }
+}
+#[cfg(test)]
+mod tests;

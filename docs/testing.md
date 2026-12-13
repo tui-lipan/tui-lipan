@@ -991,6 +991,11 @@ Use `scripts/capture-terminal-corpus --check` for stream size and privacy checks
 also run by `./scripts/check-format`. Recording new program streams requires the
 programs named by the capture script and must be reviewed before blessing.
 
+With `terminal-native`, `terminal_corpus_native` compares the Rust engine with the
+Alacritty goldens and checks seeded splits. Use
+`TUI_LIPAN_TEST_ENGINE=native cargo test --all-features --lib` to run the library
+tests with the prototype selected. Production builds ignore this variable.
+
 With `terminal-ghostty`, `terminal_corpus_ghostty` also replays every fixture through
 the Ghostty engine. It compares each dump with the Alacritty golden and
 checks Ghostty's own seeded chunk splits. A reviewed, intentional engine difference

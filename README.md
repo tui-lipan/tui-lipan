@@ -249,6 +249,7 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 | `terminal-images` | Kitty graphics protocol in terminal panes: the program running in a pane can draw images, whatever the host terminal supports (includes `terminal` and `image`) |
 | `terminal-serde` | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |
 | `terminal-ghostty` | Opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17.x to build), selected with `TerminalScreen::with_engine(TerminalEngineKind::Ghostty, …)`; `TerminalScreen::new` keeps the default engine. Includes `terminal` |
+| `terminal-native` | Experimental Rust emulator selected with `TerminalScreen::with_engine(TerminalEngineKind::Native, …)`. Includes `terminal` |
 | `theme-reload` | Live reload of TOML theme files without restarting the app - see [`docs/styling.md`](docs/styling.md) |
 | `web` | Browser/WASM backend - see [`docs/web-backend.md`](docs/web-backend.md) |
 

@@ -30,6 +30,8 @@ use super::{TerminalCellSize, TerminalClipboardEvent, TerminalColorPalette};
 pub(super) mod alacritty;
 #[cfg(feature = "terminal-ghostty")]
 pub(super) mod ghostty;
+#[cfg(feature = "terminal-native")]
+mod native;
 mod semantic;
 
 #[cfg(test)]
@@ -44,14 +46,17 @@ pub(in crate::widgets::terminal) use semantic::SemanticTestDriver;
 /// [`TerminalScreen::new`](super::TerminalScreen::new) always uses
 /// [`TerminalEngineKind::Alacritty`]; pass another kind to
 /// [`TerminalScreen::with_engine`](super::TerminalScreen::with_engine). Every `TerminalScreen`
-/// method has the same contract with either engine; the terminal widget guide lists where what
-/// they report differs.
+/// method has the same contract across engines. See the terminal widget guide for differences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TerminalEngineKind {
     /// `alacritty_terminal`, the default.
     #[default]
     Alacritty,
+    /// Experimental Rust emulator. Requires the `terminal-native` feature.
+    /// See the terminal guide for coverage and compatibility limits.
+    #[cfg(feature = "terminal-native")]
+    Native,
     /// libghostty-vt 1.0.2, the VT core of the Ghostty terminal, built with Zig through
     /// `tui-lipan-ghostty-vt-sys`. Needs the `terminal-ghostty` feature.
     #[cfg(feature = "terminal-ghostty")]
@@ -61,6 +66,8 @@ pub enum TerminalEngineKind {
 #[cfg(test)]
 pub(super) const ENGINES: &[TerminalEngineKind] = &[
     TerminalEngineKind::Alacritty,
+    #[cfg(feature = "terminal-native")]
+    TerminalEngineKind::Native,
     #[cfg(feature = "terminal-ghostty")]
     TerminalEngineKind::Ghostty,
 ];
@@ -511,6 +518,11 @@ pub(super) trait TerminalEngine: Sized {
 
     /// A row of the active screen, by absolute line (`< history_size() + screen_lines()`).
     fn row(&self, absolute_line: usize) -> Self::Row<'_>;
+    /// Append the physical line for text export and search. Engines with
+    /// compact history can avoid materializing cells on plain rows.
+    fn push_line_text(&self, absolute: usize, out: &mut String) {
+        super::push_plain_line_text(&self.row(absolute), out);
+    }
     /// Spend one bounded step compressing retained history; call while the terminal is idle.
     /// Returns whether more work remains for this idle period.
     fn compress_idle(&mut self) -> bool {
@@ -531,6 +543,8 @@ pub(super) trait TerminalEngine: Sized {
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Engine {
     Alacritty(AlacrittyEngine),
+    #[cfg(feature = "terminal-native")]
+    Native(native::NativeEngine),
     #[cfg(feature = "terminal-ghostty")]
     Ghostty(ghostty::GhosttyEngine),
 }
@@ -540,6 +554,8 @@ macro_rules! with_engine {
     ($engine:expr, $bound:ident => $body:expr) => {
         match $engine {
             $crate::widgets::terminal::screen::engine::Engine::Alacritty($bound) => $body,
+            #[cfg(feature = "terminal-native")]
+            $crate::widgets::terminal::screen::engine::Engine::Native($bound) => $body,
             #[cfg(feature = "terminal-ghostty")]
             $crate::widgets::terminal::screen::engine::Engine::Ghostty($bound) => $body,
         }
@@ -568,6 +584,8 @@ impl Engine {
     pub(super) fn new(kind: TerminalEngineKind, config: EngineConfig) -> Self {
         match kind {
             TerminalEngineKind::Alacritty => Self::Alacritty(AlacrittyEngine::new(config)),
+            #[cfg(feature = "terminal-native")]
+            TerminalEngineKind::Native => Self::Native(native::NativeEngine::new(config)),
             #[cfg(feature = "terminal-ghostty")]
             TerminalEngineKind::Ghostty => Self::Ghostty(ghostty::GhosttyEngine::new(config)),
         }
@@ -658,6 +676,8 @@ impl Engine {
     pub(super) fn scrollback_limit(&self) -> usize {
         match self {
             Self::Alacritty(engine) => engine.scrollback_len,
+            #[cfg(feature = "terminal-native")]
+            Self::Native(engine) => engine.limit(),
             #[cfg(feature = "terminal-ghostty")]
             Self::Ghostty(engine) => engine.scrollback_limit(),
         }
@@ -667,6 +687,8 @@ impl Engine {
     pub(super) fn alacritty(&self) -> &AlacrittyEngine {
         match self {
             Self::Alacritty(engine) => engine,
+            #[cfg(feature = "terminal-native")]
+            Self::Native(_) => panic!("not an Alacritty engine"),
             #[cfg(feature = "terminal-ghostty")]
             Self::Ghostty(_) => panic!("not an Alacritty engine"),
         }
@@ -676,6 +698,8 @@ impl Engine {
     pub(super) fn alacritty_mut(&mut self) -> &mut AlacrittyEngine {
         match self {
             Self::Alacritty(engine) => engine,
+            #[cfg(feature = "terminal-native")]
+            Self::Native(_) => panic!("not an Alacritty engine"),
             #[cfg(feature = "terminal-ghostty")]
             Self::Ghostty(_) => panic!("not an Alacritty engine"),
         }
@@ -690,4 +714,24 @@ pub(super) fn absolute_line(history_size: usize, line: i32) -> usize {
 /// The live-screen-relative line of viewport `row` at `display_offset`.
 pub(super) fn viewport_line(display_offset: usize, row: usize) -> i32 {
     row as i32 - display_offset as i32
+}
+
+/// Shared OSC 4/10/11 palette queries.
+fn query_color(palette: &TerminalColorPalette, index: usize) -> (u8, u8, u8) {
+    use crate::style::Color as UiColor;
+    let standard = |i: usize| UiColor::Indexed(i as u8).to_rgb().unwrap_or((0, 0, 0));
+    match index {
+        0..=15 => palette.ansi[index]
+            .to_rgb()
+            .unwrap_or_else(|| standard(index)),
+        16..=255 => standard(index),
+        257 | 268 => palette
+            .background
+            .and_then(UiColor::to_rgb)
+            .unwrap_or((0, 0, 0)),
+        _ => palette
+            .foreground
+            .and_then(UiColor::to_rgb)
+            .unwrap_or((255, 255, 255)),
+    }
 }

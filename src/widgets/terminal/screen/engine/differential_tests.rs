@@ -10,6 +10,50 @@ use super::super::{SemanticMark, TerminalScreen};
 use super::{ENGINES, TerminalEngineKind};
 use crate::style::Span;
 
+#[cfg(feature = "terminal-native")]
+#[test]
+fn native_compact_text_matches_cell_export_after_eviction_and_resize() {
+    use super::{Engine, TerminalEngine};
+
+    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 10, 25);
+    for _ in 0..3 {
+        for line in [
+            "plain 101",
+            "plain 102",
+            "plain 10é",
+            "abc      rest",
+            "abc       rest",
+            "\x1b[32mstyled  ",
+            "\x1b[8msecret",
+            "\x1b[1mbold  ",
+            "x\ty",
+            "abc\t",
+            "X\u{301}",
+            "界文",
+            "123456789界",
+            "",
+            "    ",
+            "end",
+        ] {
+            screen.process_bytes(format!("{line}\x1b[m\r\n").as_bytes());
+        }
+    }
+    for cols in [10, 7, 16] {
+        screen.resize(3, cols);
+        let Engine::Native(engine) = &screen.engine else {
+            unreachable!()
+        };
+        let mut expected = String::new();
+        for i in 0..screen.total_text_lines() {
+            if i > 0 {
+                expected.push('\n');
+            }
+            super::super::push_plain_line_text(&engine.row(i), &mut expected);
+        }
+        assert_eq!(screen.export_text(0, usize::MAX), expected);
+    }
+}
+
 /// Everything a screen reports that an engine decides.
 #[derive(Debug, PartialEq)]
 struct Observation {

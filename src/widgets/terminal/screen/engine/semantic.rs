@@ -5,7 +5,7 @@
 //! to the [`EngineObserver`], and stops right after any sequence the observer wants an anchor for,
 //! so the grid can be fed exactly up to that byte first. It never touches cell or caret state.
 
-use alacritty_terminal::vte::{Params, Parser, Perform};
+use vte::{Params, Parser, Perform};
 
 use super::{EngineObserver, ModeFlags};
 use crate::widgets::terminal::ModifyOtherKeys;
@@ -159,10 +159,10 @@ pub(super) fn advance_until_anchor<O: EngineObserver>(
 }
 
 /// Every callback besides OSC, CSI, and ESC dispatch keeps the trait's no-op default.
-struct SemanticPerform<'o, O>(
-    &'o mut O,
-    Option<&'o mut CursorRequests>,
-    &'o mut ProgramModes,
+pub(super) struct SemanticPerform<'o, O>(
+    pub(super) &'o mut O,
+    pub(super) Option<&'o mut CursorRequests>,
+    pub(super) &'o mut ProgramModes,
 );
 
 impl<O: EngineObserver> SemanticPerform<'_, O> {

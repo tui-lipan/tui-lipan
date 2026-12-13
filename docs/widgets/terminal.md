@@ -564,9 +564,9 @@ This is intentionally a low-level Unix-only escape hatch for multiplexers and se
 
 ## TerminalScreen
 
-VT100/VT220 screen emulator. Maintains scrollback buffer. It wraps `alacritty_terminal` by
-default; with the `terminal-ghostty` feature, `TerminalScreen::with_engine` can select
-libghostty-vt instead (see [Ghostty engine](#ghostty-engine)).
+A VT100/VT220 screen emulator with scrollback. `TerminalScreen::new` uses
+`alacritty_terminal`. To select an engine per screen, see the
+[experimental Rust engine](#experimental-rust-engine) and the [Ghostty engine](#ghostty-engine).
 
 The default engine keeps recent rows in the editable grid. It stores older
 scrollback as text with shared styles across runs of cells, omitting trailing
@@ -1623,9 +1623,44 @@ newest rows that were read. When the first scrolled page cannot be aligned, the 
 Use `TerminalScreen::is_alternate_screen()` to choose this reader instead of ordinary scrollback
 export. The reader enforces traversal and restoration deadlines and bounds retained pages and text.
 
+## Experimental Rust engine
+
+Enable `terminal-native` and select the engine when creating the screen.
+Existing screens, including those created with `TerminalScreen::new`, keep their engine.
+
+```rust
+use tui_lipan::{TerminalEngineKind, TerminalScreen};
+
+let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 24, 80, 50_000);
+screen.process_bytes(b"building\r\n");
+```
+
+The terminal feature selects `vte` directly for Native and shared semantic parsing.
+One pass dispatches VT commands, replies and semantic marks in order. The
+engine owns both screens, cursor state, styles and scrollback. Rendering can
+borrow live rows directly. A snapshot still owns its output. Edits track
+column spans and the previous and current cursor positions. Screen changes,
+scrolls and resizes can invalidate the whole view.
+
+History is compact as soon as a row leaves the live screen. It stores text
+and style runs, and rows that differ in a few characters can share a base
+record. A read expands only the requested rows. `compress_idle()` returns
+`false`. A width change scans history but can move unwrapped records that
+still fit without decoding them. Reflow runs synchronously and can still be
+expensive on heavily styled wrapped lines.
+
+Keep the default engine for production while evaluating the prototype.
+It uses scalar widths and does not implement Ghostty's optional mode 2027
+clustering. Support for control sequences is incomplete, including DCS
+queries and character sets beyond ASCII and DEC line drawing. Clearing an
+already blank primary screen with ED 2 adds no history row. When a wide
+glyph wraps during resize, the cursor follows the glyph past its spacer.
+These details can change line counts or cursor positions relative to
+Alacritty. Use the same engine throughout a session when exact replay matters.
+
 ## Ghostty engine
 
-The `terminal-ghostty` feature adds a second emulator for `TerminalScreen`:
+The `terminal-ghostty` feature adds an emulator for `TerminalScreen`:
 [libghostty-vt](https://lib.ghostty.org/vt/) 1.0.2, the VT core of the Ghostty
 terminal. It is opt-in. `TerminalScreen::new` always uses the default
 `alacritty_terminal` engine; select Ghostty with
