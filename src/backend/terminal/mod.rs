@@ -7,14 +7,15 @@ use crate::render::Frame;
 use crate::render::buffer::{Buffer, Cell, Output};
 use crate::render::layout::{Position, Rect, Size};
 
+pub(crate) mod control;
 mod output;
-pub(crate) use output::{draw_cells, exit_style, reset_style, terminal_symbol};
+pub(crate) use output::{draw_cells, reset_style, write_exit_cell};
 #[cfg(test)]
 mod test;
 #[cfg(test)]
 pub(crate) use test::TestBackend;
 
-pub(crate) use crossterm::terminal::ClearType;
+pub(crate) use control::ClearType;
 
 /// The native writer and the in-memory screen used by the terminal runner's tests.
 pub(crate) trait Backend {

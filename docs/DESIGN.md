@@ -265,6 +265,10 @@ in `src/render/tree/`. Widget renderers paint directly into a clipped cell grid.
 The terminal presenter in `src/backend/terminal/` handles viewport placement,
 cell differences and output encoding. The terminal guard owns raw mode, alternate
 screen, mouse capture, keyboard negotiation and panic-safe restoration.
+On Unix the presenter writes VT sequences directly and `unix_input::tty`
+holds the original termios settings and descriptor until restoration. On
+Windows the presenter uses Crossterm for commands that need console APIs.
+Unix tests use the same adapter to check the bytes sent to the terminal.
 
 Render invalidation has three broad levels:
 

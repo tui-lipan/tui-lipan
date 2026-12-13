@@ -1,0 +1,147 @@
+//! Windows console commands, also used as the VT reference in Unix tests.
+use std::io::{self, Write};
+
+use crossterm::queue;
+use crossterm::style::{
+    Attribute, Color as Ink, Colors, ContentStyle, PrintStyledContent, SetAttribute,
+    SetBackgroundColor, SetColors, SetForegroundColor, SetUnderlineColor,
+};
+
+use crate::render::buffer::Cell;
+use crate::render::style::{Color, Modifier};
+
+fn ink(color: Color) -> Ink {
+    // Keep named colors distinct from indexed colors for the Windows console.
+    const NAMED: [Ink; 16] = [
+        Ink::Black,
+        Ink::DarkRed,
+        Ink::DarkGreen,
+        Ink::DarkYellow,
+        Ink::DarkBlue,
+        Ink::DarkMagenta,
+        Ink::DarkCyan,
+        Ink::Grey,
+        Ink::DarkGrey,
+        Ink::Red,
+        Ink::Green,
+        Ink::Yellow,
+        Ink::Blue,
+        Ink::Magenta,
+        Ink::Cyan,
+        Ink::White,
+    ];
+    match color {
+        Color::Indexed(index) => Ink::AnsiValue(index),
+        Color::Rgb(r, g, b) => Ink::Rgb { r, g, b },
+        _ => crate::style::Color::from(color)
+            .ansi_slot()
+            .map_or(Ink::Reset, |slot| NAMED[slot]),
+    }
+}
+
+const ATTRIBUTES: &[(Modifier, Attribute, Attribute)] = &[
+    (Modifier::BOLD, Attribute::Bold, Attribute::NormalIntensity),
+    (Modifier::DIM, Attribute::Dim, Attribute::NormalIntensity),
+    (Modifier::ITALIC, Attribute::Italic, Attribute::NoItalic),
+    (
+        Modifier::UNDERLINED,
+        Attribute::Underlined,
+        Attribute::NoUnderline,
+    ),
+    (
+        Modifier::SLOW_BLINK,
+        Attribute::SlowBlink,
+        Attribute::NoBlink,
+    ),
+    (
+        Modifier::RAPID_BLINK,
+        Attribute::RapidBlink,
+        Attribute::NoBlink,
+    ),
+    (Modifier::REVERSED, Attribute::Reverse, Attribute::NoReverse),
+    (Modifier::HIDDEN, Attribute::Hidden, Attribute::NoHidden),
+    (
+        Modifier::CROSSED_OUT,
+        Attribute::CrossedOut,
+        Attribute::NotCrossedOut,
+    ),
+];
+
+pub(super) fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Result<()> {
+    let removed = old - new;
+    let mut added = new - old;
+    // SGR 22 cancels both bold and dim. Restore whichever still applies.
+    // SGR 25 likewise cancels both blinking speeds.
+    let mut cleared = Modifier::empty();
+    for &(flag, _, off) in ATTRIBUTES {
+        if removed.contains(flag) && !cleared.contains(flag) {
+            queue!(out, SetAttribute(off))?;
+            let group = match off {
+                Attribute::NormalIntensity => Modifier::BOLD | Modifier::DIM,
+                Attribute::NoBlink => Modifier::SLOW_BLINK | Modifier::RAPID_BLINK,
+                _ => flag,
+            };
+            cleared |= group;
+            added |= new & group;
+        }
+    }
+    for &(flag, on, _) in ATTRIBUTES {
+        if added.contains(flag) {
+            queue!(out, SetAttribute(on))?;
+        }
+    }
+    Ok(())
+}
+
+// Keep the formatter outside the per-cell loop for plain runs.
+#[inline(never)]
+pub(super) fn set_colors(
+    out: &mut impl Write,
+    old: (Color, Color),
+    new: (Color, Color),
+) -> io::Result<()> {
+    let fg = (old.0 != new.0).then_some(new.0);
+    let bg = (old.1 != new.1).then_some(new.1);
+    queue!(
+        out,
+        SetColors(Colors {
+            foreground: fg.map(ink),
+            background: bg.map(ink)
+        })
+    )
+}
+
+pub(super) fn set_underline(out: &mut impl Write, color: Color) -> io::Result<()> {
+    queue!(out, SetUnderlineColor(ink(color)))
+}
+
+pub(crate) fn write_exit_cell(out: &mut impl Write, cell: &Cell) -> io::Result<()> {
+    let mut utf8 = [0; 4];
+    let symbol = super::terminal_symbol(cell, &mut utf8);
+    queue!(out, PrintStyledContent(exit_style(cell).apply(symbol)))
+}
+
+fn exit_style(cell: &Cell) -> ContentStyle {
+    let mut style = ContentStyle {
+        foreground_color: Some(ink(cell.fg)),
+        background_color: Some(ink(cell.bg)),
+        underline_color: Some(ink(cell.terminal_underline_color())),
+        ..ContentStyle::default()
+    };
+    for &(flag, on, _) in ATTRIBUTES {
+        if cell.modifier.contains(flag) {
+            style.attributes.set(on);
+        }
+    }
+    style
+}
+
+pub(crate) fn reset_style(writer: &mut impl Write) -> io::Result<()> {
+    queue!(
+        writer,
+        SetForegroundColor(Ink::Reset),
+        SetBackgroundColor(Ink::Reset),
+        SetUnderlineColor(Ink::Reset),
+        SetAttribute(Attribute::Reset),
+    )
+}

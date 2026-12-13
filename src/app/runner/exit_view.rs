@@ -1,11 +1,9 @@
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 
-use crate::backend::terminal::{exit_style, reset_style, terminal_symbol};
+use crate::backend::terminal::{control, reset_style, write_exit_cell};
 use crate::render::buffer::{Buffer, Cell as PaintCell, Output};
 use crate::render::style::Color as CellColor;
-use crossterm::style::{Print, PrintStyledContent};
-use crossterm::{execute, queue};
 
 use crate::Result;
 use crate::app::ContrastPolicy;
@@ -22,7 +20,7 @@ pub(crate) fn render(
     contrast_policy: ContrastPolicy,
     terminal_bg: Option<Color>,
 ) -> Result<()> {
-    let width = crossterm::terminal::size()?.0.max(1);
+    let width = control::size()?.0.max(1);
     let mut stdout = std::io::stdout();
     render_to_writer(element, contrast_policy, terminal_bg, width, &mut stdout)
 }
@@ -97,11 +95,12 @@ fn render_to_writer(
 
 fn write_buffer(writer: &mut impl Write, buffer: &Buffer) -> std::io::Result<()> {
     let area = buffer.area;
-    execute!(writer, crossterm::cursor::MoveToColumn(0))?;
+    control::move_to_column(writer, 0)?;
+    writer.flush()?;
 
     for y in 0..area.height {
         write_row(writer, buffer, y)?;
-        queue!(writer, Print("\r\n"))?;
+        writer.write_all(b"\r\n")?;
     }
 
     reset_style(writer)?;
@@ -118,11 +117,8 @@ fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Resul
         let cell = buffer.output_cell(x, y);
         let width = cell.width().max(1);
         if buffer.output(x, y) != &Output::Skip && cell.width() > 0 {
-            queue!(
-                writer,
-                crossterm::cursor::MoveToColumn(x),
-                PrintStyledContent(exit_style(cell).apply(terminal_symbol(cell, &mut [0; 4])))
-            )?;
+            control::move_to_column(writer, x)?;
+            write_exit_cell(writer, cell)?;
         }
         x = x.saturating_add(width).min(area.width);
     }
@@ -159,6 +155,7 @@ fn is_empty_cell(cell: &PaintCell) -> bool {
 mod tests {
     use super::*;
     use crate::widgets::{Text, VStack};
+    use crossterm::queue;
     use crossterm::style::{Color as CrosstermColor, SetUnderlineColor};
 
     #[test]

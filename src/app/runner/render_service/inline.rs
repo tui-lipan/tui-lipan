@@ -1,13 +1,7 @@
-use crate::backend::terminal::Backend;
+use crate::backend::terminal::{Backend, ClearType, control};
 use crate::render::layout::Position;
 use crate::render::primitives::{Paragraph, Widget};
 use crate::render::text::Line;
-use crossterm::{
-    cursor::MoveTo,
-    execute,
-    style::Print,
-    terminal::{Clear, ClearType},
-};
 use std::cell::{Cell as StdCell, RefCell};
 
 use crate::Result;
@@ -49,7 +43,9 @@ pub(super) fn host_terminal_erase_scrollback_and_visible(
 ) -> std::io::Result<()> {
     let out = terminal.backend_mut();
     std::io::Write::flush(out)?;
-    execute!(out, Print("\x1b[3J"), Clear(ClearType::All), MoveTo(0, 0),)?;
+    std::io::Write::write_all(out, b"\x1b[3J")?;
+    control::clear(out, ClearType::All)?;
+    control::move_to(out, 0, 0)?;
     std::io::Write::flush(out)
 }
 
@@ -355,7 +351,8 @@ impl<C: Component> AppRunner<C> {
     ) -> Result<()> {
         let viewport = terminal.area();
         // The recreated terminal anchors its viewport to the cursor row.
-        execute!(terminal.backend_mut(), MoveTo(0, viewport.y))?;
+        control::move_to(terminal.backend_mut(), 0, viewport.y)?;
+        std::io::Write::flush(terminal.backend_mut())?;
         *terminal = crate::backend::create_inline_terminal(rows)?;
         // The new terminal's back buffer is empty, so the next draw skips
         // cells that are blank in the frame. Erase from the new viewport top

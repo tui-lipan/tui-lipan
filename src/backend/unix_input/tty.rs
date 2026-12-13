@@ -2,9 +2,10 @@
 #![allow(unsafe_code)]
 use crate::app::input::pixel_mouse;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read};
-use std::os::fd::{AsRawFd, RawFd};
+use std::io::{self, IsTerminal, Read};
+use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub(crate) fn worker_wake_pipe() -> io::Result<(UnixStream, UnixStream)> {
@@ -45,11 +46,97 @@ pub(crate) fn read_nonblocking(
     read
 }
 
-/// The host's size, asked of the terminal this worker already holds.
-///
-/// `crossterm::terminal::window_size` answers the same question by opening `/dev/tty`, asking, and
-/// closing it again, which cost more than everything else a read of pointer motion did.
-pub(crate) fn window_size(terminal: &impl AsRawFd) -> io::Result<crossterm::terminal::WindowSize> {
+/// Raw mode belongs to the terminal, across the runner, temporary cursor
+/// queries, handoff and the panic hook. Keep the very descriptor we changed
+/// so even redirecting stdin cannot move the restore to a different tty.
+static RAW: Mutex<Option<(File, libc::termios)>> = Mutex::new(None);
+
+fn attributes(tty: &File) -> io::Result<libc::termios> {
+    // SAFETY: zero is a valid initial value for the termios out-parameter.
+    let mut mode = unsafe { std::mem::zeroed() };
+    // SAFETY: tty stays open and mode is writable for this call.
+    if unsafe { libc::tcgetattr(tty.as_raw_fd(), &mut mode) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(mode)
+}
+
+fn apply(tty: &File, mode: &libc::termios) -> io::Result<()> {
+    // SAFETY: the saved attributes came from this still-open terminal.
+    if unsafe { libc::tcsetattr(tty.as_raw_fd(), libc::TCSANOW, mode) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub(crate) fn is_raw_mode_enabled() -> bool {
+    RAW.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub(crate) fn enable_raw_mode() -> io::Result<()> {
+    let mut saved = RAW.lock().unwrap_or_else(|e| e.into_inner());
+    if saved.is_none() {
+        let stdin = io::stdin();
+        let tty = if stdin.is_terminal() {
+            File::from(stdin.as_fd().try_clone_to_owned()?)
+        } else {
+            OpenOptions::new().read(true).write(true).open("/dev/tty")?
+        };
+        let original = attributes(&tty)?;
+        let mut mode = original;
+        // SAFETY: mode is an initialized, exclusively held termios.
+        unsafe {
+            libc::cfmakeraw(&mut mode);
+        }
+        apply(&tty, &mode)?;
+        *saved = Some((tty, original));
+    }
+    Ok(())
+}
+
+pub(crate) fn disable_raw_mode() -> io::Result<()> {
+    let mut saved = RAW.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((tty, original)) = saved.as_ref() {
+        apply(tty, original)?;
+        *saved = None;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowSize {
+    pub(crate) columns: u16,
+    pub(crate) rows: u16,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
+}
+
+pub(crate) fn host_window_size() -> io::Result<WindowSize> {
+    match File::open("/dev/tty") {
+        Ok(tty) => window_size(&tty),
+        Err(_) => window_size(&io::stdout()),
+    }
+}
+
+pub(crate) fn size() -> io::Result<(u16, u16)> {
+    // Keep the subshell fallback where neither /dev/tty nor stdout answers.
+    fn tput(cap: &str) -> Option<u16> {
+        let output = std::process::Command::new("tput").arg(cap).output().ok()?;
+        let n = std::str::from_utf8(&output.stdout)
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        (n > 0).then_some(n)
+    }
+    match host_window_size() {
+        Ok(s) => Ok((s.columns, s.rows)),
+        Err(err) => tput("cols").zip(tput("lines")).ok_or(err),
+    }
+}
+
+/// The worker can ask the terminal it already holds, without reopening it on every read.
+pub(crate) fn window_size(terminal: &impl AsRawFd) -> io::Result<WindowSize> {
     // SAFETY: `winsize` is plain integers, for which all-zero is a valid value.
     let mut size: libc::winsize = unsafe { std::mem::zeroed() };
     // The request's integer type differs between libcs, hence `.into()`.
@@ -58,7 +145,7 @@ pub(crate) fn window_size(terminal: &impl AsRawFd) -> io::Result<crossterm::term
     if unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCGWINSZ.into(), &mut size) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(crossterm::terminal::WindowSize {
+    Ok(WindowSize {
         rows: size.ws_row,
         columns: size.ws_col,
         width: size.ws_xpixel,
@@ -219,3 +306,48 @@ pub(crate) fn poll_terminal_input(
 }
 
 pub(crate) const ESCAPE_DISAMBIGUATION: Duration = Duration::from_millis(10);
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn nested_raw_mode_and_panic_cleanup_restore_the_pty() {
+    use crate::app::context::SurfaceMode;
+    use crate::backend::host_input::pty_test::{child_report, run_on_pty};
+
+    if let Some(report) = child_report() {
+        report.line("ready", 1);
+        let tty = File::open("/dev/tty").unwrap();
+        let state = || {
+            let mode = attributes(&tty).unwrap();
+            (
+                mode.c_iflag,
+                mode.c_oflag,
+                mode.c_cflag,
+                mode.c_lflag,
+                mode.c_cc,
+            )
+        };
+        let original = state();
+        crossterm::terminal::enable_raw_mode().unwrap();
+        let expected = state();
+        crossterm::terminal::disable_raw_mode().unwrap();
+
+        enable_raw_mode().unwrap();
+        enable_raw_mode().unwrap();
+        report.line("raw", state() == expected && expected != original);
+        crate::backend::restore_terminal_on_panic(SurfaceMode::Fullscreen, false, false);
+        report.line("restored", state() == original && !is_raw_mode_enabled());
+
+        enable_raw_mode().unwrap();
+        disable_raw_mode().unwrap();
+        disable_raw_mode().unwrap();
+        report.line("resumed", state() == original);
+        return;
+    }
+    let report = run_on_pty(
+        "backend::unix_input::tty::nested_raw_mode_and_panic_cleanup_restore_the_pty",
+        |master| master,
+    );
+    for key in ["raw", "restored", "resumed"] {
+        assert_eq!(report[key], "true", "{key}");
+    }
+}

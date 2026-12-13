@@ -219,9 +219,9 @@ mod imp {
     }
 
     pub(crate) fn cursor_position(timeout: Duration) -> io::Result<Option<(u16, u16)>> {
-        let was_raw = crossterm::terminal::is_raw_mode_enabled()?;
+        let was_raw = is_raw_mode_enabled();
         if !was_raw {
-            crossterm::terminal::enable_raw_mode()?;
+            enable_raw_mode()?;
         }
         let position = with_reader(|reader| {
             if reader.hung_up {
@@ -236,7 +236,7 @@ mod imp {
             Ok(reader.cursor.take())
         });
         if !was_raw {
-            let _ = crossterm::terminal::disable_raw_mode();
+            let _ = disable_raw_mode();
         }
         position
     }
@@ -489,7 +489,7 @@ mod tests {
     fn cursor_queries_keep_keys_on_both_sides_of_the_reply() {
         if let Some(report) = child_report() {
             let reader = InlineHostReader::start().unwrap();
-            crossterm::terminal::enable_raw_mode().unwrap();
+            crate::backend::unix_input::tty::enable_raw_mode().unwrap();
             report.line("ready", 1);
             let position = cursor_position(Duration::from_secs(3)).unwrap();
             report.line("position", position == Some((8, 6)));

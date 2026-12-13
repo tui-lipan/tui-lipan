@@ -2,30 +2,22 @@ use std::io::{self, BufWriter, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::terminal_transition::modes::{MOUSE_OFF, MOUSE_ON};
-use crate::app::context::SurfaceMode;
-use crate::backend::terminal::{Backend, draw_cells};
-use crate::host::PresentOutcome;
-use crate::style::{
-    drain_pending_terminal_responses, flush_pending_terminal_responses_on_exit, host_renders_utf8,
-    query_host_capabilities_with,
-};
-use crossterm::execute;
-use crossterm::style::Print;
-use crossterm::{
-    cursor::{Hide, MoveTo, Show},
-    queue,
-    terminal::Clear,
-};
-
+use super::terminal::control;
 use super::terminal_handoff::reset_handoff_state_for_terminal_restore;
 #[cfg(unix)]
 use super::terminal_transition::theme_notification_plan;
 use super::terminal_transition::{
-    CrosstermTransitionExecutor, enter_plan, execute_plan, execute_plan_with_rollback, exit_plan,
+    TransitionWriter, enter_plan, execute_plan, execute_plan_with_rollback, exit_plan,
     modifier_key_reporting_plan,
 };
+use crate::app::context::SurfaceMode;
+use crate::backend::terminal::{Backend, draw_cells};
+use crate::host::PresentOutcome;
 use crate::render::image_target::ImageTarget;
+use crate::style::{
+    drain_pending_terminal_responses, flush_pending_terminal_responses_on_exit, host_renders_utf8,
+    query_host_capabilities_with,
+};
 
 #[cfg(feature = "image")]
 use super::image_support;
@@ -775,18 +767,18 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        queue!(self.writer, Hide)?;
+        control::queue(&mut self.writer, control::HIDE)?;
         if !self.parks_hidden_caret {
             return Ok(());
         }
         let position = self
             .parked_caret
             .unwrap_or(crate::render::layout::Position::ORIGIN);
-        queue!(self.writer, MoveTo(position.x, position.y))
+        control::move_to(&mut self.writer, position.x, position.y)
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        queue!(self.writer, Show)
+        control::queue(&mut self.writer, control::SHOW)
     }
 
     fn get_cursor_position(&mut self) -> io::Result<crate::render::layout::Position> {
@@ -800,13 +792,13 @@ impl<W: io::Write> Backend for HostBackend<W> {
 
     fn set_cursor_position(&mut self, position: crate::render::layout::Position) -> io::Result<()> {
         self.parked_caret = Some(position);
-        queue!(self.writer, MoveTo(position.x, position.y))
+        control::move_to(&mut self.writer, position.x, position.y)
     }
 
     fn clear_region(&mut self, clear_type: crate::backend::terminal::ClearType) -> io::Result<()> {
         #[cfg(feature = "terminal-images")]
         self.invalidate_graphics_state();
-        queue!(self.writer, Clear(clear_type))
+        control::clear(&mut self.writer, clear_type)
     }
 
     fn size(&self) -> io::Result<crate::render::layout::Size> {
@@ -814,7 +806,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
         if let Some(size) = self.test_size {
             return Ok(size);
         }
-        let (width, height) = crossterm::terminal::size()?;
+        let (width, height) = control::size()?;
         Ok(crate::render::layout::Size::new(width, height))
     }
 
@@ -914,108 +906,18 @@ pub(crate) fn surface_terminal_policy(surface_mode: SurfaceMode) -> SurfaceTermi
     }
 }
 
-pub(crate) struct DisableMouseAllMotion;
-
-impl crossterm::Command for DisableMouseAllMotion {
-    fn write_ansi(&self, f: &mut impl std::fmt::Write) -> std::fmt::Result {
-        f.write_str("\x1b[?1003l\x1b[?1006l")
-    }
-
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> io::Result<()> {
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
-    }
-}
-
-pub(crate) struct DisableAutoWrap;
-
-impl crossterm::Command for DisableAutoWrap {
-    fn write_ansi(&self, f: &mut impl std::fmt::Write) -> std::fmt::Result {
-        f.write_str("\x1b[?7l")
-    }
-
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> io::Result<()> {
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
-    }
-}
-
-pub(crate) struct EnableAutoWrap;
-
-impl crossterm::Command for EnableAutoWrap {
-    fn write_ansi(&self, f: &mut impl std::fmt::Write) -> std::fmt::Result {
-        f.write_str("\x1b[?7h")
-    }
-
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> io::Result<()> {
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
-    }
-}
-
-struct EnableMouseMotionTracking;
-
-impl crossterm::Command for EnableMouseMotionTracking {
-    fn write_ansi(&self, f: &mut impl std::fmt::Write) -> std::fmt::Result {
-        f.write_str("\x1b[?1003h")
-    }
-
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> io::Result<()> {
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
-    }
-}
-
-struct DisableMouseMotionTracking;
-
-impl crossterm::Command for DisableMouseMotionTracking {
-    fn write_ansi(&self, f: &mut impl std::fmt::Write) -> std::fmt::Result {
-        f.write_str("\x1b[?1003l")
-    }
-
-    #[cfg(windows)]
-    fn execute_winapi(&self) -> io::Result<()> {
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        true
-    }
-}
-
 pub(crate) fn set_mouse_all_motion_enabled(
     writer: &mut impl std::io::Write,
     enabled: bool,
 ) -> io::Result<()> {
     if enabled {
-        execute!(writer, EnableMouseMotionTracking)?;
+        control::send(writer, "\x1b[?1003h")?;
     } else {
-        execute!(writer, DisableMouseMotionTracking)?;
+        control::send(writer, "\x1b[?1003l")?;
         // Keep button and drag reports enabled without changing their coordinate encoding.
         // Re-enabling 1006 here can replace an active SGR-pixels (1016) mode while the input
         // decoder still expects pixel coordinates.
-        execute!(writer, Print("\x1b[?1000h\x1b[?1002h"))?;
+        control::send(writer, "\x1b[?1000h\x1b[?1002h")?;
     }
     Ok(())
 }
@@ -1025,11 +927,12 @@ pub(crate) fn set_mouse_capture_enabled(
     enabled: bool,
 ) -> io::Result<()> {
     if enabled {
-        execute!(writer, MOUSE_ON)?;
+        control::queue(writer, control::MOUSE_ON)?;
     } else {
-        execute!(writer, DisableMouseAllMotion, MOUSE_OFF)?;
+        writer.write_all(b"\x1b[?1003l\x1b[?1006l")?;
+        control::queue(writer, control::MOUSE_OFF)?;
     }
-    Ok(())
+    writer.flush()
 }
 
 pub(crate) struct TerminalGuard {
@@ -1099,10 +1002,10 @@ impl TerminalGuard {
         // it would surface at the shell prompt. The probe has already restored cooked mode, so raw
         // mode is held for the drain: in cooked mode the tty would echo the replies it reads.
         if require_utf8 && host_renders_utf8() == Some(false) {
-            let raw = crossterm::terminal::enable_raw_mode().is_ok();
+            let raw = control::enable_raw_mode().is_ok();
             flush_pending_terminal_responses_on_exit();
             if raw {
-                let _ = crossterm::terminal::disable_raw_mode();
+                let _ = control::disable_raw_mode();
             }
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -1117,7 +1020,7 @@ impl TerminalGuard {
         #[cfg(unix)]
         {
             crate::app::input::pixel_mouse::note_host_support(capabilities.pixel_mouse);
-            if let Ok(size) = crossterm::terminal::window_size() {
+            if let Ok(size) = control::window_size() {
                 crate::app::input::pixel_mouse::note_window_size(
                     size.columns,
                     size.rows,
@@ -1137,7 +1040,7 @@ impl TerminalGuard {
                 .map(|(_, medium, _)| *medium),
         );
         let plan = enter_plan(policy, mouse_enabled, keyboard_enhancement);
-        let mut executor = CrosstermTransitionExecutor::new(stdout);
+        let mut executor = TransitionWriter::new(stdout);
         execute_plan_with_rollback(&mut executor, &plan)?;
         panic_keyboard_enhancement.store(keyboard_enhancement, Ordering::SeqCst);
         let main_screen_keyboard = keyboard_enhancement && !policy.uses_alternate_screen;
@@ -1200,7 +1103,7 @@ impl TerminalGuard {
                     return Ok(true);
                 }
                 let plan = theme_notification_plan(true);
-                let mut executor = CrosstermTransitionExecutor::new(&mut self.stdout);
+                let mut executor = TransitionWriter::new(&mut self.stdout);
                 execute_plan_with_rollback(&mut executor, &plan)?;
                 self.theme_notifications = true;
                 Ok(true)
@@ -1219,7 +1122,7 @@ impl TerminalGuard {
             return Ok(false);
         }
         let plan = modifier_key_reporting_plan(enabled);
-        let mut executor = CrosstermTransitionExecutor::new(&mut self.stdout);
+        let mut executor = TransitionWriter::new(&mut self.stdout);
         execute_plan_with_rollback(&mut executor, &plan)?;
         self.modifier_key_reporting = enabled;
         #[cfg(unix)]
@@ -1251,7 +1154,7 @@ fn rollback_entered_terminal(policy: SurfaceTerminalPolicy, keyboard_enhancement
     let mut stdout = io::stdout();
     withdraw_drag_and_drop(&mut stdout);
     let plan = exit_plan(policy, pop_keyboard_on_exit(policy, keyboard_enhancement));
-    let mut executor = CrosstermTransitionExecutor::new(&mut stdout);
+    let mut executor = TransitionWriter::new(&mut stdout);
     let _ = execute_plan(&mut executor, &plan);
     note_terminal_restored();
 }
@@ -1280,14 +1183,14 @@ impl Drop for TerminalGuard {
         if self.theme_notifications {
             // Stop notifications and flush the command while raw mode is still
             // active, then discard any report that raced input shutdown.
-            let mut executor = CrosstermTransitionExecutor::new(&mut self.stdout);
+            let mut executor = TransitionWriter::new(&mut self.stdout);
             let _ = execute_plan(&mut executor, &theme_notification_plan(false));
             self.theme_notifications = false;
         }
         flush_pending_terminal_responses_on_exit();
         flush_program_resume_for_exit(&mut self.stdout);
         withdraw_drag_and_drop(&mut self.stdout);
-        let mut executor = CrosstermTransitionExecutor::new(&mut self.stdout);
+        let mut executor = TransitionWriter::new(&mut self.stdout);
         let plan = exit_plan(
             self.policy,
             pop_keyboard_on_exit(self.policy, self.keyboard_enhancement),
@@ -1306,7 +1209,7 @@ pub(crate) fn restore_terminal_on_panic(
     super::terminal_handoff::pause_input_for_terminal_restore();
     let policy = surface_terminal_policy(surface_mode);
     let mut stdout = io::stdout();
-    let mut executor = CrosstermTransitionExecutor::new(&mut stdout);
+    let mut executor = TransitionWriter::new(&mut stdout);
     #[cfg(unix)]
     if theme_notifications {
         let _ = execute_plan(&mut executor, &theme_notification_plan(false));
@@ -1376,7 +1279,7 @@ mod tests {
     #[test]
     fn inline_modifier_request_preserves_shifted_and_composed_text() {
         if let Some(report) = child_report() {
-            crossterm::terminal::enable_raw_mode().expect("raw PTY");
+            control::enable_raw_mode().expect("raw PTY");
             let mut guard = TerminalGuard {
                 host_cursor_style: None,
                 stdout: io::stdout(),

@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::backend::terminal::Backend as _;
+use crate::backend::terminal::control as vt;
 use crate::render::layout::{Rect as BufferRect, Size};
-use crossterm::{cursor::MoveTo, execute, style::Print};
 
 use super::inline::host_terminal_erase_scrollback_and_visible;
 use super::row_damage::{RowDamagePlan, paint_plan};
@@ -150,11 +150,8 @@ impl<C: Component> AppRunner<C> {
                 let new_y = terminal.area().y;
                 let old_y = self.surface.inline.viewport_metrics.y;
                 let clear_from = old_y.min(new_y);
-                let _ = execute!(
-                    terminal.backend_mut(),
-                    MoveTo(0, clear_from),
-                    Print("\x1b[J")
-                );
+                let out = terminal.backend_mut();
+                let _ = vt::move_to(out, 0, clear_from).and_then(|_| vt::send(out, "\x1b[J"));
                 terminal.clear()?;
             }
             self.surface.inline.last_terminal_size = current_size;
@@ -172,7 +169,7 @@ impl<C: Component> AppRunner<C> {
         if let Some(title) = &self.title {
             terminal.backend_mut().set_title(title)?;
         }
-        execute!(terminal.backend_mut(), Print("\x1b[?2026h"))?;
+        vt::send(terminal.backend_mut(), "\x1b[?2026h")?;
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
         let current_scroll_frames = capture_scroll_frames(&self.core.tree);
@@ -252,7 +249,7 @@ impl<C: Component> AppRunner<C> {
             target: "tui_lipan::perf",
             draw_ms = draw_duration.as_secs_f64() * 1000.0
         );
-        execute!(terminal.backend_mut(), Print("\x1b[?2026l"))?;
+        vt::send(terminal.backend_mut(), "\x1b[?2026l")?;
 
         self.last_scroll_frames = current_scroll_frames;
 
@@ -406,7 +403,7 @@ impl<C: Component> AppRunner<C> {
     fn render_expanded_transcript(&mut self, terminal: &mut Terminal) -> Result<()> {
         self.core.clear_pending_transcript_entries();
 
-        let (width, screen_height) = crossterm::terminal::size()?;
+        let (width, screen_height) = vt::size()?;
         self.core.note_layout_host_size(width, screen_height);
         let initial_bounds = self.content_bounds(width, screen_height);
         self.core.set_inline_overlay_bounds(
@@ -522,10 +519,7 @@ impl<C: Component> AppRunner<C> {
             .take()
             .expect("the plan proved a retained frame of this geometry");
 
-        crossterm::execute!(
-            terminal.backend_mut(),
-            crossterm::style::Print("\x1b[?2026h")
-        )?;
+        vt::send(terminal.backend_mut(), "\x1b[?2026h")?;
         let result = self.with_render_context(&cursor_position, |ctx| {
             paint_plan(terminal, ctx, &mut snapshot, frame_area, plan)
         });
@@ -549,10 +543,7 @@ impl<C: Component> AppRunner<C> {
         } else {
             Ok(())
         };
-        crossterm::execute!(
-            terminal.backend_mut(),
-            crossterm::style::Print("\x1b[?2026l")
-        )?;
+        vt::send(terminal.backend_mut(), "\x1b[?2026l")?;
 
         self.presentation.frame = Some(snapshot);
         self.presentation.take_images(&self.images);
