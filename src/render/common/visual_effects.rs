@@ -1479,7 +1479,10 @@ fn apply_visual_effects(
         let original_backgrounds = preserve_background.then(|| {
             intersection
                 .positions()
-                .map(|position| (buf[position].bg, buf[position].solid_background))
+                .map(|position| {
+                    let cell = &buf[position];
+                    (cell.bg, cell.solid_background, cell.transparent)
+                })
                 .collect::<Vec<_>>()
         });
         let retro_crt = match peeled {
@@ -1609,7 +1612,14 @@ fn apply_visual_effects(
                     cell.fg = foregrounds[index];
                 }
                 if let Some(backgrounds) = &original_backgrounds {
-                    (cell.bg, cell.solid_background) = backgrounds[index];
+                    let (bg, solid, transparent) = backgrounds[index];
+                    cell.bg = bg;
+                    cell.solid_background = solid;
+                    // Discard the coverage of a masked background fill, but
+                    // keep any glyph the effect painted on the empty surface.
+                    if transparent && cell.symbol() == " " {
+                        cell.transparent = true;
+                    }
                 }
             }
         }

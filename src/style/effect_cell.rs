@@ -142,8 +142,7 @@ impl EffectCell {
     /// Set the background color.
     #[inline]
     pub fn set_bg(&mut self, color: TerminalColor) -> &mut Self {
-        self.0.bg = color;
-        self.0.solid_background = false;
+        self.0.set_bg(color);
         self
     }
 
