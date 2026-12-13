@@ -572,6 +572,53 @@ mod tests {
     }
 
     #[test]
+    fn search_keeps_mixed_path_brace_rules_anchored_to_the_ignore_root() {
+        let temp = tempfile::tempdir().expect("create monorepo");
+        let root = temp.path();
+        for dir in ["dist", "packages/foo/dist", "src/dist", "sub"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(
+            root.join(".ignore"),
+            "{dist,packages/*/dist}/\n{*.log,sub/*.tmp}\n",
+        )
+        .unwrap();
+        for path in [
+            "dist/root.js",
+            "packages/foo/dist/pkg.js",
+            "src/dist/keep.js",
+            "root.log",
+            "sub/keep.log",
+            "sub/drop.tmp",
+            "src/dist/keep.tmp",
+        ] {
+            fs::write(root.join(path), "").unwrap();
+        }
+
+        let entries = collect_entries(root, false, 100);
+        let mut files: Vec<_> = entries
+            .iter()
+            .filter(|entry| !entry.is_dir)
+            .map(|entry| {
+                Path::new(entry.path.as_ref())
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_path_buf()
+            })
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            ["src/dist/keep.js", "src/dist/keep.tmp", "sub/keep.log"].map(PathBuf::from)
+        );
+
+        let root_str = root.to_string_lossy().to_string();
+        let search = search_filesystem(&root_str, "keep.js", false, 100);
+        let keep_js = normalize_path(&root.join("src/dist/keep.js"));
+        assert!(search.visible_paths.contains(keep_js.as_ref()));
+    }
+
+    #[test]
     fn search_collects_visible_and_expanded_paths_for_matches() {
         let root = unique_test_dir("search_collects_visible_and_expanded_paths_for_matches");
         fs::create_dir_all(root.join("src").join("nested")).expect("create tree");

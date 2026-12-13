@@ -27,19 +27,35 @@ impl Patterns {
     fn parse_rules(text: &str, expand: bool) -> Option<Self> {
         let mut rules = Self::default();
         for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-            let Some((negated, body)) = prepare_line(line) else {
+            let Some(prepared) = prepare_line(line) else {
                 continue;
             };
-            if expand && body.as_bytes().iter().any(|&b| matches!(b, b'{' | b'}')) {
-                let Some(expanded) = expand_braces(body) else {
+            if expand
+                && prepared
+                    .body
+                    .as_bytes()
+                    .iter()
+                    .any(|&b| matches!(b, b'{' | b'}'))
+            {
+                let Some(expanded) = expand_braces(prepared.body) else {
                     continue;
                 };
                 for branch in expanded {
-                    if let Some(rule) = Pattern::parse_body(&branch, negated) {
+                    if let Some(rule) = Pattern::parse_components(
+                        &branch,
+                        prepared.negated,
+                        prepared.directories_only,
+                        prepared.anchored,
+                    ) {
                         rules.push(index, rule);
                     }
                 }
-            } else if let Some(rule) = Pattern::parse_body(body, negated) {
+            } else if let Some(rule) = Pattern::parse_components(
+                prepared.body,
+                prepared.negated,
+                prepared.directories_only,
+                prepared.anchored,
+            ) {
                 rules.push(index, rule);
             }
         }
@@ -106,7 +122,17 @@ enum Token {
     Class(Box<[bool; 256]>),
 }
 
-fn prepare_line(line: &str) -> Option<(bool, &str)> {
+struct PreparedLine<'a> {
+    negated: bool,
+    directories_only: bool,
+    anchored: bool,
+    body: &'a str,
+}
+
+/// Resolve comments, trailing spaces, negation, directory-only matching and
+/// anchoring before brace expansion so mixed-path alternatives keep one rule's
+/// anchoring (for example `{dist,packages/*/dist}/` stays anchored to root).
+fn prepare_line(line: &str) -> Option<PreparedLine<'_>> {
     if line.starts_with('#') {
         return None;
     }
@@ -118,16 +144,26 @@ fn prepare_line(line: &str) -> Option<(bool, &str)> {
         line = trimmed;
     }
     let negated = line.starts_with('!');
-    let body = line.strip_prefix('!').unwrap_or(line);
-    (!body.is_empty()).then_some((negated, body))
+    let line = line.strip_prefix('!').unwrap_or(line);
+    let directories_only = line.ends_with('/');
+    let line = line.strip_suffix('/').unwrap_or(line);
+    let anchored = line.contains('/');
+    let body = line.strip_prefix('/').unwrap_or(line);
+    (!body.is_empty()).then_some(PreparedLine {
+        negated,
+        directories_only,
+        anchored,
+        body,
+    })
 }
 
 impl Pattern {
-    fn parse_body(line: &str, negated: bool) -> Option<Self> {
-        let directories_only = line.ends_with('/');
-        let line = line.strip_suffix('/').unwrap_or(line);
-        let anchored = line.contains('/');
-        let line = line.strip_prefix('/').unwrap_or(line);
+    fn parse_components(
+        line: &str,
+        negated: bool,
+        directories_only: bool,
+        anchored: bool,
+    ) -> Option<Self> {
         if line.is_empty() {
             return None;
         }
@@ -516,6 +552,36 @@ mod tests {
             ("{dist,build,coverage}/", "dist", false, false),
             ("/{dist,build}/", "dist", true, true),
             ("/{dist,build}/", "sub/dist", true, false),
+            ("{dist,packages/*/dist}/", "dist", true, true),
+            ("{dist,packages/*/dist}/", "packages/foo/dist", true, true),
+            ("{dist,packages/*/dist}/", "src/dist", true, false),
+            ("{dist,packages/*/dist}/", "dist", false, false),
+            ("{a,b/c}", "a", false, true),
+            ("{a,b/c}", "b/c", false, true),
+            ("{a,b/c}", "sub/a", false, false),
+            ("{a,b/c}", "sub/b/c", false, false),
+            ("{*.log,sub/*.tmp}", "a.log", false, true),
+            ("{*.log,sub/*.tmp}", "sub/b.log", false, false),
+            ("{*.log,sub/*.tmp}", "sub/c.tmp", false, true),
+            ("{*.log,sub/*.tmp}", "deep/sub/c.tmp", false, false),
+            ("{/dist,build}/", "dist", true, false),
+            ("{/dist,build}/", "build", true, true),
+            ("{/dist,build}/", "sub/build", true, false),
+            ("{dist/,packages/*/dist/}", "dist", true, false),
+            ("{dist/,packages/*/dist/}", "packages/foo/dist", true, false),
+            ("{dist/,file}", "dist", true, false),
+            ("{dist/,file}", "file", false, true),
+            ("{dist/,file}", "sub/file", false, false),
+            ("*\n!{dist,packages/*/dist}/", "dist", true, false),
+            (
+                "*\n!{dist,packages/*/dist}/",
+                "packages/foo/dist",
+                true,
+                false,
+            ),
+            ("*\n!{dist,packages/*/dist}/", "src/dist", true, true),
+            ("*\n!{dist,packages/*/dist}/", "dist", false, true),
+            ("a[/]b", "a/b", false, false),
             ("src/{a,b/c}", "src/a", false, true),
             ("src/{a,b/c}", "src/b/c", false, true),
             ("src/{a,b/c}", "other/src/a", false, false),
