@@ -432,7 +432,10 @@ impl<'a> Iterator for Changes<'a> {
                 if let Some(cell) = graphic_change(self.old, cell, self.before, self.after, i) {
                     return Some((x, self.y, cell));
                 }
-            } else if cell.width() != 0 && !self.old.is_some_and(|prior| prior[i].same_output(cell))
+            } else if cell.width() != 0
+                && !self.old.is_some_and(|prior| {
+                    prior[i].ascii() == cell.ascii() && prior[i].same_output(cell)
+                })
             {
                 return Some((x, self.y, cell));
             }

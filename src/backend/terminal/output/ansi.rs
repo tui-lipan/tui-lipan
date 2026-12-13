@@ -152,3 +152,16 @@ pub(super) fn move_to(out: &mut impl Write, x: u16, y: u16) -> io::Result<()> {
     out.write_all(&seq[i..])
 }
 
+
+// Emit a foreground gradient with its text when no underline change intervenes.
+#[inline]
+pub(super) fn rgb_prefix(bytes: &mut [u8], old: (Color, Color), new: (Color, Color)) -> Option<usize> {
+    if old.1 == new.1 && let Color::Rgb(r,g,b) = new.0 && !*NO_COLOR {
+        bytes[..6].copy_from_slice(b"\x1b[38;2");
+        let end = 6 + append_components(&mut bytes[6..], [r,g,b]);
+        bytes[end] = b'm';
+        Some(end + 1)
+    } else {
+        None
+    }
+}

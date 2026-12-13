@@ -39,9 +39,19 @@ fn terminal_symbol<'a>(cell: &'a Cell, _utf8: &'a mut [u8; 4]) -> &'a str {
     symbol
 }
 
+// Compare the original channels conservatively. Equal backgrounds can
+// resolve differently depending on which cell owns the paint.
+#[inline(always)]
+fn same_inks(first: &Cell, cell: &Cell, underline: Color) -> bool {
+    cell.fg == first.fg
+        && cell.bg == first.bg
+        && cell.solid_background == first.solid_background
+        && cell.terminal_underline_color() == underline
+}
+
 pub(crate) fn draw_cells<'a>(
     out: &mut impl Write,
-    cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
+    mut cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
     default_background: Option<Color>,
 ) -> io::Result<()> {
     let mut painted = false;
@@ -50,10 +60,17 @@ pub(crate) fn draw_cells<'a>(
     let mut modifiers = Modifier::empty();
     let mut colors = (Color::Reset, Color::Reset);
     let mut underline = Color::Reset;
-    for (x, y, cell) in cells {
+    let mut current = cells.next();
+    // Keep one lookahead so a gap, style change or forced width starts
+    // the next run. Longer rows continue without an extra cursor move.
+    let mut bytes = [0; 512];
+    while let Some((x, y, cell)) = current {
         painted = true;
         let width = cell.width();
         if next != Some((x, y)) || (after_wide && width != 2) {
+            #[cfg(not(unix))]
+            move_to(out, x, y)?;
+            #[cfg(unix)]
             move_to(out, x, y)?;
         }
         if modifiers != cell.modifier {
@@ -66,7 +83,21 @@ pub(crate) fn draw_cells<'a>(
             cell.bg
         };
         let pair = (cell.fg, background);
+        let ascii = cell.ascii().filter(|b| width == 1 && !b.is_ascii_control());
+        #[cfg(unix)]
+        let mut prefix = 0;
+        #[cfg(not(unix))]
+        let prefix = 0;
         if colors != pair {
+            #[cfg(unix)]
+            let join = ascii.is_some() && cell.terminal_underline_color() == underline;
+            #[cfg(unix)]
+            if join && let Some(n) = ansi::rgb_prefix(&mut bytes, colors, pair) {
+                prefix = n;
+            } else {
+                set_colors(out, colors, pair)?;
+            }
+            #[cfg(not(unix))]
             set_colors(out, colors, pair)?;
             colors = pair;
         }
@@ -74,17 +105,60 @@ pub(crate) fn draw_cells<'a>(
             underline = cell.terminal_underline_color();
             set_underline(out, underline)?;
         }
-        if let Some(byte) = cell.ascii() {
-            out.write_all(&[byte])?;
-            next = (width == 1 && !byte.is_ascii_control()).then_some((x.saturating_add(1), y));
+        current = cells.next();
+        if let Some(byte) = ascii {
+            bytes[prefix] = byte;
+            let mut n = 1;
+            let plain =
+                (cell.fg == Color::Reset) & (cell.bg == Color::Reset) & (underline == Color::Reset);
+            while let Some((cx, cy, c)) = current
+                && prefix + n < bytes.len()
+                && let Some(b @ b' '..=b'~') = c.ascii()
+                && (cx == x.saturating_add(n as u16))
+                    & (cy == y)
+                    & (c.width() == 1)
+                    & (c.modifier == modifiers)
+                && if plain {
+                    (c.fg == Color::Reset)
+                        & (c.bg == Color::Reset)
+                        & (c.underline_color == Color::Reset)
+                } else {
+                    same_inks(cell, c, underline)
+                }
+            {
+                bytes[prefix + n] = b;
+                n += 1;
+                current = cells.next();
+            }
+            out.write_all(&bytes[..prefix + n])?;
+            next = Some((x.saturating_add(n as u16), y));
             after_wide = false;
             continue;
         }
+        if let Some(byte) = cell.ascii() {
+            out.write_all(&[byte])?;
+            next = None;
+            continue;
+        }
         if width == 2
-            && let Some(bytes) = cell.cjk()
+            && let Some(wide) = cell.cjk()
         {
-            out.write_all(bytes)?;
-            next = Some((x.saturating_add(2), y));
+            bytes[..3].copy_from_slice(wide);
+            let mut n = 3;
+            let mut end = x.saturating_add(2);
+            while let Some((cx, cy, c)) = current
+                && n + 3 <= bytes.len()
+                && (cx == end) & (cy == y) & (c.width() == 2) & (c.modifier == modifiers)
+                && let Some(w) = c.cjk()
+                && same_inks(cell, c, underline)
+            {
+                bytes[n..n + 3].copy_from_slice(w);
+                n += 3;
+                end = end.saturating_add(2);
+                current = cells.next();
+            }
+            out.write_all(&bytes[..n])?;
+            next = Some((end, y));
             after_wide = true;
             continue;
         }
