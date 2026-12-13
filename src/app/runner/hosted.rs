@@ -1829,7 +1829,7 @@ mod tests {
         assert!(next.is_some() && next != first);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_pane_s_new_picture_wakes_the_host_and_paints_nothing() {
         use crate::{TerminalCellSize, TerminalScreen, TerminalScreenHandle};
@@ -1895,7 +1895,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn an_animated_image_s_next_frame_wakes_the_host_and_paints_nothing() {
         let frame = |shade: u8| {

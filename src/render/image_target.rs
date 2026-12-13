@@ -8,18 +8,18 @@
 
 #[cfg(feature = "image")]
 use std::cell::{Cell, RefCell};
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use std::collections::HashSet;
 #[cfg(feature = "image")]
 use std::rc::Rc;
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use crate::core::node::NodeId;
 use crate::host::PixelSize;
 
 #[cfg(feature = "image")]
 use super::renderers::image::RecordedScene;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use super::renderers::image::{CaptureImageDraw, CommittedPlans, DesiredScene};
 
 /// See the [module](self).
@@ -31,15 +31,15 @@ pub(crate) struct ImageTarget {
 
 #[cfg(feature = "image")]
 #[derive(Clone)]
-#[cfg_attr(not(feature = "terminal-images"), derive(Default))]
+#[cfg_attr(not(feature = "terminal-core-images"), derive(Default))]
 enum ImagesTo {
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     Terminal(TerminalTarget),
     /// A terminal whose images are cells.
-    #[cfg(not(feature = "terminal-images"))]
+    #[cfg(not(feature = "terminal-core-images"))]
     #[default]
     Terminal,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     Capture(Rc<RefCell<Vec<CaptureImageDraw>>>),
     Host(HostTarget),
 }
@@ -53,7 +53,7 @@ struct HostTarget {
     deferred: Rc<Cell<bool>>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl Default for ImagesTo {
     fn default() -> Self {
         Self::Terminal(TerminalTarget::default())
@@ -62,7 +62,7 @@ impl Default for ImagesTo {
 
 /// A terminal's side of a paint. The default belongs to no terminal, and what is left there goes
 /// nowhere.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone, Default)]
 pub(crate) struct TerminalTarget {
     link: Rc<TerminalLink>,
@@ -74,7 +74,7 @@ pub(crate) struct TerminalTarget {
 }
 
 /// What paints hand to the terminal backend that presents them.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Default)]
 struct TerminalLink {
     scene: RefCell<Option<DesiredScene>>,
@@ -82,7 +82,7 @@ struct TerminalLink {
     deferred: Cell<bool>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl TerminalTarget {
     /// Whether native placement is worth trying at all.
     pub(crate) fn native(&self) -> bool {
@@ -125,7 +125,7 @@ impl TerminalTarget {
 }
 
 impl ImageTarget {
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn terminal(target: TerminalTarget) -> Self {
         Self {
             to: ImagesTo::Terminal(target),
@@ -185,20 +185,20 @@ impl ImageTarget {
 
     /// Record pictures instead of encoding them for a host. Read them with [`Self::captured`].
     pub(crate) fn capture() -> Self {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             Self {
                 to: ImagesTo::Capture(Rc::default()),
             }
         }
         // Without terminal images, a capture's images are its cells.
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         {
             Self::default()
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn as_terminal(&self) -> Option<&TerminalTarget> {
         match &self.to {
             ImagesTo::Terminal(target) => Some(target),
@@ -207,7 +207,7 @@ impl ImageTarget {
     }
 
     /// Say which terminals still exist.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn with_alive_owners(mut self, owners: HashSet<NodeId>) -> Self {
         if let ImagesTo::Terminal(target) = &mut self.to {
             target.alive_owners = Some(Rc::new(owners));
@@ -216,7 +216,7 @@ impl ImageTarget {
     }
 
     /// Paint again without native placement: the terminal could not be prepared for it.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn compose_only(&self) {
         if let Some(target) = self.as_terminal() {
             target.composed_only.set(true);
@@ -236,14 +236,14 @@ impl ImageTarget {
     #[cfg(feature = "image")]
     pub(crate) fn take_deferred(&self) -> bool {
         match &self.to {
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             ImagesTo::Terminal(target) => target.link.deferred.replace(false),
             ImagesTo::Host(host) => host.deferred.replace(false),
             _ => false,
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn finish_capture(&self, drawn: Vec<CaptureImageDraw>) {
         if let ImagesTo::Capture(captured) = &self.to {
             captured.replace(drawn);
@@ -251,7 +251,7 @@ impl ImageTarget {
     }
 
     /// The pictures a capture drew, once.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn captured(&self) -> Vec<CaptureImageDraw> {
         match &self.to {
             ImagesTo::Capture(captured) => captured.take(),
@@ -259,7 +259,7 @@ impl ImageTarget {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn captures(&self) -> bool {
         matches!(self.to, ImagesTo::Capture(_))
     }

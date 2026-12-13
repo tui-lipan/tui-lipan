@@ -5958,12 +5958,12 @@ mod local_layers_over_images {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     struct KittyImageInsideModal {
         png: Arc<[u8]>,
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     impl Component for KittyImageInsideModal {
         type Message = ();
         type Properties = ();
@@ -5995,7 +5995,7 @@ mod local_layers_over_images {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_modal_does_not_hide_its_own_kitty_image() {
         let image = image::RgbImage::from_pixel(80, 80, image::Rgb([255, 0, 0]));
@@ -6040,7 +6040,7 @@ mod local_layers_over_images {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn images_drawn_before_a_local_dialog_walk_around_it() {
         use crate::render::renderers::image::ImagePaintState;

@@ -270,7 +270,7 @@ impl DevToolsMetric {
 
 /// Controls automatic foreground contrast adjustments for widget text.
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -291,7 +291,7 @@ pub enum ContrastPolicy {
     Apca,
 }
 
-#[cfg(all(test, feature = "terminal-serde"))]
+#[cfg(all(test, feature = "terminal-core-serde"))]
 mod terminal_serde_tests {
     use super::*;
 

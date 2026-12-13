@@ -255,7 +255,7 @@ impl TerminalMutation {
     }
 }
 
-#[cfg(all(test, feature = "terminal-images"))]
+#[cfg(all(test, feature = "terminal-core-images"))]
 mod mutation_tests {
     use super::{GraphicsDamage, TerminalDamage};
     use crate::widgets::TerminalScreen;

@@ -185,6 +185,8 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 | `terminal-images` | No | Kitty graphics in terminal panes: the program running in a pane can draw images, whatever the host terminal supports; includes `terminal` and `image` |
 | `terminal-serde` | No | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |
 | `terminal-ghostty` | No | Opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17.x to build), selected with `TerminalScreen::with_engine(TerminalEngineKind::Ghostty, …)`; `TerminalScreen::new` keeps the default engine. Includes `terminal` |
+| `terminal-core-images` | No | Kitty graphics for the selected terminal engine. Includes `terminal-core` and `image` |
+| `terminal-core-serde` | No | Serde support for terminal snapshot types without selecting an engine. Includes `terminal-core` |
 | `terminal-core` | No | Shared terminal widget and PTY support. Used by the engine features. Alone it falls back to Native |
 | `terminal-rust` | No | Experimental Native emulator and terminal widgets without requiring Alacritty. Use this alone for Native as the default |
 | `terminal-native` | No | Experimental Rust emulator selected with `TerminalScreen::with_engine(TerminalEngineKind::Native, …)`. Includes `terminal` |

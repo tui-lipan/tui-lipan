@@ -450,7 +450,7 @@ pub(super) struct ResizeOutcome {
     pub(super) evicted: usize,
     /// Where the prompt anchor landed, in pre-eviction coordinates; `None` drops it.
     pub(super) prompt: Option<PromptAnchor>,
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     /// For each tracked point, where it landed, or `None` when it is gone. `None` overall when
     /// the column change moved no text, so line indices still hold.
     pub(super) relocated: Option<Vec<Option<(usize, u16)>>>,
@@ -492,10 +492,10 @@ pub(super) trait TerminalEngine: Sized {
     /// Inside a synchronized update (`DECSET 2026`) whose output is held back.
     fn sync_pending(&self) -> bool;
     /// Apply what a synchronized update holds back, ending it.
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     fn commit_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep;
     /// Reopen the synchronized update [`Self::commit_sync`] ended.
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     fn resume_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep;
     /// Viewport rows changed since the last call.
     fn take_damage(&mut self) -> TerminalDamage;
@@ -638,12 +638,12 @@ impl Engine {
         with_engine!(self, engine => engine.anchor(anchor, observer))
     }
 
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     pub(super) fn commit_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep {
         with_engine!(self, engine => engine.commit_sync(observer))
     }
 
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     pub(super) fn resume_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep {
         with_engine!(self, engine => engine.resume_sync(observer))
     }
@@ -693,7 +693,7 @@ impl Engine {
     }
 
     /// The cursor's absolute line, clamped to the retained grid.
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     pub(super) fn cursor_absolute_line(&self) -> usize {
         absolute_line(self.history_size(), self.cursor().line)
     }

@@ -4966,7 +4966,7 @@ mod tests {
     /// framework writes to a host are parsed by the same framework's terminal. A malformed query
     /// would be answered `EINVAL` rather than `OK`, which reads as "the host does not support it" and
     /// would silently keep every frame on the inline path forever.
-    #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
+    #[cfg(all(unix, feature = "terminal-core-images", not(target_arch = "wasm32")))]
     #[test]
     fn the_named_frame_sequences_this_writes_to_a_host_are_the_ones_it_reads() {
         use crate::backend::shared_frame::{Medium, SharedFrame, kitty_frame_probe};
@@ -5018,7 +5018,7 @@ mod tests {
 
     /// A named frame is never a continuation chunk: one arriving after a direct run whose sender
     /// was killed mid-frame is a new transmission, as in kitty, not data appended to that run.
-    #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
+    #[cfg(all(unix, feature = "terminal-core-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_abandons_an_unfinished_direct_run() {
         use crate::backend::shared_frame::SharedFrame;
@@ -5049,7 +5049,7 @@ mod tests {
     }
 
     /// Nor does a run already poisoned by a malformed chunk swallow the next named frame.
-    #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
+    #[cfg(all(unix, feature = "terminal-core-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_ends_a_discarded_run() {
         use crate::backend::shared_frame::SharedFrame;
@@ -5079,7 +5079,7 @@ mod tests {
     /// one escape that still carries `m=1`; kitty ignores the flag for every other medium and loads
     /// the frame, so treating it as the start of a run would leave the pane blank, silently under
     /// `q=2`.
-    #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
+    #[cfg(all(unix, feature = "terminal-core-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_ignores_the_chunking_flag() {
         use crate::backend::shared_frame::SharedFrame;
@@ -5107,7 +5107,7 @@ mod tests {
 
     /// The placement a full box of placeholder cells resolves to, which is what a host showing the
     /// image actually draws from.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn whole_box_placement(
         graphics: &TerminalGraphics,
         image_id: u32,

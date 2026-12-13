@@ -53,7 +53,7 @@ pub(crate) enum DamageRejection {
     #[cfg(feature = "terminal-core")]
     ScrolledBack,
     /// The terminal carries images, which are not painted from the cell grid.
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     HasImages,
     /// The terminal draws a border, so which physical row a viewport row lands on depends on
     /// which borders the clip leaves visible. Padding is a fixed offset and stays eligible.
@@ -124,7 +124,7 @@ where
     ) -> Result<(), DamageRejection> {
         self.validate_damage_compositing()?;
         self.validate_retained_damage_frame(frame_area)?;
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         self.validate_damage_images(frame_area)?;
         Ok(())
     }
@@ -187,7 +187,7 @@ where
         Ok(())
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn validate_damage_images(
         &self,
         frame_area: crate::render::layout::Rect,
@@ -266,7 +266,7 @@ where
         if terminal.border {
             return Err(DamageRejection::BorderedTerminal);
         }
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         if !terminal.images.is_empty() && !self.images.is_host() {
             return Err(DamageRejection::HasImages);
         }
@@ -321,7 +321,7 @@ where
         }
         // Even a now-empty pane can owe an image retirement. A cached layout plan alone
         // says nothing about image usage, as text-only panes also have one on Kitty.
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         if terminal.live_graphics_generation != 0 || !terminal.images.is_empty() {
             return Err(DamageRejection::HasImages);
         }

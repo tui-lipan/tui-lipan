@@ -104,7 +104,7 @@ impl Screen for HostScreen {
         runner: &mut AppRunner<C>,
         refresh: &LiveTerminalRefresh,
     ) -> Result<bool> {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         if runner.refresh_host_graphics(refresh, self.cell) {
             return Ok(true);
         }
@@ -351,7 +351,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Hand the host new pictures of panes nothing else changed in, without painting, when each
     /// shows where it was painted.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn refresh_host_graphics(&mut self, refresh: &LiveTerminalRefresh, cell: PixelSize) -> bool {
         if self.presentation.has_dynamic_surfaces() {
             return false;

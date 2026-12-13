@@ -440,7 +440,7 @@ fn graphic_change<'a>(
 ) -> Option<&'a Cell> {
     let cell = match after.get(column) {
         Some(Output::Skip) => return None,
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         Some(Output::Force) => return (next.width() != 0).then_some(next),
         #[cfg(feature = "image")]
         Some(Output::Command(cell)) => cell.as_ref(),

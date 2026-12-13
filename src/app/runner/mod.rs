@@ -64,7 +64,7 @@ mod exit_view;
 mod focus_events;
 mod frame_clock;
 mod frame_pacer;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 mod graphics_plan;
 #[cfg(not(target_arch = "wasm32"))]
 mod headless;
@@ -372,9 +372,9 @@ pub struct AppRunner<C: Component> {
     pub(crate) presentation: crate::app::presentation::Presentation,
     /// Where the latest draw left its images.
     pub(crate) images: crate::render::image_target::ImageTarget,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     graphics_plan_epoch: Option<graphics_plan::GraphicsPresentationEpochs>,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     native_terminal_plans: std::collections::HashSet<NodeId>,
     /// Where the latest draw's paint asked for the caret, before any cursor trail hid it.
     ///
@@ -740,9 +740,9 @@ impl<C: Component> AppRunner<C> {
             host_frame_presented: false,
             presentation: Default::default(),
             images: Default::default(),
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             graphics_plan_epoch: None,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             native_terminal_plans: Default::default(),
             recorded_caret: None,
             #[cfg(not(target_arch = "wasm32"))]
