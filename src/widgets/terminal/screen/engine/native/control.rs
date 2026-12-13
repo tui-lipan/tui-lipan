@@ -398,6 +398,8 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             self.ascii[self.len] = c as u8;
             self.len += 1;
         } else {
+            // A replacement may precede another incomplete codepoint.
+            self.printed_unicode = c != char::REPLACEMENT_CHARACTER;
             self.state.put(c);
         }
     }

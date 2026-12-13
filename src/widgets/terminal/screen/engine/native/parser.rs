@@ -1,5 +1,5 @@
 //! Bound vte's growable OSC buffer even when a child never ends the string.
-//! Leave decoding to vte. Only split at an OSC opener, a terminator or the limit.
+//! Route only known printable runs around vte. Keep fragmented sequences in vte.
 use super::{Dispatch, EngineObserver};
 use vte::Parser;
 
@@ -8,6 +8,9 @@ const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Default)]
 pub(super) struct BoundedParser {
     vt: Parser,
+    // At initialization and after complete runs we know the parser is
+    // in Ground. Once vte consumes arbitrary bytes, require proof again.
+    needs_probe: bool,
     escape: bool,
     osc: Option<usize>,
 }
@@ -30,6 +33,10 @@ impl super::NativeEngine {
 }
 
 impl BoundedParser {
+    pub(super) fn in_ground(&self) -> bool {
+        !self.needs_probe
+    }
+
     pub(super) fn advance_until_terminated(
         &mut self,
         p: &mut Dispatch<'_, impl EngineObserver>,
@@ -50,12 +57,36 @@ impl BoundedParser {
         p: &mut Dispatch<'_, impl EngineObserver>,
         mut bytes: &'a [u8],
     ) -> &'a [u8] {
+        self.needs_probe = false;
         loop {
             let count = bytes
                 .iter()
                 .position(|&b| !(32..127).contains(&b))
                 .unwrap_or(bytes.len());
-            if count > 0 {
+            if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
+                let end = bytes[count..]
+                    .iter()
+                    .position(|&b| b < 32 || b == 127)
+                    .map_or(bytes.len(), |pos| count + pos);
+                // Keep the printable prefix of a truncated read. Hand
+                // the entire remaining tail to vte once, even on an
+                // invalid byte followed by another long printable run.
+                let text = match str::from_utf8(&bytes[..end]) {
+                    Ok(text) => text,
+                    Err(err) => {
+                        let Ok(prefix) = str::from_utf8(&bytes[..err.valid_up_to()]) else {
+                            return bytes;
+                        };
+                        prefix
+                    }
+                };
+                // C1 controls must reach vte's execute callback.
+                if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
+                    return bytes;
+                }
+                p.state.print_unicode(text);
+                bytes = &bytes[text.len()..];
+            } else if count > 0 {
                 p.state.print_ascii(&bytes[..count]);
                 bytes = &bytes[count..];
             }
@@ -83,6 +114,7 @@ impl BoundedParser {
         input: &[u8],
         stop: bool,
     ) -> usize {
+        self.needs_probe = true;
         p.stop_at_sync = stop;
         let mut bytes = input;
         while !bytes.is_empty() {
@@ -186,6 +218,44 @@ mod tests {
         let expected = run(&reference, 1);
         for size in [1, 128, 257, stream.len()] {
             assert_eq!(run(&stream, size), expected, "read size {size}");
+        }
+    }
+
+    #[test]
+    fn mixed_runs_preserve_width_marks_and_repeat_across_reads() {
+        let line = "👩🏽‍💻e\u{301}漢字\x1b[34mé𝟙\x1b[0ma\u{94}\x1b[2b\r\n";
+        // Overwrite a wide glyph, then exercise wrapping, long runs,
+        // malformed UTF-8, C1 controls and the last printed operand.
+        let mut input = b"x".to_vec();
+        input.extend("文書 e\u{301} 👩🏽‍💻 ".repeat(24).as_bytes());
+        input.extend_from_slice(b"\xe2\x82!");
+        input.extend(line.repeat(8).as_bytes());
+        for width in [1, 7, 42] {
+            for cluster in [false, true] {
+                let run = |n| {
+                    let mut screen =
+                        TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 16)
+                            .with_grapheme_clustering(cluster);
+                    screen.process_bytes("a界\x1b[H".as_bytes());
+                    for bytes in input.chunks(n) {
+                        screen.process_bytes(bytes);
+                    }
+                    screen.process_bytes(b"\x1b[2b\x1b[6n");
+                    (
+                        screen.export_replay_bytes(),
+                        screen.capture_frame(),
+                        screen.drain_responses(),
+                    )
+                };
+                let expected = run(1);
+                for size in [128, 257, input.len()] {
+                    assert_eq!(
+                        run(size),
+                        expected,
+                        "read {size}, width {width}, clustering {cluster}"
+                    );
+                }
+            }
         }
     }
 
