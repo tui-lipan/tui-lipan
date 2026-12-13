@@ -109,7 +109,7 @@ fn height_resize_with_active_prompt_keeps_history_compact() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn distinct_wide_rows_stay_compact_after_reflow() {
     // A row of 56 double-width glyphs has just one style. Alternating
