@@ -300,3 +300,71 @@ fn multibyte_edits_and_splits_round_trip_through_shared_rows() {
     }
     assert!(full(&grid) <= 4, "joined rows should share bases");
 }
+
+#[test]
+fn wide_rows_sharing_a_base_keep_used_columns_when_edits_reach_a_split_edge() {
+    let mut grid = Grid::new(1, 7, 1000);
+    let mut expected = Vec::new();
+    for i in 0..30 {
+        // A blank or a letter after the glyphs ends the first narrow row.
+        let gap = if i % 3 == 1 { ' ' } else { 'x' };
+        let line = grid.line_mut(0);
+        for (cell, c) in line.iter_mut().zip(format!("京 都 {gap}{i:>2}").chars()) {
+            cell.c = c;
+        }
+        for x in [0, 2] {
+            line[x].flags = CellAttrs::WIDE_CHAR.bits();
+            line[x + 1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        }
+        expected.push(line.to_vec());
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let check = |grid: &Grid, cols: usize| {
+        let mut lines = vec![Vec::new()];
+        for y in 0..grid.history_size() {
+            let row = grid.row(y);
+            assert_eq!(
+                usize::from(grid.history[y].used),
+                used_columns(&row),
+                "{cols} columns, row {y}"
+            );
+            let keep = if grid.wrapped(y)
+                && row[cols - 1].flags == CellAttrs::LEADING_WIDE_CHAR_SPACER.bits()
+            {
+                cols - 1
+            } else {
+                cols
+            };
+            lines
+                .last_mut()
+                .unwrap()
+                .extend(row[..keep].iter().cloned());
+            if !grid.wrapped(y) {
+                lines.push(Vec::new());
+            }
+        }
+        lines.pop();
+        for line in &mut lines {
+            line.truncate(used_columns(line));
+        }
+        let trimmed: Vec<_> = expected
+            .iter()
+            .map(|row| row[..used_columns(row)].to_vec())
+            .collect();
+        assert_eq!(lines, trimmed, "{cols} columns");
+    };
+
+    for cols in [5, 3, 4, 6, 7] {
+        resize(&mut grid, cols as u16, &[]);
+        check(&grid, cols);
+    }
+    for (y, row) in expected.iter().enumerate() {
+        assert_eq!(grid.row(y).as_ref(), row.as_slice());
+    }
+    let full = grid
+        .history
+        .iter()
+        .filter(|row| matches!(row.data, Content::Full(_)))
+        .count();
+    assert!(full <= 4, "rejoined rows should share bases, {full} full");
+}
