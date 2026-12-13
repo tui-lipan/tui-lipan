@@ -1254,17 +1254,21 @@ impl TerminalScreen {
         Self::with_engine(default_engine(), rows, cols, scrollback)
     }
 
-    /// Set the Ghostty engine's initial and reset value of DEC mode 2027.
+    /// Set the initial and reset value of DEC mode 2027 for Ghostty and Native.
     ///
     /// Disabled by default for compatibility with legacy application cursor arithmetic.
     /// Ignored by the Alacritty engine. Child programs can still use DECSET/DECRST 2027.
     /// Apply before feeding output; existing cells are not reflowed.
-    #[cfg(feature = "terminal-ghostty")]
+    #[cfg(any(feature = "terminal-ghostty", feature = "terminal-native"))]
     pub fn with_grapheme_clustering(mut self, enabled: bool) -> Self {
-        if let Engine::Ghostty(engine) = &mut self.engine {
-            engine.set_default_grapheme_clustering(enabled);
-            self.dirty = true;
+        match &mut self.engine {
+            Engine::Alacritty(_) => return self,
+            #[cfg(feature = "terminal-ghostty")]
+            Engine::Ghostty(engine) => engine.set_default_grapheme_clustering(enabled),
+            #[cfg(feature = "terminal-native")]
+            Engine::Native(engine) => engine.set_default_grapheme_clustering(enabled),
         }
+        self.dirty = true;
         self
     }
 
@@ -1939,10 +1943,14 @@ impl TerminalScreen {
         // closes the current sequence just like ESC but leaves the parser
         // in ground state. The scanner still owns the actual ESC and all
         // wire output. Never insert a byte into a held synchronized frame.
+        // CAN aborts a DCS query, whereas ESC followed by a backslash
+        // completes it. Let the scanner return the held ESC on the next
+        // read before deciding whether a DCS request deserves a reply.
         #[cfg(feature = "terminal-native")]
         if bytes.last() == Some(&0x1b)
             && self.graphics_scanner.holds_escape()
-            && matches!(self.engine, Engine::Native(_))
+            && let Engine::Native(engine) = &self.engine
+            && !engine.in_dcs_query()
             && !self.engine.sync_pending()
         {
             unsettled += self.advance_vte(b"\x18");
@@ -2655,7 +2663,9 @@ impl TerminalScreen {
             if !was_alt {
                 return Ok(());
             }
-            writer.write_all(b"\x1b[?1049h")?;
+            // The primary replay just restored the application's modes.
+            // Repainting soft wraps needs DECAWM until write_modes below.
+            writer.write_all(b"\x1b[?1049h\x1b[?7h")?;
             self.semantic.pointer.write_stack(writer, true)?;
             let replay = self.replay_context();
             with_engine!(&self.engine, engine => {
@@ -3987,7 +3997,7 @@ fn try_for_each_text_line<E: TerminalEngine>(
     let mut scratch = String::with_capacity(engine.columns());
     for absolute in start..end {
         scratch.clear();
-        push_plain_line_text(&engine.row(absolute), &mut scratch);
+        engine.push_line_text(absolute, &mut scratch);
         visitor(absolute, &scratch)?;
     }
     ControlFlow::Continue(())
@@ -8186,5 +8196,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "terminal-ghostty"))]
+#[cfg(all(test, any(feature = "terminal-ghostty", feature = "terminal-native")))]
 mod graphemes;

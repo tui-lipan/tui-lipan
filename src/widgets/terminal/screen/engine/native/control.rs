@@ -2,11 +2,69 @@
 use super::*;
 use crate::widgets::terminal::screen::TerminalClipboardTarget;
 
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+enum ModeStatus {
+    NotRecognized = 0,
+    Set = 1,
+    Reset = 2,
+    PermanentlyReset = 4,
+}
+
+impl ModeStatus {
+    fn from_bool(enabled: bool) -> Self {
+        if enabled { Self::Set } else { Self::Reset }
+    }
+}
+
+/// Fixed-size saved DEC private modes for `XTSAVE` (`CSI ? Pm s`) and `XTRESTORE` (`CSI ? Pm r`).
+#[derive(Clone, Copy)]
+pub(super) struct SavedModes {
+    flags: ModeFlags,
+    origin: bool,
+    alternate_scroll: bool,
+    blink: Option<bool>,
+}
+
+impl Default for SavedModes {
+    fn default() -> Self {
+        let mut flags = ModeFlags::LINE_WRAP;
+        flags.set(ModeFlags::SHOW_CURSOR, true);
+        Self {
+            flags,
+            origin: false,
+            alternate_scroll: true,
+            blink: None,
+        }
+    }
+}
+
+pub(super) fn no_params(params: &Params) -> bool {
+    let mut iter = params.iter();
+    match iter.next() {
+        None => true,
+        Some(&[0]) => iter.next().is_none(),
+        Some(_) => false,
+    }
+}
+
+fn single_param(params: &Params) -> Option<u16> {
+    let mut iter = params.iter();
+    let &[value] = iter.next()? else {
+        return None;
+    };
+    iter.next().is_none().then_some(value)
+}
+
 fn private_flag(code: u16) -> Option<ModeFlags> {
     Some(match code {
         1 => ModeFlags::APP_CURSOR,
         7 => ModeFlags::LINE_WRAP,
         25 => ModeFlags::SHOW_CURSOR,
+        66 => ModeFlags::APP_KEYPAD,
         1004 => ModeFlags::FOCUS_IN_OUT,
         1005 => ModeFlags::UTF8_MOUSE,
         1006 => ModeFlags::SGR_MOUSE,
@@ -33,23 +91,8 @@ impl State {
                 self.position(0, 0);
             }
             12 => self.blink = Some(on),
-            47 | 1047 | 1049 if on != self.alt() => {
-                if on {
-                    self.save();
-                    self.other = Screen::new(self.config, 0);
-                    self.other.grid.x = self.screen.grid.x;
-                    self.other.grid.y = self.screen.grid.y;
-                    self.other.grid.pending_wrap = self.screen.grid.pending_wrap;
-                    self.other.pen = self.screen.pen.clone();
-                    self.other.charsets = self.screen.charsets;
-                    self.other.charset = self.screen.charset;
-                } else {
-                    self.step.left_alt_screen = true;
-                }
-                self.swap();
-                self.step.grid_mutated = true;
-                self.damage.mark_full();
-            }
+            1007 => self.alternate_scroll = on,
+            47 | 1047 | 1049 => self.switch_alt_screen(code, on),
             1048 => {
                 if on {
                     self.save()
@@ -58,27 +101,157 @@ impl State {
                 }
             }
             2026 => self.sync = on,
+            2027 => self.grapheme_clustering = on,
             _ => {}
         }
     }
 
-    fn query(&self, code: u16, private: bool) -> Option<bool> {
+    fn switch_alt_screen(&mut self, code: u16, on: bool) {
+        let alt = self.alt();
+        if code == 1049 && on {
+            // Mode 1049 always saves the active cursor and clears the alternate screen,
+            // even when already on it (e.g. `CSI ? 47 h ... CSI ? 1049 h` or repeated `1049h`).
+            self.save();
+            if alt {
+                self.clear(2);
+                self.step.grid_mutated = true;
+                self.damage.mark_full();
+                return;
+            }
+            self.other = Screen::new(self.config, 0);
+            self.copy_cursor_to_other();
+            self.swap();
+            self.step.grid_mutated = true;
+            self.damage.mark_full();
+            return;
+        }
+        if on == alt {
+            return;
+        }
+        if on {
+            // Modes 47 and 1047 enter the alternate screen without clearing it or clobbering
+            // the primary screen's DECSC saved cursor.
+            self.copy_cursor_to_other();
+        } else {
+            if code == 1047 {
+                // Mode 1047 clears the alternate screen on exit.
+                self.clear(2);
+            }
+            if code != 1049 {
+                self.copy_cursor_to_other();
+            }
+            self.step.left_alt_screen = true;
+        }
+        self.swap();
+        self.step.grid_mutated = true;
+        self.damage.mark_full();
+    }
+
+    fn copy_cursor_to_other(&mut self) {
+        self.other.grid.x = self.screen.grid.x.min(self.other.grid.cols - 1);
+        self.other.grid.y = self.screen.grid.y.min(self.other.grid.rows - 1);
+        self.other.grid.pending_wrap =
+            self.screen.grid.pending_wrap && self.other.grid.x + 1 == self.other.grid.cols;
+        self.other.pen = self.screen.pen.clone();
+        self.other.charsets = self.screen.charsets;
+        self.other.charset = self.screen.charset;
+    }
+
+    fn save_private_mode(&mut self, code: u16) {
+        if let Some(flag) = private_flag(code) {
+            self.saved_modes.flags.set(flag, self.flags.contains(flag));
+            return;
+        }
+        match code {
+            6 => self.saved_modes.origin = self.origin,
+            12 => self.saved_modes.blink = self.blink,
+            1007 => self.saved_modes.alternate_scroll = self.alternate_scroll,
+            _ => {}
+        }
+    }
+
+    fn restore_private_mode(&mut self, code: u16) {
+        if let Some(flag) = private_flag(code) {
+            let on = self.saved_modes.flags.contains(flag);
+            self.private(code, on);
+            return;
+        }
+        match code {
+            6 => self.private(6, self.saved_modes.origin),
+            12 => self.blink = self.saved_modes.blink,
+            1007 => self.alternate_scroll = self.saved_modes.alternate_scroll,
+            _ => {}
+        }
+    }
+
+    fn query(&self, code: u16, private: bool) -> ModeStatus {
         if !private {
             return match code {
-                4 => Some(self.insert),
-                20 => Some(self.newline),
-                _ => None,
+                4 => ModeStatus::from_bool(self.insert),
+                20 => ModeStatus::from_bool(self.newline),
+                _ => ModeStatus::NotRecognized,
             };
         }
         match code {
-            6 => Some(self.origin),
-            12 => Some(
+            6 => ModeStatus::from_bool(self.origin),
+            12 => ModeStatus::from_bool(
                 self.blink
                     .unwrap_or(self.config.default_cursor_style.blinking),
             ),
-            47 | 1047 | 1049 => Some(self.alt()),
-            2026 => Some(self.sync),
-            _ => private_flag(code).map(|flag| self.flags.contains(flag)),
+            47 | 1047 | 1049 => ModeStatus::from_bool(self.alt()),
+            // DECECM: erasing always fills with the active background color (permanently reset).
+            117 => ModeStatus::PermanentlyReset,
+            1007 => ModeStatus::from_bool(self.alternate_scroll),
+            2026 => ModeStatus::from_bool(self.sync),
+            2027 => ModeStatus::from_bool(self.grapheme_clustering),
+            _ => private_flag(code).map_or(ModeStatus::NotRecognized, |flag| {
+                ModeStatus::from_bool(self.flags.contains(flag))
+            }),
+        }
+    }
+
+    fn soft_reset(&mut self) {
+        self.flags.set(ModeFlags::SHOW_CURSOR, true);
+        self.flags.set(ModeFlags::LINE_WRAP, true);
+        self.flags.set(ModeFlags::APP_CURSOR, false);
+        self.flags.set(ModeFlags::APP_KEYPAD, false);
+        self.insert = false;
+        self.origin = false;
+        self.top = 0;
+        self.bottom = self.screen.grid.rows;
+        self.screen.pen = Cell::default();
+        self.screen.saved = SavedCursor::default();
+        self.screen.charsets = [false; 4];
+        self.screen.charset = 0;
+        self.shape = None;
+        self.blink = None;
+        self.last = None;
+    }
+
+    fn cursor_report_pos(&self) -> (usize, usize) {
+        let g = &self.screen.grid;
+        let row = if self.origin {
+            g.y.saturating_sub(self.top) + 1
+        } else {
+            g.y + 1
+        };
+        (row, g.x + 1)
+    }
+
+    fn erase_line(&mut self, mode: u16) {
+        let g = &self.screen.grid;
+        let (x, y, cols) = (g.x, g.y, g.cols);
+        match mode {
+            0 => self.erase(y, x, cols),
+            1 => self.erase(y, 0, x + 1),
+            2 => self.erase(y, 0, cols),
+            _ => {}
+        }
+    }
+
+    fn reset_tabs(&mut self) {
+        for (i, stop) in self.tabs.iter_mut().enumerate() {
+            *stop = i % 8 == 0;
         }
     }
 
@@ -127,6 +300,9 @@ impl State {
         let (x, y, cols, rows) = (grid.x, grid.y, grid.cols, grid.rows);
         match action {
             'A' => self.relative(-(n as isize), 0),
+            // VPR addresses a row relative to the cursor. Only origin
+            // mode constrains that address to the scrolling region.
+            'e' if !self.origin => self.position(y + n, x),
             'B' | 'e' => self.relative(n as isize, 0),
             'C' | 'a' => self.relative(0, n as isize),
             'D' => self.relative(0, -(n as isize)),
@@ -136,12 +312,7 @@ impl State {
             'H' | 'f' => self.position(n - 1, m - 1),
             'I' | 'Z' => self.tab(n, action == 'I', false),
             'J' => self.clear(first),
-            'K' => match first {
-                0 => self.erase(y, x, cols),
-                1 => self.erase(y, 0, x + 1),
-                2 => self.erase(y, 0, cols),
-                _ => {}
-            },
+            'K' => self.erase_line(first),
             'L' | 'M' if (self.top..self.bottom).contains(&y) => {
                 self.scroll(y, self.bottom, n, action == 'M')
             }
@@ -160,7 +331,7 @@ impl State {
             'g' if first == 3 => self.tabs.fill(false),
             'r' => {
                 let bottom = if second == 0 { rows } else { m.min(rows) };
-                if n <= bottom {
+                if n < bottom {
                     self.top = n - 1;
                     self.bottom = bottom;
                     self.position(0, 0);
@@ -176,6 +347,9 @@ impl State {
 impl<O: EngineObserver> Perform for Dispatch<'_, O> {
     #[inline]
     fn print(&mut self, c: char) {
+        if self.state.dcs.has_pending() {
+            self.state.dcs.cancel_pending();
+        }
         // Batch printable ASCII only between dispatches. Let vte handle
         // controls, fragmented UTF-8 and strings, even inside long runs.
         if self.len == self.ascii.len() || !c.is_ascii() {
@@ -192,8 +366,22 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         self.state.sync
     }
 
+    fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {
+        self.print_pending();
+        self.state.dcs.hook(params, inter, ignore, action);
+    }
+
+    fn put(&mut self, byte: u8) {
+        self.state.dcs.put(byte);
+    }
+
+    fn unhook(&mut self) {
+        self.state.dcs.unhook();
+    }
+
     fn execute(&mut self, byte: u8) {
         self.print_pending();
+        self.state.dcs.cancel_pending();
         let s = &mut *self.state;
         match byte {
             7 => s.bells = s.bells.saturating_add(1),
@@ -213,6 +401,11 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
     }
     fn esc_dispatch(&mut self, inter: &[u8], ignore: bool, b: u8) {
         self.print_pending();
+        if !ignore && inter.is_empty() && b == b'\\' {
+            self.state.dispatch_dcs_st(self.observer);
+            return;
+        }
+        self.state.dcs.cancel_pending();
         if ignore {
             return;
         }
@@ -229,10 +422,13 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             }
             (b"", b'M') => s.index(false),
             (b"", b'H') => s.tabs[s.screen.grid.x] = true,
+            (b"", b'Z') => self.observer.respond(PRIMARY_DEVICE_ATTRIBUTES.to_vec()),
+            (b"", b'n') => s.screen.charset = 2,
+            (b"", b'o') => s.screen.charset = 3,
             (b"", b'c') => {
                 self.flush();
                 let s = &mut *self.state;
-                let mut fresh = State::new(s.config);
+                let mut fresh = State::new(s.config, s.default_grapheme_clustering);
                 fresh.geometry = s.geometry;
                 fresh.palette = s.palette;
                 // The outer screen retains the last reported title on RIS.
@@ -265,6 +461,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
 
     fn csi_dispatch(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {
         self.print_pending();
+        self.state.dcs.cancel_pending();
         if ignore {
             return;
         }
@@ -278,9 +475,28 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         let b = args.next().unwrap_or(0);
         match (inter, action) {
             (b"", 'm') => s.sgr(params),
+            (b"?", 'm') if single_param(params) == Some(4) => {
+                let level = match s.program.modify_other_keys() {
+                    ModifyOtherKeys::Off => 0,
+                    ModifyOtherKeys::Level1 => 1,
+                    ModifyOtherKeys::Level2 => 2,
+                };
+                self.observer
+                    .respond(format!("\x1b[>4;{level}m").into_bytes());
+            }
             (b"?", 'h' | 'l') => {
                 for p in params.iter() {
                     s.private(p[0], action == 'h');
+                }
+            }
+            (b"?", 's') => {
+                for p in params.iter() {
+                    s.save_private_mode(p[0]);
+                }
+            }
+            (b"?", 'r') => {
+                for p in params.iter() {
+                    s.restore_private_mode(p[0]);
                 }
             }
             (b"", 'h' | 'l') => {
@@ -292,35 +508,59 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                     }
                 }
             }
-            (b" ", 'q') => s.cursor_style(a),
+            (b"!", 'p') if no_params(params) => s.soft_reset(),
+            (b" ", 'q') => {
+                if let Some(style) = single_param(params) {
+                    s.cursor_style(style);
+                }
+            }
             (b"?", 'u') => self
                 .observer
                 .respond(format!("\x1b[?{}u", s.screen.keys).into_bytes()),
             (b">" | b"<" | b"=", 'u') => s.keyboard(inter, a, b),
-            (b"", 'c') if a == 0 => self.observer.respond(PRIMARY_DEVICE_ATTRIBUTES.to_vec()),
-            (b">", 'c') if a == 0 => self.observer.respond(b"\x1b[>0;1;0c".to_vec()),
-            (b"", 'n') if a == 5 => self.observer.respond(b"\x1b[0n".to_vec()),
-            (b"", 'n') if a == 6 => self.observer.respond(
-                format!("\x1b[{};{}R", s.screen.grid.y + 1, s.screen.grid.x + 1).into_bytes(),
-            ),
+            (b"", 'c') if single_param(params) == Some(0) => {
+                self.observer.respond(PRIMARY_DEVICE_ATTRIBUTES.to_vec())
+            }
+            (b">", 'c') if single_param(params) == Some(0) => {
+                self.observer.respond(b"\x1b[>0;1;0c".to_vec())
+            }
+            (b"=", 'c') if single_param(params) == Some(0) => {
+                self.observer.respond(b"\x1bP!|00000000\x1b\\".to_vec())
+            }
+            (b"", 'n') => match single_param(params) {
+                Some(5) => self.observer.respond(b"\x1b[0n".to_vec()),
+                Some(6) => {
+                    let (row, col) = s.cursor_report_pos();
+                    self.observer
+                        .respond(format!("\x1b[{row};{col}R").into_bytes());
+                }
+                _ => {}
+            },
+            (b"?", 'n') if single_param(params) == Some(6) => {
+                let (row, col) = s.cursor_report_pos();
+                self.observer
+                    .respond(format!("\x1b[?{row};{col};1R").into_bytes());
+            }
             (b"?$" | b"$", 'p') => {
+                let Some(mode) = single_param(params) else {
+                    return;
+                };
                 let private = inter == b"?$";
-                if private && semantic::is_mouse_tracking_mode(a) {
+                if private && semantic::is_mouse_tracking_mode(mode) {
                     return;
                 }
-                let status = match s.query(a, private) {
-                    Some(true) => 1,
-                    Some(false) => 2,
-                    None => 0,
-                };
+                let status = s.query(mode, private) as u8;
                 let prefix = if private { "?" } else { "" };
                 self.observer
-                    .respond(format!("\x1b[{prefix}{a};{status}$y").into_bytes());
+                    .respond(format!("\x1b[{prefix}{mode};{status}$y").into_bytes());
             }
+            (b"?", 'W') if single_param(params) == Some(5) => s.reset_tabs(),
+            (b"?", 'J') if single_param(params).is_some_and(|m| m <= 2) => s.clear(a),
+            (b"?", 'K') if single_param(params).is_some_and(|m| m <= 2) => s.erase_line(a),
             (b"", 't') => {
                 let (rows, cols, cell) = s.geometry;
                 match a {
-                    14 => self.observer.respond(
+                    14 if params.len() == 1 => self.observer.respond(
                         format!(
                             "\x1b[4;{};{}t",
                             u32::from(rows) * u32::from(cell.height),
@@ -328,16 +568,22 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                         )
                         .into_bytes(),
                     ),
-                    18 => self
+                    16 if params.len() == 1 => self
+                        .observer
+                        .respond(format!("\x1b[6;{};{}t", cell.height, cell.width).into_bytes()),
+                    18 if params.len() == 1 => self
                         .observer
                         .respond(format!("\x1b[8;{rows};{cols}t").into_bytes()),
-                    22 => {
+                    19 if params.len() == 1 => self
+                        .observer
+                        .respond(format!("\x1b[9;{rows};{cols}t").into_bytes()),
+                    22 if matches!(b, 0 | 2) => {
                         if s.titles.len() == 64 {
                             s.titles.remove(0);
                         }
                         s.titles.push(s.title.clone());
                     }
-                    23 => {
+                    23 if matches!(b, 0 | 2) => {
                         if let Some(title) = s.titles.pop() {
                             s.title = title;
                         }
@@ -345,6 +591,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                     _ => {}
                 }
             }
+            (b"", 'r') if params.len() > 2 => {}
             (b"", _) => s.edit(action, a, b),
             _ => {}
         }
@@ -352,6 +599,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
 
     fn osc_dispatch(&mut self, params: &[&[u8]], bell: bool) {
         self.print_pending();
+        self.state.dcs.cancel_pending();
         self.semantic().osc_dispatch(params, bell);
         self.anchor();
         let s = &mut *self.state;

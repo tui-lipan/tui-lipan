@@ -547,6 +547,19 @@ fn terminal_corpus_native() {
                 dump["responses"][1] = json!(b"\x1b[>0;1;0c");
             }
         }
+        // Native recognizes grapheme clustering and leaves it reset by default.
+        if path.file_stem().unwrap() == "nvim-edit" {
+            let mode = &mut golden["dumps"][0]["responses"][2];
+            assert_eq!(*mode, json!(b"\x1b[?2027;0$y"));
+            *mode = json!(b"\x1b[?2027;2$y");
+            // Neovim asks for the current underline style and the Ms capability.
+            let replies = golden["dumps"][0]["responses"].as_array_mut().unwrap();
+            replies.insert(5, json!(b"\x1bP1$r0;4:3m\x1b\\"));
+            replies.insert(
+                13,
+                json!(b"\x1bP1+r4D73=5C455D35323B25703125733B25703225735C303037\x1b\\".as_slice()),
+            );
+        }
         let actual = run(&fixture, &bytes, native, None);
         if let Err(diff) = check_split(&golden, &actual, None) {
             failures.push(format!("{} vs alacritty: {diff}", path.display()));

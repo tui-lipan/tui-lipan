@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
 
+mod bulk;
 mod reflow;
 
 pub(super) struct Grid {
@@ -25,6 +26,9 @@ pub(super) struct Grid {
 }
 
 struct Line {
+    // Bulk output often spends just one PTY read on screen. Keep its
+    // unstyled bytes until the first edit so archiving needs no cell scan.
+    ascii: Option<String>,
     cells: Vec<Cell>,
     wrapped: bool,
 }
@@ -32,13 +36,31 @@ struct Line {
 impl Line {
     fn new(cols: usize) -> Self {
         Self {
+            ascii: None,
             cells: vec![Cell::default(); cols],
             wrapped: false,
         }
     }
 
+    fn detach_wrap(&mut self) {
+        self.wrapped = false;
+        if let Some(last) = self.cells.last_mut() {
+            last.flags &= !CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        }
+    }
+
     fn erase(&mut self, blank: &Cell) {
-        self.cells.fill(blank.clone());
+        if let Some(text) = &mut self.ascii
+            && *blank == Cell::default()
+        {
+            for cell in &mut self.cells[..text.len()] {
+                cell.c = ' ';
+            }
+            text.clear();
+        } else {
+            self.ascii = None;
+            self.cells.fill(blank.clone());
+        }
         self.wrapped = false;
     }
 }
@@ -210,6 +232,10 @@ impl Saved {
                 n += 1;
             }
         }
+        Some(self.patched(edits, new.wrapped))
+    }
+
+    fn patched(&mut self, edits: Edits, wrapped: bool) -> Self {
         let base = match &mut self.data {
             Content::Full(record) => {
                 let base = Rc::new(std::mem::take(record));
@@ -221,11 +247,11 @@ impl Saved {
             }
             Content::Patch { base, .. } => base.clone(),
         };
-        Some(Self {
-            used: used as u16,
-            wrapped: new.wrapped,
+        Self {
+            used: self.used,
+            wrapped,
             data: Content::Patch { base, edits },
-        })
+        }
     }
 }
 
@@ -258,6 +284,51 @@ impl Grid {
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
 
+    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String) -> bool {
+        let Some(row) = self.history.get(absolute) else {
+            return false;
+        };
+        let (record, edits) = match &row.data {
+            Content::Full(data) => (data, &NO_EDITS),
+            Content::Patch { base, edits } => (base.as_ref(), edits),
+        };
+        // Redaction, spacers, combining glyphs and styled trailing blanks
+        // all use the same cell semantics as snapshots. Keep those on the
+        // existing path. In ASCII records column offsets are byte offsets.
+        let used = usize::from(row.used);
+        if record.text.len() != used
+            || record.runs.iter().any(|run| {
+                run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
+                    || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())
+            })
+        {
+            return false;
+        }
+        let start = out.len();
+        let mut from = 0;
+        for (col, c) in edits.columns.into_iter().zip(edits.chars) {
+            if col == u16::MAX {
+                break;
+            }
+            if !c.is_ascii() {
+                out.truncate(start);
+                return false;
+            }
+            let col = usize::from(col);
+            out.push_str(&record.text[from..col]);
+            out.push(c);
+            from = col + 1;
+        }
+        out.push_str(&record.text[from..]);
+        if row.wrapped {
+            out.extend(std::iter::repeat_n(' ', self.cols - used));
+        } else if out[start..].ends_with([' ', '\t']) {
+            out.truncate(start);
+            return false;
+        }
+        true
+    }
+
     pub(super) fn wrapped(&self, absolute: usize) -> bool {
         if let Some(row) = self.history.get(absolute) {
             return row.wrapped;
@@ -266,13 +337,70 @@ impl Grid {
     }
 
     pub(super) fn line_mut(&mut self, y: usize) -> &mut [Cell] {
+        self.live[y].ascii = None;
         &mut self.live[y].cells
     }
     pub(super) fn line(&self, y: usize) -> &[Cell] {
         &self.live[y].cells
     }
+
+    /// Replacing the leading wide glyph turns its previous row's wrap
+    /// padding into a real space. The previous row may be in scrollback.
+    pub(super) fn repair_wrap_padding(&mut self, y: usize) -> bool {
+        let pad = CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        let last = self.cols - 1;
+        if y != 0 {
+            let previous = &mut self.live[y - 1].cells[last];
+            if previous.flags & pad == 0 {
+                return false;
+            }
+            previous.flags &= !pad;
+            return true;
+        }
+
+        let Some(row) = self.history.back_mut() else {
+            return false;
+        };
+        let record = match &row.data {
+            Content::Full(record) => record,
+            Content::Patch { base, .. } => base.as_ref(),
+        };
+        if !record
+            .runs
+            .last()
+            .is_some_and(|run| usize::from(run.end) == self.cols && run.flags & pad != 0)
+        {
+            return false;
+        }
+        // Detach this one row only. Other patches may still refer to its base.
+        let mut line = row.decode(self.cols);
+        line.cells[last].flags &= !pad;
+        row.write(&line.cells, line.wrapped);
+        self.predictor = Some(line);
+        true
+    }
+
     pub(super) fn set_wrapped(&mut self, y: usize, wrapped: bool) {
         self.live[y].wrapped = wrapped;
+    }
+
+    fn history_slot(&mut self) -> Saved {
+        let saved = if self.history.len() == self.limit {
+            self.history.pop_front().unwrap_or_default()
+        } else {
+            Saved::default()
+        };
+        // Cap growth at the configured retention limit even when
+        // the next geometric allocation would overshoot it.
+        if self.history.len() == self.history.capacity() {
+            let additional = self
+                .history
+                .len()
+                .max(16)
+                .min(self.limit - self.history.len());
+            self.history.reserve_exact(additional);
+        }
+        saved
     }
 
     pub(super) fn scroll_up(
@@ -299,27 +427,17 @@ impl Grid {
             let Some(mut row) = self.live.pop_front() else {
                 break;
             };
-            if self.limit > 0 {
+            if self.limit > 0
+                && let Some(text) = row.ascii.as_deref()
+            {
+                self.save_ascii(text, row.wrapped);
+            } else if self.limit > 0 {
                 let used = used_columns(&row.cells);
                 let patch = self
                     .predictor
                     .as_ref()
                     .and_then(|base| self.history.back_mut()?.patch(base, &row, used));
-                let mut saved = if self.history.len() == self.limit {
-                    self.history.pop_front().unwrap_or_default()
-                } else {
-                    Saved::default()
-                };
-                // Cap growth at the configured retention limit even when
-                // the next geometric allocation would overshoot it.
-                if self.history.len() == self.history.capacity() {
-                    let additional = self
-                        .history
-                        .len()
-                        .max(16)
-                        .min(self.limit - self.history.len());
-                    self.history.reserve_exact(additional);
-                }
+                let mut saved = self.history_slot();
                 if let Some(patch) = patch {
                     self.history.push_back(patch);
                 } else {
@@ -354,6 +472,9 @@ impl Grid {
         for row in self.live.range_mut(top..top + count) {
             row.erase(blank);
         }
+        // The row that used to continue the last surviving line was lost.
+        // Never join it to unrelated text below the scroll region on reflow.
+        self.live[bottom - 1].detach_wrap();
     }
 
     pub(super) fn clear_history(&mut self) -> usize {
@@ -392,6 +513,7 @@ impl Grid {
             evicted = self.scroll_up(0, self.rows, scroll, &Cell::default());
             self.y -= scroll;
             self.live.truncate(rows);
+            self.live[rows - 1].detach_wrap();
         }
         self.rows = rows;
         self.predictor = None;
@@ -414,9 +536,14 @@ impl Grid {
                 relocated = result.relocated;
             } else {
                 for row in &mut self.live {
+                    if alternate {
+                        // This grid is cropped, not reflowed. Remove the pad
+                        // while it is still at the original right margin.
+                        row.detach_wrap();
+                    }
+                    row.ascii = None;
                     row.cells.resize(cols, Cell::default());
                     if alternate {
-                        row.wrapped = false;
                         if cols == 1 {
                             narrow(&mut row.cells[0]);
                         } else if let Some(last) = row.cells.last_mut()
@@ -464,6 +591,7 @@ impl Grid {
             } else {
                 0
             };
+            row.ascii = None;
             row.cells[col..].fill(Cell::default());
             row.wrapped = false;
         }

@@ -1635,7 +1635,7 @@ let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 24, 80,
 screen.process_bytes(b"building\r\n");
 ```
 
-This prototype uses the existing `vte` parser from `alacritty_terminal`.
+The terminal feature selects `vte` directly for Native and shared semantic parsing.
 One pass dispatches VT commands, replies and semantic marks in order. The
 engine owns both screens, cursor state, styles and scrollback. Rendering can
 borrow live rows directly. A snapshot still owns its output. Edits track
@@ -1649,10 +1649,23 @@ record. A read expands only the requested rows. `compress_idle()` returns
 still fit without decoding them. Reflow runs synchronously and can still be
 expensive on heavily styled wrapped lines.
 
+Native uses scalar widths by default. Enable grapheme clustering with
+`TerminalScreen::with_grapheme_clustering(true)` or let a child program
+set DEC mode 2027. Flags, emoji ZWJ sequences and keycaps then share one
+cell of up to two columns. A variation selector can change its width even
+in a later write. Native retains combining marks in the cell and examines
+the base and up to 32 recent suffix characters to bound the work per input
+character. For longer clusters the column width stays fixed. Replay into
+a screen with the same clustering default. A replay stream does not track
+mode changes between individual cells.
+
 Keep the default engine for production while evaluating the prototype.
-It uses scalar widths and does not implement Ghostty's optional mode 2027
-clustering. Support for control sequences is incomplete, including DCS
-queries and character sets beyond ASCII and DEC line drawing. Clearing an
+Native supports soft reset (DECSTR), saving and restoring selected private
+modes, window and cell size queries, and bounded DCS queries terminated by
+ESC followed by a backslash. DECRQSS reports rendition, cursor style and
+scrolling margins. XTGETTCAP answers a fixed set of capabilities. Other
+DCS commands and character sets beyond ASCII and DEC line drawing remain
+unsupported. Clearing an
 already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
 These details can change line counts or cursor positions relative to
@@ -1679,12 +1692,13 @@ engine, the state depends only on the bytes and the host's operations: never on 
 `process_bytes` calls split the output, and never on reads such as
 `export_last_command_output` or `write_replay_bytes`.
 
-Two methods matter only with Ghostty (the default engine ignores them):
+The default Alacritty engine ignores these methods:
 
 - `with_grapheme_clustering(bool)` sets the initial and reset value of DEC mode
-  2027. It is off by default, because legacy shell cursor arithmetic can disagree
-  with cluster widths; child programs can still toggle the mode.
-- `compress_idle()` compresses retained scrollback a bounded step at a time. Call it
+  2027 for Ghostty and Native. It is off by default because legacy shell cursor
+  arithmetic can disagree with cluster widths. Child programs can still toggle
+  the mode.
+- `compress_idle()` compresses Ghostty scrollback a bounded step at a time. Call it
   after output has been quiet for a while, again while it returns `true`, and stop
   when output resumes. Contents never change.
 

@@ -111,11 +111,12 @@ impl RowRead for Row<'_> {
     }
 }
 use crate::widgets::terminal::{ModifyOtherKeys, damage::DamageAccumulator};
-use alacritty_terminal::vte::{Params, Parser, Perform};
 use grid::Grid;
 use semantic::{ProgramModes, SemanticPerform};
+use vte::{Params, Parser, Perform};
 
 mod control;
+mod dcs;
 mod edit;
 mod grid;
 mod style;
@@ -181,10 +182,15 @@ struct State {
     styles: Vec<Rc<Style>>,
     accent: Option<Rc<Style>>,
     sync: bool,
+    default_grapheme_clustering: bool,
+    grapheme_clustering: bool,
+    alternate_scroll: bool,
+    saved_modes: control::SavedModes,
+    dcs: dcs::DcsState,
 }
 
 impl State {
-    fn new(config: EngineConfig) -> Self {
+    fn new(config: EngineConfig, default_grapheme_clustering: bool) -> Self {
         let mut flags = ModeFlags::LINE_WRAP;
         flags.set(ModeFlags::SHOW_CURSOR, true);
         Self {
@@ -214,6 +220,11 @@ impl State {
             styles: Vec::new(),
             accent: None,
             sync: false,
+            default_grapheme_clustering,
+            grapheme_clustering: default_grapheme_clustering,
+            alternate_scroll: true,
+            saved_modes: control::SavedModes::default(),
+            dcs: dcs::DcsState::default(),
         }
     }
 
@@ -241,6 +252,14 @@ impl State {
         flags.set(self.program.flags(), true);
         flags.0 |= u32::from(self.screen.keys & 31) << 12;
         flags
+    }
+
+    fn effective_cursor_style(&self) -> EngineCursorStyle {
+        let default = self.config.default_cursor_style;
+        EngineCursorStyle {
+            shape: self.shape.unwrap_or(default.shape),
+            blinking: self.blink.unwrap_or(default.blinking),
+        }
     }
 }
 
@@ -289,6 +308,11 @@ pub(in super::super) struct NativeEngine {
 }
 
 impl NativeEngine {
+    pub(in super::super) fn set_default_grapheme_clustering(&mut self, enabled: bool) {
+        self.state.default_grapheme_clustering = enabled;
+        self.state.grapheme_clustering = enabled;
+    }
+
     #[cfg(test)]
     pub(super) fn limit(&self) -> usize {
         self.state.config.scrollback
@@ -306,6 +330,17 @@ impl NativeEngine {
             ascii: [0; 128],
             len: 0,
         };
+        // A printable prefix alone does not establish parser state (we
+        // might be in OSC or DCS). Require an actual print callback first.
+        // Another printable byte cannot then leave Ground.
+        if !d.state.sync && bytes.len() >= 512 && bytes[..8].iter().all(|b| (32..127).contains(b)) {
+            let read = self.parser.advance_until_terminated(&mut d, &bytes[..8]);
+            bytes = &bytes[read..];
+            if d.len > 0 {
+                d.print_pending();
+                bytes = &bytes[d.state.ingest_lines(bytes)..];
+            }
+        }
         while !bytes.is_empty() {
             if !d.state.sync {
                 // vte 0.15 can count a valid byte *after* a partial UTF-8
@@ -345,14 +380,16 @@ impl TerminalEngine for NativeEngine {
     fn new(config: EngineConfig) -> Self {
         Self {
             parser: Parser::new(),
-            state: State::new(config),
+            state: State::new(config, false),
             held: Vec::new(),
             painted_cursor: Some(GridPoint { line: 0, column: 0 }),
         }
     }
     fn reset(&mut self) {
         let geometry = self.state.geometry;
+        let default = self.state.default_grapheme_clustering;
         *self = Self::new(self.state.config);
+        self.set_default_grapheme_clustering(default);
         self.state.geometry = geometry;
     }
     fn set_default_cursor_style(&mut self, style: EngineCursorStyle) -> bool {
@@ -461,6 +498,7 @@ impl TerminalEngine for NativeEngine {
             | (u64::from(s.insert) << 60)
             | (u64::from(s.newline) << 61)
             | (u64::from(s.origin) << 62)
+            | (u64::from(s.alternate_scroll) << 63)
     }
     fn cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;
@@ -481,12 +519,7 @@ impl TerminalEngine for NativeEngine {
         p
     }
     fn cursor_style(&self) -> EngineCursorStyle {
-        let s = &self.state;
-        let default = s.config.default_cursor_style;
-        EngineCursorStyle {
-            shape: s.shape.unwrap_or(default.shape),
-            blinking: s.blink.unwrap_or(default.blinking),
-        }
+        self.state.effective_cursor_style()
     }
     fn cursor_color(&self) -> Option<(u8, u8, u8)> {
         self.state.cursor_color
@@ -518,6 +551,11 @@ impl TerminalEngine for NativeEngine {
         Row {
             cells: grid.row(i),
             wrapped: grid.wrapped(i),
+        }
+    }
+    fn push_line_text(&self, i: usize, out: &mut String) {
+        if !self.state.screen.grid.push_saved_text(i, out) {
+            super::super::push_plain_line_text(&self.row(i), out);
         }
     }
     fn row_wrapped(&self, i: usize) -> bool {

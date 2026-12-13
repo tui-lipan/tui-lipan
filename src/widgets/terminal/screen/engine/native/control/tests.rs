@@ -1,0 +1,460 @@
+use super::super::super::super::{MouseEncoding, MouseMode, TerminalCellSize, TerminalScreen};
+use super::super::super::TerminalEngineKind;
+use crate::style::{CaretShape, TerminalCursorStyle};
+
+fn native_screen(rows: u16, cols: u16) -> TerminalScreen {
+    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20)
+}
+
+fn replies(screen: &mut TerminalScreen, input: &[u8]) -> Vec<Vec<u8>> {
+    screen.process_bytes(input);
+    screen.drain_responses()
+}
+
+fn replies_concat(screen: &mut TerminalScreen, input: &[u8]) -> String {
+    String::from_utf8(replies(screen, input).concat()).expect("ASCII VT reply")
+}
+
+#[test]
+fn decrqss_reports_sgr_cursor_style_margins_and_denies_unknown_without_echo() {
+    let mut screen = native_screen(10, 40);
+    // Default pen, default cursor style (blinking block = 1), full margins (1..10).
+    assert_eq!(
+        replies(&mut screen, b"\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP$qr\x1b\\"),
+        vec![
+            b"\x1bP1$r0m\x1b\\".to_vec(),
+            b"\x1bP1$r1 q\x1b\\".to_vec(),
+            b"\x1bP1$r1;10r\x1b\\".to_vec(),
+        ]
+    );
+
+    // Rich SGR including undercurl, named/indexed/RGB colors and underline color.
+    assert_eq!(
+        replies(
+            &mut screen,
+            b"\x1b[1;2;3;4:3;7;8;9;31;48;5;200;58;2;10;20;30m\x1bP$qm\x1b\\",
+        ),
+        vec![b"\x1bP1$r0;1;2;3;4:3;7;8;9;31;48:5:200;58:2::10:20:30m\x1b\\".to_vec()]
+    );
+
+    // Bright named fg/bg and RGB fg.
+    assert_eq!(
+        replies(&mut screen, b"\x1b[0;92;104m\x1bP$qm\x1b\\"),
+        vec![b"\x1bP1$r0;92;104m\x1b\\".to_vec()]
+    );
+    assert_eq!(
+        replies(
+            &mut screen,
+            b"\x1b[0;4:5;38;2;1;2;3;48;2;4;5;6m\x1bP$qm\x1b\\"
+        ),
+        vec![b"\x1bP1$r0;4:5;38:2::1:2:3;48:2::4:5:6m\x1b\\".to_vec()]
+    );
+
+    // DECSCUSR and DECSTBM queries reflect updates.
+    assert_eq!(
+        replies(
+            &mut screen,
+            b"\x1b[4 q\x1b[3;8r\x1bP$q q\x1b\\\x1bP$qr\x1b\\"
+        ),
+        vec![
+            b"\x1bP1$r4 q\x1b\\".to_vec(),
+            b"\x1bP1$r3;8r\x1b\\".to_vec(),
+        ]
+    );
+
+    // Unsupported/invalid bounded selectors answer invalid (0$r) and never echo payload bytes.
+    assert_eq!(
+        replies(
+            &mut screen,
+            b"\x1bP$qs\x1b\\\x1bP$q\" q\x1b\\\x1bP$qSECRET\x1b\\\x1bP$q\x1b\\",
+        ),
+        vec![
+            b"\x1bP0$r\x1b\\".to_vec(),
+            b"\x1bP0$r\x1b\\".to_vec(),
+            b"\x1bP0$r\x1b\\".to_vec(),
+            b"\x1bP0$r\x1b\\".to_vec(),
+        ]
+    );
+
+    // Non-zero DCS params and overlong (>16 byte) payloads are ignored silently.
+    let mut overlong = b"\x1bP$q".to_vec();
+    overlong.extend(std::iter::repeat_n(b'm', 64));
+    overlong.extend_from_slice(b"\x1b\\");
+    assert!(replies(&mut screen, b"\x1bP1$qm\x1b\\").is_empty());
+    assert!(replies(&mut screen, &overlong).is_empty());
+}
+
+#[test]
+fn dcs_queries_are_split_invariant_and_drop_aborted_sequences() {
+    // Aborted DCS via CAN (0x18), SUB (0x1a), or intervening ESC/CSI must never reply,
+    // even if a standalone ST follows later.
+    let mut screen = native_screen(6, 20);
+    let aborted = b"\x1bP$qm\x18\x1b\\\x1bP$qm\x1a\x1b\\\x1bP$qm\x1b[A\x1b\\\x1bP$qm\x1b7\x1b\\\x1bP+q4D73\x18\x1b\\";
+    assert!(replies(&mut screen, aborted).is_empty());
+    for byte in aborted {
+        assert!(replies(&mut screen, std::slice::from_ref(byte)).is_empty());
+    }
+
+    // Valid DECRQSS and XTGETTCAP must produce identical replies for every single-byte cut.
+    let stream = b"\x1b[0;4:3m\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP+q524742;4d73\x1b\\";
+    let mut whole_screen = native_screen(6, 20);
+    let whole = replies(&mut whole_screen, stream);
+    assert_eq!(whole.len(), 4);
+
+    for cut in 1..stream.len() {
+        let mut split_screen = native_screen(6, 20);
+        let mut got = replies(&mut split_screen, &stream[..cut]);
+        got.extend(replies(&mut split_screen, &stream[cut..]));
+        assert_eq!(got, whole, "diverged at cut {cut}");
+    }
+
+    // Splitting specifically between ESC and '\' holds the reply until '\' arrives.
+    let mut split_st = native_screen(6, 20);
+    assert!(replies(&mut split_st, b"\x1bP$qm\x1b").is_empty());
+    assert_eq!(
+        replies(&mut split_st, b"\\"),
+        vec![b"\x1bP1$r0m\x1b\\".to_vec()]
+    );
+}
+
+#[test]
+fn xtgettcap_answers_static_allowlist_and_denies_unknown_or_malformed() {
+    let mut screen = native_screen(6, 20);
+    // Mixed case hex, multiple keys, unknown keys mixed in.
+    let got = replies(
+        &mut screen,
+        b"\x1bP+q524742;5463;5375;636f6c6f7273;436f;536d756c78;4d73;544E;DEADBEEF\x1b\\",
+    );
+    assert_eq!(
+        got,
+        vec![
+            b"\x1bP1+r524742=38\x1b\\".to_vec(),
+            b"\x1bP1+r5463\x1b\\".to_vec(),
+            b"\x1bP1+r5375\x1b\\".to_vec(),
+            b"\x1bP1+r636F6C6F7273=323536\x1b\\".to_vec(),
+            b"\x1bP1+r436F=323536\x1b\\".to_vec(),
+            b"\x1bP1+r536D756C78=5C455B343A25703125646D\x1b\\".to_vec(),
+            b"\x1bP1+r4D73=5C455D35323B25703125733B25703225735C303037\x1b\\".to_vec(),
+        ]
+    );
+
+    // Non-hex byte or overlong payload (>256 B) is silently ignored.
+    assert!(replies(&mut screen, b"\x1bP+q5463;not-hex\x1b\\").is_empty());
+    let mut big = b"\x1bP+q".to_vec();
+    for _ in 0..60 {
+        big.extend_from_slice(b"5463;");
+    }
+    big.extend_from_slice(b"\x1b\\");
+    assert!(replies(&mut screen, &big).is_empty());
+
+    // Key count within the byte cap is still bounded to 16 entries.
+    let mut many = b"\x1bP+q".to_vec();
+    for i in 0..24 {
+        if i != 0 {
+            many.push(b';');
+        }
+        many.extend_from_slice(b"5463");
+    }
+    many.extend_from_slice(b"\x1b\\");
+    assert_eq!(replies(&mut screen, &many).len(), 16);
+}
+
+#[cfg(feature = "terminal-ghostty")]
+#[test]
+fn decrqss_and_xtgettcap_match_ghostty_on_shared_queries() {
+    let probe = b"\x1b[0;1;4:3;38;2;12;34;56;48;5;200m\x1bP$qm\x1b\\\
+                  \x1b[4 q\x1bP$q q\x1b\\\
+                  \x1b[2;7r\x1bP$qr\x1b\\\
+                  \x1bP$qz\x1b\\\
+                  \x1bP+q524742;5463;5375;636F6C6F7273;436F;536D756C78;536574756C63;5373;5365;4D73;53796E63;544E\x1b\\";
+    let mut native = TerminalScreen::with_engine(TerminalEngineKind::Native, 10, 40, 10);
+    let mut ghostty = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 10, 40, 10);
+    assert_eq!(replies(&mut native, probe), replies(&mut ghostty, probe));
+
+    // Differential check against Ghostty on alt-screen 47h -> 1049h clearing, DECSTR,
+    // XTSAVE/XTRESTORE, DECRQM, DECXCPR, DA3, DECID, DECST8C, and XTWINOPS 16/19 t.
+    let cell = TerminalCellSize {
+        width: 9,
+        height: 18,
+    };
+    native.set_cell_size(cell);
+    ghostty.set_cell_size(cell);
+    let controls = b"\x1b[?47ha\x1b[?1049h\x1b[?1049l\
+                     \x1b[?1;66;1004;2004h\x1b[?1;66;1004;2004s\x1b[?1;66;1004;2004l\
+                     \x1b[?1;66;1004;2004r\x1b[?66$p\x1b[?1007$p\x1b[?117$p\
+                     \x1b[3;7r\x1b[?6h\x1b[2;4H\x1b[6n\x1b[?6n\
+                     \x1b[!p\x1b[?6$p\x1bP$qr\x1b\\\
+                     \x1bZ\x1b[=c\x1b[16t\x1b[19t";
+    assert_eq!(
+        replies(&mut native, controls),
+        replies(&mut ghostty, controls)
+    );
+    assert_eq!(
+        native.render_snapshot().text,
+        ghostty.render_snapshot().text
+    );
+    assert_eq!(native.key_modes(), ghostty.key_modes());
+}
+
+#[test]
+fn decstr_soft_reset_restores_modes_pen_margins_and_cursor_style_without_clearing_screen() {
+    let mut screen = native_screen(6, 20);
+    screen.set_default_cursor_style(TerminalCursorStyle {
+        shape: CaretShape::Bar,
+        blinking: false,
+    });
+    // Populate screen, move cursor, set modes, margins, pen, charset, saved cursor, style, title, mouse.
+    screen.process_bytes(
+        b"keep-me\x1b[3;5H\x1b7\x1b[2;5r\x1b[?6h\x1b[?25l\x1b[?7l\x1b[?1h\x1b=\x1b[4h\
+          \x1b[1;31m\x1b(0\x1b[2 q\x1b]2;stay\x07\x1b[?1002;1006;2004h\x1b[2;4H",
+    );
+    // Parameterized DECSTR (`CSI 1 ! p`) is ignored.
+    screen.process_bytes(b"\x1b[1!p");
+    assert!(!screen.render_snapshot().cursor_visible);
+
+    // Valid DECSTR (`CSI ! p`).
+    screen.process_bytes(b"\x1b[!p");
+    let snap = screen.render_snapshot();
+    // Screen contents and cursor position remain untouched.
+    assert!(snap.text.starts_with("keep-me"), "{:?}", snap.text);
+    assert_eq!((snap.cursor_row, snap.cursor_col), (2, 3));
+    assert!(snap.cursor_visible);
+    // Cursor style resets back to host default (steady bar).
+    assert_eq!(
+        (snap.cursor_shape, snap.cursor_blinking),
+        (CaretShape::Bar, false)
+    );
+    // Title and mouse/paste modes remain untouched.
+    assert_eq!(screen.title().as_deref(), Some("stay"));
+    assert_eq!(screen.mouse_mode().mode, MouseMode::ButtonEvent);
+    assert_eq!(screen.mouse_mode().encoding, MouseEncoding::Sgr);
+    assert!(screen.key_modes().bracketed_paste);
+    // Cursor/keypad modes reset.
+    assert!(!screen.key_modes().app_cursor);
+    assert!(!screen.key_modes().app_keypad);
+
+    // Modes (IRM=4, origin=?6, wrap=?7, cursor=?25), margins (1..6), SGR (0m) all reset.
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b[4$p\x1b[?6$p\x1b[?7$p\x1b[?25$p\x1b[?66$p\x1bP$qm\x1b\\\x1bP$qr\x1b\\",
+        ),
+        "\x1b[4;2$y\x1b[?6;2$y\x1b[?7;1$y\x1b[?25;1$y\x1b[?66;2$y\x1bP1$r0m\x1b\\\x1bP1$r1;6r\x1b\\"
+    );
+
+    // Saved cursor was reset to home (0, 0), and charset reset to ASCII.
+    screen.process_bytes(b"\x1b8q");
+    let after = screen.render_snapshot();
+    assert_eq!((after.cursor_row, after.cursor_col), (0, 1));
+    assert!(after.text.starts_with("qeep-me"), "{:?}", after.text);
+}
+
+#[test]
+fn xtsave_and_xtrestore_preserve_private_modes_with_safe_defaults() {
+    let mut screen = native_screen(6, 20);
+    // Restoring unsaved modes keeps safe defaults (cursor visible, autowrap on, alt-scroll on).
+    screen.process_bytes(b"\x1b[?25;7;1007r");
+    assert_eq!(
+        replies_concat(&mut screen, b"\x1b[?25$p\x1b[?7$p\x1b[?1007$p"),
+        "\x1b[?25;1$y\x1b[?7;1$y\x1b[?1007;1$y"
+    );
+
+    // Save custom mode set, flip every mode, then restore.
+    screen.process_bytes(
+        b"\x1b[?1;66;1004;1006;2004h\x1b[?25;1007l\x1b[?12l\
+          \x1b[?1;12;25;66;1004;1006;1007;2004s\
+          \x1b[?1;66;1004;1006;2004l\x1b[?25;1007;12h\
+          \x1b[?1;12;25;66;1004;1006;1007;2004r",
+    );
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b[?1$p\x1b[?12$p\x1b[?25$p\x1b[?66$p\x1b[?1004$p\x1b[?1006$p\x1b[?1007$p\x1b[?2004$p",
+        ),
+        "\x1b[?1;1$y\x1b[?12;2$y\x1b[?25;2$y\x1b[?66;1$y\x1b[?1004;1$y\x1b[?1006;1$y\x1b[?1007;2$y\x1b[?2004;1$y"
+    );
+
+    // XTRESTORE on alt-screen mode 1049 must not spuriously switch screens.
+    screen.process_bytes(b"\x1b[?1049h\x1b[?1049r");
+    assert!(screen.is_alternate_screen());
+    screen.process_bytes(b"\x1b[?1049l");
+
+    // RIS clears saved modes back to defaults.
+    screen.process_bytes(b"\x1bc\x1b[?1;66;2004r");
+    assert!(!screen.key_modes().app_cursor);
+    assert!(!screen.key_modes().app_keypad);
+    assert!(!screen.key_modes().bracketed_paste);
+}
+
+#[test]
+fn mode_queries_device_queries_and_vim_tmux_sequences_match_references() {
+    let mut screen = native_screen(10, 30);
+    screen.set_cell_size(TerminalCellSize {
+        width: 9,
+        height: 18,
+    });
+
+    // Mode 66 (DECNKM) unified with ESC = / ESC >.
+    screen.process_bytes(b"\x1b=");
+    assert!(screen.key_modes().app_keypad);
+    assert_eq!(replies_concat(&mut screen, b"\x1b[?66$p"), "\x1b[?66;1$y");
+    screen.process_bytes(b"\x1b[?66l");
+    assert!(!screen.key_modes().app_keypad);
+    assert_eq!(replies_concat(&mut screen, b"\x1b[?66$p"), "\x1b[?66;2$y");
+
+    // Mode 1007 (alternate scroll) defaults to set, toggles, and updates mode_fingerprint.
+    assert_eq!(
+        replies_concat(&mut screen, b"\x1b[?1007$p"),
+        "\x1b[?1007;1$y"
+    );
+    let mutation = screen.process_bytes(b"\x1b[?1007l");
+    assert!(mutation.modes_changed);
+    assert_eq!(
+        replies_concat(&mut screen, b"\x1b[?1007$p"),
+        "\x1b[?1007;2$y"
+    );
+
+    // DECECM (?117) is permanently reset (4); unsupported modes (?2048, ?69, ?2031) stay 0.
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b[?117$p\x1b[?2048$p\x1b[?69$p\x1b[?2031$p"
+        ),
+        "\x1b[?117;4$y\x1b[?2048;0$y\x1b[?69;0$y\x1b[?2031;0$y"
+    );
+    // Malformed multi-parameter DECRQM is ignored.
+    assert!(replies(&mut screen, b"\x1b[?25;7$p").is_empty());
+
+    // DECID (ESC Z), DA1, DA2, DA3, and rejecting multi-param DA.
+    assert_eq!(
+        replies(&mut screen, b"\x1bZ\x1b[c\x1b[>c\x1b[=c\x1b[0;1c"),
+        vec![
+            b"\x1b[?62;22c".to_vec(),
+            b"\x1b[?62;22c".to_vec(),
+            b"\x1b[>0;1;0c".to_vec(),
+            b"\x1bP!|00000000\x1b\\".to_vec(),
+        ]
+    );
+
+    // XTQMODKEYS (CSI ? 4 m) tracks XTMODKEYS changes.
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b[?4m\x1b[>4;1m\x1b[?4m\x1b[>4;2m\x1b[?4m\x1b[>4n\x1b[?4m",
+        ),
+        "\x1b[>4;0m\x1b[>4;1m\x1b[>4;2m\x1b[>4;0m"
+    );
+
+    // CPR (CSI 6 n) and DECXCPR (CSI ? 6 n) honor origin mode.
+    assert_eq!(
+        replies_concat(&mut screen, b"\x1b[4;7H\x1b[6n\x1b[?6n"),
+        "\x1b[4;7R\x1b[?4;7;1R"
+    );
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b[3;8r\x1b[?6h\x1b[2;5H\x1b[6n\x1b[?6n\x1b[?6l\x1b[r"
+        ),
+        "\x1b[2;5R\x1b[?2;5;1R"
+    );
+
+    // XTWINOPS 14/16/18/19 answer geometry; 21 (window title readback) is strictly denied.
+    screen.process_bytes(b"\x1b]2;sensitive\x07");
+    assert_eq!(
+        replies(
+            &mut screen,
+            b"\x1b[14t\x1b[16t\x1b[18t\x1b[19t\x1b[21t\x1b[14;2t"
+        ),
+        vec![
+            b"\x1b[4;180;270t".to_vec(),
+            b"\x1b[6;18;9t".to_vec(),
+            b"\x1b[8;10;30t".to_vec(),
+            b"\x1b[9;10;30t".to_vec(),
+        ]
+    );
+    // Icon-only title push/pop (22;1t / 23;1t) leaves window title stack untouched.
+    screen.process_bytes(b"\x1b[22;2t\x1b]2;inner\x07\x1b[22;1t\x1b]2;changed\x07\x1b[23;1t");
+    assert_eq!(screen.title().as_deref(), Some("changed"));
+    screen.process_bytes(b"\x1b[23;2t");
+    assert_eq!(screen.title().as_deref(), Some("sensitive"));
+}
+
+#[test]
+fn decstbm_alt_screen_tabs_selective_erase_and_ls2_ls3_edge_cases() {
+    let mut screen = native_screen(6, 24);
+
+    // DECSTBM rejects degenerate 1-row region (`top == bottom`) and >2 params.
+    screen.process_bytes(b"\x1b[2;5r\x1b[3;3r\x1b[1;4;5r");
+    assert_eq!(
+        replies_concat(&mut screen, b"\x1bP$qr\x1b\\"),
+        "\x1bP1$r2;5r\x1b\\"
+    );
+    screen.process_bytes(b"\x1b[r");
+
+    // Modes 47 and 1047 do not clobber primary screen's DECSC saved cursor; 1049 does.
+    screen.process_bytes(b"\x1b[2;4H\x1b7\x1b[4;6H\x1b[?47h\x1b[?47l\x1b8");
+    let snap = screen.render_snapshot();
+    assert_eq!((snap.cursor_row, snap.cursor_col), (1, 3));
+    screen.process_bytes(b"\x1b[4;6H\x1b[?1047h\x1b[?1047l\x1b8");
+    let snap = screen.render_snapshot();
+    assert_eq!((snap.cursor_row, snap.cursor_col), (1, 3));
+    screen.process_bytes(b"\x1b[4;6H\x1b[?1049h\x1b[?1049l\x1b8");
+    let snap = screen.render_snapshot();
+    assert_eq!((snap.cursor_row, snap.cursor_col), (3, 5));
+
+    // DECSET 1049 clears the alternate screen even when already on it (after 47h or 1049h).
+    screen.process_bytes(b"\x1b[?47ha\x1b[?1049h");
+    assert!(screen.is_alternate_screen());
+    assert_eq!(screen.text_lines(0, 1)[0], "");
+    screen.process_bytes(b"b\x1b[?1049h");
+    assert!(screen.is_alternate_screen());
+    assert_eq!(screen.text_lines(0, 1)[0], "");
+    screen.process_bytes(b"\x1b[?1049l");
+    assert!(!screen.is_alternate_screen());
+
+    // Mode 47 preserves alternate screen contents across leave/re-enter; 1047 clears on exit.
+    screen.process_bytes(b"\x1b[?47h\x1b[1;1Hkept\x1b[?47l\x1b[?47h");
+    assert_eq!(screen.text_lines(0, 1)[0], "kept");
+    screen.process_bytes(b"\x1b[?1047l\x1b[?47h");
+    assert_eq!(screen.text_lines(0, 1)[0], "");
+    screen.process_bytes(b"\x1b[?47l");
+
+    // DECST8C (CSI ? 5 W) restores 8-column tab stops after TBC 3 cleared them.
+    screen.process_bytes(b"\x1b[1;1H\x1b[3g\t");
+    assert_eq!(screen.render_snapshot().cursor_col, 23);
+    screen.process_bytes(b"\x1b[1;1H\x1b[?5W\t");
+    assert_eq!(screen.render_snapshot().cursor_col, 8);
+
+    // DECSEL (CSI ? K) and DECSED (CSI ? J) erase line/display.
+    screen.process_bytes(b"\x1b[1;1Habcdef\x1b[1;4H\x1b[?0K");
+    let live_top = screen.total_scrollback_rows();
+    assert_eq!(screen.text_lines(live_top, live_top + 1)[0], "abc");
+    screen.process_bytes(b"\x1b[?2J");
+    assert_eq!(screen.render_snapshot().text.trim(), "");
+
+    // LS2 (ESC n) and LS3 (ESC o) select G2 / G3 charsets.
+    screen.process_bytes(b"\x1b[1;1H\x1b*0\x1b+B\x1bnq\x1boq\x0f");
+    let live_top = screen.total_scrollback_rows();
+    assert_eq!(screen.text_lines(live_top, live_top + 1)[0], "─q");
+}
+
+#[test]
+fn vertical_position_relative_obeys_origin_mode_across_scroll_margins() {
+    for kind in [
+        TerminalEngineKind::Alacritty,
+        TerminalEngineKind::Native,
+        #[cfg(feature = "terminal-ghostty")]
+        TerminalEngineKind::Ghostty,
+    ] {
+        for (setup, expected_row) in [("\n", 3), ("\x1b[?6h", 2)] {
+            let mut screen = TerminalScreen::with_engine(kind, 4, 7, 10);
+            screen.process_bytes(format!("\x1b[2;3r{setup}ab\x1b[2e").as_bytes());
+            let frame = screen.render_snapshot();
+            assert_eq!(
+                (frame.cursor_row, frame.cursor_col),
+                (expected_row, 2),
+                "{kind:?}"
+            );
+        }
+    }
+}
