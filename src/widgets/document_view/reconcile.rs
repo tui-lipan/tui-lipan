@@ -314,14 +314,14 @@ pub fn reconcile_document_view(
         .formatter
         .as_deref()
         .unwrap_or(&PlainFormatter as &dyn super::ContentFormatter);
-    dv_node.format_cache.update(
+    let (format, document) = dv_node.format_cache.resolve(
         formatter,
         &dv_node.value,
         dv_node.content_type.as_deref(),
         &dv_node.doc_styles,
     );
 
-    dv_node.content_hash = dv_node.format_cache.key.map_or(0, |key| key.value_hash);
+    dv_node.content_hash = format.value_hash;
     let content_changed = old_content_hash != 0 && dv_node.content_hash != old_content_hash;
     #[cfg(feature = "diff-view")]
     let scroll_anchor_source_line = if dv.diff_context_separator_click.is_some()
@@ -360,9 +360,7 @@ pub fn reconcile_document_view(
     let split_wrap_hash = split_wrap_visual_cache_hash(&dv_node);
     #[cfg(not(feature = "diff-view"))]
     let split_wrap_hash = Some(0_u64);
-    let visual_key = if let (Some(format), Some(split_wrap_hash)) =
-        (dv_node.format_cache.key, split_wrap_hash)
-    {
+    let visual_key = if let Some(split_wrap_hash) = split_wrap_hash {
         let layout_hash = {
             let mut h = FxHasher::default();
             #[cfg(feature = "syntax-syntect")]
@@ -424,12 +422,7 @@ pub fn reconcile_document_view(
             maybe_log_cache_stats();
             dv_node.visual_cache.preserve_active_for_insert(&key);
         }
-        let plan = build_document_visual_plan(
-            &dv_node,
-            &dv_node.format_cache.document,
-            inner.w,
-            scrollbar_cols,
-        );
+        let plan = build_document_visual_plan(&dv_node, &document, inner.w, scrollbar_cols);
         let content_w = plan.content_w;
         apply_visual_plan_to_node(&mut dv_node, plan);
         dv_node.visual_cache.key = visual_key;

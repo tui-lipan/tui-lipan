@@ -632,6 +632,12 @@ alternate comparison order, and rerun before drawing conclusions.
 For `DocumentView`, optimize cache misses first, width-driven reflow second, and
 warm unchanged renders last. The warm path is already expected to be cheap.
 
+The `hosted_streaming_reply` case in `scroll_view_rich_children` measures a key event
+through presentation of a 122×38 frame. It updates the last of 320 Markdown messages
+with a roughly 20 KiB reply and a unique suffix on each frame. Auto-height measurement
+and display can share a live formatted document for the built-in plain and Markdown
+formatters. Custom formatters keep their separate `measure_format` path.
+
 ## Checklist
 
 - Does idle avoid unnecessary app-driven frames when no cursor, spinner,
