@@ -161,6 +161,19 @@ mod tests {
         assert_eq!(s.text_lines(0, 1), ["ok"]);
     }
 
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn discarded_apc_still_terminates_the_preceding_osc() {
+        let input = b"\x1b]2;title\x1b_ignored\x1b\\ok";
+        for split in 0..=input.len() {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+            s.process_bytes(&input[..split]);
+            s.process_bytes(&input[split..]);
+            assert_eq!(s.title().as_deref(), Some("title"), "split {split}");
+            assert_eq!(s.text_lines(0, 1), ["ok"], "split {split}");
+        }
+    }
+
     #[test]
     fn fragmented_c1_does_not_replace_the_last_printed_character() {
         let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
