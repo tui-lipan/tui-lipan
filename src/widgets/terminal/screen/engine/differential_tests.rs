@@ -1212,3 +1212,18 @@ fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
     s.process_bytes(b"abc efghijklm\x1b[T");
     assert_eq!(s.text_lines(0, 4), ["abc", "", "efgh", "ijkl"]);
 }
+
+#[test]
+fn streaming_at_the_bottom_margin_preserves_the_wrapped_header() {
+    for &kind in ENGINES {
+        for input in [
+            b"\x1b[2;3rabc defghijkl".as_slice(),
+            b"\x1b[2;3rabc defg\r\n\r\n",
+        ] {
+            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+            s.process_bytes(input);
+            assert_eq!(s.text_lines(0, 1), ["abc "], "{kind:?}: {input:?}");
+            assert!(s.render_snapshot().wrapped_rows[0], "{kind:?}: {input:?}");
+        }
+    }
+}
