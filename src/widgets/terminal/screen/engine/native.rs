@@ -111,9 +111,9 @@ impl RowRead for Row<'_> {
     }
 }
 use crate::widgets::terminal::{ModifyOtherKeys, damage::DamageAccumulator};
-use alacritty_terminal::vte::{Params, Parser, Perform};
 use grid::Grid;
 use semantic::{ProgramModes, SemanticPerform};
+use vte::{Params, Parser, Perform};
 
 mod control;
 mod edit;

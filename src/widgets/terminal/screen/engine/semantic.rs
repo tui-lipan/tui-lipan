@@ -5,7 +5,7 @@
 //! to the [`EngineObserver`], and stops right after any sequence the observer wants an anchor for,
 //! so the grid can be fed exactly up to that byte first. It never touches cell or caret state.
 
-use alacritty_terminal::vte::{Params, Parser, Perform};
+use vte::{Params, Parser, Perform};
 
 use super::{EngineObserver, ModeFlags};
 use crate::widgets::terminal::ModifyOtherKeys;

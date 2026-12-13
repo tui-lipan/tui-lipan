@@ -21,7 +21,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use alacritty_terminal::vte::Parser as SemanticVteParser;
+use vte::Parser as SemanticVteParser;
 
 use super::super::super::damage::{DamageAccumulator, TerminalDamage};
 use super::super::super::ghostty::{
