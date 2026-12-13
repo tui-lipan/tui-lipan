@@ -160,9 +160,7 @@ impl RetainedFrame {
             let old = self.cells.as_slice().chunks_exact(width);
             let new = painted.as_slice().chunks_exact(width);
             for (row, (old, new)) in old.zip(new).enumerate() {
-                let a = self.cells.uniform_run(row);
-                let b = painted.uniform_run(row);
-                let shared = a.start.max(b.start)..a.end.min(b.end);
+                let shared = self.cells.shared_run(painted, row);
                 let changed = changed_around_run(old, new, shared);
                 #[cfg(test)]
                 assert_eq!(changed, changed_columns(old, new), "damage on row {row}");
@@ -230,7 +228,7 @@ impl RetainedFrame {
     }
 }
 
-/// The intersection of two uniform runs is either entirely equal or
+/// A shared run is either entirely equal or
 /// entirely changed. Scan only the edges that can extend the damage.
 fn changed_around_run(old: &[Cell], new: &[Cell], run: Range<u16>) -> Option<Range<u16>> {
     if run.is_empty() {
@@ -238,8 +236,12 @@ fn changed_around_run(old: &[Cell], new: &[Cell], run: Range<u16>) -> Option<Ran
     }
     let start = usize::from(run.start);
     let end = usize::from(run.end);
-    debug_assert!(old[start..end].iter().all(|cell| cell == &old[start]));
-    debug_assert!(new[start..end].iter().all(|cell| cell == &new[start]));
+    debug_assert!(
+        old[start..end]
+            .iter()
+            .zip(&new[start..end])
+            .all(|(a, b)| (a == b) == (old[start] == new[start]))
+    );
     let mut left = old[..start].iter().zip(&new[..start]);
     let mut right = old[end..].iter().zip(&new[end..]);
     let first = left.position(|(a, b)| a != b);
