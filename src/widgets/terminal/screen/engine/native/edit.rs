@@ -230,11 +230,7 @@ impl State {
             let (x, y) = (g.x, g.y);
             let len = bytes.len().min(g.cols - x);
             let pen = &self.screen.pen;
-            // An unstyled write to a row that still holds only plain text
-            // keeps that text, so archiving needs no scan and erasing
-            // touches only the written prefix.
-            let plain = pen.flags == 0 && pen.style.is_none() && g.print_plain(y, x, &bytes[..len]);
-            if !plain {
+            if !g.print_cached(y, x, &bytes[..len], pen) {
                 let dest = &mut g.line_mut(y)[x..x + len];
                 if dest[0].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
                     || dest[len - 1].attrs().contains(CellAttrs::WIDE_CHAR)
