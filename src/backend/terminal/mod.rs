@@ -385,11 +385,7 @@ impl<'a> Changes<'a> {
             && self.after.is_empty()
             && let Some(old) = self.old
         {
-            self.column = old
-                .iter()
-                .zip(self.cells)
-                .position(|(a, b)| !a.same_output(b))
-                .unwrap_or(self.cells.len());
+            self.column = unchanged(old.iter().zip(self.cells));
             if self.column < self.cells.len() {
                 let end = last_change(old, self.cells, self.column);
                 self.cells = &self.cells[..end];
@@ -399,11 +395,25 @@ impl<'a> Changes<'a> {
     }
 }
 
+fn unchanged<'a>(mut cells: impl Iterator<Item = (&'a Cell, &'a Cell)>) -> usize {
+    let mut count = 0;
+    while let Some((old, new)) = cells.next() {
+        if !old.same_plain_output(new) {
+            if old.same_output(new) {
+                count += 1 + cells.take_while(|(a, b)| a.same_output(b)).count();
+            }
+            break;
+        }
+        count += 1;
+    }
+    count
+}
+
 #[inline(never)]
 fn last_change(old: &[Cell], new: &[Cell], first: usize) -> usize {
     let tail = first + 1;
     let suffix = old[tail..].iter().zip(&new[tail..]);
-    new.len() - suffix.rev().take_while(|(a, b)| a.same_output(b)).count()
+    new.len() - unchanged(suffix.rev())
 }
 
 impl<'a> Iterator for Changes<'a> {

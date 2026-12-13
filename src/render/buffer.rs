@@ -384,6 +384,26 @@ impl Cell {
             && self.solid_background == other.solid_background
     }
 
+    // A conservative shortcut for scanning a plain run. The caller must
+    // use same_output at the first mismatch, including on styled text.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(crate) fn same_plain_output(&self, other: &Self) -> bool {
+        let (Glyph::Ascii(a), Glyph::Ascii(b)) = (&self.glyph, &other.glyph) else {
+            return false;
+        };
+        (a == b)
+            & (self.fg == Color::Reset)
+            & (other.fg == Color::Reset)
+            & (self.bg == Color::Reset)
+            & (other.bg == Color::Reset)
+            & (self.underline_color == Color::Reset)
+            & (other.underline_color == Color::Reset)
+            & (self.occupancy == other.occupancy)
+            & (self.modifier == other.modifier)
+            & (self.solid_background == other.solid_background)
+    }
+
     // Reset stays Reset even when the pane owns the underline color.
     #[inline]
     pub(crate) fn same_output(&self, other: &Self) -> bool {
