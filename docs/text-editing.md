@@ -76,7 +76,12 @@ let editor = TextEditor::default(); // empty text, cursor at 0
 
 ### Undo / Redo
 
-`TextEditor` maintains an undo history (up to 1000 entries by default). Consecutive edits of the same kind are merged into logical groups for natural undo behavior.
+`TextEditor` keeps up to 1,000 undo groups. Typing a word and its trailing spaces
+forms one group. Newlines and selection replacements start separate groups.
+Consecutive backspaces or forward deletes can also merge. A new edit after
+`undo()` discards the redo branch. Cloned editors have independent undo and
+redo positions and share stored edits until a change requires a copy.
+
 `clear()` is recorded as a replace edit, so `undo()` restores the previous text,
 cursor, and selection.
 
