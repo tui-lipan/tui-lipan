@@ -1,7 +1,8 @@
 use crate::clipboard::{ClipboardConfig, PasteShiftInsertBehavior};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods};
 use crate::input::{
-    ChordMatcher, ChordResult, KeyBinding, KeyBindingParseError, KeyBindings, is_none_binding,
+    ChordMatcher, ChordResult, KeyBinding, KeyBindingParseError, KeyBindings, KeyStep,
+    is_none_binding,
 };
 use std::collections::{HashMap as StdHashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -422,8 +423,8 @@ pub struct Keymap {
     config: KeymapConfig,
     user_keymap: ParsedKeymapConfig,
     bindings: Vec<Binding>,
-    /// Index from combination to the index of the first matching binding.
-    index: StdHashMap<KeyBinding, Vec<usize>>,
+    /// Single-step bindings in dispatch order. Chords go through `KeymapMatcher`.
+    index: StdHashMap<KeyStep, Vec<usize>>,
 }
 
 pub(crate) struct KeymapMatcher {
@@ -846,13 +847,12 @@ fn default_bindings(config: &KeymapConfig) -> Vec<Binding> {
     bindings
 }
 
-fn build_binding_index(bindings: &[Binding]) -> StdHashMap<KeyBinding, Vec<usize>> {
-    let mut index: StdHashMap<KeyBinding, Vec<usize>> = StdHashMap::new();
+fn build_binding_index(bindings: &[Binding]) -> StdHashMap<KeyStep, Vec<usize>> {
+    let mut index: StdHashMap<KeyStep, Vec<usize>> = StdHashMap::new();
     for (i, binding) in bindings.iter().enumerate() {
-        index
-            .entry(binding.combination.clone())
-            .or_default()
-            .push(i);
+        if let Some(step) = binding.combination.single_step() {
+            index.entry(step).or_default().push(i);
+        }
     }
     index
 }
@@ -906,10 +906,7 @@ impl Keymap {
     }
 
     pub(crate) fn resolve_action(&self, key: KeyEvent) -> Action {
-        let normalized_key = crate::input::normalize_ctrl_char(key);
-        let event_binding = KeyBinding::from_key_event(key);
-
-        if let Some(indices) = self.index.get(&event_binding)
+        if let Some(indices) = self.index.get(&KeyStep::from_event(key))
             && let Some(binding) = indices
                 .iter()
                 .map(|&idx| &self.bindings[idx])
@@ -918,12 +915,13 @@ impl Keymap {
             return binding.action;
         }
 
+        let normalized_key = crate::input::normalize_ctrl_char(key);
         match normalized_key.code {
             // A modified key is a shortcut, not text: it falls through to the app's bindings.
             // Characters that need Option or AltGr arrive as the character itself.
             KeyCode::Char(c) => {
                 let mods = normalized_key.mods;
-                if mods.ctrl || mods.alt || mods.super_key {
+                if mods.ctrl || mods.alt || mods.super_key || mods.hyper || mods.meta {
                     Action::None
                 } else {
                     Action::InsertChar(c)
@@ -934,9 +932,7 @@ impl Keymap {
     }
 
     pub(crate) fn matches(&self, key: KeyEvent) -> Vec<BindingMatch> {
-        let event_comb = KeyBinding::from_key_event(key);
-
-        match self.index.get(&event_comb) {
+        match self.index.get(&KeyStep::from_event(key)) {
             Some(indices) => {
                 // Most keypresses match 1-2 bindings; pre-allocate to avoid
                 // incremental growth from collect()'s default empty Vec.
@@ -1032,46 +1028,33 @@ mod tests {
 
     #[test]
     fn resolve_complex_combinations() {
-        // Test binding a complex key and resolving it
-        // We'll manually parse a config to test the resolution logic without relying on default bindings
-        // or the global keymap.
-        // However, we can test `parse_keymap_config` and `to_crokey_event`.
-
-        let _config = "
-            custom-action = super-alt-x
-            move-up = ctrl-shift-up
-        ";
-        // We need a dummy path
-        let path = PathBuf::from("test_config.conf");
-        // Note: `custom-action` is NOT a valid Action variant, so it should be skipped/logged error.
-        // Let's use valid actions.
-        let config_valid = "
-            copy = super-alt-c
-            move-up = ctrl-shift-up
-        ";
-
-        let bindings = parse_keymap_config(&path, config_valid);
-
-        // verify mappings
-        let comb1 = bindings
-            .iter()
-            .find(|binding| binding.action == Action::Copy)
-            .expect("Copy binding found")
-            .combination
-            .clone();
-        let comb2 = bindings
-            .iter()
-            .find(|binding| binding.action == Action::MoveUp)
-            .expect("MoveUp binding found")
-            .combination
-            .clone();
-
-        // Verify matches using normalized binding comparison
-        let expected_copy = parse_binding("cmd-alt-c").unwrap();
-        let expected_move = parse_binding("ctrl-shift-up").unwrap();
-
-        assert_eq!(comb1, expected_copy);
-        assert_eq!(comb2, expected_move);
+        let keymap = keymap_for_test(parse_keymap_config(
+            Path::new("test_config.conf"),
+            "copy = super-alt-c\nmove-up = ctrl-shift-up\nfocus-prev = ctrl-shift-tab\nundo = ctrl-ł",
+        ));
+        let ctrl_shift = KeyMods {
+            shift: true,
+            ..KeyMods::CTRL
+        };
+        let super_alt = KeyMods {
+            alt: true,
+            ..KeyMods::SUPER
+        };
+        for (code, mods, action) in [
+            (KeyCode::Char('c'), super_alt, Action::Copy),
+            (KeyCode::Up, ctrl_shift, Action::MoveUp),
+            (KeyCode::Tab, ctrl_shift, Action::FocusPrev),
+            (KeyCode::BackTab, KeyMods::CTRL, Action::FocusPrev),
+            (KeyCode::Char('ł'), KeyMods::CTRL, Action::Undo),
+        ] {
+            let key = KeyEvent::new(code, mods);
+            assert_eq!(keymap.resolve_action(key), action);
+            assert_eq!(actions_on(&keymap, key), [action]);
+        }
+        assert_eq!(
+            keymap.resolve_action(KeyEvent::new(KeyCode::BackTab, KeyMods::NONE)),
+            Action::None
+        );
     }
 
     #[test]
@@ -1277,11 +1260,23 @@ mod tests {
     }
 
     #[test]
-    fn alt_letters_are_shortcuts_not_text() {
+    fn modified_letters_fall_through_to_shortcuts() {
         let keymap = default_keymap();
         let key = |mods| KeyEvent::new(KeyCode::Char('d'), mods);
 
-        assert_eq!(keymap.resolve_action(key(KeyMods::ALT)), Action::None);
+        for mods in [
+            KeyMods::ALT,
+            KeyMods {
+                hyper: true,
+                ..KeyMods::NONE
+            },
+            KeyMods {
+                meta: true,
+                ..KeyMods::NONE
+            },
+        ] {
+            assert_eq!(keymap.resolve_action(key(mods)), Action::None);
+        }
         assert_eq!(
             keymap.resolve_action(key(KeyMods::ALT).with_sides(crate::ModifierSides {
                 alt: crate::ModifierSide::Left,

@@ -29,6 +29,11 @@ captured_frame_to_ansi  →  ANSI string
 xterm.js Terminal.write(ansi)
 ```
 
+The web runner uses the same [shortcut syntax](keybindings.md#shortcut-syntax)
+and matching rules as the native runner, including function keys through F35.
+The page only receives the keyboard events that the browser delivers. Browser
+or operating system shortcuts may intercept a key first.
+
 ## Feature gating
 
 The web backend is behind the `web` Cargo feature and only compiles for the

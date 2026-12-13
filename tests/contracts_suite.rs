@@ -13,6 +13,8 @@ mod inline_surface_resize;
 mod inline_transcript_history;
 #[path = "suites/contracts/interaction_parity.rs"]
 mod interaction_parity;
+#[path = "suites/contracts/keybindings.rs"]
+mod keybindings;
 #[path = "suites/contracts/layout_integration.rs"]
 mod layout_integration;
 #[path = "suites/contracts/rsx_constructors.rs"]
