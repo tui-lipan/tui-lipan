@@ -167,7 +167,7 @@ impl Grid {
         evicted
     }
 
-    fn save_encoded(&mut self, text: String, used: u16) {
+    fn save_encoded(&mut self, mut text: String, used: u16) {
         self.predictor = None;
         let patch = self.history.back_mut().and_then(|prev| {
             if prev.used != used {
@@ -177,13 +177,18 @@ impl Grid {
             Some(prev.patched(edits, false))
         });
         self.history_slot();
-        self.history.push_back(patch.unwrap_or_else(|| Saved {
-            used,
-            wrapped: false,
-            data: Content::Full(Record {
-                text,
-                runs: Vec::new(),
-            }),
+        self.history.push_back(patch.unwrap_or_else(|| {
+            // Encoding reserves room for wide continuations. Return the
+            // unused space on retained rows of mostly narrow characters.
+            text.shrink_to_fit();
+            Saved {
+                used,
+                wrapped: false,
+                data: Content::Full(Record {
+                    text,
+                    runs: Vec::new(),
+                }),
+            }
         }));
     }
 
