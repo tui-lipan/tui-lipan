@@ -227,7 +227,13 @@ mod tests {
         // Overwrite a wide glyph, then exercise wrapping, long runs,
         // malformed UTF-8, C1 controls and the last printed operand.
         let mut input = b"x".to_vec();
-        input.extend("文書 e\u{301} 👩🏽‍💻 ".repeat(24).as_bytes());
+        input.extend("文書 e\u{301} 👩🏽‍💻 ".repeat(12).as_bytes());
+        // GB11 joins only after an eligible pictograph, optional marks
+        // and one ZWJ. Exercise VS15 width changes and the lookback cap.
+        input.extend("👩🏿‍🦯‍➡️ 👩‍‍💻 👨‍👨‍👧‍👦 ⚡︎".repeat(4).as_bytes());
+        for len in [31, 32, 33] {
+            input.extend(format!(" 👩{}\u{200d}💻\x1b[2b", "\u{301}".repeat(len)).as_bytes());
+        }
         input.extend_from_slice(b"\xe2\x82!");
         input.extend(line.repeat(8).as_bytes());
         for width in [1, 7, 42] {
@@ -336,12 +342,15 @@ mod tests {
 
     #[test]
     fn repeated_combining_marks_cannot_grow_one_cell_indefinitely() {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
-        s.process_bytes(format!("a{}b", "\u{301}".repeat(8192)).as_bytes());
-        assert_eq!(
-            s.text_lines(0, 1),
-            [format!("a{}b", "\u{301}".repeat(1024))]
-        );
+        for cluster in [false, true] {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0)
+                .with_grapheme_clustering(cluster);
+            s.process_bytes(format!("a{}b", "\u{301}".repeat(8192)).as_bytes());
+            assert_eq!(
+                s.text_lines(0, 1),
+                [format!("a{}b", "\u{301}".repeat(1024))]
+            );
+        }
     }
 
     /// A PTY may split an unfinished UTF-8 scalar or control string anywhere. Mix

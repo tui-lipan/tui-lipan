@@ -18,7 +18,7 @@ fn archived_rows_preserve_sparse_edits_and_styles_after_the_base_is_evicted() {
     let mut grid = Grid::new(1, 20, 7);
     let mut expected = VecDeque::new();
     let first = Rc::new(Style {
-        combining: vec!['\u{301}'],
+        combining: smallvec::smallvec!['\u{301}'],
         ..Style::default()
     });
     let second = Rc::new(Style {
@@ -167,7 +167,7 @@ fn styled_log_round_trip_keeps_spans_and_shares_split_rows() {
     let mut grid = Grid::new(1, 30, 100);
     let green = Rc::new(Style::default());
     let cyan = Rc::new(Style {
-        combining: vec!['\u{301}'],
+        combining: smallvec::smallvec!['\u{301}'],
         ..Style::default()
     });
     let mut expected = Vec::new();
