@@ -261,6 +261,24 @@ fn bench_text_area_reconcile(c: &mut Criterion) {
         });
     });
 
+    // A hard line end may need an extra cell for the caret. Exercise both
+    // short and full rows on a document whose wrapping is already cached.
+    let mut ends = TestBackend::new(BenchTextArea);
+    let source = include_str!("../docs/widgets/input.md");
+    ends.state_mut().value = Arc::from(source);
+    ends.state_mut().sentinels.clear();
+    ends.state_mut().images.clear();
+    ends.state_mut().wrap = true;
+    ends.render();
+    let mut offsets = source.match_indices('\n').step_by(5).cycle();
+    group.bench_function("cursor_at_line_ends", |b| {
+        b.iter(|| {
+            let (cursor, _) = offsets.next().expect("fixture has line endings");
+            ends.dispatch(BenchMsg::Cursor(cursor)).unwrap();
+            black_box(ends.element());
+        });
+    });
+
     let mut wrap_enabled = false;
     group.bench_function("wrap_on_large_multiline_value", |b| {
         b.iter(|| {

@@ -362,6 +362,19 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
     out
 }
 
+impl PreparedText {
+    /// Width of complete segments in this row, including tab stops and
+    /// placeholders. Hard breaks have zero width.
+    pub(crate) fn row_width(&self, start: usize, end: usize) -> usize {
+        let first = self.segments.partition_point(|s| s.start < start);
+        let last = self.segments.partition_point(|s| s.end <= end);
+        self.widths[first..last]
+            .iter()
+            .copied()
+            .fold(0, usize::saturating_add)
+    }
+}
+
 /// Lays out text while reserving the final cell of an exactly full caret row.
 ///
 /// The regular width still applies to every other visual row. Only the row
@@ -382,17 +395,7 @@ pub(crate) fn layout_lines_with_caret(
     };
 
     let line = lines[idx];
-    let row_width = pt
-        .segments
-        .iter()
-        .zip(pt.widths.iter())
-        .filter(|(segment, _)| {
-            segment.kind != SegmentKind::HardBreak
-                && segment.start >= line.start
-                && segment.end <= line.end
-        })
-        .map(|(_, width)| *width)
-        .fold(0usize, usize::saturating_add);
+    let row_width = pt.row_width(line.start, line.end);
     if row_width != width.max(1) {
         return (lines, false);
     }
