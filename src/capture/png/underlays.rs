@@ -65,7 +65,7 @@ fn image_underlay_cell(
     // Other cursor shapes still need the original colors and glyph span, but not its text.
     if cursor_index == Some(index) {
         let x = (index % usize::from(width)) as u16;
-        cell.symbol = if cell.span_at(x, width) == 2 {
+        cell.symbol = if cell.span(cells.get(index + 1).filter(|_| x + 1 < width)) == 2 {
             "\u{3000}"
         } else {
             " "

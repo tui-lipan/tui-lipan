@@ -417,42 +417,37 @@ impl CapturedCell {
         same_symbol && self.ansi_style_matches(other)
     }
 
-    /// An empty placeholder on its own or a wide glyph clipped by the right
-    /// edge occupies one blank column. A continuation is skipped by the caller.
-    /// The last flag permits writing the following glyph without reanchoring.
+    /// The glyph, captured column count and whether a repaint can continue
+    /// without reanchoring. A terminal can advance by just one column before
+    /// a variation selector changes the Unicode width of its symbol.
     #[inline]
-    fn ansi_glyph(&self, x: u16, width: u16) -> (&str, u16, bool) {
+    fn glyph(&self, next: Option<&Self>) -> (&str, u16, bool) {
         let glyph = self.symbol.as_str();
         if glyph.is_empty() {
             return (" ", 1, true);
         }
+        if glyph.len() == 1 {
+            return (glyph, 1, true);
+        }
         let cjk = crate::style::ansi::is_cjk_double_width(glyph);
-        if cjk || self.is_wide() {
-            return if x + 1 == width {
-                (" ", 1, true)
-            } else {
-                (glyph, 2, cjk)
+        // Terminal captures mark a continuation with an empty symbol, even
+        // for regional indicators. UI captures use a space for a wide glyph.
+        if cjk
+            || next.is_some_and(|cell| cell.symbol.is_empty())
+            || UnicodeWidthStr::width(glyph) >= 2
+        {
+            return match next {
+                None => (" ", 1, true),
+                Some(cell) if matches!(cell.symbol.as_str(), "" | " ") => (glyph, 2, cjk),
+                Some(_) => (glyph, 1, false),
             };
         }
         (glyph, 1, true)
     }
 
     #[inline]
-    fn is_wide(&self) -> bool {
-        self.symbol.len() > 1 && UnicodeWidthStr::width(self.symbol.as_str()) >= 2
-    }
-
-    /// Columns this cell covers at column `x` of a `frame_width`-wide row.
-    ///
-    /// A wide glyph covers the next column too, whatever placeholder that cell holds: an empty
-    /// symbol from a terminal capture, or a space from a rendered UI. At the last column there is
-    /// nothing left to cover.
-    pub(crate) fn span_at(&self, x: u16, frame_width: u16) -> u16 {
-        if x + 1 < frame_width && self.is_wide() {
-            2
-        } else {
-            1
-        }
+    fn span(&self, next: Option<&Self>) -> u16 {
+        self.glyph(next).1
     }
 }
 
@@ -512,9 +507,8 @@ impl CapturedFrame {
     /// Unlike [`Self::to_ansi`], this is text to print or save, not a repaint stream: it holds
     /// SGR sequences only, with no screen clearing, cursor movement, or cursor visibility, and it
     /// does not draw the cursor. Every row keeps the frame's full width, styled blank cells
-    /// included, and ends with a style reset and a newline. A wide glyph takes its display width
-    /// and the column it covers is skipped, so neither a terminal capture's empty placeholder nor
-    /// a rendered UI's space shifts the row.
+    /// included, and ends with a style reset and a newline. A wide glyph skips its continuation
+    /// but keeps any following visible symbol, even when Unicode width and captured columns differ.
     pub fn to_ansi_text(&self) -> String {
         let mut out =
             String::with_capacity(usize::from(self.width) * usize::from(self.height) * 4 + 64);
@@ -528,7 +522,7 @@ impl CapturedFrame {
                     cell.write_style_change(&mut out, styled);
                     styled = Some(cell);
                 }
-                let (glyph, span, _) = cell.ansi_glyph(x, self.width);
+                let (glyph, span, _) = cell.glyph(row.get(usize::from(x) + 1));
                 out.push_str(glyph);
                 x += span;
             }
@@ -588,14 +582,16 @@ impl CapturedFrame {
             while x < self.width {
                 let idx = usize::from(x);
                 let cell = &row[idx];
-                // Repaint an exposed continuation even when the new blank happens
-                // to equal the old placeholder. The former lead owned its style.
+                let (glyph, span, can_chain) = cell.glyph(row.get(idx + 1));
+                // Repaint exposed continuations and unchanged leads whose
+                // neighbour changed from occupied to covered or vice versa.
                 if let Some(old) = old
                     && old[idx].matches_cell(cell)
-                    && (x == 0 || !old[idx - 1].is_wide())
+                    && (x == 0 || old[idx - 1].span(Some(&old[idx])) == 1)
+                    && span == cell.span(old.get(idx + 1))
                 {
                     contiguous = false;
-                    x += cell.span_at(x, self.width);
+                    x += span;
                     continue;
                 }
                 if !contiguous {
@@ -605,16 +601,9 @@ impl CapturedFrame {
                     cell.write_style_change(&mut out, last_styled_cell);
                     last_styled_cell = Some(cell);
                 }
-                if cell.symbol.len() == 1 {
-                    out.push_str(&cell.symbol);
-                    contiguous = true;
-                    x += 1;
-                } else {
-                    let (glyph, span, can_chain) = cell.ansi_glyph(x, self.width);
-                    out.push_str(glyph);
-                    contiguous = can_chain;
-                    x += span;
-                }
+                out.push_str(glyph);
+                contiguous = can_chain;
+                x += span;
             }
         }
         if let Some(c) = self.cursor.as_ref().filter(|c| c.visible) {
@@ -659,11 +648,9 @@ impl CapturedFrame {
     /// Returns row `y` as runs of adjacent cells with identical style, left to right.
     ///
     /// The runs tile the row: each starts where the previous one ended, and together they cover
-    /// all [`Self::width`] columns. A wide glyph belongs to the run of its own cell and counts
-    /// two columns there; the column it covers contributes nothing, whatever placeholder or style
-    /// that cell holds. As in [`Self::to_ansi_text`], a cell that would change the row's width -
-    /// an empty symbol nothing covers, or a wide glyph in the last column - becomes a space, so a
-    /// run's text normally has a display width equal to [`CellRun::width`].
+    /// all [`Self::width`] columns. As in [`Self::to_ansi_text`], a wide glyph and its
+    /// continuation belong to the same run regardless of the continuation's style.
+    /// A stray empty symbol or a wide glyph clipped at the right edge becomes a space.
     ///
     /// Unlike [`Self::styled_lines`], runs keep the underline shape and underline color, and
     /// compare cells the way [`CapturedCell::ansi_style_matches`] does.
@@ -675,14 +662,7 @@ impl CapturedFrame {
         let mut x = 0;
         while x < self.width {
             let cell = &row[usize::from(x)];
-            let span = cell.span_at(x, self.width);
-            let text = if cell.symbol.is_empty()
-                || (span == 1 && UnicodeWidthStr::width(cell.symbol.as_str()) > 1)
-            {
-                " "
-            } else {
-                cell.symbol.as_str()
-            };
+            let (text, span, _) = cell.glyph(row.get(usize::from(x) + 1));
             match runs.last_mut() {
                 Some(run) if run.style_matches(cell) => {
                     run.text.push_str(text);

@@ -1165,6 +1165,40 @@ fn ansi_exports_skip_a_wide_glyph_continuation_and_repaint_it_when_exposed() {
 }
 
 #[test]
+fn ansi_and_runs_follow_captured_columns_when_unicode_width_disagrees() {
+    // Variation selectors can change Unicode's width without advancing the terminal cursor.
+    // Conversely, some engines allocate two columns per regional indicator.
+    for symbols in [
+        &["♥️", "!"][..],
+        &["1️⃣", "!"],
+        &["☂️", "!"],
+        &["🏳️‍", "🌈", "", "!"],
+        &["🇵", "", "🇱", "", "!"],
+    ] {
+        let mut frame = symbol_frame(&[symbols]);
+        frame.cells.last_mut().unwrap().fg = Color::Red;
+        let expected = frame.plain_text();
+        assert_eq!(strip_sgr(&frame.to_ansi_text()), format!("{expected}\n"));
+        let emitted: String = tui_lipan::style::parse_ansi(&frame.to_ansi())
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(emitted, expected);
+        let runs = frame.row_runs(0);
+        assert_eq!(runs[0].text, expected.strip_suffix('!').unwrap());
+        assert_eq!(runs[0].width, frame.width - 1);
+        assert_eq!((runs[1].x, runs[1].text.as_str()), (frame.width - 1, "!"));
+        assert_eq!(runs[1].fg, Color::Red);
+    }
+
+    // The lead stays the same when its neighbour becomes a continuation or is exposed.
+    let occupied = symbol_frame(&[&["♥️", "!"]]);
+    let covered = symbol_frame(&[&["♥️", " "]]);
+    assert!(occupied.to_ansi_diff(Some(&covered)).contains('!'));
+    assert!(covered.to_ansi_diff(Some(&occupied)).contains("♥️"));
+}
+
+#[test]
 fn to_ansi_text_keeps_row_width_when_a_cell_cannot_hold_its_symbol() {
     // A wide glyph in the last column and a stray empty cell would each change the row's width.
     let frame = symbol_frame(&[&["", "a", "中"]]);

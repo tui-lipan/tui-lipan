@@ -252,6 +252,11 @@ assert_eq!(frame.height, 10);
 | `to_png(&PngOptions)` | `Result<Vec<u8>>` | PNG bytes with font-backed or bitmap rendering (`ui-snapshot-png`) |
 | `visible_image_underlays()` | `Vec<Vec<Option<CapturedCell>>>` | PNG-required original cells, one row-major array per image (`ui-snapshot-png`) |
 
+ANSI exports, row runs and PNG rendering follow the captured columns. A terminal's
+empty continuation or a UI's space after a wide glyph occupies the second column.
+An adjacent visible symbol stays in the output even when Unicode width disagrees
+with the terminal, as can happen with emoji variation selectors.
+
 `CapturedFrame::images` holds the pixel images drawn with the cells, such as a terminal pane's Kitty
 graphics. Each `CapturedImage` has its RGBA pixels, the `area` it covers, `z_index`, and per-cell
 `visible` flags (`shows(x, y)`). An opaque image or later UI surface hides lower images; translucent
