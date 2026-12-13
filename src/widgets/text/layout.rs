@@ -21,7 +21,9 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
     let (mut width, mut height) = (0usize, 1usize);
     if multiline {
         let mut current = 0;
-        for span in &text.spans {
+        // The first overflowing line fixes the reported width at the budget.
+        // Leave the remaining lines to the wrapper instead of scanning twice.
+        'measure: for span in &text.spans {
             for (index, part) in span.content.split('\n').enumerate() {
                 if index > 0 {
                     width = width.max(current);
@@ -29,6 +31,9 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
                     height += 1;
                 }
                 current += display_width(part);
+                if wrap_width.is_some_and(|budget| current > usize::from(budget)) {
+                    break 'measure;
+                }
             }
         }
         width = width.max(current);
