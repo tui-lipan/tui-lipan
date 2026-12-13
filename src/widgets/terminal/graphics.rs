@@ -469,6 +469,8 @@ pub(super) enum GraphicsSegment {
     ///
     /// Carried separately because it belongs to a slice the caller no longer has.
     HeldEscape,
+    /// The ESC of an APC can end a preceding OSC even when the APC is discarded.
+    ApcStart,
     /// A complete, well-formed graphics command. Boxed to keep the enum small.
     Command(Box<GraphicsCommand>),
     /// Lossless ordered APC bytes, emitted only when output transaction recording is enabled.
@@ -666,6 +668,7 @@ impl GraphicsScanner {
         out: &mut Vec<GraphicsSegment>,
     ) {
         if byte == b'_' {
+            out.push(GraphicsSegment::ApcStart);
             self.state = ScanState::Apc;
             self.apc.clear();
             self.overflowed = false;
@@ -4467,6 +4470,7 @@ mod tests {
         for segment in scanner.scan(bytes) {
             match segment {
                 GraphicsSegment::Text(range) => text.extend_from_slice(&bytes[range]),
+                GraphicsSegment::ApcStart => {}
                 GraphicsSegment::HeldEscape => text.push(0x1b),
                 GraphicsSegment::Command(command) => commands.push(*command),
                 GraphicsSegment::Wire(_) => unreachable!("wire recording disabled"),
@@ -4532,6 +4536,7 @@ mod tests {
             for segment in scanner.scan(chunk) {
                 match segment {
                     GraphicsSegment::Text(range) => push(0, &chunk[range]),
+                    GraphicsSegment::ApcStart => {}
                     GraphicsSegment::HeldEscape => push(0, b"\x1b"),
                     GraphicsSegment::Wire(bytes) => push(1, &bytes),
                     GraphicsSegment::Command(command) => {

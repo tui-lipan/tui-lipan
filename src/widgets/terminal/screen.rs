@@ -1918,6 +1918,7 @@ impl TerminalScreen {
         for segment in self.graphics_scanner.scan(bytes) {
             match segment {
                 GraphicsSegment::Text(range) => unsettled += self.feed_text(&bytes[range]),
+                GraphicsSegment::ApcStart => unsettled += self.finish_graphics_osc(),
                 GraphicsSegment::HeldEscape => unsettled += self.feed_text(&[0x1b]),
                 GraphicsSegment::Wire(bytes) => {
                     // Ignored or oversized APC bytes have effects no frame can account for.
@@ -1937,26 +1938,29 @@ impl TerminalScreen {
                 }
             }
         }
-        // The native parser also drives semantic events. A trailing ESC
-        // ends an OSC immediately, even though the graphics scanner needs
-        // the next byte to distinguish ESC _ from ordinary VT. In vte CAN
-        // closes the current sequence just like ESC but leaves the parser
-        // in ground state. The scanner still owns the actual ESC and all
-        // wire output. Never insert a byte into a held synchronized frame.
-        // CAN aborts a DCS query, whereas ESC followed by a backslash
-        // completes it. Let the scanner return the held ESC on the next
-        // read before deciding whether a DCS request deserves a reply.
         #[cfg(feature = "terminal-native")]
-        if bytes.last() == Some(&0x1b)
-            && self.graphics_scanner.holds_escape()
-            && let Engine::Native(engine) = &self.engine
-            && !engine.in_dcs_query()
-            && !self.engine.sync_pending()
-        {
-            unsettled += self.advance_vte(b"\x18");
+        if bytes.last() == Some(&0x1b) && self.graphics_scanner.holds_escape() {
+            unsettled += self.finish_graphics_osc();
         }
         self.settle_graphics(unsettled);
         evicted + unsettled
+    }
+
+    #[cfg(feature = "terminal-images")]
+    fn finish_graphics_osc(&mut self) -> usize {
+        // A held ESC terminates an open OSC now. Complete it before
+        // returning so replies and semantic events keep their order. CAN
+        // then clears only the resulting escape state. The scanner still
+        // owns the real ESC and may consume it as part of a graphics APC.
+        // Leave every other parser state (including DCS and UTF-8) alone.
+        #[cfg(feature = "terminal-native")]
+        if let Engine::Native(engine) = &self.engine
+            && engine.in_osc()
+            && !self.engine.sync_pending()
+        {
+            return self.advance_vte(b"\x1b\x18");
+        }
+        0
     }
 
     #[cfg(not(feature = "terminal-images"))]
