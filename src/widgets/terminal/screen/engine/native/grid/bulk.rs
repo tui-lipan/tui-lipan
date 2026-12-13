@@ -73,10 +73,14 @@ impl State {
         let grid = &mut self.screen.grid;
         self.step.evicted += grid.archive(history);
         for (y, &(text, wrapped)) in (self.bottom - 1 - visible..).zip(live) {
-            for (cell, b) in grid.line_mut(y).iter_mut().zip(text.bytes()) {
+            let row = &mut grid.live[y];
+            let cached = row.ascii.get_or_insert_default();
+            cached.clear();
+            cached.push_str(text);
+            for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
                 cell.c = char::from(b);
             }
-            grid.set_wrapped(y, wrapped);
+            row.wrapped = wrapped;
         }
     }
 }
@@ -86,35 +90,39 @@ impl Grid {
         if rows.is_empty() || self.limit == 0 {
             return rows.len();
         }
-        self.predictor = None;
         let evicted = (self.history.len() + rows.len()).saturating_sub(self.limit);
         for &(text, wrapped) in rows {
-            let text = text.trim_end_matches(' ');
-            let patch = self
-                .history
-                .back_mut()
-                .and_then(|prev| prev.patch_ascii(text, wrapped));
-            let mut slot = self.history_slot();
-            if let Some(patch) = patch {
-                self.history.push_back(patch);
-                continue;
-            }
-            slot.used = text.len() as u16;
-            slot.wrapped = wrapped;
-            if !matches!(slot.data, Content::Full(_)) {
-                slot.data = Content::default();
-            }
-            if let Content::Full(record) = &mut slot.data {
-                record.runs.clear();
-                record.text.clear();
-                record.text.push_str(text);
-            }
-            self.history.push_back(slot);
+            self.save_ascii(text, wrapped);
         }
         if self.offset > 0 {
             self.offset = (self.offset + rows.len()).min(self.history.len());
         }
         evicted
+    }
+
+    pub(super) fn save_ascii(&mut self, text: &str, wrapped: bool) {
+        self.predictor = None;
+        let text = text.trim_end_matches(' ');
+        let patch = self
+            .history
+            .back_mut()
+            .and_then(|prev| prev.patch_ascii(text, wrapped));
+        let mut slot = self.history_slot();
+        if let Some(patch) = patch {
+            self.history.push_back(patch);
+            return;
+        }
+        slot.used = text.len() as u16;
+        slot.wrapped = wrapped;
+        if !matches!(slot.data, Content::Full(_)) {
+            slot.data = Content::default();
+        }
+        if let Content::Full(record) = &mut slot.data {
+            record.runs.clear();
+            record.text.clear();
+            record.text.push_str(text);
+        }
+        self.history.push_back(slot);
     }
 }
 

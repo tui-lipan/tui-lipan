@@ -26,6 +26,9 @@ pub(super) struct Grid {
 }
 
 struct Line {
+    // Bulk output often spends just one PTY read on screen. Keep its
+    // unstyled bytes until the first edit so archiving needs no cell scan.
+    ascii: Option<String>,
     cells: Vec<Cell>,
     wrapped: bool,
 }
@@ -33,6 +36,7 @@ struct Line {
 impl Line {
     fn new(cols: usize) -> Self {
         Self {
+            ascii: None,
             cells: vec![Cell::default(); cols],
             wrapped: false,
         }
@@ -46,7 +50,17 @@ impl Line {
     }
 
     fn erase(&mut self, blank: &Cell) {
-        self.cells.fill(blank.clone());
+        if let Some(text) = &mut self.ascii
+            && *blank == Cell::default()
+        {
+            for cell in &mut self.cells[..text.len()] {
+                cell.c = ' ';
+            }
+            text.clear();
+        } else {
+            self.ascii = None;
+            self.cells.fill(blank.clone());
+        }
         self.wrapped = false;
     }
 }
@@ -323,6 +337,7 @@ impl Grid {
     }
 
     pub(super) fn line_mut(&mut self, y: usize) -> &mut [Cell] {
+        self.live[y].ascii = None;
         &mut self.live[y].cells
     }
     pub(super) fn line(&self, y: usize) -> &[Cell] {
@@ -412,7 +427,11 @@ impl Grid {
             let Some(mut row) = self.live.pop_front() else {
                 break;
             };
-            if self.limit > 0 {
+            if self.limit > 0
+                && let Some(text) = row.ascii.as_deref()
+            {
+                self.save_ascii(text, row.wrapped);
+            } else if self.limit > 0 {
                 let used = used_columns(&row.cells);
                 let patch = self
                     .predictor
@@ -522,6 +541,7 @@ impl Grid {
                         // while it is still at the original right margin.
                         row.detach_wrap();
                     }
+                    row.ascii = None;
                     row.cells.resize(cols, Cell::default());
                     if alternate {
                         if cols == 1 {
@@ -571,6 +591,7 @@ impl Grid {
             } else {
                 0
             };
+            row.ascii = None;
             row.cells[col..].fill(Cell::default());
             row.wrapped = false;
         }
