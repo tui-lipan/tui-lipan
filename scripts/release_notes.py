@@ -364,6 +364,29 @@ def collect_commits(from_commit: str, to_commit: str) -> list[Commit]:
     return commits
 
 
+def performance_followups(commits: Sequence[Commit]) -> dict[str, str]:
+    """Attach reviewed measurements without reading mutable PR bodies at release time."""
+    targets: dict[str, Commit] = {}
+    results: dict[str, str] = {}
+    for commit in commits:
+        if commit.included:
+            if match := PR_TRAILER_RE.search(commit.subject):
+                targets[match.group(1)] = commit
+            continue
+        if commit.exclusion_reason not in {"CI-only change", "documentation-only change"}:
+            continue
+        # A later report may cover several changes, including older releases.
+        for section in split_sections(commit.summary.splitlines()):
+            match = re.fullmatch(r"performance for #(\d+)", section.name)
+            if not match or section.level != 3 or not section.content():
+                continue
+            target = targets.get(match.group(1))
+            if target:
+                # The latest report supersedes earlier results for the same PR.
+                results[target.sha] = section.content()
+    return results
+
+
 def write_input(
     path: Path,
     repository: str,
@@ -390,7 +413,13 @@ def write_input(
     if not included:
         raise ReleaseNotesError("deterministic filtering removed every commit in the release")
 
+    measurements = performance_followups(commits)
     for index, commit in enumerate(included, start=1):
+        summary = commit.summary
+        if commit.sha in measurements:
+            summary = commit_summary(
+                f"## Summary\n\n{summary}\n\n### Performance\n\n{measurements[commit.sha]}"
+            )
         lines.extend(
             [
                 f"### Candidate {index}: `{commit.sha}`",
@@ -405,7 +434,7 @@ def write_input(
                 "",
                 "Summary:",
                 "",
-                commit.summary if commit.summary else "(none)",
+                summary or "(none)",
                 "",
                 "Changed files:",
                 *[f"- `{changed}`" for changed in commit.paths],

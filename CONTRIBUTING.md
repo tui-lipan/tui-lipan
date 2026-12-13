@@ -143,6 +143,13 @@ Rosie writes the prose from each PR Summary. Keep titles and summaries useful:
 Internal refactors, tests, formatting, CI, and documentation-only commits are
 excluded from release notes.
 
+Release preparation reads squash commits. Editing a merged PR leaves that input
+unchanged. If measurements arrive later, include a `### Performance for #123`
+subsection under `## Summary` in a documentation-only or CI-only follow-up PR.
+Replace `123` with the original PR number. Give the baseline, workload, platform
+and measured result. The latest such subsection in the same release range
+supplements the original change without adding a separate release entry.
+
 The `PR description` check enforces the title and Summary while the PR can still
 be edited, since squash merging copies both into history. At release time, the
 notes must link every user-facing PR and list every breaking one under

@@ -294,6 +294,41 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(text.count("Must appear: yes"), 1)
         self.assertLess(text.index("Must appear: yes"), text.index("Candidate 2"))
 
+    def test_follow_up_measurements_stay_with_the_original_change(self):
+        body = """## Summary
+
+Update the benchmark report.
+
+### Performance for #7
+
+One row took 12 µs on Linux.
+
+### Performance for #5
+
+Result from another release.
+
+## Verification
+
+Private test notes.
+"""
+        commits = [
+            Commit("a", "feat!: renderer (#7)", "Use new colors.", ("src/lib.rs",), True, None, True),
+            Commit("b", "fix: focus (#8)", "Keep focus.", ("src/focus.rs",), True, None),
+            Commit("c", "docs: benchmarks (#9)", commit_summary(body), ("docs/perf.md",),
+                   False, "documentation-only change"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "input.md")
+            write_input(path, "o/r", "v1", "1", "v2", "2", commits)
+            text = path.read_text(encoding="utf-8")
+        first, rest = text.split("### Candidate 2:")
+        self.assertIn("Use new colors.", first)
+        self.assertIn("One row took 12 µs on Linux.", first)
+        self.assertNotIn("12 µs", rest)
+        self.assertNotIn("Result from another release.", text)
+        self.assertNotIn("Private test notes.", text)
+        self.assertNotIn("### Candidate 3:", text)
+
     def test_does_not_require_commits_without_a_pull_request(self):
         validate_coverage(notes_with(("Fixed", "Other.")), [range_commit("fix: pushed directly")])
 
