@@ -58,10 +58,39 @@ impl Line {
             }
             text.clear();
         } else {
-            self.ascii = None;
             self.cells.fill(blank.clone());
+            // A default blank row is the empty plain text. Let unstyled
+            // prints extend it so archiving skips the cell scan.
+            self.ascii = (*blank == Cell::default()).then(String::new);
         }
         self.wrapped = false;
+    }
+
+    /// Writes unstyled ASCII at `x` while keeping the plain text cache.
+    /// Returns false, changing nothing, when the row has no cache.
+    fn print_plain(&mut self, x: usize, bytes: &[u8]) -> bool {
+        let Some(text) = &mut self.ascii else {
+            return false;
+        };
+        let Ok(new) = str::from_utf8(bytes) else {
+            return false;
+        };
+        // Every cell is either cached text or a default blank, so no wide
+        // glyph or style can be split by this overwrite. One byte per column.
+        let end = x + new.len();
+        if x >= text.len() {
+            text.extend(std::iter::repeat_n(' ', x - text.len()));
+            text.push_str(new);
+        } else {
+            if text.len() < end {
+                text.extend(std::iter::repeat_n(' ', end - text.len()));
+            }
+            text.replace_range(x..end, new);
+        }
+        for (cell, &b) in self.cells[x..end].iter_mut().zip(bytes) {
+            cell.c = char::from(b);
+        }
+        true
     }
 }
 
@@ -143,16 +172,15 @@ impl Record {
         let mut start = 0;
         while start < used {
             let first = &cells[start];
-            let mut end = start;
-            for cell in &cells[start..used] {
-                if cell.flags != first.flags
-                    || cell.style.as_ref().map(Rc::as_ptr) != first.style.as_ref().map(Rc::as_ptr)
-                {
-                    break;
-                }
-                self.text.push(cell.c);
-                end += 1;
-            }
+            let style = first.style.as_ref().map(Rc::as_ptr);
+            let end = cells[start..used]
+                .iter()
+                .position(|cell| {
+                    cell.flags != first.flags || cell.style.as_ref().map(Rc::as_ptr) != style
+                })
+                .map_or(used, |n| start + n);
+            self.text
+                .extend(cells[start..end].iter().map(|cell| cell.c));
             if first.flags != 0 || first.style.is_some() {
                 self.runs.push(Run {
                     start: start as u16,
@@ -342,6 +370,12 @@ impl Grid {
     }
     pub(super) fn line(&self, y: usize) -> &[Cell] {
         &self.live[y].cells
+    }
+
+    /// Unstyled printable ASCII on a row that still holds only plain text.
+    pub(super) fn print_plain(&mut self, y: usize, x: usize, bytes: &[u8]) -> bool {
+        debug_assert!(bytes.is_ascii());
+        self.live[y].print_plain(x, bytes)
     }
 
     /// Replacing the leading wide glyph turns its previous row's wrap
