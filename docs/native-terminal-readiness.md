@@ -40,6 +40,37 @@ a periodic task, change its frequency or cost and compare the same intervals
 with and without that work. A slower key during a scan alone cannot explain
 the whole distribution.
 
+## Diagnosing burst latency
+
+Keep the release thresholds above. For eight keys sent in one write, count
+one observation ending at the client frame containing the eighth response.
+A 2,000-key trial contains 250 such observations. Its nearest-rank p99 is
+the third slowest burst. Retain every trial, including misses, and report
+the median of session p99s separately from individual paired ratios. The
+fastest reference can change between pairs.
+
+When a miss recurs, use the following additional measurements before
+attributing it to the emulator.
+
+1. Repeat with at least 1,000 independent writes per session and rotate
+   all engines over at least ten sessions. Check the echoed bytes at both
+   endpoints. Show cold attach separately from steady input. Use paired
+   sessions as the sampling unit for uncertainty estimates.
+2. Measure the same transport with a raw echo child. Trace the client input
+   queue, server dispatch, child read and write, PTY delivery, screen updates
+   on both sides, snapshot creation and frame emission. Use one monotonic
+   clock on a single host. Record thread CPU time for work inside a stage
+   and run queue time for scheduling evidence. A gap in wall time alone
+   cannot distinguish a blocked thread from a runnable one.
+3. Compare uninstrumented release builds first. Measure probe overhead
+   separately. Count all emulator calls during a burst, even when output
+   arrives in multiple reads. Work on different threads can overlap.
+   Do not add independent stage percentiles or subtract an echo p99 from
+   an application p99.
+4. Vary one source of contention at a time. If the measured delay is
+   shared across engines, track it on the affected host or application.
+   Keep the end-to-end result visible in the release decision.
+
 ## Repeatable checks
 
 The [corpus guide](testing.md) covers fixture capture and reviewed engine
