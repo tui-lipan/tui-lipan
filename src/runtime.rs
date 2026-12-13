@@ -216,6 +216,19 @@ where
         }
     }
 
+    /// Whether a view asked where focus is and focus moved since: resolving focus after
+    /// reconciliation (a request from a handler, a removed node, an overlay) left it stale.
+    pub(crate) fn views_read_stale_focus(&self) -> bool {
+        let generation = self.focus.generation();
+        // The root view runs on every full pass, so an unchanged generation since then means
+        // focus did not move under any view of this pass.
+        if self.root_memo_deps.focus_generation == generation {
+            return false;
+        }
+        self.root_memo_deps.read_focus_before(generation)
+            || self.components.any_view_read_focus_before(generation)
+    }
+
     /// Full root component type name for diagnostics and tracing.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub(crate) fn root_component_name(&self) -> &'static str {

@@ -600,6 +600,13 @@ impl ComponentRegistry {
         self.arena.is_valid(id)
     }
 
+    /// Whether a mounted component's view asked where focus is before focus reached `generation`.
+    pub(crate) fn any_view_read_focus_before(&self, generation: u64) -> bool {
+        self.arena
+            .iter_active()
+            .any(|entry| entry.initialized && entry.memo_deps.read_focus_before(generation))
+    }
+
     /// Trimmed component display name for a mounted scope, if still valid.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub(crate) fn display_name_for_scope(&self, scope: ScopeId) -> Option<Arc<str>> {

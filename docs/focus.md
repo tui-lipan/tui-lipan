@@ -362,9 +362,10 @@ Frame::new()
     .child(sidebar)
 ```
 
-In `view`, these report focus as of the previous frame. In `on_key`, they report the current
-focus, so a key that arrives right after Tab or a click, before the next render, is routed by
-where focus is now.
+In `view`, these report the focus the frame shows. When the frame moves focus after views run,
+for a `ctx.request_focus` call, a removed focused widget or an overlay, the views that asked are
+rebuilt in the same frame. In `on_key`, they report the current focus, so a key that arrives right
+after Tab or a click, before the next render, is routed by where focus is now.
 
 ## Keyboard Bubbling
 

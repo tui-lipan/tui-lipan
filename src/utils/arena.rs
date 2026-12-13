@@ -59,7 +59,6 @@ impl<T, I: ArenaId> Arena<T, I> {
         &mut self.slots[id.index()].value
     }
 
-    #[cfg(test)]
     pub(crate) fn iter_active(&self) -> impl Iterator<Item = &T> {
         self.slots
             .iter()
