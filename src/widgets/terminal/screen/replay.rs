@@ -476,7 +476,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_preserves_default_blanks_after_colored_alternate_entry() {
         use super::super::{TerminalEngineKind, TerminalScreen};
