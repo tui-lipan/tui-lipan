@@ -12,12 +12,7 @@ pub(crate) struct KeyStep {
 
 impl KeyStep {
     pub(super) fn parse(raw: &str) -> Option<Self> {
-        let mut lower = raw.to_ascii_lowercase();
-        if lower.contains("page-") {
-            lower = lower
-                .replace("page-up", "pageup")
-                .replace("page-down", "pagedown");
-        }
+        let lower = raw.to_ascii_lowercase();
         let mut rest = lower.as_str();
         let mut mods = KeyMods::NONE;
         while let Some((name, tail)) = rest.split_once(['-', '+']) {
@@ -34,15 +29,22 @@ impl KeyStep {
             rest = tail;
         }
 
-        // Consume modifier separators first, so that a final + or - is a literal key.
         let mut codes = [None; 3];
         let mut count = 0;
         loop {
-            let (code, tail) = if let Some(code) = parse_code(rest) {
-                (code, None)
-            } else {
-                let (name, tail) = rest.split_once(['-', '+'])?;
-                (parse_code(name)?, Some(tail))
+            let (name, tail) = split_key(rest);
+            let (code, tail) = match name {
+                "page" | "back" => {
+                    let (suffix, tail) = split_key(tail?);
+                    let code = match (name, suffix) {
+                        ("page", "up") => KeyCode::PageUp,
+                        ("page", "down") => KeyCode::PageDown,
+                        ("back", "tab") => KeyCode::BackTab,
+                        _ => return None,
+                    };
+                    (code, tail)
+                }
+                _ => (parse_code(name)?, tail),
             };
             *codes.get_mut(count)? = Some(normalize_code(code, &mut mods));
             count += 1;
@@ -196,6 +198,14 @@ fn code_order(code: KeyCode) -> (u8, u32) {
     }
 }
 
+// A final separator is itself a key, as in `ctrl--` or `ctrl++`.
+fn split_key(raw: &str) -> (&str, Option<&str>) {
+    match raw.split_once(['-', '+']) {
+        Some((name, tail)) if raw.len() > 1 => (name, Some(tail)),
+        _ => (raw, None),
+    }
+}
+
 fn parse_code(raw: &str) -> Option<KeyCode> {
     let c = raw.chars().next()?;
     if c.len_utf8() == raw.len() {
@@ -207,7 +217,6 @@ fn parse_code(raw: &str) -> Option<KeyCode> {
         "comma" => KeyCode::Char(','),
         "escape" => KeyCode::Esc,
         "return" => KeyCode::Enter,
-        "back-tab" => KeyCode::BackTab,
         "del" => KeyCode::Delete,
         "ins" => KeyCode::Insert,
         _ if let Some(number) = raw.strip_prefix('f') => {
