@@ -5,6 +5,7 @@ use crate::render::buffer::{Buffer, Cell};
 
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::{Rect, ScrollbarVariant};
+use crate::widgets::internal::compute_frame_geometry;
 
 use super::ScrollFrameSnapshot;
 
@@ -94,6 +95,40 @@ pub(super) fn collect_scroll_repaint_regions(
     regions
 }
 
+/// A terminal scroll shifts whole rows. Ancestors are left out of the repaint
+/// regions, so none of their fixed chrome may fall inside the scrolling rows.
+/// Keep a snapshot even for an unusable band so a second offset change still
+/// rules out scrolling, and a previously clipped view cannot supply a baseline.
+fn scroll_rows(tree: &NodeTree, mut parent: Option<NodeId>, inner: Rect) -> Option<Range<u16>> {
+    let top = u16::try_from(inner.y).ok()?;
+    let bottom = top.checked_add(inner.h)?;
+    while let Some(id) = parent {
+        let node = tree.node(id);
+        let rect = node.rect;
+        let clip = match &node.kind {
+            // Even when the child fits, scrolling would shift the outer thumb.
+            NodeKind::ScrollView(scroll) if scroll.scrollbar => return None,
+            NodeKind::ScrollView(scroll) => scroll.content_viewport_rect(rect),
+            NodeKind::Frame(frame) => {
+                compute_frame_geometry(frame, rect, frame.join_overlap, true).content_rect
+            }
+            NodeKind::VStack(stack) | NodeKind::HStack(stack) => {
+                rect.inner(stack.props.border, stack.props.padding)
+            }
+            NodeKind::Grid(grid) => rect.inner(grid.props.border, grid.props.padding),
+            NodeKind::Flow(flow) => rect.inner(flow.border, flow.padding),
+            NodeKind::StatusBarLayout(layout) => rect.inset(layout.padding),
+            NodeKind::Animated(animated) if animated.motion_is_animating() => return None,
+            _ => rect,
+        };
+        if clip.intersection(&inner).h != inner.h {
+            return None;
+        }
+        parent = node.parent;
+    }
+    Some(top..bottom)
+}
+
 pub(super) fn capture_scroll_frames(tree: &NodeTree) -> Vec<ScrollFrameSnapshot> {
     let mut snapshots = Vec::new();
 
@@ -102,41 +137,12 @@ pub(super) fn capture_scroll_frames(tree: &NodeTree) -> Vec<ScrollFrameSnapshot>
             continue;
         };
 
-        let mut inner = node
+        let viewport = scroll_view.content_viewport_rect(node.rect);
+        // The standalone track sits in the gutter outside the content viewport.
+        let inner = node
             .rect
             .inner(scroll_view.props.border, scroll_view.props.padding);
-        if inner.w == 0 || inner.h == 0 {
-            continue;
-        }
-
-        if scroll_view.show_scroll_indicators {
-            if scroll_view.top_indicator {
-                inner.y = inner.y.saturating_add(1);
-                inner.h = inner.h.saturating_sub(1);
-            }
-            if scroll_view.bottom_indicator {
-                inner.h = inner.h.saturating_sub(1);
-            }
-        }
-
-        // Exclude the standalone horizontal scrollbar row from the scrollable
-        // region (mirrors the renderer). Otherwise the incremental scroll-region
-        // shift drags the bottom scrollbar with the content, leaving trails and
-        // duplicates during vertical scrolling.
-        let h_integrated = scroll_view.props.border
-            && scroll_view.h_scrollbar
-            && matches!(
-                scroll_view.h_scrollbar_variant,
-                ScrollbarVariant::Integrated
-            );
-        let h_standalone = scroll_view.h_scrollbar && scroll_view.h_max_offset > 0 && !h_integrated;
-        if h_standalone && inner.h > 0 {
-            inner.h = inner
-                .h
-                .saturating_sub(1u16.saturating_add(scroll_view.h_scrollbar_gap));
-        }
-
-        if inner.h == 0 {
+        if inner.w == 0 || viewport.h == 0 {
             continue;
         }
 
@@ -153,7 +159,7 @@ pub(super) fn capture_scroll_frames(tree: &NodeTree) -> Vec<ScrollFrameSnapshot>
             && matches!(scroll_view.scrollbar_variant, ScrollbarVariant::Integrated);
         let use_standalone = scroll_view.scrollbar && !use_integrated;
 
-        let scrollbar_rect = if scroll_view.scrollbar && inner.w > 0 && inner.h > 0 {
+        let scrollbar_rect = if scroll_view.scrollbar {
             let x = if use_integrated {
                 parent_border_x.unwrap_or_else(|| {
                     node.rect
@@ -169,9 +175,9 @@ pub(super) fn capture_scroll_frames(tree: &NodeTree) -> Vec<ScrollFrameSnapshot>
             if use_integrated || use_standalone {
                 Some(Rect {
                     x,
-                    y: inner.y,
+                    y: viewport.y,
                     w: 1,
-                    h: inner.h,
+                    h: viewport.h,
                 })
             } else {
                 None
@@ -186,8 +192,7 @@ pub(super) fn capture_scroll_frames(tree: &NodeTree) -> Vec<ScrollFrameSnapshot>
             content_height: scroll_view.content_height,
             content_hash: scroll_view.layout_cache.active_content_hash,
             viewport_height: scroll_view.viewport_height,
-            scroll_rows: inner.y.max(0) as u16
-                ..inner.y.saturating_add(inner.h as i16).max(0) as u16,
+            scroll_rows: scroll_rows(tree, node.parent, viewport).unwrap_or_default(),
             scrollbar_rect,
             show_scroll_indicators: scroll_view.show_scroll_indicators,
         });

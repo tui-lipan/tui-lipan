@@ -86,6 +86,7 @@ impl<C: Component> AppRunner<C> {
             || current.content_height != previous.content_height
             || current.viewport_height != previous.viewport_height
             || current.scroll_rows.start >= current.scroll_rows.end
+            || current.scroll_rows.end > frame_area.height
         {
             return None;
         }

@@ -2421,6 +2421,80 @@ mod tests {
         );
     }
 
+    struct NestedScroll;
+
+    impl Component for NestedScroll {
+        type Message = ();
+        type Properties = ();
+        type State = (usize, usize);
+
+        fn create_state(&self, _: &()) -> Self::State {
+            (0, 0)
+        }
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> crate::Element {
+            ScrollView::new()
+                .border(true)
+                .offset(ctx.state.0)
+                .child(Text::new("above").height(Length::Px(3)))
+                .child(
+                    ScrollView::new()
+                        .height(Length::Px(8))
+                        .offset(ctx.state.1)
+                        .children((0..20).map(|i| Text::new(format!("row {i}")).into())),
+                )
+                .child(Text::new("below"))
+                .into()
+        }
+    }
+
+    #[test]
+    fn incremental_scroll_keeps_the_outer_border_fixed() {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 10,
+        };
+        let mut runner = AppRunner::new(App::new().mouse(false), NestedScroll, ());
+        runner.core = RuntimeCore::new_test(
+            NestedScroll,
+            (),
+            viewport,
+            Theme::default(),
+            SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(false)),
+        )
+        .into();
+        runner.core.init();
+
+        // The inner view fills rows 1..9 at offset 3. Other offsets clip it at
+        // the bottom border, past the end of the screen, or at the top border.
+        for outer in [3, 2, 1, 4] {
+            runner.core.ctx.state = (outer, 0);
+            runner.core.render_element(viewport, None, None, None);
+            runner.last_scroll_frames = capture_scroll_frames(&runner.core.tree);
+            let (before, _) = production_paint(&runner);
+            let area = before.area;
+
+            runner.core.ctx.state = (outer, 1);
+            runner.core.render_element(viewport, None, None, None);
+            assert_ne!(before, production_paint(&runner).0, "inner content moved");
+            runner.presentation.frame = Some(before.into());
+            let current = capture_scroll_frames(&runner.core.tree);
+            let plan = runner.prepare_incremental_scroll_plan(DrawMode::LayoutOnly, area, &current);
+            assert_eq!(
+                plan.map(|plan| plan.scroll_rows),
+                (outer == 3).then_some(1..9),
+                "outer offset {outer}, frames {current:?}"
+            );
+        }
+    }
+
     struct ScrollWithTallerLinkedScrollbar;
 
     impl Component for ScrollWithTallerLinkedScrollbar {
