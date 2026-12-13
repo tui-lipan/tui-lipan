@@ -522,6 +522,10 @@ mod tests {
         use super::super::{TerminalEngineKind, TerminalScreen};
 
         let mut original = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 100);
+        // Replay initializes both screen buffers through mode 1049, which
+        // saves the home cursor. Make that state explicit on both sides
+        // before comparing the serialized bytes.
+        original.process_bytes(b"\x1b7");
         for n in 0..50 {
             original.process_bytes(format!("log entry {n:03}\r\n").as_bytes());
         }
