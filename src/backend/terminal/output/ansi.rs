@@ -75,18 +75,6 @@ pub(super) fn set_colors(
         return out.write_all(if fg && bg { b"\x1b[;m" } else { b"\x1b[m" });
     }
     let mut bytes = *b"\x1b[38;2;255;255;255;48;2;255;255;255m";
-    // Dense true-color frames often replace both channels at every cell.
-    // Reuse the foreground prefix and write both triples without redispatching.
-    if let (true, true, Color::Rgb(r, g, b), Color::Rgb(red, green, blue)) = (fg, bg, new.0, new.1)
-    {
-        let mut len = b"\x1b[38;2".len();
-        len += append_components(&mut bytes[len..], [r, g, b]);
-        bytes[len..len + 5].copy_from_slice(b";48;2");
-        len += 5;
-        len += append_components(&mut bytes[len..], [red, green, blue]);
-        bytes[len] = b'm';
-        return out.write_all(&bytes[..=len]);
-    }
     let mut len = 2;
     if fg {
         len += append_color(&mut bytes[len..], b'3', new.0);

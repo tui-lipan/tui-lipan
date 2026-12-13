@@ -401,23 +401,32 @@ pub fn write_underline_color_sgr(out: &mut String, color: Color) {
 }
 
 /// Append semicolon-prefixed color components to an SGR sequence.
-/// Each needs up to four bytes including its separator.
+/// Reserve four bytes per component. Only the returned prefix is significant.
 #[inline]
 pub(crate) fn append_components<const N: usize>(dst: &mut [u8], components: [u8; N]) -> usize {
+    // Every component fits in one four-byte store. Subsequent components or
+    // the SGR terminator overwrite any padding after the significant digits.
+    static DECIMAL: [([u8; 4], u8); 256] = {
+        let mut table = [([0; 4], 0); 256];
+        let mut i = 0;
+        while i < 256 {
+            let v = i as u8;
+            let ones = b'0' + v % 10;
+            let tens = b'0' + v / 10 % 10;
+            table[i] = match v {
+                0..=9 => ([b';', ones, 0, 0], 2),
+                10..=99 => ([b';', tens, ones, 0], 3),
+                _ => ([b';', b'0' + v / 100, tens, ones], 4),
+            };
+            i += 1;
+        }
+        table
+    };
     let mut len = 0;
     for value in components {
-        dst[len] = b';';
-        len += 1;
-        if value >= 100 {
-            dst[len] = b'0' + value / 100;
-            len += 1;
-        }
-        if value >= 10 {
-            dst[len] = b'0' + value / 10 % 10;
-            len += 1;
-        }
-        dst[len] = b'0' + value % 10;
-        len += 1;
+        let (digits, count) = DECIMAL[usize::from(value)];
+        dst[len..len + 4].copy_from_slice(&digits);
+        len += usize::from(count);
     }
     len
 }
@@ -561,6 +570,17 @@ mod tests {
 
     fn p(color: Color) -> Option<Paint> {
         Some(Paint::Solid(color))
+    }
+
+    #[test]
+    fn sgr_rgb_components_cover_every_decimal_width_without_padding() {
+        for r in 0..=u8::MAX {
+            let g = 255 - r;
+            let b = r.rotate_left(1);
+            let mut out = String::new();
+            write_fg_sgr(&mut out, Color::Rgb(r, g, b));
+            assert_eq!(out, format!("\x1b[38;2;{r};{g};{b}m"));
+        }
     }
 
     #[test]
