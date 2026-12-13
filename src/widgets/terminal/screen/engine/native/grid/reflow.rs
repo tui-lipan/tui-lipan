@@ -667,6 +667,64 @@ impl Reflow {
 }
 
 impl Grid {
+    // Narrowing a full history can throw away much of the result. Count
+    // the suffix conservatively, then skip only whole, unmarked lines
+    // whose exact contribution to the eviction counter is known.
+    fn evicted_prefix(&self, cols: usize, first_mark: usize) -> (usize, usize) {
+        let capacity = self.limit.saturating_add(self.rows);
+        if cols < 2
+            || cols >= self.cols
+            || first_mark == 0
+            || self
+                .history
+                .len()
+                .saturating_mul((self.cols - 1).div_ceil(cols - 1))
+                < capacity
+        {
+            return (0, 0);
+        }
+
+        // Every hard break completes at least one row. An independent
+        // line without structural padding also needs room for every
+        // used column. Ignore the live viewport and all extra padding.
+        let mut retained = 0;
+        for (i, row) in self.history.iter().enumerate().rev() {
+            if row.wrapped {
+                continue;
+            }
+            let used = usize::from(row.used);
+            retained += if used > cols
+                && (i == 0 || !self.history[i - 1].wrapped)
+                && row.base().runs.is_empty()
+            {
+                used.div_ceil(cols)
+            } else {
+                1
+            };
+            if retained >= capacity {
+                // Each split consumes cols or cols - 1 columns depending
+                // on a wide glyph at the edge. Both choices yield the
+                // same count if the final row has enough spare space.
+                let mut evicted = 0;
+                let mut skip = 0;
+                for line in self.history.iter().take(i.min(first_mark)) {
+                    let n = usize::from(line.used).max(1);
+                    let count = n.div_ceil(cols);
+                    if line.wrapped
+                        || !line.base().runs.is_empty()
+                        || n > count * cols - (count - 1)
+                    {
+                        break;
+                    }
+                    skip += 1;
+                    evicted += count;
+                }
+                return (skip, evicted);
+            }
+        }
+        (0, 0)
+    }
+
     pub(super) fn reflow(
         &mut self,
         request: &ResizeRequest<'_>,
@@ -704,6 +762,7 @@ impl Grid {
             }
         }
         marks.sort_unstable_by_key(|&(y, x, _)| std::cmp::Reverse((y, x)));
+        let (skip, evicted) = self.evicted_prefix(cols, marks.last().map_or(cursor, |mark| mark.0));
         let mut flow = Reflow {
             cols,
             capacity: self.limit.saturating_add(self.rows),
@@ -713,7 +772,7 @@ impl Grid {
             recent: Vec::with_capacity(RECENT),
             text: String::new(),
             runs: Vec::new(),
-            evicted: 0,
+            evicted,
             marks,
             cursor: (0, 0),
             prompt: None,
@@ -732,7 +791,7 @@ impl Grid {
         });
         let mut line = Vec::with_capacity(LINE);
         let mut first = 0;
-        for (index, row) in self.history.drain(..).chain(visible).enumerate() {
+        for (index, row) in self.history.drain(..).chain(visible).enumerate().skip(skip) {
             if line.is_empty() {
                 first = index;
             }
