@@ -914,3 +914,64 @@ fn reverse_scroll_discards_the_last_rows_dangling_wrap() {
         assert_eq!(s.text_lines(0, 3), ["", "012", "34"]);
     }
 }
+
+/// Chunk sizes depend on PTY scheduling. Exercise interactions between edits,
+/// UTF-8, resizes and the host inspecting the primary grid partway through.
+#[test]
+fn generated_edits_survive_bytewise_ingestion() {
+    const OPS: &[&str] = &[
+        "abc",
+        "01234",
+        "中",
+        "🦀",
+        "e\u{301}",
+        "\r\n",
+        " ",
+        "\t",
+        "\x08",
+        "\x1b[2;1H",
+        "\x1b[1G",
+        "\x1b[3D",
+        "\x1b[@",
+        "\x1b[2P",
+        "\x1b[X",
+        "\x1b[K",
+        "\x1b[M",
+        "\x1b[L",
+        "\x1b[31m",
+        "\x1b[0m",
+        "\x1b[6n",
+        "\x1b]2;東京\x07",
+        "\x1b]8;;https://example.test/\x1b\\",
+        "\x1b]8;;\x1b\\",
+    ];
+    for seed in 1..=48_u64 {
+        let mut state = seed;
+        let mut block = || {
+            (0..16)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    OPS[(state >> 32) as usize % OPS.len()]
+                })
+                .collect::<String>()
+        };
+        let (first, last) = (block(), block());
+        let size = (4, 2 + (seed % 11) as u16, 8);
+        let steps = [
+            Step::Write(first.as_bytes()),
+            Step::ReadPrimary,
+            Step::Resize(3, 2 + (seed % 5) as u16),
+            Step::Write(last.as_bytes()),
+            Step::ReadPrimary,
+        ];
+        for &kind in ENGINES {
+            assert_eq!(
+                run_steps(kind, size, &steps, Split::Whole),
+                run_steps(kind, size, &steps, Split::Pattern(&[1])),
+                "{kind:?} seed={seed} {first:?} {last:?}",
+            );
+        }
+    }
+}
