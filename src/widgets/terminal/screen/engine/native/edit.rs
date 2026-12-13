@@ -307,26 +307,31 @@ impl State {
         let (x, y) = (grid.x, grid.y);
         let row = grid.line_mut(y);
         let old = row[x].flags;
-        let mut left = x;
-        let mut right = x;
-        if old & CellAttrs::WIDE_CHAR.bits() != 0 && x + 1 < row.len() {
-            row[x + 1] = Cell::default();
-            right += 1;
-        }
-        if old & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
+        let orphan = if old & CellAttrs::WIDE_CHAR.bits() != 0 && x + 1 < row.len() {
+            Some(x + 1)
+        } else if old & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
             && x > 0
             && extra != CellAttrs::WIDE_CHAR_SPACER
         {
-            row[x - 1] = Cell::default();
-            left -= 1;
-        }
+            Some(x - 1)
+        } else {
+            None
+        };
         let pen = &self.screen.pen;
         row[x] = Cell {
             c,
             flags: pen.flags | extra.bits(),
             style: pen.style.clone(),
         };
-        self.damage(y, left, right);
+        if let Some(other) = orphan {
+            // The partner outside the overwritten cell is an erase, so it
+            // keeps the active background but no glyph or hyperlink.
+            let blank = self.blank();
+            self.screen.grid.line_mut(y)[other] = blank;
+            self.damage(y, x.min(other), x.max(other));
+        } else {
+            self.damage(y, x, x);
+        }
     }
 
     pub(super) fn shift(&mut self, n: usize, right: bool) {
@@ -341,6 +346,20 @@ impl State {
         let (x, y, end) = (grid.x, grid.y, grid.cols);
         let n = n.min(end - x);
         let row = grid.line_mut(y);
+        // Break both cuts before rotating. Once the two surviving halves
+        // of *different* glyphs meet they look like a valid wide pair.
+        let cut = if right { end - n } else { x + n };
+        for col in [x, cut] {
+            if col > 0 && col < end && row[col].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
+                row[col - 1..=col].fill(blank.clone());
+            }
+        }
+        if row[end - 1]
+            .attrs()
+            .contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
+        {
+            row[end - 1] = blank.clone();
+        }
         if right {
             row[x..].rotate_right(n);
             row[x..x + n].fill(blank);
@@ -348,8 +367,6 @@ impl State {
             row[x..].rotate_left(n);
             row[end - n..].fill(blank);
         }
-        // A shift can split a wide glyph at either boundary.
-        repair_wide(row);
         grid.set_wrapped(y, false);
         self.step.grid_mutated = true;
         self.damage
@@ -440,20 +457,5 @@ impl State {
         s.pen = s.saved.pen.clone();
         s.charset = s.saved.charset;
         s.charsets = s.saved.charsets;
-    }
-}
-
-fn repair_wide(row: &mut [Cell]) {
-    for i in 0..row.len() {
-        let flags = row[i].attrs();
-        if flags.contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
-            || (flags.contains(CellAttrs::WIDE_CHAR)
-                && (i + 1 == row.len()
-                    || !row[i + 1].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)))
-            || (flags.contains(CellAttrs::WIDE_CHAR_SPACER)
-                && (i == 0 || !row[i - 1].attrs().contains(CellAttrs::WIDE_CHAR)))
-        {
-            row[i] = Cell::default();
-        }
     }
 }
