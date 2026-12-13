@@ -874,7 +874,14 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
   statistics. `git_status_padding_right(1)` reserves a blank cell after the final marker for Nerd
   Font glyphs that need room to render at full size. The default is 0, and rows with only diff
   statistics receive no trailing padding.
-- Filesystem fuzzy matching respects `.gitignore`/`.ignore` rules.
+- Filesystem fuzzy matching reads ignore rules without invoking Git. In descending priority,
+  it checks `.ignore`, `.gitignore`, Git's `info/exclude` and global excludes. Within each
+  source the nearest file wins, with later matching rules overriding earlier ones. Parent
+  rules apply even when the search root is a subdirectory or outside a Git repository.
+  Global rules use Git's default ignore file or a direct `core.excludesFile` setting in
+  global or system configuration. `.ignore` files support brace alternation such as
+  `*.{log,tmp}`, while Git ignore sources follow Git wildcard syntax. Search skips
+  configuration includes and symlinked `.gitignore` files.
 - Explorer search runs in a background command. The first keystroke walks the root once; later
   keystrokes filter that walk, so typing stays fast in large trees. The walk is taken again, and an
   active query reruns, when a watched directory's entries change or a watched `.gitignore`,
