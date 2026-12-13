@@ -346,9 +346,13 @@ pub fn reconcile_text_area(
 
         node.rect = rect;
         node.children.clear();
-        node.kind = NodeKind::from(text_area.clone());
+        node.kind = NodeKind::TextArea(Box::new(super::node::TextAreaNode::with_geometry(
+            text_area.clone(),
+            geometry,
+        )));
 
         if let NodeKind::TextArea(node) = &mut node.kind {
+            let geometry = &mut node.geometry;
             let content_x = inner.x.saturating_add(geometry.gutter_width as i16);
             let content_width = inner
                 .w
@@ -386,7 +390,6 @@ pub fn reconcile_text_area(
             node.content_hash = value_hash;
             node.visual_cache = visual_cache;
             node.color_cache = color_cache;
-            node.geometry = geometry;
             if text_area.vim_motions && !text_area.read_only && text_area.on_change.is_some() {
                 node.vim_mode = old_vim_mode;
                 node.vim_visual_line_caret = old_vim_visual_line_caret;
@@ -400,7 +403,7 @@ pub fn reconcile_text_area(
             }
             node.color_cache.update(
                 node.color_strategy.as_ref(),
-                node.value.as_ref(),
+                &node.value,
                 value_hash,
                 node.language.as_deref(),
                 node.theme.as_deref(),
@@ -501,6 +504,35 @@ mod tests {
     use crate::widgets::{
         ScrollBehavior, ScrollEvent, TextArea, TextAreaGutter, TextAreaGutterSign, VStack,
     };
+
+    #[test]
+    fn metrics_keep_logical_lines_across_cursor_moves_and_collapsed_widths() {
+        let mut tree = NodeTree::new();
+        for (text, width, cursor, count) in [
+            ("long wrapped words\nβ\n", 7, 0, 3),
+            ("long wrapped words\nβ\n", 7, 2, 3),
+            ("long wrapped words\nβ\n", 1, 0, 3),
+            ("α\nβ", 7, 0, 2),
+            ("", 7, 0, 1),
+        ] {
+            let root = TextArea::new(text)
+                .cursor(cursor)
+                .line_numbers(true)
+                .border(false)
+                .into();
+            let bounds = Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: 5,
+            };
+            LayoutEngine::reconcile_with_focus(&mut tree, &root, bounds, None);
+            let NodeKind::TextArea(node) = &tree.node(tree.root).kind else {
+                panic!("expected text area");
+            };
+            assert_eq!(node.metrics(bounds).total_logical_lines, count);
+        }
+    }
 
     #[test]
     fn reconcile_clamps_text_area_cursor_inside_unicode_for_h_scroll() {

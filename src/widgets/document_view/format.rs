@@ -5,8 +5,10 @@
 //! can **rewrite** content (e.g. strip markdown syntax) and produce structured blocks
 //! (tables, code blocks, lists) rather than flat styled lines.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
+use std::rc::{Rc, Weak};
 
 use rustc_hash::FxHasher;
 use std::sync::Arc;
@@ -293,59 +295,112 @@ impl ContentFormatter for PlainFormatter {
 // ─── Format cache ───────────────────────────────────────────────────────────
 
 /// Cache key combining hashes of all formatter inputs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FormatCacheKey {
     pub value_hash: u64,
-    pub formatter_hash: u64,
-    pub content_type_hash: u64,
-    pub document_styles_hash: u64,
+    formatter_type: TypeId,
+    formatter_hash: u64,
+    content_type_hash: u64,
+    document_styles_hash: u64,
+}
+
+impl FormatCacheKey {
+    pub(super) fn new(
+        formatter: &dyn ContentFormatter,
+        value: &str,
+        content_type: Option<&str>,
+        styles: &DocumentStyles,
+    ) -> Self {
+        Self {
+            value_hash: hash_str(value),
+            formatter_type: formatter.type_id(),
+            formatter_hash: formatter.cache_key(),
+            content_type_hash: content_type.map(hash_str).unwrap_or(0),
+            document_styles_hash: hash_document_styles(styles),
+        }
+    }
+
+    /// Only these formatters use the same representation for measurement and display.
+    pub(super) fn shareable(formatter: &dyn ContentFormatter) -> bool {
+        #[cfg(feature = "markdown")]
+        if formatter.type_id() == TypeId::of::<super::MarkdownFormatter>() {
+            return true;
+        }
+        formatter.type_id() == TypeId::of::<PlainFormatter>()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum SharedFormatKey {
+    Display(FormatCacheKey),
+    Measure(u64),
+}
+
+type SharedFormats = crate::utils::gen_cache::GenerationalCache<
+    SharedFormatKey,
+    Weak<FormattedDocument>,
+    rustc_hash::FxBuildHasher,
+>;
+
+thread_local! {
+    // Index live documents without retaining a history of streamed revisions.
+    static SHARED_FORMATS: RefCell<SharedFormats> = RefCell::new(SharedFormats::new(64));
+}
+
+pub(super) fn shared_format(
+    key: SharedFormatKey,
+    format: impl FnOnce() -> FormattedDocument,
+) -> Rc<FormattedDocument> {
+    SHARED_FORMATS.with(|cache| {
+        if let Some(doc) = cache.borrow().get(&key).and_then(Weak::upgrade) {
+            return doc;
+        }
+        let doc = Rc::new(format());
+        cache.borrow_mut().insert(key, Rc::downgrade(&doc));
+        doc
+    })
 }
 
 /// Caches the last formatting result to avoid re-parsing on every frame.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct FormatCache {
-    pub key: Option<FormatCacheKey>,
-    pub document: FormattedDocument,
-}
+pub(crate) struct FormatCache(Option<(FormatCacheKey, Rc<FormattedDocument>)>);
 
 impl FormatCache {
-    /// Update the cache if the inputs have changed.
-    ///
-    /// Returns `true` if the cache was invalidated and re-formatted.
-    pub fn update(
+    /// Resolve the current document, leaving empty nodes allocation-free.
+    pub fn resolve(
         &mut self,
         formatter: &dyn ContentFormatter,
         value: &str,
         content_type: Option<&str>,
         document_styles: &DocumentStyles,
-    ) -> bool {
+    ) -> (FormatCacheKey, Rc<FormattedDocument>) {
         #[cfg(feature = "profiling-tracing")]
         let _span = trace_span!("document_view.format_cache_update").entered();
 
-        let value_hash = hash_str(value);
-        let formatter_hash = formatter.cache_key();
-        let content_type_hash = content_type.map(hash_str).unwrap_or(0);
+        let new_key = FormatCacheKey::new(formatter, value, content_type, document_styles);
 
-        let new_key = FormatCacheKey {
-            value_hash,
-            formatter_hash,
-            content_type_hash,
-            document_styles_hash: hash_document_styles(document_styles),
-        };
-
-        if self.key.as_ref() == Some(&new_key) {
+        if let Some((key, doc)) = &self.0
+            && *key == new_key
+        {
             #[cfg(feature = "profiling-tracing")]
             tracing::trace!(target: "tui_lipan::perf", cache_hit = true);
-            return false;
+            return (new_key, Rc::clone(doc));
         }
 
         #[cfg(feature = "profiling-tracing")]
         let _format_span = trace_span!("document_view.format").entered();
-        self.document = formatter.format(FormatInput {
+        let input = FormatInput {
             value,
             content_type,
             document_styles: Some(document_styles),
-        });
+        };
+        let doc = if FormatCacheKey::shareable(formatter) {
+            shared_format(SharedFormatKey::Display(new_key), || {
+                formatter.format(input)
+            })
+        } else {
+            Rc::new(formatter.format(input))
+        };
         #[cfg(feature = "profiling-tracing")]
         tracing::trace!(
             target: "tui_lipan::perf",
@@ -353,8 +408,8 @@ impl FormatCache {
             bytes = value.len(),
             has_content_type = content_type.is_some()
         );
-        self.key = Some(new_key);
-        true
+        self.0 = Some((new_key, Rc::clone(&doc)));
+        (new_key, doc)
     }
 }
 
@@ -488,13 +543,46 @@ mod tests {
     }
 
     #[test]
-    fn format_cache_update_invalidates_then_hits_then_invalidates_on_change() {
+    fn format_cache_reuses_unchanged_text_and_invalidates_on_change() {
         let formatter = PlainFormatter;
         let mut cache = FormatCache::default();
 
-        assert!(cache.update(&formatter, "hello", None, &DocumentStyles::default()));
-        assert!(!cache.update(&formatter, "hello", None, &DocumentStyles::default(),));
-        assert!(cache.update(&formatter, "hello world", None, &DocumentStyles::default(),));
+        let styles = DocumentStyles::default();
+        let (_, first) = cache.resolve(&formatter, "hello", None, &styles);
+        let (_, same) = cache.resolve(&formatter, "hello", None, &styles);
+        assert!(Rc::ptr_eq(&first, &same));
+        let (_, changed) = cache.resolve(&formatter, "hello world", None, &styles);
+        assert_eq!(
+            as_lines((*changed).clone())[0].spans[0].content.as_ref(),
+            "hello world"
+        );
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_keeps_inherited_and_explicit_heading_styles_separate() {
+        let inherited = DocumentStyles {
+            heading_styles: [Style::new().bold(); 6],
+            ..DocumentStyles::default()
+        };
+        let custom = DocumentStyles {
+            list_item_style: Style::new().underline(),
+            ..DocumentStyles::default()
+        };
+        let mut cache = FormatCache::default();
+        for styles in [DocumentStyles::default(), custom] {
+            let formatter = crate::MarkdownFormatter::default().styles(styles);
+            let (_, doc) = cache.resolve(&formatter, "# Title", None, &inherited);
+            let expected = formatter.format(FormatInput {
+                value: "# Title",
+                content_type: None,
+                document_styles: Some(&inherited),
+            });
+            assert_eq!(
+                as_lines((*doc).clone())[0].spans,
+                as_lines(expected)[0].spans
+            );
+        }
     }
 
     #[derive(Clone)]
@@ -560,13 +648,45 @@ mod tests {
             panic!("expected DocumentView");
         };
 
-        assert_eq!(dv.doc_styles.code_block_style.bg, Some(custom_bg.into()));
-        assert_eq!(dv.doc_styles.heading_styles, theme.document.heading_styles);
+        let styles = dv.doc_styles.into_styles();
+        assert_eq!(styles.code_block_style.bg, Some(custom_bg.into()));
+        assert_eq!(styles.heading_styles, theme.document.heading_styles);
         assert_eq!(
-            dv.doc_styles.code_block_header_style,
+            styles.code_block_header_style,
             theme.document.code_block_header
         );
-        assert_eq!(dv.doc_styles.file_icons, theme.file_icons);
+        assert_eq!(styles.file_icons, theme.file_icons);
+    }
+
+    #[test]
+    fn inherited_document_styles_resolve_transforms_within_each_theme_scope() {
+        fn code_style(el: &Element) -> Style {
+            let crate::core::element::ElementKind::DocumentView(dv) = &el.kind else {
+                panic!("expected DocumentView");
+            };
+            dv.doc_styles.clone().into_styles().code_block_style
+        }
+
+        let mut outer = Theme::one_dark();
+        outer.document.code_block = Style::new()
+            .bg(crate::style::Color::rgb(10, 20, 30))
+            .lighten_by(0.5);
+        let mut inner = outer.clone();
+        inner.document.code_block = Style::new().bold();
+        let doc = DocumentView::new("example");
+        let el = crate::widgets::VStack::new()
+            .child(doc.clone())
+            .child(ThemeProvider::new(inner).child(doc.clone()))
+            .child(doc);
+        let baked = apply_document_theme_carve_out(&outer, el.into());
+        let children = baked.kind.children();
+        let expected = outer.document.code_block.patch(Style::new());
+        assert_eq!(code_style(children[0]), expected);
+        assert_eq!(
+            code_style(children[1].kind.children()[0]),
+            Style::new().bold()
+        );
+        assert_eq!(code_style(children[2]), expected);
     }
 
     #[test]
@@ -586,7 +706,7 @@ mod tests {
             panic!("expected DocumentView");
         };
 
-        assert_eq!(dv.doc_styles, custom);
+        assert_eq!(*dv.doc_styles.into_styles(), custom);
     }
 
     #[test]

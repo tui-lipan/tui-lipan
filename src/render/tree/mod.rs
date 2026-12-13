@@ -259,7 +259,7 @@ fn paint_with_overlay_limit_and_skips(
     // does not explicitly style still reads as the configured surface instead of
     // the host terminal color.
     if let Some(bg) = current_render_screen_background() {
-        f.render_widget(Block::default().style(bg), size);
+        f.set_screen_background(bg);
     }
 
     let content = size;

@@ -1,9 +1,11 @@
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use font8x8::{BASIC_FONTS, BLOCK_FONTS, BOX_FONTS, GREEK_FONTS, LATIN_FONTS, UnicodeFonts};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::image_layer::{sample_pixels, source_span};
 use super::{
     CapturedCell, CapturedFrame, CapturedImage, CursorShape, PngOptions, PngTextRenderer,
     UnderlineStyle,
@@ -54,19 +56,23 @@ pub(super) fn encode_frame(
     frame: &CapturedFrame,
     options: &PngOptions,
 ) -> image::ImageResult<Vec<u8>> {
-    match options.text_renderer {
-        PngTextRenderer::Bitmap => encode_with(frame, options, None),
+    let image = match options.text_renderer {
+        PngTextRenderer::Bitmap => rasterize(frame, options, None),
         PngTextRenderer::Auto | PngTextRenderer::Font => {
-            font::with_renderer(options, |fonts| encode_with(frame, options, fonts))
+            font::with_renderer(options, |fonts| rasterize(frame, options, fonts))
         }
-    }
+    };
+    // Compression can run concurrently with the next font-backed capture.
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(image).write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
 }
 
-fn encode_with(
+fn rasterize(
     frame: &CapturedFrame,
     options: &PngOptions,
     mut fonts: Option<&mut FontRenderer>,
-) -> image::ImageResult<Vec<u8>> {
+) -> RgbImage {
     let (cells, restored) = restore_image_cells(frame);
     let cell_width = u32::from(options.cell_width.max(1));
     let cell_height = u32::from(options.cell_height.max(1));
@@ -137,9 +143,7 @@ fn encode_with(
         fonts,
     );
 
-    let mut out = Cursor::new(Vec::new());
-    DynamicImage::ImageRgb8(image).write_to(&mut out, ImageFormat::Png)?;
-    Ok(out.into_inner())
+    image
 }
 
 /// Cell spans used for backgrounds, glyph clipping, and cursor placement.
@@ -242,8 +246,8 @@ fn draw_capture_cursor(
 
 /// Recover glyphs and styles replaced by half-block approximations. The earliest visible image
 /// supplies the original cell; subsequent image layers keep the same glyphs and styles.
-fn restore_image_cells(frame: &CapturedFrame) -> (Vec<CapturedCell>, Vec<bool>) {
-    let mut cells = frame.cells.clone();
+fn restore_image_cells(frame: &CapturedFrame) -> (Cow<'_, [CapturedCell]>, Vec<bool>) {
+    let mut cells = Cow::Borrowed(frame.cells.as_slice());
     let mut restored = vec![false; frame.cells.len()];
     for image in &frame.images {
         for (offset, original) in image.underlying_cells.iter().enumerate() {
@@ -255,7 +259,7 @@ fn restore_image_cells(frame: &CapturedFrame) -> (Vec<CapturedCell>, Vec<bool>) 
                 continue;
             };
             if !restored[index] {
-                cells[index] = original.clone();
+                cells.to_mut()[index] = original.clone();
                 restored[index] = true;
             }
         }
@@ -316,22 +320,36 @@ fn draw_image(canvas: &mut RgbImage, captured: &CapturedImage, cell_w: u32, cell
     };
     let (origin_x, origin_y) = (area_x * cell_w, area_y * cell_h);
     let area_w = usize::from(captured.area.w);
-    for dy in 0..fitted.1 {
-        let row = (dy / cell_h) as usize;
-        for dx in 0..fitted.0 {
-            let col = (dx / cell_w) as usize;
-            if !captured
-                .visible
-                .get(row * area_w + col)
-                .copied()
-                .unwrap_or(false)
-            {
+    let width = fitted.0.min(canvas.width().saturating_sub(origin_x));
+    let height = fitted.1.min(canvas.height().saturating_sub(origin_y));
+    if width == 0 || height == 0 || captured.width == 0 || captured.height == 0 {
+        return;
+    }
+    // Mapping a destination pixel to its source box is independent along
+    // each axis. Reuse the column spans for every row, even across masked cells.
+    let columns: Vec<_> = (0..width)
+        .map(|dx| {
+            let x = source_span(dx, dx + 1, fitted.0, captured.width);
+            ((dx / cell_w) as usize, x)
+        })
+        .collect();
+    for dy in 0..height {
+        let row = (dy / cell_h) as usize * area_w;
+        let y = source_span(dy, dy + 1, fitted.1, captured.height);
+        for (dx, (col, x)) in columns.iter().enumerate() {
+            if !captured.visible.get(row + col).copied().unwrap_or(false) {
                 continue;
             }
-            if let Some([r, g, b, alpha]) = captured.sample(fitted, (dx, dy), (dx + 1, dy + 1))
-                && alpha > 0
-            {
-                blend_rgb(canvas, origin_x + dx, origin_y + dy, (r, g, b), alpha);
+            let [r, g, b, alpha] =
+                sample_pixels(&captured.rgba, captured.width, x.clone(), y.clone());
+            if alpha > 0 {
+                blend_rgb(
+                    canvas,
+                    origin_x + dx as u32,
+                    origin_y + dy,
+                    (r, g, b),
+                    alpha,
+                );
             }
         }
     }
@@ -413,6 +431,9 @@ fn fill_background(image: &mut RgbImage, cell_rect: CellPixels, color: Rgb8) {
 }
 
 fn primary_grapheme(symbol: &str) -> Option<&str> {
+    if let [byte] = symbol.as_bytes() {
+        return byte.is_ascii_graphic().then_some(symbol);
+    }
     symbol.graphemes(true).find(|grapheme| {
         grapheme
             .chars()
@@ -757,10 +778,15 @@ fn draw_cursor(image: &mut RgbImage, cell_rect: CellPixels, shape: CursorShape, 
 }
 
 fn fill_rect(image: &mut RgbImage, x0: u32, y0: u32, width: u32, height: u32, color: Rgb8) {
-    for y in y0..y0.saturating_add(height) {
-        for x in x0..x0.saturating_add(width) {
-            put_rgb(image, x, y, color);
-        }
+    let stride = image.width() as usize;
+    let left = x0.min(image.width()) as usize;
+    let right = x0.saturating_add(width).min(image.width()) as usize;
+    let bottom = y0.saturating_add(height).min(image.height());
+    let pixels: &mut [u8] = image.as_mut();
+    let pixels = pixels.as_chunks_mut::<3>().0;
+    for y in y0..bottom {
+        let row = y as usize * stride;
+        pixels[row + left..row + right].fill([color.0, color.1, color.2]);
     }
 }
 
@@ -848,6 +874,52 @@ mod tests {
             cursor: None,
             images: Vec::new(),
         }
+    }
+
+    #[test]
+    fn scaling_an_image_preserves_alpha_and_cell_masks_across_noninteger_spans() {
+        let area = crate::style::Rect {
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 1,
+        };
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 128];
+        let clear = [0, 255, 0, 0];
+        let rgba = [red, blue, red, clear, blue, blue].concat();
+        let mut layer = CapturedImage::new(area, 3, 2, rgba.into());
+        layer.fill_cell_box = true;
+
+        // Four columns sample source columns 0, 0, 1, 2. Red and transparent
+        // green average to half-opacity red. The last column mixes red and blue.
+        let mut canvas = RgbImage::new(4, 1);
+        draw_image(&mut canvas, &layer, 2, 1);
+        let pixels = |canvas: &RgbImage| canvas.pixels().map(|pixel| pixel.0).collect::<Vec<_>>();
+        let half_red = [127, 0, 0];
+        let half_blue = [0, 0, 128];
+        assert_eq!(
+            pixels(&canvas),
+            [half_red, half_red, half_blue, [126, 0, 63]]
+        );
+
+        layer.visible[0] = false;
+        let mut canvas = RgbImage::new(4, 2);
+        draw_image(&mut canvas, &layer, 2, 2);
+        let black = [0; 3];
+        assert_eq!(
+            pixels(&canvas),
+            [
+                black,
+                black,
+                half_blue,
+                [255, 0, 0],
+                black,
+                black,
+                half_blue,
+                half_blue,
+            ]
+        );
     }
 
     #[test]

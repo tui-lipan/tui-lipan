@@ -260,7 +260,7 @@ impl<C: Component> AppRunner<C> {
         let cursor_position = StdCell::new(None);
         let area = screen.area();
         self.with_render_context(&cursor_position, |ctx| {
-            row_damage::paint_plan(&mut screen.scratch, ctx, &mut retained, area, plan)
+            row_damage::paint_plan(&mut screen.scratch, ctx, Some(&mut retained), area, plan)
         })?;
         self.presentation.frame = Some(retained);
         self.presentation.take_images(&self.images);

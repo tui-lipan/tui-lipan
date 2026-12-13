@@ -728,19 +728,28 @@ fn paint_ascii_row<'a>(
 
 /// Paint one row's spans into `row_area`, a one-row rect already inside `buf`.
 ///
-/// This runs for every visible cell of every terminal on every frame that repaints it, so it is
-/// the hot loop of scrolling and of streaming output. A row of printable ASCII - nearly every row
-/// a shell or a log shows - has one cell per byte, so it is written straight into the buffer with
-/// no grapheme segmentation and no width lookups. Anything else, and any row drawn with a
-/// horizontal offset, goes through the general clip-and-`Paragraph` path. Both write the same
-/// cells: `paint_terminal_row_matches_paragraph` holds them to it.
-fn paint_terminal_row(
+/// When the whole content width is visible, the buffer can clip each span as it paints.
+/// Like `clip_spans_no_ellipsis`, it leaves room for the next span if a wide cluster
+/// doesn't fit. A narrower viewport or horizontal scroll needs the two clips in order.
+fn paint_terminal_row<'a>(
     buf: &mut crate::render::buffer::Buffer,
-    spans: Vec<crate::render::text::Span<'_>>,
+    spans: impl IntoIterator<Item = crate::render::text::Span<'a>>,
     row_area: crate::render::layout::Rect,
     content_w: u16,
     dx: u16,
 ) {
+    if dx == 0 && content_w <= row_area.width {
+        let mut x = row_area.x;
+        let end = x + content_w;
+        for span in spans {
+            if x == end {
+                break;
+            }
+            (x, _) = buf.set_span(x, row_area.y, &span, end - x);
+        }
+        return;
+    }
+    let spans: Vec<_> = spans.into_iter().collect();
     if dx == 0 && spans.iter().all(|span| is_printable_ascii(&span.content)) {
         paint_ascii_row(buf, spans, row_area, content_w, None);
         return;
@@ -1112,26 +1121,25 @@ fn paint_terminal_spans(
     line: &[Span],
     selection: Option<&GridSelection>,
 ) {
-    let spans = if let Some((start, end)) = selection.and_then(|s| selection_columns(s, row, line))
-    {
-        apply_column_selection_to_spans(
+    if let Some((start, end)) = selection.and_then(|s| selection_columns(s, row, line)) {
+        let selected = apply_column_selection_to_spans(
             line,
             start,
             end,
             paint.selection_style,
             paint.content_style,
-        )
+        );
+        paint_terminal_row(buf, selected, area, paint.content_w, dx);
+        return;
+    }
+    let plain = line
+        .iter()
+        .map(|span| to_paint_span(span, paint.content_style));
+    if dx == 0 && spans_are_printable_ascii(line) {
+        paint_ascii_row(buf, plain, area, paint.content_w, paint.blank);
     } else {
-        let plain = line
-            .iter()
-            .map(|span| to_paint_span(span, paint.content_style));
-        if dx == 0 && spans_are_printable_ascii(line) {
-            paint_ascii_row(buf, plain, area, paint.content_w, paint.blank);
-            return;
-        }
-        plain.collect()
-    };
-    paint_terminal_row(buf, spans, area, paint.content_w, dx);
+        paint_terminal_row(buf, plain, area, paint.content_w, dx);
+    }
 }
 
 fn apply_column_selection_to_spans(
@@ -1686,6 +1694,11 @@ mod row_paint_tests {
             ],
             vec![RSpan::styled("x".repeat(80), unbold)],
             vec![RSpan::raw("wide 日本語 text")],
+            vec![
+                RSpan::styled("✓ a界", red),
+                RSpan::styled("b", on_blue),
+                RSpan::raw(" e\u{301} end"),
+            ],
             vec![RSpan::styled("a👩‍💻b", red), RSpan::raw("tail")],
             vec![RSpan::raw("e\u{301}combining")],
             vec![RSpan::raw("tab\there"), RSpan::styled("bell\u{7}", red)],

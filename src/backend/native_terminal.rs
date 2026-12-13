@@ -951,8 +951,9 @@ impl TerminalGuard {
         surface_mode: SurfaceMode,
         mouse_enabled: bool,
         require_utf8: bool,
+        query_colors: bool,
         panic_keyboard_enhancement: &AtomicBool,
-    ) -> io::Result<(Terminal, Self)> {
+    ) -> io::Result<(Terminal, Self, Option<crate::style::HostTerminalColors>)> {
         let policy = surface_terminal_policy(surface_mode);
         let stdout = io::stdout();
         // Input kept while starting, here or by a color query before `run()`, belongs to this run
@@ -1048,7 +1049,9 @@ impl TerminalGuard {
         MAIN_SCREEN_KEYBOARD_PUSHED.store(main_screen_keyboard, Ordering::SeqCst);
 
         #[cfg(feature = "image")]
-        image_support::probe_image_capabilities();
+        let colors = image_support::probe_image_capabilities(query_colors);
+        #[cfg(not(feature = "image"))]
+        let colors = query_colors.then(crate::style::query_host_colors).flatten();
 
         // Both the keyboard-enhancement probe above and the image graphics query
         // send a `CSI c` sentinel. The keyboard probe consumes its reply unless it
@@ -1093,7 +1096,7 @@ impl TerminalGuard {
         };
         #[cfg(unix)]
         startup_input.hand_over();
-        Ok((terminal, guard))
+        Ok((terminal, guard, colors))
     }
 
     pub(crate) fn enable_theme_notifications(&mut self) -> io::Result<bool> {
