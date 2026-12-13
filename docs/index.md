@@ -3,9 +3,8 @@
 Welcome to the documentation for **tui-lipan** - an opinionated, component-based
 TUI framework for Rust.
 
-This site mirrors the [`docs/` folder in the GitHub repository](https://github.com/tui-lipan/tui-lipan/tree/main/docs)
-and is rebuilt on every push to `main`. If a page looks out of date, click the
-**edit** icon in the top-right corner to open it on GitHub.
+This site follows the latest published release. For unreleased changes, see the
+[development documentation](https://github.com/tui-lipan/tui-lipan/tree/main/docs).
 
 ## Where to start
 
