@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_arch = "wasm32"))]
-use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
+mod walk;
 use nucleo::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo::{Config, Matcher, Utf32String};
 
 use super::fs::normalize_path;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 use super::fs::read_directory;
 use super::provided_path::ProvidedPath;
+#[cfg(not(target_arch = "wasm32"))]
+use walk::collect_entries;
 
 /// How many matches an explorer query shows unless the application sets
 /// `FileTree::explorer_max_matches`.
@@ -295,186 +297,6 @@ fn collect_entries(
     Vec::new()
 }
 
-/// Walk `root`, which must already be canonical, in parallel.
-///
-/// Entries are spelled from the root down, never canonicalized one by one: that would cost a
-/// syscall per entry, and it would spell a symlink as its target, which is not the row the tree
-/// shows for it.
-#[cfg(not(target_arch = "wasm32"))]
-fn collect_entries(
-    root: &Path,
-    show_hidden: bool,
-    max_entries_per_dir: usize,
-) -> Vec<ExplorerCandidate> {
-    let mut walker = WalkBuilder::new(root);
-    walker.hidden(!show_hidden);
-    walker.git_ignore(true);
-    walker.git_global(true);
-    walker.git_exclude(true);
-    walker.ignore(true);
-    walker.parents(true);
-    walker.require_git(false);
-    walker.follow_links(false);
-    walker.threads(walk_threads());
-
-    let walked = Mutex::new(Walked::default());
-    walker.build_parallel().visit(&mut CollectorBuilder {
-        root,
-        max_entries_per_dir,
-        walked: &walked,
-    });
-    let walked = walked.into_inner().unwrap_or_default();
-    let mut entries = walked.entries;
-    entries.sort_by(|left: &ExplorerCandidate, right| left.path.cmp(&right.path));
-    keep_loadable_entries(
-        entries,
-        walked.oversized,
-        root,
-        show_hidden,
-        max_entries_per_dir,
-    )
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn walk_threads() -> usize {
-    std::thread::available_parallelism()
-        .map(|threads| threads.get().min(8))
-        .unwrap_or(2)
-}
-
-/// What the walker threads found.
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Default)]
-struct Walked {
-    entries: Vec<ExplorerCandidate>,
-    /// Directories holding more entries than the cap, ignored ones included.
-    oversized: Vec<PathBuf>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-struct CollectorBuilder<'a> {
-    root: &'a Path,
-    max_entries_per_dir: usize,
-    walked: &'a Mutex<Walked>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl<'a> ParallelVisitorBuilder<'a> for CollectorBuilder<'a> {
-    fn build(&mut self) -> Box<dyn ParallelVisitor + 'a> {
-        Box::new(Collector {
-            root: self.root,
-            max_entries_per_dir: self.max_entries_per_dir,
-            walked: self.walked,
-            local: Walked::default(),
-        })
-    }
-}
-
-/// One walker thread's findings, handed over once when the thread finishes.
-#[cfg(not(target_arch = "wasm32"))]
-struct Collector<'a> {
-    root: &'a Path,
-    max_entries_per_dir: usize,
-    walked: &'a Mutex<Walked>,
-    local: Walked,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl ParallelVisitor for Collector<'_> {
-    fn visit(&mut self, entry: Result<DirEntry, ignore::Error>) -> WalkState {
-        let Ok(entry) = entry else {
-            return WalkState::Continue;
-        };
-        let path = entry.path();
-        let Some(file_type) = entry.file_type() else {
-            return WalkState::Continue;
-        };
-        // The walker never yields ignored entries, but the tree lists them and they count toward
-        // its cap, so a directory is measured on disk. Only a count past the cap matters.
-        if file_type.is_dir()
-            && std::fs::read_dir(path).is_ok_and(|children| {
-                children
-                    .take(self.max_entries_per_dir.saturating_add(1))
-                    .count()
-                    > self.max_entries_per_dir
-            })
-        {
-            self.local.oversized.push(path.to_path_buf());
-        }
-        if path == self.root {
-            return WalkState::Continue;
-        }
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            return WalkState::Continue;
-        };
-        self.local.entries.push(ExplorerCandidate {
-            path: Arc::from(path.to_string_lossy().as_ref()),
-            label: Arc::from(name),
-            is_dir: file_type.is_dir(),
-        });
-        WalkState::Continue
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for Collector<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut walked) = self.walked.lock() {
-            walked.entries.append(&mut self.local.entries);
-            walked.oversized.append(&mut self.local.oversized);
-        }
-    }
-}
-
-/// Keep only entries the tree can show. In a directory over the cap, that is what the tree's own
-/// listing keeps, and nothing beneath a directory it leaves out. `entries` must be in path order,
-/// which puts each directory before its descendants.
-#[cfg(not(target_arch = "wasm32"))]
-fn keep_loadable_entries(
-    entries: Vec<ExplorerCandidate>,
-    oversized: Vec<PathBuf>,
-    root: &Path,
-    show_hidden: bool,
-    max_entries_per_dir: usize,
-) -> Vec<ExplorerCandidate> {
-    let listed: HashMap<PathBuf, HashSet<Arc<str>>> = oversized
-        .into_iter()
-        .filter_map(|dir| {
-            let listing = read_directory(&dir.to_string_lossy(), show_hidden, max_entries_per_dir);
-            (listing.omitted > 0).then(|| {
-                let kept = listing
-                    .entries
-                    .into_iter()
-                    .map(|entry| entry.path)
-                    .collect();
-                (dir, kept)
-            })
-        })
-        .collect();
-    if listed.is_empty() {
-        return entries;
-    }
-
-    let mut left_out: HashSet<PathBuf> = HashSet::new();
-    entries
-        .into_iter()
-        .filter(|entry| {
-            let path = Path::new(entry.path.as_ref());
-            if !left_out.is_empty() && is_under_capped_directory(path, &left_out, root) {
-                return false;
-            }
-            let kept = path
-                .parent()
-                .and_then(|parent| listed.get(parent))
-                .is_none_or(|kept| kept.contains(&entry.path));
-            if !kept && entry.is_dir {
-                left_out.insert(path.to_path_buf());
-            }
-            kept
-        })
-        .collect()
-}
-
 fn entry_directory_path(
     path: &Arc<str>,
     is_dir: bool,
@@ -496,23 +318,6 @@ fn entry_directory_path(
             .map(|parent| Arc::<str>::from(parent.to_string_lossy().as_ref()))
             .unwrap_or_else(|| root_path.clone())
     }
-}
-
-fn is_under_capped_directory(path: &Path, capped_dirs: &HashSet<PathBuf>, root: &Path) -> bool {
-    let mut current = path.parent();
-    while let Some(parent) = current {
-        if capped_dirs.contains(parent) {
-            return true;
-        }
-
-        if parent == root {
-            break;
-        }
-
-        current = parent.parent();
-    }
-
-    false
 }
 
 fn include_path_with_ancestors(
@@ -609,6 +414,89 @@ mod tests {
         assert!(entries.iter().all(|entry| entry.path != gitignore_path));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_obeys_parent_and_nested_ignores_and_source_priority() {
+        let temp = tempfile::tempdir().expect("create tree");
+        let parent = temp.path();
+        let root = parent.join("project");
+        fs::create_dir_all(parent.join(".git/info")).unwrap();
+        fs::create_dir_all(root.join("src/cache")).unwrap();
+        fs::create_dir_all(root.join("tests")).unwrap();
+        fs::write(parent.join(".git/info/exclude"), "*.bak\n").unwrap();
+        fs::write(
+            parent.join(".gitignore"),
+            "/project/drop\n!save.bak\n*.log\n",
+        )
+        .unwrap();
+        fs::write(root.join(".ignore"), "private.rs\n!.visible\n").unwrap();
+        fs::write(
+            root.join("src/.gitignore"),
+            "\u{feff}!keep.log\r\n!private.rs\ncache/\n!cache/file\n",
+        )
+        .unwrap();
+        for path in [
+            "drop",
+            "src/drop",
+            "src/keep.log",
+            "tests/keep.log",
+            "src/cache/file",
+            "src/private.rs",
+            "save.bak",
+            "drop.bak",
+            ".visible",
+            ".hidden",
+            "tests/cache",
+        ] {
+            fs::write(root.join(path), "").unwrap();
+        }
+
+        let entries = collect_entries(&root, false, 100);
+        let mut files: Vec<_> = entries
+            .iter()
+            .filter(|entry| !entry.is_dir)
+            .map(|entry| {
+                Path::new(entry.path.as_ref())
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_path_buf()
+            })
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                ".visible",
+                "save.bak",
+                "src/drop",
+                "src/keep.log",
+                "tests/cache"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn search_uses_the_linked_worktrees_common_excludes_and_tolerates_missing_roots() {
+        let temp = tempfile::tempdir().expect("create worktree");
+        let root = temp.path().join("work");
+        assert!(collect_entries(&root, false, 100).is_empty());
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(temp.path().join("repo/info")).unwrap();
+        fs::create_dir_all(temp.path().join("repo/worktrees/branch")).unwrap();
+        fs::write(root.join(".git"), "gitdir: ../repo/worktrees/branch\n").unwrap();
+        fs::write(
+            temp.path().join("repo/worktrees/branch/commondir"),
+            "../..\n",
+        )
+        .unwrap();
+        fs::write(temp.path().join("repo/info/exclude"), "ignored\n").unwrap();
+        fs::write(root.join("ignored"), "").unwrap();
+        fs::write(root.join("visible"), "").unwrap();
+        let entries = collect_entries(&root, false, 100);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(&*entries[0].label, "visible");
     }
 
     #[test]
@@ -871,6 +759,8 @@ mod tests {
         fs::create_dir_all(&root).expect("create root");
         fs::write(root.join("AGENTS.md"), "").expect("write target");
         std::os::unix::fs::symlink("AGENTS.md", root.join("CLAUDE.md")).expect("symlink");
+
+        std::os::unix::fs::symlink(".", root.join("loop")).expect("symlink directory");
 
         let root_str = root.to_string_lossy().to_string();
         let filter = search_filesystem(&root_str, "claude", true, 10_000);

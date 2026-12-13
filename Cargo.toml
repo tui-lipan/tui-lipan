@@ -162,7 +162,6 @@ syntect = { version = "5.2", optional = true, default-features = false, features
 two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-onig"] }
 crossterm = "0.29"
 libc = "0.2"
-ignore = "0.4.31"
 
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
 termina = "0.4"

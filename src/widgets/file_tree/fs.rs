@@ -296,20 +296,32 @@ pub(crate) fn read_directory(
     show_hidden: bool,
     max_entries_per_dir: usize,
 ) -> DirectoryLoadResult {
-    let mut selection = DisplaySelection::new(max_entries_per_dir);
-    let root = PathBuf::from(path);
-
-    let read_dir = match fs::read_dir(&root) {
-        Ok(read_dir) => read_dir,
-        Err(err) => {
-            return DirectoryLoadResult {
-                entries: Vec::new(),
-                omitted: 0,
-                error: Some(err.to_string().into()),
-            };
+    match scan_directory(path, show_hidden, max_entries_per_dir, |_, _| {}) {
+        Ok(selection) => {
+            let (entries, omitted) = selection.finish();
+            DirectoryLoadResult {
+                entries,
+                omitted,
+                error: None,
+            }
         }
-    };
+        Err(err) => DirectoryLoadResult {
+            entries: Vec::new(),
+            omitted: 0,
+            error: Some(err.to_string().into()),
+        },
+    }
+}
 
+pub(super) fn scan_directory(
+    path: &str,
+    show_hidden: bool,
+    max_entries_per_dir: usize,
+    mut hidden: impl FnMut(&fs::DirEntry, &str),
+) -> io::Result<DisplaySelection> {
+    let mut selection = DisplaySelection::new(max_entries_per_dir);
+    let root = Path::new(path);
+    let read_dir = fs::read_dir(root)?;
     for child in read_dir {
         let Ok(child) = child else {
             continue;
@@ -319,6 +331,7 @@ pub(crate) fn read_directory(
             continue;
         };
         if !show_hidden && is_hidden_name(name_str) {
+            hidden(&child, name_str);
             continue;
         }
 
@@ -343,12 +356,7 @@ pub(crate) fn read_directory(
         });
     }
 
-    let (entries, omitted) = selection.finish();
-    DirectoryLoadResult {
-        entries,
-        omitted,
-        error: None,
-    }
+    Ok(selection)
 }
 
 /// The order a directory's entries display in: directories first, then by name ignoring case,
@@ -378,6 +386,9 @@ pub(crate) fn display_order(
 /// make the cut is never built.
 pub(crate) struct DisplaySelection {
     cap: usize,
+    /// Most directories fit. Defer ranking until the first overflow so a
+    /// search can consume them in enumeration order without sorting twice.
+    pending: Vec<Ranked>,
     /// A max-heap, so the entry that would be dropped next is on top.
     kept: BinaryHeap<Ranked>,
     omitted: usize,
@@ -387,16 +398,20 @@ impl DisplaySelection {
     pub(crate) fn new(cap: usize) -> Self {
         Self {
             cap,
-            kept: BinaryHeap::with_capacity(cap.min(1024)),
+            pending: Vec::new(),
+            kept: BinaryHeap::new(),
             omitted: 0,
         }
     }
 
     /// Consider one entry; `make` builds it only if it is kept.
     pub(crate) fn offer(&mut self, kind: FileKind, name: &str, make: impl FnOnce() -> LoadedEntry) {
-        if self.kept.len() < self.cap {
-            self.kept.push(Ranked(make()));
-            return;
+        if self.omitted == 0 {
+            if self.pending.len() < self.cap {
+                self.pending.push(Ranked(make()));
+                return;
+            }
+            self.kept = BinaryHeap::from(std::mem::take(&mut self.pending));
         }
         self.omitted = self.omitted.saturating_add(1);
         let displaces_last = self
@@ -409,14 +424,23 @@ impl DisplaySelection {
         }
     }
 
+    pub(super) fn unordered(self) -> (Vec<LoadedEntry>, usize) {
+        let entries = if self.omitted == 0 {
+            self.pending
+        } else {
+            self.kept.into_vec()
+        };
+        (
+            entries.into_iter().map(|ranked| ranked.0).collect(),
+            self.omitted,
+        )
+    }
+
     /// The kept entries in display order, and how many were left out.
     pub(crate) fn finish(self) -> (Vec<LoadedEntry>, usize) {
-        let entries = self
-            .kept
-            .into_sorted_vec()
-            .into_iter()
-            .map(|ranked| ranked.0);
-        (entries.collect(), self.omitted)
+        let (mut entries, omitted) = self.unordered();
+        entries.sort_unstable_by(|a, b| display_order(a.kind, &a.name, b.kind, &b.name));
+        (entries, omitted)
     }
 }
 
