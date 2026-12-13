@@ -12,6 +12,12 @@ keywords = ["tui", "terminal", "macro", "ui"]
 categories = ["command-line-interface", "gui"]
 authors = ["Adam Mikołajczyk <adam@tui-lipan.dev>"]
 
+# Keep both formatter binaries available when building this package directly.
+# Macro consumers only need parsing and expansion.
+[features]
+default = ["formatters"]
+formatters = ["dep:prettyplease", "proc-macro2/span-locations", "syn/visit"]
+
 [lib]
 proc-macro = true
 
@@ -20,16 +26,18 @@ name = "rsx-fmt"
 path = "src/bin/rsx-fmt.rs"
 test = false
 bench = false
+required-features = ["formatters"]
 
 [[bin]]
 name = "ui-fmt"
 path = "src/bin/ui-fmt.rs"
 test = false
 bench = false
+required-features = ["formatters"]
 
 [dependencies]
-proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+proc-macro2 = "1.0.107"
 quote = "1.0.47"
-syn = { version = "3.0.2", features = ["full", "visit"] }
+syn = { version = "3.0.2", features = ["full"] }
 proc-macro-crate = "3"
-prettyplease = "0.3.0"
+prettyplease = { version = "0.3.0", optional = true }
