@@ -77,3 +77,37 @@ another cause. The viewport and consensus counts overlap.
   preserve the following row on replay. A half-glyph must never combine
   with the surviving half of a different glyph. Check cell widths and
   actual retained text before accepting a whitespace difference.
+
+## Triage of the post-#620 editing corpus
+
+The 100,000 generated traces use 14 operations, four live rows, two to nine
+columns and 20 history rows. A viewport flag requires agreement between
+Alacritty and Ghostty on visible text and cursor coordinates. A consensus
+flag also checks physical text including history, wrap flags and replies.
+The two tests can flag the same trace. Keep trailing spaces and tabs exact.
+
+After the fixes in #621–628, viewport flags fell from 129 to 116 and
+consensus flags from 171 to 123. The union fell from 207 to 152 seeds.
+The following groups classify the reduced inputs by their main interaction.
+
+| Interaction | Viewport | Consensus |
+|---|---:|---:|
+| Erasing a wrapped wide continuation, including an ensuing delete | 73 | 86 |
+| Shifting or overwriting wide continuations | 9 | 8 |
+| Scrolling a region | 12 | 11 |
+| HT before deletion, insertion or a margin | 11 | 9 |
+| Oversized deletion with other cursor motion | 5 | 1 |
+| Resetting origin mode | 5 | 2 |
+| Mixed alternate-screen transitions, including HT | 1 | 6 |
+
+On 197 of the 239 reductions the three visible cursors agree and physical
+text differs by one trailing space on one row. Other fields can differ too.
+Native preserved physical text on self-replay of every reduction. This
+does not establish equivalence for styling, cursor saves or future input.
+Keep the cases visible until the observable effects have been reviewed.
+
+The live Rozi probes also distinguish supported extensions from defects.
+Native answers modifyOtherKeys queries, reports send-receive mode as
+permanently set and ignores malformed Kitty keyboard commands without
+changing valid flags. The two references differ on these probes. Check
+the actual modes and the next key sent to the child alongside the replies.
