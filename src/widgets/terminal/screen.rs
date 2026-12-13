@@ -290,7 +290,7 @@ impl Default for TerminalCellSize {
     /// 10x20, the same guess the image encoder falls back to when the host answers no size query.
     ///
     /// Apps that can measure the host should install
-    /// [`host_cell_size`](crate::host_cell_size) instead of relying on this.
+    /// `host_cell_size` (with `terminal-images`) instead of relying on this.
     fn default() -> Self {
         Self::new(10, 20)
     }

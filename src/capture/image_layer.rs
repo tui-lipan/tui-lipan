@@ -83,7 +83,7 @@ pub(super) fn sample_pixels(rgba: &[u8], width: u32, x: Range<u32>, y: Range<u32
 ///
 /// A cell grid cannot hold pixels, so the cells under a visible image carry a half-block
 /// approximation of it (`▀` in the image's colors). Text and ANSI output show that approximation;
-/// [`CapturedFrame::to_png`](super::CapturedFrame::to_png) draws the pixels themselves.
+/// With `ui-snapshot-png`, `CapturedFrame::to_png` draws the pixels themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedImage {
     /// Kitty stacking order. Negative values draw beneath text in PNG captures.

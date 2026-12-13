@@ -1644,7 +1644,7 @@ impl<C: Component> Context<C> {
 
     /// The host's cell size in pixels, for a host that draws pixels itself.
     ///
-    /// `None` in a terminal: see [`host_cell_size`](crate::host_cell_size) there. It can change while
+    /// `None` in a terminal: see `host_cell_size` (with `terminal-images`) there. It can change while
     /// the app runs, as when the user zooms.
     pub fn cell_size(&self) -> Option<crate::host::PixelSize> {
         self.env.host_cell()
