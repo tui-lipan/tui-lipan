@@ -137,7 +137,7 @@ similar = { version = "3.1.1", optional = true }
 qrcode = { version = "0.14.1", optional = true, default-features = false }
 pulldown-cmark = { version = "0.13", optional = true, default-features = false }
 portable-pty = { version = "0.9", optional = true }
-alacritty_terminal = { version = "0.26.0", optional = true }
+alacritty_terminal = { version = "0.26.0", optional = true, default-features = false }
 # Kitty graphics `o=z` payloads. Keep miniz explicit: Ghostty 1.3.1's Zig DEFLATE reader crashes
 # on valid streams emitted by zlib-rs.
 flate2 = { version = "1.1", optional = true, default-features = false, features = ["miniz_oxide"] }
@@ -193,7 +193,7 @@ syntax-extra = ["syntax-syntect", "dep:two-face"]
 markdown       = ["dep:pulldown-cmark"]
 terminal      = ["dep:portable-pty", "dep:alacritty_terminal", "dep:memchr", "dep:getrandom"]
 terminal-images = ["terminal", "image", "dep:flate2", "dep:simd-adler32", "dep:tempfile"]
-terminal-serde = ["terminal", "dep:serde"]
+terminal-serde = ["terminal", "dep:serde", "alacritty_terminal/serde"]
 # An opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17). The default engine is
 # unchanged.
 terminal-ghostty = ["terminal", "dep:ghostty-vt-sys"]
