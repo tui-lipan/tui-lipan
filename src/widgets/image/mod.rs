@@ -242,8 +242,9 @@ impl crate::layout::hash::LayoutHash for Image {
         self.playback.hash(hasher);
         self.repeat.hash(hasher);
         self.speed_percent.hash(hasher);
-        self.source.hash(hasher);
-        layout::is_source_decode_failed(node::source_hash(&self.source)).hash(hasher);
+        let hash = layout::source_hash(&self.source);
+        hash.hash(hasher);
+        layout::is_source_decode_failed(hash).hash(hasher);
         self.alt.hash(hasher);
         layout::host_cell().hash(hasher);
         Some(())
