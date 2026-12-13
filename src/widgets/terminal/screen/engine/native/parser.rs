@@ -22,6 +22,13 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
+#[cfg(feature = "terminal-images")]
+impl super::NativeEngine {
+    pub(in super::super::super) fn in_osc(&self) -> bool {
+        self.parser.osc.is_some()
+    }
+}
+
 impl BoundedParser {
     pub(super) fn advance_until_terminated(
         &mut self,
@@ -136,6 +143,22 @@ mod tests {
         assert!(s.drain_clipboard_events().is_empty());
         assert_eq!(s.drain_responses(), [b"\x1b[1;8R".to_vec()]);
         assert_eq!(s.text_lines(0, 1), ["visible"]);
+    }
+
+    #[cfg(feature = "terminal-images")]
+    #[test]
+    fn held_escape_completes_an_osc_but_can_cancels_it() {
+        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+        s.process_bytes(b"\x1b]2;first\x1b");
+        assert_eq!(s.title().as_deref(), Some("first"));
+        s.process_bytes(b"\\\x1b]2;cancelled\x18\x1b]4;1;?\x1b");
+        assert_eq!(s.title().as_deref(), Some("first"));
+        let replies = s.drain_responses();
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].ends_with(b"\x1b\\"));
+        s.process_bytes(b"\\ok");
+        assert!(s.drain_responses().is_empty());
+        assert_eq!(s.text_lines(0, 1), ["ok"]);
     }
 
     #[test]
