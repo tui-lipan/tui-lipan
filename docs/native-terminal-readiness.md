@@ -24,6 +24,22 @@ history size, input corpus and background load. Compare the same PTY bytes at
 both ends. Client frame emission excludes compositor and monitor delay.
 Attribute a PTY scheduling change shared by all engines to the host.
 
+## Distinct history and loaded input
+
+Measure repeated and independently generated rows at the same width. Include
+changes that split a glyph at the right margin. Check retained allocations
+again after widening, and compare the entire exported text. The
+[terminal lifecycle benchmark](perf.md) includes distinct CJK, accents and
+clusters. Report ingestion separately from resize, scroll and restore. Check
+a trailing styled space in the captured frame even when plain text trims it.
+
+For input, rotate the three engines within each trial. Record each p99 alongside
+the median, the burst size and the share of the trial with active compiler
+workers. Compare a direct PTY echo with a full client and server run. To test
+a periodic task, change its frequency or cost and compare the same intervals
+with and without that work. A slower key during a scan alone cannot explain
+the whole distribution.
+
 ## Repeatable checks
 
 The [corpus guide](testing.md) covers fixture capture and reviewed engine
