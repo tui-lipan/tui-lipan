@@ -8,13 +8,13 @@ use super::{
 pub(crate) fn visible_image_underlays(frame: &CapturedFrame) -> Vec<Vec<Option<CapturedCell>>> {
     let (cells, _) = restore_image_cells(frame);
     let occluded = opaque_cells(frame);
-    let mut needed = glyph_contributors(frame, &cells, &occluded);
     let cursor = frame
         .cursor
         .as_ref()
         .filter(|cursor| cursor.visible && cursor.x < frame.width && cursor.y < frame.height);
     let cursor_index = cursor
         .map(|cursor| usize::from(cursor.y) * usize::from(frame.width) + usize::from(cursor.x));
+    let (mut needed, cursor_index) = glyph_contributors(frame, &cells, &occluded, cursor_index);
     if cursor.is_some_and(|cursor| cursor.shape == CursorShape::Block)
         && let Some(index) = cursor_index
     {
@@ -80,10 +80,18 @@ fn glyph_contributors(
     frame: &CapturedFrame,
     cells: &[CapturedCell],
     occluded: &[bool],
-) -> Vec<bool> {
+    mut cursor_index: Option<usize>,
+) -> (Vec<bool>, Option<usize>) {
     let mut needed = vec![false; cells.len()];
     // Unit cell dimensions let the actual renderer express glyph spans and icon room in columns.
     for (index, x, rect) in cell_layout(cells, frame.width, frame.height, 1, 1) {
+        // The final cursor spans both columns even when the image hides the
+        // glyph. Keep its blank continuation so replay still sees that span
+        // after a non-block cursor's lead is replaced by anonymous whitespace.
+        if rect.width == 2 && cursor_index.is_some_and(|at| at == index || at == index + 1) {
+            cursor_index = Some(index);
+            needed[index + 1] = true;
+        }
         let room = glyph_room(cells, frame.width, index, x, rect);
         let columns = (room.width as usize).min(usize::from(frame.width - x));
         if (index..index + columns).all(|at| occluded[at]) {
@@ -95,7 +103,7 @@ fn glyph_contributors(
             needed[at] = cells[at].symbol.is_empty() || cells[at].symbol == " ";
         }
     }
-    needed
+    (needed, cursor_index)
 }
 
 fn opaque_cells(frame: &CapturedFrame) -> Vec<bool> {
@@ -245,18 +253,24 @@ mod tests {
 
     #[test]
     fn final_cursor_layers_keep_glyphs_or_anonymous_styles_as_needed() {
-        for symbol in ["S", "界"] {
+        for (symbol, next, column, wide) in [
+            ("S", "", 0, false),
+            ("界", "", 0, true),
+            ("界", " ", 1, true),
+            ("♥️", "!", 0, false),
+        ] {
             for shape in [
                 CursorShape::Block,
                 CursorShape::HollowBlock,
                 CursorShape::Underline,
                 CursorShape::Bar,
             ] {
-                let mut frame = covered_leader(symbol, "", 2);
-                frame.cursor = Some(CursorState::new(0, 0).shape(shape));
+                let mut frame = covered_leader(symbol, next, 2);
+                frame.cursor = Some(CursorState::new(column, 0).shape(shape));
                 let cells = frame.visible_image_underlays();
                 let retained = &cells[0][0].as_ref().unwrap().symbol;
                 assert_eq!(retained == symbol, shape == CursorShape::Block);
+                assert_eq!(cells[0][1].is_some(), wide);
                 assert_png_unchanged(&frame);
             }
         }
