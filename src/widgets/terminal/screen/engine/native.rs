@@ -188,6 +188,8 @@ struct State {
     default_grapheme_clustering: bool,
     grapheme_clustering: bool,
     alternate_scroll: bool,
+    save_cursor_mode: bool,
+    alt_saved_primary: bool,
     saved_modes: control::SavedModes,
     dcs: dcs::DcsState,
 }
@@ -226,6 +228,8 @@ impl State {
             default_grapheme_clustering,
             grapheme_clustering: default_grapheme_clustering,
             alternate_scroll: true,
+            save_cursor_mode: false,
+            alt_saved_primary: false,
             saved_modes: control::SavedModes::default(),
             dcs: dcs::DcsState::default(),
         }

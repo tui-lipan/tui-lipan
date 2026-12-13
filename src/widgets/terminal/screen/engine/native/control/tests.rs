@@ -1,6 +1,7 @@
 use super::super::super::super::{MouseEncoding, MouseMode, TerminalCellSize, TerminalScreen};
 use super::super::super::TerminalEngineKind;
 use crate::style::{CaretShape, TerminalCursorStyle};
+use crate::widgets::terminal::ModifyOtherKeys;
 
 fn native_screen(rows: u16, cols: u16) -> TerminalScreen {
     TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20)
@@ -182,13 +183,18 @@ fn decrqss_and_xtgettcap_match_ghostty_on_shared_queries() {
                   \x1b[4 q\x1bP$q q\x1b\\\
                   \x1b[2;7r\x1bP$qr\x1b\\\
                   \x1bP$qz\x1b\\\
-                  \x1bP+q524742;5463;5375;636F6C6F7273;436F;536D756C78;536574756C63;5373;5365;4D73;53796E63;544E\x1b\\";
+                  \x1bP+q524742;5463;5375;4158;5854;66756C6C6B6264;616D;626365;78656E6C;636F6C6F7273;436F;536D756C78;536574756C63;73657472676266;73657472676262;544E\x1b\\\
+                  \x1bP+q5373;5365;4D73;53796E63;4533;4245;4244;5053;5045;6665;6664;6B78494E;6B784F5554;584D;786D\x1b\\\
+                  \x1bP+q7369746D;7269746D;736D7878;726D7878;736D637570;726D637570;7536;7537;7538;7539;5256;5852\x1b\\";
     let mut native = TerminalScreen::with_engine(TerminalEngineKind::Native, 10, 40, 10);
     let mut ghostty = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 10, 40, 10);
-    assert_eq!(replies(&mut native, probe), replies(&mut ghostty, probe));
+    let native_probe = replies(&mut native, probe);
+    assert_eq!(native_probe.len(), 4 + 42);
+    assert_eq!(native_probe, replies(&mut ghostty, probe));
 
-    // Differential check against Ghostty on alt-screen 47h -> 1049h clearing, DECSTR,
-    // XTSAVE/XTRESTORE, DECRQM, DECXCPR, DA3, DECID, DECST8C, and XTWINOPS 16/19 t.
+    // Differential check against Ghostty on alt-screen 47h -> 1049h/1049l, DECSTR,
+    // XTSAVE/XTRESTORE, DECRQM (including ANSI permanently-reset modes and ?1048),
+    // DECXCPR, DA3, DECID, CTC, DECST8C, OSC 12 query, DECALN, and XTWINOPS 16/19 t.
     let cell = TerminalCellSize {
         width: 9,
         height: 18,
@@ -196,10 +202,16 @@ fn decrqss_and_xtgettcap_match_ghostty_on_shared_queries() {
     native.set_cell_size(cell);
     ghostty.set_cell_size(cell);
     let controls = b"\x1b[?47ha\x1b[?1049h\x1b[?1049l\
+                     \x1b[2;4H\x1b7\x1b[4;6H\x1b[?47h\x1b[?1049l\x1b[6n\
                      \x1b[?1;66;1004;2004h\x1b[?1;66;1004;2004s\x1b[?1;66;1004;2004l\
                      \x1b[?1;66;1004;2004r\x1b[?66$p\x1b[?1007$p\x1b[?117$p\
+                     \x1b[?1048$p\x1b[?1048h\x1b[?1048$p\x1b[?1048l\x1b[?1048$p\
+                     \x1b[1$p\x1b[5$p\x1b[7$p\x1b[10$p\x1b[11$p\x1b[13$p\x1b[19$p\x1b[9$p\
                      \x1b[3;7r\x1b[?6h\x1b[2;4H\x1b[6n\x1b[?6n\
                      \x1b[!p\x1b[?6$p\x1bP$qr\x1b\\\
+                     \x1b[5W\x1b[1;5H\x1b[0W\x1b[1;1H\t\x1b[6n\x1b[2W\x1b[1;1H\t\x1b[6n\x1b[?5W\
+                     \x1b]12;#112233\x07\x1b]12;?\x07\x1b]112\x07\
+                     \x1b[2;5r\x1b[?6h\x1b#8\x1b[6n\x1b[?6$p\x1bP$qr\x1b\\\
                      \x1bZ\x1b[=c\x1b[16t\x1b[19t";
     assert_eq!(
         replies(&mut native, controls),
@@ -473,4 +485,258 @@ fn vertical_position_relative_obeys_origin_mode_across_scroll_margins() {
             );
         }
     }
+}
+
+#[test]
+fn decstr_and_xtmodkeys_disable_reset_modify_other_keys() {
+    let mut screen = native_screen(6, 20);
+    screen.process_bytes(b"\x1b[>4;2m\x1b[?1002;2004h");
+    assert_eq!(
+        screen.key_modes().modify_other_keys,
+        ModifyOtherKeys::Level2
+    );
+    assert_eq!(replies_concat(&mut screen, b"\x1b[?4m"), "\x1b[>4;2m");
+
+    // Parameterized DECSTR is ignored and must not clear modifyOtherKeys.
+    screen.process_bytes(b"\x1b[1!p");
+    assert_eq!(
+        screen.key_modes().modify_other_keys,
+        ModifyOtherKeys::Level2
+    );
+
+    // Valid DECSTR resets modifyOtherKeys while keeping mouse and bracketed paste.
+    let mutation = screen.process_bytes(b"\x1b[!p");
+    assert!(mutation.modes_changed);
+    assert_eq!(screen.key_modes().modify_other_keys, ModifyOtherKeys::Off);
+    assert!(screen.key_modes().bracketed_paste);
+    assert_eq!(screen.mouse_mode().mode, MouseMode::ButtonEvent);
+    assert_eq!(replies_concat(&mut screen, b"\x1b[?4m"), "\x1b[>4;0m");
+
+    // `CSI > n` with omitted resource disables modifyOtherKeys too.
+    screen.process_bytes(b"\x1b[>4;1m");
+    assert_eq!(
+        screen.key_modes().modify_other_keys,
+        ModifyOtherKeys::Level1
+    );
+    let mutation = screen.process_bytes(b"\x1b[>n");
+    assert!(mutation.modes_changed);
+    assert_eq!(screen.key_modes().modify_other_keys, ModifyOtherKeys::Off);
+    assert_eq!(replies_concat(&mut screen, b"\x1b[?4m"), "\x1b[>4;0m");
+}
+
+#[test]
+fn decrst_1049_restores_primary_saved_cursor_across_engines() {
+    // Entering via ?47h does not save primary's cursor, so leaving via ?1049l must restore
+    // primary's DECSC saved cursor (defaulting to home 0,0). Matches Alacritty and Ghostty.
+    for kind in [
+        TerminalEngineKind::Alacritty,
+        TerminalEngineKind::Native,
+        #[cfg(feature = "terminal-ghostty")]
+        TerminalEngineKind::Ghostty,
+    ] {
+        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 10);
+        screen.process_bytes(b"\r\n\x1b[?47h\x1b8\x1b[?1049l");
+        let snap = screen.render_snapshot();
+        assert_eq!((snap.cursor_row, snap.cursor_col), (0, 0), "{kind:?}");
+    }
+
+    // Explicit primary DECSC survives ?47h and is restored by ?1049l.
+    let mut screen = native_screen(6, 20);
+    screen.process_bytes(b"\x1b[2;4H\x1b7\x1b[4;6H\x1b[?47h\x1b[5;8H\x1b[?1049l");
+    let snap = screen.render_snapshot();
+    assert_eq!((snap.cursor_row, snap.cursor_col), (1, 3));
+
+    // Redundant ?1049l while already on primary remains a no-op.
+    screen.process_bytes(b"\x1b[3;5H\x1b[?1049l");
+    let snap = screen.render_snapshot();
+    assert_eq!((snap.cursor_row, snap.cursor_col), (2, 4));
+}
+
+#[test]
+fn decset_1049_clears_alt_screen_with_active_background_across_engines() {
+    use crate::style::Color;
+    // Fuzz seed 81278 (4x6): entering alt screen with a non-default background fills alt blanks
+    // using the active background color (BCE) across repeated 1049h/1049l cycles.
+    let mut frames = Vec::new();
+    for kind in [
+        TerminalEngineKind::Alacritty,
+        TerminalEngineKind::Native,
+        #[cfg(feature = "terminal-ghostty")]
+        TerminalEngineKind::Ghostty,
+    ] {
+        let mut screen = TerminalScreen::with_engine(kind, 4, 6, 10);
+        screen.process_bytes(b"\x1b[44m\x1b[?1049h\x1b[?1049l\x1b[?1049h");
+        let frame = screen.capture_frame();
+        let bgs: Vec<Vec<Color>> = (0..4)
+            .map(|r| frame.row(r).iter().map(|c| c.bg).collect())
+            .collect();
+        assert_eq!(bgs[0][0], Color::Blue, "{kind:?}");
+        frames.push((kind, bgs));
+    }
+    let reference = &frames[0].1;
+    for (kind, bgs) in &frames[1..] {
+        assert_eq!(bgs, reference, "{kind:?}");
+    }
+}
+
+#[test]
+fn decrst_1049_preserves_reflowed_primary_cursor_after_hidden_resize() {
+    // Resizing while on the alternate screen reflows the hidden primary screen and moves its
+    // cursor. Leaving via ?1049l must preserve that reflowed primary cursor so subsequent text
+    // continues after "fgh" instead of restoring stale pre-reflow DECSC coordinates (0, 8 -> 0, 4)
+    // and overwriting "abcde".
+    let run = |kind, rows, cols| {
+        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 20);
+        screen.process_bytes(b"abcdefgh\x1b[?1049halt");
+        screen.resize(rows, cols);
+        screen.process_bytes(b"\x1b[?1049lX");
+        let snap = screen.render_snapshot();
+        (
+            snap.cursor_row,
+            snap.cursor_col,
+            screen.text_lines(0, screen.total_text_lines()),
+        )
+    };
+    let reference = run(TerminalEngineKind::Alacritty, 4, 5);
+    assert!(
+        reference.2.iter().any(|line| line == "abcde")
+            && reference.2.iter().any(|line| line == "fghX"),
+        "unexpected Alacritty reflow: {reference:?}"
+    );
+    let native = run(TerminalEngineKind::Native, 4, 5);
+    assert!(
+        native.2.iter().any(|line| line == "abcde") && native.2.iter().any(|line| line == "fghX"),
+        "Native failed to preserve reflowed cursor: {native:?}"
+    );
+    assert_eq!(native.1, reference.1, "{native:?} vs {reference:?}");
+
+    // Narrowing then re-widening while hidden on alt screen matches Alacritty completely.
+    let roundtrip = |kind| {
+        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 20);
+        screen.process_bytes(b"line0\r\nline1\r\nabcdefgh\x1b[?1049halt");
+        screen.resize(4, 5);
+        screen.resize(4, 10);
+        screen.process_bytes(b"\x1b[?1049lX");
+        let snap = screen.render_snapshot();
+        (
+            snap.cursor_row,
+            snap.cursor_col,
+            screen.text_lines(0, screen.total_text_lines()),
+        )
+    };
+    assert_eq!(
+        roundtrip(TerminalEngineKind::Native),
+        roundtrip(TerminalEngineKind::Alacritty)
+    );
+
+    // Height shrink while hidden on alt screen also keeps the relocated primary cursor.
+    let shrink = |kind| {
+        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 20);
+        screen.process_bytes(b"r0\r\nr1\r\nr2\r\nabc\x1b[?1049halt");
+        screen.resize(2, 10);
+        screen.process_bytes(b"\x1b[?1049lX");
+        let snap = screen.render_snapshot();
+        (
+            snap.cursor_row,
+            snap.cursor_col,
+            screen.text_lines(0, screen.total_text_lines()),
+        )
+    };
+    assert_eq!(
+        shrink(TerminalEngineKind::Native),
+        shrink(TerminalEngineKind::Alacritty)
+    );
+}
+
+#[test]
+fn decrqm_reports_ansi_fixed_modes_srm_and_dec_1048() {
+    let mut screen = native_screen(6, 20);
+    // ECMA-48 unimplemented ANSI modes report permanently reset (4); SRM (12) is permanently set (3).
+    for mode in [1, 5, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19] {
+        assert_eq!(
+            replies_concat(&mut screen, format!("\x1b[{mode}$p").as_bytes()),
+            format!("\x1b[{mode};4$y")
+        );
+    }
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b[12$p\x1b[12l\x1b[12$p\x1b[9$p\x1b[32772$p"
+        ),
+        "\x1b[12;3$y\x1b[12;3$y\x1b[9;0$y\x1b[32772;0$y"
+    );
+
+    // DEC private mode 1048 (save/restore cursor) reports 2 -> 1 -> 2, and resets on RIS.
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b[?1048$p\x1b[?1048h\x1b[?1048$p\x1b[?1048l\x1b[?1048$p\x1b[?1048h\x1bc\x1b[?1048$p"
+        ),
+        "\x1b[?1048;2$y\x1b[?1048;1$y\x1b[?1048;2$y\x1b[?1048;2$y"
+    );
+}
+
+#[test]
+fn osc_12_query_tracks_active_cursor_color_and_titles_stay_bounded() {
+    let mut screen = native_screen(6, 20);
+    // Setting cursor color via OSC 12 is reflected in subsequent OSC 12;? queries and cleared by OSC 112.
+    assert_eq!(
+        replies_concat(
+            &mut screen,
+            b"\x1b]12;#112233\x07\x1b]12;?\x07\x1b]12;?\x1b\\\x1b]112\x07\x1b]12;?\x07"
+        ),
+        "\x1b]12;rgb:1111/2222/3333\x07\x1b]12;rgb:1111/2222/3333\x1b\\\x1b]12;rgb:ffff/ffff/ffff\x07"
+    );
+
+    // OSC 2 without a separator parameter leaves the current title untouched.
+    screen.process_bytes(b"\x1b]2;kept\x07\x1b]2\x07");
+    assert_eq!(screen.title().as_deref(), Some("kept"));
+
+    // Overlong titles (including multibyte UTF-8 at the boundary) are capped safely.
+    let mut huge = b"\x1b]2;".to_vec();
+    huge.extend("é".repeat(1200).as_bytes());
+    huge.push(0x07);
+    screen.process_bytes(&huge);
+    let title = screen.title().expect("bounded title");
+    assert!(title.len() <= 1024, "title length {}", title.len());
+    assert!(title.starts_with("ééé"));
+}
+
+#[test]
+fn ctc_tabs_decaln_kitty_keyboard_and_xtwinops_enforce_parameters() {
+    let mut screen = native_screen(6, 24);
+
+    // CTC (`CSI W`): 5 clears all stops, 0/omitted sets stop at cursor, 2 clears stop at cursor.
+    screen.process_bytes(b"\x1b[5W\x1b[1;5H\x1b[W\x1b[1;1H\t");
+    assert_eq!(screen.render_snapshot().cursor_col, 4);
+    screen.process_bytes(b"\x1b[2W\x1b[1;1H\t");
+    assert_eq!(screen.render_snapshot().cursor_col, 23);
+    // Multi-param CTC is ignored.
+    screen.process_bytes(b"\x1b[1;5H\x1b[0;2W\x1b[1;1H\t");
+    assert_eq!(screen.render_snapshot().cursor_col, 23);
+
+    // DECALN (`ESC # 8`) resets margins and origin mode, homes cursor, and fills with 'E'.
+    screen.process_bytes(b"\x1b[2;5r\x1b[?6h\x1b[2;3H\x1b#8");
+    let snap = screen.render_snapshot();
+    assert_eq!((snap.cursor_row, snap.cursor_col), (0, 0));
+    assert!(snap.text.lines().all(|line| line == "E".repeat(24)));
+    assert_eq!(
+        replies_concat(&mut screen, b"\x1b[?6$p\x1bP$qr\x1b\\"),
+        "\x1b[?6;2$y\x1bP1$r1;6r\x1b\\"
+    );
+
+    // Kitty keyboard validation: parameterized query and invalid `=` modes are ignored.
+    assert!(replies(&mut screen, b"\x1b[?1u\x1b[?1;2u").is_empty());
+    screen.process_bytes(b"\x1b[=5u\x1b[=1;0u\x1b[=1;4u\x1b[=1;1;2u\x1b[>1;2u\x1b[<1;2u");
+    assert_eq!(replies_concat(&mut screen, b"\x1b[?u"), "\x1b[?5u");
+    screen.process_bytes(b"\x1b[=2;2u\x1b[=1;3u");
+    assert_eq!(replies_concat(&mut screen, b"\x1b[?u"), "\x1b[?6u");
+
+    // XTWINOPS 22/23 reject >3 parameters while honoring valid 2-param title stack operations.
+    screen.process_bytes(
+        b"\x1b]2;base\x07\x1b[22;2t\x1b]2;next\x07\x1b[22;2;0;99t\x1b]2;top\x07\x1b[23;2;0;99t",
+    );
+    assert_eq!(screen.title().as_deref(), Some("top"));
+    screen.process_bytes(b"\x1b[23;2t");
+    assert_eq!(screen.title().as_deref(), Some("base"));
 }
