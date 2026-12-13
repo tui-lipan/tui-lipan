@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Compare the working tree's editor benchmark to an optional local Git revision."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH = Path("benches/editor_work.rs")
+LIMIT = 3
+
+
+def measure(root, output, target):
+    subprocess.run(
+        [
+            "cargo", "test", "--bench", "editor_work",
+            "--no-default-features", "--features", "syntax-syntect", "--", "--nocapture",
+        ],
+        cwd=root,
+        env=dict(os.environ, EDITOR_WORK_RESULT=str(output), CARGO_TARGET_DIR=str(target)),
+        check=True,
+    )
+    return json.loads(output.read_text())
+
+
+def compare(base, candidate):
+    lines = [
+        f"### Editor work per dispatch (median, limit {LIMIT}× base bytes)",
+        "",
+        "| Action | Base bytes | Current bytes | Ratio | Base µs | Current µs |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    failed = []
+    for case in ("syntax_edit", "wrapped_end"):
+        old = base[case] if base else None
+        new = candidate[case]
+        ratio = f"{new['bytes'] / old['bytes']:.3f}×" if old else "—"
+        lines.append(
+            f"| {case} | {old['bytes'] if old else '—'} | {new['bytes']} | {ratio} "
+            f"| {old['us'] if old else '—'} | {new['us']} |"
+        )
+        if old and new["bytes"] > LIMIT * old["bytes"]:
+            failed.append(case)
+    report = "\n".join(lines)
+    print(report)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as file:
+            print(report, file=file)
+    if failed:
+        raise SystemExit(f"Editor allocation regression (>{LIMIT}× base): {', '.join(failed)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base", nargs="?", help="local revision to compare against")
+    args = parser.parse_args()
+    target = Path(os.getenv("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+    with tempfile.TemporaryDirectory() as directory:
+        temp = Path(directory)
+        candidate = measure(ROOT, temp / "candidate.json", target)
+        base = None
+        if args.base:
+            # Use the same workload on both revisions, including the first PR
+            # that introduces it. Keep builds separate to avoid stale binaries.
+            archive = temp / "base.tar"
+            subprocess.run(
+                ["git", "archive", "-o", archive, "--", args.base], cwd=ROOT, check=True
+            )
+            subprocess.run(["tar", "-xmf", archive, "-C", temp], check=True)
+            shutil.copyfile(ROOT / BENCH, temp / BENCH)
+            shutil.copyfile(ROOT / "Cargo.lock", temp / "Cargo.lock")
+            base = measure(temp, temp / "base.json", target / "editor-base")
+        compare(base, candidate)
+
+
+if __name__ == "__main__":
+    main()
