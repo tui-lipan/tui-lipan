@@ -114,8 +114,10 @@ fn forced_protocol() -> Option<ImageProtocol> {
     }
 }
 
-pub(crate) fn probe_image_capabilities() {
-    let (mut caps, cell_size_queried) = probe::query();
+pub(crate) fn probe_image_capabilities(
+    query_colors: bool,
+) -> Option<crate::style::HostTerminalColors> {
+    let (mut caps, cell_size_queried, colors) = probe::query(query_colors);
     CELL_SIZE_QUERIED.store(cell_size_queried, std::sync::atomic::Ordering::Release);
     if let Some(protocol) = forced_protocol() {
         caps.protocol = protocol;
@@ -123,6 +125,7 @@ pub(crate) fn probe_image_capabilities() {
     if let Ok(mut slot) = capability_state().write() {
         *slot = caps;
     }
+    colors
 }
 
 /// Forget the previous run's answer until this run's query replaces it.

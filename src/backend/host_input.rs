@@ -311,6 +311,36 @@ pub(crate) mod pty_test {
 
     const CHILD_ENV: &str = "TUI_LIPAN_PTY_CHILD_REPORT";
 
+    /// Read what a pty child writes until `wanted` appears in it.
+    #[cfg(any(feature = "terminal", feature = "image"))]
+    pub(crate) fn read_child_until(
+        terminal: &mut std::fs::File,
+        output: &mut Vec<u8>,
+        wanted: &[u8],
+    ) {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !output.windows(wanted.len()).any(|bytes| bytes == wanted) {
+            assert!(
+                Instant::now() < deadline,
+                "the child never wrote {wanted:?}"
+            );
+            let mut poll = libc::pollfd {
+                fd: terminal.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid descriptor, bounded wait.
+            if unsafe { libc::poll(&mut poll, 1, 50) } > 0 {
+                let mut buffer = [0; 4096];
+                let count = terminal.read(&mut buffer).expect("read the child");
+                output.extend_from_slice(&buffer[..count]);
+            }
+        }
+    }
+
     /// The report file when running as the child, `None` when running as the parent.
     pub(crate) fn child_report() -> Option<Report> {
         let path = std::env::var_os(CHILD_ENV)?;
