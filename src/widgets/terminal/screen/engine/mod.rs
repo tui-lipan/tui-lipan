@@ -518,6 +518,11 @@ pub(super) trait TerminalEngine: Sized {
 
     /// A row of the active screen, by absolute line (`< history_size() + screen_lines()`).
     fn row(&self, absolute_line: usize) -> Self::Row<'_>;
+    /// Append the physical line for text export and search. Engines with
+    /// compact history can avoid materializing cells on plain rows.
+    fn push_line_text(&self, absolute: usize, out: &mut String) {
+        super::push_plain_line_text(&self.row(absolute), out);
+    }
     /// Spend one bounded step compressing retained history; call while the terminal is idle.
     /// Returns whether more work remains for this idle period.
     fn compress_idle(&mut self) -> bool {

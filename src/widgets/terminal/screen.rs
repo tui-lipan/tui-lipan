@@ -3987,7 +3987,7 @@ fn try_for_each_text_line<E: TerminalEngine>(
     let mut scratch = String::with_capacity(engine.columns());
     for absolute in start..end {
         scratch.clear();
-        push_plain_line_text(&engine.row(absolute), &mut scratch);
+        engine.push_line_text(absolute, &mut scratch);
         visitor(absolute, &scratch)?;
     }
     ControlFlow::Continue(())
