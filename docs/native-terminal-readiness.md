@@ -215,8 +215,13 @@ The [DEC saved cursor](https://vt100.net/docs/vt510-rm/DECSC.html) and
 [cursor restore](https://vt100.net/docs/vt510-rm/DECRC.html) can have
 different positions and pens. Compare the state restored by a replay
 across producers. Check exact replay bytes when comparing different
-input partitions on the same engine. Native can restore a pending
-advance by printing a margin glyph again. A custom backtab target or a
-one-row grid ending in a width-changing cluster may have no safe glyph
-to redraw. Preserve the cells and report that pending advance as a
-remaining limitation.
+input partitions on the same engine. Native restores custom tab stops,
+pending advances after backtab (using a temporary tab stop when needed),
+and pending advances on rows ending in safe-to-redraw width-changing or
+wide grapheme clusters, including on one-row grids. A row ending in
+`HT` or `LEADING_WIDE_CHAR_SPACER`, a non-VS15 narrowed glyph at the
+right margin, or a two-column row starting with a widened narrow-base
+cluster immediately after a `LEADING_WIDE_CHAR_SPACER` wrap may still
+have no safe glyph to redraw when no safe adjacent row inside the
+scrolling region exists. Preserve the cells and wrap padding in those
+cases and report that pending advance as a remaining limitation.

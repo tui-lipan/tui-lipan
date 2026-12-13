@@ -634,6 +634,7 @@ impl TerminalEngine for NativeEngine {
             newline: s.newline,
             origin: s.origin,
             margins: s.top..s.bottom,
+            tabs: s.tabs.clone(),
         })
     }
 
