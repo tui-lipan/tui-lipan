@@ -68,10 +68,13 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         } else {
             cells
                 .iter()
-                // A tab can be invisible in trimmed text but becomes
-                // copyable again if the next print extends this row.
+                // Keep tabs, hyperlinks and stored SGR even on trailing blanks
+                // that text trimming treats as empty.
                 .rposition(|cell| {
-                    !cell.is_empty() || cell.ch() == '\t' || cell.hyperlink().is_some()
+                    !cell.is_empty()
+                        || cell.ch() == '\t'
+                        || cell.hyperlink().is_some()
+                        || ReplayStyle::of_cell(cell) != ReplayStyle::default()
                 })
                 // Only printing the next cell commits a pending soft wrap.
                 // Keep one blank even when an edit erased the entire continuation.
@@ -721,6 +724,126 @@ mod tests {
                     "{setup:?} {input:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn replay_preserves_styled_trailing_blanks_across_engines() {
+        use super::super::TerminalScreen;
+        use super::super::engine::ENGINES;
+
+        let cases: &[(&str, &[u8])] = &[
+            ("bold", b"ok\x1b[1m \x1b[0m   \r\n"),
+            ("dim", b"ok\x1b[2m \x1b[0m   \r\n"),
+            ("italic", b"ok\x1b[3m \x1b[0m   \r\n"),
+            ("hidden", b"ok\x1b[8m \x1b[0m   \r\n"),
+            ("underline_color", b"ok\x1b[58;2;255;0;0m \x1b[0m   \r\n"),
+            ("last_col_bold", b"1234567\x1b[1m \x1b[0m\r\nnext"),
+            ("wrapped_then_bold", b"12345678\x1b[1m \x1b[0m   \r\n"),
+            (
+                "linked_bold_space",
+                b"ok\x1b]8;;https://example.test/\x1b\\\x1b[1m \x1b[0m\x1b]8;;\x1b\\  \r\n",
+            ),
+            (
+                "alt_screen_bold",
+                b"main\x1b[1m \x1b[0m\x1b[?1049halt\x1b[1m \x1b[0m   \r\n",
+            ),
+            (
+                "history_and_live",
+                b"h0\x1b[1m \x1b[0m  \r\nh1\x1b[3m \x1b[0m  \r\nplain\r\nv0\x1b[2m \x1b[0m  \r\nv1\x1b[8m \x1b[0m",
+            ),
+        ];
+
+        for &kind in ENGINES {
+            for &(name, input) in cases {
+                let mut original = TerminalScreen::with_engine(kind, 3, 8, 16);
+                original.process_bytes(input);
+                let bytes = original.export_replay_bytes();
+                let mut restored = TerminalScreen::with_engine(kind, 3, 8, 16);
+                restored.process_bytes(&bytes);
+
+                let before = original.render_snapshot();
+                let after = restored.render_snapshot();
+                assert_eq!(after.text, before.text, "{kind:?} {name}");
+                assert_eq!(after.color_lines, before.color_lines, "{kind:?} {name}");
+                assert_eq!(after.underlines, before.underlines, "{kind:?} {name}");
+                assert_eq!(after.hyperlinks, before.hyperlinks, "{kind:?} {name}");
+                assert_eq!(after.wrapped_rows, before.wrapped_rows, "{kind:?} {name}");
+                assert_eq!(
+                    (after.cursor_row, after.cursor_col),
+                    (before.cursor_row, before.cursor_col),
+                    "{kind:?} {name}"
+                );
+                let frame = restored.capture_frame();
+                assert_eq!(frame, original.capture_frame(), "{kind:?} {name}");
+                match name {
+                    "bold" => {
+                        assert!(frame.cell(2, 0).modifiers.bold, "{kind:?} bold cell");
+                        assert!(!frame.cell(3, 0).modifiers.bold, "{kind:?} plain tail");
+                    }
+                    "dim" => assert!(frame.cell(2, 0).modifiers.dim, "{kind:?} dim cell"),
+                    "italic" => assert!(frame.cell(2, 0).modifiers.italic, "{kind:?} italic cell"),
+                    "hidden" => assert!(frame.cell(2, 0).modifiers.hidden, "{kind:?} hidden cell"),
+                    "underline_color" => assert_eq!(
+                        frame.cell(2, 0).underline_color,
+                        crate::style::Color::Rgb(255, 0, 0),
+                        "{kind:?} underline_color cell"
+                    ),
+                    _ => {}
+                }
+                assert_eq!(
+                    restored.text_lines(0, restored.total_text_lines()),
+                    original.text_lines(0, original.total_text_lines()),
+                    "{kind:?} {name}"
+                );
+
+                let history = original.total_scrollback_rows();
+                assert_eq!(
+                    restored.total_scrollback_rows(),
+                    history,
+                    "{kind:?} {name} history"
+                );
+                if history > 0 {
+                    original.set_scrollback(history);
+                    restored.set_scrollback(history);
+                    assert_eq!(
+                        restored.render_snapshot().color_lines,
+                        original.render_snapshot().color_lines,
+                        "{kind:?} {name} scrollback colors"
+                    );
+                    assert_eq!(
+                        restored.capture_frame(),
+                        original.capture_frame(),
+                        "{kind:?} {name} scrollback frame"
+                    );
+                }
+                if name == "alt_screen_bold" {
+                    for screen in [&mut original, &mut restored] {
+                        screen.process_bytes(b"\x1b[?1049l");
+                    }
+                    let primary = restored.capture_frame();
+                    assert_eq!(
+                        primary,
+                        original.capture_frame(),
+                        "{kind:?} {name} primary frame"
+                    );
+                    assert!(
+                        primary.cell(4, 0).modifiers.bold,
+                        "{kind:?} primary bold cell"
+                    );
+                }
+            }
+
+            // Plain trailing blanks remain trimmed.
+            let mut trimmed = TerminalScreen::with_engine(kind, 3, 8, 16);
+            trimmed.process_bytes(b"ok\r\n");
+            let mut spaced = TerminalScreen::with_engine(kind, 3, 8, 16);
+            spaced.process_bytes(b"ok   \r\n");
+            assert_eq!(
+                spaced.export_replay_bytes(),
+                trimmed.export_replay_bytes(),
+                "{kind:?} plain trailing spaces"
+            );
         }
     }
 }
