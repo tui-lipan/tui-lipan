@@ -10,6 +10,7 @@ use crate::style::ThemeRole;
 #[cfg(feature = "diff-view")]
 use crate::style::resolve::resolve_slot;
 use crate::widgets::DocumentStyles;
+use crate::widgets::document_view::DocumentStyleSource;
 
 /// Apply the remaining render-time theme carve-out to document-oriented content.
 ///
@@ -29,10 +30,8 @@ fn apply_document_theme_carve_out_in_place(
 ) {
     match &mut el.kind {
         ElementKind::DocumentView(dv) => {
-            if !dv.doc_styles_exact {
-                if let Some(styles) = &mut dv.doc_styles {
-                    apply_document_styles(Rc::make_mut(styles), theme);
-                } else {
+            match &mut dv.doc_styles {
+                DocumentStyleSource::Theme => {
                     // Scope sharing to this walk, so a new theme or a nested
                     // ThemeProvider never observes the previous palette.
                     let styles = inherited.get_or_init(|| {
@@ -41,8 +40,14 @@ fn apply_document_theme_carve_out_in_place(
                         apply_document_styles(&mut styles, theme);
                         Rc::new(styles)
                     });
-                    dv.doc_styles = Some(Rc::clone(styles));
+                    dv.doc_styles = DocumentStyleSource::Resolved(Rc::clone(styles));
                 }
+                DocumentStyleSource::Overrides(styles) => {
+                    let mut styles = std::mem::take(styles);
+                    apply_document_styles(Rc::make_mut(&mut styles), theme);
+                    dv.doc_styles = DocumentStyleSource::Resolved(styles);
+                }
+                DocumentStyleSource::Exact(_) | DocumentStyleSource::Resolved(_) => {}
             }
             apply_document_content_formatter_theme(dv, theme);
             #[cfg(feature = "syntax-syntect")]
@@ -283,5 +288,47 @@ fn apply_diff_document_theme(dv: &mut crate::widgets::DocumentView, theme: &Them
     }
     if let Some(config) = dv.diff_line_click.as_mut() {
         config.range_overlay = diff.strategy().selection_overlay;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use crate::core::element::{Element, ElementKind};
+    use crate::test_backend::TestBackend;
+    use crate::widgets::DocumentStyles;
+    use crate::widgets::document_view::DocumentStyleSource;
+    use crate::widgets::{DocumentView, ThemeProvider, VStack};
+    use crate::{Mockup, Theme};
+
+    fn collect_resolved(el: &Element, out: &mut Vec<Rc<DocumentStyles>>) {
+        if let ElementKind::DocumentView(dv) = &el.kind {
+            let DocumentStyleSource::Resolved(styles) = &dv.doc_styles else {
+                panic!("expected resolved styles, got {:?}", dv.doc_styles);
+            };
+            out.push(Rc::clone(styles));
+        }
+        for child in el.kind.children() {
+            collect_resolved(child, out);
+        }
+    }
+
+    #[test]
+    fn theme_provider_documents_share_styles_after_runtime_baking() {
+        let mut backend = TestBackend::new(Mockup::new(|| {
+            ThemeProvider::new(Theme::one_dark())
+                .child(
+                    VStack::new()
+                        .child(DocumentView::new("a"))
+                        .child(DocumentView::new("b")),
+                )
+                .into()
+        }));
+        backend.render();
+        let mut styles = Vec::new();
+        collect_resolved(backend.element(), &mut styles);
+        assert_eq!(styles.len(), 2);
+        assert!(Rc::ptr_eq(&styles[0], &styles[1]));
     }
 }

@@ -250,11 +250,7 @@ pub struct DocumentView {
     pub selection_style: StyleSlot,
     /// Per-element styles. Crate-private so every write goes through a builder,
     /// which decides whether the theme still applies.
-    // Most views inherit the same styles, resolved once per theme scope.
-    pub(crate) doc_styles: Option<Rc<DocumentStyles>>,
-    /// Set by [`Self::doc_styles`]: use `doc_styles` exactly instead of
-    /// patching it over the theme's document styles.
-    pub(crate) doc_styles_exact: bool,
+    pub(crate) doc_styles: DocumentStyleSource,
     /// Border style override when hovered.
     pub hover_border_style: Option<BorderStyle>,
 
@@ -417,8 +413,7 @@ impl Default for DocumentView {
             focus_style: StyleSlot::Inherit,
             focus_content_style: Style::default(),
             selection_style: StyleSlot::Inherit,
-            doc_styles: None,
-            doc_styles_exact: false,
+            doc_styles: DocumentStyleSource::Theme,
             hover_border_style: None,
             scroll_offset: None,
             scroll_to_source_line: None,
@@ -473,9 +468,43 @@ impl Default for DocumentView {
     }
 }
 
+/// Where a view's document styles come from and whether the theme still applies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum DocumentStyleSource {
+    /// The theme's document styles.
+    #[default]
+    Theme,
+    /// Builder shortcuts, patched over the theme's document styles.
+    Overrides(Rc<DocumentStyles>),
+    /// Set by [`DocumentView::doc_styles`]: used exactly, the theme never applies.
+    Exact(Rc<DocumentStyles>),
+    /// Resolved for a theme scope. Theme baking runs once inside each
+    /// `ThemeProvider` during expansion and again over the whole tree, so later
+    /// passes keep these styles and views in one scope keep sharing them.
+    Resolved(Rc<DocumentStyles>),
+}
+
+impl DocumentStyleSource {
+    /// The styles used for formatting and rendering.
+    pub(crate) fn into_styles(self) -> Rc<DocumentStyles> {
+        match self {
+            Self::Theme => Rc::default(),
+            Self::Overrides(styles) | Self::Exact(styles) | Self::Resolved(styles) => styles,
+        }
+    }
+}
+
 impl DocumentView {
     fn edit_doc_styles(&mut self) -> &mut DocumentStyles {
-        Rc::make_mut(self.doc_styles.get_or_insert_with(Rc::default))
+        if self.doc_styles == DocumentStyleSource::Theme {
+            self.doc_styles = DocumentStyleSource::Overrides(Rc::default());
+        }
+        match &mut self.doc_styles {
+            DocumentStyleSource::Theme => unreachable!("replaced with overrides above"),
+            DocumentStyleSource::Overrides(styles)
+            | DocumentStyleSource::Exact(styles)
+            | DocumentStyleSource::Resolved(styles) => Rc::make_mut(styles),
+        }
     }
 
     pub(crate) fn should_use_implicit_auto_height(&self) -> bool {
@@ -775,8 +804,7 @@ impl DocumentView {
     /// apply. Shortcuts such as [`Self::code_block_style`] instead patch a single
     /// element over the theme.
     pub fn doc_styles(mut self, styles: DocumentStyles) -> Self {
-        self.doc_styles = Some(Rc::new(styles));
-        self.doc_styles_exact = true;
+        self.doc_styles = DocumentStyleSource::Exact(Rc::new(styles));
         self
     }
 

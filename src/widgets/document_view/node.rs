@@ -919,7 +919,7 @@ impl From<DocumentView> for DocumentViewNode {
             focus_style: dv.focus_style,
             focus_content_style: dv.focus_content_style,
             selection_style: dv.selection_style,
-            doc_styles: dv.doc_styles.unwrap_or_default(),
+            doc_styles: dv.doc_styles.into_styles(),
             hover_border_style: dv.hover_border_style,
             scroll_offset: dv.scroll_offset.unwrap_or(0),
             scroll_override: None,

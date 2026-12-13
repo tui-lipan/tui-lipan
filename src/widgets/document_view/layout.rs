@@ -939,7 +939,7 @@ mod tests {
         let measured = measure_document_view_constrained(&dv, Some(60));
 
         let formatter = dv.formatter.as_deref().expect("formatter should be set");
-        let styles = dv.doc_styles.as_deref().cloned().unwrap_or_default();
+        let styles = dv.doc_styles.clone().into_styles();
         let doc = formatter.format(FormatInput {
             value: &dv.value,
             content_type: dv.content_type.as_deref(),
@@ -994,7 +994,7 @@ mod tests {
         let measured = measure_document_view_constrained(&dv, Some(36));
 
         let formatter = dv.formatter.as_deref().expect("formatter should be set");
-        let styles = dv.doc_styles.as_deref().cloned().unwrap_or_default();
+        let styles = dv.doc_styles.clone().into_styles();
         let doc = formatter.format(FormatInput {
             value: &dv.value,
             content_type: dv.content_type.as_deref(),

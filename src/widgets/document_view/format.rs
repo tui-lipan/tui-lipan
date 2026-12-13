@@ -648,7 +648,7 @@ mod tests {
             panic!("expected DocumentView");
         };
 
-        let styles = dv.doc_styles.as_deref().unwrap();
+        let styles = dv.doc_styles.into_styles();
         assert_eq!(styles.code_block_style.bg, Some(custom_bg.into()));
         assert_eq!(styles.heading_styles, theme.document.heading_styles);
         assert_eq!(
@@ -664,7 +664,7 @@ mod tests {
             let crate::core::element::ElementKind::DocumentView(dv) = &el.kind else {
                 panic!("expected DocumentView");
             };
-            dv.doc_styles.as_deref().unwrap().code_block_style
+            dv.doc_styles.clone().into_styles().code_block_style
         }
 
         let mut outer = Theme::one_dark();
@@ -706,7 +706,7 @@ mod tests {
             panic!("expected DocumentView");
         };
 
-        assert_eq!(dv.doc_styles.as_deref(), Some(&custom));
+        assert_eq!(*dv.doc_styles.into_styles(), custom);
     }
 
     #[test]
