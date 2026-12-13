@@ -362,6 +362,22 @@ impl NativeEngine {
             stop_at_sync: true,
             len: 0,
         };
+        // A reset or other control prefix can precede a large block of
+        // text (e.g. session replay). Let vte handle the first record,
+        // then probe for Ground again before batching the following rows.
+        if !d.state.sync
+            && bytes.len() >= 1024
+            && bytes[0] == 0x1b
+            && let Some(n) = memchr::memchr(b'\n', bytes)
+            && bytes[n + 1..]
+                .get(..512)
+                .is_some_and(|s| !s.contains(&0x1b))
+        {
+            let read = self.parser.advance_until_terminated(&mut d, &bytes[..=n]);
+            bytes = &bytes[read..];
+            d.print_pending();
+            d.printed_unicode = false;
+        }
         if !d.state.sync && bytes.len() >= 128 {
             let mut ground = self.parser.in_ground();
             if !ground && bytes[0].is_ascii() {
@@ -394,9 +410,7 @@ impl NativeEngine {
                 }
             }
             if ground {
-                // Only plain ASCII records qualify for direct archiving.
-                // Avoid validating a whole styled or Unicode read twice.
-                if bytes.len() >= 512 && bytes[..64].is_ascii() && !bytes[..64].contains(&0x1b) {
+                if bytes.len() >= 512 && !bytes[..64].contains(&0x1b) {
                     bytes = &bytes[d.state.ingest_lines(bytes)..];
                 }
                 bytes = self.parser.ingest_runs(&mut d, bytes);
