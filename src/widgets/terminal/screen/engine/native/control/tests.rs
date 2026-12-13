@@ -530,6 +530,7 @@ fn decrst_1049_restores_primary_saved_cursor_across_engines() {
     // Entering via ?47h does not save primary's cursor, so leaving via ?1049l must restore
     // primary's DECSC saved cursor (defaulting to home 0,0). Matches Alacritty and Ghostty.
     for kind in [
+        #[cfg(feature = "terminal")]
         TerminalEngineKind::Alacritty,
         TerminalEngineKind::Native,
         #[cfg(feature = "terminal-ghostty")]
@@ -560,6 +561,7 @@ fn decset_1049_clears_alt_screen_with_active_background_across_engines() {
     // using the active background color (BCE) across repeated 1049h/1049l cycles.
     let mut frames = Vec::new();
     for kind in [
+        #[cfg(feature = "terminal")]
         TerminalEngineKind::Alacritty,
         TerminalEngineKind::Native,
         #[cfg(feature = "terminal-ghostty")]
@@ -581,6 +583,7 @@ fn decset_1049_clears_alt_screen_with_active_background_across_engines() {
 }
 
 #[test]
+#[cfg(feature = "terminal")]
 fn decrst_1049_preserves_reflowed_primary_cursor_after_hidden_resize() {
     // Resizing while on the alternate screen reflows the hidden primary screen and moves its
     // cursor. Leaving via ?1049l must preserve that reflowed primary cursor so subsequent text

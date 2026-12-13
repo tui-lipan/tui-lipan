@@ -1120,7 +1120,7 @@ fn saved_and_alternate_cursors_keep_the_deferred_backtab_advance() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn wide_edits_erase_split_pairs_with_the_active_background() {
     let kind = TerminalEngineKind::Native;
@@ -1147,7 +1147,7 @@ fn wide_edits_erase_split_pairs_with_the_active_background() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn oversized_delete_preserves_the_prefix_including_tab_markers() {
     let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
@@ -1157,7 +1157,7 @@ fn oversized_delete_preserves_the_prefix_including_tab_markers() {
     assert_eq!(s.text_lines(0, 1), ["a\t   b"]);
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
     let kind = TerminalEngineKind::Native;
@@ -1205,7 +1205,7 @@ fn streaming_at_the_bottom_margin_preserves_the_wrapped_header() {
 
 // Unstyled prints keep a row's plain text until another edit. Overwrites,
 // gaps, styles, erases, tabs and wide glyphs must all archive as cells do.
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn plain_rows_archive_like_cells_across_small_reads() {
     let mut log = String::new();

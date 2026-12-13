@@ -428,8 +428,9 @@ mod tests {
 
         // Ghostty stores spaces rather than HT markers.
         for kind in [
+            #[cfg(feature = "terminal")]
             TerminalEngineKind::Alacritty,
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             TerminalEngineKind::Native,
         ] {
             // A tab originally points at a stop further right. Narrowing moves
