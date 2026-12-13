@@ -1656,8 +1656,9 @@ cell of up to two columns. A variation selector can change its width even
 in a later write. Native retains combining marks in the cell and examines
 the base and up to 32 recent suffix characters to bound the work per input
 character. For longer clusters the column width stays fixed. Replay into
-a screen with the same clustering default. A replay stream does not track
-mode changes between individual cells.
+a screen with the same clustering default. Native restores the child's
+current mode before repainting both screens. Replay does not track mode
+changes between individual cells.
 
 Keep the default engine for production while evaluating the prototype.
 Support for control sequences is incomplete, including DCS

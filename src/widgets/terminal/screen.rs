@@ -3639,6 +3639,13 @@ impl ReplayContext<'_> {
         writer.write_all(b"\x1b[?1049l")?;
         #[cfg(feature = "terminal-images")]
         self.graphics.write_replay_transmissions(writer)?;
+        // RIS restored the configured default. Apply the child's mode before either
+        // grid is painted, since it determines how many columns each glyph occupies.
+        if let Some((reset, active)) = engine.replay_grapheme_modes()
+            && reset != active
+        {
+            replay::write_dec_mode(writer, 2027, active)?;
+        }
         self.write_active_grid_repaint(engine, writer, true, Some(false))?;
         replay::write_cursor(engine, writer, self.rows, self.cols)?;
         write_title(engine, writer)?;

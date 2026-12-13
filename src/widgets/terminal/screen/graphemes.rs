@@ -313,6 +313,30 @@ fn selectors_after_snapshot_move_and_shrink_right_edge_glyphs() {
 
 #[cfg(feature = "terminal-native")]
 #[test]
+fn replay_restores_child_grapheme_mode_before_painting() {
+    for (default, mode, column, reply) in [
+        (false, b"\x1b[?2027h", 2, b"\x1b[?2027;1$y"),
+        (true, b"\x1b[?2027l", 4, b"\x1b[?2027;2$y"),
+    ] {
+        let new = || {
+            TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 8, 0)
+                .with_grapheme_clustering(default)
+        };
+        let mut source = new();
+        assert!(source.process_bytes(mode).modes_changed);
+        source.process_bytes("👩‍💻X".as_bytes());
+        assert_eq!(source.capture_frame().cell(column, 0).symbol, "X");
+
+        let mut restored = new();
+        restored.process_bytes(&source.export_replay_bytes());
+        assert_eq!(cells(&mut restored), cells(&mut source));
+        restored.process_bytes(b"\x1b[?2027$p");
+        assert_eq!(restored.drain_responses(), [reply.to_vec()]);
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
 fn clusters_stay_intact_through_history_and_replay() {
     let new = || {
         TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 8, 8)

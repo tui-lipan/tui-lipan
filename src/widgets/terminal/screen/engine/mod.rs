@@ -497,6 +497,10 @@ pub(super) trait TerminalEngine: Sized {
     fn scroll_display_to(&mut self, offset: usize);
 
     fn modes(&self) -> ModeFlags;
+    /// Reset and active values of DEC 2027 for engines that restore it during replay.
+    fn replay_grapheme_modes(&self) -> Option<(bool, bool)> {
+        None
+    }
     /// The `modifyOtherKeys` level the program set.
     fn modify_other_keys(&self) -> crate::widgets::terminal::ModifyOtherKeys;
     /// Changes whenever any mode does, including those [`ModeFlags`] leaves out.
