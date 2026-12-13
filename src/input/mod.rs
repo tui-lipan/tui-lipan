@@ -1,17 +1,13 @@
 //! Public keybinding parsing, matching, and formatting utilities.
 
+mod step;
+
 use crate::core::event::{KeyCode, KeyEvent, KeyMods};
-#[cfg(not(target_arch = "wasm32"))]
-use crokey::{KeyCombination, crossterm};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 use std::sync::Arc;
-
-#[cfg(not(target_arch = "wasm32"))]
-type KeyStep = KeyCombination;
-#[cfg(target_arch = "wasm32")]
-type KeyStep = Arc<str>;
+pub(crate) use step::KeyStep;
 
 /// One parsed keyboard shortcut, possibly a multi-key chord (e.g. "ctrl+x b").
 #[derive(Clone, Debug)]
@@ -54,10 +50,10 @@ pub enum KeyBindingParseError {
 /// cannot be expressed as one discrete [`KeyEvent`] per chord step.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyEventExpansionError {
-    /// The step presses several key codes at once (e.g. a `crokey` multi-code combination).
+    /// The step presses several key codes at once.
     #[error("multi-key combinations cannot be expanded into a single key event")]
     MultiKeyCombination,
-    /// The step uses a key code with no [`KeyCode`] equivalent.
+    /// The recorded event uses a key outside the shortcut vocabulary.
     #[error("unsupported key code for event expansion: {0}")]
     UnsupportedKeyCode(String),
 }
@@ -65,17 +61,10 @@ pub enum KeyEventExpansionError {
 impl KeyBinding {
     /// Returns true when this binding matches the given sequence of key events.
     pub fn matches_sequence(&self, events: &[KeyEvent]) -> bool {
-        self.steps.len() == events.len()
-            && self.steps.iter().zip(events).all(|(step, event)| {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    *step == key_combination_from_event(*event)
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    step.as_ref() == key_combination_from_event(event).as_ref()
-                }
-            })
+        self.steps
+            .iter()
+            .copied()
+            .eq(events.iter().copied().map(KeyStep::from_event))
     }
 
     /// Returns true if this is a chord (multi-step) binding.
@@ -96,19 +85,7 @@ impl KeyBinding {
     /// Combinations that press multiple key codes at once are rejected — send-keys and similar
     /// callers need a single discrete event per step.
     pub fn key_events(&self) -> Result<Vec<KeyEvent>, KeyEventExpansionError> {
-        self.steps
-            .iter()
-            .map(|step| {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    key_event_from_combination(*step)
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    key_event_from_canonical(step.as_ref())
-                }
-            })
-            .collect()
+        self.steps.iter().map(KeyStep::key_event).collect()
     }
 
     /// Returns true when one binding would fire before the other could finish: the two are equal,
@@ -137,8 +114,8 @@ impl KeyBinding {
 
     /// Returns the binding in keycap notation for display.
     ///
-    /// - A printable key with Ctrl, Alt, or Super is a keycap chord: every modifier is written
-    ///   out, letters are uppercase, and case carries no meaning (`Ctrl+A`, `Ctrl+Shift+A`,
+    /// - A printable key with any modifier other than Shift shows all modifiers explicitly.
+    ///   ASCII letters use uppercase regardless of Shift (`Ctrl+A`, `Ctrl+Shift+A`,
     ///   `Ctrl+Shift+/`).
     /// - A printable key on its own shows the character it types (`s`, `S`, `?`). Shifted
     ///   punctuation uses the US layout (`shift-/` → `?`).
@@ -146,25 +123,25 @@ impl KeyBinding {
     ///
     /// Chord steps are separated by spaces (`Ctrl+X b`). Matching and identity are unaffected.
     pub fn label(&self) -> String {
-        self.canonical
-            .split(' ')
-            .map(label_step)
+        self.steps
+            .iter()
+            .map(KeyStep::label)
             .collect::<Vec<_>>()
             .join(" ")
     }
 
-    /// Returns the stable config spelling of this binding, which always parses back to an equal
-    /// binding.
+    /// Returns the stable config spelling of this binding. Parsed bindings always round-trip.
+    /// Events outside the shortcut vocabulary, such as media keys, have no config spelling.
     ///
-    /// Modifiers are written `ctrl`, `alt`, `super`, `shift` in that order and joined to the key
-    /// with `-`; keys are lowercase names (`enter`, `pageup`, `f5`, `space`), with the `-`, `+`
+    /// Modifiers are written `ctrl`, `alt`, `super`, `hyper`, `metakey`, `shift` in order and joined
+    /// to the key with `-`. Keys use lowercase names (`enter`, `pageup`, `f5`, `space`), with the `-`, `+`
     /// and `,` keys written `minus`, `plus` and `comma` so no separator is ambiguous. Chord steps are
     /// separated by spaces. Unlike [`Self::canonical`], this format is a compatibility promise:
     /// applications can persist it without depending on display or identity formatting.
     pub fn to_source(&self) -> String {
-        self.canonical_lowercase()
-            .split(' ')
-            .map(source_step)
+        self.steps
+            .iter()
+            .map(KeyStep::source)
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -178,37 +155,20 @@ impl KeyBinding {
     /// [`Self::matches_sequence`] treats the same events.
     /// With Shift held, a character uses the unshifted key when the host reports it.
     pub fn from_key_event(key: KeyEvent) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::from_combination(key_combination_from_event(key))
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self::from_combination(key_combination_from_event(&key))
-        }
+        Self::from_steps(vec![KeyStep::from_event(key)])
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn from_combination(combination: KeyCombination) -> Self {
-        Self::from_steps(vec![combination])
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn from_combination(combination: KeyStep) -> Self {
-        Self::from_steps(vec![combination])
+    pub(crate) fn single_step(&self) -> Option<KeyStep> {
+        match self.steps.as_slice() {
+            [step] => Some(*step),
+            _ => None,
+        }
     }
 
     fn from_steps(steps: Vec<KeyStep>) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         let canonical = steps
             .iter()
-            .map(|s| canonicalize_combination(&s.to_string()))
-            .collect::<Vec<_>>()
-            .join(" ");
-        #[cfg(target_arch = "wasm32")]
-        let canonical = steps
-            .iter()
-            .map(|s| s.as_ref())
+            .map(KeyStep::canonical)
             .collect::<Vec<_>>()
             .join(" ");
         Self {
@@ -216,35 +176,21 @@ impl KeyBinding {
             canonical: Arc::from(canonical),
         }
     }
-
-    fn matches_step(&self, step_index: usize, key: &KeyEvent) -> bool {
-        self.steps.get(step_index).is_some_and(|step| {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                *step == key_combination_from_event(*key)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                step.as_ref() == key_combination_from_event(key).as_ref()
-            }
-        })
-    }
 }
 
 impl FromStr for KeyBinding {
     type Err = KeyBindingParseError;
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        let parts: Vec<&str> = raw.split_whitespace().collect();
-        if parts.is_empty() {
+        let mut steps = Vec::new();
+        for part in raw.split_whitespace() {
+            let step = KeyStep::parse(part)
+                .ok_or_else(|| KeyBindingParseError::Invalid(part.to_string()))?;
+            steps.push(step);
+        }
+        if steps.is_empty() {
             return Err(KeyBindingParseError::Invalid(raw.trim().to_string()));
         }
-
-        let mut steps = Vec::with_capacity(parts.len());
-        for part in &parts {
-            steps.push(parse_key_combination(part)?);
-        }
-
         Ok(Self::from_steps(steps))
     }
 }
@@ -371,88 +317,6 @@ pub fn format_bindings_lowercase(raw: &str) -> Result<String, KeyBindingParseErr
     Ok(KeyBindings::from_str(raw)?.canonical_lowercase())
 }
 
-/// Canonical modifier prefixes, in canonical order.
-const CANONICAL_MODIFIERS: [(&str, &str); 4] = [
-    ("Ctrl+", "ctrl"),
-    ("Alt+", "alt"),
-    ("Super+", "super"),
-    ("Shift+", "shift"),
-];
-
-/// Split one canonical step (`Ctrl+Shift+A`, `Alt++`, `+`) into modifier names and its key.
-fn split_canonical_step(step: &str) -> (Vec<&'static str>, &str) {
-    let mut rest = step;
-    let mut modifiers = Vec::with_capacity(4);
-    for (prefix, name) in CANONICAL_MODIFIERS {
-        if let Some(stripped) = rest.strip_prefix(prefix)
-            && !stripped.is_empty()
-        {
-            modifiers.push(name);
-            rest = stripped;
-        }
-    }
-    (modifiers, rest)
-}
-
-fn label_step(step: &str) -> String {
-    let (mut modifiers, key) = split_canonical_step(step);
-    let key = if key == "BackTab" {
-        if !modifiers.contains(&"shift") {
-            modifiers.push("shift");
-        }
-        "Tab".to_string()
-    } else if key.chars().count() != 1 {
-        key.to_string()
-    } else if modifiers.iter().any(|modifier| *modifier != "shift") {
-        // A keycap chord: case never encodes Shift and punctuation stays the physical key.
-        key.to_string()
-    } else {
-        let shifted = modifiers.contains(&"shift");
-        modifiers.clear();
-        typed_character(key, shifted)
-    };
-    let mut parts = CANONICAL_MODIFIERS
-        .iter()
-        .filter(|(_, name)| modifiers.contains(name))
-        .map(|(prefix, _)| prefix.trim_end_matches('+'))
-        .collect::<Vec<_>>();
-    parts.push(&key);
-    parts.join("+")
-}
-
-/// The character a standalone printable key types. Canonical letters are uppercase, so an
-/// unshifted letter is lowered back to what the key produces.
-fn typed_character(key: &str, shifted: bool) -> String {
-    if !shifted {
-        return key.to_ascii_lowercase();
-    }
-    key.chars()
-        .next()
-        .and_then(shifted_us_layout_glyph)
-        .map_or_else(|| key.to_string(), String::from)
-}
-
-fn source_step(step: &str) -> String {
-    let mut rest = step;
-    let mut parts = Vec::with_capacity(5);
-    for (prefix, name) in CANONICAL_MODIFIERS {
-        let prefix = prefix.to_ascii_lowercase();
-        if let Some(stripped) = rest.strip_prefix(&prefix)
-            && !stripped.is_empty()
-        {
-            parts.push(name);
-            rest = stripped;
-        }
-    }
-    parts.push(match rest {
-        "-" => "minus",
-        "+" => "plus",
-        "," => "comma",
-        key => key,
-    });
-    parts.join("-")
-}
-
 fn shifted_us_layout_glyph(key: char) -> Option<char> {
     Some(match key {
         '`' => '~',
@@ -481,357 +345,15 @@ fn shifted_us_layout_glyph(key: char) -> Option<char> {
     })
 }
 
-pub(crate) fn normalize_binding(raw: &str) -> String {
-    // Chord steps are whitespace-separated. Within a step, `+` is a modifier
-    // separator (`ctrl+c` → `ctrl-c`), except when the step is the plus key itself
-    // (`+` / `plus` / `alt-plus` / `alt-+`) which must stay `Char('+')` for crokey.
-    let mut normalized = raw
-        .split_whitespace()
-        .map(normalize_chord_step)
-        .collect::<Vec<_>>()
-        .join(" ");
-    normalized = normalized.replace("super-", "cmd-");
-    normalized = normalized.replace("command-", "cmd-");
-    normalized = normalized.replace("meta-", "cmd-");
-    normalized = normalized.replace("win-", "cmd-");
-    normalized = normalized.replace("windows-", "cmd-");
-    normalized = normalized.replace("control-", "ctrl-");
-    normalized = normalized.replace("option-", "alt-");
-    normalized = normalized.replace("page-up", "pageup");
-    normalized = normalized.replace("page-down", "pagedown");
-    normalized
-}
-
-fn normalize_chord_step(step: &str) -> String {
-    let mut step = step.to_ascii_lowercase();
-    if step == "+" || step == "plus" {
-        return "+".to_string();
-    }
-    // `comma` names the `,` key so it can be written inside a comma-separated list.
-    if step == "comma" {
-        return ",".to_string();
-    }
-    for suffix in ["-comma", "+comma"] {
-        if let Some(rest) = step.strip_suffix(suffix) {
-            step = format!("{rest}-,");
-            break;
-        }
-    }
-
-    let (mods, plus_key) = if let Some(rest) = step.strip_suffix("-plus") {
-        (rest, true)
-    } else if let Some(rest) = step.strip_suffix("+plus") {
-        (rest, true)
-    } else if let Some(rest) = step.strip_suffix("-+") {
-        (rest, true)
-    } else if let Some(rest) = step.strip_suffix("++") {
-        (rest, true)
-    } else {
-        (step.as_str(), false)
-    };
-
-    let mods = mods.replace('+', "-");
-    if plus_key {
-        if mods.is_empty() {
-            "+".to_string()
-        } else {
-            format!("{mods}-+")
-        }
-    } else {
-        mods
-    }
-}
-
 pub(crate) fn is_none_binding(raw: &str) -> bool {
     matches!(
-        normalize_binding(raw).as_str(),
+        raw.trim().to_ascii_lowercase().as_str(),
         "none" | "unbind" | "disabled"
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn key_combination_from_event(key: KeyEvent) -> KeyStep {
-    let normalized = normalize_shortcut_key(key);
-    let ct_event = to_crokey_event(normalized);
-    KeyCombination::from(ct_event)
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn key_combination_from_event(key: &KeyEvent) -> KeyStep {
-    let key = normalize_shortcut_key(*key);
-    Arc::from(wasm_event_canonical(&key))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn to_crokey_event(key: KeyEvent) -> crossterm::event::KeyEvent {
-    use crossterm::event::{KeyCode as CTKeyCode, KeyEventKind, KeyEventState, KeyModifiers};
-
-    let mut mods = KeyModifiers::empty();
-    if key.mods.ctrl {
-        mods |= KeyModifiers::CONTROL;
-    }
-    if key.mods.alt {
-        mods |= KeyModifiers::ALT;
-    }
-    if key.mods.shift {
-        mods |= KeyModifiers::SHIFT;
-    }
-    if key.mods.super_key {
-        mods |= KeyModifiers::SUPER;
-    }
-    if matches!(key.code, KeyCode::BackTab) {
-        mods |= KeyModifiers::SHIFT;
-    }
-
-    let code = match key.code {
-        KeyCode::Char(c) => CTKeyCode::Char(c.to_ascii_lowercase()),
-        KeyCode::Enter => CTKeyCode::Enter,
-        KeyCode::Esc => CTKeyCode::Esc,
-        KeyCode::Tab => CTKeyCode::Tab,
-        KeyCode::BackTab => CTKeyCode::Tab,
-        KeyCode::Backspace => CTKeyCode::Backspace,
-        KeyCode::Delete => CTKeyCode::Delete,
-        KeyCode::Home => CTKeyCode::Home,
-        KeyCode::End => CTKeyCode::End,
-        KeyCode::PageUp => CTKeyCode::PageUp,
-        KeyCode::PageDown => CTKeyCode::PageDown,
-        KeyCode::Up => CTKeyCode::Up,
-        KeyCode::Down => CTKeyCode::Down,
-        KeyCode::Left => CTKeyCode::Left,
-        KeyCode::Right => CTKeyCode::Right,
-        KeyCode::Insert => CTKeyCode::Insert,
-        KeyCode::F(n) => CTKeyCode::F(n),
-        KeyCode::CapsLock => CTKeyCode::CapsLock,
-        KeyCode::ScrollLock => CTKeyCode::ScrollLock,
-        KeyCode::NumLock => CTKeyCode::NumLock,
-        KeyCode::PrintScreen => CTKeyCode::PrintScreen,
-        KeyCode::Pause => CTKeyCode::Pause,
-        KeyCode::Menu => CTKeyCode::Menu,
-        KeyCode::Media(_) | KeyCode::Modifier(_) | KeyCode::Unidentified => CTKeyCode::Null,
-    };
-
-    crossterm::event::KeyEvent {
-        code,
-        modifiers: mods,
-        kind: KeyEventKind::Press,
-        state: KeyEventState::empty(),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn key_event_from_combination(
-    combination: KeyCombination,
-) -> Result<KeyEvent, KeyEventExpansionError> {
-    use crokey::OneToThree;
-    use crossterm::event::KeyCode as CtKeyCode;
-
-    let combination = combination.normalized();
-    let ct_code = match combination.codes {
-        OneToThree::One(code) => code,
-        _ => return Err(KeyEventExpansionError::MultiKeyCombination),
-    };
-
-    let mut mods = KeyMods::NONE;
-    if combination
-        .modifiers
-        .contains(crossterm::event::KeyModifiers::CONTROL)
-    {
-        mods.ctrl = true;
-    }
-    if combination
-        .modifiers
-        .contains(crossterm::event::KeyModifiers::ALT)
-    {
-        mods.alt = true;
-    }
-    if combination
-        .modifiers
-        .contains(crossterm::event::KeyModifiers::SHIFT)
-    {
-        mods.shift = true;
-    }
-    if combination
-        .modifiers
-        .contains(crossterm::event::KeyModifiers::SUPER)
-    {
-        mods.super_key = true;
-    }
-
-    let code = match ct_code {
-        CtKeyCode::Char(c) => KeyCode::Char(c),
-        CtKeyCode::Enter => KeyCode::Enter,
-        CtKeyCode::Esc => KeyCode::Esc,
-        CtKeyCode::Tab if mods.shift => {
-            mods.shift = false;
-            KeyCode::BackTab
-        }
-        CtKeyCode::Tab => KeyCode::Tab,
-        CtKeyCode::Backspace => KeyCode::Backspace,
-        CtKeyCode::Delete => KeyCode::Delete,
-        CtKeyCode::Home => KeyCode::Home,
-        CtKeyCode::End => KeyCode::End,
-        CtKeyCode::PageUp => KeyCode::PageUp,
-        CtKeyCode::PageDown => KeyCode::PageDown,
-        CtKeyCode::Up => KeyCode::Up,
-        CtKeyCode::Down => KeyCode::Down,
-        CtKeyCode::Left => KeyCode::Left,
-        CtKeyCode::Right => KeyCode::Right,
-        CtKeyCode::Insert => KeyCode::Insert,
-        CtKeyCode::F(n) => KeyCode::F(n),
-        other => {
-            return Err(KeyEventExpansionError::UnsupportedKeyCode(format!(
-                "{other:?}"
-            )));
-        }
-    };
-
-    Ok(synthesize_key_event(code, mods))
-}
-
-// Compiled on native under `test` as well, so the canonical-string path stays
-// covered by `canonical_expansion_matches_native_expansion` instead of only ever
-// being exercised on wasm.
-#[cfg(any(target_arch = "wasm32", test))]
-fn key_event_from_canonical(canonical: &str) -> Result<KeyEvent, KeyEventExpansionError> {
-    // Canonical form joins mods with '+', so Char('+') renders as "+" / "Alt++".
-    // Detect that before splitting so the key is not eaten as a separator.
-    let plus_key = canonical == "+" || canonical.ends_with("++");
-    let body = if canonical == "+" {
-        ""
-    } else if let Some(rest) = canonical.strip_suffix("++") {
-        rest
-    } else {
-        canonical
-    };
-
-    let mut mods = KeyMods::NONE;
-    let mut key_token = None;
-    for part in body.split('+').filter(|part| !part.is_empty()) {
-        match part.to_ascii_lowercase().as_str() {
-            "ctrl" => mods.ctrl = true,
-            "alt" => mods.alt = true,
-            "cmd" | "super" => mods.super_key = true,
-            "shift" => mods.shift = true,
-            token if key_token.is_none() => key_token = Some(token.to_string()),
-            _ => {
-                return Err(KeyEventExpansionError::UnsupportedKeyCode(
-                    canonical.to_string(),
-                ));
-            }
-        }
-    }
-    if plus_key {
-        key_token = Some("+".to_string());
-    }
-    let Some(token) = key_token else {
-        return Err(KeyEventExpansionError::UnsupportedKeyCode(
-            canonical.to_string(),
-        ));
-    };
-    let code = match token.as_str() {
-        "esc" | "escape" => KeyCode::Esc,
-        "enter" | "return" => KeyCode::Enter,
-        // BackTab already encodes the shift; keeping the modifier too would make
-        // this disagree with the native expansion path.
-        "tab" if mods.shift => {
-            mods.shift = false;
-            KeyCode::BackTab
-        }
-        "tab" => KeyCode::Tab,
-        "backtab" => KeyCode::BackTab,
-        "backspace" => KeyCode::Backspace,
-        "delete" => KeyCode::Delete,
-        "insert" => KeyCode::Insert,
-        "home" => KeyCode::Home,
-        "end" => KeyCode::End,
-        "pageup" => KeyCode::PageUp,
-        "pagedown" => KeyCode::PageDown,
-        "up" => KeyCode::Up,
-        "down" => KeyCode::Down,
-        "left" => KeyCode::Left,
-        "right" => KeyCode::Right,
-        "space" => KeyCode::Char(' '),
-        "hyphen" | "minus" => KeyCode::Char('-'),
-        "plus" => KeyCode::Char('+'),
-        token if token.len() >= 2 && token.starts_with('f') && token[1..].parse::<u8>().is_ok() => {
-            KeyCode::F(token[1..].parse().unwrap_or(1))
-        }
-        token if token.chars().count() == 1 => KeyCode::Char(token.chars().next().unwrap()),
-        _ => {
-            return Err(KeyEventExpansionError::UnsupportedKeyCode(
-                canonical.to_string(),
-            ));
-        }
-    };
-    Ok(synthesize_key_event(code, mods))
-}
-
-fn synthesize_key_event(code: KeyCode, mods: KeyMods) -> KeyEvent {
-    if mods.shift
-        && let KeyCode::Char(base) = code
-        && let Some(shifted) = shifted_us_layout_glyph(base)
-    {
-        return KeyEvent::new(KeyCode::Char(shifted), mods)
-            .with_unshifted(Some(base.to_ascii_lowercase()));
-    }
-    KeyEvent::new(code, mods)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn wasm_event_canonical(key: &KeyEvent) -> String {
-    if matches!(key.code, KeyCode::BackTab) {
-        return canonicalize_combination(&normalize_binding("shift-tab"));
-    }
-    let mut raw = String::new();
-    if key.mods.ctrl {
-        raw.push_str("ctrl-");
-    }
-    if key.mods.alt {
-        raw.push_str("alt-");
-    }
-    if key.mods.super_key {
-        raw.push_str("cmd-");
-    }
-    if key.mods.shift {
-        raw.push_str("shift-");
-    }
-    match key.code {
-        KeyCode::Char(' ') => raw.push_str("space"),
-        KeyCode::Char(c) if c.is_ascii_alphabetic() => raw.push(c.to_ascii_lowercase()),
-        KeyCode::Char(c) => raw.push(c),
-        KeyCode::Enter => raw.push_str("enter"),
-        KeyCode::Esc => raw.push_str("esc"),
-        KeyCode::Tab => raw.push_str("tab"),
-        KeyCode::Backspace => raw.push_str("backspace"),
-        KeyCode::Delete => raw.push_str("delete"),
-        KeyCode::Insert => raw.push_str("insert"),
-        KeyCode::Home => raw.push_str("home"),
-        KeyCode::End => raw.push_str("end"),
-        KeyCode::PageUp => raw.push_str("pageup"),
-        KeyCode::PageDown => raw.push_str("pagedown"),
-        KeyCode::Up => raw.push_str("up"),
-        KeyCode::Down => raw.push_str("down"),
-        KeyCode::Left => raw.push_str("left"),
-        KeyCode::Right => raw.push_str("right"),
-        KeyCode::F(n) => raw.push_str(&format!("f{n}")),
-        KeyCode::BackTab => unreachable!("handled above"),
-        other => raw.push_str(&format!("{other:?}").to_lowercase()),
-    }
-    canonicalize_combination(&normalize_binding(&raw))
-}
-
-fn normalize_shortcut_key(mut key: KeyEvent) -> KeyEvent {
-    if key.mods.shift
-        && let KeyCode::Char(_) = key.code
-        && let Some(unshifted) = key.unshifted
-    {
-        key.code = KeyCode::Char(unshifted);
-    }
-    normalize_ctrl_char(key)
-}
-
 pub(crate) fn normalize_ctrl_char(key: KeyEvent) -> KeyEvent {
-    if key.mods.ctrl || key.mods.alt || key.mods.shift || key.mods.super_key {
+    if !key.mods.is_empty() {
         return key;
     }
     let KeyCode::Char(c) = key.code else {
@@ -847,50 +369,6 @@ pub(crate) fn normalize_ctrl_char(key: KeyEvent) -> KeyEvent {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_key_combination(raw: &str) -> Result<KeyStep, KeyBindingParseError> {
-    let normalized = normalize_binding(raw);
-    if normalized.is_empty() {
-        return Err(KeyBindingParseError::Invalid(raw.trim().to_string()));
-    }
-    KeyCombination::from_str(&normalized)
-        .map_err(|_err| KeyBindingParseError::Invalid(raw.trim().to_string()))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn parse_key_combination(raw: &str) -> Result<KeyStep, KeyBindingParseError> {
-    let normalized = normalize_binding(raw);
-    if normalized.is_empty() {
-        return Err(KeyBindingParseError::Invalid(raw.trim().to_string()));
-    }
-    if !wasm_normalized_has_key(&normalized) {
-        return Err(KeyBindingParseError::Invalid(raw.trim().to_string()));
-    }
-    Ok(Arc::from(canonicalize_combination(&normalized)))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn wasm_normalized_has_key(normalized: &str) -> bool {
-    // Lone `-` / `+` split away under `-` tokenization; treat them as keys.
-    if matches!(normalized, "-" | "+" | "minus" | "hyphen" | "plus") {
-        return true;
-    }
-    const MODS: &[&str] = &["ctrl", "alt", "cmd", "shift"];
-    let mut saw_non_mod = false;
-    for token in normalized
-        .split('-')
-        .filter(|p| !p.is_empty())
-        .map(|p| p.to_ascii_lowercase())
-    {
-        if MODS.contains(&token.as_str()) {
-            continue;
-        }
-        saw_non_mod = true;
-        break;
-    }
-    saw_non_mod
-}
-
 fn ctrl_char_to_letter(c: char) -> Option<char> {
     let code = c as u32;
     if (1..=26).contains(&code) {
@@ -898,109 +376,6 @@ fn ctrl_char_to_letter(c: char) -> Option<char> {
     } else {
         None
     }
-}
-
-fn canonicalize_combination(raw: &str) -> String {
-    let mut has_ctrl = false;
-    let mut has_alt = false;
-    let mut has_cmd = false;
-    let mut has_shift = false;
-    let mut key_tokens: Vec<String> = Vec::new();
-
-    for token in raw
-        .split('-')
-        .filter(|part| !part.is_empty())
-        .map(|part| part.to_ascii_lowercase())
-    {
-        match token.as_str() {
-            "ctrl" => has_ctrl = true,
-            "alt" => has_alt = true,
-            "cmd" => has_cmd = true,
-            "shift" => has_shift = true,
-            _ => key_tokens.push(token),
-        }
-    }
-
-    let mut parts = Vec::with_capacity(5);
-    if has_ctrl {
-        parts.push("Ctrl".to_string());
-    }
-    if has_alt {
-        parts.push("Alt".to_string());
-    }
-    if has_cmd {
-        parts.push("Super".to_string());
-    }
-    if has_shift {
-        parts.push("Shift".to_string());
-    }
-
-    let key = display_key_name(&key_tokens.join("-"));
-    if !key.is_empty() {
-        parts.push(key);
-    }
-
-    parts.join("+")
-}
-
-fn display_key_name(raw: &str) -> String {
-    if raw.len() >= 2
-        && raw.starts_with('f')
-        && raw[1..].chars().all(|ch| ch.is_ascii_digit())
-        && raw[1..].parse::<u8>().is_ok()
-    {
-        return raw.to_ascii_uppercase();
-    }
-
-    match raw {
-        "" => String::new(),
-        "esc" | "escape" => "Esc".to_string(),
-        "enter" | "return" => "Enter".to_string(),
-        "tab" => "Tab".to_string(),
-        "backtab" | "back-tab" => "BackTab".to_string(),
-        "backspace" => "Backspace".to_string(),
-        "delete" => "Delete".to_string(),
-        "insert" => "Insert".to_string(),
-        "home" => "Home".to_string(),
-        "end" => "End".to_string(),
-        "pageup" | "page-up" => "PageUp".to_string(),
-        "pagedown" | "page-down" => "PageDown".to_string(),
-        "up" => "Up".to_string(),
-        "down" => "Down".to_string(),
-        "left" => "Left".to_string(),
-        "right" => "Right".to_string(),
-        "space" => "Space".to_string(),
-        "hyphen" | "minus" => "-".to_string(),
-        "plus" => "+".to_string(),
-        _ if raw.chars().count() == 1 => {
-            let ch = raw.chars().next().unwrap_or_default();
-            if ch.is_ascii_alphabetic() {
-                ch.to_ascii_uppercase().to_string()
-            } else {
-                ch.to_string()
-            }
-        }
-        _ => raw
-            .split('-')
-            .map(title_case_token)
-            .collect::<Vec<_>>()
-            .join("-"),
-    }
-}
-
-fn title_case_token(token: &str) -> String {
-    let mut chars = token.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let mut out = String::new();
-    if first.is_ascii_alphabetic() {
-        out.push(first.to_ascii_uppercase());
-    } else {
-        out.push(first);
-    }
-    out.push_str(chars.as_str());
-    out
 }
 
 /// Result of feeding a key event into a [`ChordMatcher`].
@@ -1059,15 +434,16 @@ impl<T> ChordMatcher<T> {
     /// [`ChordResult::Pending`] when waiting for more keys, or
     /// [`ChordResult::None`] when nothing matches.
     pub fn feed(&mut self, key: &KeyEvent) -> ChordResult<&T> {
+        let step = KeyStep::from_event(*key);
         if self.pending.is_empty() {
-            return self.try_fresh(key);
+            return self.try_fresh(step);
         }
 
         // Try to continue pending chords.
         let mut new_pending = Vec::new();
         for &(entry_idx, steps_matched) in &self.pending {
             let (binding, _) = &self.entries[entry_idx];
-            if binding.matches_step(steps_matched, key) {
+            if binding.steps.get(steps_matched) == Some(&step) {
                 if steps_matched + 1 == binding.step_count() {
                     self.pending.clear();
                     return ChordResult::Matched(&self.entries[entry_idx].1);
@@ -1083,7 +459,7 @@ impl<T> ChordMatcher<T> {
 
         // Nothing continued - reset and try this key as a fresh start.
         self.pending.clear();
-        self.try_fresh(key)
+        self.try_fresh(step)
     }
 
     /// Returns true if the matcher is waiting for more keys to complete a chord.
@@ -1096,11 +472,11 @@ impl<T> ChordMatcher<T> {
         self.pending.clear();
     }
 
-    fn try_fresh(&mut self, key: &KeyEvent) -> ChordResult<&T> {
+    fn try_fresh(&mut self, step: KeyStep) -> ChordResult<&T> {
         let mut first_single_match = None;
 
         for (idx, (binding, _)) in self.entries.iter().enumerate() {
-            if binding.matches_step(0, key) {
+            if binding.steps.first() == Some(&step) {
                 if binding.step_count() == 1 {
                     if first_single_match.is_none() {
                         first_single_match = Some(idx);
@@ -1124,7 +500,7 @@ impl<T> ChordMatcher<T> {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1281,10 +657,8 @@ mod tests {
         );
     }
 
-    /// The wasm expansion path parses the canonical string rather than a structured
-    /// combination, so it is covered here to keep the two implementations in step.
     #[test]
-    fn canonical_expansion_matches_native_expansion() {
+    fn expanded_keys_match_and_record_as_the_original_binding() {
         for raw in [
             "ctrl-c",
             "shift-tab",
@@ -1301,17 +675,48 @@ mod tests {
             "minus",
             "shift-=",
             "shift-a",
+            "backtab",
+            "alt-ins",
+            "return",
+            "escape",
+            "f35",
         ] {
             let binding = KeyBinding::from_str(raw).expect("parses");
-            let native = binding.key_events().expect("native expands");
-            let canonical =
-                super::key_event_from_canonical(binding.canonical()).expect("canonical expands");
-            assert_eq!(
-                native,
-                vec![canonical],
-                "native and canonical expansion disagree for {raw:?}"
-            );
+            let events = binding.key_events().expect("expands");
+            assert!(binding.matches_sequence(&events), "{raw}");
+            assert_eq!(KeyBinding::from_key_event(events[0]), binding, "{raw}");
         }
+    }
+
+    #[test]
+    fn simultaneous_codes_are_unordered_and_cannot_replay_as_a_chord() {
+        let binding = KeyBinding::from_str("ctrl-b-a").unwrap();
+        assert_eq!(binding, KeyBinding::from_str("ctrl-a-b").unwrap());
+        assert_ne!(binding, KeyBinding::from_str("ctrl-a b").unwrap());
+        assert_eq!(
+            binding.key_events(),
+            Err(KeyEventExpansionError::MultiKeyCombination)
+        );
+        assert!(KeyBinding::from_str("a-b-c-d").is_err());
+    }
+
+    #[test]
+    fn recorded_shortcuts_distinguish_extended_modifiers() {
+        let event = KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyMods {
+                hyper: true,
+                meta: true,
+                ..KeyMods::NONE
+            },
+        );
+        let recorded = KeyBinding::from_key_event(event);
+        assert!(!recorded.matches_sequence(&[plain_key('x')]));
+        assert_eq!(
+            KeyBinding::from_str(&recorded.to_source()).unwrap(),
+            recorded
+        );
+        assert_eq!(recorded.key_events().unwrap(), [event]);
     }
 
     #[test]
@@ -1336,6 +741,8 @@ mod tests {
     fn rejects_invalid_bindings() {
         assert!(KeyBinding::from_str("").is_err());
         assert!(KeyBinding::from_str("ctrl-").is_err());
+        assert!(KeyBinding::from_str("f0").is_err());
+        assert!(KeyBinding::from_str("f36").is_err());
         assert!(KeyBindings::from_str(" , ").is_err());
     }
 
