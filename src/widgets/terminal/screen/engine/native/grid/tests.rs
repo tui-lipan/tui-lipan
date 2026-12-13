@@ -161,3 +161,84 @@ fn pending_cursor_follows_wide_glyph_and_narrow_alt_keeps_a_replacement() {
     assert_eq!(alt.line(0)[0].c, char::REPLACEMENT_CHARACTER);
     assert_eq!(alt.line(0)[0].flags, 0);
 }
+
+#[test]
+fn styled_log_round_trip_keeps_spans_and_shares_split_rows() {
+    let mut grid = Grid::new(1, 30, 100);
+    let green = Rc::new(Style::default());
+    let cyan = Rc::new(Style {
+        combining: vec!['\u{301}'],
+        ..Style::default()
+    });
+    let mut expected = Vec::new();
+    for i in 0..40 {
+        let line = grid.line_mut(0);
+        for (cell, c) in line
+            .iter_mut()
+            .zip(format!("✓ task {i:02} pane::updates xxxx").chars())
+        {
+            cell.c = c;
+        }
+        line[0].style = Some(green.clone());
+        for cell in &mut line[11..24] {
+            cell.style = Some(cyan.clone());
+        }
+        expected.push(line.to_vec());
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let full = |grid: &Grid| {
+        grid.history
+            .iter()
+            .filter(|row| matches!(row.data, Content::Full(_)))
+            .count()
+    };
+
+    resize(&mut grid, 21, &[]);
+    assert_eq!(grid.history_size(), 80);
+    for (i, row) in expected.iter().enumerate() {
+        assert!(grid.wrapped(2 * i));
+        assert_eq!(grid.row(2 * i).as_ref(), &row[..21]);
+        assert_eq!(&grid.row(2 * i + 1)[..9], &row[21..]);
+    }
+    assert!(full(&grid) <= 4, "split rows should share bases");
+
+    resize(&mut grid, 30, &[]);
+    assert_eq!(grid.history_size(), 40);
+    for (i, row) in expected.iter().enumerate() {
+        assert!(!grid.wrapped(i));
+        assert_eq!(grid.row(i).as_ref(), row.as_slice());
+    }
+    assert!(full(&grid) <= 4, "joined rows should share bases");
+}
+
+#[test]
+fn styled_wide_glyph_moves_past_the_split_and_rejoins_without_anchors() {
+    let mut grid = Grid::new(1, 6, 10);
+    let style = Rc::new(Style::default());
+    let line = grid.line_mut(0);
+    for (cell, c) in line.iter_mut().zip("ab京 cd".chars()) {
+        cell.c = c;
+    }
+    line[2].flags = CellAttrs::WIDE_CHAR.bits();
+    line[3].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+    for cell in &mut line[2..4] {
+        cell.style = Some(style.clone());
+    }
+    let original = line.to_vec();
+    grid.scroll_up(0, 1, 1, &Cell::default());
+
+    resize(&mut grid, 3, &[]);
+    assert_eq!(grid.history_size(), 3);
+    assert!(grid.wrapped(0));
+    assert_eq!(
+        grid.row(0)[2].flags,
+        CellAttrs::LEADING_WIDE_CHAR_SPACER.bits()
+    );
+    assert_eq!(grid.row(1).as_ref(), &original[2..5]);
+    assert_eq!(grid.row(2)[0].c, 'd');
+    assert!(!grid.wrapped(2));
+
+    resize(&mut grid, 6, &[]);
+    assert_eq!(grid.history_size(), 1);
+    assert_eq!(grid.row(0).as_ref(), original.as_slice());
+}
