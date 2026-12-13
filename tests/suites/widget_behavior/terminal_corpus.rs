@@ -557,7 +557,7 @@ fn terminal_corpus_native() {
             replies.insert(5, json!(b"\x1bP1$r0;4:3m\x1b\\"));
             replies.insert(
                 13,
-                json!(b"\x1bP1+r4D73=5C455D35323B25703125733B25703225735C303037\x1b\\"),
+                json!(b"\x1bP1+r4D73=5C455D35323B25703125733B25703225735C303037\x1b\\".as_slice()),
             );
         }
         let actual = run(&fixture, &bytes, native, None);
