@@ -347,6 +347,11 @@ impl State {
 impl<O: EngineObserver> Perform for Dispatch<'_, O> {
     #[inline]
     fn print(&mut self, c: char) {
+        // vte calls print instead of execute for a C1 scalar split across reads.
+        if matches!(c, '\u{80}'..='\u{9f}') {
+            self.execute(c as u8);
+            return;
+        }
         if self.state.dcs.has_pending() {
             self.state.dcs.cancel_pending();
         }

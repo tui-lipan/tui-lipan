@@ -168,6 +168,9 @@ impl State {
             }
             cell.style.clone_from(&self.accent);
         } else if let Some(style) = &mut cell.style {
+            if style.combining.len() >= 1024 {
+                return;
+            }
             Rc::make_mut(style).combining.push(c);
         }
         let right = x + usize::from(cell.attrs().contains(CellAttrs::WIDE_CHAR));

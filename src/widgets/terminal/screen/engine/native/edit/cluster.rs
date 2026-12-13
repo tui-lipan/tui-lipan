@@ -19,7 +19,7 @@ impl State {
         }
 
         // Bound the lookback and stack space for arbitrarily long runs of
-        // combining marks. Keep the entire suffix in the cell for rendering.
+        // combining marks. The retention limit is applied separately in combine.
         const CONTEXT: usize = 32;
         let marks = cell.zerowidth();
         let mut bytes = [0; 4 * (CONTEXT + 2)];

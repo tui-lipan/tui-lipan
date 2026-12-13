@@ -112,13 +112,15 @@ impl RowRead for Row<'_> {
 }
 use crate::widgets::terminal::{ModifyOtherKeys, damage::DamageAccumulator};
 use grid::Grid;
+use parser::BoundedParser;
 use semantic::{ProgramModes, SemanticPerform};
-use vte::{Params, Parser, Perform};
+use vte::{Params, Perform};
 
 mod control;
 mod dcs;
 mod edit;
 mod grid;
+mod parser;
 mod style;
 
 #[derive(Clone, Default)]
@@ -301,7 +303,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
 }
 
 pub(in super::super) struct NativeEngine {
-    parser: Parser,
+    parser: BoundedParser,
     state: State,
     held: Vec<u8>,
     painted_cursor: Option<GridPoint>,
@@ -379,7 +381,7 @@ impl TerminalEngine for NativeEngine {
     type Row<'a> = Row<'a>;
     fn new(config: EngineConfig) -> Self {
         Self {
-            parser: Parser::new(),
+            parser: BoundedParser::default(),
             state: State::new(config, false),
             held: Vec::new(),
             painted_cursor: Some(GridPoint { line: 0, column: 0 }),
