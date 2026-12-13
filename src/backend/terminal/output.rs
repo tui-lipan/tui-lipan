@@ -2,7 +2,10 @@
 
 use std::io::{self, Write};
 
+#[cfg(not(unix))]
 use super::control::move_to;
+#[cfg(unix)]
+use ansi::move_to;
 use crate::render::buffer::Cell;
 use crate::render::style::{Color, Modifier};
 
@@ -102,6 +105,10 @@ pub(crate) fn draw_cells<'a>(
         };
     }
     if painted {
+        // SGR 0 resets foreground, background and underline together.
+        #[cfg(unix)]
+        out.write_all(b"\x1b[0m")?;
+        #[cfg(not(unix))]
         reset_style(out)?;
     }
     Ok(())

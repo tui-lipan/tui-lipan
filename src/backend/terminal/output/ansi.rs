@@ -125,3 +125,30 @@ pub(crate) fn reset_style(out: &mut impl Write) -> io::Result<()> {
         b"\x1b[39m\x1b[49m\x1b[59m\x1b[0m"
     })
 }
+
+// CUP defaults to column one. Write the entire sequence in one call,
+// including when the writer does not specialize write_all.
+#[inline(never)]
+pub(super) fn move_to(out: &mut impl Write, x: u16, y: u16) -> io::Result<()> {
+    fn number(dst: &mut [u8], mut n: u32) -> usize {
+        let mut i = dst.len();
+        loop {
+            i -= 1;
+            dst[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                return i;
+            }
+        }
+    }
+    let mut seq = *b"\x1b[65536;65536H";
+    let mut i = seq.len() - 1;
+    if x > 0 {
+        i = number(&mut seq[..i], u32::from(x) + 1) - 1;
+        seq[i] = b';';
+    }
+    i = number(&mut seq[..i], u32::from(y) + 1) - 2;
+    seq[i..i + 2].copy_from_slice(b"\x1b[");
+    out.write_all(&seq[i..])
+}
+
