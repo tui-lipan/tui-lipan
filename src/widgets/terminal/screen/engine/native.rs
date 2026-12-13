@@ -498,6 +498,9 @@ impl TerminalEngine for NativeEngine {
     fn modes(&self) -> ModeFlags {
         self.state.modes()
     }
+    fn replay_needs_alt_clear(&self) -> bool {
+        self.state.alt() && self.state.other.pen.bg() != CellColor::BACKGROUND
+    }
     fn replay_grapheme_modes(&self) -> Option<(bool, bool)> {
         Some((
             self.state.default_grapheme_clustering,
