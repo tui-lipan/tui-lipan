@@ -618,6 +618,44 @@ measurement loop. An empty disabled store skips the status scanner, while a disa
 with records still observes prompt and reset lifecycle events. Report enabled overhead against
 the empty disabled case from the same revision and run.
 
+### Terminal history and replay
+
+`terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
+so one allocator's retained pages cannot affect another measurement. Use `terminal`
+for the default engine or `terminal-ghostty` to include libghostty. The optional
+filter selects a substring of the case ID.
+
+```bash
+cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
+cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
+cargo bench --bench terminal_lifecycle --features terminal-ghostty
+```
+
+Each 120×32 screen receives two passes of 50,048 lines in batches of 128, first
+filling a 50,000-row history and then replacing it. The cases cover styled build
+logs, short ASCII, full-width rows, Unicode with links, pseudorandom printable
+text and a style change in every column. Repeat runs and alternate case order
+when comparing engines. The probe prints one record per process.
+
+- Linux RSS in KiB includes both Rust and native allocations. `initial` is before
+  feeding, `live` after both passes, `settled` after optional compression, `awake`
+  after scrolling and `read` after exporting all text. Unavailable readings print `-`.
+- Times are in microseconds. `fill` and `roll` each ingest `input` bytes. Only
+  `idle` cases call `compress_idle` until it returns false. `steps` counts calls
+  including the final one and `compress` times the whole loop.
+- `resume` times writing a prompt and taking a snapshot. `wake` jumps to the
+  oldest row and snapshots it. `scroll` measures 250 three-row advances and
+  snapshot text hashing. `frames` measures 250 single-cell edits with snapshots.
+- `export` reads all text. `replay` serializes `saved` bytes and `restore` feeds them
+  into a fresh screen. `resize` measures a 120→90→120 column round trip. Compare
+  retained row counts (`lines`, `resized`) alongside times because reflow at the
+  history limit can discard rows.
+- Within one build compare the text digests of the scrolled views (`view`),
+  exported screen (`output`), restored screen (`restored`) and resized screen
+  (`reflow`). `wire` hashes the replay bytes. Distinct streams can restore the same text.
+
+### Criterion baselines
+
 Save and compare a baseline with Criterion's standard flags:
 
 ```bash
