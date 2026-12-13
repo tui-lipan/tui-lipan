@@ -251,7 +251,7 @@ fn keyboard_event_to_key_event(ev: &web_sys::KeyboardEvent) -> Option<KeyEvent> 
         }
         k if k.starts_with('F') && k.len() > 1 => {
             let n: u8 = k[1..].parse().ok()?;
-            if (1..=12).contains(&n) {
+            if (1..=35).contains(&n) {
                 KeyCode::F(n)
             } else {
                 return None;

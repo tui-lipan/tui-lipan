@@ -8,7 +8,7 @@ For how keyboard events flow through the component tree (`on_key`, bubbling), se
 
 ## `keymap.conf` (text input & app actions)
 
-Text widgets and related handlers use **crokey**-style bindings loaded from a config file:
+Text widgets and global actions use the same shortcut syntax as `KeyBinding`. Load bindings from a file with `App::keymap_path`.
 
 ```rust
 App::new()
@@ -169,7 +169,7 @@ Under `FocusPolicy::Manual`, framework `focus_next` / `focus_prev` traversal is 
 key remains available to widget, command, or component handling. Capturing overlays still cycle
 their trapped focus, and explicit `ctx.focus_next()` / `ctx.focus_prev()` calls still work.
 
-**Modifier names:** `ctrl`, `alt`, `shift`, `super` (aliases: `cmd`, `command`, `meta`, `win`, `windows`). Use `-` between parts: `ctrl-shift-z`, `super-c`.
+See [shortcut syntax](#shortcut-syntax) for modifier aliases and key names.
 
 ### Built-in keymap matching
 
@@ -226,10 +226,24 @@ See [`focus.md`](focus.md) for the full keyboard dispatch order and [`widgets/te
 
 So `ctrl+x b, ctrl+q` means: *(Ctrl+X then B)* **or** *Ctrl+Q*.
 
-Within a step, `-` and `+` are interchangeable modifier separators (`ctrl+c` ≡ `ctrl-c`).
-A step that is only the plus key is special: bare `+`, the name `plus`, or a trailing
-`…-plus` / `…-+` bind `Char('+')`. Crokey's `hyphen` / `minus` names both mean `-`;
-formatted output shows `-` rather than `Hyphen`.
+### Shortcut syntax
+
+Native and web builds parse and match the same shortcuts. Within a step, use `-` or
+`+` between modifiers and the key. For example, `ctrl+c` and `ctrl-c` are equivalent.
+
+- `control` means `ctrl`, and `option` means `alt`. The aliases `cmd`, `command`, `meta`,
+  `win` and `windows` all mean `super`. For hosts that report separate Hyper and
+  Meta modifiers, use `hyper` and `metakey`. All modifiers must match exactly.
+- A character key is a single Unicode scalar, as in `ctrl-ł`. ASCII letters ignore
+  case. Write `shift` explicitly to require it. Use `space` for the space bar.
+- Use `minus` or `hyphen` for `-`, `plus` for `+`, and `comma` for `,` in a list of
+  alternatives. Literal `-`, `+`, `ctrl--` and `ctrl-+` also work.
+- Named keys include `delete` (`del`), `insert` (`ins`), `pageup` (`page-up`),
+  `pagedown` (`page-down`), `backtab` (`shift-tab`) and `f1` through `f35`.
+  Unknown names such as `ctrl-foo` return `KeyBindingParseError`.
+- A step can describe up to three simultaneous keys, such as `a-b`. A single
+  `KeyEvent` cannot represent them. To bind a sequence, separate the steps
+  with spaces, as in `a b`.
 
 ### Matching
 
@@ -259,9 +273,6 @@ or matching.
 | Label | `label()`, `Display` | `Super+Shift+P` | Text shown to people |
 | Source | `to_source()` | `super-shift-p` | Text written back to a config file |
 | Canonical | `canonical()` | `Super+Shift+P` | Identity and debugging |
-
-The modifier is named `Super` in every form; `cmd`, `command`, `meta`, `win`, and `windows` are
-accepted as input aliases.
 
 ```rust
 use std::str::FromStr;
@@ -298,8 +309,8 @@ assert_eq!(format_bindings_lowercase("ctrl+d, super+q")?, "ctrl+d / super+q");
 
 `label()` writes keycap notation:
 
-- A printable key with `Ctrl`, `Alt`, or `Super` is a keycap chord. Every modifier is written out,
-  letters are uppercase, and case carries no meaning: `Ctrl+A`, `Ctrl+Shift+A`, `Ctrl+Shift+/`.
+- A printable key with any modifier other than Shift is a keycap chord. Every modifier is written out,
+  ASCII letters are uppercase, and case carries no meaning: `Ctrl+A`, `Ctrl+Shift+A`, `Ctrl+Shift+/`.
 - A printable key on its own shows the character it types: `s`, `S`, `?`. Shifted punctuation uses
   the US layout (`shift-/` → `?`).
 - A named key always writes its modifiers out: `Tab`, `Shift+Tab`, `Ctrl+Shift+Left`.
@@ -314,9 +325,9 @@ modifiers moving.
 
 #### Source spelling
 
-`to_source()` is a compatibility promise: it always parses back to an equal binding, and its
-format does not follow display changes. Modifiers are `ctrl`, `alt`, `super`, `shift` in that
-order, joined to the key with `-`. Keys are lowercase names (`enter`, `pageup`, `f5`, `space`),
+For parsed bindings, `to_source()` always parses back to an equal binding. Its format
+stays stable across display changes. It writes modifiers in the order `ctrl`, `alt`,
+`super`, `hyper`, `metakey`, `shift`, joined to the key with `-`. Keys use lowercase names (`enter`, `pageup`, `f5`, `space`),
 and the `-`, `+`, and `,` keys are `minus`, `plus`, and `comma`. Chord steps are separated by
 spaces. `KeyBindings::to_source()` joins alternatives with `, `, so a comma key inside a list of
 alternatives must be written `comma`.
@@ -358,14 +369,15 @@ assert_eq!(events.len(), 2); // one per chord step
 ```
 
 `shift-tab` expands to `KeyCode::BackTab` with the shift modifier cleared, since
-`BackTab` already encodes it.
+`BackTab` already encodes it. Other modifiers stay in place, so `ctrl-shift-tab` expands
+to `BackTab` with Ctrl held and matches both that event and `Tab` with Ctrl and Shift held.
 
 Shifted printable bindings use a US layout for replay. For example, `alt-shift-/`
 expands to `Char('?')` with `/` as the unshifted key.
 
 Bindings that cannot be expressed as discrete events fail with `KeyEventExpansionError`:
-`MultiKeyCombination` for steps pressing several key codes at once, and
-`UnsupportedKeyCode` for keys with no `KeyCode` equivalent. This is separate from
+`MultiKeyCombination` for steps pressing several key codes at once (such as `a-b`), and
+`UnsupportedKeyCode` for recorded keys outside shortcut dispatch, such as media keys. This is separate from
 `KeyBindingParseError` - the binding parsed fine, it just cannot be replayed.
 
 ---

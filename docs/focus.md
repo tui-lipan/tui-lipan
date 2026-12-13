@@ -93,6 +93,9 @@ selects the first tab stop and previous traversal selects the last. `Manual` lea
 can use those keys. A `TextArea` may consume Tab for insertion before framework traversal. Its
 literal-tab display width is configured with `.tab_display_width(...)`, not `.tab_stop(...)`.
 
+A `BackTab` event means `Shift+Tab` and retains any other modifiers. For example,
+`Ctrl+Shift+Tab` is distinct from the default previous-stop shortcut.
+
 Remap or unbind `focus_next` and `focus_prev` in `keymap.conf`; see
 [`keybindings.md`](keybindings.md).
 

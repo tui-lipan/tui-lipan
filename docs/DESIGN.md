@@ -149,7 +149,9 @@ large widget-specific behavior in the runner.
 
 Keyboard flow:
 
-- Crossterm events are converted to crate-owned `KeyEvent` values.
+- Native and web hosts convert keyboard input to crate-owned `KeyEvent` values.
+  Shortcut parsing and event matching share a typed step made of `KeyCode` and
+  `KeyMods`. Labels and config spellings are derived from these steps.
 - Focused widgets get first chance.
 - Unhandled keys bubble by component scope from child to parent to root.
 - Focus traversal is handled centrally, including overlay-local traversal.
