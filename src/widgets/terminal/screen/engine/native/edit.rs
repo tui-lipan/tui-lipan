@@ -4,6 +4,12 @@ use unicode_width::UnicodeWidthChar;
 
 mod cluster;
 
+enum RowMotion {
+    Advance,
+    ScrollUp,
+    ScrollDown,
+}
+
 impl State {
     fn damage(&mut self, y: usize, left: usize, right: usize) {
         let grid = &self.screen.grid;
@@ -25,22 +31,27 @@ impl State {
     }
 
     pub(super) fn scroll(&mut self, top: usize, bottom: usize, n: usize, up: bool) {
-        if up && top < bottom && n != 0 && bottom < self.screen.grid.rows {
-            // The old bottom row is moving away from its continuation
-            // below the region. Autowrap instead creates a new continuation.
-            self.screen.grid.detach_wrap_before(bottom);
-        }
-        self.move_rows(top, bottom, n, up);
+        let motion = if up {
+            RowMotion::ScrollUp
+        } else {
+            RowMotion::ScrollDown
+        };
+        self.move_rows(top, bottom, n, motion);
     }
 
-    fn move_rows(&mut self, top: usize, bottom: usize, n: usize, up: bool) {
+    fn move_rows(&mut self, top: usize, bottom: usize, n: usize, motion: RowMotion) {
         if top >= bottom || n == 0 {
             return;
         }
         let blank = self.blank();
         let grid = &mut self.screen.grid;
         let n = n.min(bottom - top);
-        if up {
+        // An explicit upward edit moves the bottom row away from the
+        // continuation below the region. Autowrap creates a new one.
+        if matches!(motion, RowMotion::ScrollUp) && bottom < grid.rows {
+            grid.detach_wrap_before(bottom);
+        }
+        if !matches!(motion, RowMotion::ScrollDown) {
             let lost = grid.scroll_up(top, bottom, n, &blank);
             if !self.flags.contains(ModeFlags::ALT_SCREEN) {
                 self.step.evicted += lost;
@@ -48,9 +59,14 @@ impl State {
         } else {
             grid.scroll_down(top, bottom, n, &blank);
         }
-        // A full upward scroll keeps adjacent rows together in history.
-        // Other scrolls detach the region from the row immediately above.
-        let detached = (top != 0 || !up) && grid.detach_wrap_before(top);
+        // Line feeds and autowrap leave the header above the margin
+        // intact, including its trailing spaces. A displaced wide glyph
+        // can still leave padding behind that needs to become a space.
+        let detached = match motion {
+            RowMotion::Advance => top != 0 && grid.repair_wrap_padding(top),
+            RowMotion::ScrollUp => top != 0 && grid.detach_wrap_before(top),
+            RowMotion::ScrollDown => grid.detach_wrap_before(top),
+        };
         self.step.grid_mutated = true;
         if top == 0 || grid.offset != 0 {
             self.damage.mark_full();
@@ -67,8 +83,10 @@ impl State {
 
     pub(super) fn index(&mut self, down: bool) {
         let grid = &mut self.screen.grid;
-        if down && grid.y + 1 == self.bottom || !down && grid.y == self.top {
-            self.scroll(self.top, self.bottom, 1, down);
+        if down && grid.y + 1 == self.bottom {
+            self.move_rows(self.top, self.bottom, 1, RowMotion::Advance);
+        } else if !down && grid.y == self.top {
+            self.move_rows(self.top, self.bottom, 1, RowMotion::ScrollDown);
         } else if down {
             grid.y = (grid.y + 1).min(grid.rows - 1);
         } else {
@@ -115,11 +133,7 @@ impl State {
             if at_margin {
                 self.damage(y, x, x);
             }
-            if y + 1 == self.bottom && at_margin {
-                self.move_rows(self.top, self.bottom, 1, true);
-            } else {
-                self.index(true);
-            }
+            self.index(true);
         }
     }
 
