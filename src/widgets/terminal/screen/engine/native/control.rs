@@ -150,8 +150,9 @@ impl State {
     fn copy_cursor_to_other(&mut self) {
         self.other.grid.x = self.screen.grid.x.min(self.other.grid.cols - 1);
         self.other.grid.y = self.screen.grid.y.min(self.other.grid.rows - 1);
-        self.other.grid.pending_wrap =
-            self.screen.grid.pending_wrap && self.other.grid.x + 1 == self.other.grid.cols;
+        self.other.grid.pending_wrap = self.screen.grid.pending_wrap
+            && (self.screen.grid.cols == self.other.grid.cols
+                || self.other.grid.x + 1 == self.other.grid.cols);
         self.other.pen = self.screen.pen.clone();
         self.other.charsets = self.screen.charsets;
         self.other.charset = self.screen.charset;

@@ -1104,3 +1104,18 @@ fn backtab_from_a_pending_wrap_advances_without_joining_the_lines() {
         }
     }
 }
+
+#[test]
+fn saved_and_alternate_cursors_keep_the_deferred_backtab_advance() {
+    for &kind in ENGINES {
+        for transfer in ["\x1b7\x1b[1;3H\x1b8", "\x1b[?1049h"] {
+            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+            s.process_bytes(b"abcd\x1b[Z");
+            s.process_bytes(transfer.as_bytes());
+            s.process_bytes(b"q");
+            let snapshot = s.render_snapshot();
+            assert_eq!(snapshot.cursor_row, 1, "{kind:?} {transfer:?}");
+            assert_eq!(s.text_lines(1, 2), ["q"]);
+        }
+    }
+}
