@@ -833,7 +833,18 @@ impl Style {
         }
     }
 
+    #[inline]
     pub(crate) fn resolve_color_transforms(self) -> Self {
+        if self.fg_transform.is_none()
+            && self.bg_transform.is_none()
+            && !matches!(self.fg, Some(Paint::Solid(Color::Transparent)))
+        {
+            return self;
+        }
+        self.apply_color_transforms()
+    }
+
+    fn apply_color_transforms(self) -> Self {
         let bg = resolve_channel(self.bg, self.bg_transform, None);
         let mut fg = resolve_channel(self.fg, self.fg_transform, bg);
         let mut fg_transform_remaining = None;

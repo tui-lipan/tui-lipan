@@ -463,6 +463,10 @@ fn paint_terminal_rows(
     if area.is_empty() {
         return;
     }
+    // Terminal lines often alternate between styled text and padding.
+    // Reuse both resolved styles within this paint, never across animation frames.
+    let mut recent = [None; 2];
+    let mut slot = 0;
     for (index, row) in rows.enumerate() {
         let Ok(index) = u16::try_from(index) else {
             break;
@@ -488,9 +492,19 @@ fn paint_terminal_rows(
                 && let Some(line) = node.lines.get(row)
                 && spans_are_printable_ascii(line)
             {
-                let spans = line
-                    .iter()
-                    .map(|span| to_paint_span(span, paint.content_style));
+                let spans = line.iter().map(|span| {
+                    let style = match recent {
+                        [Some((key, style)), _] if key == &span.style => style,
+                        [_, Some((key, style))] if key == &span.style => style,
+                        _ => {
+                            let style = to_cell_style(paint.content_style.patch(span.style));
+                            recent[slot] = Some((&span.style, style));
+                            slot ^= 1;
+                            style
+                        }
+                    };
+                    crate::render::text::Span::styled(span.content.as_ref(), style)
+                });
                 buf.replace_ascii_row(row_area, base, spans);
                 paint_row_extras(buf, paint, row, row_area, dx);
                 continue;
