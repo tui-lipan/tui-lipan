@@ -91,6 +91,8 @@ enum BenchMsg {
 }
 
 struct BenchState {
+    #[cfg(feature = "syntax-syntect")]
+    language: Option<&'static str>,
     value: Arc<str>,
     cursor: usize,
     wrap: bool,
@@ -102,6 +104,8 @@ impl Default for BenchState {
     fn default() -> Self {
         let data = build_dataset(4);
         Self {
+            #[cfg(feature = "syntax-syntect")]
+            language: None,
             value: data.value,
             cursor: 0,
             wrap: true,
@@ -137,6 +141,15 @@ impl Component for BenchTextArea {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
+        #[cfg(feature = "syntax-syntect")]
+        if let Some(language) = ctx.state.language {
+            return TextArea::new(ctx.state.value.clone())
+                .line_numbers(true)
+                .wrap(false)
+                .language(language)
+                .color_strategy(SyntectStrategy::default())
+                .into();
+        }
         TextArea::new(ctx.state.value.clone())
             .cursor(ctx.state.cursor)
             .wrap(ctx.state.wrap)
@@ -289,6 +302,41 @@ fn bench_text_area_reconcile(c: &mut Criterion) {
             black_box(wrap_backend.element());
         });
     });
+
+    #[cfg(feature = "syntax-syntect")]
+    for (lang, source) in [
+        ("rs", include_str!("../src/widgets/text_area/layout.rs")),
+        ("md", include_str!("../docs/text-editing.md")),
+    ] {
+        let mut backend = TestBackend::new(BenchTextArea);
+        backend.state_mut().language = Some(lang);
+        backend.state_mut().value = Arc::from(source);
+        backend.render();
+        let middle = source
+            .match_indices('\n')
+            .nth(source.lines().count() / 2)
+            .unwrap()
+            .0;
+        let mut edit = 0;
+        group.bench_function(format!("syntax_edit/{lang}"), |b| {
+            b.iter_batched(
+                || {
+                    // Distinct revisions prevent exact whole-value cache hits.
+                    edit += 1;
+                    let mut value = source.to_owned();
+                    value.insert_str(middle, &format!(" // edit {edit}"));
+                    BenchMsg::Value(value.into())
+                },
+                |msg| {
+                    backend
+                        .dispatch(msg)
+                        .expect("bench dispatch should succeed");
+                    black_box(backend.element());
+                },
+                criterion::BatchSize::LargeInput,
+            );
+        });
+    }
 
     group.finish();
 }

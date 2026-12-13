@@ -1,6 +1,7 @@
 use std::any::Any;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::style::Span;
 
@@ -46,6 +47,8 @@ pub(crate) struct TextAreaColorKey {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextAreaColorCache {
     pub key: Option<TextAreaColorKey>,
+    #[cfg(feature = "syntax-syntect")]
+    pub(super) syntax: Option<Box<super::color_syntect::EditorCache>>,
     pub lines: TextAreaColorLines,
     pub line_starts: Vec<usize>,
     pub line_lengths: Vec<usize>,
@@ -55,14 +58,15 @@ impl TextAreaColorCache {
     pub(crate) fn update(
         &mut self,
         strategy: Option<&Rc<dyn TextAreaColorStrategy>>,
-        value: &str,
+        value: &Arc<str>,
         value_hash: u64,
         language: Option<&str>,
         theme: Option<&str>,
     ) {
         let Some(strategy) = strategy else {
-            self.key = None;
-            self.lines.clear();
+            if self.key.is_some() {
+                *self = Self::default();
+            }
             return;
         };
 
@@ -82,33 +86,35 @@ impl TextAreaColorCache {
             language,
             theme,
         };
-
-        let lines = normalize_color_lines(strategy.highlight(input), value);
-        self.lines = lines;
-        let (line_starts, line_lengths) = line_meta(value);
-        self.line_starts = line_starts;
-        self.line_lengths = line_lengths;
+        #[cfg(feature = "syntax-syntect")]
+        if self.key.is_some_and(|old| {
+            old.strategy_hash != key.strategy_hash
+                || old.language_hash != key.language_hash
+                || old.theme_hash != key.theme_hash
+        }) {
+            self.syntax = None;
+        }
+        let (starts, lengths) = line_meta(value);
+        let _prior_starts = std::mem::replace(&mut self.line_starts, starts);
+        self.line_lengths = lengths;
         self.key = Some(key);
-    }
-}
 
-fn logical_lines(value: &str) -> Vec<&str> {
-    if value.is_empty() {
-        vec![""]
-    } else {
-        value.split('\n').collect()
+        #[cfg(feature = "syntax-syntect")]
+        {
+            // Only a direct SyntectStrategy can reuse the node's styled rows.
+            // A custom strategy wrapping Syntect may postprocess its output.
+            if let Some(syntect) =
+                (strategy.as_ref() as &dyn Any).downcast_ref::<super::SyntectStrategy>()
+            {
+                syntect.update_editor(self, value, input, &_prior_starts);
+                return;
+            }
+            self.syntax = None;
+        }
+        self.lines = strategy.highlight(input);
+        self.lines
+            .resize_with(self.line_starts.len(), || vec![Span::new("")]);
     }
-}
-
-fn normalize_color_lines(mut lines: TextAreaColorLines, value: &str) -> TextAreaColorLines {
-    let expected = logical_lines(value).len();
-    if lines.len() > expected {
-        lines.truncate(expected);
-    }
-    while lines.len() < expected {
-        lines.push(vec![Span::new("")]);
-    }
-    lines
 }
 
 fn line_meta(value: &str) -> (Vec<usize>, Vec<usize>) {

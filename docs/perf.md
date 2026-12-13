@@ -334,6 +334,16 @@ The fastest row to measure is the row the app never builds:
 Do not add app-side list virtualization until measurement shows that
 `ScrollView`'s virtual measurement is insufficient.
 
+### Incremental editor highlighting
+
+With `syntax-syntect`, a `TextArea` using `SyntectStrategy` directly keeps
+parser checkpoints and styled lines on the mounted node. Keep that node's
+identity stable as the value changes. After an edit, highlighting resumes
+before the first changed line and reuses the unchanged tail when parser and
+style state agree, including the language inside a Markdown fence. Changing
+the language, theme or strategy configuration invalidates the checkpoints.
+Opening a multiline comment can require reparsing to the end of the file.
+
 ## Coalesce background and streamed work
 
 Never block `view()` or normal `update()` with filesystem, network, parsing, or
@@ -595,6 +605,7 @@ cargo bench --bench document_view_markdown --features markdown
 cargo bench --bench render_frame
 cargo bench --bench render_frame --features terminal -- hosted/terminal
 cargo bench --bench text_area_reconcile
+cargo bench --bench text_area_reconcile --features syntax-syntect -- syntax_edit
 cargo bench --bench document_view_wrap --features markdown
 cargo bench --bench scroll_view_rich_children --features markdown
 cargo bench --bench scroll_reorder_reconcile
