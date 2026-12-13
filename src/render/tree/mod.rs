@@ -27,7 +27,7 @@ use crate::render::renderers::big_text::render_big_text;
 use crate::render::renderers::image::{
     ImagePaintState, render_image, render_image_inline_fallback,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::render::renderers::terminal::render_terminal_node;
 use crate::render::renderers::{
     animated::render_animated,
@@ -1508,7 +1508,7 @@ fn node_paint_area(
             | NodeKind::TextArea(_)
             | NodeKind::DocumentView(_)
     );
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     let hosts_integrated_scrollbar =
         hosts_integrated_scrollbar || matches!(node.kind, NodeKind::Terminal(_));
     if !hosts_integrated_scrollbar {
@@ -1853,7 +1853,7 @@ fn render_node(
             #[cfg(feature = "diff-view")]
             render_diff_line_range_preview(state.f, state.ctx.tree, node, rect, clip_bounds);
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(terminal) => {
             render_terminal_node(state, node_id, node, terminal, rect, rrect, clip_bounds);
         }

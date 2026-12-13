@@ -273,7 +273,7 @@ fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &Arc<String
 mod tests {
     use super::*;
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn sixel_clears_the_loading_border_inside_the_image_only() {
         let mut pixels = image::RgbaImage::new(8, 12);

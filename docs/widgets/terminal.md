@@ -1,4 +1,4 @@
-# Terminal Widgets *(require feature `terminal`)*
+# Terminal Widgets *(`terminal` or `terminal-rust`)*
 
 ```toml
 tui-lipan = { version = "*", features = ["terminal"] }
@@ -1625,7 +1625,19 @@ export. The reader enforces traversal and restoration deadlines and bounds retai
 
 ## Experimental Rust engine
 
-Enable `terminal-native` and select the engine when creating the screen.
+To build only the Rust engine, use `features = ["terminal-rust"]` in place of
+`["terminal"]`. In this configuration `TerminalEngineKind::default()`,
+`TerminalScreen::new` and `ManagedTerminal` use Native. The Alacritty variant and
+its dependency are absent. This is an opt-in experimental configuration.
+
+Cargo combines features across the dependency graph. Any request for
+`terminal` (including through `terminal-images`, `terminal-serde`,
+`terminal-ghostty` or `terminal-native`) restores Alacritty as the default.
+`terminal-rust` keeps Native available in that case. Use the engine features
+in applications. Their shared `terminal-core` dependency alone falls back
+to Native but does not request a particular engine in a combined build.
+
+To keep Alacritty and select Native explicitly, enable `terminal-native`.
 Existing screens, including those created with `TerminalScreen::new`, keep their engine.
 
 ```rust

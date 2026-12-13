@@ -91,7 +91,7 @@ macro_rules! for_all_widget_variants {
             ]
             // ── direct_no_hash_gated: same but gated ──
             @direct_no_hash_gated [
-                Terminal => "terminal",
+                Terminal => "terminal-core",
             ]
             // ── props_dims: w.props.width, w.props.height · layout_hash delegates ──
             @props_dims [

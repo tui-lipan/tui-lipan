@@ -219,7 +219,7 @@ const DEFAULT_CURSOR_STYLE: EngineCursorStyle = EngineCursorStyle {
 
 /// Only library tests can override the default via `TUI_LIPAN_TEST_ENGINE`.
 fn default_engine() -> TerminalEngineKind {
-    #[cfg(all(test, feature = "terminal-native"))]
+    #[cfg(all(test, any(feature = "terminal-rust", not(feature = "terminal"))))]
     if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "native") {
         return TerminalEngineKind::Native;
     }
@@ -227,7 +227,7 @@ fn default_engine() -> TerminalEngineKind {
     if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "ghostty") {
         return TerminalEngineKind::Ghostty;
     }
-    TerminalEngineKind::Alacritty
+    TerminalEngineKind::default()
 }
 
 /// Whether the tests run against an engine whose documented behavior differs from what the
@@ -235,8 +235,9 @@ fn default_engine() -> TerminalEngineKind {
 #[cfg(test)]
 pub(super) fn engine_differs(reason: &str) -> bool {
     let differs = match default_engine() {
+        #[cfg(feature = "terminal")]
         TerminalEngineKind::Alacritty => false,
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         TerminalEngineKind::Native => false,
         #[cfg(feature = "terminal-ghostty")]
         TerminalEngineKind::Ghostty => true,
@@ -289,7 +290,7 @@ impl Default for TerminalCellSize {
     /// 10x20, the same guess the image encoder falls back to when the host answers no size query.
     ///
     /// Apps that can measure the host should install
-    /// [`host_cell_size`](crate::host_cell_size) instead of relying on this.
+    /// `host_cell_size` (with `terminal-images`) instead of relying on this.
     fn default() -> Self {
         Self::new(10, 20)
     }
@@ -1248,7 +1249,7 @@ impl TerminalColorPalette {
 }
 
 impl TerminalScreen {
-    /// Create an Alacritty terminal-backed screen with bounded scrollback.
+    /// Create a screen with the default engine and bounded scrollback.
     /// At one column, wide characters become `�`, including on resize.
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
         Self::with_engine(default_engine(), rows, cols, scrollback)
@@ -1259,13 +1260,17 @@ impl TerminalScreen {
     /// Disabled by default for compatibility with legacy application cursor arithmetic.
     /// Ignored by the Alacritty engine. Child programs can still use DECSET/DECRST 2027.
     /// Apply before feeding output; existing cells are not reflowed.
-    #[cfg(any(feature = "terminal-ghostty", feature = "terminal-native"))]
+    #[cfg(any(
+        feature = "terminal-ghostty",
+        any(feature = "terminal-rust", not(feature = "terminal"))
+    ))]
     pub fn with_grapheme_clustering(mut self, enabled: bool) -> Self {
         match &mut self.engine {
+            #[cfg(feature = "terminal")]
             Engine::Alacritty(_) => return self,
             #[cfg(feature = "terminal-ghostty")]
             Engine::Ghostty(engine) => engine.set_default_grapheme_clustering(enabled),
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             Engine::Native(engine) => engine.set_default_grapheme_clustering(enabled),
         }
         self.dirty = true;
@@ -1274,7 +1279,7 @@ impl TerminalScreen {
 
     /// Create a screen backed by the given emulator engine.
     ///
-    /// [`Self::new`] uses [`TerminalEngineKind::Alacritty`]. Enable `terminal-ghostty`
+    /// [`Self::new`] uses Alacritty with `terminal` and Native with `terminal-rust` alone. Enable `terminal-ghostty`
     /// for `TerminalEngineKind::Ghostty` or `terminal-native` for the experimental
     /// Rust engine, `TerminalEngineKind::Native`.
     pub fn with_engine(kind: TerminalEngineKind, rows: u16, cols: u16, scrollback: usize) -> Self {
@@ -1938,7 +1943,7 @@ impl TerminalScreen {
                 }
             }
         }
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         if bytes.last() == Some(&0x1b) && self.graphics_scanner.holds_escape() {
             unsettled += self.finish_graphics_osc();
         }
@@ -1953,7 +1958,7 @@ impl TerminalScreen {
         // then clears only the resulting escape state. The scanner still
         // owns the real ESC and may consume it as part of a graphics APC.
         // Leave every other parser state (including DCS and UTF-8) alone.
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         if let Engine::Native(engine) = &self.engine
             && engine.in_osc()
             && !self.engine.sync_pending()
@@ -4698,6 +4703,7 @@ fn default_ansi_palette() -> [UiColor; 16] {
 mod tests {
     use super::*;
     // These tests inspect the Alacritty engine's grid directly.
+    #[cfg(feature = "terminal")]
     use alacritty_terminal::index::{Column, Line};
 
     /// `RIS` replaces the grid the marks were recorded on, including the live screen, so marks
@@ -5227,6 +5233,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "terminal")]
     fn single_column_handles_wide_input_and_reflows_the_hidden_primary_screen() {
         let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 4, 1, 10);
         // U+17D8 has width three, while 中 has width two.
@@ -6317,8 +6324,9 @@ mod tests {
         let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
         // Secondary device attributes identify the emulator.
         let identity = match default_engine() {
+            #[cfg(feature = "terminal")]
             TerminalEngineKind::Alacritty => "\x1b[>0;",
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             TerminalEngineKind::Native => "\x1b[>0;",
             #[cfg(feature = "terminal-ghostty")]
             TerminalEngineKind::Ghostty => "\x1b[>1;",
@@ -6630,23 +6638,27 @@ mod tests {
         screen.process_bytes(b"\x1b[?1049halt \x1b[32mscreen\x1b[2;4H");
         let _ = screen.take_damage();
         // Alacritty keeps a selection in the emulator that the swap must preserve too.
-        let alacritty = matches!(screen.engine, Engine::Alacritty(_));
-        let mut selection = alacritty_terminal::selection::Selection::new(
-            alacritty_terminal::selection::SelectionType::Simple,
-            alacritty_terminal::index::Point::new(Line(0), Column(0)),
-            alacritty_terminal::index::Side::Left,
-        );
-        selection.update(
-            alacritty_terminal::index::Point::new(Line(0), Column(2)),
-            alacritty_terminal::index::Side::Right,
-        );
-        if alacritty {
-            screen.engine.alacritty_mut().term.selection = Some(selection.clone());
-        }
-        let expected = screen.export_replay_bytes();
-        let selection_kept = |screen: &TerminalScreen| {
-            !alacritty || screen.engine.alacritty().term.selection == Some(selection.clone())
+        #[cfg(feature = "terminal")]
+        let selection_kept = {
+            let alacritty = matches!(screen.engine, Engine::Alacritty(_));
+            let mut selection = alacritty_terminal::selection::Selection::new(
+                alacritty_terminal::selection::SelectionType::Simple,
+                alacritty_terminal::index::Point::new(Line(0), Column(0)),
+                alacritty_terminal::index::Side::Left,
+            );
+            selection.update(
+                alacritty_terminal::index::Point::new(Line(0), Column(2)),
+                alacritty_terminal::index::Side::Right,
+            );
+            if alacritty {
+                screen.engine.alacritty_mut().term.selection = Some(selection.clone());
+            }
+            move |screen: &TerminalScreen| {
+                !alacritty || screen.engine.alacritty().term.selection == Some(selection.clone())
+            }
         };
+        let expected = screen.export_replay_bytes();
+        #[cfg(feature = "terminal")]
         assert!(selection_kept(&screen));
         std::assert_matches!(screen.take_damage(), TerminalDamage::None);
         let before = screen.render_snapshot();
@@ -6662,9 +6674,11 @@ mod tests {
             assert_eq!(after.color_lines, before.color_lines);
             assert_eq!(after.cursor_row, before.cursor_row);
             assert_eq!(after.cursor_col, before.cursor_col);
+            #[cfg(feature = "terminal")]
             assert!(selection_kept(&screen));
             std::assert_matches!(screen.take_damage(), TerminalDamage::None);
             assert_eq!(screen.export_replay_bytes(), expected);
+            #[cfg(feature = "terminal")]
             assert!(selection_kept(&screen));
             std::assert_matches!(screen.take_damage(), TerminalDamage::None);
         }
@@ -8200,5 +8214,11 @@ mod tests {
     }
 }
 
-#[cfg(all(test, any(feature = "terminal-ghostty", feature = "terminal-native")))]
+#[cfg(all(
+    test,
+    any(
+        feature = "terminal-ghostty",
+        any(feature = "terminal-rust", not(feature = "terminal"))
+    )
+))]
 mod graphemes;

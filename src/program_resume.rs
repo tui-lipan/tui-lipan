@@ -76,7 +76,7 @@ impl ProgramResumeToken {
     }
 
     /// A new token from the operating system's random source: 32 characters, 192 bits.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub fn generate() -> std::io::Result<Self> {
         let mut bytes = [0_u8; 24];
         getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
@@ -964,7 +964,7 @@ mod tests {
         assert_eq!(format!("{:?}", token()), "ProgramResumeToken(..)");
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn generated_tokens_are_valid_and_distinct() {
         let a = ProgramResumeToken::generate().unwrap();

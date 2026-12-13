@@ -68,7 +68,7 @@ mod key_capture;
 pub(crate) mod label;
 pub(crate) mod list;
 pub(crate) mod log_view;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 mod managed_terminal;
 mod marquee;
 pub use label::LabelPresentation;
@@ -101,9 +101,9 @@ mod status_bar;
 pub(crate) mod status_bar_layout;
 pub(crate) mod table;
 mod tabs;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 mod terminal;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) use terminal::presentation;
 mod text;
 mod text_area;
@@ -249,7 +249,7 @@ pub use list::{
     ListItemRole, ListItemStatus, ListSymbolPosition, ListTruncation,
 };
 pub use log_view::{LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use managed_terminal::{ManagedTerminal, ManagedTerminalProps, ManagedTerminalStatus};
 pub use modal::Modal;
 pub use mouse_region::{DEFAULT_DRAG_THRESHOLD, MouseRegion};
@@ -309,11 +309,11 @@ pub use table::{
 };
 pub use tabs::{Tab, Tabs, TabsEvent, TabsOverflow};
 pub(crate) use tabs::{tab_divider_width, tab_segment_width, tab_width_budgets};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use terminal::TerminalEngineKind;
-#[cfg(all(feature = "terminal", unix))]
+#[cfg(all(feature = "terminal-core", unix))]
 pub use terminal::TerminalPtyHandoff;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use terminal::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, ForwardedMouseEvent,
     HistoryRead, HistoryReadError, HistoryReadFrame, HistoryReadRow, HistoryReadStep,
@@ -379,7 +379,7 @@ pub use zstack::ZStack;
 
 pub(crate) mod internal;
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use terminal::{
     DamagedRow, GraphicsDamage, PresentedTerminal, TerminalDamage, TerminalMutation,
     TerminalPresentationSubscription,

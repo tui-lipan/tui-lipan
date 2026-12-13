@@ -102,7 +102,7 @@ fn crate_root_exports_syntect_feature_items() {
     let _ = language_from_path("main.rs");
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn crate_root_exports_terminal_feature_items() {
     #[allow(unused_imports)]

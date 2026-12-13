@@ -33,7 +33,7 @@ pub mod pan_view;
 pub mod scroll_view;
 pub mod slider;
 pub mod tabs;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub mod terminal;
 pub mod text_area;
 
@@ -94,7 +94,7 @@ pub(crate) enum InteractiveTag {
     Table,
     TextArea,
     Slider,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     Terminal,
     PanView,
     ScrollView,
@@ -118,7 +118,7 @@ pub(crate) fn classify_interactive(kind: &NodeKind) -> InteractiveTag {
         NodeKind::Table(_) => InteractiveTag::Table,
         NodeKind::TextArea(_) => InteractiveTag::TextArea,
         NodeKind::Slider(_) => InteractiveTag::Slider,
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => InteractiveTag::Terminal,
         NodeKind::PanView(_) => InteractiveTag::PanView,
         NodeKind::ScrollView(_) => InteractiveTag::ScrollView,
@@ -138,7 +138,7 @@ pub(crate) enum ScrollableTag {
     ScrollView,
     TextArea,
     HexArea,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     Terminal,
     DraggableTabBar,
     DocumentView,
@@ -155,7 +155,7 @@ pub(crate) fn classify_scrollable(kind: &NodeKind) -> ScrollableTag {
         NodeKind::ScrollView(_) => ScrollableTag::ScrollView,
         NodeKind::TextArea(_) => ScrollableTag::TextArea,
         NodeKind::HexArea(_) => ScrollableTag::HexArea,
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => ScrollableTag::Terminal,
         NodeKind::DraggableTabBar(_) => ScrollableTag::DraggableTabBar,
         NodeKind::DocumentView(_) => ScrollableTag::DocumentView,

@@ -433,8 +433,9 @@ mod tests {
 
         // Ghostty stores spaces rather than HT markers.
         for kind in [
+            #[cfg(feature = "terminal")]
             TerminalEngineKind::Alacritty,
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             TerminalEngineKind::Native,
         ] {
             // A tab originally points at a stop further right. Narrowing moves
@@ -475,7 +476,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_preserves_default_blanks_after_colored_alternate_entry() {
         use super::super::{TerminalEngineKind, TerminalScreen};

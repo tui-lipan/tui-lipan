@@ -33,7 +33,7 @@ use crate::overlay::Portal;
 use crate::widgets::BigText;
 #[cfg(feature = "image")]
 use crate::widgets::Image;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::Terminal;
 use crate::widgets::{
     Animated, AsciiCanvas, Button, Canvas, Center, CenterPin, Chart, Checkbox, ClassDiagram,
@@ -213,7 +213,7 @@ pub fn element_sizes() -> Vec<(&'static str, usize)> {
         std::mem::size_of::<Box<crate::widgets::TextArea>>(),
     ));
     out.push(("HexArea", std::mem::size_of::<Box<HexArea>>()));
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     out.push(("Terminal", std::mem::size_of::<Terminal>()));
     out.push(("Popover", std::mem::size_of::<crate::widgets::Popover>()));
     out.push(("Portal", std::mem::size_of::<Portal>()));

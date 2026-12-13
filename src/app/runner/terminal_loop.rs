@@ -173,7 +173,7 @@ impl PlatformInputCoordinator {
     /// Ask the host for pixel-precise pointer reports exactly while some terminal on screen will
     /// read them. Only the Unix worker negotiates them, so every other reader leaves the host
     /// reporting cells.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(super) fn sync_pixel_mouse(&self, wanted: bool) {
         #[cfg(unix)]
         if crate::app::input::pixel_mouse::note_wanted(wanted)
@@ -459,7 +459,7 @@ impl<C: Component> AppRunner<C> {
                 .env()
                 .host_drag_and_drop
                 .set_supported(crate::style::host_speaks_drag_and_drop());
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             {
                 self.core.tree.host_cursor_style = guard.host_cursor_style;
             }
@@ -532,9 +532,9 @@ impl<C: Component> AppRunner<C> {
                 }
             }
 
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             let terminal_wake_pending = Rc::new(std::cell::Cell::new(false));
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             let terminal_waker: Option<Rc<dyn Fn()>> = platform_input.sender().map(|sender| {
                 let pending = terminal_wake_pending.clone();
                 Rc::new(move || {
@@ -566,7 +566,7 @@ impl<C: Component> AppRunner<C> {
 
             let mut host_color_refresh_quiet_until: Option<Instant> = None;
             let mut turn = Turn::new(self.frame_interval);
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             {
                 turn.terminal_waker = terminal_waker;
             }
@@ -622,7 +622,7 @@ impl<C: Component> AppRunner<C> {
                 if self.sync_mouse_capture_preference(&mut terminal)? {
                     pass.dirty.mark_full();
                 }
-                #[cfg(feature = "terminal")]
+                #[cfg(feature = "terminal-core")]
                 platform_input.sync_pixel_mouse(self.core.tree.has_terminal_pixel_mouse());
 
                 // A host that hung up is given a while to come back.
@@ -672,7 +672,7 @@ impl<C: Component> AppRunner<C> {
                 // that were set in earlier passes by a thread that has yet to send. A terminal's is sent
                 // on this thread, which runs nothing in here that does.
                 while event.as_ref().is_some_and(RunnerEvent::is_wake) {
-                    #[cfg(feature = "terminal")]
+                    #[cfg(feature = "terminal-core")]
                     if event == Some(RunnerEvent::TerminalMutation) {
                         terminal_wake_pending.set(false);
                         pass.dirty.mark_terminal_graphics();
@@ -708,7 +708,7 @@ impl<C: Component> AppRunner<C> {
                         self.handle_event(event, &mut terminal, &mut input, &mut pass, &mut turn)?;
                     }
                     Some(RunnerEvent::Command) | None => {}
-                    #[cfg(feature = "terminal")]
+                    #[cfg(feature = "terminal-core")]
                     Some(RunnerEvent::TerminalMutation) => {}
                 }
 

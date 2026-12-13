@@ -192,7 +192,7 @@ impl HintScan {
     }
 
     /// Scan only the soft-wrapped logical line containing `target_row`.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn scan_wrapped_row(
         &self,
         text: &str,
@@ -254,7 +254,7 @@ impl HintScan {
     }
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 impl HintScan {
     /// Scan a terminal snapshot: its text rejoined across soft wraps, and its OSC 8 hyperlinks.
     ///
@@ -283,7 +283,7 @@ impl HintScan {
 /// One URL hint per hyperlink, joining the row-local spans a link is reported as.
 ///
 /// `rows` are the snapshot's text rows, which the terminal pads to its full width.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn hyperlink_hints(
     links: &[crate::widgets::TerminalHyperlink],
     rows: &[&str],
@@ -324,7 +324,7 @@ fn hyperlink_hints(
 ///
 /// Across a wrap, `previous` must reach the right edge of its row: two links to the same place
 /// with ordinary text between them stay two hints even when the second lands at column 0.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn continues_link(
     previous: &HintMatch,
     next: HintSpan,
@@ -343,7 +343,7 @@ fn continues_link(
             .is_some_and(|row| last.end_col == display_column(row, row.len()))
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn hints_overlap(left: &HintMatch, right: &HintMatch) -> bool {
     left.spans.iter().any(|a| {
         right
@@ -1194,7 +1194,7 @@ mod tests {
         assert_eq!(texts(&found), vec!["9983d705"]);
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn snapshot_scan_hints_hyperlinks_by_their_destination() {
         let mut screen = crate::widgets::TerminalScreen::new(3, 20, 0);
@@ -1220,7 +1220,7 @@ mod tests {
         assert_eq!(found[0].end_col(), 7);
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn snapshot_scan_joins_a_hyperlink_across_a_soft_wrap() {
         let mut screen = crate::widgets::TerminalScreen::new(3, 8, 0);

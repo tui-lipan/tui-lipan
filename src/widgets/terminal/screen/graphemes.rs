@@ -5,7 +5,7 @@ use super::*;
 const CLUSTER_ENGINES: &[TerminalEngineKind] = &[
     #[cfg(feature = "terminal-ghostty")]
     TerminalEngineKind::Ghostty,
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     TerminalEngineKind::Native,
 ];
 
@@ -89,14 +89,15 @@ fn grapheme_measurements() {
         ],
     ];
     for (mode, kind, enabled) in [
+        #[cfg(feature = "terminal")]
         (0, TerminalEngineKind::Alacritty, false),
         #[cfg(feature = "terminal-ghostty")]
         (1, TerminalEngineKind::Ghostty, false),
         #[cfg(feature = "terminal-ghostty")]
         (2, TerminalEngineKind::Ghostty, true),
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         (0, TerminalEngineKind::Native, false),
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         (2, TerminalEngineKind::Native, true),
     ] {
         for (case, &wrap_cursor) in wrap_cursors[mode].iter().enumerate() {
@@ -311,7 +312,7 @@ fn selectors_after_snapshot_move_and_shrink_right_edge_glyphs() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn clusters_stay_intact_through_history_and_replay() {
     let new = || {
@@ -339,7 +340,7 @@ fn clusters_stay_intact_through_history_and_replay() {
     assert_eq!(screen.capture_frame().cell(0, 0).symbol, "�");
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn replay_preserves_mixed_cluster_widths_and_active_mode() {
     for default in [false, true] {
@@ -387,7 +388,7 @@ fn replay_preserves_mixed_cluster_widths_and_active_mode() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn one_column_reflow_replaces_the_whole_cluster_and_preserves_vs15_text() {
     let new = |cols| {
@@ -429,7 +430,7 @@ fn widening_in_insert_mode_overwrites_at_the_wrap_destination() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn replay_preserves_text_presentation_reflowed_to_the_last_column() {
     for (cols, suffix) in [(1, ""), (4, ""), (4, "X")] {

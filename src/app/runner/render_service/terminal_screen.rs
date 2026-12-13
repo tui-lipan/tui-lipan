@@ -16,7 +16,7 @@ use crate::app::runner::scroll_optimize::{
 };
 use crate::app::runner::terminal_loop::invalidate_previous_frame;
 use crate::backend::{Terminal, create_inline_terminal};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
 use crate::render::render_regions;
@@ -59,7 +59,7 @@ impl Screen for Terminal {
         runner.draw_rows_to_terminal(self, plan)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn draw_graphics<C: Component>(
         &mut self,
         runner: &mut AppRunner<C>,
@@ -160,7 +160,7 @@ impl<C: Component> AppRunner<C> {
         self.sync_pointer_item_hover_suppression();
 
         let frame_area = terminal.area();
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
         // `init()` and render-time updates run after the event loop's own drain; adopt their
@@ -271,7 +271,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.host_cursor_style(),
             &self.widgets.text_area_vim_state,
         )?;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
         #[cfg(feature = "terminal-images")]
@@ -318,7 +318,7 @@ impl<C: Component> AppRunner<C> {
         let Some(released) = self.presentation.presented(generation, outcome) else {
             return;
         };
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             // A terminal that lost a frame has everything painted for it again, not this frame.
             self.presentation.drop_tokens();
@@ -328,7 +328,7 @@ impl<C: Component> AppRunner<C> {
                 .terminal_presentation_observers
                 .deliver(released.tokens);
         }
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         let _ = released;
     }
 
@@ -513,7 +513,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         self.images = terminal.backend().partial_image_target();
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
         let cursor_position = StdCell::new(None);
@@ -571,7 +571,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(test)]
         self.assert_frame_is_a_full_paint();
         self.set_presented_cursor(frame_area, caret);
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
         Ok(())

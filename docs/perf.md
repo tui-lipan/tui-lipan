@@ -655,9 +655,11 @@ the empty disabled case from the same revision and run.
 `terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
 so one allocator's retained pages cannot affect another measurement. Use `terminal`
 for the default engine. Add `terminal-ghostty` for libghostty or `terminal-native`
-for the experimental Rust engine. The optional filter selects a substring of the case ID.
+for the experimental Rust engine. Use `terminal-rust` alone to benchmark Native
+without Alacritty. The optional filter selects a substring of the case ID.
 
 ```bash
+cargo bench --bench terminal_lifecycle --features terminal-rust -- native/build
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
 cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native

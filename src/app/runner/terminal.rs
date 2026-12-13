@@ -473,7 +473,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&out).contains("\u{1b}]12;#abcdef\u{7}"));
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn terminal_cursor_shape_follows_child_request() {
         use crate::widgets::Terminal;
@@ -508,7 +508,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&out).contains("\u{1b}[6 q"));
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn terminal_cursor_color_uses_osc12() {
         use crate::style::Color;

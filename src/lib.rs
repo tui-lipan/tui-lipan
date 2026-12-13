@@ -6,7 +6,10 @@
 //!
 //! All hosts share the same cell renderer. Presentation stays internal.
 
-#[cfg(all(target_arch = "wasm32", any(feature = "image", feature = "terminal")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "image", feature = "terminal-core")
+))]
 compile_error!(
     "tui-lipan: wasm32 builds cannot enable image or terminal features (terminal-ghostty \
      included); use --no-default-features"
@@ -294,9 +297,9 @@ pub use crate::utils::SelectionEnd;
 pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange};
 pub use crate::validation::{StringValidator, ValidationError, Validator};
 pub use crate::widgets::CheckPlacement;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use crate::widgets::TerminalEngineKind;
-#[cfg(all(feature = "terminal", unix))]
+#[cfg(all(feature = "terminal-core", unix))]
 pub use crate::widgets::TerminalPtyHandoff;
 pub use crate::widgets::{
     Accordion, AccordionItem, ActivationTheme, ActorKind, ActorRef, Animated, AnimationFrame,
@@ -380,7 +383,7 @@ pub use crate::widgets::{
     rank_search_palette_indices_with_mode, rank_search_palette_indices_with_score,
     terminal_graphics_metrics,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use crate::widgets::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, DamagedRow,
     ForwardedMouseEvent, GraphicsDamage, HistoryRead, HistoryReadError, HistoryReadFrame,

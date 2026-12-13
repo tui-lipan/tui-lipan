@@ -1018,7 +1018,7 @@ fn search_palette_context_menu_maps_filtered_rows_without_selecting() {
     assert_eq!((mouse.x, mouse.y), find("Match target"));
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 mod terminal_routing {
     use super::*;
 

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::HostedApp;
 use crate::clipboard::PasteOrigin;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::core::event::MouseKind;
 use crate::host::{
     HostEvent, HostPointer, HostPointerKind, HostProfile, HostScroll, PixelSize, PresentOutcome,
@@ -183,7 +183,7 @@ fn entered_text_no_widget_takes_goes_nowhere() {
     assert!(log.borrow().is_empty(), "{:?}", log.borrow());
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn entered_text_reaches_a_pane_as_it_is() {
     use crate::widgets::{TerminalInputEvent, TerminalInputKind, TerminalScreen};
@@ -205,7 +205,7 @@ fn entered_text_reaches_a_pane_as_it_is() {
     assert_eq!(*log.borrow(), ["日本x"]);
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn releases_and_modifiers_reach_only_a_pane_that_asked_for_them() {
     use crate::widgets::{TerminalInputEvent, TerminalScreen};
@@ -254,7 +254,7 @@ fn releases_and_modifiers_reach_only_a_pane_that_asked_for_them() {
     );
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn a_pane_shows_preedit_at_its_programs_cursor_and_never_sends_it() {
     use crate::widgets::{TerminalInputEvent, TerminalScreen};
@@ -385,7 +385,7 @@ fn each_axis_scrolls_its_own() {
     assert_eq!(*log.borrow(), ["0 2", "1 2"], "a cell of each, not a step");
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn a_pane_that_has_the_mouse_is_told_of_a_notch_for_each_line() {
     use crate::widgets::{ForwardedMouseEvent, TerminalScreen};
@@ -408,7 +408,7 @@ fn a_pane_that_has_the_mouse_is_told_of_a_notch_for_each_line() {
     assert_eq!(*log.borrow(), ["\x1b[<65;4;1M\x1b[<65;4;1M"]);
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn a_pane_s_scrollback_follows_lines() {
     use crate::widgets::TerminalScreen;

@@ -193,7 +193,7 @@ impl TerminalPtyConfig {
     /// Report `cell` as the host's cell size in the PTY's `TIOCGWINSZ` pixel fields.
     ///
     /// A program that draws pictures reads those fields to learn how many pixels a cell is worth.
-    /// Pass [`host_cell_size`](crate::host_cell_size), and give the same value to
+    /// Pass `host_cell_size` (with `terminal-images`), and give the same value to
     /// [`TerminalScreen::set_cell_size`](super::TerminalScreen::set_cell_size) so both ends agree.
     pub fn cell_size(mut self, cell: TerminalCellSize) -> Self {
         self.cell = cell;

@@ -36,12 +36,12 @@ pub(crate) mod stack;
 pub(crate) mod state_diagram;
 pub(crate) mod table;
 pub(crate) mod tabs;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) mod terminal;
 pub(crate) mod text;
 pub(crate) mod text_area;
 pub(crate) mod theme;
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) use terminal::terminal_cursor_position;
 pub(crate) use text_area::{input_cursor_position, text_area_cursor_position};

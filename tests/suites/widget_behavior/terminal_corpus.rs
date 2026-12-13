@@ -370,6 +370,7 @@ fn split_seeds(fixture: &Fixture, engine: &str) -> Vec<u64> {
     seeds
 }
 
+#[cfg(feature = "terminal")]
 fn defect_for_seed<'a>(fixture: &'a Fixture, engine: &str, seed: u64) -> Option<&'a KnownDefect> {
     let mut defects = fixture.known_defects.iter().filter(|defect| {
         defect.engine == engine && defect.check == CheckKind::ChunkSplit && defect.seed == seed
@@ -382,6 +383,7 @@ fn defect_for_seed<'a>(fixture: &'a Fixture, engine: &str, seed: u64) -> Option<
     defect
 }
 
+#[cfg(feature = "terminal")]
 fn check_golden(path: &Path, expected: &Value) -> Result<(), String> {
     let golden = path.with_extension("alacritty.json");
     let formatted = format!("{}\n", serde_json::to_string_pretty(expected).unwrap());
@@ -393,6 +395,7 @@ fn check_golden(path: &Path, expected: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "terminal")]
 fn check_fixture(path: &Path, failures: &mut Vec<String>) {
     let fixture = load_fixture(path);
     let bytes = fs::read(path.with_extension("vt")).unwrap();
@@ -410,6 +413,7 @@ fn check_fixture(path: &Path, failures: &mut Vec<String>) {
 }
 
 #[test]
+#[cfg(feature = "terminal")]
 fn terminal_corpus_alacritty() {
     let mut failures = Vec::new();
     for path in fixtures() {
@@ -522,7 +526,7 @@ fn terminal_corpus_ghostty() {
 
 /// Check every recorded state, including responses and styles, against
 /// the same goldens as the default engine. Splits exercise buffered text.
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn terminal_corpus_native() {
     let native = |rows, cols, scrollback| {

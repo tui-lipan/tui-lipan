@@ -1,7 +1,7 @@
 //! Terminal output view helpers.
 
 mod buffer;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 mod copy_mode;
 pub(crate) mod damage;
 mod drag_and_drop;
@@ -52,13 +52,13 @@ mod pty;
 mod read_gate;
 mod reconcile;
 mod screen;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 mod selection;
 
 pub use buffer::TerminalBuffer;
 pub use damage::{DamagedRow, GraphicsDamage, TerminalDamage, TerminalMutation};
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use copy_mode::{CopyModeAction, CopyModeGrid, CopyModeViewport, TerminalCopyMode};
 pub(crate) use events::TerminalMouseCallback;
 pub use events::{
@@ -99,7 +99,7 @@ pub use screen::{
     TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot, TerminalScreen,
     TerminalScreenHandle, TerminalTextPosition, TerminalUnderline, TerminalViewport,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use selection::{
     ScrollbackLineage, TerminalPos, TerminalSelection, TerminalSelectionEvent, absolute_line,
     from_viewport, rebase_selection, to_viewport, viewport_row,
@@ -110,10 +110,10 @@ pub(crate) use node::{TerminalLinkHover, TerminalNode, apply_terminal_selection_
 pub(crate) use reconcile::reconcile_terminal;
 pub(crate) use screen::TerminalOverscanRow;
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 /// The text a copy of `sel` puts on the clipboard: the selection without the blank lines at its
 /// start and end. See [`crate::utils::trim_blank_edge_lines`].
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn terminal_node_copy_text(node: &TerminalNode, sel: &TerminalSelection) -> String {
     let text =
         terminal_node_selection_text(node, sel, crate::utils::SelectionEnd::Exclusive, false);

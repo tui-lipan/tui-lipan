@@ -398,7 +398,8 @@ impl<C: Component> AppRunner<C> {
 
     fn set_semantic_text_selection(
         &mut self,
-        #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] semantic: &SemanticNode,
+        #[cfg_attr(not(feature = "terminal-core"), allow(unused_variables))]
+        semantic: &SemanticNode,
         runtime_id: NodeId,
         anchor: usize,
         focus: usize,
@@ -414,13 +415,13 @@ impl<C: Component> AppRunner<C> {
         enum TargetKind {
             Input,
             TextArea,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             Terminal,
         }
         let kind = match &self.core.tree.node(runtime_id).kind {
             NodeKind::Input(input) if !input.disabled => TargetKind::Input,
             NodeKind::TextArea(ta) if !ta.disabled => TargetKind::TextArea,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             NodeKind::Terminal(_) => TargetKind::Terminal,
             _ => return,
         };
@@ -531,7 +532,7 @@ impl<C: Component> AppRunner<C> {
                 }
                 dirty.mark_paint();
             }
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             TargetKind::Terminal => {
                 let Some(text) = &semantic.text else {
                     return;
@@ -609,7 +610,7 @@ fn char_index_to_byte_offset(text: &str, char_index: usize) -> usize {
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn char_index_to_display_col(line: &str, char_index: usize) -> usize {
     use unicode_width::UnicodeWidthChar;
 

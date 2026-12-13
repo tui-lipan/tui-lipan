@@ -20,13 +20,13 @@ use crate::core::event::MouseEvent;
 use crate::core::node::{NodeId, NodeKind, ScrollbarTarget};
 use crate::widgets::{InputEvent, ListEvent, TabsEvent};
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::utils::{GridPos, GridSelection, SelectionEnd};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::internal::{
     apply_terminal_selection_input, terminal_mouse_content_rect, terminal_node_selection_text,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::{TerminalPos, from_viewport};
 
 use super::AppRunner;
@@ -607,7 +607,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Handle left-click on a Terminal widget.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn handle_terminal_click(
         &mut self,
         hit: NodeId,
@@ -1522,7 +1522,7 @@ impl<C: Component> AppRunner<C> {
                 self.drag.clear();
                 Some(true)
             }
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             ActiveDrag::Terminal(_) => {
                 self.drag.clear();
                 Some(true)

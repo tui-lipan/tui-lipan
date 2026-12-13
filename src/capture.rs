@@ -236,7 +236,7 @@ pub struct CapturedFrame {
     pub cursor: Option<CursorState>,
     /// Images drawn over the cells, back to front, such as those a program in a terminal pane
     /// displayed. The cells under a visible image hold a half-block approximation of it; only
-    /// [`Self::to_png`] draws the pixels.
+    /// With `ui-snapshot-png`, `to_png` draws the pixels.
     pub images: Vec<CapturedImage>,
 }
 
