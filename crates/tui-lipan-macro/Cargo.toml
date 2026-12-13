@@ -35,6 +35,10 @@ test = false
 bench = false
 required-features = ["formatters"]
 
+[[test]]
+name = "ui_fmt_fixtures"
+required-features = ["formatters"]
+
 [dependencies]
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
