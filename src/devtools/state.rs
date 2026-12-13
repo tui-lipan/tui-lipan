@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use web_time::Instant;
 
-use chrono::{DateTime, Local, Timelike, Utc};
 use nucleo_matcher::pattern::{CaseMatching, Normalization};
 use unicode_width::UnicodeWidthStr;
 
@@ -700,7 +699,7 @@ impl DevToolsState {
                     Self::classify_log_level(&entry.message),
                     format!(
                         "{} {}",
-                        Self::timestamp_label(entry.timestamp),
+                        super::timestamp::Timestamp(entry.timestamp),
                         entry.message
                     ),
                 )
@@ -743,18 +742,6 @@ impl DevToolsState {
                 break;
             }
         }
-    }
-
-    pub(crate) fn timestamp_label(timestamp: SystemTime) -> String {
-        let utc = DateTime::<Utc>::from(timestamp);
-        let local = utc.with_timezone(&Local);
-        format!(
-            "[{:02}:{:02}:{:02}.{:03}]",
-            local.hour(),
-            local.minute(),
-            local.second(),
-            local.timestamp_subsec_millis()
-        )
     }
 }
 
