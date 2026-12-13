@@ -89,7 +89,7 @@ bitflags = "2"
 
 base64 = "0.23.1"
 # HMAC-SHA256 of the machine id the drag-and-drop protocol compares across machines.
-sha2 = "0.11.1"
+sha2 = { version = "0.11.1", default-features = false }
 # Program resume tokens (OSC 7577) for terminal hosts.
 getrandom = { version = "0.4.3", optional = true }
 memchr = { version = "2.8.3", optional = true }
@@ -121,7 +121,7 @@ web-sys = { version = "0.3.77", optional = true, features = [
 ] }
 console_error_panic_hook = { version = "0.1.7", optional = true }
 
-tui-lipan-macro = { path = "crates/tui-lipan-macro", version = "0.55.0" }
+tui-lipan-macro = { path = "crates/tui-lipan-macro", version = "0.55.0", default-features = false }
 
 font8x8 = { version = "0.3.1", optional = true }
 fontdb = { version = "0.24", optional = true }
@@ -131,20 +131,20 @@ png = { version = "0.18", optional = true }
 qrcode = { version = "0.14.1", optional = true, default-features = false }
 pulldown-cmark = { version = "0.13", optional = true, default-features = false }
 portable-pty = { version = "0.9", optional = true }
-alacritty_terminal = { version = "0.26.0", optional = true }
+alacritty_terminal = { version = "0.26.0", optional = true, default-features = false }
 # Kitty graphics `o=z` payloads. Keep miniz explicit: Ghostty 1.3.1's Zig DEFLATE reader crashes
 # on valid streams emitted by zlib-rs.
 flate2 = { version = "1.1", optional = true, default-features = false, features = ["miniz_oxide"] }
 # Whole-frame Adler-32 for zlib streams deflated in parallel bands. Already miniz_oxide's.
 simd-adler32 = { version = "0.3.10", optional = true }
-# Windows path spelling for `FileTree`. Converts a canonical `\\?\C:\x` to `C:\x` only where the
-# plain form still names the same file, keeping verbatim syntax for reserved DOS names, trailing
-# dots or spaces, and paths past the legacy limit. That line is drawn against real Win32 rules, not
-# a prefix test, which is why this is a dependency rather than a helper. No-op off Windows.
-dunce = "1.0.5"
 typed-path = "0.12.3"
 
 [target.'cfg(windows)'.dependencies]
+# Windows path spelling for `FileTree`. Converts a canonical `\\?\C:\x` to `C:\x` only where the
+# plain form still names the same file, keeping verbatim syntax for reserved DOS names, trailing
+# dots or spaces, and paths past the legacy limit. That line is drawn against real Win32 rules, not
+# a prefix test, which is why this is a dependency rather than a helper.
+dunce = "1.0.5"
 unicode-normalization = "0.1.26"
 windows-sys = { version = "0.61", features = ["Win32_System_Console"], optional = true }
 
@@ -198,7 +198,7 @@ syntax-extra = ["syntax-syntect", "dep:two-face"]
 markdown       = ["dep:pulldown-cmark"]
 terminal      = ["dep:portable-pty", "dep:alacritty_terminal", "dep:memchr", "dep:getrandom"]
 terminal-images = ["terminal", "image", "dep:flate2", "dep:simd-adler32", "dep:tempfile"]
-terminal-serde = ["terminal", "dep:serde"]
+terminal-serde = ["terminal", "dep:serde", "alacritty_terminal/serde"]
 # An opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17). The default engine is
 # unchanged.
 terminal-ghostty = ["terminal", "dep:ghostty-vt-sys"]

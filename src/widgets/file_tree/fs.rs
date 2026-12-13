@@ -213,8 +213,9 @@ pub(crate) fn path_to_display(path: &str) -> String {
         .iter()
         .map(|name| std::env::var(name).unwrap_or_default())
         .collect();
-    let simplified = dunce::simplified(Path::new(path));
-    abbreviate_home(&simplified.to_string_lossy(), &homes, SEPARATORS)
+    #[cfg(windows)]
+    let path = &dunce::simplified(Path::new(path)).to_string_lossy();
+    abbreviate_home(path, &homes, SEPARATORS)
 }
 
 /// Replace whichever of `homes` the path lies under with `~`.
@@ -257,7 +258,11 @@ fn abbreviate_home(path: &str, homes: &[String], separators: &[char]) -> String 
 /// that line, and draws it against real Win32 rules rather than a prefix test; it is also why a
 /// long path handed to `git -C` stays in the form that works, since it is never shortened.
 pub(crate) fn canonicalize_plain(path: &Path) -> io::Result<PathBuf> {
-    dunce::canonicalize(path)
+    #[cfg(windows)]
+    use dunce::canonicalize;
+    #[cfg(not(windows))]
+    use std::fs::canonicalize;
+    canonicalize(path)
 }
 
 #[derive(Clone, Debug)]

@@ -488,7 +488,7 @@ fn git_command(repo_root: &Path) -> ProcessCommand {
 }
 
 fn normalize_watch_path(path: PathBuf) -> PathBuf {
-    dunce::canonicalize(&path).unwrap_or_else(|_| path.components().collect())
+    super::fs::canonicalize_plain(&path).unwrap_or_else(|_| path.components().collect())
 }
 
 /// The metadata directories whose changes can alter `repo_root`'s status, asked of Git itself.
@@ -994,7 +994,7 @@ mod watch_directory_tests {
         std::fs::create_dir_all(dir.join("scratch")).unwrap();
         std::fs::create_dir_all(dir.join("notes/drafts")).unwrap();
         std::fs::write(dir.join("notes/drafts/idea.md"), "").unwrap();
-        let root = dunce::canonicalize(&dir).unwrap();
+        let root = super::super::fs::canonicalize_plain(&dir).unwrap();
 
         let dirs = repository_watch_directories(&root);
 

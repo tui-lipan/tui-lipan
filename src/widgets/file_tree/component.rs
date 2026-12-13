@@ -4926,7 +4926,7 @@ mod tests {
         let dir = unique_component_test_dir("watch-reopen-controlled");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/before.rs"), "").unwrap();
-        let root = dunce::canonicalize(&dir).unwrap();
+        let root = super::super::fs::canonicalize_plain(&dir).unwrap();
         let root_path = root.to_string_lossy().into_owned();
         let src: Arc<str> = Arc::from(root.join("src").to_string_lossy().as_ref());
         let props = |expanded: &[&Arc<str>]| {
