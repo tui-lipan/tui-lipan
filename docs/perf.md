@@ -661,6 +661,7 @@ for the experimental Rust engine. The optional filter selects a substring of the
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
 cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native
+cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native -- wide
 ```
 
 Each 120×32 screen receives two passes of 50,048 lines in batches of 128, first
@@ -668,6 +669,14 @@ filling a 50,000-row history and then replacing it. The cases cover styled build
 logs, short ASCII, full-width rows, Unicode with links, pseudorandom printable
 text and a style change in every column. Repeat runs and alternate case order
 when comparing engines. The probe prints one record per process.
+
+The `wide` filter runs two 112-column cases. Compare repeated CJK with a
+changing counter (`wide`) against independent ideographs (`wide-distinct`).
+The latter tests reflow when rows share little text. Use `accents` for Latin
+text and `clusters` for combining marks, emoji sequences, flags and symbols.
+These three randomized cases advance a fixed seed across batches and feed
+the same input on each pass. Generation precedes the timers. The source
+bytes remain resident, so compare RSS growth from `initial` within each case.
 
 - Linux RSS in KiB includes both Rust and native allocations. `initial` is before
   feeding, `live` after both passes, `settled` after optional compression, `awake`
