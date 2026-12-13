@@ -47,27 +47,60 @@ const FLOOD_SHORT_READ: usize = 1024;
 #[cfg(unix)]
 const FLOOD_PAUSE: Duration = Duration::from_micros(250);
 
-/// A short read followed by a key echo can look like a flood. Let the first read
-/// after ordinary input proceed without a batching delay. Credits still apply.
+/// A raw write may combine several keys. Limit the hint to a small input burst
+/// so a large paste or an escape-prefixed terminal reply won't suppress batching.
+#[cfg(unix)]
+const KEY_BURST: usize = 16;
+/// Allow up to one four-byte Unicode scalar in reply to each input byte.
+#[cfg(unix)]
+const MAX_ECHO: usize = KEY_BURST * 4;
+
 #[cfg(unix)]
 #[derive(Default)]
-struct PendingInput(AtomicBool);
+struct PendingInput(AtomicUsize);
 
 #[cfg(unix)]
 impl PendingInput {
     fn before_write(&self, bytes: &[u8]) {
-        // The raw writer also carries terminal replies and bulk pastes. Only hint
-        // for a single key byte or a short non-escape write (up to one UTF-8 scalar).
-        // Publish before writing since the line discipline can echo immediately.
-        if bytes.len() == 1 || (2..=4).contains(&bytes.len()) && bytes[0] != 0x1b {
-            self.0.store(true, Ordering::Relaxed);
+        if bytes.len() == 1 || (2..=KEY_BURST).contains(&bytes.len()) && bytes[0] != 0x1b {
+            // Publish before writing since the line discipline can echo immediately.
+            self.0
+                .update(Ordering::Relaxed, Ordering::Relaxed, |pending| {
+                    (pending + bytes.len() * 4).min(MAX_ECHO)
+                });
         }
     }
+}
 
-    fn should_batch(&self, since_short_read: Option<Duration>) -> bool {
-        // Consume once even after an idle gap. No data is published with this hint.
-        !self.0.swap(false, Ordering::Relaxed)
-            && since_short_read.is_some_and(|age| age < FLOOD_WINDOW)
+/// Several key writes can precede one read, and their echoes can span several
+/// reads. Allow a small response across those reads, bounded even if the child
+/// sends unrelated output instead. A quiet spell ends the burst.
+#[cfg(unix)]
+#[derive(Default)]
+struct ReadBatching {
+    last_short_read: Option<std::time::Instant>,
+    echo_remaining: usize,
+}
+
+#[cfg(unix)]
+impl ReadBatching {
+    fn should_batch(&mut self, input: &PendingInput, now: std::time::Instant) -> bool {
+        let rapid = self
+            .last_short_read
+            .is_some_and(|at| now.duration_since(at) < FLOOD_WINDOW);
+        if !rapid {
+            self.echo_remaining = 0;
+        }
+        let pending = input.0.swap(0, Ordering::Relaxed);
+        self.echo_remaining = (self.echo_remaining + pending).min(MAX_ECHO);
+        rapid && self.echo_remaining == 0
+    }
+
+    fn observe(&mut self, short_read: Option<std::time::Instant>, delivered: usize) {
+        // The first read detects a flood. Further reads drained under the same
+        // credit also count against the echo allowance.
+        self.last_short_read = short_read;
+        self.echo_remaining = self.echo_remaining.saturating_sub(delivered);
     }
 }
 
@@ -624,7 +657,7 @@ impl TerminalPty {
                 // being deactivated under it. Only the former proves there is nothing left to read.
                 let mut stream_ended = false;
                 #[cfg(unix)]
-                let mut last_short_read: Option<std::time::Instant> = None;
+                let mut batching = ReadBatching::default();
                 loop {
                     if !thread_inner.active.load(Ordering::Acquire) {
                         break;
@@ -648,9 +681,8 @@ impl TerminalPty {
                         PtyReadiness::Stop => break,
                     }
                     #[cfg(unix)]
-                    let flooding = thread_inner
-                        .pending_input
-                        .should_batch(last_short_read.map(|at| at.elapsed()));
+                    let flooding = batching
+                        .should_batch(&thread_inner.pending_input, std::time::Instant::now());
                     #[cfg(unix)]
                     if flooding {
                         std::thread::sleep(FLOOD_PAUSE);
@@ -675,14 +707,14 @@ impl TerminalPty {
                                 break;
                             }
                             #[cfg(unix)]
-                            {
-                                last_short_read =
-                                    (read < FLOOD_SHORT_READ).then(std::time::Instant::now);
-                            }
+                            let short_read =
+                                (read < FLOOD_SHORT_READ).then(std::time::Instant::now);
                             let mut output = buffer[..read].to_vec();
                             if budget.drain {
                                 drain_pending(&mut reader, &mut buffer, &mut output, budget.bytes);
                             }
+                            #[cfg(unix)]
+                            batching.observe(short_read, output.len());
                             thread_inner.exit.deliver(output.len(), || {
                                 on_event(TerminalPtyEvent::Output(output.into()));
                             });
@@ -1533,22 +1565,54 @@ mod tests {
     }
 
     #[test]
-    fn rapid_key_echoes_skip_only_the_next_flood_pause() {
+    fn an_interactive_burst_can_echo_across_several_reads() {
         let input = PendingInput::default();
-        let short = Some(FLOOD_WINDOW / 2);
+        let mut reader = ReadBatching::default();
+        let now = std::time::Instant::now();
+        reader.observe(Some(now), 1);
+        for bytes in [
+            b"".as_slice(),
+            b"\x1b[0n",
+            b"\x1b[6;18;9t",
+            b"large paste payload",
+        ] {
+            input.before_write(bytes);
+            assert!(reader.should_batch(&input, now));
+        }
         for bytes in [b"x".as_slice(), "界".as_bytes(), "🙂".as_bytes(), b"\r"] {
             input.before_write(bytes);
-            assert!(!input.should_batch(short));
+            assert!(!reader.should_batch(&input, now));
+            reader.observe(Some(now), bytes.len() * 4);
+            assert!(reader.should_batch(&input, now));
         }
-        assert!(input.should_batch(short));
-        for bytes in [b"".as_slice(), b"\x1b[0n", b"\x1b[6;18;9t", b"pasted text"] {
-            input.before_write(bytes);
-            assert!(input.should_batch(short));
+        for writes in [1, 8] {
+            for _ in 0..writes {
+                input.before_write(if writes == 1 { b"abcdefgh" } else { b"x" });
+            }
+            // One three-byte echo per key can arrive in any partition.
+            for read in [3, 6, 3, 3, 9] {
+                assert!(!reader.should_batch(&input, now));
+                reader.observe(Some(now), read);
+            }
+            assert!(!reader.should_batch(&input, now));
+            reader.observe(Some(now), 8);
+            assert!(reader.should_batch(&input, now));
         }
+        // The input hint cannot exempt a sustained flood from batching.
+        for _ in 0..100 {
+            input.before_write(b"x");
+        }
+        assert!(!reader.should_batch(&input, now));
+        reader.observe(Some(now), MAX_ECHO);
+        assert!(reader.should_batch(&input, now));
+
         input.before_write(b"x");
-        assert!(!input.should_batch(None));
-        assert!(input.should_batch(short));
-        assert!(!input.should_batch(Some(FLOOD_WINDOW)));
+        assert!(!reader.should_batch(&input, now));
+        reader.observe(Some(now), 1);
+        let later = now + FLOOD_WINDOW;
+        assert!(!reader.should_batch(&input, later));
+        reader.observe(Some(later), 1);
+        assert!(reader.should_batch(&input, later));
     }
 
     /// The line discipline hands output to the master a line at a time, so a reader that never

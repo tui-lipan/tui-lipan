@@ -393,6 +393,11 @@ harness = false
 required-features = ["terminal"]
 
 [[bench]]
+name = "terminal_pty"
+harness = false
+required-features = ["terminal-core"]
+
+[[bench]]
 name = "terminal_snapshot"
 harness = false
 required-features = ["terminal"]
