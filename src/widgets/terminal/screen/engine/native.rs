@@ -520,6 +520,11 @@ impl TerminalEngine for NativeEngine {
             wrapped: grid.wrapped(i),
         }
     }
+    fn push_line_text(&self, i: usize, out: &mut String) {
+        if !self.state.screen.grid.push_saved_text(i, out) {
+            super::super::push_plain_line_text(&self.row(i), out);
+        }
+    }
     fn row_wrapped(&self, i: usize) -> bool {
         self.state.screen.grid.wrapped(i)
     }

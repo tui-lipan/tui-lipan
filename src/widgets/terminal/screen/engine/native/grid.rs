@@ -258,6 +258,51 @@ impl Grid {
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
 
+    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String) -> bool {
+        let Some(row) = self.history.get(absolute) else {
+            return false;
+        };
+        let (record, edits) = match &row.data {
+            Content::Full(data) => (data, &NO_EDITS),
+            Content::Patch { base, edits } => (base.as_ref(), edits),
+        };
+        // Redaction, spacers, combining glyphs and styled trailing blanks
+        // all use the same cell semantics as snapshots. Keep those on the
+        // existing path. In ASCII records column offsets are byte offsets.
+        let used = usize::from(row.used);
+        if record.text.len() != used
+            || record.runs.iter().any(|run| {
+                run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
+                    || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())
+            })
+        {
+            return false;
+        }
+        let start = out.len();
+        let mut from = 0;
+        for (col, c) in edits.columns.into_iter().zip(edits.chars) {
+            if col == u16::MAX {
+                break;
+            }
+            if !c.is_ascii() {
+                out.truncate(start);
+                return false;
+            }
+            let col = usize::from(col);
+            out.push_str(&record.text[from..col]);
+            out.push(c);
+            from = col + 1;
+        }
+        out.push_str(&record.text[from..]);
+        if row.wrapped {
+            out.extend(std::iter::repeat_n(' ', self.cols - used));
+        } else if out[start..].ends_with([' ', '\t']) {
+            out.truncate(start);
+            return false;
+        }
+        true
+    }
+
     pub(super) fn wrapped(&self, absolute: usize) -> bool {
         if let Some(row) = self.history.get(absolute) {
             return row.wrapped;
