@@ -348,7 +348,7 @@ fn replay_preserves_mixed_cluster_widths_and_active_mode() {
             let mut original = new().with_grapheme_clustering(default);
             let mixed = "\x1b[?2027l❤️👩‍💻🇯🇵\x1b[?2027h🇯🇵❤️👩‍💻⚡︎1️⃣\x1b[?2027l❤️";
             original.process_bytes(mixed.as_bytes());
-            original.process_bytes(b"\r\nnext\r\nlast\x1b[?1049h");
+            original.process_bytes(b"\r\nnext\r\nlast\x1b[?1049h\x1b[H");
             original.process_bytes(mixed.as_bytes());
             // The first flag stays in two scalar cells when the application
             // switches modes immediately before printing the second.
@@ -363,7 +363,7 @@ fn replay_preserves_mixed_cluster_widths_and_active_mode() {
             if active {
                 original.process_bytes(b"\x1b[?2027h");
             }
-            let mut restored = new();
+            let mut restored = new().with_grapheme_clustering(!default);
             for byte in original.export_replay_bytes() {
                 restored.process_bytes(&[byte]);
             }
@@ -432,13 +432,13 @@ fn widening_in_insert_mode_overwrites_at_the_wrap_destination() {
 #[cfg(feature = "terminal-native")]
 #[test]
 fn replay_preserves_text_presentation_reflowed_to_the_last_column() {
-    for suffix in ["", "X"] {
+    for (cols, suffix) in [(1, ""), (4, ""), (4, "X")] {
         let new = |cols| TerminalScreen::with_engine(TerminalEngineKind::Native, 4, cols, 20);
         let mut original = new(8);
         original
             .process_bytes(format!("\x1b[?2027hABC\x1b[31m⚡\u{fe0e}\x1b[m{suffix}").as_bytes());
-        original.resize(4, 4);
-        let mut restored = new(4);
+        original.resize(4, cols);
+        let mut restored = new(cols);
         for byte in original.export_replay_bytes() {
             restored.process_bytes(&[byte]);
         }
