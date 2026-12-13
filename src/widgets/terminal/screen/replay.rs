@@ -40,8 +40,19 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let modes = engine.replay_grapheme_modes();
     let mut clustered = None;
 
+    let mut plain = String::new();
     for absolute in start..end {
         before_line(writer, absolute - start, pending_wrap)?;
+        // Every hard line break below restores default SGR. A preceding
+        // hyperlink or pending wrap still needs the ordinary cell path.
+        if absolute < history && !pending_wrap && hyperlink.is_none() {
+            plain.clear();
+            if engine.plain_replay_row(absolute, &mut plain) {
+                plain.push_str("\r\n");
+                writer.write_all(plain.as_bytes())?;
+                continue;
+            }
+        }
         let row = engine.row(absolute);
         let cells = row.cells();
         let wrapline = row.wrapped();
@@ -380,6 +391,28 @@ fn named_color_index(color: NamedColor) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "terminal-rust")]
+    #[test]
+    fn plain_history_replay_keeps_patches_tabs_and_link_boundaries() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let mut original = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 100);
+        for n in 0..50 {
+            original.process_bytes(format!("log entry {n:03}\r\n").as_bytes());
+        }
+        original
+            .process_bytes(b"\x1b]8;;https://example.test/\x1b\\link\r\n\x1b]8;;\x1b\\plain\r\n");
+        original.process_bytes(b"x\ty\r\n\r\n\x1b[34mblue\x1b[m\r\nend\r\n");
+        let bytes = original.export_replay_bytes();
+        let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 100);
+        restored.process_bytes(&bytes);
+        assert_eq!(
+            restored.text_lines(0, restored.total_text_lines()),
+            original.text_lines(0, original.total_text_lines())
+        );
+        assert_eq!(restored.export_replay_bytes(), bytes);
+    }
 
     /// The compact SGR table must match the one it replaced, entry by entry.
     #[test]

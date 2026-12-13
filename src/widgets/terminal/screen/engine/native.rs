@@ -574,9 +574,13 @@ impl TerminalEngine for NativeEngine {
         }
     }
     fn push_line_text(&self, i: usize, out: &mut String) {
-        if !self.state.screen.grid.push_saved_text(i, out) {
+        if !self.state.screen.grid.push_saved_text(i, out, false) {
             super::super::push_plain_line_text(&self.row(i), out);
         }
+    }
+    fn plain_replay_row(&self, i: usize, out: &mut String) -> bool {
+        self.state.screen.grid.push_saved_text(i, out, true)
+            && out.bytes().all(|b| (b' '..=b'~').contains(&b))
     }
     fn row_wrapped(&self, i: usize) -> bool {
         self.state.screen.grid.wrapped(i)

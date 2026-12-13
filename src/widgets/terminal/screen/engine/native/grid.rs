@@ -323,7 +323,7 @@ impl Grid {
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
 
-    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String) -> bool {
+    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String, replay: bool) -> bool {
         let Some(row) = self.history.get(absolute) else {
             return false;
         };
@@ -331,6 +331,11 @@ impl Grid {
             Content::Full(data) => (data, &NO_EDITS),
             Content::Patch { base, edits } => (base.as_ref(), edits),
         };
+        // A replay must reproduce every pen change, link and soft wrap.
+        // Plain text export can retain text from a larger set of records.
+        if replay && (row.wrapped || !record.runs.is_empty()) {
+            return false;
+        }
         // Redaction, spacers, combining glyphs and styled trailing blanks
         // all use the same cell semantics as snapshots. Keep those on the
         // existing path. In ASCII records column offsets are byte offsets.
