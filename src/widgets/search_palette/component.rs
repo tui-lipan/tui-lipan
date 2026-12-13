@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nucleo::pattern::{CaseMatching, Normalization};
+use nucleo_matcher::pattern::{CaseMatching, Normalization};
 use unicode_width::UnicodeWidthStr;
 
 use crate::callback::{Callback, KeyHandler};

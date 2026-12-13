@@ -1,7 +1,7 @@
 //! Shared helpers for nucleo-based matching.
 
-use nucleo::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
-use nucleo::{Config, Matcher, Utf32String};
+use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config, Matcher, Utf32String};
 
 /// Matching mode for nucleo-based widgets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

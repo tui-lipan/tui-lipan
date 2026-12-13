@@ -2,7 +2,9 @@
 
 ## Feature Flag
 
-The clipboard is **enabled by default** via the `clipboard` feature (backed by `arboard`):
+The `clipboard` feature is **enabled by default**. On Linux, tui-lipan uses
+Wayland data-control directly when the compositor supports it and falls back
+to X11 through `arboard` otherwise. Other native platforms use `arboard`.
 
 ```toml
 # Default: clipboard enabled (no extra config needed)

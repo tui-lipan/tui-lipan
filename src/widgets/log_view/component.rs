@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nucleo::pattern::{CaseMatching, Normalization};
+use nucleo_matcher::pattern::{CaseMatching, Normalization};
 
 use super::matching::{LogSearchResult, match_logs};
 use super::{LogViewEvent, LogViewProps};
