@@ -24,10 +24,10 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let start = if include_scrollback { 0 } else { history };
     let end = history + engine.screen_lines();
     writer.write_all(b"\x1b[0m\x1b[H")?;
-    if !include_scrollback && engine.replay_needs_alt_clear() {
-        // DECSET 1049 used the saved primary pen to erase the alternate
-        // grid. Clear it again after SGR 0 so omitted blanks stay default,
-        // including cells added by a resize or retained from mode 47.
+    if !include_scrollback {
+        // The receiving engine may fill the alternate grid with the primary
+        // cursor's background on DECSET 1049. Clear it after SGR 0 so omitted
+        // trailing blanks keep the default background.
         writer.write_all(b"\x1b[2J")?;
     }
     let mut style = ReplayStyle::default();
@@ -422,6 +422,24 @@ mod tests {
                 assert_eq!(restored.capture_frame().cell(0, 0).symbol, "Z");
             }
         }
+    }
+
+    #[cfg(all(feature = "terminal-ghostty", feature = "terminal-native"))]
+    #[test]
+    fn ghostty_replay_into_native_keeps_alternate_blanks_at_default_background() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let mut source = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 2, 6, 8);
+        source.process_bytes(b"main\x1b[44m\x1b[?1049h\x1b[0m\x1b[2J\x1b[Halt");
+        let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+        restored.process_bytes(&source.export_replay_bytes());
+        assert_eq!(restored.capture_frame().cells, source.capture_frame().cells);
+
+        for screen in [&mut source, &mut restored] {
+            screen.process_bytes(b"\x1b[?1049lX");
+        }
+        assert_eq!(restored.capture_frame().cells, source.capture_frame().cells);
+        assert_eq!(restored.total_scrollback_rows(), 0);
     }
 
     #[cfg(feature = "terminal-native")]
