@@ -250,7 +250,8 @@ pub struct DocumentView {
     pub selection_style: StyleSlot,
     /// Per-element styles. Crate-private so every write goes through a builder,
     /// which decides whether the theme still applies.
-    pub(crate) doc_styles: DocumentStyles,
+    // Most views inherit the same styles, resolved once per theme scope.
+    pub(crate) doc_styles: Option<Rc<DocumentStyles>>,
     /// Set by [`Self::doc_styles`]: use `doc_styles` exactly instead of
     /// patching it over the theme's document styles.
     pub(crate) doc_styles_exact: bool,
@@ -416,7 +417,7 @@ impl Default for DocumentView {
             focus_style: StyleSlot::Inherit,
             focus_content_style: Style::default(),
             selection_style: StyleSlot::Inherit,
-            doc_styles: DocumentStyles::default(),
+            doc_styles: None,
             doc_styles_exact: false,
             hover_border_style: None,
             scroll_offset: None,
@@ -473,6 +474,10 @@ impl Default for DocumentView {
 }
 
 impl DocumentView {
+    fn edit_doc_styles(&mut self) -> &mut DocumentStyles {
+        Rc::make_mut(self.doc_styles.get_or_insert_with(Rc::default))
+    }
+
     pub(crate) fn should_use_implicit_auto_height(&self) -> bool {
         matches!(self.height, Length::Flex(1))
             && self.wrap
@@ -676,7 +681,7 @@ impl DocumentView {
 
     /// Set style applied to table borders (color/emphasis).
     pub fn table_border_style(mut self, style: Style) -> Self {
-        self.doc_styles.table_border_style = style;
+        self.edit_doc_styles().table_border_style = style;
         self
     }
 
@@ -770,7 +775,7 @@ impl DocumentView {
     /// apply. Shortcuts such as [`Self::code_block_style`] instead patch a single
     /// element over the theme.
     pub fn doc_styles(mut self, styles: DocumentStyles) -> Self {
-        self.doc_styles = styles;
+        self.doc_styles = Some(Rc::new(styles));
         self.doc_styles_exact = true;
         self
     }
@@ -780,13 +785,13 @@ impl DocumentView {
     /// Useful for setting code block background and default foreground when
     /// syntax highlighting is disabled.
     pub fn code_block_style(mut self, style: Style) -> Self {
-        self.doc_styles.code_block_style = style;
+        self.edit_doc_styles().code_block_style = style;
         self
     }
 
     /// Set style applied to code block language header rows.
     pub fn code_block_header_style(mut self, style: Style) -> Self {
-        self.doc_styles.code_block_header_style = style;
+        self.edit_doc_styles().code_block_header_style = style;
         self
     }
 

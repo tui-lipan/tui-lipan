@@ -1,6 +1,6 @@
 //! Internal document-oriented theme baking.
 
-#[cfg(feature = "diff-view")]
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use crate::core::element::{Element, ElementKind};
@@ -18,15 +18,31 @@ use crate::widgets::DocumentStyles;
 /// theme before rendering, recursing through element containers and preserving
 /// nested [`crate::widgets::ThemeProvider`] scoping.
 pub(crate) fn apply_document_theme_carve_out(theme: &Theme, mut el: Element) -> Element {
-    apply_document_theme_carve_out_in_place(theme, &mut el);
+    apply_document_theme_carve_out_in_place(theme, &OnceCell::new(), &mut el);
     el
 }
 
-fn apply_document_theme_carve_out_in_place(theme: &Theme, el: &mut Element) {
+fn apply_document_theme_carve_out_in_place(
+    theme: &Theme,
+    inherited: &OnceCell<Rc<DocumentStyles>>,
+    el: &mut Element,
+) {
     match &mut el.kind {
         ElementKind::DocumentView(dv) => {
             if !dv.doc_styles_exact {
-                apply_document_styles(&mut dv.doc_styles, theme);
+                if let Some(styles) = &mut dv.doc_styles {
+                    apply_document_styles(Rc::make_mut(styles), theme);
+                } else {
+                    // Scope sharing to this walk, so a new theme or a nested
+                    // ThemeProvider never observes the previous palette.
+                    let styles = inherited.get_or_init(|| {
+                        // Patching also resolves transforms on the theme's own colors.
+                        let mut styles = DocumentStyles::default();
+                        apply_document_styles(&mut styles, theme);
+                        Rc::new(styles)
+                    });
+                    dv.doc_styles = Some(Rc::clone(styles));
+                }
             }
             apply_document_content_formatter_theme(dv, theme);
             #[cfg(feature = "syntax-syntect")]
@@ -41,11 +57,11 @@ fn apply_document_theme_carve_out_in_place(theme: &Theme, el: &mut Element) {
             apply_diff_text_area_theme(_text_area, theme);
         }
         ElementKind::ThemeProvider(tp) => {
-            apply_document_theme_carve_out_in_place(&tp.theme, &mut tp.child);
+            apply_document_theme_carve_out_in_place(&tp.theme, &OnceCell::new(), &mut tp.child);
         }
         other => {
             for child in other.children_mut() {
-                apply_document_theme_carve_out_in_place(theme, child);
+                apply_document_theme_carve_out_in_place(theme, inherited, child);
             }
         }
     }

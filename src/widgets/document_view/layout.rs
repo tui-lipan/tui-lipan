@@ -790,9 +790,10 @@ mod tests {
             .wrap(true)
             .border(false);
 
-        let mut themed = base.clone();
-        themed.doc_styles.heading_styles[0] = Style::new().fg(Color::rgb(10, 20, 30)).bold();
-        themed.doc_styles.list_item_style = Style::new().fg(Color::rgb(200, 100, 50));
+        let mut styles = crate::widgets::DocumentStyles::default();
+        styles.heading_styles[0] = Style::new().fg(Color::rgb(10, 20, 30)).bold();
+        styles.list_item_style = Style::new().fg(Color::rgb(200, 100, 50));
+        let themed = base.clone().doc_styles(styles);
 
         assert_eq!(
             document_measure_format_cache_key(&base),
@@ -938,10 +939,11 @@ mod tests {
         let measured = measure_document_view_constrained(&dv, Some(60));
 
         let formatter = dv.formatter.as_deref().expect("formatter should be set");
+        let styles = dv.doc_styles.as_deref().cloned().unwrap_or_default();
         let doc = formatter.format(FormatInput {
             value: &dv.value,
             content_type: dv.content_type.as_deref(),
-            document_styles: Some(&dv.doc_styles),
+            document_styles: Some(&styles),
         });
         let (visual_lines, _) = super::super::node::flatten_blocks(
             &doc,
@@ -959,7 +961,7 @@ mod tests {
                 code_block_padding: dv.code_block_padding,
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
-                doc_styles: &dv.doc_styles,
+                doc_styles: &styles,
                 #[cfg(feature = "syntax-syntect")]
                 code_strategy: None,
             },
@@ -992,10 +994,11 @@ mod tests {
         let measured = measure_document_view_constrained(&dv, Some(36));
 
         let formatter = dv.formatter.as_deref().expect("formatter should be set");
+        let styles = dv.doc_styles.as_deref().cloned().unwrap_or_default();
         let doc = formatter.format(FormatInput {
             value: &dv.value,
             content_type: dv.content_type.as_deref(),
-            document_styles: Some(&dv.doc_styles),
+            document_styles: Some(&styles),
         });
         let (visual_lines, _) = flatten_blocks(
             &doc,
@@ -1013,7 +1016,7 @@ mod tests {
                 code_block_padding: dv.code_block_padding,
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
-                doc_styles: &dv.doc_styles,
+                doc_styles: &styles,
                 #[cfg(feature = "syntax-syntect")]
                 code_strategy: None,
             },
