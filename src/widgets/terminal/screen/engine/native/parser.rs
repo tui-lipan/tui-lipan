@@ -42,6 +42,41 @@ impl BoundedParser {
         self.feed(p, input, false);
     }
 
+    // Start and finish in Ground. Deliver printable runs directly instead
+    // of dispatching one callback per scalar. vte still handles all SGR
+    // parameters and any other sequence (including an incomplete SGR).
+    pub(super) fn ingest_runs<'a>(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        mut bytes: &'a [u8],
+    ) -> &'a [u8] {
+        loop {
+            let count = bytes
+                .iter()
+                .position(|&b| !(32..127).contains(&b))
+                .unwrap_or(bytes.len());
+            if count > 0 {
+                p.state.print_ascii(&bytes[..count]);
+                bytes = &bytes[count..];
+            }
+            if let Some(next) = bytes.strip_prefix(b"\r\n") {
+                p.state.relative(0, -(p.state.screen.grid.x as isize));
+                p.state.index(true);
+                bytes = next;
+            } else if let Some(rest) = bytes.strip_prefix(b"\x1b[")
+                && let Some(n) = rest
+                    .iter()
+                    .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))
+                && rest[n] == b'm'
+            {
+                self.vt.advance(p, &bytes[..n + 3]);
+                bytes = &rest[n + 1..];
+            } else {
+                return bytes;
+            }
+        }
+    }
+
     fn feed(
         &mut self,
         p: &mut Dispatch<'_, impl EngineObserver>,
@@ -129,6 +164,53 @@ impl BoundedParser {
 mod tests {
     use super::MAX_OSC_BYTES;
     use crate::{TerminalEngineKind, TerminalScreen};
+
+    #[test]
+    fn styled_streams_preserve_archive_colors_after_eviction_and_reflow() {
+        let line = "\x1b[1;31mwarn\x1b[0m log \x1b[4:3;38;5;202m tail  \x1b[m\r\n";
+        // EL on an already empty row forces cell editing and ordinary
+        // archiving. Single-byte chunks also exercise the scalar parser.
+        let reference = format!("\x1b[K{line}").repeat(40);
+        let stream = line.repeat(40);
+        let run = |input: &str, size| {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 24, 20);
+            for part in input.as_bytes().chunks(size) {
+                screen.process_bytes(part);
+            }
+            // Invalidate a styled row with an overwrite, then archive it.
+            screen.process_bytes(b"\x1b[1A\x1b[3Gx\x1b[3;1H\r\n\r\n");
+            let replay = screen.export_replay_bytes();
+            screen.resize(4, 9);
+            (replay, screen.export_replay_bytes(), screen.capture_frame())
+        };
+        let expected = run(&reference, 1);
+        for size in [1, 128, 257, stream.len()] {
+            assert_eq!(run(&stream, size), expected, "read size {size}");
+        }
+    }
+
+    #[test]
+    fn styled_runs_resume_normal_parsing_at_sequence_boundaries() {
+        let mut bytes = b"long printable prefix \x1b[32mgreen\x1b[m normal\r\n".repeat(12);
+        bytes.extend_from_slice(b"\x1b[?2026h\x1b[31mred\x1b[m\x1b[6n\x1b[?2026l\x1b[38;2;");
+        let run = |prefix: &[u8], size| {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 20, 20);
+            screen.process_bytes(prefix);
+            for part in bytes.chunks(size) {
+                screen.process_bytes(part);
+            }
+            screen.process_bytes(b"1;2;3m!\x1b[6n");
+            (
+                screen.export_replay_bytes(),
+                screen.capture_frame(),
+                screen.title(),
+                screen.drain_responses(),
+            )
+        };
+        for start in [b"".as_slice(), b"\x1b]2;", b"\x1bP$q", b"\x1b[?2026h"] {
+            assert_eq!(run(start, bytes.len()), run(start, 1));
+        }
+    }
 
     #[test]
     fn cancelled_and_overlong_osc_cannot_publish_partial_payloads() {

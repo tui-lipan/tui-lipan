@@ -339,15 +339,25 @@ impl NativeEngine {
             stop_at_sync: true,
             len: 0,
         };
-        // A printable prefix alone does not establish parser state (we
-        // might be in OSC or DCS). Require an actual print callback first.
-        // Another printable byte cannot then leave Ground.
-        if !d.state.sync && bytes.len() >= 512 && bytes[..8].iter().all(|b| (32..127).contains(b)) {
-            let read = self.parser.advance_until_terminated(&mut d, &bytes[..8]);
+        if !d.state.sync && bytes.len() >= 128 && bytes[0].is_ascii() {
+            // We might still be inside a control string. Let vte consume
+            // the first byte (possibly ESC) and only printable bytes after
+            // it. A buffered print then proves the parser is in Ground.
+            let bulk = bytes.len() >= 512;
+            let prefix = 1 + bytes[1..16]
+                .iter()
+                .take_while(|&&b| (32..127).contains(&b))
+                .count();
+            let read = self
+                .parser
+                .advance_until_terminated(&mut d, &bytes[..prefix]);
             bytes = &bytes[read..];
             if d.len > 0 {
                 d.print_pending();
-                bytes = &bytes[d.state.ingest_lines(bytes)..];
+                if bulk {
+                    bytes = &bytes[d.state.ingest_lines(bytes)..];
+                }
+                bytes = self.parser.ingest_runs(&mut d, bytes);
             }
         }
         while !bytes.is_empty() {
