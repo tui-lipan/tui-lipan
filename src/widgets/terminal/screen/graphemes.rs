@@ -5,7 +5,7 @@ use super::*;
 const CLUSTER_ENGINES: &[TerminalEngineKind] = &[
     #[cfg(feature = "terminal-ghostty")]
     TerminalEngineKind::Ghostty,
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     TerminalEngineKind::Native,
 ];
 
@@ -89,14 +89,15 @@ fn grapheme_measurements() {
         ],
     ];
     for (mode, kind, enabled) in [
+        #[cfg(feature = "terminal")]
         (0, TerminalEngineKind::Alacritty, false),
         #[cfg(feature = "terminal-ghostty")]
         (1, TerminalEngineKind::Ghostty, false),
         #[cfg(feature = "terminal-ghostty")]
         (2, TerminalEngineKind::Ghostty, true),
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         (0, TerminalEngineKind::Native, false),
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         (2, TerminalEngineKind::Native, true),
     ] {
         for (case, &wrap_cursor) in wrap_cursors[mode].iter().enumerate() {
@@ -311,7 +312,7 @@ fn selectors_after_snapshot_move_and_shrink_right_edge_glyphs() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn clusters_stay_intact_through_history_and_replay() {
     let new = || {

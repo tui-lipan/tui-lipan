@@ -1,7 +1,7 @@
 //! A heap counter needs its own test binary. Track live and peak bytes,
 //! including the terminal's row pool, independently of allocator RSS policies.
 //! Counters are per thread so parallel tests do not see each other.
-#![cfg(all(feature = "terminal", not(target_arch = "wasm32")))]
+#![cfg(all(feature = "terminal-core", not(target_arch = "wasm32")))]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

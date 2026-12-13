@@ -179,7 +179,7 @@ pub(crate) fn is_active() -> bool {
 }
 
 /// Record whether anything on screen would read pixel precision. Returns whether that changed.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn note_wanted(wanted: bool) -> bool {
     WANTED.swap(wanted, Ordering::AcqRel) != wanted
 }
@@ -370,7 +370,7 @@ mod tests {
         // motion, so the mode waits for something on screen to read the precision.
         assert!(is_active());
         assert!(!should_request(), "nothing on screen reads pixels");
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             assert!(note_wanted(true), "a program asking for pixels is a change");
             assert!(!note_wanted(true), "asking again is not");
@@ -390,7 +390,7 @@ mod tests {
 
         // A run that ended with pixels on and wanted leaves nothing for the next one to inherit.
         // Its exit turned the mode off at the host, and whatever wanted it is gone.
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         note_wanted(true);
         note_mode_enabled(true);
         start_run();

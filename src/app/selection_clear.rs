@@ -1,7 +1,7 @@
 //! Clearing one widget's selection, shared by every backend.
 
 use crate::core::node::{NodeId, NodeKind, NodeTree};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::internal::apply_terminal_selection_input;
 
 /// Clear the selection `id` holds, the way a click elsewhere does: through the widget's change
@@ -16,7 +16,7 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
     let mut clear_text_area = None;
     let mut clear_hex_area = None;
     let mut clear_document_view = false;
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     let mut clear_terminal = None;
 
     {
@@ -51,7 +51,7 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
             {
                 clear_document_view = true;
             }
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             NodeKind::Terminal(term) if term.selection.is_some() => {
                 clear_terminal = Some(term.on_selection.clone());
             }
@@ -117,7 +117,7 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
         dirty = true;
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     if let Some(on_selection) = clear_terminal {
         if let NodeKind::Terminal(node) = &mut tree.node_mut(id).kind {
             apply_terminal_selection_input(&mut node.selection, node.selection_controlled, None);

@@ -762,7 +762,7 @@ where
     /// Call this before [`capture_frame`](Self::capture_frame) to model a paint-only frame: no
     /// `view()`, no layout, just the child program's new output reaching the buffer. Returns whether
     /// any live screen had moved.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub fn refresh_live_terminals(&mut self) -> bool {
         self.runner.refresh_live_terminals_detailed().changed
     }

@@ -36,7 +36,7 @@ pub(crate) fn transition_terminal_link_down<C: Component, T: MouseDispatchCtx<C>
     if !matches!(mouse.kind, MouseKind::Down(MouseButton::Left)) {
         return false;
     }
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     {
         let Some(hit) = crate::app::input::handlers::terminal::modified_link_hit(ctx.tree(), mouse)
         else {
@@ -50,7 +50,7 @@ pub(crate) fn transition_terminal_link_down<C: Component, T: MouseDispatchCtx<C>
             });
         true
     }
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     {
         let _ = (ctx, mouse);
         false
@@ -74,7 +74,7 @@ pub(crate) fn transition_terminal_link_gesture<C: Component, T: MouseDispatchCtx
             state.left_down_pos = None;
             state.pending_drag_source = None;
 
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             if !dragged
                 && let Some(hit) = crate::app::input::handlers::terminal::link_hit_at_node(
                     ctx.tree(),
@@ -86,7 +86,7 @@ pub(crate) fn transition_terminal_link_gesture<C: Component, T: MouseDispatchCtx
             {
                 hit.callback.emit(hit.event);
             }
-            #[cfg(not(feature = "terminal"))]
+            #[cfg(not(feature = "terminal-core"))]
             let _ = (press, dragged);
 
             Some(true)
@@ -179,14 +179,14 @@ pub(crate) fn transition_right_click<C: Component, T: MouseDispatchCtx<C>>(
     };
     let capture = mouse::find_mouse_region_modifier_capture(ctx.tree(), hit, mouse);
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     let use_default_context_routing =
         match super::terminal_right::application_first_press(ctx, hit, mouse, capture.is_some()) {
             super::terminal_right::RightPressRoute::Handled => return Some(true),
             super::terminal_right::RightPressRoute::Fallback => false,
             super::terminal_right::RightPressRoute::Default => true,
         };
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     let use_default_context_routing = true;
 
     if let Some(owner) = capture {
@@ -205,7 +205,7 @@ pub(crate) fn transition_right_click<C: Component, T: MouseDispatchCtx<C>>(
         return Some(true);
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     if use_default_context_routing && super::terminal_right::forward_right_press(ctx, hit, mouse) {
         return Some(true);
     }
@@ -449,7 +449,7 @@ fn pointer_paste_target(tree: &NodeTree, hit: NodeId) -> Option<NodeId> {
         let node = tree.node(id);
         match &node.kind {
             NodeKind::Input(_) | NodeKind::TextArea(_) => return Some(id),
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             NodeKind::Terminal(_) => return Some(id),
             _ => current = node.parent,
         }

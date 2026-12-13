@@ -7,7 +7,7 @@ use crate::clipboard::CopyFeedback;
 use crate::clipboard::asking::{ClipboardReads, Wanted};
 use crate::clipboard::error::ClipboardError;
 use crate::clipboard::osc52::write_osc52;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::clipboard::provider::ClipboardPasteContent;
 use crate::clipboard::provider::{ClipboardProvider, ImageContent};
 use crate::host::{ClipboardFormat, ClipboardSelection, ServiceError, ServiceResult};
@@ -195,7 +195,7 @@ impl ClipboardService {
         self.provider.borrow_mut().write_clipboard_text(text)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn read_terminal_paste(&self) -> Result<ClipboardPasteContent, ClipboardError> {
         self.provider.borrow_mut().read_terminal_paste()
     }
@@ -206,7 +206,7 @@ impl ClipboardService {
     }
 
     /// Read rich content before its text representation, honoring image size limits.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub fn read_content(
         &self,
         config: &ClipboardConfig,
@@ -368,7 +368,7 @@ pub fn default_clipboard_reporter() -> ClipboardReporter {
     })
 }
 
-#[cfg(all(test, feature = "terminal"))]
+#[cfg(all(test, feature = "terminal-core"))]
 mod typed_read_tests {
     use super::*;
     use crate::clipboard::error::ClipboardOperation;

@@ -39,7 +39,7 @@ pub(crate) fn display_column(text: &str, byte_offset: usize) -> usize {
 /// Return the UTF-8 byte offset at display column `column`.
 ///
 /// When a column lands inside a wide character, its starting byte is returned.
-#[cfg(any(feature = "terminal", test))]
+#[cfg(any(feature = "terminal-core", test))]
 pub(crate) fn byte_at_display_column(text: &str, column: usize) -> usize {
     if column == 0 {
         return 0;
@@ -323,7 +323,7 @@ pub fn overwrite_at_column(spans: &[Span], column: usize, overlay: Span) -> Vec<
 
 /// The columns of `spans` that [`overwrite_at_column`] replaces: the overlay's own, and what is
 /// left of a wide character it half covers.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn overwritten_columns(
     spans: &[Span],
     column: usize,
@@ -345,7 +345,7 @@ pub(crate) fn overwritten_columns(
 }
 
 /// The column [`insert_at_column`] inserts at: a wide character that covers `column` moves whole.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn insertion_column(spans: &[Span], column: usize) -> usize {
     let cursor = crate::utils::text::cursor_at_column(spans, column);
     spans_width(&crate::utils::text::collect_span_range(

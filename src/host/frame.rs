@@ -472,7 +472,7 @@ pub struct Hyperlink {
 }
 
 impl Hyperlink {
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn new(pane: NodeId, uri: Arc<str>) -> Self {
         Self { pane, uri }
     }

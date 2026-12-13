@@ -10,7 +10,7 @@ use crate::Result;
 use crate::app::AppRunner;
 use crate::app::runner::pass::Redraw;
 use crate::core::component::Component;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
 use crate::style::Rect;
@@ -49,7 +49,7 @@ pub(crate) trait Screen: Sized {
 
     /// Show new pictures of panes nothing else changed in, without painting the rest. Returns
     /// whether that was possible.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn draw_graphics<C: Component>(
         &mut self,
         runner: &mut AppRunner<C>,

@@ -148,7 +148,7 @@ impl PointerModifiers {
     }
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn modifier_key_state(key: &KeyEvent) -> Option<KeyMods> {
     match key.code {
         KeyCode::Modifier(
@@ -165,7 +165,7 @@ pub(crate) fn modifier_key_state(key: &KeyEvent) -> Option<KeyMods> {
     }
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn key_modifier_state(key: &KeyEvent) -> KeyMods {
     let mut mods = key.mods;
     let active = key.kind != KeyEventKind::Release;
@@ -533,7 +533,7 @@ mod tests {
         assert!(!translated.mods.super_key);
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn modifier_key_events_report_the_effective_held_state() {
         use crossterm::event::{KeyEventKind, KeyEventState, ModifierKeyCode};
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(modifier_key_state(&host_key(release)), Some(KeyMods::NONE));
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn every_enhanced_key_event_can_reconcile_the_modifier_mask() {
         use crossterm::event::{KeyEventKind, KeyEventState};

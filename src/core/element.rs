@@ -13,7 +13,7 @@ use crate::style::{LayoutConstraints, Length, ShrinkPriority, Theme};
 use crate::widgets::BigText;
 #[cfg(feature = "image")]
 use crate::widgets::Image;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::Terminal;
 use crate::widgets::{
     Animated, AsciiCanvas, Button, Canvas, Center, CenterPin, Chart, Checkbox, ClassDiagram,
@@ -496,7 +496,7 @@ pub(crate) enum ElementKind {
     /// Hex/ASCII binary data viewer.
     HexArea(Box<HexArea>),
     /// Terminal viewport.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     Terminal(Box<Terminal>),
     /// Popover overlay.
     Popover(crate::widgets::Popover),

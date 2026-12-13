@@ -177,9 +177,9 @@ impl<C: Component> AppRunner<C> {
                 }
                 dirty.mark_paint();
             }
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             UpdateLevel::TerminalGraphics => dirty.mark_terminal_graphics(),
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             UpdateLevel::TerminalPaint => {
                 #[cfg(debug_assertions)]
                 if scope == ScopeId(1) {
@@ -207,9 +207,9 @@ impl<C: Component> AppRunner<C> {
         {
             let level = match update_level {
                 UpdateLevel::Paint => super::DirtyLevel::PaintOnly,
-                #[cfg(feature = "terminal")]
+                #[cfg(feature = "terminal-core")]
                 UpdateLevel::TerminalGraphics => super::DirtyLevel::TerminalGraphicsOnly,
-                #[cfg(feature = "terminal")]
+                #[cfg(feature = "terminal-core")]
                 UpdateLevel::TerminalPaint => super::DirtyLevel::TerminalPaintOnly,
                 UpdateLevel::Render => super::DirtyLevel::LayoutOnly,
                 UpdateLevel::Full => super::DirtyLevel::Full,

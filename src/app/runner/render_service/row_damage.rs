@@ -19,10 +19,10 @@ use crate::app::interaction_state::PaintDamage;
 use crate::app::presentation::RetainedFrame;
 use crate::core::component::Component;
 use crate::core::node::NodeId;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::core::node::{LiveTerminalRefresh, NodeKind};
 use crate::render::{RenderContext, render_regions};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::internal::TerminalDamage;
 
 /// Why a frame could not be repainted from damage. Recorded rather than returned as a bare `None`
@@ -35,10 +35,10 @@ pub(crate) enum DamageRejection {
     /// single tree walk.
     DenseDamage,
     /// The terminal reported `Full` and its entire paint cannot be isolated to a small pane.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     FullDamage,
     /// A snapshot changed but its damage was already consumed by another screen observer.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     MissingDamage,
     /// A damaged node is gone or a terminal damage entry no longer names a terminal.
     NodeMissing,
@@ -50,14 +50,14 @@ pub(crate) enum DamageRejection {
     /// and a row repaint paints it over the row exactly as a full paint does.
     CompositeSurface,
     /// The terminal is showing scrollback rather than the live viewport.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     ScrolledBack,
     /// The terminal carries images, which are not painted from the cell grid.
     #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
     HasImages,
     /// The terminal draws a border, so which physical row a viewport row lands on depends on
     /// which borders the clip leaves visible. Padding is a fixed offset and stays eligible.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     BorderedTerminal,
     /// Every damaged row falls outside the frame, so there is nothing to repaint.
     NothingVisible,
@@ -212,7 +212,7 @@ where
 
     /// Combine terminal viewport damage and fixed-allocation node damage before any drawing.
     /// Unknown changes or an unsafe surface always fall back to the ordinary full paint.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn plan_live_damage(
         &self,
         refresh: &LiveTerminalRefresh,
@@ -240,7 +240,7 @@ where
         self.finish_damage_plan(rows, &areas, colours_only, frame_area)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn add_terminal_damage(
         &self,
         rows: &mut Vec<u16>,
@@ -295,7 +295,7 @@ where
 
     /// A scroll or screen swap can replace a whole pane while its neighbours stay put.
     /// Include the track on an ancestor frame when the pane paints its scrollbar there.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn full_pane_area(
         &self,
         node: &crate::core::node::Node,
@@ -345,7 +345,7 @@ where
     }
 
     /// Fixed-allocation nodes without live terminals use the same planner and retained-row draw.
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     pub(crate) fn plan_node_damage(
         &self,
         damage: &PaintDamage,
@@ -373,7 +373,7 @@ where
     }
 
     /// Repaint `rows` for the pictures a paint of them tells of. Their cells are as they were.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(super) fn plan_graphics_rows(
         &self,
         rows: Vec<u16>,
@@ -505,7 +505,7 @@ where
     }
 
     /// [`plan_live_damage`](Self::plan_live_damage) for terminal-only frames, logging any fallback.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn prepare_terminal_damage_plan(
         &self,
         refresh: &LiveTerminalRefresh,

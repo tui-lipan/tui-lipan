@@ -300,7 +300,7 @@ pub(crate) struct HostBackend<W: io::Write> {
     /// The size a test terminal reports, so tests never ask a host that may not be a tty.
     #[cfg(test)]
     test_size: Option<crate::render::layout::Size>,
-    #[cfg(all(test, feature = "terminal"))]
+    #[cfg(all(test, feature = "terminal-core"))]
     test_output: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
     dropped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(feature = "terminal-images")]
@@ -343,7 +343,7 @@ impl<W: io::Write> HostBackend<W> {
             test_flush_action: 0,
             #[cfg(test)]
             test_size: None,
-            #[cfg(all(test, feature = "terminal"))]
+            #[cfg(all(test, feature = "terminal-core"))]
             test_output: None,
             dropped: Default::default(),
             #[cfg(feature = "terminal-images")]
@@ -569,7 +569,7 @@ impl<W: io::Write> HostBackend<W> {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    #[cfg(all(test, feature = "terminal"))]
+    #[cfg(all(test, feature = "terminal-core"))]
     pub(crate) fn test_fail_next_flush(&mut self, discard: bool) {
         self.test_flush_action = if discard { 2 } else { 1 };
     }
@@ -659,7 +659,7 @@ impl<W: io::Write> Drop for HostBackend<W> {
 }
 
 impl HostBackend<TerminalWriter> {
-    #[cfg(all(test, feature = "terminal"))]
+    #[cfg(all(test, feature = "terminal-core"))]
     pub(crate) fn test_output(&self) -> Vec<u8> {
         self.test_output
             .as_ref()
@@ -671,10 +671,10 @@ impl HostBackend<TerminalWriter> {
 
     pub(crate) fn buffered(writer: TerminalWriter) -> Self {
         let dropped = std::sync::Arc::clone(&writer.get_ref().dropped);
-        #[cfg(all(test, feature = "terminal"))]
+        #[cfg(all(test, feature = "terminal-core"))]
         let test_output = writer.get_ref().test_buffer.clone();
         let mut backend = Self::new(writer);
-        #[cfg(all(test, feature = "terminal"))]
+        #[cfg(all(test, feature = "terminal-core"))]
         {
             backend.test_output = test_output;
         }
@@ -936,7 +936,7 @@ pub(crate) fn set_mouse_capture_enabled(
 }
 
 pub(crate) struct TerminalGuard {
-    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
     pub(crate) host_cursor_style: Option<crate::style::TerminalCursorStyle>,
     stdout: Stdout,
     policy: SurfaceTerminalPolicy,

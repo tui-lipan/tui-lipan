@@ -531,7 +531,7 @@ impl GraphicsScanner {
         self.wire_ordered = self.state != ScanState::Ground;
     }
 
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     pub(super) fn holds_escape(&self) -> bool {
         self.state == ScanState::Escape
     }

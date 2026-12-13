@@ -17,7 +17,7 @@ use crate::layout::measure::min_size_constrained;
 use crate::render::RenderContext;
 use crate::render::common::caret_occluded;
 use crate::render::image_target::ImageTarget;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::render::renderers::terminal_cursor_position;
 use crate::render::renderers::{input_cursor_position, text_area_cursor_position};
 use crate::render::tree::render_whole_then;
@@ -33,7 +33,7 @@ use super::{
 };
 
 mod row_damage;
-#[cfg(all(test, feature = "terminal"))]
+#[cfg(all(test, feature = "terminal-core"))]
 mod terminal_damage_tests;
 
 #[cfg(feature = "devtools")]
@@ -572,7 +572,7 @@ impl<C: Component> AppRunner<C> {
                     },
                 )
             }
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             NodeKind::Terminal(terminal) => {
                 if !terminal.shows_caret() {
                     return None;
@@ -853,7 +853,7 @@ impl<C: Component> AppRunner<C> {
                     DirtyLevel::PaintOnly | DirtyLevel::DamagePaintOnly | DirtyLevel::None => {
                         return Ok(false);
                     }
-                    #[cfg(feature = "terminal")]
+                    #[cfg(feature = "terminal-core")]
                     DirtyLevel::TerminalPaintOnly | DirtyLevel::TerminalGraphicsOnly => {
                         return Ok(false);
                     }
@@ -975,7 +975,7 @@ impl<C: Component> AppRunner<C> {
         self.mouse.hovered = self.mouse.hovered.filter(|id| self.core.tree.is_valid(*id));
         self.refresh_active_selection_drag_from_last_pointer();
         self.refresh_hover_from_last_mouse();
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let _ = crate::app::input::handlers::terminal::revalidate_link_hover(
             &mut self.core.tree,
             &mut self.mouse,
@@ -1009,7 +1009,7 @@ impl<C: Component> AppRunner<C> {
     /// This mode refreshes live terminals itself, because it has to see the damage before choosing
     /// how to draw. Anything it cannot handle falls through to the ordinary paint over the tree it
     /// already refreshed.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(super) fn render_terminal_graphics_only<S: Screen>(
         &mut self,
         screen: &mut S,
@@ -1017,7 +1017,7 @@ impl<C: Component> AppRunner<C> {
         self.render_terminal_paint_only(screen)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(super) fn render_terminal_paint_only<S: Screen>(&mut self, screen: &mut S) -> Result<()> {
         #[cfg(feature = "profiling-tracing")]
         let _render_span = trace_span!("app.render_terminal_paint_only").entered();
@@ -1096,13 +1096,13 @@ impl<C: Component> AppRunner<C> {
         screen.fit()?;
         let damage = std::mem::take(&mut self.animation.paint_damage);
         let frame_area = screen.area();
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let plan = {
             let refresh = self.refresh_live_terminals_detailed();
             self.emit_terminal_focus_change();
             self.plan_live_damage(&refresh, &damage, frame_area)
         };
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         let plan = {
             let mut damage = damage;
             damage.nodes.extend(self.core.tree.refresh_live_texts());
@@ -1189,11 +1189,11 @@ impl<C: Component> AppRunner<C> {
         // has to be read: a paint-only frame never re-runs `view()`, and the child program's output
         // still has to reach the buffer. Draw modes that have no use for *which* rows moved discard
         // the detail here, so no caller has to remember the refresh.
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let _refresh = self.refresh_live_terminals_detailed();
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         self.emit_terminal_focus_change();
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         self.core.tree.refresh_live_texts();
         screen.draw_tree(self, draw_mode)
     }
@@ -1545,7 +1545,7 @@ impl<C: Component> AppRunner<C> {
             let has_anchor = match &self.core.tree.node(id).kind {
                 NodeKind::Input(node) => !node.disabled && !node.read_only,
                 NodeKind::TextArea(node) => !node.disabled && !node.read_only,
-                #[cfg(feature = "terminal")]
+                #[cfg(feature = "terminal-core")]
                 NodeKind::Terminal(node) => node.shows_caret(),
                 _ => false,
             };
@@ -1588,7 +1588,7 @@ impl<C: Component> AppRunner<C> {
                             .map(|anchor| anchor == node.cursor)
                             .unwrap_or(true)
                 }
-                #[cfg(feature = "terminal")]
+                #[cfg(feature = "terminal-core")]
                 NodeKind::Terminal(node) => node.shows_caret(),
                 _ => false,
             };
@@ -1614,7 +1614,7 @@ fn host_cell_size() -> Option<(u16, u16)> {
 }
 
 /// The grid a focused terminal's caret moves in: its screen, which resizes after its widget does.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn caret_grid(tree: &crate::core::node::NodeTree, id: NodeId) -> Option<(u16, u16)> {
     match &tree.node(id).kind {
         crate::core::node::NodeKind::Terminal(terminal) => terminal.screen.as_ref()?.size(),
@@ -1622,7 +1622,7 @@ fn caret_grid(tree: &crate::core::node::NodeTree, id: NodeId) -> Option<(u16, u1
     }
 }
 
-#[cfg(not(feature = "terminal"))]
+#[cfg(not(feature = "terminal-core"))]
 fn caret_grid(_tree: &crate::core::node::NodeTree, _id: NodeId) -> Option<(u16, u16)> {
     None
 }

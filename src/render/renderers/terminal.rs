@@ -1258,7 +1258,7 @@ fn select_columns_by_grapheme(
     out
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn render_terminal_node(
     state: &mut RenderState<'_, '_, '_>,
     node_id: NodeId,
@@ -1363,7 +1363,7 @@ pub(crate) fn render_terminal_node(
 
 /// Paint only a live terminal's inner content grid plus any 1-row pixel-scroll overscan edge into
 /// a dedicated scroll surface buffer (leaving borders and scrollbar stationary on surface 0).
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_terminal_content_only(
     state: &mut RenderState<'_, '_, '_>,
@@ -1551,7 +1551,7 @@ pub(crate) fn render_terminal_content_only(
     }
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn paint_terminal_overscan_row(
     buf: &mut crate::render::buffer::Buffer,
     paint: &TerminalRowPaint<'_>,

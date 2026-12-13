@@ -64,6 +64,14 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch
 
+      - name: Check standalone Native terminal
+        run: |
+          cargo tree -p tui-lipan --features terminal-rust --edges normal --prefix none > "$RUNNER_TEMP/terminal-rust.tree"
+          if grep -E '^(alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/terminal-rust.tree"; then
+            exit 1
+          fi
+          cargo test --features terminal-rust --lib --test widget_behavior_suite terminal
+
       - name: Run cargo check
         run: cargo check --workspace --all-targets --all-features
 

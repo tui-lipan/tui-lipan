@@ -10,7 +10,7 @@ pub(crate) use overlay::{
     OverlayAnimationSource, OverlayRoot, ScrollbarAxis, ScrollbarTarget, ScrollbarZone,
     ScrollbarZonesParams, compute_scrollbar_zones,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) use tree::LiveTerminalRefresh;
 #[cfg(test)]
 pub(crate) use tree::scrollbar_zones;

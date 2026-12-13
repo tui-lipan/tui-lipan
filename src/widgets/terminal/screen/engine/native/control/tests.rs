@@ -469,6 +469,7 @@ fn decstbm_alt_screen_tabs_selective_erase_and_ls2_ls3_edge_cases() {
 #[test]
 fn vertical_position_relative_obeys_origin_mode_across_scroll_margins() {
     for kind in [
+        #[cfg(feature = "terminal")]
         TerminalEngineKind::Alacritty,
         TerminalEngineKind::Native,
         #[cfg(feature = "terminal-ghostty")]

@@ -4,7 +4,7 @@ use crate::callback::{Callback, ScopeId};
 use crate::style::{Rect, Theme};
 #[cfg(feature = "big-text")]
 use crate::widgets::internal::BigTextNode;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::internal::TerminalNode;
 
 #[cfg(feature = "image")]
@@ -208,7 +208,7 @@ macro_rules! node_kind_delegate_match {
             Self::ErDiagram(n) => n.$method($($arg),*),
             Self::GanttDiagram(n) => n.$method($($arg),*),
             Self::StatusBarLayout(n) => n.$method($($arg),*),
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             Self::Terminal(n) => n.$method($($arg),*),
             Self::VStack(n) => n.$method($($arg),*),
             Self::HStack(n) => n.$method($($arg),*),
@@ -262,7 +262,7 @@ pub(crate) enum NodeKind {
     HexArea(HexAreaNode),
 
     /// Terminal viewport node.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     Terminal(TerminalNode),
 
     /// Popover node.

@@ -27,35 +27,39 @@
 use super::super::damage::TerminalDamage;
 use super::{TerminalCellSize, TerminalClipboardEvent, TerminalColorPalette};
 
+#[cfg(feature = "terminal")]
 pub(super) mod alacritty;
 #[cfg(feature = "terminal-ghostty")]
 pub(super) mod ghostty;
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 mod native;
 mod semantic;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "terminal"))]
 mod differential_tests;
 
+#[cfg(feature = "terminal")]
 pub(super) use alacritty::AlacrittyEngine;
 #[cfg(test)]
 pub(in crate::widgets::terminal) use semantic::SemanticTestDriver;
 
 /// The emulator behind a [`TerminalScreen`](super::TerminalScreen).
 ///
-/// [`TerminalScreen::new`](super::TerminalScreen::new) always uses
-/// [`TerminalEngineKind::Alacritty`]; pass another kind to
+/// [`TerminalScreen::new`](super::TerminalScreen::new) uses the default engine for the enabled features.
+/// Pass another kind to
 /// [`TerminalScreen::with_engine`](super::TerminalScreen::with_engine). Every `TerminalScreen`
 /// method has the same contract across engines. See the terminal widget guide for differences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TerminalEngineKind {
     /// `alacritty_terminal`, the default.
+    #[cfg(feature = "terminal")]
     #[default]
     Alacritty,
-    /// Experimental Rust emulator. Requires the `terminal-native` feature.
+    /// Experimental Rust emulator. Enabled by `terminal-native` or `terminal-rust`.
     /// See the terminal guide for coverage and compatibility limits.
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[cfg_attr(not(feature = "terminal"), default)]
     Native,
     /// libghostty-vt 1.0.2, the VT core of the Ghostty terminal, built with Zig through
     /// `tui-lipan-ghostty-vt-sys`. Needs the `terminal-ghostty` feature.
@@ -65,8 +69,9 @@ pub enum TerminalEngineKind {
 
 #[cfg(test)]
 pub(super) const ENGINES: &[TerminalEngineKind] = &[
+    #[cfg(feature = "terminal")]
     TerminalEngineKind::Alacritty,
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     TerminalEngineKind::Native,
     #[cfg(feature = "terminal-ghostty")]
     TerminalEngineKind::Ghostty,
@@ -76,6 +81,7 @@ pub(super) const ENGINES: &[TerminalEngineKind] = &[
 pub(super) const SGR_PIXELS_MOUSE: u16 = 1016;
 
 /// DEC private mode for urxvt-style mouse reports.
+#[cfg(feature = "terminal")]
 pub(super) const URXVT_MOUSE: u16 = 1015;
 
 /// Primary device attributes (DA1) reply: a VT220 (`62`) with ANSI color (`22`), as Ghostty sends.
@@ -97,6 +103,10 @@ pub(super) struct EngineConfig {
 /// store them; tui-lipan maps them like Alacritty does (see `map_named_color`). Discriminants
 /// follow Alacritty's so converting a cell color compiles down to a copy on the hot path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    not(feature = "terminal"),
+    allow(dead_code, reason = "palette slots used only by Alacritty")
+)]
 pub(super) enum NamedColor {
     Black = 0,
     Red,
@@ -263,6 +273,10 @@ pub(super) enum EngineCursorShape {
     Block,
     Underline,
     Beam,
+    #[cfg_attr(
+        not(feature = "terminal"),
+        expect(dead_code, reason = "Alacritty cursor shape")
+    )]
     HollowBlock,
     Hidden,
 }
@@ -547,8 +561,9 @@ pub(super) trait TerminalEngine: Sized {
 /// indirection on every call into it.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Engine {
+    #[cfg(feature = "terminal")]
     Alacritty(AlacrittyEngine),
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     Native(native::NativeEngine),
     #[cfg(feature = "terminal-ghostty")]
     Ghostty(ghostty::GhosttyEngine),
@@ -558,8 +573,9 @@ pub(super) enum Engine {
 macro_rules! with_engine {
     ($engine:expr, $bound:ident => $body:expr) => {
         match $engine {
+            #[cfg(feature = "terminal")]
             $crate::widgets::terminal::screen::engine::Engine::Alacritty($bound) => $body,
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             $crate::widgets::terminal::screen::engine::Engine::Native($bound) => $body,
             #[cfg(feature = "terminal-ghostty")]
             $crate::widgets::terminal::screen::engine::Engine::Ghostty($bound) => $body,
@@ -588,8 +604,9 @@ macro_rules! forward {
 impl Engine {
     pub(super) fn new(kind: TerminalEngineKind, config: EngineConfig) -> Self {
         match kind {
+            #[cfg(feature = "terminal")]
             TerminalEngineKind::Alacritty => Self::Alacritty(AlacrittyEngine::new(config)),
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             TerminalEngineKind::Native => Self::Native(native::NativeEngine::new(config)),
             #[cfg(feature = "terminal-ghostty")]
             TerminalEngineKind::Ghostty => Self::Ghostty(ghostty::GhosttyEngine::new(config)),
@@ -680,30 +697,31 @@ impl Engine {
     #[cfg(test)]
     pub(super) fn scrollback_limit(&self) -> usize {
         match self {
+            #[cfg(feature = "terminal")]
             Self::Alacritty(engine) => engine.scrollback_len,
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             Self::Native(engine) => engine.limit(),
             #[cfg(feature = "terminal-ghostty")]
             Self::Ghostty(engine) => engine.scrollback_limit(),
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "terminal"))]
     pub(super) fn alacritty(&self) -> &AlacrittyEngine {
         match self {
             Self::Alacritty(engine) => engine,
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             Self::Native(_) => panic!("not an Alacritty engine"),
             #[cfg(feature = "terminal-ghostty")]
             Self::Ghostty(_) => panic!("not an Alacritty engine"),
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "terminal"))]
     pub(super) fn alacritty_mut(&mut self) -> &mut AlacrittyEngine {
         match self {
             Self::Alacritty(engine) => engine,
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             Self::Native(_) => panic!("not an Alacritty engine"),
             #[cfg(feature = "terminal-ghostty")]
             Self::Ghostty(_) => panic!("not an Alacritty engine"),
