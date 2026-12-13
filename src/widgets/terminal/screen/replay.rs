@@ -57,7 +57,11 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         } else {
             cells
                 .iter()
-                .rposition(|cell| !cell.is_empty() || cell.hyperlink().is_some())
+                // A tab can be invisible in trimmed text but becomes
+                // copyable again if the next print extends this row.
+                .rposition(|cell| {
+                    !cell.is_empty() || cell.ch() == '\t' || cell.hyperlink().is_some()
+                })
                 // Only printing the next cell commits a pending soft wrap.
                 // Keep one blank even when an edit erased the entire continuation.
                 .map_or(usize::from(pending_wrap && !cells.is_empty()), |col| {
