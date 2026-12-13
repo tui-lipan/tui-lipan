@@ -111,6 +111,7 @@ pub(crate) struct RuntimeCore<C: Component> {
     pub(crate) component: C,
     pub(crate) surface_mode: SurfaceMode,
     pub(crate) theme: Theme,
+    app_theme_generation: u64,
     pub(crate) theme_explicit: bool,
     pub(crate) system_theme: bool,
     pub(crate) ctx: Context<C>,
@@ -175,6 +176,15 @@ impl<C> RuntimeCore<C>
 where
     C: Component,
 {
+    /// The root context can temporarily use a provider theme or a pending theme
+    /// request. Recheck the palette only when that context actually changed.
+    fn restore_app_theme(&mut self) {
+        if self.ctx.env().active_theme_generation.get() != self.app_theme_generation {
+            self.ctx.set_active_theme(&self.theme);
+            self.app_theme_generation = self.ctx.env().active_theme_generation.get();
+        }
+    }
+
     /// Make `theme` the app-wide theme. Returns whether it changed.
     pub(crate) fn set_app_theme(&mut self, theme: Theme, request_repaint: bool) -> bool {
         self.theme_explicit = true;
@@ -182,6 +192,8 @@ where
             return false;
         }
         self.ctx.set_active_theme(&theme);
+        self.app_theme_generation = self.ctx.env().active_theme_generation.get();
+        self.tree.set_base_active_theme(theme.clone());
         self.theme = theme;
         if request_repaint {
             self.ctx.request_full_repaint();
@@ -408,6 +420,8 @@ where
         }
         let scope = ScopeId(1);
         let ctx = Context::new(&component, scope, dispatcher, props, env, viewport);
+        let mut tree = NodeTree::new();
+        tree.set_base_active_theme(theme.clone());
 
         Self {
             component,
@@ -415,6 +429,7 @@ where
             theme,
             theme_explicit,
             system_theme,
+            app_theme_generation: ctx.env().active_theme_generation.get(),
             ctx,
             queue,
             lifecycle_updates: VecDeque::new(),
@@ -436,7 +451,7 @@ where
             root_memo_deps: crate::core::runtime_env::MemoDependencySnapshot::default(),
             root_host: crate::core::nested::HostState::default(),
             extra_root_host: crate::core::nested::HostState::default(),
-            tree: NodeTree::new(),
+            tree,
             drag_out: Default::default(),
             cached_expanded_element: None,
             cached_extra_expanded_element: None,
@@ -595,7 +610,7 @@ where
             return;
         }
         self.initialized = true;
-        self.ctx.set_active_theme(&self.theme);
+        self.restore_app_theme();
         self.component
             .init(&mut self.ctx)
             .run(&self.command_tx, self.ctx.env());
@@ -627,7 +642,7 @@ where
         if !self.is_initialized() {
             return;
         }
-        self.ctx.set_active_theme(&self.theme);
+        self.restore_app_theme();
         let level = event
             .deliver(&mut self.component, &mut self.ctx)
             .run(&self.command_tx, self.ctx.env());
@@ -759,7 +774,7 @@ where
         msg: Box<dyn Any>,
     ) -> Result<UpdateLevel> {
         if scope == ScopeId(1) {
-            self.ctx.set_active_theme(&self.theme);
+            self.restore_app_theme();
             let actual = std::any::type_name_of_val(msg.as_ref());
             let expected = std::any::type_name::<C::Message>();
             let component = std::any::type_name::<C>();
@@ -804,14 +819,14 @@ where
 
     /// Tell the app of files dropped on its host.
     pub(crate) fn on_files_dropped(&mut self, paths: &[std::path::PathBuf]) -> UpdateLevel {
-        self.ctx.set_active_theme(&self.theme);
+        self.restore_app_theme();
         let update = self.component.on_files_dropped(paths, &mut self.ctx);
         self.run_root_update(update)
     }
 
     /// Ask the app what to do about its host being closed.
     pub(crate) fn on_close_requested(&mut self) -> UpdateLevel {
-        self.ctx.set_active_theme(&self.theme);
+        self.restore_app_theme();
         let update = self.component.on_close_requested(&mut self.ctx);
         self.run_root_update(update)
     }
@@ -820,13 +835,13 @@ where
         &mut self,
         event: crate::core::event::UnhandledScrollEvent,
     ) -> UpdateLevel {
-        self.ctx.set_active_theme(&self.theme);
+        self.restore_app_theme();
         let update = self.component.on_unhandled_scroll(event, &mut self.ctx);
         self.run_root_update(update)
     }
 
     fn deliver_host_drag_and_drop(&mut self, event: crate::dnd::TaggedEvent) -> UpdateLevel {
-        self.ctx.set_active_theme(&self.theme);
+        self.restore_app_theme();
         #[cfg(unix)]
         let terminal = crate::app::input::pixel_mouse::cell_size();
         #[cfg(not(unix))]
@@ -871,7 +886,7 @@ where
         // render; key handlers must see where it is now, not where the last frame left it.
         self.bubble_input(focused, focused_key, |runtime, scope| {
             if scope == ScopeId(1) {
-                runtime.ctx.set_active_theme(&runtime.theme);
+                runtime.restore_app_theme();
                 runtime.component.on_key(key, &mut runtime.ctx)
             } else {
                 runtime.components.on_key_by_scope(scope, key)
@@ -895,7 +910,7 @@ where
         }
         self.bubble_input(focused, focused_key, |runtime, scope| {
             if scope == ScopeId(1) {
-                runtime.ctx.set_active_theme(&runtime.theme);
+                runtime.restore_app_theme();
                 runtime.component.on_paste(text, origin, &mut runtime.ctx)
             } else {
                 runtime.components.on_paste_by_scope(scope, text, origin)
@@ -994,6 +1009,26 @@ where
         best.map(|(_, scope)| scope)
     }
 
+    fn expand_extra_root(
+        &mut self,
+        theme: Option<Theme>,
+        epoch: u32,
+        bounds: Rect,
+    ) -> Option<Element> {
+        let theme = theme?;
+        let extra = self.extra_root_element.clone()?;
+        self.ctx.set_active_theme(&theme);
+        let expanded =
+            self.components
+                .expand_in_host(&mut self.extra_root_host, None, extra, epoch, bounds);
+        let child = crate::style::apply_document_theme_carve_out(&theme, expanded);
+        Some(
+            crate::widgets::ThemeProvider::new(theme)
+                .child(child)
+                .into(),
+        )
+    }
+
     pub(crate) fn render_element(
         &mut self,
         bounds: Rect,
@@ -1004,7 +1039,6 @@ where
         #[cfg(feature = "image")]
         let _cells = crate::widgets::internal::layout_on_cells(self.ctx.env().host_cell.get());
         self.set_root_viewport(bounds);
-        self.ctx.set_active_theme(&self.theme);
         self.focus
             .update_from_tree(&self.tree, focused, focused_key);
         self.hover.update_from_tree(&self.tree, hovered);
@@ -1016,11 +1050,10 @@ where
         const MAX_THEME_INIT_CHANGES: usize = 8;
         let mut theme_changes = 0;
         let (element, app_root_theme, epoch) = loop {
-            self.ctx.set_active_theme(&self.theme);
+            self.restore_app_theme();
             #[cfg(feature = "devtools")]
             let view_start_devtools =
                 crate::core::nested::frame_diagnostics_enabled().then(web_time::Instant::now);
-            self.scroll.begin_view(ScopeId(1));
             self.ctx.env().animations.note_view(ScopeId(1));
             self.ctx.begin_memo_dependency_capture();
             let root_element = {
@@ -1046,7 +1079,10 @@ where
             #[cfg(feature = "profiling-tracing")]
             let expand_start = web_time::Instant::now();
             let epoch = self.components.begin_epoch();
-            let app_root_theme = root_active_theme_for_extra_root(&self.theme, &root_element);
+            let app_root_theme = self
+                .extra_root_element
+                .as_ref()
+                .map(|_| root_active_theme_for_extra_root(&self.theme, &root_element));
             let expanded = self.components.expand_in_host(
                 &mut self.root_host,
                 None,
@@ -1078,23 +1114,8 @@ where
             crate::probe_bucket!(crate::alloc_probe::THEME_CARVE_OUT);
             crate::style::apply_document_theme_carve_out(&self.theme, element)
         };
-        self.ctx.set_active_theme(&app_root_theme);
-        let extra = self.extra_root_element.clone().map(|extra| {
-            let expanded = self.components.expand_in_host(
-                &mut self.extra_root_host,
-                None,
-                extra,
-                epoch,
-                bounds,
-            );
-            crate::widgets::ThemeProvider::new(app_root_theme.clone())
-                .child(crate::style::apply_document_theme_carve_out(
-                    &app_root_theme,
-                    expanded,
-                ))
-                .into()
-        });
-        self.ctx.set_active_theme(&self.theme);
+        let extra = self.expand_extra_root(app_root_theme, epoch, bounds);
+        self.restore_app_theme();
         {
             crate::probe_bucket!(crate::alloc_probe::SWEEP);
             self.components.sweep(epoch);
@@ -1122,7 +1143,6 @@ where
             self.cached_extra_expanded_element.as_ref(),
         )
         .expect("expanded extra root element should exist before reconciliation");
-        self.tree.set_base_active_theme(self.theme.clone());
         self.tree.set_session_now(self.ctx.env().now());
         {
             crate::probe_bucket!(crate::alloc_probe::RECONCILE);
@@ -1198,7 +1218,6 @@ where
             self.cached_extra_expanded_element.as_ref(),
         )
         .expect("expanded extra root element should exist before reconciliation");
-        self.tree.set_base_active_theme(self.theme.clone());
         self.tree.set_session_now(self.ctx.env().now());
         LayoutEngine::reconcile_with_overlay_bounds(
             &mut self.tree,
@@ -1240,7 +1259,7 @@ where
 
         if scopes.contains(&ScopeId(1)) {
             self.ctx.set_viewport(viewport);
-            self.ctx.set_active_theme(&self.theme);
+            self.restore_app_theme();
 
             self.scroll.begin_view(ScopeId(1));
             self.ctx.env().animations.note_view(ScopeId(1));
@@ -1260,7 +1279,10 @@ where
                 );
             }
 
-            let app_root_theme = root_active_theme_for_extra_root(&self.theme, &element);
+            let app_root_theme = self
+                .extra_root_element
+                .as_ref()
+                .map(|_| root_active_theme_for_extra_root(&self.theme, &element));
 
             #[cfg(debug_assertions)]
             {
@@ -1275,23 +1297,8 @@ where
                 return false;
             }
             let element = crate::style::apply_document_theme_carve_out(&self.theme, element);
-            self.ctx.set_active_theme(&app_root_theme);
-            let extra = self.extra_root_element.clone().map(|extra| {
-                let expanded = self.components.expand_in_host(
-                    &mut self.extra_root_host,
-                    None,
-                    extra,
-                    epoch,
-                    viewport,
-                );
-                crate::widgets::ThemeProvider::new(app_root_theme.clone())
-                    .child(crate::style::apply_document_theme_carve_out(
-                        &app_root_theme,
-                        expanded,
-                    ))
-                    .into()
-            });
-            self.ctx.set_active_theme(&self.theme);
+            let extra = self.expand_extra_root(app_root_theme, epoch, viewport);
+            self.restore_app_theme();
             self.components.sweep(epoch);
             self.cached_expanded_element = Some(element);
             self.cached_extra_expanded_element = extra;
@@ -3084,6 +3091,7 @@ mod tests {
 
         accent_fg.set(Color::Rgb(40, 50, 60));
         runtime.render_element(bounds, None, None, None);
+        assert_eq!(runtime.ctx.theme(), runtime.theme);
 
         let frame = runtime
             .tree
