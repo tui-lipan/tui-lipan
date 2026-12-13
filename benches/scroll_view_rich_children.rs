@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use criterion::{Criterion, SamplingMode, criterion_group, criterion_main};
-use tui_lipan::TestBackend;
+use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome, Wait};
 use tui_lipan::prelude::*;
+use tui_lipan::{ClockMode, TestBackend};
 
 const CHILD_COUNT: usize = 320;
 
@@ -16,6 +17,7 @@ struct ScrollViewRichChildrenBench;
 struct BenchState {
     offset: usize,
     messages: Vec<Arc<str>>,
+    revision: usize,
 }
 
 #[derive(Clone)]
@@ -31,6 +33,7 @@ impl Component for ScrollViewRichChildrenBench {
     fn create_state(&self, _props: &Self::Properties) -> Self::State {
         BenchState {
             offset: 0,
+            revision: 0,
             messages: build_rich_markdown_messages(CHILD_COUNT),
         }
     }
@@ -42,6 +45,17 @@ impl Component for ScrollViewRichChildrenBench {
                 Update::full()
             }
         }
+    }
+
+    fn on_key(&mut self, _: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        // Keep the active response near 20 KiB. Each frame has a unique tail
+        // so measurement cannot turn into a two-value cache hit after warmup.
+        let state = &mut ctx.state;
+        state.revision += 1;
+        let mut reply = state.messages[..64].join("\n\n");
+        reply.push_str(&format!("\n\nProcessing step {}", state.revision));
+        state.messages[CHILD_COUNT - 1] = reply.into();
+        KeyUpdate::handled(Update::render())
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
@@ -69,8 +83,12 @@ impl Component for ScrollViewRichChildrenBench {
                     .key(format!("msg-{i}"))
             });
 
-        ScrollView::new()
-            .offset(ctx.state.offset)
+        let transcript = if ctx.state.revision == 0 {
+            ScrollView::new().offset(ctx.state.offset)
+        } else {
+            ScrollView::new().scroll_to_bottom()
+        };
+        transcript
             .scrollbar(true)
             .gap(1)
             .padding(1)
@@ -169,6 +187,31 @@ fn bench_scroll_view_rich_children(c: &mut Criterion) {
                 .dispatch(BenchMsg::SetOffset(target))
                 .expect("bench dispatch should succeed");
             black_box(jump_backend.element());
+        });
+    });
+
+    let mut profile = HostProfile::new(
+        122,
+        38,
+        PixelSize {
+            width: 9,
+            height: 19,
+        },
+    );
+    profile.clock = ClockMode::Controlled;
+    let mut app = HostedApp::new(App::new(), ScrollViewRichChildrenBench, (), profile, ()).unwrap();
+    let present = |app: &mut HostedApp<ScrollViewRichChildrenBench>| {
+        assert_eq!(app.advance().unwrap(), Wait::Now);
+        let frame = app.frame().unwrap().expect("frame due");
+        let generation = black_box(&frame).generation;
+        app.presented(generation, PresentOutcome::Presented);
+    };
+    present(&mut app);
+    group.bench_function("hosted_streaming_reply", |b| {
+        b.iter(|| {
+            app.advance_clock(Duration::from_millis(32));
+            app.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(8), KeyMods::NONE)));
+            present(&mut app);
         });
     });
 
