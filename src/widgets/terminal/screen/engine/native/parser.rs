@@ -29,6 +29,18 @@ impl super::NativeEngine {
     }
 }
 
+// The shared lifecycle tap closes a prompt at CAN/SUB. Forward only
+// OSC 133 so cancelled commands cannot publish other partial payloads.
+struct CancelledOsc<'a, O>(&'a mut O);
+
+impl<O: EngineObserver> vte::Perform for CancelledOsc<'_, O> {
+    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+        if matches!(params, [b"133", ..]) {
+            self.0.osc(params);
+        }
+    }
+}
+
 impl BoundedParser {
     pub(super) fn advance_until_terminated(
         &mut self,
@@ -82,11 +94,8 @@ impl BoundedParser {
                 };
                 self.osc = None;
                 if matches!(end, 0x18 | 0x1a) && total <= MAX_OSC_BYTES {
-                    // The shared lifecycle tap closes a prompt at CAN/SUB.
-                    // Keep semantic observations in sync without dispatching
-                    // a partial title, clipboard write or terminal query.
                     p.print_pending();
-                    self.vt.advance(&mut p.semantic(), &bytes[..1]);
+                    self.vt.advance(&mut CancelledOsc(p.observer), &bytes[..1]);
                     p.anchor();
                     bytes = rest;
                     continue;
@@ -129,6 +138,43 @@ impl BoundedParser {
 mod tests {
     use super::MAX_OSC_BYTES;
     use crate::{TerminalEngineKind, TerminalScreen};
+
+    #[test]
+    fn cancelled_osc_only_preserves_the_prompt_lifecycle() {
+        for cancel in [0x18, 0x1a] {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+            s.process_bytes(b"\x1b]7;file:///original\x07\x1b]22;pointer\x07");
+            let cwd = s.semantic_state().cwd;
+            assert_eq!(
+                cwd.as_ref().and_then(|dir| dir.path_str()),
+                Some("/original")
+            );
+            s.drain_semantic_events();
+
+            for command in [
+                "22;?__current__",
+                "22;text",
+                "7;file:///partial",
+                "9;9;/partial",
+            ] {
+                s.process_bytes(format!("\x1b]{command}").as_bytes());
+                s.process_bytes(&[cancel]);
+                assert!(s.drain_responses().is_empty(), "{command}");
+                assert!(s.drain_semantic_events().is_empty(), "{command}");
+                assert_eq!(s.semantic_state().cwd, cwd);
+            }
+            s.process_bytes(b"\x1b]22;?__current__\x07");
+            assert_eq!(s.drain_responses(), [b"\x1b]22;pointer\x1b\\".to_vec()]);
+
+            s.process_bytes(b"\x1b]133;A");
+            s.process_bytes(&[cancel]);
+            assert_eq!(
+                s.semantic_state().command_phase,
+                crate::TerminalCommandPhase::Prompt
+            );
+            assert_eq!(s.semantic_marks().len(), 1);
+        }
+    }
 
     #[test]
     fn cancelled_and_overlong_osc_cannot_publish_partial_payloads() {
