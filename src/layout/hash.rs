@@ -256,9 +256,10 @@ mod tests {
         let base = DocumentView::new("hello world")
             .border(false)
             .scrollbar(false);
-        let mut themed = base.clone();
-        themed.doc_styles.heading_styles[0] = Style::new().fg(Color::rgb(12, 34, 56)).bold();
-        themed.doc_styles.list_item_style = Style::new().fg(Color::rgb(200, 100, 50));
+        let mut styles = crate::widgets::DocumentStyles::default();
+        styles.heading_styles[0] = Style::new().fg(Color::rgb(12, 34, 56)).bold();
+        styles.list_item_style = Style::new().fg(Color::rgb(200, 100, 50));
+        let themed = base.clone().doc_styles(styles);
 
         let a: Element = base.into();
         let b: Element = themed.into();

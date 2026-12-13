@@ -402,9 +402,12 @@ impl Cell {
 pub(crate) struct Buffer {
     pub area: Rect,
     content: Vec<Cell>,
-    // At most one run of identical single-column cells per row, relative
+    // At most one run of equally styled ASCII cells per row, relative
     // to the grid origin. An empty range makes no claim about the row.
     uniform: Vec<Range<u16>>,
+    // Hosted paints keep the exact bytes within each run. Bytes outside
+    // these ranges are stale and must never participate in comparison.
+    ascii: Vec<u8>,
     // Allocated only for protocol graphics, never compared as logical cell content.
     graphics: Vec<Vec<Output>>,
 }
@@ -416,8 +419,24 @@ impl PartialEq for Buffer {
 }
 
 impl Buffer {
-    pub(crate) fn uniform_run(&self, row: usize) -> Range<u16> {
-        self.uniform.get(row).cloned().unwrap_or_default()
+    /// Matching bytes and one style per run make the intersection either
+    /// entirely equal or entirely different. Otherwise compare full cells.
+    pub(crate) fn shared_run(&self, other: &Self, row: usize) -> Range<u16> {
+        debug_assert_eq!(self.area, other.area);
+        let (Some(a), Some(b)) = (self.uniform.get(row), other.uniform.get(row)) else {
+            return 0..0;
+        };
+        let shared = a.start.max(b.start)..a.end.min(b.end);
+        if shared.is_empty() {
+            return 0..0;
+        }
+        let base = row * usize::from(self.area.width);
+        let bytes = base + usize::from(shared.start)..base + usize::from(shared.end);
+        if self.ascii[bytes.clone()] == other.ascii[bytes] {
+            shared
+        } else {
+            0..0
+        }
     }
 
     /// Keep a known run in a neighboring pane when the write misses it.
@@ -434,15 +453,7 @@ impl Buffer {
     pub(super) fn track_uniform_rows(&mut self) {
         self.uniform.clear();
         self.uniform.resize(usize::from(self.area.height), 0..0);
-    }
-
-    fn record_padding(&mut self, area: Rect, len: usize) {
-        if let Some(run) = self.uniform.get_mut(usize::from(area.y - self.area.y))
-            && len > run.len()
-        {
-            let end = area.right() - self.area.x;
-            *run = end - len as u16..end;
-        }
+        self.ascii.resize(self.content.len(), b' ');
     }
 
     pub(crate) fn as_slice(&self) -> &[Cell] {
@@ -465,7 +476,7 @@ impl Buffer {
         self.content.fill_with(Cell::default);
     }
 
-    pub(super) fn reset_graphics(&mut self) {
+    pub(crate) fn reset_graphics(&mut self) {
         for row in &mut self.graphics {
             row.clear();
         }
@@ -474,7 +485,14 @@ impl Buffer {
     /// Initialize the remaining full rows except the interior that a
     /// bordered frame is about to replace. Fill across row boundaries.
     pub(super) fn fill_outside(&mut self, first: u16, interior: Rect, style: Style) {
-        self.fill_remaining(first, interior, || Cell::styled_ascii(b' ', style));
+        // Most viewport fills set just the background. Keep the other
+        // channels constant across the hot loop, as in reset_outside.
+        if style.fg.is_none() && style.underline_color.is_none() && style.add_modifier.is_empty() {
+            let bg = style.bg.unwrap_or(Color::Reset);
+            self.fill_remaining(first, interior, || Cell { bg, ..Cell::EMPTY });
+        } else {
+            self.fill_remaining(first, interior, || Cell::styled_ascii(b' ', style));
+        }
     }
 
     pub(super) fn reset_outside(&mut self, interior: Rect) {
@@ -698,7 +716,7 @@ impl Buffer {
                 && usize::from(run.start) < right
             {
                 // A custom glyph edit left of the run can consume its first
-                // columns. Resume beyond both the glyph and the blank run.
+                // columns. Resume beyond both the glyph and the ASCII run.
                 x = Self::normalize_until(row, 0, left, usize::from(run.start));
                 run.start = run.end.min(x as u16);
                 x = x.max(usize::from(run.end));
@@ -910,6 +928,10 @@ impl Buffer {
         self.clear_row_edges(area, area.y);
         let start = self.index_of(area.x, area.y);
         let mut tail = &mut self.content[start..start + usize::from(area.width)];
+        let mut tracked = self.uniform.get_mut(usize::from(area.y - self.area.y));
+        let mut extend_with_padding = false;
+        let mut x = area.x - self.area.x;
+        let row = start - usize::from(x);
         for span in spans {
             let bytes = span.content.as_bytes();
             debug_assert!(crate::utils::spans::is_printable_ascii(&span.content));
@@ -918,25 +940,35 @@ impl Buffer {
             for (cell, &byte) in run.iter_mut().zip(bytes) {
                 *cell = Cell::styled_ascii(byte, style);
             }
+            let end = x + run.len() as u16;
+            if let Some(longest) = tracked.as_deref_mut()
+                && !run.is_empty()
+            {
+                extend_with_padding = run.len() > longest.len() && style == base;
+                if run.len() > longest.len() {
+                    *longest = x..end;
+                    self.ascii[row + usize::from(x)..row + usize::from(end)]
+                        .copy_from_slice(&bytes[..run.len()]);
+                }
+            }
+            x = end;
             tail = rest;
             if tail.is_empty() {
-                // A terminal snapshot already includes its right padding.
-                if !self.uniform.is_empty() {
-                    let visible = &bytes[..run.len()];
-                    let chunks = visible
-                        .rchunks_exact(16)
-                        .take_while(|chunk| *chunk == [b' '; 16])
-                        .count();
-                    if chunks > 0 {
-                        self.record_padding(area, chunks * 16);
-                    }
-                }
-                return;
+                break;
             }
         }
-        let padding = tail.len();
         tail.fill_with(|| Cell::styled_ascii(b' ', base));
-        self.record_padding(area, padding);
+        if let Some(longest) = tracked
+            && !tail.is_empty()
+            && (extend_with_padding || tail.len() > longest.len())
+        {
+            let end = x + tail.len() as u16;
+            self.ascii[row + usize::from(x)..row + usize::from(end)].fill(b' ');
+            if !extend_with_padding {
+                longest.start = x;
+            }
+            longest.end = end;
+        }
     }
 
     pub(super) fn paint_blanks(&mut self, rect: Rect, style: Style, clear: bool) {
@@ -948,14 +980,15 @@ impl Buffer {
             if clear {
                 self.clear_row_edges(rect, y);
             }
+            let start = self.index_of(rect.x, y);
             if let Some(run) = self.uniform.get_mut(usize::from(y - self.area.y)) {
                 let left = rect.x - self.area.x;
                 let right = left + rect.width;
                 if rect.width >= run.end - run.start || (left < run.end && right > run.start) {
                     *run = left..right;
+                    self.ascii[start..start + usize::from(rect.width)].fill(b' ');
                 }
             }
-            let start = self.index_of(rect.x, y);
             let range = start..start + usize::from(rect.width);
             self.content[range].fill_with(|| Cell::styled_ascii(b' ', style));
         }
@@ -1021,13 +1054,13 @@ mod tests {
         let area = Rect::new(0, 0, 48, 1);
         let mut scratch = Buffer::empty(area);
         let mut host = Presentation::default();
-        let mut paint = |bg, edit: fn(&mut Buffer), expected: Option<Range<u16>>| {
+        let mut paint = |text: &str, bg, edit: fn(&mut Buffer), expected: Option<Range<u16>>| {
             scratch.reset();
             scratch.track_uniform_rows();
             scratch.replace_ascii_row(
                 Rect::new(2, 0, 36, 1),
                 Style::default().bg(bg),
-                [Span::raw("ab")],
+                [Span::raw(text)],
             );
             edit(&mut scratch);
             scratch.normalize(area);
@@ -1051,20 +1084,50 @@ mod tests {
             host.presented(generation, PresentOutcome::Presented)
                 .unwrap();
         };
-        paint(Color::Blue, |_| {}, None);
-        paint(Color::Blue, |b| b[(42, 0)].transparent = true, Some(42..43));
-        paint(Color::Blue, |b| b[(0, 0)].transparent = true, Some(0..43));
-        paint(Color::Red, |_| {}, Some(0..38));
+        paint("ab", Color::Blue, |_| {}, None);
+        paint(
+            "ab",
+            Color::Blue,
+            |b| b[(42, 0)].transparent = true,
+            Some(42..43),
+        );
+        paint(
+            "ab",
+            Color::Blue,
+            |b| b[(0, 0)].transparent = true,
+            Some(0..43),
+        );
+        paint("ab", Color::Red, |_| {}, Some(0..38));
         // A cell effect can widen the final letter into the first padding cell.
         paint(
+            "ab",
             Color::Red,
             |b| {
                 b[(3, 0)].set_symbol("界");
             },
             Some(3..5),
         );
-        paint(Color::Red, |_| {}, Some(3..5));
-        paint(Color::Red, |b| b[(15, 0)].transparent = true, Some(15..16));
+        paint("ab", Color::Red, |_| {}, Some(3..5));
+        paint(
+            "ab",
+            Color::Red,
+            |b| b[(15, 0)].transparent = true,
+            Some(15..16),
+        );
+
+        // The text and its padding can form a single styled run. Compare
+        // all bytes, including changes in the middle and at the right edge.
+        paint("ab", Color::Red, |_| {}, Some(15..16));
+        paint("abcdefghijklmnopqrstuv", Color::Red, |_| {}, Some(4..24));
+        paint("abcdefghijkXmnopqrstuv", Color::Red, |_| {}, Some(13..14));
+        paint("abcdefghijkXmnopqrstuv", Color::Blue, |_| {}, Some(2..38));
+        paint("abcdefghijkXmnopqrstu", Color::Blue, |_| {}, Some(23..24));
+        paint(
+            "abcdefghijkXmnopqrstu",
+            Color::Blue,
+            |b| b[(12, 0)].transparent = true,
+            Some(12..13),
+        );
     }
 
     #[test]

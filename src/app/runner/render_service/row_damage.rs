@@ -553,19 +553,19 @@ impl<B: Backend> PatchTarget for Terminal<B> {
 pub(super) fn paint_plan(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    mut snapshot: Option<&mut RetainedFrame>,
     frame_area: BufferRect,
     plan: &RowDamagePlan,
 ) -> std::io::Result<()> {
     for band in plan.bands(frame_area.height) {
-        patch_rows(terminal, ctx, snapshot, frame_area, band)?;
+        patch_rows(terminal, ctx, snapshot.as_deref_mut(), frame_area, band)?;
     }
     for &area in &plan.areas {
         let rows = area.top()..area.bottom();
-        if !patch_area(terminal, ctx, snapshot, area)? {
+        if !patch_area(terminal, ctx, snapshot.as_deref_mut(), area)? {
             // The new paint put a double-width glyph across the area's edge, so the rows
             // are painted whole instead.
-            patch_rows(terminal, ctx, snapshot, frame_area, rows)?;
+            patch_rows(terminal, ctx, snapshot.as_deref_mut(), frame_area, rows)?;
         }
     }
     Ok(())
@@ -578,7 +578,7 @@ pub(super) fn paint_plan(
 pub(super) fn patch_rows(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    snapshot: Option<&mut RetainedFrame>,
     frame_area: BufferRect,
     rows: std::ops::Range<u16>,
 ) -> std::io::Result<()> {
@@ -599,7 +599,7 @@ pub(super) fn patch_rows(
 pub(super) fn patch_area(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    snapshot: Option<&mut RetainedFrame>,
     area: BufferRect,
 ) -> std::io::Result<bool> {
     paint_and_send(terminal, ctx, snapshot, area, true)
@@ -607,12 +607,12 @@ pub(super) fn patch_area(
 
 /// Paint `area` and send what changed.
 ///
-/// Paint with the viewport's usual geometry, clearing only the destination.
-/// Keep scratch blank for the next draw, even when output fails.
+/// Only the destination is initialized. Both native and hosted scratch
+/// can hold stale cells from previous full draws or other patches.
 fn paint_and_send(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    snapshot: Option<&mut RetainedFrame>,
     area: BufferRect,
     check_edges: bool,
 ) -> std::io::Result<bool> {
@@ -622,17 +622,12 @@ fn paint_and_send(
 
     let splits = {
         let mut frame = terminal.scratch_frame();
-        // Unpainted cells must match a fresh draw, including the space after
-        // a glyph that used to occupy two columns.
-        frame.buffer_mut().clear(area);
-        // Then the opt-in root background, which `render` paints first and `render_regions` does
-        // not, because a region repaint has no root of its own to fill.
-        if let Some(background) = crate::render::common::current_render_screen_background() {
-            frame.render_widget(
-                crate::render::primitives::Block::default().style(background),
-                area,
-            );
-        }
+        // A region has no root fill of its own. Erase old glyphs and
+        // supply the viewport background in the same pass.
+        frame.begin_region(
+            area,
+            crate::render::common::current_render_screen_background().unwrap_or_default(),
+        );
         render_regions(
             &mut frame,
             ctx,
@@ -649,11 +644,15 @@ fn paint_and_send(
     };
 
     if !splits {
-        // Record each accepted patch before clearing the scratch cells it borrows.
         // On output failure the terminal invalidates and clears the whole scratch buffer.
-        snapshot.patch_area(terminal.send_patch(area)?, area);
+        let painted = terminal.send_patch(area)?;
+        if let Some(snapshot) = snapshot {
+            snapshot.patch_area(painted, area);
+        }
     }
-    terminal.scratch_frame().buffer_mut().clear(area);
+    // Protocol payloads can be large. Release them as soon as the patch
+    // has been sent, without visiting the logical cells a second time.
+    terminal.scratch_frame().buffer_mut().reset_graphics();
     Ok(!splits)
 }
 

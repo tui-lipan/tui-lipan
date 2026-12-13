@@ -369,7 +369,7 @@ impl<C: Component> AppRunner<C> {
                     tab_stop: text_area.tab_display_width as usize,
                     gutter_col_width: text_area.gutter_col_width,
                     gutter_gap: text_area.gutter_gap,
-                    logical_lines_count: text_area.logical_lines_count,
+                    logical_lines_count: text_area.geometry.total_logical_lines,
                 },
                 read_only: text_area.read_only,
                 sentinel: sentinel_info,

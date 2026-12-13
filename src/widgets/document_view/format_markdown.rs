@@ -254,6 +254,8 @@ impl ContentFormatter for MarkdownFormatter {
         self.soft_break_as_space.hash(&mut h);
         self.spacing.hash(&mut h);
         self.render_diagrams.hash(&mut h);
+        // A non-default field switches off all inherited styles in format().
+        (self.styles == DocumentStyles::default()).hash(&mut h);
         self.styles.heading_styles.hash(&mut h);
         self.styles.code_inline_style.hash(&mut h);
         self.styles.code_block_style.hash(&mut h);

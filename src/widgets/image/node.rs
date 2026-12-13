@@ -1,6 +1,4 @@
 use std::cell::RefCell;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,12 +13,6 @@ use crate::core::node::WidgetNode;
 use crate::style::{Length, Style};
 
 use super::{Image, ImageFit, ImagePlayback, ImageProtocol, ImageRepeat, ImageSource};
-
-pub(crate) fn source_hash(source: &ImageSource) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    source.hash(&mut hasher);
-    hasher.finish()
-}
 
 const MIN_ANIMATION_DELAY_MS: u32 = 16;
 
@@ -537,7 +529,7 @@ impl WidgetNode for ImageNode {}
 impl From<Image> for ImageNode {
     fn from(value: Image) -> Self {
         Self {
-            source_hash: source_hash(&value.source),
+            source_hash: super::layout::source_hash(&value.source),
             source: value.source,
             style: value.style,
             width: value.width,

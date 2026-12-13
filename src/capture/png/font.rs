@@ -3,12 +3,11 @@
 //! Glyphs are read on demand from system fonts through `ttf-parser` and rasterized one at a time,
 //! so a capture pays only for the characters it draws. Characters the preferred monospace fonts
 //! lack are found by searching every installed face, which is how CJK text and emoji get drawn.
-//! Everything a renderer learns is kept for the life of the process: the first capture pays for
-//! the font scan, later ones reuse its choices and rendered glyphs.
+//! Captures share the system font catalog and keep a bounded set of warm renderers.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use fontdb::{Database, Family, ID, Query, Source, Style};
@@ -18,6 +17,7 @@ use unicode_width::UnicodeWidthChar;
 
 use super::{CellPixels, Rgb8, blend_rgb, bold_offset};
 use crate::capture::PngOptions;
+use crate::capture::image_layer::{sample_pixels, source_span};
 
 /// Monospace families tried in order before any coverage search.
 const PREFERRED_FAMILIES: [&str; 9] = [
@@ -44,8 +44,7 @@ const EMOJI_PRESENTATION: char = '\u{fe0f}';
 
 /// Renderers by font choice, shared by every capture in the process.
 ///
-/// Encoding holds the lock for the whole frame, so concurrent PNG encodes that use fonts run one
-/// at a time.
+/// Only rasterization holds the lock. PNG compression happens after it is released.
 static RENDERERS: Mutex<Vec<(FontKey, Option<FontRenderer>)>> = Mutex::new(Vec::new());
 
 /// Run `render` with the renderer for `options`' font choice, or with `None` when this system
@@ -133,7 +132,7 @@ struct OutlineSize {
 }
 
 pub(super) struct FontRenderer {
-    db: Database,
+    db: Arc<Database>,
     /// Faces tried first, in order: the explicit font file, the requested family, then the
     /// preferred monospace families.
     chain: Vec<ID>,
@@ -141,19 +140,30 @@ pub(super) struct FontRenderer {
     found: Vec<ID>,
     /// Every face in the order a coverage search tries them, built on the first search.
     candidates: Option<Vec<ID>>,
+    marks: HashMap<(ID, char), Option<GlyphId>>,
     sources: HashMap<(char, bool), Option<GlyphSource>>,
     glyphs: HashMap<(ID, GlyphId, OutlineSize), Option<Arc<Coverage>>>,
     images: HashMap<(ID, GlyphId, u32, u32), Option<Arc<RgbaImage>>>,
 }
 
+fn load_system_fonts(mut db: Database) -> Arc<Database> {
+    db.load_system_fonts();
+    Arc::new(db)
+}
+
+static SYSTEM_FONTS: LazyLock<Arc<Database>> = LazyLock::new(|| load_system_fonts(Database::new()));
+
 impl FontRenderer {
     fn new(key: &FontKey) -> Option<Self> {
-        let mut db = Database::new();
         let mut chain = Vec::new();
-        if let Some(bytes) = key.path.as_ref().and_then(|path| std::fs::read(path).ok()) {
+        let db = if let Some(bytes) = key.path.as_ref().and_then(|path| std::fs::read(path).ok()) {
+            // Keep explicit fonts first in family queries and local to this renderer.
+            let mut db = Database::new();
             chain.extend(db.load_font_source(Source::Binary(Arc::new(bytes))));
-        }
-        db.load_system_fonts();
+            load_system_fonts(db)
+        } else {
+            Arc::clone(&SYSTEM_FONTS)
+        };
         if db.is_empty() {
             return None;
         }
@@ -170,6 +180,7 @@ impl FontRenderer {
             chain,
             found: Vec::new(),
             candidates: None,
+            marks: HashMap::new(),
             sources: HashMap::new(),
             glyphs: HashMap::new(),
             images: HashMap::new(),
@@ -243,7 +254,14 @@ impl FontRenderer {
             if is_variation_selector(mark) || mark.width() != Some(0) {
                 continue;
             }
-            let in_base_face = self.probe(face, mark).outline.map(|g| (face, g));
+            if self.marks.len() == MAX_GLYPHS {
+                self.marks.clear();
+            }
+            let in_base_face = self
+                .marks
+                .entry((face, mark))
+                .or_insert_with(|| Self::probe(&self.db, face, mark).outline)
+                .map(|glyph| (face, glyph));
             let Some((mark_face, mark_glyph)) =
                 in_base_face.or_else(|| match self.source(mark, false)? {
                     GlyphSource::Outline(face, glyph) => Some((face, glyph)),
@@ -337,33 +355,28 @@ impl FontRenderer {
     }
 
     fn find_source(&mut self, ch: char, prefer_image: bool) -> Option<GlyphSource> {
-        let known: Vec<ID> = self.chain.iter().chain(&self.found).copied().collect();
-        let probes: Vec<_> = known.iter().map(|&id| (id, self.probe(id, ch))).collect();
-        let pick = |image: bool| {
-            probes
-                .iter()
-                .find_map(|&(id, probe)| probe.source(id, image))
-        };
-        let known_source = pick(prefer_image).or_else(|| pick(!prefer_image));
-        if let Some(source) = known_source
-            && (!prefer_image || matches!(source, GlyphSource::Image(..)))
-        {
-            return Some(source);
+        let mut fallback = None;
+        for &id in self.chain.iter().chain(&self.found) {
+            let probe = Self::probe(&self.db, id, ch);
+            if let Some(source) = probe.source(id, prefer_image) {
+                return Some(source);
+            }
+            if fallback.is_none() {
+                fallback = probe.source(id, !prefer_image);
+            }
+        }
+        // A known bitmap suffices for text. For emoji, keep looking for a color
+        // image before settling for an outline.
+        if !prefer_image && fallback.is_some() {
+            return fallback;
         }
 
-        // Search the rest, stopping at the first face with the preferred kind and keeping the
-        // first of the other kind in case none has it.
         let candidates = self
             .candidates
             .get_or_insert_with(|| candidate_order(&self.db));
-        let candidates: Vec<ID> = candidates
-            .iter()
-            .copied()
-            .filter(|id| !known.contains(id))
-            .collect();
-        let mut fallback = known_source;
-        for id in candidates {
-            let probe = self.probe(id, ch);
+        let known = |id| self.chain.contains(id) || self.found.contains(id);
+        for &id in candidates.iter().filter(|id| !known(id)) {
+            let probe = Self::probe(&self.db, id, ch);
             if let Some(source) = probe.source(id, prefer_image) {
                 self.found.push(id);
                 return Some(source);
@@ -373,7 +386,7 @@ impl FontRenderer {
             }
         }
         if let Some(GlyphSource::Outline(id, _) | GlyphSource::Image(id, _)) = fallback
-            && !known.contains(&id)
+            && !known(&id)
         {
             self.found.push(id);
         }
@@ -381,28 +394,27 @@ impl FontRenderer {
     }
 
     /// The glyph `ch` has in face `id`, as an outline and as a color image.
-    fn probe(&self, id: ID, ch: char) -> Probe {
-        self.db
-            .with_face_data(id, |data, index| {
-                let face = Face::parse(data, index).ok()?;
-                let glyph = face.glyph_index(ch)?;
-                // OpenType head.flags bit 14 marks range placeholders, not actual coverage.
-                // Caching such a face after a missing icon would mask later fallback fonts.
-                let head = face.raw_face().table(Tag::from_bytes(b"head"))?;
-                let flags = u16::from_be_bytes(head.get(16..18)?.try_into().ok()?);
-                if flags & (1 << 14) != 0 {
-                    return None;
-                }
-                Some(Probe {
-                    outline: face.outline_glyph(glyph, &mut NoOutline).map(|_| glyph),
-                    image: face
-                        .glyph_raster_image(glyph, u16::MAX)
-                        .filter(|picture| picture.format == RasterImageFormat::PNG)
-                        .map(|_| glyph),
-                })
+    fn probe(db: &Database, id: ID, ch: char) -> Probe {
+        db.with_face_data(id, |data, index| {
+            let face = Face::parse(data, index).ok()?;
+            let glyph = face.glyph_index(ch)?;
+            // OpenType head.flags bit 14 marks range placeholders, not actual coverage.
+            // Caching such a face after a missing icon would mask later fallback fonts.
+            let head = face.raw_face().table(Tag::from_bytes(b"head"))?;
+            let flags = u16::from_be_bytes(head.get(16..18)?.try_into().ok()?);
+            if flags & (1 << 14) != 0 {
+                return None;
+            }
+            Some(Probe {
+                outline: face.outline_glyph(glyph, &mut NoOutline).map(|_| glyph),
+                image: face
+                    .glyph_raster_image(glyph, u16::MAX)
+                    .filter(|picture| picture.format == RasterImageFormat::PNG)
+                    .map(|_| glyph),
             })
-            .flatten()
-            .unwrap_or_default()
+        })
+        .flatten()
+        .unwrap_or_default()
     }
 
     fn outline_unfitted(&mut self, face: ID, glyph: GlyphId, pixels: u32) -> Option<Arc<Coverage>> {
@@ -519,22 +531,22 @@ fn decode_png(data: &[u8]) -> Option<RgbaImage> {
     let mut reader = decoder.read_info().ok()?;
     let mut buffer = vec![0; reader.output_buffer_size()?];
     let frame = reader.next_frame(&mut buffer).ok()?;
-    let pixels = &buffer[..frame.buffer_size()];
+    buffer.truncate(frame.buffer_size());
     let rgba: Vec<u8> = match frame.color_type {
-        png::ColorType::Rgba => pixels.to_vec(),
-        png::ColorType::Rgb => pixels
+        png::ColorType::Rgba => buffer,
+        png::ColorType::Rgb => buffer
             .as_chunks::<3>()
             .0
             .iter()
             .flat_map(|&[r, g, b]| [r, g, b, 255])
             .collect(),
-        png::ColorType::GrayscaleAlpha => pixels
+        png::ColorType::GrayscaleAlpha => buffer
             .as_chunks::<2>()
             .0
             .iter()
             .flat_map(|&[v, a]| [v, v, v, a])
             .collect(),
-        png::ColorType::Grayscale => pixels.iter().flat_map(|&v| [v, v, v, 255]).collect(),
+        png::ColorType::Grayscale => buffer.iter().flat_map(|&v| [v, v, v, 255]).collect(),
         png::ColorType::Indexed => return None,
     };
     RgbaImage::from_raw(frame.width, frame.height, rgba)
@@ -552,34 +564,10 @@ fn fit_image(picture: &RgbaImage, width: u32, height: u32) -> RgbaImage {
     let scale = (width as f32 / source_width as f32).min(height as f32 / source_height as f32);
     let fitted_width = ((source_width as f32 * scale).round() as u32).clamp(1, width.max(1));
     let fitted_height = ((source_height as f32 * scale).round() as u32).clamp(1, height.max(1));
-    let span = |index: u32, fitted: u32, source: u32| {
-        let start = index * source / fitted;
-        start..((index + 1) * source / fitted).max(start + 1)
-    };
     RgbaImage::from_fn(fitted_width, fitted_height, |x, y| {
-        let mut sums = [0_u64; 4];
-        let mut count = 0_u64;
-        for sy in span(y, fitted_height, source_height) {
-            for sx in span(x, fitted_width, source_width) {
-                let [r, g, b, a] = picture.get_pixel(sx, sy).0;
-                let a = u64::from(a);
-                sums[0] += u64::from(r) * a;
-                sums[1] += u64::from(g) * a;
-                sums[2] += u64::from(b) * a;
-                sums[3] += a;
-                count += 1;
-            }
-        }
-        if sums[3] == 0 {
-            return Rgba([0, 0, 0, 0]);
-        }
-        let channel = |sum: u64| (sum / sums[3]) as u8;
-        Rgba([
-            channel(sums[0]),
-            channel(sums[1]),
-            channel(sums[2]),
-            (sums[3] / count) as u8,
-        ])
+        let x = source_span(x, x + 1, fitted_width, source_width);
+        let y = source_span(y, y + 1, fitted_height, source_height);
+        Rgba(sample_pixels(picture.as_raw(), source_width, x, y))
     })
 }
 

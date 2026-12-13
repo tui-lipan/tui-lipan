@@ -369,27 +369,21 @@ pub(super) fn try_recv_channel(
 }
 
 impl<C: Component> AppRunner<C> {
-    fn refresh_host_terminal_colors(
-        &mut self,
-        request_repaint: bool,
-        platform_input: Option<&PlatformInputCoordinator>,
-    ) -> bool {
+    fn refresh_host_terminal_colors(&mut self, platform_input: &PlatformInputCoordinator) -> bool {
         if !self.host_terminal_color_refresh_enabled() {
             return false;
         }
 
         let previous = self.core.ctx.host_terminal_colors();
-        if let Some(platform_input) = platform_input {
-            match platform_input.request_host_colors(previous) {
-                Ok(true) => return false,
-                Ok(false) => {}
-                Err(err) => {
-                    crate::debug::internal_log!(
-                        "[tui-lipan] host color refresh request failed (non-fatal): {}",
-                        err
-                    );
-                    return false;
-                }
+        match platform_input.request_host_colors(previous) {
+            Ok(true) => return false,
+            Ok(false) => {}
+            Err(err) => {
+                crate::debug::internal_log!(
+                    "[tui-lipan] host color refresh request failed (non-fatal): {}",
+                    err
+                );
+                return false;
             }
         }
 
@@ -397,7 +391,7 @@ impl<C: Component> AppRunner<C> {
             return false;
         };
 
-        self.apply_host_terminal_colors(colors, request_repaint)
+        self.apply_host_terminal_colors(colors, true)
     }
 
     /// Run the application event loop.
@@ -447,10 +441,11 @@ impl<C: Component> AppRunner<C> {
         }));
 
         let result = (|| -> Result<()> {
-            let (mut terminal, guard) = TerminalGuard::enter(
+            let (mut terminal, guard, colors) = TerminalGuard::enter(
                 self.surface.mode(),
                 self.mouse_enabled,
                 self.require_utf8,
+                self.host_terminal_color_refresh_enabled(),
                 panic_keyboard_enhancement.as_ref(),
             )?;
             self.core
@@ -476,7 +471,9 @@ impl<C: Component> AppRunner<C> {
                 !self.surface.mode().is_inline(),
                 &self.core.command_wake,
             );
-            self.refresh_host_terminal_colors(false, None);
+            if let Some(colors) = colors {
+                self.apply_host_terminal_colors(colors, false);
+            }
             let outbox = terminal_services::Outbox::default();
             let services = self
                 .terminal_host_services
@@ -736,7 +733,7 @@ impl<C: Component> AppRunner<C> {
                 } else {
                     host_color_refresh_quiet_until = None;
                     if self.take_host_terminal_color_refresh_request() {
-                        self.refresh_host_terminal_colors(true, Some(&platform_input))
+                        self.refresh_host_terminal_colors(&platform_input)
                     } else {
                         false
                     }

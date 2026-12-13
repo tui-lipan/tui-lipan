@@ -14,8 +14,12 @@ Each enhancement needs a cell fallback that works in text capture.
   glyphs inside a row. Damage covers the old and new glyphs in full.
 - Logical equality includes coverage, colors, attributes, underline shape and hyperlinks.
   An encoder may omit changes that its destination cannot show.
-- Invalidation selects what to paint. Compare the result against retained cells to find logical
-  damage. Track cursor, surface geometry and images separately. An output scroll changes the
+- Invalidation selects what to paint. Hosted surfaces compare the result against retained
+  cells to find logical row damage. The native terminal already compares output while
+  writing the frame. The runner shares that completed grid as its read-only snapshot and
+  releases it before the next write, so patches can update the grid in place. The snapshot
+  includes logical changes such as link targets even when no terminal bytes changed.
+- Track cursor, surface geometry and images separately. An output scroll changes the
   expected terminal contents only for the transaction that sent it.
 - Publish damage until the host reports success for its generation. On a lost frame repaint in
   full. A terminal frame succeeds after a successful, undiscarded flush, including its graphics.

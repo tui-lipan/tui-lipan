@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use syntect::easy::HighlightLines;
 use syntect::highlighting::ScopeSelectors;
 use syntect::highlighting::{
     Color as SyntectColor, FontStyle, StyleModifier, Theme as SyntectTheme, ThemeItem, ThemeSet,
@@ -20,6 +19,10 @@ use rustc_hash::FxHasher;
 
 use crate::style::{Color, DocumentPalette, Paint, Span, Style, SyntaxPalette, Theme as AppTheme};
 use crate::{Error, Result};
+
+mod incremental;
+use incremental::Parser;
+pub(super) use incremental::{EditorCache, stash_recent};
 
 use super::{TextAreaColorInput, TextAreaColorLines, TextAreaColorStrategy};
 
@@ -128,6 +131,7 @@ impl SyntectStrategy {
     /// Set the default theme name used when TextArea doesn't specify one.
     pub fn default_theme(mut self, theme: impl Into<Arc<str>>) -> Self {
         self.default_theme = theme.into();
+        self.cached_key.set(None);
         self
     }
 
@@ -136,6 +140,7 @@ impl SyntectStrategy {
     /// Default is `false` to keep TextArea background styling.
     pub fn use_background(mut self, enabled: bool) -> Self {
         self.use_background = enabled;
+        self.cached_key.set(None);
         self
     }
 
@@ -196,6 +201,7 @@ impl SyntectStrategy {
         let name = name.into();
         let theme = load_theme_from_bytes(name.as_ref(), bytes.as_ref())?;
         self.custom_themes.insert(name.to_string(), Rc::new(theme));
+        self.cached_key.set(None);
         Ok(self)
     }
 
@@ -332,93 +338,10 @@ impl TextAreaColorStrategy for SyntectStrategy {
         let Some(theme) = self.resolve_theme(input) else {
             return plain_lines(input.value);
         };
-        let mut highlighter = HighlightLines::new(syntax, theme.as_ref());
-        let is_markdown = is_markdown_syntax(syntax);
-        let is_rust = is_rust_syntax(syntax);
-
-        let mut lines = Vec::new();
-        let mut fence: Option<FenceState<'_>> = None;
-        for line in LinesWithEndings::from(input.value) {
-            let trimmed_line = line.trim_end_matches('\n');
-
-            // Markdown-aware fenced-block handling: the bundled markdown syntax
-            // does not embed inner languages, so tokenise fenced content with a
-            // separately-resolved syntax when a recognised language tag is
-            // present.
-            if is_markdown {
-                match fence.as_mut() {
-                    Some(state) => {
-                        if is_fence_close(trimmed_line, state.ch, state.count) {
-                            lines.push(tokenize_outer(
-                                &mut highlighter,
-                                line,
-                                &self.syntax_set,
-                                |s| self.syntect_style(s),
-                            ));
-                            fence = None;
-                            continue;
-                        }
-                        if let Some(inner) = state.inner.as_mut() {
-                            // Keep outer highlighter state consistent.
-                            let _ = highlighter.highlight_line(line, &self.syntax_set);
-                            let mut spans = tokenize_outer(inner, line, &self.syntax_set, |s| {
-                                self.syntect_style(s)
-                            });
-                            if state.inner_is_rust
-                                && let Some(palette) = self.effective_syntax_palette()
-                            {
-                                apply_rust_semantic_fallbacks(
-                                    &mut spans,
-                                    palette,
-                                    plain_fg_from_theme(theme.as_ref()),
-                                );
-                            }
-                            lines.push(spans);
-                            continue;
-                        }
-                        // No inner language resolved - fall through to the
-                        // outer markdown pass.
-                    }
-                    None => {
-                        if let Some((ch, count, lang)) = parse_fence_open(trimmed_line) {
-                            let inner_syntax = lang.and_then(|l| {
-                                self.syntax_set
-                                    .find_syntax_by_token(&l)
-                                    .or_else(|| self.syntax_set.find_syntax_by_name(&l))
-                            });
-                            let inner_is_rust = inner_syntax.is_some_and(is_rust_syntax);
-                            let inner =
-                                inner_syntax.map(|syn| HighlightLines::new(syn, theme.as_ref()));
-                            lines.push(tokenize_outer(
-                                &mut highlighter,
-                                line,
-                                &self.syntax_set,
-                                |s| self.syntect_style(s),
-                            ));
-                            fence = Some(FenceState {
-                                ch,
-                                count,
-                                inner,
-                                inner_is_rust,
-                            });
-                            continue;
-                        }
-                    }
-                }
-            }
-
-            let mut spans = tokenize_outer(&mut highlighter, line, &self.syntax_set, |s| {
-                self.syntect_style(s)
-            });
-            if is_rust && let Some(palette) = self.effective_syntax_palette() {
-                apply_rust_semantic_fallbacks(
-                    &mut spans,
-                    palette,
-                    plain_fg_from_theme(theme.as_ref()),
-                );
-            }
-            lines.push(spans);
-        }
+        let mut parser = Parser::new(self, syntax, &theme);
+        let mut lines: TextAreaColorLines = LinesWithEndings::from(input.value)
+            .map(|line| parser.line(line))
+            .collect();
 
         if input.value.ends_with('\n') {
             lines.push(vec![Span::new("")]);
@@ -911,20 +834,6 @@ fn plain_lines(value: &str) -> TextAreaColorLines {
         .collect()
 }
 
-/// State tracked while traversing a markdown fenced code block.
-struct FenceState<'a> {
-    /// Fence delimiter character - `` ` `` or `~`.
-    ch: char,
-    /// Number of leading delimiter characters on the opening fence (≥ 3).
-    count: usize,
-    /// Inner-language highlighter, when the info string resolved to a syntax.
-    /// `None` means the info string was missing or unrecognised - inner lines
-    /// fall back to the outer markdown pass.
-    inner: Option<HighlightLines<'a>>,
-    /// Whether `inner` tokenises Rust code.
-    inner_is_rust: bool,
-}
-
 fn is_markdown_syntax(syntax: &SyntaxReference) -> bool {
     let scope = syntax.scope.build_string();
     scope.starts_with("text.html.markdown") || scope == "text.html.multimarkdown"
@@ -1341,30 +1250,6 @@ fn is_fence_close(line: &str, ch: char, open_count: usize) -> bool {
         return false;
     }
     stripped.len() >= open_count
-}
-
-fn tokenize_outer(
-    highlighter: &mut HighlightLines<'_>,
-    line: &str,
-    syntax_set: &SyntaxSet,
-    convert: impl Fn(syntect::highlighting::Style) -> Style,
-) -> Vec<Span> {
-    match highlighter.highlight_line(line, syntax_set) {
-        Ok(ranges) => {
-            let mut spans: Vec<Span> = ranges
-                .into_iter()
-                .map(|(style, text)| Span::new(text).style(convert(style)))
-                .collect();
-            if line.ends_with('\n') {
-                strip_trailing_newline(&mut spans);
-            }
-            spans
-        }
-        Err(_) => {
-            let text = line.strip_suffix('\n').unwrap_or(line);
-            vec![Span::new(text)]
-        }
-    }
 }
 
 fn strip_trailing_newline(spans: &mut Vec<Span>) {

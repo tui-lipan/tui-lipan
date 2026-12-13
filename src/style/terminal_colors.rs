@@ -237,7 +237,7 @@ pub fn query_host_colors() -> Option<HostTerminalColors> {
 /// pending palette reports echo onto the primary screen before the application enters its
 /// alternate screen, where they stay hidden until exit.
 #[cfg(unix)]
-fn host_color_query_settled(response: &[u8]) -> bool {
+pub(crate) fn host_color_query_settled(response: &[u8]) -> bool {
     scan_host_capabilities(response).is_some()
 }
 

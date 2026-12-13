@@ -91,6 +91,8 @@ enum BenchMsg {
 }
 
 struct BenchState {
+    #[cfg(feature = "syntax-syntect")]
+    language: Option<&'static str>,
     value: Arc<str>,
     cursor: usize,
     wrap: bool,
@@ -102,6 +104,8 @@ impl Default for BenchState {
     fn default() -> Self {
         let data = build_dataset(4);
         Self {
+            #[cfg(feature = "syntax-syntect")]
+            language: None,
             value: data.value,
             cursor: 0,
             wrap: true,
@@ -137,6 +141,15 @@ impl Component for BenchTextArea {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
+        #[cfg(feature = "syntax-syntect")]
+        if let Some(language) = ctx.state.language {
+            return TextArea::new(ctx.state.value.clone())
+                .line_numbers(true)
+                .wrap(false)
+                .language(language)
+                .color_strategy(SyntectStrategy::default())
+                .into();
+        }
         TextArea::new(ctx.state.value.clone())
             .cursor(ctx.state.cursor)
             .wrap(ctx.state.wrap)
@@ -261,6 +274,24 @@ fn bench_text_area_reconcile(c: &mut Criterion) {
         });
     });
 
+    // A hard line end may need an extra cell for the caret. Exercise both
+    // short and full rows on a document whose wrapping is already cached.
+    let mut ends = TestBackend::new(BenchTextArea);
+    let source = include_str!("../docs/widgets/input.md");
+    ends.state_mut().value = Arc::from(source);
+    ends.state_mut().sentinels.clear();
+    ends.state_mut().images.clear();
+    ends.state_mut().wrap = true;
+    ends.render();
+    let mut offsets = source.match_indices('\n').step_by(5).cycle();
+    group.bench_function("cursor_at_line_ends", |b| {
+        b.iter(|| {
+            let (cursor, _) = offsets.next().expect("fixture has line endings");
+            ends.dispatch(BenchMsg::Cursor(cursor)).unwrap();
+            black_box(ends.element());
+        });
+    });
+
     let mut wrap_enabled = false;
     group.bench_function("wrap_on_large_multiline_value", |b| {
         b.iter(|| {
@@ -271,6 +302,74 @@ fn bench_text_area_reconcile(c: &mut Criterion) {
             black_box(wrap_backend.element());
         });
     });
+
+    #[cfg(feature = "syntax-syntect")]
+    for (lang, source) in [
+        ("rs", include_str!("../src/widgets/text_area/layout.rs")),
+        ("md", include_str!("../docs/text-editing.md")),
+    ] {
+        let mut backend = TestBackend::new(BenchTextArea);
+        backend.state_mut().language = Some(lang);
+        backend.state_mut().value = Arc::from(source);
+        backend.render();
+        let middle = source
+            .match_indices('\n')
+            .nth(source.lines().count() / 2)
+            .unwrap()
+            .0;
+        let mut edit = 0;
+        group.bench_function(format!("syntax_edit/{lang}"), |b| {
+            b.iter_batched(
+                || {
+                    // Distinct revisions prevent exact whole-value cache hits.
+                    edit += 1;
+                    let mut value = source.to_owned();
+                    value.insert_str(middle, &format!(" // edit {edit}"));
+                    BenchMsg::Value(value.into())
+                },
+                |msg| {
+                    backend
+                        .dispatch(msg)
+                        .expect("bench dispatch should succeed");
+                    black_box(backend.element());
+                },
+                criterion::BatchSize::LargeInput,
+            );
+        });
+    }
+
+    // Tab switching: alternate between two documents in one editor.
+    #[cfg(feature = "syntax-syntect")]
+    for (lang, first, second) in [
+        (
+            "rs",
+            include_str!("../src/widgets/text_area/layout.rs"),
+            include_str!("../src/widgets/text_area/reconcile.rs"),
+        ),
+        (
+            "md",
+            include_str!("../docs/text-editing.md"),
+            include_str!("../docs/perf.md"),
+        ),
+    ] {
+        let mut backend = TestBackend::new(BenchTextArea);
+        backend.state_mut().language = Some(lang);
+        let docs = [Arc::<str>::from(first), Arc::<str>::from(second)];
+        for doc in &docs {
+            backend.state_mut().value = doc.clone();
+            backend.render();
+        }
+        let mut current = 0;
+        group.bench_function(format!("syntax_switch/{lang}"), |b| {
+            b.iter(|| {
+                current ^= 1;
+                backend
+                    .dispatch(BenchMsg::Value(docs[current].clone()))
+                    .expect("bench dispatch should succeed");
+                black_box(backend.element());
+            });
+        });
+    }
 
     group.finish();
 }
