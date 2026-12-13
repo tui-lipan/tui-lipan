@@ -466,16 +466,7 @@ impl State {
     }
 
     pub(super) fn save(&mut self) {
-        let s = &mut self.screen;
-        s.saved = SavedCursor {
-            x: s.grid.x,
-            y: s.grid.y,
-            cols: s.grid.cols,
-            wrapped: s.grid.pending_wrap,
-            pen: s.pen.clone(),
-            charset: s.charset,
-            charsets: s.charsets,
-        };
+        self.screen.save();
     }
     pub(super) fn restore(&mut self) {
         let s = &mut self.screen;

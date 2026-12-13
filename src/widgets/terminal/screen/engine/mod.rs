@@ -307,6 +307,9 @@ pub(super) struct CursorTemplate<L> {
 /// VT state needed to resume editing after the last row is repainted.
 pub(super) struct ReplayState<L> {
     pub(super) saved: Option<ReplayPosition<L>>,
+    /// Mode 47 or 1047 entered the alternate screen without DECSC, so the
+    /// primary saved cursor can differ from the primary cursor.
+    pub(super) alt_keeps_saved: bool,
     pub(super) pending_wrap: bool,
     pub(super) insert: bool,
     pub(super) newline: bool,

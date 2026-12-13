@@ -655,6 +655,11 @@ mod tests {
             ("ab中\x1b7\x1b[3;2H", "\x1b8!"),
             ("abcd\x1b[?1049h\x1b[H0123", "\x1b[?1049l!"),
             ("abcd\x1b[?1049h\x1b[H0123", "!"),
+            (
+                "\x1b[2;3H\x1b[1m\x1b7\x1b[0m\x1b[4;2H\x1b[?47hx",
+                "\x1b[?47l\x1b8!",
+            ),
+            ("\x1b[2;3H\x1b7\x1b[4;2H\x1b[?47hx", "\x1b[?1049l!"),
         ] {
             let mut original = new();
             original.process_bytes(setup.as_bytes());
@@ -684,6 +689,38 @@ mod tests {
                     "{setup:?} {input:?}"
                 );
             }
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_replay_keeps_the_saved_cursor_across_later_resizes() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        for (setup, next) in [
+            ("\x1b[2;15H\x1b7\x1b[H", "\x1b8!"),
+            ("\x1b[2;1Habcdefghijklmn\x1b[?1049h", "\x1b[?1049l\x1b8!"),
+        ] {
+            let mut original = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 20, 20);
+            original.process_bytes(setup.as_bytes());
+            original.resize(4, 10);
+            let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 10, 20);
+            restored.process_bytes(&original.export_replay_bytes());
+            for screen in [&mut original, &mut restored] {
+                screen.resize(4, 20);
+                screen.process_bytes(next.as_bytes());
+            }
+            let (before, after) = (original.render_snapshot(), restored.render_snapshot());
+            assert_eq!(
+                (after.cursor_row, after.cursor_col),
+                (before.cursor_row, before.cursor_col),
+                "{setup:?}"
+            );
+            assert_eq!(
+                restored.text_lines(0, restored.total_text_lines()),
+                original.text_lines(0, original.total_text_lines()),
+                "{setup:?}"
+            );
         }
     }
 }

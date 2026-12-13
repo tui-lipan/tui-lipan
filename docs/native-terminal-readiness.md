@@ -166,7 +166,10 @@ mode, alternate buffers, scrolling margins and grapheme widths.
 
 The [DEC saved cursor](https://vt100.net/docs/vt510-rm/DECSC.html) and
 [cursor restore](https://vt100.net/docs/vt510-rm/DECRC.html) can have
-different positions and pens. Compare the state restored by a replay
+different positions and pens. A replay cannot place a saved cursor
+outside the grid, so Native clamps it on resize as xterm and Alacritty
+do. Modes 47 and 1047 keep the primary saved cursor, so the replay enters
+the alternate buffer with 47. Compare the state restored by a replay
 across producers. Check exact replay bytes when comparing different
 input partitions on the same engine. Native can restore a pending
 advance by printing a margin glyph again. A custom backtab target or a
