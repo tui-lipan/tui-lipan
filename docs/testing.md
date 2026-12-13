@@ -984,6 +984,9 @@ Use `scripts/capture-terminal-corpus --check` for stream size and privacy checks
 also run by `./scripts/check-format`. Recording new program streams requires the
 programs named by the capture script and must be reviewed before blessing.
 
+See [Native terminal readiness](native-terminal-readiness.md) for the malformed-input
+sweep, comparison rules and proposed criteria for a change of default.
+
 With `terminal-native`, `terminal_corpus_native` compares the Rust engine with the
 Alacritty goldens and checks seeded splits. Use
 `TUI_LIPAN_TEST_ENGINE=native cargo test --all-features --lib` to run the library
