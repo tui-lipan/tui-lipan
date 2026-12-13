@@ -505,14 +505,18 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                     right_lines.push(separator.clone());
                     unified_lines.push(separator);
                 }
-                old_ln_opt = old_start;
-                new_ln_opt = new_start;
                 old_hunk_side = next_old;
                 new_hunk_side = next_new;
             } else {
                 old_hunk_side = PatchHunkSide::default();
                 new_hunk_side = PatchHunkSide::default();
             }
+            // Keep malformed or truncated input readable without inventing
+            // source coordinates or carrying them over from an earlier hunk.
+            let valid =
+                parts.get(3) == Some(&"@@") && old_hunk_side.is_valid() && new_hunk_side.is_valid();
+            old_ln_opt = old_start.filter(|_| valid);
+            new_ln_opt = new_start.filter(|_| valid);
             old_remaining = old_hunk_side.count.unwrap_or(0);
             new_remaining = new_hunk_side.count.unwrap_or(0);
             current_hunk = Some(DiffHunk {
@@ -544,13 +548,20 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
             old_remaining = 0;
             new_remaining = 0;
             current_hunk = None;
-        } else if let Some(rest) = line.strip_prefix('+') {
+        } else if let Some(rest) = line.strip_prefix('+')
+            && (current_hunk.is_none() || new_remaining > 0)
+        {
             new_remaining = new_remaining.saturating_sub(1);
             pending_right.push(rest.into());
-        } else if let Some(rest) = line.strip_prefix('-') {
+        } else if let Some(rest) = line.strip_prefix('-')
+            && (current_hunk.is_none() || old_remaining > 0)
+        {
             old_remaining = old_remaining.saturating_sub(1);
             pending_left.push(rest.into());
-        } else if let Some(rest) = line.strip_prefix(' ') {
+        } else if (line.is_empty() || line.starts_with(' '))
+            && (current_hunk.is_none() || (old_remaining > 0 && new_remaining > 0))
+        {
+            let rest = line.strip_prefix(' ').unwrap_or_default();
             old_remaining = old_remaining.saturating_sub(1);
             new_remaining = new_remaining.saturating_sub(1);
             flush(
@@ -588,44 +599,6 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
             left_lines.push(ctx_line.clone());
             right_lines.push(ctx_line.clone());
             unified_lines.push(ctx_line);
-        } else if line.is_empty() {
-            old_remaining = old_remaining.saturating_sub(1);
-            new_remaining = new_remaining.saturating_sub(1);
-            flush(
-                &mut pending_left,
-                &mut pending_right,
-                &mut left_lines,
-                &mut right_lines,
-                &mut unified_lines,
-                &mut old_ln_opt,
-                &mut new_ln_opt,
-                current_hunk,
-            );
-
-            let old_line = old_ln_opt;
-            let new_line = new_ln_opt;
-            if let Some(l) = &mut old_ln_opt {
-                *l = l.saturating_add(1);
-            }
-            if let Some(l) = &mut new_ln_opt {
-                *l = l.saturating_add(1);
-            }
-
-            let ctx_line = with_hunk(
-                make_line(
-                    "".into(),
-                    DiffLineKind::Context,
-                    &config.prefixes,
-                    config.show_prefixes,
-                    old_line,
-                    new_line,
-                    Vec::new(),
-                ),
-                current_hunk,
-            );
-            left_lines.push(ctx_line.clone());
-            right_lines.push(ctx_line.clone());
-            unified_lines.push(ctx_line);
         } else {
             flush(
                 &mut pending_left,
@@ -638,9 +611,11 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                 current_hunk,
             );
 
-            let fb_kind = if line.starts_with("diff --git") {
+            if !line.starts_with("\\ No newline at end of file") {
                 old_ln_opt = None;
                 new_ln_opt = None;
+            }
+            let fb_kind = if line.starts_with("diff --git") {
                 old_hunk_side = PatchHunkSide::default();
                 new_hunk_side = PatchHunkSide::default();
                 old_remaining = 0;
@@ -740,7 +715,10 @@ fn with_hunk(mut line: DiffRenderLine, hunk: Option<DiffHunk>) -> DiffRenderLine
 }
 
 fn strip_newline(value: &str) -> &str {
-    value.strip_suffix('\n').unwrap_or(value)
+    value
+        .strip_suffix("\r\n")
+        .or_else(|| value.strip_suffix('\n'))
+        .unwrap_or(value)
 }
 
 pub(crate) fn word_diff_ranges(left: &str, right: &str) -> (Vec<WordRange>, Vec<WordRange>) {
@@ -923,7 +901,15 @@ impl PatchHunkSide {
             Some(count) => count.parse::<usize>().ok(),
             None => Some(1),
         };
+        if parts.next().is_some() {
+            return Self::default();
+        }
         Self { start, count }
+    }
+
+    fn is_valid(self) -> bool {
+        matches!((self.start, self.count), (Some(start), Some(count)) if
+            (start != 0 || count == 0) && start.checked_add(count).is_some())
     }
 
     /// First untouched line after this hunk ends.

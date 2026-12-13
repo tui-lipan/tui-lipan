@@ -19,7 +19,9 @@ use std::hash::{Hash, Hasher};
 use crate::callback::Callback;
 use crate::core::element::Element;
 use crate::style::{Color, DiffPalette, Length, Style, StyleSlot};
-use crate::widgets::{Divider, DocumentView, Frame, HStack, ScrollEvent, TextArea, VStack};
+use crate::widgets::{
+    Divider, DocumentView, Frame, HStack, ScrollEvent, ScrollView, TextArea, VStack,
+};
 use rustc_hash::FxHasher;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1001,21 +1003,23 @@ fn source_line_digits(render: &DiffRender, pane: DiffPane) -> usize {
         .map_or(1, |line| line.to_string().len())
 }
 
+fn split_line_anchor(left: &DiffRenderLine, right: &DiffRenderLine) -> Option<DiffLineAnchor> {
+    let old_line = left.old_line.or(right.old_line);
+    let new_line = right.new_line.or(left.new_line);
+    (old_line.is_some() || new_line.is_some()).then(|| {
+        let anchor = DiffLineAnchor::new(old_line, new_line);
+        left.hunk
+            .or(right.hunk)
+            .map(|hunk| anchor.with_hunk_index(hunk.index))
+            .unwrap_or(anchor)
+    })
+}
+
 fn split_line_anchors(left: &DiffRender, right: &DiffRender) -> Vec<Option<DiffLineAnchor>> {
     left.lines
         .iter()
         .zip(right.lines.iter())
-        .map(|(left, right)| {
-            let old_line = left.old_line.or(right.old_line);
-            let new_line = right.new_line.or(left.new_line);
-            (old_line.is_some() || new_line.is_some()).then(|| {
-                let anchor = DiffLineAnchor::new(old_line, new_line);
-                left.hunk
-                    .or(right.hunk)
-                    .map(|hunk| anchor.with_hunk_index(hunk.index))
-                    .unwrap_or(anchor)
-            })
-        })
+        .map(|(left, right)| split_line_anchor(left, right))
         .collect()
 }
 
@@ -1035,21 +1039,11 @@ fn line_click_config(
         .iter()
         .enumerate()
         .map(|(index, anchor)| {
-            anchor.map(|anchor| {
-                let preferred_side = match pane {
-                    DiffPane::Left if anchor.old_line.is_some() => DiffLineSide::Old,
-                    DiffPane::Right if anchor.new_line.is_some() => DiffLineSide::New,
-                    DiffPane::Left | DiffPane::Right if anchor.old_line.is_some() => {
-                        DiffLineSide::Old
-                    }
-                    _ => DiffLineSide::New,
-                };
-                DiffLineClickEvent {
-                    pane,
-                    anchor: anchor.with_preferred_side(preferred_side),
-                    logical_line: logical_offset.saturating_add(index),
-                    mods: crate::core::event::KeyMods::NONE,
-                }
+            anchor.map(|anchor| DiffLineClickEvent {
+                pane,
+                anchor: anchor.for_pane(pane),
+                logical_line: logical_offset.saturating_add(index),
+                mods: crate::core::event::KeyMods::NONE,
             })
         })
         .collect::<Vec<_>>();
@@ -1133,7 +1127,7 @@ fn build_inline_content(
     anchors: &[Option<DiffLineAnchor>],
     blocks: &[DiffInlineBlock],
     mut build_segment: impl FnMut(usize, usize) -> Element,
-) -> Option<Element> {
+) -> Option<Vec<Element>> {
     let mut blocks_by_row: BTreeMap<usize, Vec<Element>> = BTreeMap::new();
     for block in blocks {
         let Some((_, row)) = line_range_bounds(anchors, block.range) else {
@@ -1162,20 +1156,55 @@ fn build_inline_content(
         children.push(build_segment(segment_start, anchors.len()));
     }
 
-    Some(
-        VStack::new()
-            .height(Length::Auto)
-            .align(crate::style::Align::Stretch)
-            .children(children)
-            .into(),
-    )
+    Some(children)
 }
 
 impl From<DiffView> for Element {
     fn from(view: DiffView) -> Self {
-        let outer_width = view.resolved_width();
-        let outer_height = view.resolved_height();
-        let use_auto_pane_height = matches!(outer_height, Length::Auto);
+        let frame = Frame::new()
+            .border(view.outer_border)
+            .width(view.resolved_width())
+            .height(view.resolved_height())
+            .padding(0);
+        let mut children = view.build_content(false);
+        let content = if children.len() == 1 {
+            children.remove(0)
+        } else {
+            VStack::new()
+                .height(Length::Auto)
+                .align(crate::style::Align::Stretch)
+                .children(children)
+                .into()
+        };
+        frame.child(content).into()
+    }
+}
+
+impl DiffView {
+    /// Build one scrollable viewport with each inline block as a direct child.
+    ///
+    /// Give an inline block's content a key and use [`ScrollView::reveal_key`]
+    /// to follow it across wrapping, resizing and edits to earlier blocks.
+    /// The returned scroll view owns vertical scrolling even when no blocks
+    /// match. Unwrapped panes keep their horizontal scrollbars so each can
+    /// pan independently of other panes and inline blocks.
+    /// The viewport inherits the diff's width, outer border and explicit height
+    /// (default `Flex(1)`). Configure vertical scroll targets on the result.
+    pub fn into_scroll_view(self) -> ScrollView {
+        let scroll = ScrollView::new()
+            .width(self.resolved_width())
+            .height(self.height_override.unwrap_or(Length::Flex(1)))
+            .border(self.outer_border)
+            .align(crate::style::Align::Stretch);
+        scroll.children(self.build_content(true))
+    }
+
+    fn build_content(self, parent_scroll: bool) -> Vec<Element> {
+        let view = self;
+        // Auto-height panes pass vertical wheel events up to the viewport.
+        // Keep their own horizontal controls when the viewport only scrolls vertically.
+        let keep_horizontal_scroll = parent_scroll && !view.effective_wrap();
+        let use_auto_pane_height = matches!(view.resolved_height(), Length::Auto);
         let config = DiffDataConfig {
             prefixes: view.prefixes.clone(),
             show_prefixes: view.show_prefixes,
@@ -1407,8 +1436,9 @@ impl From<DiffView> for Element {
             }
             if segmented {
                 area = area.scrollbar(false);
-                area = area.h_scrollbar(false);
-                area = area.scroll_wheel(false);
+                if !keep_horizontal_scroll {
+                    area = area.h_scrollbar(false).scroll_wheel(false);
+                }
                 area.pin_scrollbar_focus_style = false;
             }
 
@@ -1553,8 +1583,9 @@ impl From<DiffView> for Element {
             }
             if segmented {
                 doc = doc.scrollbar(false);
-                doc = doc.h_scrollbar(false);
-                doc = doc.scroll_wheel(false);
+                if !keep_horizontal_scroll {
+                    doc = doc.h_scrollbar(false).scroll_wheel(false);
+                }
                 doc.pin_scrollbar_focus_style = false;
             }
 
@@ -1751,7 +1782,7 @@ impl From<DiffView> for Element {
             }
         };
 
-        let content = match view.mode {
+        match view.mode {
             DiffViewMode::Split => {
                 build_inline_content(&split_anchors, &view.inline_blocks, |start, end| {
                     let left = DiffRender::new(left_render.lines[start..end].to_vec());
@@ -1766,14 +1797,14 @@ impl From<DiffView> for Element {
                     )
                 })
                 .unwrap_or_else(|| {
-                    build_split_content(
+                    vec![build_split_content(
                         &left_render,
                         &right_render,
                         &split_anchors,
                         Arc::clone(&split_selected_rows),
                         0,
-                        false,
-                    )
+                        parent_scroll,
+                    )]
                 })
             }
             DiffViewMode::Unified => {
@@ -1788,24 +1819,16 @@ impl From<DiffView> for Element {
                     )
                 })
                 .unwrap_or_else(|| {
-                    build_unified_content(
+                    vec![build_unified_content(
                         &unified_render,
                         &unified_anchors,
                         Arc::clone(&unified_selected_rows),
                         0,
-                        false,
-                    )
+                        parent_scroll,
+                    )]
                 })
             }
-        };
-
-        Frame::new()
-            .border(view.outer_border)
-            .width(outer_width)
-            .height(outer_height)
-            .padding(0)
-            .child(content)
-            .into()
+        }
     }
 }
 

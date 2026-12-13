@@ -925,12 +925,45 @@ When at least one inline block matches a visible row, `DiffView` divides the
 render into synchronized auto-height segments and places each block between
 them across the complete width. Each segment performs split-wrap synchronization
 independently, so soft-wrapped rows remain aligned and line-number gutter widths
-stay constant between segments. Inline blocks force the outer height to `Auto`;
-segment-local vertical/horizontal scrollbars and wheel handling are suppressed.
-Put the `DiffView` inside one `ScrollView` for a bounded review viewport, and
-drive scrolling on that parent rather than using `DiffView::scroll_offset`,
-`scroll_to_anchor`, or `scroll_to_hunk`. Every row in an anchored range is pinned
-so context collapsing cannot hide part of an existing editor or saved comment.
+stay constant between segments. Converting the diff directly to an `Element`
+with inline blocks forces the outer height to `Auto` and suppresses segment
+scrollbars and wheel handling.
+Every row in an anchored range is pinned so context collapsing cannot hide
+part of an existing editor or saved comment.
+
+For keyboard navigation, `DiffData::source_lines(pane)` iterates source rows
+in display order. Each `DiffSourceLine` carries a pane-aware `anchor`, the
+zero-based `logical_line` and the original `text` without prefixes or line endings.
+The iterator respects the data's precomputed context. It skips metadata,
+separators and split padding, which still count toward logical row positions.
+Use `line.matches_anchor(event.anchor)` to find a split click in unified rows.
+A removed line uses the old side in either layout. Invalid hunk coordinates
+and rows beyond the declared counts do not produce navigable source lines.
+
+Use `DiffView::into_scroll_view()` to place code segments and inline blocks
+directly in one scrollable viewport. Give the active editor or marker a key
+and call `reveal_key` on the returned `ScrollView`. Its layout accounts for
+soft wraps and the measured heights of earlier blocks. Set the viewport's
+height, vertical scroll targets and vertical scrollbar on the returned builder.
+Pane-local vertical targets are inactive even when no blocks match. With
+wrapping off, use Shift+wheel over a long line to pan just that pane, even
+when its horizontal scrollbar is below the viewport. Dragging the scrollbar
+also leaves the other pane and inline comments in place. Set
+`DiffView::h_scrollbar(false)` before conversion to hide the bars.
+
+```rust
+use tui_lipan::prelude::*;
+use tui_lipan::{DiffData, DiffInlineBlock, DiffPane};
+
+let data = DiffData::new("old", "new");
+let line = data.source_lines(DiffPane::Right).next().unwrap();
+let diff = DiffView::new()
+    .with_diff(data)
+    .inline_block(DiffInlineBlock::after(line.anchor, Text::new("Check this").key("note")))
+    .into_scroll_view()
+    .reveal_key("note")
+    .reveal_margin(2);
+```
 
 See `cargo run --example diff_inline_comments --features diff-view` for a
 complete click, gutter-drag range selection, focus, multiline edit, save, and
@@ -941,8 +974,8 @@ use tui_lipan::{DiffData, DiffPalette, DiffScrollEvent};
 
 // Efficient: build DiffData once, reuse across renders
 let data = DiffData::with_config(before, after, config);
-let diff = DiffView::new(before, after).with_diff(data);
-// or: DiffView::new(before, after).with_shared_diff(Arc<DiffData>)
+let diff = DiffView::new().with_diff(data);
+// or: DiffView::new().with_shared_diff(Arc<DiffData>)
 
 // Patch navigation: anchors are logical rendered rows, not final wrapped rows.
 // Use scroll_to_hunk(index) so the backend resolves wrapping during layout.

@@ -411,7 +411,7 @@ pub use crate::widgets::{
     DiffContextExpansion, DiffContextRange, DiffContextSeparatorDirection,
     DiffContextSeparatorEvent, DiffData, DiffDataConfig, DiffHunkAnchor, DiffInlineBlock,
     DiffLineAnchor, DiffLineClickEvent, DiffLineRange, DiffLineRangeEvent, DiffLineSide, DiffPane,
-    DiffPrefixes, DiffScrollEvent, DiffView, DiffViewBackend, DiffViewMode,
+    DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView, DiffViewBackend, DiffViewMode,
 };
 #[cfg(feature = "terminal-images")]
 pub use crate::widgets::{

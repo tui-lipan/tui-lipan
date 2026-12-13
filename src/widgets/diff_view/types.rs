@@ -113,6 +113,15 @@ impl DiffLineAnchor {
         }
     }
 
+    pub(super) fn for_pane(self, pane: DiffPane) -> Self {
+        let side = match pane {
+            DiffPane::Left if self.old_line.is_some() => DiffLineSide::Old,
+            DiffPane::Right if self.new_line.is_some() => DiffLineSide::New,
+            _ => self.preferred_side,
+        };
+        self.with_preferred_side(side)
+    }
+
     pub(crate) fn matches_source_row(
         self,
         old_line: Option<usize>,
@@ -173,6 +182,35 @@ impl DiffLineRange {
     /// Whether both endpoints belong to the same before/after diff or patch hunk.
     pub fn is_valid(self) -> bool {
         self.start.hunk_index == self.end.hunk_index
+    }
+}
+
+/// A source line in a precomputed diff, before indentation trimming and wrapping.
+///
+/// See [`DiffData::source_lines`]. A replacement has distinct old and new
+/// lines in the unified pane, and shares one aligned row in split panes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DiffSourceLine {
+    /// Source coordinates, including the hunk and preferred side for this pane.
+    pub anchor: DiffLineAnchor,
+    /// Zero-based row within the pane, counting metadata, gaps and alignment rows.
+    pub logical_line: usize,
+    /// Source text without the diff prefix or line terminator.
+    pub text: Arc<str>,
+}
+
+impl DiffSourceLine {
+    /// Whether this row represents the source coordinate selected by `anchor`.
+    ///
+    /// For example, a click on the old side of a split replacement matches
+    /// the removed line when iterating over unified rows.
+    pub fn matches_anchor(&self, anchor: DiffLineAnchor) -> bool {
+        anchor.matches_source_row(
+            self.anchor.old_line,
+            self.anchor.new_line,
+            self.anchor.hunk_index,
+        )
     }
 }
 
@@ -602,6 +640,46 @@ impl DiffData {
         super::render::build_patch_data(patch, config)
     }
 
+    /// Iterate over source lines in display order for one pane.
+    ///
+    /// Skips patch headers, context separators, split padding and rows with no
+    /// source coordinates. Context is taken from this data's [`DiffDataConfig`].
+    /// Later expansion, trimming, wrapping or inline blocks on a [`DiffView`](super::DiffView)
+    /// do not change this data. Use the anchor to follow a line across layouts.
+    ///
+    /// ```
+    /// use tui_lipan::{DiffData, DiffPane};
+    /// let data = DiffData::from_patch("@@ -7 +7 @@\n-old\n+  new\n");
+    /// let line = data.source_lines(DiffPane::Right).next().unwrap();
+    /// assert_eq!(line.anchor.new_line, Some(7));
+    /// assert_eq!(&*line.text, "  new");
+    /// ```
+    pub fn source_lines(
+        &self,
+        pane: DiffPane,
+    ) -> impl DoubleEndedIterator<Item = DiffSourceLine> + '_ {
+        let render = self.pane(pane);
+        render
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(move |(logical_line, line)| {
+                let source = super::diff_line_anchor(line)?;
+                let anchor = match pane {
+                    DiffPane::Unified => source,
+                    DiffPane::Left | DiffPane::Right => super::split_line_anchor(
+                        &self.left.lines[logical_line],
+                        &self.right.lines[logical_line],
+                    )?,
+                };
+                Some(DiffSourceLine {
+                    anchor: anchor.for_pane(pane),
+                    logical_line,
+                    text: Arc::clone(&line.text),
+                })
+            })
+    }
+
     /// Return hunk anchors for the pane normally used by `mode`.
     ///
     /// Unified mode returns anchors for the unified pane. Split mode returns the
@@ -616,12 +694,15 @@ impl DiffData {
 
     /// Return hunk anchors for one rendered pane.
     pub fn hunk_anchors_for_pane(&self, pane: DiffPane) -> Vec<DiffHunkAnchor> {
-        let render = match pane {
+        super::render::hunk_anchors_for_render(self.pane(pane), pane)
+    }
+
+    fn pane(&self, pane: DiffPane) -> &DiffRender {
+        match pane {
             DiffPane::Left => &self.left,
             DiffPane::Right => &self.right,
             DiffPane::Unified => &self.unified,
-        };
-        super::render::hunk_anchors_for_render(render, pane)
+        }
     }
 
     pub(crate) fn new_internal(left: DiffRender, right: DiffRender, unified: DiffRender) -> Self {
