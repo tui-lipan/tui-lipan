@@ -1649,9 +1649,19 @@ record. A read expands only the requested rows. `compress_idle()` returns
 still fit without decoding them. Reflow runs synchronously and can still be
 expensive on heavily styled wrapped lines.
 
+Native uses scalar widths by default. Enable grapheme clustering with
+`TerminalScreen::with_grapheme_clustering(true)` or let a child program
+set DEC mode 2027. Flags, emoji ZWJ sequences and keycaps then share one
+cell of up to two columns. A variation selector can change its width even
+in a later write. Native retains combining marks in the cell and examines
+the base and up to 32 recent suffix characters to bound the work per input
+character. For longer clusters the column width stays fixed. Replay into
+a screen with the same clustering default. Native restores the child's
+current mode before repainting both screens. Replay does not track mode
+changes between individual cells.
+
 Keep the default engine for production while evaluating the prototype.
-It uses scalar widths and does not implement Ghostty's optional mode 2027
-clustering. Support for control sequences is incomplete, including DCS
+Support for control sequences is incomplete, including DCS
 queries and character sets beyond ASCII and DEC line drawing. Clearing an
 already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
@@ -1679,12 +1689,13 @@ engine, the state depends only on the bytes and the host's operations: never on 
 `process_bytes` calls split the output, and never on reads such as
 `export_last_command_output` or `write_replay_bytes`.
 
-Two methods matter only with Ghostty (the default engine ignores them):
+The default Alacritty engine ignores these methods:
 
 - `with_grapheme_clustering(bool)` sets the initial and reset value of DEC mode
-  2027. It is off by default, because legacy shell cursor arithmetic can disagree
-  with cluster widths; child programs can still toggle the mode.
-- `compress_idle()` compresses retained scrollback a bounded step at a time. Call it
+  2027 for Ghostty and Native. It is off by default because legacy shell cursor
+  arithmetic can disagree with cluster widths. Child programs can still toggle
+  the mode.
+- `compress_idle()` compresses Ghostty scrollback a bounded step at a time. Call it
   after output has been quiet for a while, again while it returns `true`, and stop
   when output resumes. Contents never change.
 

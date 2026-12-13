@@ -2,6 +2,8 @@
 use super::*;
 use unicode_width::UnicodeWidthChar;
 
+mod cluster;
+
 impl State {
     fn damage(&mut self, y: usize, left: usize, right: usize) {
         let grid = &self.screen.grid;
@@ -137,8 +139,8 @@ impl State {
         }
     }
 
-    fn combine(&mut self, c: char) {
-        let g = &mut self.screen.grid;
+    fn previous_column(&self) -> usize {
+        let g = &self.screen.grid;
         let y = g.y;
         let mut x = if g.pending_wrap {
             g.x
@@ -148,6 +150,12 @@ impl State {
         if g.line(y)[x].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
             x = x.saturating_sub(1);
         }
+        x
+    }
+
+    fn combine(&mut self, c: char, x: usize) {
+        let g = &mut self.screen.grid;
+        let y = g.y;
         let cell = &mut g.line_mut(y)[x];
         // An unstyled run often repeats the same accent. Share one
         // immutable suffix, detaching if another mark is appended.
@@ -162,7 +170,8 @@ impl State {
         } else if let Some(style) = &mut cell.style {
             Rc::make_mut(style).combining.push(c);
         }
-        self.damage(y, x, x);
+        let right = x + usize::from(cell.attrs().contains(CellAttrs::WIDE_CHAR));
+        self.damage(y, x, right);
     }
 
     // A contiguous overwrite needs only one row lookup and one damage
@@ -212,9 +221,18 @@ impl State {
         let mut width = if c.is_ascii() {
             1
         } else {
-            let Some(w) = c.width() else { return };
-            if w == 0 {
-                self.combine(c);
+            let Some(mut w) = c.width() else { return };
+            if self.grapheme_clustering {
+                if self.extend_cluster(c) || w == 0 {
+                    return;
+                }
+                // A regional indicator begins a two-column flag, even
+                // before its other half arrives in a later write.
+                if matches!(c, '\u{1f1e6}'..='\u{1f1ff}') {
+                    w = 2;
+                }
+            } else if w == 0 {
+                self.combine(c, self.previous_column());
                 return;
             }
             w.min(2)
@@ -253,6 +271,11 @@ impl State {
         } else {
             self.write(c, CellAttrs::empty());
         }
+        self.advance();
+    }
+
+    #[inline]
+    fn advance(&mut self) {
         let grid = &mut self.screen.grid;
         if grid.x + 1 == grid.cols {
             grid.pending_wrap = true;

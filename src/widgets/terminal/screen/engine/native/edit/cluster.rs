@@ -1,0 +1,103 @@
+//! Mode 2027 joins a new scalar to the glyph just before the cursor.
+//! The live cell is the context, so reads, byte splits and cursor edits need
+//! no pending-text buffer or separate invalidation protocol.
+use super::*;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+impl State {
+    pub(super) fn extend_cluster(&mut self, c: char) -> bool {
+        let grid = &self.screen.grid;
+        if grid.x == 0 && !grid.pending_wrap {
+            return false;
+        }
+        let x = self.previous_column();
+        let y = grid.y;
+        let cell = &grid.line(y)[x];
+        if cell.attrs().intersects(CellAttrs::SPACERS) {
+            return false;
+        }
+
+        // Bound the lookback and stack space for arbitrarily long runs of
+        // combining marks. Keep the entire suffix in the cell for rendering.
+        const CONTEXT: usize = 32;
+        let marks = cell.zerowidth();
+        let mut bytes = [0; 4 * (CONTEXT + 2)];
+        let mut len = cell.c.encode_utf8(&mut bytes).len();
+        for ch in &marks[marks.len().saturating_sub(CONTEXT)..] {
+            len += ch.encode_utf8(&mut bytes[len..]).len();
+        }
+        len += c.encode_utf8(&mut bytes[len..]).len();
+        let Ok(text) = str::from_utf8(&bytes[..len]) else {
+            return false;
+        };
+        if text
+            .graphemes(true)
+            .next_back()
+            .is_none_or(|tail| tail.len() == c.len_utf8())
+        {
+            return false;
+        }
+
+        let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
+        let wants_wide = if marks.len() > CONTEXT {
+            wide
+        } else {
+            text.width() >= 2 || matches!(cell.c, '\u{1f1e6}'..='\u{1f1ff}')
+        };
+        if !wide && wants_wide && x + 1 == grid.cols {
+            if grid.cols == 1 {
+                self.write(char::REPLACEMENT_CHARACTER, CellAttrs::empty());
+                return true;
+            }
+            if !self.flags.contains(ModeFlags::LINE_WRAP) {
+                return true;
+            }
+        }
+
+        self.combine(c, x);
+        match (wide, wants_wide) {
+            (false, true) => self.widen(x, y),
+            (true, false) => {
+                let grid = &mut self.screen.grid;
+                let row = grid.line_mut(y);
+                row[x].flags &= !CellAttrs::WIDE_CHAR.bits();
+                row[x + 1] = Cell::default();
+                grid.x = x + 1;
+                grid.pending_wrap = false;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn widen(&mut self, x: usize, y: usize) {
+        let grid = &mut self.screen.grid;
+        let head = if x + 1 == grid.cols {
+            // Preserve the original glyph's style and hyperlink even if an
+            // SGR or OSC sequence intervened before the variation selector.
+            let glyph = std::mem::take(&mut grid.line_mut(y)[x]);
+            self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
+            self.wrap();
+            if self.insert {
+                self.shift(2, true);
+            }
+            self.write(glyph.c, CellAttrs::WIDE_CHAR);
+            let grid = &mut self.screen.grid;
+            let y = grid.y;
+            grid.line_mut(y)[0] = glyph;
+            0
+        } else {
+            if self.insert {
+                self.shift(1, true);
+            }
+            x
+        };
+        let grid = &mut self.screen.grid;
+        let y = grid.y;
+        grid.line_mut(y)[head].flags |= CellAttrs::WIDE_CHAR.bits();
+        grid.x = head + 1;
+        self.write(' ', CellAttrs::WIDE_CHAR_SPACER);
+        self.advance();
+    }
+}

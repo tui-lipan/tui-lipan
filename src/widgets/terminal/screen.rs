@@ -1254,17 +1254,21 @@ impl TerminalScreen {
         Self::with_engine(default_engine(), rows, cols, scrollback)
     }
 
-    /// Set the Ghostty engine's initial and reset value of DEC mode 2027.
+    /// Set the initial and reset value of DEC mode 2027 for Ghostty and Native.
     ///
     /// Disabled by default for compatibility with legacy application cursor arithmetic.
     /// Ignored by the Alacritty engine. Child programs can still use DECSET/DECRST 2027.
     /// Apply before feeding output; existing cells are not reflowed.
-    #[cfg(feature = "terminal-ghostty")]
+    #[cfg(any(feature = "terminal-ghostty", feature = "terminal-native"))]
     pub fn with_grapheme_clustering(mut self, enabled: bool) -> Self {
-        if let Engine::Ghostty(engine) = &mut self.engine {
-            engine.set_default_grapheme_clustering(enabled);
-            self.dirty = true;
+        match &mut self.engine {
+            Engine::Alacritty(_) => return self,
+            #[cfg(feature = "terminal-ghostty")]
+            Engine::Ghostty(engine) => engine.set_default_grapheme_clustering(enabled),
+            #[cfg(feature = "terminal-native")]
+            Engine::Native(engine) => engine.set_default_grapheme_clustering(enabled),
         }
+        self.dirty = true;
         self
     }
 
@@ -3635,6 +3639,13 @@ impl ReplayContext<'_> {
         writer.write_all(b"\x1b[?1049l")?;
         #[cfg(feature = "terminal-images")]
         self.graphics.write_replay_transmissions(writer)?;
+        // RIS restored the configured default. Apply the child's mode before either
+        // grid is painted, since it determines how many columns each glyph occupies.
+        if let Some((reset, active)) = engine.replay_grapheme_modes()
+            && reset != active
+        {
+            replay::write_dec_mode(writer, 2027, active)?;
+        }
         self.write_active_grid_repaint(engine, writer, true, Some(false))?;
         replay::write_cursor(engine, writer, self.rows, self.cols)?;
         write_title(engine, writer)?;
@@ -8212,5 +8223,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "terminal-ghostty"))]
+#[cfg(all(test, any(feature = "terminal-ghostty", feature = "terminal-native")))]
 mod graphemes;
