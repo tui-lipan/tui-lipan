@@ -6,7 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 impl State {
-    pub(super) fn extend_cluster(&mut self, c: char) -> bool {
+    pub(super) fn extend_cluster(&mut self, c: char, previous: Option<char>) -> bool {
         let grid = &self.screen.grid;
         if grid.x == 0 && !grid.pending_wrap {
             return false;
@@ -18,12 +18,37 @@ impl State {
             return false;
         }
 
+        let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
+        // A one-column indicator was written in scalar mode. Enabling
+        // clustering between flags must not steal its second half.
+        if !wide
+            && matches!(cell.c, '\u{1f1e6}'..='\u{1f1ff}')
+            && matches!(c, '\u{1f1e6}'..='\u{1f1ff}')
+        {
+            return false;
+        }
+
         // Bound the lookback and stack space for arbitrarily long runs of
         // combining marks. Keep the entire suffix in the cell for rendering.
         const CONTEXT: usize = 32;
         let marks = cell.zerowidth();
         let mut bytes = [0; 4 * (CONTEXT + 2)];
-        let mut len = cell.c.encode_utf8(&mut bytes).len();
+        // A wide base at a non-wrapping margin was suppressed, or replaced
+        // on a one-column grid. VS15 can still make it fit. Use the same
+        // preceding scalar as REP, including across reads split before VS15.
+        let base = if c == '\u{fe0e}'
+            && grid.pending_wrap
+            && !wide
+            && marks.is_empty()
+            && (grid.cols == 1 || !self.flags.contains(ModeFlags::LINE_WRAP))
+        {
+            previous
+                .filter(|ch| ch.width() == Some(2))
+                .unwrap_or(cell.c)
+        } else {
+            cell.c
+        };
+        let mut len = base.encode_utf8(&mut bytes).len();
         for ch in &marks[marks.len().saturating_sub(CONTEXT)..] {
             len += ch.encode_utf8(&mut bytes[len..]).len();
         }
@@ -39,7 +64,6 @@ impl State {
             return false;
         }
 
-        let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
         let wants_wide = if marks.len() > CONTEXT {
             wide
         } else {
@@ -55,6 +79,13 @@ impl State {
             }
         }
 
+        if base != cell.c {
+            if grid.cols == 1 {
+                self.screen.grid.line_mut(y)[x].c = base;
+            } else {
+                self.write(base, CellAttrs::empty());
+            }
+        }
         self.combine(c, x);
         match (wide, wants_wide) {
             (false, true) => self.widen(x, y),
@@ -79,9 +110,6 @@ impl State {
             let glyph = std::mem::take(&mut grid.line_mut(y)[x]);
             self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
             self.wrap();
-            if self.insert {
-                self.shift(2, true);
-            }
             self.write(glyph.c, CellAttrs::WIDE_CHAR);
             let grid = &mut self.screen.grid;
             let y = grid.y;

@@ -488,6 +488,12 @@ impl TerminalEngine for NativeEngine {
     fn modes(&self) -> ModeFlags {
         self.state.modes()
     }
+    fn replay_grapheme_modes(&self) -> Option<(bool, bool)> {
+        Some((
+            self.state.default_grapheme_clustering,
+            self.state.grapheme_clustering,
+        ))
+    }
     fn modify_other_keys(&self) -> ModifyOtherKeys {
         self.state.program.modify_other_keys()
     }
@@ -495,6 +501,7 @@ impl TerminalEngine for NativeEngine {
         let s = &self.state;
         u64::from(s.modes().0)
             | (s.program.fingerprint() << 32)
+            | (u64::from(s.grapheme_clustering) << 59)
             | (u64::from(s.insert) << 60)
             | (u64::from(s.newline) << 61)
             | (u64::from(s.origin) << 62)

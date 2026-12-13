@@ -497,6 +497,11 @@ pub(super) trait TerminalEngine: Sized {
     fn scroll_display_to(&mut self, offset: usize);
 
     fn modes(&self) -> ModeFlags;
+    /// Reset and active DEC 2027 values for engines that can replay mixed
+    /// scalar and clustered cells. Other engines retain their own width policy.
+    fn replay_grapheme_modes(&self) -> Option<(bool, bool)> {
+        None
+    }
     /// The `modifyOtherKeys` level the program set.
     fn modify_other_keys(&self) -> crate::widgets::terminal::ModifyOtherKeys;
     /// Changes whenever any mode does, including those [`ModeFlags`] leaves out.
