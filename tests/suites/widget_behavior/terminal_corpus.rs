@@ -547,6 +547,12 @@ fn terminal_corpus_native() {
                 dump["responses"][1] = json!(b"\x1b[>0;1;0c");
             }
         }
+        // Native recognizes grapheme clustering and leaves it reset by default.
+        if path.file_stem().unwrap() == "nvim-edit" {
+            let mode = &mut golden["dumps"][0]["responses"][2];
+            assert_eq!(*mode, json!(b"\x1b[?2027;0$y"));
+            *mode = json!(b"\x1b[?2027;2$y");
+        }
         let actual = run(&fixture, &bytes, native, None);
         if let Err(diff) = check_split(&golden, &actual, None) {
             failures.push(format!("{} vs alacritty: {diff}", path.display()));
