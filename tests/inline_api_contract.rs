@@ -133,6 +133,20 @@ impl ProbeDir {
     fn target_dir(&self) -> PathBuf {
         Self::root().join("target")
     }
+
+    fn check(&self) -> std::process::Output {
+        Command::new("cargo")
+            .arg("check")
+            .arg("--quiet")
+            .arg("--manifest-path")
+            .arg(self.manifest_path())
+            .env("CARGO_TARGET_DIR", self.target_dir())
+            // Probes can run concurrently with each other and with the rest of the suite; an
+            // uncapped nested build would claim every core on top of the test harness.
+            .env("CARGO_BUILD_JOBS", "4")
+            .output()
+            .expect("run cargo check for API probe")
+    }
 }
 
 /// Writes `contents` to `path` only when it differs from what is already there.
@@ -144,6 +158,63 @@ fn write_if_changed(path: &Path, contents: &str, what: &str) {
         return;
     }
     fs::write(path, contents).unwrap_or_else(|err| panic!("write {what}: {err}"));
+}
+
+/// Only the facade depends on tui-lipan. Its consumers cannot resolve
+/// generated paths via their own Cargo.toml, even with package-name lookup.
+#[test]
+fn ui_macros_follow_reexports_through_a_renamed_dependency() {
+    let probe = ProbeDir::new("macro-reexport");
+    let facade = probe.0.join("facade");
+    fs::create_dir_all(probe.src_dir()).unwrap();
+    fs::create_dir_all(facade.join("src")).unwrap();
+    write_if_changed(
+        &probe.manifest_path(),
+        r#"[package]
+name = "macro-consumer"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+facade = { path = "facade" }
+[workspace]
+"#,
+        "consumer manifest",
+    );
+    write_if_changed(
+        &facade.join("Cargo.toml"),
+        &format!(
+            r#"[package]
+name = "facade"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+kit = {{ package = "tui-lipan", path = {:?} }}
+"#,
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        "facade manifest",
+    );
+    write_if_changed(
+        &facade.join("src/lib.rs"),
+        "pub use kit::prelude::*;",
+        "facade lib",
+    );
+    write_if_changed(
+        &probe.src_dir().join("main.rs"),
+        r#"use facade::*;
+fn main() {
+    let _: Element = ui!(VStack::new() => { Text::new("ui") });
+    let _: Element = rsx!(VStack { Text { content: "rsx" } });
+}
+"#,
+        "consumer main",
+    );
+    let output = probe.check();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// Writes a throwaway crate that depends on this checkout of `tui-lipan`, runs `cargo check`
@@ -175,17 +246,7 @@ fn assert_probe_crate_fails_to_compile(
 
     write_if_changed(&probe.src_dir().join("main.rs"), main_rs, "probe main.rs");
 
-    let output = Command::new("cargo")
-        .arg("check")
-        .arg("--quiet")
-        .arg("--manifest-path")
-        .arg(probe.manifest_path())
-        .env("CARGO_TARGET_DIR", probe.target_dir())
-        // Probes can run concurrently with each other and with the rest of the suite; an
-        // uncapped nested build would claim every core on top of the test harness.
-        .env("CARGO_BUILD_JOBS", "4")
-        .output()
-        .expect("run cargo check for API probe");
+    let output = probe.check();
 
     assert!(!output.status.success(), "{unexpected_success_message}");
 

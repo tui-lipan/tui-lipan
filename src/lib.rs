@@ -429,13 +429,23 @@ pub use crate::widgets::{QrCode, QrEcc, QrRender};
 pub use crate::widgets::{
     SyntectDocumentFormatter, SyntectStrategy, apply_syntect_strategy_app_theme, language_from_path,
 };
+#[doc(hidden)]
+pub use tui_lipan_macro::{__expand_rsx, __expand_ui};
+
 /// Macro for building `Element`s with struct-literal syntax.
-pub use tui_lipan_macro::rsx;
+#[macro_export]
+macro_rules! rsx {
+    ($($body:tt)*) => { $crate::__expand_rsx! { $crate $($body)* } };
+}
+
 /// Autocomplete-friendly macro for building `Element`s with builder chains.
 ///
 /// Uses standard Rust builder syntax (full rust-analyzer autocomplete) with
 /// `=> { children }` sugar for nesting.
-pub use tui_lipan_macro::ui;
+#[macro_export]
+macro_rules! ui {
+    ($($body:tt)*) => { $crate::__expand_ui! { $crate $($body)* } };
+}
 
 /// One-liner macro for previewing a TUI layout without any component boilerplate.
 ///

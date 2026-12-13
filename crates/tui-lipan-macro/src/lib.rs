@@ -1,8 +1,7 @@
 use proc_macro::TokenStream;
-use proc_macro_crate::{FoundCrate, crate_name};
-use proc_macro2::{Span, TokenStream as TokenStream2};
+use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Ident, parse_macro_input};
+use syn::parse_macro_input;
 
 mod child_block;
 mod rsx_ast;
@@ -43,13 +42,34 @@ pub fn ui(input: TokenStream) -> TokenStream {
     input.expand(&lipan).into()
 }
 
+// A forwarded `$crate` is a single hygienic token. Keep it intact, including
+// when another library re-exports the UI macros for its own users.
+fn forwarded(input: TokenStream) -> (TokenStream2, TokenStream) {
+    let mut tokens = input.into_iter();
+    let path: TokenStream = tokens.next().into_iter().collect();
+    (path.into(), tokens.collect())
+}
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn __expand_ui(input: TokenStream) -> TokenStream {
+    let (lipan, body) = forwarded(input);
+    parse_macro_input!(body as UiInput).expand(&lipan).into()
+}
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn __expand_rsx(input: TokenStream) -> TokenStream {
+    let (lipan, body) = forwarded(input);
+    parse_macro_input!(body as RsxInput).expand(&lipan).into()
+}
+
 fn lipan_crate_path() -> TokenStream2 {
-    match crate_name("tui-lipan") {
-        // Examples and doctests in tui-lipan's package also get Itself.
-        Ok(FoundCrate::Itself) | Err(_) => quote!(::tui_lipan),
-        Ok(FoundCrate::Name(name)) => {
-            let ident = Ident::new(&name, Span::call_site());
-            quote!(::#ident)
-        }
+    #[cfg(feature = "standalone")]
+    if let Ok(proc_macro_crate::FoundCrate::Name(name)) = proc_macro_crate::crate_name("tui-lipan")
+    {
+        let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
+        return quote!(::#ident);
     }
+    quote!(::tui_lipan)
 }
