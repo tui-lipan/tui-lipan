@@ -157,6 +157,39 @@ fn resize_cycles(c: &mut Criterion) {
     group.finish();
 }
 
+/// Dragging a divider with a shell prompt open: the prompt is erased and tracked on every
+/// height change, while deep scrollback must stay compact.
+fn prompt_height_resize(c: &mut Criterion) {
+    const LINES: usize = 50_000;
+    const COLS: u16 = 120;
+    const ROWS: u16 = 40;
+    let mut group = c.benchmark_group("terminal_resize_prompt");
+    let mut bytes = Vec::new();
+    for i in 0..LINES + usize::from(ROWS) {
+        bytes.extend_from_slice(
+            format!("\x1b[32mok\x1b[0m {i:06} \x1b[36mtests::hosted::pane_updates\x1b[0m\r\n")
+                .as_bytes(),
+        );
+    }
+    for (engine, prefix) in engines() {
+        group.bench_function(format!("{prefix}height/50k"), |b| {
+            let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, LINES);
+            screen.process_bytes(&bytes);
+            screen.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07cargo test");
+            black_box(screen.render_snapshot());
+            let mut step = 0;
+            b.iter(|| {
+                step ^= 1;
+                screen.resize(black_box(ROWS - 8 * step), COLS);
+                // The shell's SIGWINCH redraw, without a new OSC 133;A.
+                screen.process_bytes(b"\r$ cargo test");
+                black_box(screen.render_snapshot())
+            });
+        });
+    }
+    group.finish();
+}
+
 struct LivePane(Rc<RefCell<TerminalScreen>>);
 
 impl Component for LivePane {
@@ -219,6 +252,7 @@ criterion_group!(
     ingest_programs,
     snapshots,
     resize_cycles,
+    prompt_height_resize,
     live_ascii_paint
 );
 criterion_main!(benches);

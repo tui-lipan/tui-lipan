@@ -44,7 +44,9 @@ use super::{
     TerminalEngine, TrackedPoint,
 };
 
+mod history;
 mod ledger;
+use history::{History, RECENT};
 
 use super::semantic::{self, ProgramModes};
 
@@ -205,6 +207,7 @@ pub(in super::super) struct AlacrittyEngine {
     pub(in super::super) scrollback_len: usize,
     /// Grid capacity backing `scrollback_len`, including ledger headroom.
     ledger_capacity: usize,
+    history: History,
     /// The pointer encodings the child asked for that the term does not track; see [`HostModes`].
     pointer: PointerEncodings,
 }
@@ -256,6 +259,7 @@ impl AlacrittyEngine {
                 responses: &self.listener.responses,
             },
             &mut self.cursor_overrides,
+            &mut self.history,
         );
         drive(&mut self.processor, &mut ledger);
         ledger.step()
@@ -279,10 +283,34 @@ impl AlacrittyEngine {
     fn cursor_anchor(&self) -> CursorAnchor {
         let grid = self.term.grid();
         CursorAnchor {
-            absolute_line: super::absolute_line(grid.history_size(), grid.cursor.point.line.0),
+            absolute_line: super::absolute_line(self.history_size(), grid.cursor.point.line.0),
             column: grid.cursor.point.column.0,
             alt_screen: self.term.mode().contains(TermMode::ALT_SCREEN),
         }
+    }
+
+    fn primary_history(&self) -> usize {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            0
+        } else {
+            self.history.len()
+        }
+    }
+
+    // Alacritty reflows the primary grid even while it is hidden. Swapping
+    // screens back resets the alternate grid and saves the primary cursor.
+    fn with_primary_grid(&mut self, f: impl FnOnce(&mut Self)) {
+        if !self.term.mode().contains(TermMode::ALT_SCREEN) {
+            f(self);
+            return;
+        }
+        let alternate = self.term.grid().clone();
+        let selection = self.term.selection.take();
+        self.term.swap_alt();
+        f(self);
+        self.term.swap_alt();
+        *self.term.grid_mut() = alternate;
+        self.term.selection = selection;
     }
 
     /// Whether resizing to `new_cols` would move text between lines.
@@ -414,16 +442,10 @@ impl AlacrittyEngine {
                 }
             }
         }
-        narrow(self.term.grid_mut());
-        // The primary grid still reflows while hidden. Returning to the
-        // alternate screen clears it, so preserve its cells and cursors.
         if self.term.mode().contains(TermMode::ALT_SCREEN) {
-            let alternate = self.term.grid().clone();
-            self.term.swap_alt();
             narrow(self.term.grid_mut());
-            self.term.swap_alt();
-            *self.term.grid_mut() = alternate;
         }
+        self.with_primary_grid(|engine| narrow(engine.term.grid_mut()));
     }
 
     /// Erase the active semantic prompt and reflow its anchor as the cursor; see
@@ -481,6 +503,29 @@ impl AlacrittyEngine {
         prompt
     }
 
+    /// Whether the prompt and the start of its logical line are in the dense grid.
+    fn prompt_in_tail(&self, mark: PromptAnchor) -> bool {
+        let Some(dense) = mark.absolute_line.checked_sub(self.history.len()) else {
+            return false;
+        };
+        let grid = self.term.grid();
+        let top = grid.topmost_line().0;
+        let mut line = top + dense as i32;
+        while line > top
+            && grid[Line(line - 1)][grid.last_column()]
+                .flags
+                .contains(CellFlags::WRAPLINE)
+        {
+            line -= 1;
+        }
+        line > top
+            || self
+                .history
+                .len()
+                .checked_sub(1)
+                .is_none_or(|last| !self.history.wrapped(last, grid.columns()))
+    }
+
     /// Erase an active semantic prompt before grid reflow.
     ///
     /// Shells receive `SIGWINCH` after a PTY resize and redraw their current prompt. Leaving the
@@ -490,8 +535,10 @@ impl AlacrittyEngine {
             return None;
         }
         let rows = self.term.screen_lines();
+        // Archived rows precede the dense grid's topmost line.
+        let dense = mark.absolute_line.checked_sub(self.history.len())?;
         let grid = self.term.grid_mut();
-        let line = grid.topmost_line().0 + mark.absolute_line as i32;
+        let line = grid.topmost_line().0 + dense as i32;
         let screen_lines = grid.screen_lines() as i32;
         if !(grid.topmost_line().0..screen_lines).contains(&line) {
             return None;
@@ -530,7 +577,7 @@ struct PromptResize {
 
 impl TerminalEngine for AlacrittyEngine {
     type Link = TermHyperlink;
-    type Row<'a> = &'a alacritty_terminal::grid::Row<TermCell>;
+    type Row<'a> = std::borrow::Cow<'a, [TermCell]>;
 
     fn new(config: EngineConfig) -> Self {
         let dimensions = TermDimensions {
@@ -558,6 +605,7 @@ impl TerminalEngine for AlacrittyEngine {
             cursor_overrides: CursorStyleOverrides::default(),
             scrollback_len: config.scrollback,
             ledger_capacity: capacity,
+            history: History::default(),
             pointer: PointerEncodings::default(),
         }
     }
@@ -578,6 +626,7 @@ impl TerminalEngine for AlacrittyEngine {
             &dimensions,
             self.listener.clone(),
         );
+        self.history = History::default();
         self.processor = VteProcessor::new();
         // Drop any in-flight partial OSC/CSI sequence.
         self.semantic_parser = SemanticVteParser::new();
@@ -710,6 +759,27 @@ impl TerminalEngine for AlacrittyEngine {
             track,
         } = request;
         let reflowed = usize::from(cols) != self.term.columns();
+        let hidden = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let archived = self.history.len() > 0;
+        // A height change normally consumes only the editable tail. If the
+        // width also changes, rule out any reflow across the storage boundary.
+        // An active prompt is erased and tracked within the tail. Its logical
+        // line can reach back into the archive only through a wrapped row.
+        let retain = archived
+            && !hidden
+            && prompt.is_none_or(|mark| self.prompt_in_tail(mark))
+            && usize::from(rows) < self.term.total_lines()
+            && (!reflowed
+                || (cols > 1
+                    && self.history.fits(cols.into())
+                    && !self.width_change_rewraps(cols)));
+        if archived && !retain {
+            self.with_primary_grid(|engine| {
+                engine
+                    .history
+                    .restore(engine.term.grid_mut(), engine.ledger_capacity);
+            });
+        }
         if reflowed && cols == 1 {
             self.prepare_single_column();
         }
@@ -731,8 +801,27 @@ impl TerminalEngine for AlacrittyEngine {
         // `Term::resize` can push lines into history without going through a handler
         // call, so the ledger never sees it; trim and account for it here.
         self.ledger_capacity = ledger_capacity(self.scrollback_len, rows);
-        let evicted = settle_history(&mut self.term, self.scrollback_len, self.ledger_capacity);
+        // A reflow needs the dense coordinates until tracked points have
+        // been relocated. In the retained case only the tail has moved.
+        let evicted = if retain {
+            self.history.settle(
+                self.term.grid_mut(),
+                self.scrollback_len,
+                self.ledger_capacity,
+            )
+        } else {
+            settle_history(&mut self.term, self.scrollback_len, self.ledger_capacity)
+        };
         let relocated = reflow_marks.map(|marks| self.relocate_reflow_anchors(marks));
+        // A hidden primary grid can stay dense until the alternate screen
+        // closes. Swapping it back here would overwrite its saved cursor.
+        if !retain && !hidden && self.term.history_size() > RECENT {
+            self.history.settle(
+                self.term.grid_mut(),
+                self.scrollback_len,
+                self.ledger_capacity,
+            );
+        }
         ResizeOutcome {
             evicted,
             prompt,
@@ -749,15 +838,23 @@ impl TerminalEngine for AlacrittyEngine {
     }
 
     fn history_size(&self) -> usize {
-        self.term.history_size()
+        self.primary_history() + self.term.history_size()
     }
 
     fn display_offset(&self) -> usize {
         self.term.grid().display_offset()
+            + if self.primary_history() > 0 {
+                self.history.offset
+            } else {
+                0
+            }
     }
 
     fn scroll_display_to(&mut self, offset: usize) {
         let target = offset.min(self.term.history_size());
+        if self.primary_history() > 0 {
+            self.history.offset = offset.saturating_sub(target).min(self.history.len());
+        }
         let current = self.term.grid().display_offset();
         let delta = target as i32 - current as i32;
         if delta != 0 {
@@ -884,7 +981,20 @@ impl TerminalEngine for AlacrittyEngine {
 
     fn row(&self, absolute_line: usize) -> Self::Row<'_> {
         let grid = self.term.grid();
-        &grid[Line(grid.topmost_line().0 + absolute_line as i32)]
+        let archived = self.primary_history();
+        if absolute_line < archived {
+            return self.history.row(absolute_line, grid.columns());
+        }
+        std::borrow::Cow::Borrowed(
+            &grid[Line(grid.topmost_line().0 + (absolute_line - archived) as i32)][Column(0)..],
+        )
+    }
+
+    fn row_wrapped(&self, absolute_line: usize) -> bool {
+        if absolute_line < self.primary_history() {
+            return self.history.wrapped(absolute_line, self.term.columns());
+        }
+        self.row(absolute_line).wrapped()
     }
 
     /// `alacritty_terminal` only exposes the active grid. Switching back to the alternate screen
@@ -1028,12 +1138,12 @@ impl CellRead for TermCell {
     }
 }
 
-impl RowRead for &alacritty_terminal::grid::Row<TermCell> {
+impl RowRead for std::borrow::Cow<'_, [TermCell]> {
     type Cell = TermCell;
 
     #[inline]
     fn cells(&self) -> &[TermCell] {
-        &self[Column(0)..]
+        self
     }
 
     #[inline]

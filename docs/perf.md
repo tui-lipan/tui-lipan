@@ -632,6 +632,10 @@ The `terminal_resize` group measures resize plus snapshot on persistent 253×64 
 alternating width and height changes. Repeating `TerminalScreen::resize` with the same clamped
 dimensions preserves the cached snapshot and pending paint damage; genuine geometry changes
 still resize and reflow normally. Cell-pixel changes use `set_cell_size` independently.
+The `terminal_resize_prompt` group alternates the height of a 120-column screen with 50,000
+history lines and an active OSC 133 prompt, redrawing the prompt after each resize like a
+shell. Height changes keep archived scrollback compact, so they cost about as much as
+without a prompt.
 
 The `terminal_ingest_program` group feeds nine checked-in PTY recordings to fresh 80×24
 screens with 10,000 history lines. Only `process_bytes` is timed. Use the `terminal` feature
