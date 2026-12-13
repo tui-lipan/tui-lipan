@@ -197,6 +197,27 @@ mod tests {
     }
 
     #[test]
+    fn a_label_over_the_tail_of_a_positioned_terminal_glyph_survives() {
+        // A combining mark selects positioned cells for this row.
+        let over = crate::widgets::Canvas::new().child_at(
+            Rect {
+                x: 1,
+                y: 0,
+                w: 1,
+                h: 1,
+            },
+            Text::new("x"),
+        );
+        let rendered = paint(ZStack::new().child(pane("界e\u{301}")).child(over).into());
+        let row: String = CellGrid::new(&rendered.buffer)
+            .row(0)
+            .take(3)
+            .map(|cell| cell.symbol())
+            .collect();
+        assert_eq!(row, " xe\u{301}");
+    }
+
+    #[test]
     fn decorations_take_underlines_and_links_along_with_their_text() {
         let decorated = paint(
             pane("ab\x1b[4:3m\x1b]8;;https://e.com\x1b\\cd界fg\x1b]8;;\x1b\\\x1b[0m")

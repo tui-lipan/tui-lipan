@@ -408,7 +408,6 @@ fn render_lipan_line_clipped(
                 break;
             }
 
-            let first_cell_visible = clip.contains(x, y) && buf_bounds.contains(x, y);
             draw_cell_styled(
                 buf,
                 x,
@@ -421,28 +420,7 @@ fn render_lipan_line_clipped(
                     terminal_bg,
                 },
             );
-            if first_cell_visible && width > 1 {
-                reset_wide_continuation_cells(buf, x, y, width, clip, buf_bounds);
-            }
             x += width;
-        }
-    }
-}
-
-fn reset_wide_continuation_cells(
-    buf: &mut Buffer,
-    start_x: i32,
-    y: i32,
-    width: i32,
-    clip: &ClipBounds,
-    buf_bounds: &ClipBounds,
-) {
-    for x in (start_x + 1)..(start_x + width) {
-        if !clip.contains(x, y) || !buf_bounds.contains(x, y) {
-            continue;
-        }
-        if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-            cell.reset();
         }
     }
 }
@@ -793,6 +771,44 @@ mod tests {
         assert_eq!(cell.bg, panel_bg);
         assert_eq!(Some(cell.fg), expected);
         assert_ne!(Some(cell.fg), fallback);
+    }
+
+    #[test]
+    fn alpha_text_respects_later_writes_to_either_half_of_a_wide_glyph() {
+        let alpha = Style::new().fg(Paint::rgba(255, 255, 255, 128));
+        let plain = Style::default();
+        for (under, over) in [(alpha, plain), (plain, alpha)] {
+            let rect = Rect {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 1,
+            };
+            let mut buf = super::Buffer::empty(to_buffer_rect(rect));
+            let mut frame = crate::render::Frame::new(&mut buf);
+            for (x, text, style) in [(0, "你界", under), (1, "ab", over)] {
+                let rect = Rect {
+                    x,
+                    w: rect.w - x as u16,
+                    ..rect
+                };
+                render_text(
+                    &mut frame,
+                    &[Span::from(text)],
+                    style,
+                    Overflow::Clip,
+                    TextRenderCtx {
+                        rect,
+                        rrect: to_buffer_rect(rect),
+                        clip_rect: None,
+                        terminal_bg: Some(Color::Black),
+                    },
+                );
+            }
+            buf.normalize(buf.area);
+            let row: String = buf.as_slice().iter().map(|cell| cell.symbol()).collect();
+            assert_eq!(row, " ab ");
+        }
     }
 
     #[test]

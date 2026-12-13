@@ -632,13 +632,10 @@ fn terminal_cell_writer<'a>(
         }
         let x = area.x + col - dx;
         let symbol = cell_symbol_for_width(text, width);
-        buf[(x, area.y)]
-            .set_symbol_width(&symbol, width)
-            .set_style(resolved);
+        buf.put(x, area.y, &symbol, width, resolved);
+        // Keep the pane's selection and underline on each covered column.
         for offset in 1..width {
-            let spacer = &mut buf[(x + offset, area.y)];
-            spacer.reset();
-            spacer.set_style(resolved);
+            buf[(x + offset, area.y)].set_style(resolved);
         }
     }
 }

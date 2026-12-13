@@ -1,4 +1,4 @@
-use crate::render::buffer::{Buffer, Cell};
+use crate::render::buffer::{Buffer, Cell, glyph_width};
 use crate::render::layout::Rect as RRect;
 use crate::render::style::{Color as RColor, Style as RStyle};
 
@@ -165,9 +165,11 @@ pub(crate) fn draw_cell_styled(
     if !ctx.clip.contains(x, y) || !ctx.buf_bounds.contains(x, y) {
         return;
     }
-    if let Some(cell) = buf.cell_mut((x as u16, y as u16)) {
-        let style = resolve_style_for_cell(style, cell, ctx.terminal_bg);
-        cell.set_symbol(symbol).set_style(style);
+    let width = glyph_width(symbol).max(1);
+    if x + i32::from(width) <= ctx.clip.max_x {
+        let (x, y) = (x as u16, y as u16);
+        let style = resolve_style_for_cell(style, &buf[(x, y)], ctx.terminal_bg);
+        buf.put(x, y, symbol, width, style);
     }
 }
 
