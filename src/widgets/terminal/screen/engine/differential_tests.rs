@@ -854,6 +854,7 @@ fn replay_preserves_columns_and_empty_wrapped_continuations() {
             (4, b"abcdX\r\x1b[K\r\nnext\r\nlast"),
             (4, b"0\r\n1\r\nabcd\x1b[44me\x1b[0m\x1b[K"),
             (4, b"\x1b[?1049habcdef\x1b[?7l"),
+            (8, b"\x1b[44m\x1b[K\t\t"),
             (12, b"a\tb\tc"),
             (16, b"a\tb\x1b[4Gf"),
         ] {

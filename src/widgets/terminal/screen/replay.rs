@@ -67,19 +67,14 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 next_style.write_sgr(writer)?;
                 style = next_style;
             }
-            if cell.ch() == '\t' {
-                // A stored HT occupies one cell. Reposition after it so the
-                // following cells do not advance by the tab width a second time.
-                if col == 0 && pending_wrap {
-                    writer.write_all(b" \x08")?;
-                }
-                if col + 1 == cells.len() && wrapline {
-                    writer.write_all(b" ")?;
-                } else {
-                    write!(writer, "\t\x1b[{}G", col + 2)?;
-                }
-            } else {
-                write_cell_text(writer, cell)?;
+            // HT annotates an existing blank on some engines. Paint the
+            // cell first so it carries the right pen, marks and pending wrap.
+            let tab = cell.ch() == '\t';
+            write_cell_text(writer, cell, if tab { ' ' } else { cell.ch() })?;
+            if tab && !(wrapline && col + 1 == cells.len()) {
+                // Return to the column after that one cell, independent of
+                // the tab stops. At a wrapped margin preserve the pending wrap.
+                write!(writer, "\x1b[{}G\t\x1b[{}G", col + 1, col + 2)?;
             }
         }
         pending_wrap = wrapline;
@@ -208,9 +203,9 @@ pub(super) fn write_dec_mode<W: Write>(writer: &mut W, mode: u16, enabled: bool)
     write!(writer, "\x1b[?{mode}{suffix}")
 }
 
-fn write_cell_text<W: Write>(writer: &mut W, cell: &impl CellRead) -> io::Result<()> {
+fn write_cell_text<W: Write>(writer: &mut W, cell: &impl CellRead, ch: char) -> io::Result<()> {
     let mut buf = [0; 4];
-    writer.write_all(cell.ch().encode_utf8(&mut buf).as_bytes())?;
+    writer.write_all(ch.encode_utf8(&mut buf).as_bytes())?;
     for ch in cell.zerowidth() {
         writer.write_all(ch.encode_utf8(&mut buf).as_bytes())?;
     }
