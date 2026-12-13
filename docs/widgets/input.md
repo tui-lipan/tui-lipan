@@ -794,8 +794,9 @@ Backend selection rules:
 
 `DiffData` compares text with the same algorithm on native and web hosts. It skips
 unchanged prefixes and suffixes, then searches for a shortest edit sequence in
-the middle. For large changes it limits the search and follows nearby matching
-lines, so a diff can include more edits than necessary. When identical lines
+the middle. For large changes it limits the search, partitions around unique
+matching lines in order, and falls back to nearby matches when no unique anchors
+remain, so a diff can still include more edits than necessary. When identical lines
 repeat, several alignments may be valid. Supply a unified patch with
 `DiffData::from_patch` to preserve an existing hunk layout.
 
