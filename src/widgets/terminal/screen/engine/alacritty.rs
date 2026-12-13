@@ -25,13 +25,13 @@ use alacritty_terminal::term::cell::{
 use alacritty_terminal::term::{
     ClipboardType as TermClipboardType, Config as TermConfig, Term, TermDamage, TermMode,
 };
-use alacritty_terminal::vte::Parser as SemanticVteParser;
 use alacritty_terminal::vte::ansi::Processor as VteProcessor;
 use alacritty_terminal::vte::ansi::Timeout as _;
 use alacritty_terminal::vte::ansi::{
     Color as TermColor, CursorShape as TermCursorShape, CursorStyle as TermCursorStyle,
     NamedColor as TermNamedColor, Rgb as TermRgb,
 };
+use vte::Parser as SemanticVteParser;
 
 use super::super::super::damage::{DamageAccumulator, TerminalDamage};
 use super::super::{

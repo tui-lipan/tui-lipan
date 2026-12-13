@@ -203,8 +203,7 @@ impl State {
             self.wrap();
         }
         if self.screen.charsets[self.screen.charset] {
-            c = alacritty_terminal::vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing
-                .map(c);
+            c = vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing.map(c);
         }
         if width == 2 && self.screen.grid.x + 1 == self.screen.grid.cols {
             if self.screen.grid.cols == 1 {

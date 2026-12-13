@@ -1629,7 +1629,7 @@ let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 24, 80,
 screen.process_bytes(b"building\r\n");
 ```
 
-This prototype uses the existing `vte` parser from `alacritty_terminal`.
+The terminal feature selects `vte` directly for Native and shared semantic parsing.
 One pass dispatches VT commands, replies and semantic marks in order. The
 engine owns both screens, cursor state, styles and scrollback. Rendering can
 borrow live rows directly. A snapshot still owns its output. Edits track
