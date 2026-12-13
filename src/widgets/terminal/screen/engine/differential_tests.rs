@@ -842,3 +842,37 @@ fn every_engine_is_chunk_invariant() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Trimming blank trailing cells must never drop an entire wrapped row. A
+/// printable cell in that row is what commits the preceding row's autowrap.
+#[test]
+fn replay_preserves_columns_and_empty_wrapped_continuations() {
+    for &kind in ENGINES {
+        for (cols, input) in [
+            (4, &b"abcdX\r\x1b[K\r\nnext"[..]),
+            (4, b"abcd \r\nnext"),
+            (4, b"abcdX\r\x1b[K\r\nnext\r\nlast"),
+            (4, b"0\r\n1\r\nabcd\x1b[44me\x1b[0m\x1b[K"),
+            (12, b"a\tb\tc"),
+            (16, b"a\tb\x1b[4Gf"),
+        ] {
+            let make_screen = || TerminalScreen::with_engine(kind, 3, cols, 8);
+            let mut original = make_screen();
+            original.process_bytes(input);
+            let mut restored = make_screen();
+            restored.process_bytes(&original.export_replay_bytes());
+            let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+            assert_eq!(text(&restored), text(&original), "{kind:?} {input:?}");
+            assert_eq!(
+                restored.render_snapshot().color_lines,
+                original.render_snapshot().color_lines,
+                "{kind:?} {input:?}"
+            );
+            assert_eq!(
+                restored.render_snapshot().wrapped_rows,
+                original.render_snapshot().wrapped_rows,
+                "{kind:?} {input:?}"
+            );
+        }
+    }
+}

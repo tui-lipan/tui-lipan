@@ -34,16 +34,26 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         let row = engine.row(absolute);
         let cells = row.cells();
         let wrapline = row.wrapped();
-        pending_wrap = wrapline;
-        let end_col = if wrapline {
+        // Autowrap at the bottom creates a new row using the background of
+        // its first glyph. Restore default blanks after a colored continuation.
+        let colored_wrap = pending_wrap
+            && absolute - start >= engine.screen_lines()
+            && cells
+                .first()
+                .is_some_and(|cell| cell.bg() != CellColor::BACKGROUND);
+        let end_col = if wrapline || colored_wrap {
             cells.len()
         } else {
             cells
                 .iter()
                 .rposition(|cell| !cell.is_empty() || cell.hyperlink().is_some())
-                .map_or(0, |col| col + 1)
+                // Only printing the next cell commits a pending soft wrap.
+                // Keep one blank even when an edit erased the entire continuation.
+                .map_or(usize::from(pending_wrap && !cells.is_empty()), |col| {
+                    col + 1
+                })
         };
-        for cell in &cells[..end_col] {
+        for (col, cell) in cells[..end_col].iter().enumerate() {
             if cell.attrs().intersects(CellAttrs::SPACERS) {
                 continue;
             }
@@ -57,8 +67,22 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 next_style.write_sgr(writer)?;
                 style = next_style;
             }
-            write_cell_text(writer, cell)?;
+            if cell.ch() == '\t' {
+                // A stored HT occupies one cell. Reposition after it so the
+                // following cells do not advance by the tab width a second time.
+                if col == 0 && pending_wrap {
+                    writer.write_all(b" \x08")?;
+                }
+                if col + 1 == cells.len() && wrapline {
+                    writer.write_all(b" ")?;
+                } else {
+                    write!(writer, "\t\x1b[{}G", col + 2)?;
+                }
+            } else {
+                write_cell_text(writer, cell)?;
+            }
         }
+        pending_wrap = wrapline;
         if absolute + 1 != end && !wrapline {
             if style != ReplayStyle::default() {
                 ReplayStyle::default().write_sgr(writer)?;
