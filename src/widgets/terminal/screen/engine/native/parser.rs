@@ -75,8 +75,14 @@ impl BoundedParser {
                 };
                 self.osc = None;
                 if matches!(end, 0x18 | 0x1a) && total <= MAX_OSC_BYTES {
-                    // vte dispatches the partial payload even on cancellation.
-                    self.vt = Parser::new();
+                    // The shared lifecycle tap closes a prompt at CAN/SUB.
+                    // Keep semantic observations in sync without dispatching
+                    // a partial title, clipboard write or terminal query.
+                    p.print_pending();
+                    self.vt.advance(&mut p.semantic(), &bytes[..1]);
+                    p.anchor();
+                    bytes = rest;
+                    continue;
                 }
                 if end == 7 && total > MAX_OSC_BYTES {
                     bytes = rest;
