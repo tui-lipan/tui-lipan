@@ -726,3 +726,30 @@ fn ctc_tabs_decaln_kitty_keyboard_and_xtwinops_enforce_parameters() {
     screen.process_bytes(b"\x1b[23;2t");
     assert_eq!(screen.title().as_deref(), Some("base"));
 }
+
+#[test]
+fn inserting_or_deleting_lines_returns_to_line_home_inside_the_margins() {
+    // ECMA-48 sections 8.3.32 (DL) and 8.3.67 (IL). A print after
+    // an edit at the right margin must not consume a stale wrap.
+    for command in ["\x1b[L", "\x1b[M"] {
+        let mut screen = native_screen(4, 4);
+        screen.process_bytes(b"head\r\n1234\r\nnext\r\nfoot\x1b[2;3r\x1b[2;1Habcd");
+        assert_eq!(
+            replies_concat(&mut screen, format!("{command}\x1b[6nX").as_bytes()),
+            "\x1b[2;1R",
+            "{command:?}"
+        );
+        let expected = if command == "\x1b[L" {
+            ["head", "X", "abcd", "foot"]
+        } else {
+            ["head", "Xext", "", "foot"]
+        };
+        assert_eq!(screen.text_lines(0, 4), expected);
+        screen.process_bytes(b"\x1b[1;3H");
+        assert_eq!(
+            replies_concat(&mut screen, format!("{command}\x1b[6n").as_bytes()),
+            "\x1b[1;3R"
+        );
+        assert_eq!(screen.text_lines(0, 4), expected);
+    }
+}
