@@ -842,3 +842,175 @@ fn every_engine_is_chunk_invariant() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Trimming blank trailing cells must never drop an entire wrapped row. A
+/// printable cell in that row is what commits the preceding row's autowrap.
+#[test]
+fn replay_preserves_columns_and_empty_wrapped_continuations() {
+    for &kind in ENGINES {
+        for (cols, input) in [
+            (4, &b"abcdX\r\x1b[K\r\nnext"[..]),
+            (4, b"abcd \r\nnext"),
+            (4, b"abcdX\r\x1b[K\r\nnext\r\nlast"),
+            (4, b"0\r\n1\r\nabcd\x1b[44me\x1b[0m\x1b[K"),
+            (4, b"\x1b[?1049habcdef\x1b[?7l"),
+            (8, b"\x1b[44m\x1b[K\t\t"),
+            (12, b"a\tb\tc"),
+            (16, b"a\tb\x1b[4Gf"),
+        ] {
+            let make_screen = || TerminalScreen::with_engine(kind, 3, cols, 8);
+            let mut original = make_screen();
+            original.process_bytes(input);
+            let mut restored = make_screen();
+            restored.process_bytes(&original.export_replay_bytes());
+            let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+            assert_eq!(text(&restored), text(&original), "{kind:?} {input:?}");
+            assert_eq!(
+                restored.render_snapshot().color_lines,
+                original.render_snapshot().color_lines,
+                "{kind:?} {input:?}"
+            );
+            assert_eq!(
+                restored.render_snapshot().wrapped_rows,
+                original.render_snapshot().wrapped_rows,
+                "{kind:?} {input:?}"
+            );
+            // The application's final wrap mode must also survive the repaint.
+            for screen in [&mut original, &mut restored] {
+                screen.process_bytes(b"\x1b[3;4Habc");
+            }
+            assert_eq!(text(&restored), text(&original), "{kind:?} {input:?}");
+        }
+    }
+}
+
+/// Overwriting a wide glyph also changes the previous row's last cell:
+/// it is now an ordinary space needed to keep the replacement on its row.
+#[cfg(feature = "terminal-native")]
+#[test]
+fn erased_wide_glyph_releases_its_wrap_padding() {
+    for rows in [1, 3] {
+        for edit in ["ab", "a", "\x1b[K", "\x1b[2P", "\x1b[@"] {
+            let make_screen =
+                || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 6, 8);
+            let mut s = make_screen();
+            s.process_bytes("ABC猫猫\r".as_bytes());
+            s.render_snapshot();
+            s.process_bytes(edit.as_bytes());
+            let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+            let before = text(&s);
+            assert_eq!(before[0], "ABC猫 ", "rows={rows} edit={edit:?}");
+            let mut replayed = make_screen();
+            replayed.process_bytes(&s.export_replay_bytes());
+            assert_eq!(text(&replayed), before, "rows={rows} edit={edit:?}");
+            s.resize(rows, 14);
+            replayed.resize(rows, 14);
+            assert_eq!(text(&replayed), text(&s), "rows={rows} edit={edit:?}");
+        }
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn reverse_scroll_discards_the_last_rows_dangling_wrap() {
+    for scroll in ["\x1b[T", "\x1b[H\x1bM", "\x1b[H\x1b[L"] {
+        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 3, 4);
+        s.process_bytes(b"01234 a");
+        s.process_bytes(scroll.as_bytes());
+        assert_eq!(&*s.render_snapshot().wrapped_rows, &[false, true, false]);
+        assert_eq!(s.text_lines(0, 3), ["", "012", "34"]);
+    }
+}
+
+/// Chunk sizes depend on PTY scheduling. Exercise interactions between edits,
+/// UTF-8, resizes and the host inspecting the primary grid partway through.
+#[test]
+fn generated_edits_survive_bytewise_ingestion() {
+    const OPS: &[&str] = &[
+        "abc",
+        "01234",
+        "中",
+        "🦀",
+        "e\u{301}",
+        "\r\n",
+        " ",
+        "\t",
+        "\x08",
+        "\x1b[2;1H",
+        "\x1b[1G",
+        "\x1b[3D",
+        "\x1b[@",
+        "\x1b[2P",
+        "\x1b[X",
+        "\x1b[K",
+        "\x1b[M",
+        "\x1b[L",
+        "\x1b[31m",
+        "\x1b[0m",
+        "\x1b[6n",
+        "\x1b]2;東京\x07",
+        "\x1b]8;;https://example.test/\x1b\\",
+        "\x1b]8;;\x1b\\",
+    ];
+    for seed in 1..=48_u64 {
+        let mut state = seed;
+        let mut block = || {
+            (0..16)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    OPS[(state >> 32) as usize % OPS.len()]
+                })
+                .collect::<String>()
+        };
+        let (first, last) = (block(), block());
+        let size = (4, 2 + (seed % 11) as u16, 8);
+        let steps = [
+            Step::Write(first.as_bytes()),
+            Step::ReadPrimary,
+            Step::Resize(3, 2 + (seed % 5) as u16),
+            Step::Write(last.as_bytes()),
+            Step::ReadPrimary,
+        ];
+        for &kind in ENGINES {
+            assert_eq!(
+                run_steps(kind, size, &steps, Split::Whole),
+                run_steps(kind, size, &steps, Split::Pattern(&[1])),
+                "{kind:?} seed={seed} {first:?} {last:?}",
+            );
+        }
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn clipping_or_moving_a_wide_continuation_does_not_shift_replay() {
+    for (prefix, edit, rows, cols) in [
+        ("", "\x1b[M", 3, 4),
+        ("", "\x1b[H", 1, 4),
+        ("\x1b[?1049h", "", 3, 8),
+    ] {
+        let kind = TerminalEngineKind::Native;
+        let mut original = TerminalScreen::with_engine(kind, 3, 4, 8);
+        original.process_bytes(format!("{prefix}abc中{edit}").as_bytes());
+        original.resize(rows, cols);
+        let mut restored = TerminalScreen::with_engine(kind, rows, cols, 8);
+        restored.process_bytes(&original.export_replay_bytes());
+        let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+        assert_eq!(text(&restored), text(&original));
+        assert_eq!(
+            restored.render_snapshot().wrapped_rows,
+            original.render_snapshot().wrapped_rows,
+        );
+    }
+}
+
+#[test]
+fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
+    for &kind in ENGINES {
+        let mut s = TerminalScreen::with_engine(kind, 3, 3, 8);
+        s.process_bytes("\x1b[4h猫猫".as_bytes());
+        assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""], "{kind:?}");
+    }
+}

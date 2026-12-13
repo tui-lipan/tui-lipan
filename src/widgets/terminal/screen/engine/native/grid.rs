@@ -37,6 +37,13 @@ impl Line {
         }
     }
 
+    fn detach_wrap(&mut self) {
+        self.wrapped = false;
+        if let Some(last) = self.cells.last_mut() {
+            last.flags &= !CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        }
+    }
+
     fn erase(&mut self, blank: &Cell) {
         self.cells.fill(blank.clone());
         self.wrapped = false;
@@ -316,6 +323,43 @@ impl Grid {
     pub(super) fn line(&self, y: usize) -> &[Cell] {
         &self.live[y].cells
     }
+
+    /// Replacing the leading wide glyph turns its previous row's wrap
+    /// padding into a real space. The previous row may be in scrollback.
+    pub(super) fn repair_wrap_padding(&mut self, y: usize) -> bool {
+        let pad = CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        let last = self.cols - 1;
+        if y != 0 {
+            let previous = &mut self.live[y - 1].cells[last];
+            if previous.flags & pad == 0 {
+                return false;
+            }
+            previous.flags &= !pad;
+            return true;
+        }
+
+        let Some(row) = self.history.back_mut() else {
+            return false;
+        };
+        let record = match &row.data {
+            Content::Full(record) => record,
+            Content::Patch { base, .. } => base.as_ref(),
+        };
+        if !record
+            .runs
+            .last()
+            .is_some_and(|run| usize::from(run.end) == self.cols && run.flags & pad != 0)
+        {
+            return false;
+        }
+        // Detach this one row only. Other patches may still refer to its base.
+        let mut line = row.decode(self.cols);
+        line.cells[last].flags &= !pad;
+        row.write(&line.cells, line.wrapped);
+        self.predictor = Some(line);
+        true
+    }
+
     pub(super) fn set_wrapped(&mut self, y: usize, wrapped: bool) {
         self.live[y].wrapped = wrapped;
     }
@@ -399,6 +443,9 @@ impl Grid {
         for row in self.live.range_mut(top..top + count) {
             row.erase(blank);
         }
+        // The row that used to continue the last surviving line was lost.
+        // Never join it to unrelated text below the scroll region on reflow.
+        self.live[bottom - 1].detach_wrap();
     }
 
     pub(super) fn clear_history(&mut self) -> usize {
@@ -437,6 +484,7 @@ impl Grid {
             evicted = self.scroll_up(0, self.rows, scroll, &Cell::default());
             self.y -= scroll;
             self.live.truncate(rows);
+            self.live[rows - 1].detach_wrap();
         }
         self.rows = rows;
         self.predictor = None;
@@ -459,9 +507,13 @@ impl Grid {
                 relocated = result.relocated;
             } else {
                 for row in &mut self.live {
+                    if alternate {
+                        // This grid is cropped, not reflowed. Remove the pad
+                        // while it is still at the original right margin.
+                        row.detach_wrap();
+                    }
                     row.cells.resize(cols, Cell::default());
                     if alternate {
-                        row.wrapped = false;
                         if cols == 1 {
                             narrow(&mut row.cells[0]);
                         } else if let Some(last) = row.cells.last_mut()
