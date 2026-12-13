@@ -1661,7 +1661,10 @@ When an application switches between scalar and grapheme widths, Native
 replay uses DEC mode 2027 to reconstruct cell widths and restores the
 active mode for subsequent input. The stream describes the saved cells
 and current mode, so it need not reproduce each historical mode change.
-Use the same clustering default if a later reset should behave identically.
+For compatibility across engines, sessions using the default scalar mode
+omit mode 2027 when no cell needs an explicit width choice. Use the same
+clustering default on both screens for these streams and for consistent
+behavior after resets.
 
 Keep the default engine for production while evaluating the prototype.
 Native supports soft reset (DECSTR), saving and restoring selected private

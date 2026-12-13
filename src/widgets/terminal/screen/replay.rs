@@ -30,15 +30,10 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut hyperlink: Option<E::Link> = None;
     let mut pending_wrap = false;
     let mut used_saved_cursor = false;
-    // RIS installs the reset mode on primary. Entering the alternate
-    // screen keeps the mode just restored by the primary repaint.
+    // The receiver may reset DEC 2027 to a different value. Establish it
+    // explicitly before the first glyph whose width could depend on it.
     let modes = engine.replay_grapheme_modes();
-    let mut clustered =
-        modes.is_some_and(|(reset, active)| if include_scrollback { reset } else { active });
-    if include_scrollback && clustered {
-        // The receiving screen may have been constructed with scalar widths.
-        write_dec_mode(writer, 2027, true)?;
-    }
+    let mut clustered = None;
 
     for absolute in start..end {
         before_line(writer, absolute - start, pending_wrap)?;
@@ -78,11 +73,15 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 next_style.write_sgr(writer)?;
                 style = next_style;
             }
-            if modes.is_some() && (!cell.ch().is_ascii() || !cell.zerowidth().is_empty()) {
+            if modes.is_some()
+                && (!cell.zerowidth().is_empty()
+                    || matches!(cell.ch(), '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}')
+                    || (clustered == Some(true) && !cell.ch().is_ascii()))
+            {
                 let needed = needs_clustering(cell);
-                if needed != clustered {
+                if Some(needed) != clustered {
                     write_dec_mode(writer, 2027, needed)?;
-                    clustered = needed;
+                    clustered = Some(needed);
                 }
             }
             // HT annotates an existing blank on some engines. Paint the
@@ -90,7 +89,8 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             let tab = cell.ch() == '\t';
             // After reflow a text-presentation glyph can occupy only the
             // final column. Keep its initially wide base here until VS15.
-            let narrow_margin = clustered
+            let narrow_margin = clustered == Some(true)
+                && col > 0
                 && col + 1 == cells.len()
                 && !cell.attrs().contains(CellAttrs::WIDE_CHAR)
                 && cell.ch().width() == Some(2);
@@ -125,10 +125,15 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     if hyperlink.is_some() {
         write_replay_hyperlink::<_, E::Link>(writer, None)?;
     }
-    if let Some((_, active)) = modes
-        && active != clustered
-    {
-        write_dec_mode(writer, 2027, active)?;
+    if let Some((reset, active)) = modes {
+        let restore = match clustered {
+            Some(last) => active != last,
+            // Default ASCII replay stays byte-identical across engines.
+            None => reset || active,
+        };
+        if restore {
+            write_dec_mode(writer, 2027, active)?;
+        }
     }
     writer.write_all(b"\x1b[0m")?;
     if used_saved_cursor {
