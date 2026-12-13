@@ -878,6 +878,9 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
   it checks `.ignore`, `.gitignore`, Git's `info/exclude` and global excludes. Within each
   source the nearest file wins, with later matching rules overriding earlier ones. Parent
   rules apply even when the search root is a subdirectory or outside a Git repository.
+  Global rules use Git's default ignore file or a direct `core.excludesFile` setting in
+  global or system configuration. Search skips configuration includes and symlinked
+  `.gitignore` files.
 - Explorer search runs in a background command. The first keystroke walks the root once; later
   keystrokes filter that walk, so typing stays fast in large trees. The walk is taken again, and an
   active query reruns, when a watched directory's entries change or a watched `.gitignore`,

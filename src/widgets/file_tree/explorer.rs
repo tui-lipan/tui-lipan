@@ -761,6 +761,8 @@ mod tests {
         std::os::unix::fs::symlink("AGENTS.md", root.join("CLAUDE.md")).expect("symlink");
 
         std::os::unix::fs::symlink(".", root.join("loop")).expect("symlink directory");
+        fs::write(root.join("rules"), "CLAUDE.md\n").unwrap();
+        std::os::unix::fs::symlink("rules", root.join(".gitignore")).unwrap();
 
         let root_str = root.to_string_lossy().to_string();
         let filter = search_filesystem(&root_str, "claude", true, 10_000);
