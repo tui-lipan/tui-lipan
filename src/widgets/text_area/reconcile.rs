@@ -403,7 +403,7 @@ pub fn reconcile_text_area(
             }
             node.color_cache.update(
                 node.color_strategy.as_ref(),
-                node.value.as_ref(),
+                &node.value,
                 value_hash,
                 node.language.as_deref(),
                 node.theme.as_deref(),
