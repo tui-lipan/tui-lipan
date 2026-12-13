@@ -3125,18 +3125,16 @@ fn scroll_view_keeps_unwrapped_panes_horizontally_scrollable() {
                     backend.send_mouse(MouseEvent { kind, x, y, mods }).unwrap();
                     backend.render();
                 };
-                if kind == DiffViewBackend::TextArea {
-                    mouse(
-                        &mut backend,
-                        MouseKind::ScrollDown,
-                        start,
-                        0,
-                        KeyMods::SHIFT,
-                    );
-                    assert_ne!(backend.capture_frame().plain_text(), initial);
-                    mouse(&mut backend, MouseKind::ScrollUp, start, 0, KeyMods::SHIFT);
-                    assert_eq!(backend.capture_frame().plain_text(), initial);
-                }
+                mouse(
+                    &mut backend,
+                    MouseKind::ScrollDown,
+                    start,
+                    0,
+                    KeyMods::SHIFT,
+                );
+                assert_ne!(backend.capture_frame().plain_text(), initial);
+                mouse(&mut backend, MouseKind::ScrollUp, start, 0, KeyMods::SHIFT);
+                assert_eq!(backend.capture_frame().plain_text(), initial);
                 // Drag the thumb on the row immediately beneath the code.
                 for (event, x) in [
                     (MouseKind::Down(MouseButton::Left), start),
@@ -3164,5 +3162,76 @@ fn scroll_view_keeps_unwrapped_panes_horizontally_scrollable() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn shift_wheel_pans_a_tall_document_diff_without_leaving_the_visible_rows() {
+    use crate::core::event::MouseKind;
+    use crate::prelude::*;
+
+    struct Review(DiffViewMode);
+    impl Component for Review {
+        type State = ();
+        type Properties = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let code = (1..=200)
+                .map(|i| format!("start-{i:03} {} end-{i:03}", "x".repeat(90)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            DiffView::with_content(code.clone(), code)
+                .mode(self.0)
+                .backend(DiffViewBackend::DocumentView)
+                .panels_border(false)
+                .inline_block(DiffInlineBlock::after(
+                    DiffLineAnchor::new(Some(200), Some(200)),
+                    Text::new("note"),
+                ))
+                .into_scroll_view()
+                .into()
+        }
+    }
+
+    for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new().scroll_wheel_multiplier(120),
+            Review(mode),
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 60,
+                h: 30,
+            },
+        );
+        backend.render();
+        let initial = backend.capture_frame().plain_text();
+        assert!(initial.contains("start-001") && !initial.contains("end-001"));
+        let mut wheel = |kind, mods| {
+            backend
+                .send_mouse(MouseEvent {
+                    kind,
+                    x: 45,
+                    y: 15,
+                    mods,
+                })
+                .unwrap();
+            backend.render();
+            backend.capture_frame().plain_text()
+        };
+        let right = wheel(MouseKind::ScrollDown, KeyMods::SHIFT);
+        assert!(
+            right.contains("end-001") && right.contains("end-030"),
+            "{mode:?}:\n{right}"
+        );
+        assert_eq!(right.contains("start-001"), mode == DiffViewMode::Split);
+        assert_eq!(wheel(MouseKind::ScrollUp, KeyMods::SHIFT), initial);
+        assert!(wheel(MouseKind::ScrollDown, KeyMods::NONE).contains("start-121"));
+        assert!(wheel(MouseKind::ScrollDown, KeyMods::SHIFT).contains("end-121"));
     }
 }

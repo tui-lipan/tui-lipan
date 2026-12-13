@@ -946,9 +946,10 @@ and call `reveal_key` on the returned `ScrollView`. Its layout accounts for
 soft wraps and the measured heights of earlier blocks. Set the viewport's
 height, vertical scroll targets and vertical scrollbar on the returned builder.
 Pane-local vertical targets are inactive even when no blocks match. With
-wrapping off, drag a pane’s horizontal scrollbar to read long lines without
-moving the other pane or inline comments. Set `DiffView::h_scrollbar(false)`
-before conversion to hide those bars.
+wrapping off, use Shift+wheel over a long line to pan just that pane, even
+when its horizontal scrollbar is below the viewport. Dragging the scrollbar
+also leaves the other pane and inline comments in place. Set
+`DiffView::h_scrollbar(false)` before conversion to hide the bars.
 
 ```rust
 use tui_lipan::prelude::*;

@@ -5,7 +5,7 @@ use crate::callback::KeyHandler;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::ui::capabilities::{ReadOnlyClipboardContext, selection_range};
-use crate::widgets::internal::{ScrollAction, apply_scroll_action};
+use crate::widgets::internal::{ScrollAction, apply_scroll_action, scroll_metrics};
 use crate::widgets::{ScrollEvent, ScrollMetrics};
 
 // ── Keyboard ────────────────────────────────────────────────────────────────
@@ -136,55 +136,64 @@ pub(crate) fn handle_key(
 
 // ── Scroll wheel ────────────────────────────────────────────────────────────
 
-struct DocumentScrollPlan {
-    next: usize,
-    metrics: Option<ScrollMetrics>,
-    source_line: Option<usize>,
-    offset_changed: bool,
+enum DocumentScrollPlan {
+    Vertical {
+        next: usize,
+        event: Option<ScrollEvent>,
+    },
+    Horizontal(usize),
 }
 
 fn plan_scroll(tree: &NodeTree, id: NodeId, action: ScrollAction) -> Option<DocumentScrollPlan> {
     let node = tree.node(id);
-    let rect = node.rect;
     let NodeKind::DocumentView(dv) = &node.kind else {
         return None;
     };
-
-    let inner = rect.inner(dv.border, dv.padding);
-    let cl = dv.content_layout(inner);
-    let viewport_h = cl.content_height as usize;
-    let total = dv.total_visual_lines;
-    let max_offset = total.saturating_sub(viewport_h);
-    let current_offset = dv.scroll_offset;
-    let source_target_cancel_pending = dv.scroll_to_source_line.is_some()
-        && dv.cancelled_scroll_to_source_line != dv.scroll_to_source_line;
-
     if !dv.scroll_wheel {
         return None;
     }
 
+    let cl = dv.content_layout(node.rect.inner(dv.border, dv.padding));
+    // Auto-height documents can overflow horizontally even when every row fits.
+    if matches!(
+        action,
+        ScrollAction::LineLeft(_) | ScrollAction::LineRight(_)
+    ) {
+        if dv.wrap || cl.content_width == 0 {
+            return None;
+        }
+        let metrics = scroll_metrics(
+            dv.max_line_width.into(),
+            cl.content_width.into(),
+            dv.h_scroll_offset,
+        );
+        let next = apply_scroll_action(dv.h_scroll_offset, metrics, action);
+        return (next != dv.h_scroll_offset).then_some(DocumentScrollPlan::Horizontal(next));
+    }
+
+    let viewport_h = cl.content_height as usize;
+    let total = dv.total_visual_lines;
+    let current_offset = dv.scroll_offset;
+    let source_target_cancel_pending = dv.scroll_to_source_line.is_some()
+        && dv.cancelled_scroll_to_source_line != dv.scroll_to_source_line;
     if viewport_h == 0 || total <= viewport_h {
-        return source_target_cancel_pending.then_some(DocumentScrollPlan {
+        return source_target_cancel_pending.then_some(DocumentScrollPlan::Vertical {
             next: current_offset,
-            metrics: None,
-            source_line: None,
-            offset_changed: false,
+            event: None,
         });
     }
 
-    let metrics = ScrollMetrics {
-        len: total,
-        visible: viewport_h,
-        max_offset,
-    };
-    let next = apply_scroll_action(current_offset, metrics, action).min(max_offset);
-    let offset_changed = next != current_offset;
-    (offset_changed || source_target_cancel_pending).then(|| DocumentScrollPlan {
-        next,
-        metrics: Some(metrics),
+    let metrics = scroll_metrics(total, viewport_h, current_offset);
+    let next = apply_scroll_action(current_offset, metrics, action);
+    if next == current_offset && !source_target_cancel_pending {
+        return None;
+    }
+    let event = (next != current_offset).then(|| ScrollEvent {
+        offset: next,
+        metrics,
         source_line: dv.visual_cache.source_line_map.get(next).copied(),
-        offset_changed,
-    })
+    });
+    Some(DocumentScrollPlan::Vertical { next, event })
 }
 
 /// Whether `handle_scroll` would consume `action` for this DocumentView node.
@@ -197,28 +206,27 @@ pub(crate) fn handle_scroll(tree: &mut NodeTree, id: NodeId, action: ScrollActio
     let Some(plan) = plan_scroll(tree, id, action) else {
         return false;
     };
-    let on_scroll = match &tree.node(id).kind {
-        NodeKind::DocumentView(dv) => dv.on_scroll.clone(),
-        _ => return false,
+    let NodeKind::DocumentView(dv) = &mut tree.node_mut(id).kind else {
+        return false;
     };
-
-    if let NodeKind::DocumentView(dv) = &mut tree.node_mut(id).kind {
-        if plan.metrics.is_some() {
-            dv.scroll_offset = plan.next;
+    let event = match plan {
+        DocumentScrollPlan::Horizontal(next) => {
+            dv.h_scroll_offset = next;
+            dv.h_scroll_override = Some(next);
+            None
         }
-        dv.scroll_override = Some(plan.next);
-        dv.smooth_scroll.cancel_at(plan.next);
-        dv.cancelled_scroll_to_source_line = dv.scroll_to_source_line;
-    }
-    if plan.offset_changed
-        && let Some(metrics) = plan.metrics
-        && let Some(cb) = on_scroll.as_ref()
+        DocumentScrollPlan::Vertical { next, event } => {
+            dv.scroll_offset = next;
+            dv.scroll_override = Some(next);
+            event
+        }
+    };
+    dv.smooth_scroll.cancel_at(dv.scroll_offset);
+    dv.cancelled_scroll_to_source_line = dv.scroll_to_source_line;
+    if let Some(event) = event
+        && let Some(cb) = dv.on_scroll.as_ref()
     {
-        cb.emit(ScrollEvent {
-            offset: plan.next,
-            metrics,
-            source_line: plan.source_line,
-        });
+        cb.emit(event);
     }
     true
 }

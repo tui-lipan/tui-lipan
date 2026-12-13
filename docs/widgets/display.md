@@ -289,9 +289,14 @@ distance and caps long jumps. Controlled `scroll_offset`, mouse wheel/key scroll
 and scrollbar drag remain immediate and cancel any active smooth target.
 
 Mouse text selection is independent of focusability: `.focusable(false)` removes
-the widget from focus traversal while still allowing drag selection. Wheel events
-bubble to ancestor scroll containers when `.scroll_wheel(false)` is set or when
-the `DocumentView` content is not clipped.
+the widget from focus traversal while still allowing drag selection.
+
+With `.wrap(false)`, use Shift+wheel or a horizontal wheel gesture to pan long
+lines under the pointer. The line numbers and vertical position stay fixed,
+even when the horizontal scrollbar is hidden or below the viewport. Horizontal
+panning does not emit a vertical `on_scroll` event. Wheel events bubble to
+ancestor scroll containers when `.scroll_wheel(false)` is set or the document
+cannot scroll farther in that direction.
 
 Use `.scroll_wheel_multiplier(lines)` when one `DocumentView` should scroll a
 different number of lines per wheel tick than the app-wide
