@@ -338,6 +338,39 @@ fn bench_text_area_reconcile(c: &mut Criterion) {
         });
     }
 
+    // Tab switching: alternate between two documents in one editor.
+    #[cfg(feature = "syntax-syntect")]
+    for (lang, first, second) in [
+        (
+            "rs",
+            include_str!("../src/widgets/text_area/layout.rs"),
+            include_str!("../src/widgets/text_area/reconcile.rs"),
+        ),
+        (
+            "md",
+            include_str!("../docs/text-editing.md"),
+            include_str!("../docs/perf.md"),
+        ),
+    ] {
+        let mut backend = TestBackend::new(BenchTextArea);
+        backend.state_mut().language = Some(lang);
+        let docs = [Arc::<str>::from(first), Arc::<str>::from(second)];
+        for doc in &docs {
+            backend.state_mut().value = doc.clone();
+            backend.render();
+        }
+        let mut current = 0;
+        group.bench_function(format!("syntax_switch/{lang}"), |b| {
+            b.iter(|| {
+                current ^= 1;
+                backend
+                    .dispatch(BenchMsg::Value(docs[current].clone()))
+                    .expect("bench dispatch should succeed");
+                black_box(backend.element());
+            });
+        });
+    }
+
     group.finish();
 }
 

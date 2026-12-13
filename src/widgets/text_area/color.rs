@@ -86,18 +86,10 @@ impl TextAreaColorCache {
             language,
             theme,
         };
-        #[cfg(feature = "syntax-syntect")]
-        if self.key.is_some_and(|old| {
-            old.strategy_hash != key.strategy_hash
-                || old.language_hash != key.language_hash
-                || old.theme_hash != key.theme_hash
-        }) {
-            self.syntax = None;
-        }
         let (starts, lengths) = line_meta(value);
         let _prior_starts = std::mem::replace(&mut self.line_starts, starts);
         self.line_lengths = lengths;
-        self.key = Some(key);
+        let _old_key = self.key.replace(key);
 
         #[cfg(feature = "syntax-syntect")]
         {
@@ -106,7 +98,7 @@ impl TextAreaColorCache {
             if let Some(syntect) =
                 (strategy.as_ref() as &dyn Any).downcast_ref::<super::SyntectStrategy>()
             {
-                syntect.update_editor(self, value, input, &_prior_starts);
+                syntect.update_editor(self, _old_key, value, input, &_prior_starts);
                 return;
             }
             self.syntax = None;
@@ -114,6 +106,14 @@ impl TextAreaColorCache {
         self.lines = strategy.highlight(input);
         self.lines
             .resize_with(self.line_starts.len(), || vec![Span::new("")]);
+    }
+}
+
+// Keep a closed or remounted editor's rows for a later return to the same text.
+#[cfg(feature = "syntax-syntect")]
+impl Drop for TextAreaColorCache {
+    fn drop(&mut self) {
+        super::color_syntect::stash_recent(self);
     }
 }
 

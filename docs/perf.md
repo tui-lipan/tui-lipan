@@ -344,6 +344,12 @@ style state agree, including the language inside a Markdown fence. Changing
 the language, theme or strategy configuration invalidates the checkpoints.
 Opening a multiline comment can require reparsing to the end of the file.
 
+When the value turns into another document, for example on a tab switch, or
+an editor unmounts, its styled lines move to a per-thread store of the 8 most
+recent documents, up to 8 MiB of text. Returning to identical text with the
+same language, theme and configuration restores the lines without parsing.
+Intermediate revisions of an edited document are not kept.
+
 ## Coalesce background and streamed work
 
 Never block `view()` or normal `update()` with filesystem, network, parsing, or
@@ -605,7 +611,7 @@ cargo bench --bench document_view_markdown --features markdown
 cargo bench --bench render_frame
 cargo bench --bench render_frame --features terminal -- hosted/terminal
 cargo bench --bench text_area_reconcile
-cargo bench --bench text_area_reconcile --features syntax-syntect -- syntax_edit
+cargo bench --bench text_area_reconcile --features syntax-syntect -- 'syntax_(edit|switch)'
 cargo bench --bench document_view_wrap --features markdown
 cargo bench --bench scroll_view_rich_children --features markdown
 cargo bench --bench scroll_reorder_reconcile

@@ -21,8 +21,8 @@ use crate::style::{Color, DocumentPalette, Paint, Span, Style, SyntaxPalette, Th
 use crate::{Error, Result};
 
 mod incremental;
-pub(super) use incremental::EditorCache;
 use incremental::Parser;
+pub(super) use incremental::{EditorCache, stash_recent};
 
 use super::{TextAreaColorInput, TextAreaColorLines, TextAreaColorStrategy};
 

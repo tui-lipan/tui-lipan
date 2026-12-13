@@ -2,6 +2,7 @@
 //! changed line and stop once the unchanged suffix has the same incoming state.
 use super::*;
 use crate::widgets::TextAreaColorCache;
+use crate::widgets::text_area::color::TextAreaColorKey;
 use syntect::highlighting::{HighlightIterator, HighlightState, Highlighter};
 use syntect::parsing::{ParseState, ScopeStack};
 
@@ -160,14 +161,128 @@ fn rows<'a>(
     })
 }
 
+/// Rows shared with the previous text at the start and at the end.
+fn common_rows(
+    prior: &str,
+    prior_starts: &[usize],
+    next: &str,
+    starts: &[usize],
+) -> (usize, usize) {
+    let prior = rows(prior, prior_starts);
+    let next = rows(next, starts);
+    let shared = prior
+        .clone()
+        .zip(next.clone())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let tail = prior
+        .skip(shared)
+        .rev()
+        .zip(next.skip(shared).rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (shared, tail)
+}
+
+fn same_config(old: TextAreaColorKey, new: TextAreaColorKey) -> bool {
+    old.strategy_hash == new.strategy_hash
+        && old.language_hash == new.language_hash
+        && old.theme_hash == new.theme_hash
+}
+
+// Recently replaced documents, for switching between tabs or remounting an
+// editor. Entries are moved in and out, never cloned, and never hold
+// intermediate revisions of a document being edited.
+const RECENT_DOCUMENTS: usize = 8;
+const RECENT_BYTES: usize = 8 << 20;
+
+struct Recent {
+    key: TextAreaColorKey,
+    lines: TextAreaColorLines,
+    editor: Box<EditorCache>,
+}
+
+thread_local! {
+    static RECENT: RefCell<Vec<Recent>> = const { RefCell::new(Vec::new()) };
+}
+
+fn stash(cache: &mut TextAreaColorCache, key: Option<TextAreaColorKey>) {
+    let Some(editor) = cache.syntax.take() else {
+        return;
+    };
+    let len = editor.source.len();
+    let Some(key) = key.filter(|_| len > 0 && len <= RECENT_BYTES) else {
+        return;
+    };
+    let lines = std::mem::take(&mut cache.lines);
+    // Ignore thread teardown and reentrant drops.
+    let _ = RECENT.try_with(|recent| {
+        let Ok(mut recent) = recent.try_borrow_mut() else {
+            return;
+        };
+        recent.retain(|entry| entry.key != key || entry.editor.source != editor.source);
+        recent.push(Recent { key, lines, editor });
+        let mut bytes: usize = recent.iter().map(|entry| entry.editor.source.len()).sum();
+        while recent.len() > RECENT_DOCUMENTS || bytes > RECENT_BYTES {
+            bytes -= recent.remove(0).editor.source.len();
+        }
+    });
+}
+
+/// Keep the cache's rows for a later return to the same text.
+pub(in crate::widgets::text_area) fn stash_recent(cache: &mut TextAreaColorCache) {
+    stash(cache, cache.key);
+}
+
+fn take_recent(
+    key: TextAreaColorKey,
+    value: &Arc<str>,
+) -> Option<(TextAreaColorLines, Box<EditorCache>)> {
+    RECENT
+        .try_with(|recent| {
+            let mut recent = recent.try_borrow_mut().ok()?;
+            let index = recent
+                .iter()
+                .rposition(|entry| entry.key == key && entry.editor.source == *value)?;
+            let entry = recent.remove(index);
+            Some((entry.lines, entry.editor))
+        })
+        .ok()
+        .flatten()
+}
+
 impl SyntectStrategy {
     pub(in crate::widgets::text_area) fn update_editor(
         &self,
         cache: &mut TextAreaColorCache,
+        old_key: Option<TextAreaColorKey>,
         value: &Arc<str>,
         input: TextAreaColorInput<'_>,
         prior_starts: &[usize],
     ) {
+        let Some(key) = cache.key else {
+            return;
+        };
+        if let Some((lines, editor)) = take_recent(key, value) {
+            stash(cache, old_key);
+            cache.lines = lines;
+            cache.syntax = Some(editor);
+            return;
+        }
+        // Edit in place while at least half of the rows survive. Otherwise
+        // this is another document: keep the old one and parse from scratch.
+        let reuse = old_key
+            .filter(|old| same_config(*old, key))
+            .and(cache.syntax.as_deref())
+            .map(|old| common_rows(&old.source, prior_starts, value, &cache.line_starts))
+            .filter(|(shared, tail)| (shared + tail) * 2 >= cache.line_starts.len());
+        let (shared, tail) = reuse.unwrap_or_else(|| {
+            stash(cache, old_key);
+            cache.syntax = None;
+            cache.lines.clear();
+            (0, 0)
+        });
+
         let starts = &cache.line_starts;
         let Some(theme) = self.resolve_theme(input) else {
             cache.syntax = None;
@@ -175,36 +290,21 @@ impl SyntectStrategy {
             return;
         };
         let mut parser = Parser::new(self, self.resolve_syntax(input), &theme);
-        let next = rows(value, starts);
         let old = cache.syntax.get_or_insert_with(Default::default);
         let mut points = std::mem::take(&mut old.points);
         let mut suffix = Vec::new();
+        // The common tail may have moved after a line insertion or deletion.
+        let prefix_end = points.partition_point(|(index, _)| *index <= shared);
+        for (index, state) in points.drain(prefix_end..) {
+            let from_end = cache.lines.len() - index;
+            if from_end <= tail {
+                suffix.push((starts.len() - from_end, state));
+            }
+        }
         let mut start = 0;
-        if !old.source.is_empty() {
-            let prior = rows(&old.source, prior_starts);
-            let shared = prior
-                .clone()
-                .zip(next.clone())
-                .take_while(|(a, b)| a == b)
-                .count();
-            let tail = prior
-                .skip(shared)
-                .rev()
-                .zip(next.clone().skip(shared).rev())
-                .take_while(|(a, b)| a == b)
-                .count();
-            // The common tail may have moved after a line insertion or deletion.
-            let prefix_end = points.partition_point(|(index, _)| *index <= shared);
-            for (index, state) in points.drain(prefix_end..) {
-                let from_end = cache.lines.len() - index;
-                if from_end <= tail {
-                    suffix.push((starts.len() - from_end, state));
-                }
-            }
-            if let Some((index, state)) = points.last() {
-                start = *index;
-                parser.state = state.as_ref().clone();
-            }
+        if let Some((index, state)) = points.last() {
+            start = *index;
+            parser.state = state.as_ref().clone();
         }
         // Trade a little replay on large files for a bounded checkpoint count.
         const TARGET_CHECKPOINTS: usize = 256;
@@ -212,7 +312,7 @@ impl SyntectStrategy {
         let mut suffix = suffix.into_iter().peekable();
         let mut updated = Vec::new();
         let mut end = cache.lines.len();
-        for (index, line) in next.enumerate().skip(start) {
+        for (index, line) in rows(value, starts).enumerate().skip(start) {
             if let Some((_, saved)) = suffix.next_if(|(at, _)| *at == index)
                 && *saved == parser.state
             {
@@ -285,6 +385,44 @@ mod tests {
         check("md", &format!("```rust\n{body}\n{body}```\n{body}"));
         check("md", &format!("```rust\n{body}\n{body}``\n{body}"));
         check("md", "");
+    }
+
+    #[test]
+    fn returning_to_a_recent_document_reuses_its_rows_within_the_bound() {
+        let strategy: Rc<dyn TextAreaColorStrategy> = Rc::new(SyntectStrategy::default());
+        let update = |cache: &mut TextAreaColorCache, value: &Arc<str>, language| {
+            cache.update(
+                Some(&strategy),
+                value,
+                hash_str(value),
+                Some(language),
+                None,
+            );
+            cache.lines[0][0].content.clone()
+        };
+        let doc = |text: &str| Arc::<str>::from(text.repeat(40));
+        let (a, b, c) = (doc("fn a() {}\n"), doc("let b = 2;\n"), doc("# C\n"));
+        let mut cache = TextAreaColorCache::default();
+        let first_a = update(&mut cache, &a, "rs");
+        let first_b = update(&mut cache, &b, "rs");
+        update(&mut cache, &c, "md");
+        // Same language and another language each keep the replaced document.
+        assert!(Arc::ptr_eq(&first_a, &update(&mut cache, &a, "rs")));
+        assert!(Arc::ptr_eq(&first_b, &update(&mut cache, &b, "rs")));
+        // A remounted editor finds the rows of the dropped one.
+        drop(cache);
+        let mut cache = TextAreaColorCache::default();
+        assert!(Arc::ptr_eq(&first_b, &update(&mut cache, &b, "rs")));
+        for i in 0..RECENT_DOCUMENTS {
+            update(&mut cache, &Arc::from(format!("fn f{i}() {{}}")), "rs");
+        }
+        assert!(!Arc::ptr_eq(&first_a, &update(&mut cache, &a, "rs")));
+        let input = TextAreaColorInput {
+            value: &a,
+            language: Some("rs"),
+            theme: None,
+        };
+        assert_eq!(cache.lines, strategy.highlight(input));
     }
 
     #[test]
