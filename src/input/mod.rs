@@ -118,7 +118,8 @@ impl KeyBinding {
     ///   ASCII letters use uppercase regardless of Shift (`Ctrl+A`, `Ctrl+Shift+A`,
     ///   `Ctrl+Shift+/`).
     /// - A printable key on its own shows the character it types (`s`, `S`, `?`). Shifted
-    ///   punctuation uses the US layout (`shift-/` → `?`).
+    ///   punctuation uses the US layout (`shift-/` → `?`). With no mapped glyph,
+    ///   the label keeps Shift explicit (`shift-ł` → `Shift+ł`).
     /// - A named key always writes its modifiers out (`Tab`, `Shift+Tab`, `Ctrl+Shift+Left`).
     ///
     /// Chord steps are separated by spaces (`Ctrl+X b`). Matching and identity are unaffected.
@@ -701,6 +702,29 @@ mod tests {
     }
 
     #[test]
+    fn canonical_meta_prefix_keeps_its_identity_in_a_chord() {
+        let prefix = KeyBinding::from_str("metakey-x").unwrap();
+        let step = prefix.canonical_lowercase();
+        let chord = KeyBinding::from_str(&format!("{step} {step}")).unwrap();
+        let meta = KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyMods {
+                meta: true,
+                ..KeyMods::NONE
+            },
+        );
+        let super_key = KeyEvent::new(KeyCode::Char('x'), KeyMods::SUPER);
+        assert!(chord.matches_sequence(&[meta, meta]));
+        assert!(!chord.matches_sequence(&[super_key, super_key]));
+        assert_eq!(prefix.canonical(), "MetaKey+X");
+        assert_eq!(prefix.label(), "Meta+X");
+        assert_eq!(
+            KeyBinding::from_str("meta-x").unwrap().canonical(),
+            "Super+X"
+        );
+    }
+
+    #[test]
     fn recorded_shortcuts_distinguish_extended_modifiers() {
         let event = KeyEvent::new(
             KeyCode::Char('x'),
@@ -817,6 +841,9 @@ mod tests {
         let aliases = KeyBindings::from_str("?, shift-/ , shift-m, m").unwrap();
         assert_eq!(aliases.label(), "? / M / m");
         assert_eq!(aliases.to_string(), "? / M / m");
+
+        let unicode = KeyBindings::from_str("ł, shift-ł, é, shift-é").unwrap();
+        assert_eq!(unicode.label(), "ł / Shift+ł / é / Shift+é");
     }
 
     #[test]

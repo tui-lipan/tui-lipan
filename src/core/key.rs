@@ -66,12 +66,16 @@ impl KeyMods {
     /// A shortcut recorder can show `Ctrl+Shift+` while keys are held and the finished
     /// `Ctrl+Shift+A` label afterwards without the modifiers reordering.
     pub fn label(&self) -> String {
+        self.label_with_meta_name("Meta")
+    }
+
+    pub(crate) fn label_with_meta_name(&self, meta_name: &str) -> String {
         [
             (self.ctrl, "Ctrl"),
             (self.alt, "Alt"),
             (self.super_key, "Super"),
             (self.hyper, "Hyper"),
-            (self.meta, "Meta"),
+            (self.meta, meta_name),
             (self.shift, "Shift"),
         ]
         .into_iter()

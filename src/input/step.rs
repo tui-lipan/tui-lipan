@@ -99,7 +99,11 @@ impl KeyStep {
     }
 
     pub(super) fn canonical(&self) -> String {
-        let mut out = self.mods.label();
+        // Parsing "Meta" selects Super, so keep the distinct Meta key unambiguous.
+        self.keycap(self.mods.label_with_meta_name("MetaKey"))
+    }
+
+    fn keycap(&self, mut out: String) -> String {
         if !out.is_empty() {
             out.push('+');
         }
@@ -115,15 +119,17 @@ impl KeyStep {
     pub(super) fn label(&self) -> String {
         if let [Some(KeyCode::Char(c)), None, None] = self.codes
             && c != ' '
-            && (self.mods.is_empty() || self.mods == KeyMods::SHIFT)
         {
-            return if self.mods.shift {
-                shifted_us_layout_glyph(c).unwrap_or(c).to_string()
-            } else {
-                c.to_string()
-            };
+            if self.mods.is_empty() {
+                return c.to_string();
+            }
+            if self.mods == KeyMods::SHIFT
+                && let Some(shifted) = shifted_us_layout_glyph(c)
+            {
+                return shifted.to_string();
+            }
         }
-        self.canonical()
+        self.keycap(self.mods.label())
     }
 
     pub(super) fn source(&self) -> String {

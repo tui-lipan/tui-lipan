@@ -274,6 +274,10 @@ or matching.
 | Source | `to_source()` | `super-shift-p` | Text written back to a config file |
 | Canonical | `canonical()` | `Super+Shift+P` | Identity and debugging |
 
+For a separately reported Meta modifier, `metakey-x` has the label `Meta+X` and
+the canonical form `MetaKey+X`. This keeps it distinct from `meta-x`, an alias
+for `super-x`. Use `to_source()` when composing a chord from existing bindings.
+
 ```rust
 use std::str::FromStr;
 use tui_lipan::input::{
@@ -311,8 +315,9 @@ assert_eq!(format_bindings_lowercase("ctrl+d, super+q")?, "ctrl+d / super+q");
 
 - A printable key with any modifier other than Shift is a keycap chord. Every modifier is written out,
   ASCII letters are uppercase, and case carries no meaning: `Ctrl+A`, `Ctrl+Shift+A`, `Ctrl+Shift+/`.
-- A printable key on its own shows the character it types: `s`, `S`, `?`. Shifted punctuation uses
-  the US layout (`shift-/` → `?`).
+- A printable key on its own shows the character it types. Shifted keys use the US
+  layout (`shift-s` → `S`, `shift-/` → `?`). When that layout has no mapping,
+  the label keeps Shift explicit (`shift-ł` → `Shift+ł`).
 - A named key always writes its modifiers out: `Tab`, `Shift+Tab`, `Ctrl+Shift+Left`.
 
 Chord steps are separated by spaces (`Ctrl+X b`). `KeyBindings::label()` joins alternatives with
