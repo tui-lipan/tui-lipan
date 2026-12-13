@@ -1,10 +1,9 @@
 //! Diff rendering and data structures.
 
+use super::algorithm::{self, Change};
 use super::types::*;
-use similar::{ChangeTag, TextDiff};
-use std::cmp::max;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::FxHasher;
 
@@ -25,16 +24,49 @@ pub(crate) struct WordRange {
     pub end: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// Shared by the removed and added rows in both split and unified panes.
+/// Keep the cache out of the render key so first paint cannot change it.
+#[derive(Debug)]
+pub(crate) struct WordDiff {
+    left: Arc<str>,
+    right: Arc<str>,
+    ranges: OnceLock<(Vec<WordRange>, Vec<WordRange>)>,
+}
+
+impl Hash for WordDiff {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.left.hash(state);
+        self.right.hash(state);
+    }
+}
+
+#[derive(Clone, Debug, Hash)]
 pub(crate) struct DiffRenderLine {
     pub prefix: Arc<str>,
     pub text: Arc<str>,
     pub kind: DiffLineKind,
     pub old_line: Option<usize>,
     pub new_line: Option<usize>,
-    pub word_ranges: Vec<WordRange>,
+    pub words: Option<Arc<WordDiff>>,
     pub context_separator: Option<DiffContextSeparator>,
     pub hunk: Option<DiffHunk>,
+}
+
+impl DiffRenderLine {
+    /// Ranges refer to the original text. A trimmed row starts partway through it.
+    pub(super) fn word_ranges(&self) -> (&[WordRange], usize) {
+        let Some(words) = &self.words else {
+            return (&[], 0);
+        };
+        let (left, right) = words
+            .ranges
+            .get_or_init(|| word_diff_ranges(&words.left, &words.right));
+        if self.kind == DiffLineKind::Removed {
+            (left, words.left.len() - self.text.len())
+        } else {
+            (right, words.right.len() - self.text.len())
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -53,7 +85,7 @@ impl DiffRender {
                 kind: DiffLineKind::Context,
                 old_line: None,
                 new_line: None,
-                word_ranges: Vec::new(),
+                words: None,
                 context_separator: None,
                 hunk: None,
             });
@@ -113,22 +145,6 @@ fn leading_indent_bytes(text: &str) -> usize {
         .unwrap_or(text.len())
 }
 
-fn trim_leading_indent(text: &str, trim: usize) -> (&str, usize) {
-    if trim == 0 {
-        return (text, 0);
-    }
-
-    let mut removed = 0usize;
-    for (idx, ch) in text.char_indices() {
-        if removed >= trim || !matches!(ch, ' ' | '\t') {
-            return (&text[idx..], removed);
-        }
-        removed += ch.len_utf8();
-    }
-
-    ("", removed)
-}
-
 pub(crate) fn common_indent_across_lines<'a>(
     lines: impl IntoIterator<Item = &'a DiffRenderLine>,
 ) -> usize {
@@ -153,25 +169,9 @@ pub(crate) fn trim_render_common_indent(render: &DiffRender, trim: usize) -> Dif
                 return line.clone();
             }
 
-            let (trimmed_text, removed) = trim_leading_indent(line.text.as_ref(), trim);
-            let word_ranges = line
-                .word_ranges
-                .iter()
-                .filter_map(|range| {
-                    if range.end <= removed {
-                        None
-                    } else {
-                        Some(WordRange {
-                            start: range.start.saturating_sub(removed),
-                            end: range.end.saturating_sub(removed),
-                        })
-                    }
-                })
-                .collect();
-
+            let removed = trim.min(leading_indent_bytes(&line.text));
             DiffRenderLine {
-                text: Arc::from(trimmed_text),
-                word_ranges,
+                text: Arc::from(&line.text[removed..]),
                 ..line.clone()
             }
         })
@@ -180,220 +180,54 @@ pub(crate) fn trim_render_common_indent(render: &DiffRender, trim: usize) -> Dif
     DiffRender::new(lines)
 }
 
-pub(crate) fn build_diff_data(before: &str, after: &str, config: DiffDataConfig) -> DiffData {
-    let diff = TextDiff::from_lines(before, after);
-    let mut pending_left: Vec<Arc<str>> = Vec::new();
-    let mut pending_right: Vec<Arc<str>> = Vec::new();
-    let mut left_lines = Vec::new();
-    let mut right_lines = Vec::new();
-    let mut unified_lines = Vec::new();
-    let mut old_ln = 1usize;
-    let mut new_ln = 1usize;
-
-    let flush = |pending_left: &mut Vec<Arc<str>>,
-                 pending_right: &mut Vec<Arc<str>>,
-                 left_lines: &mut Vec<DiffRenderLine>,
-                 right_lines: &mut Vec<DiffRenderLine>,
-                 unified_lines: &mut Vec<DiffRenderLine>,
-                 old_ln: &mut usize,
-                 new_ln: &mut usize| {
-        if pending_left.is_empty() && pending_right.is_empty() {
-            return;
-        }
-
-        let count = max(pending_left.len(), pending_right.len());
-        let mut unified_removed = Vec::new();
-        let mut unified_added = Vec::new();
-        for idx in 0..count {
-            let left_text = pending_left.get(idx).cloned();
-            let right_text = pending_right.get(idx).cloned();
-
-            let (left_words, right_words) =
-                if config.word_diff && left_text.is_some() && right_text.is_some() {
-                    word_diff_ranges(
-                        left_text.as_deref().unwrap_or(""),
-                        right_text.as_deref().unwrap_or(""),
-                    )
-                } else {
-                    (Vec::new(), Vec::new())
-                };
-
-            if let Some(text) = left_text.clone() {
-                let old_line = Some(*old_ln);
-                *old_ln = old_ln.saturating_add(1);
-                let line = make_line(
-                    text,
-                    DiffLineKind::Removed,
-                    &config.prefixes,
-                    config.show_prefixes,
-                    old_line,
-                    None,
-                    left_words,
-                );
-                left_lines.push(line.clone());
-                unified_removed.push(line);
-            } else {
-                left_lines.push(make_line(
-                    "".into(),
-                    DiffLineKind::Empty,
-                    &config.prefixes,
-                    config.show_prefixes,
-                    None,
-                    None,
-                    Vec::new(),
-                ));
-            }
-
-            if let Some(text) = right_text.clone() {
-                let new_line = Some(*new_ln);
-                *new_ln = new_ln.saturating_add(1);
-                let line = make_line(
-                    text,
-                    DiffLineKind::Added,
-                    &config.prefixes,
-                    config.show_prefixes,
-                    None,
-                    new_line,
-                    right_words,
-                );
-                right_lines.push(line.clone());
-                unified_added.push(line);
-            } else {
-                right_lines.push(make_line(
-                    "".into(),
-                    DiffLineKind::Empty,
-                    &config.prefixes,
-                    config.show_prefixes,
-                    None,
-                    None,
-                    Vec::new(),
-                ));
-            }
-        }
-
-        unified_lines.extend(unified_removed);
-        unified_lines.extend(unified_added);
-
-        pending_left.clear();
-        pending_right.clear();
-    };
-
-    for change in diff.iter_all_changes() {
-        let text = strip_newline(change.value());
-        let text: Arc<str> = text.into();
-        match change.tag() {
-            ChangeTag::Equal => {
-                flush(
-                    &mut pending_left,
-                    &mut pending_right,
-                    &mut left_lines,
-                    &mut right_lines,
-                    &mut unified_lines,
-                    &mut old_ln,
-                    &mut new_ln,
-                );
-                let old_line = Some(old_ln);
-                let new_line = Some(new_ln);
-                old_ln = old_ln.saturating_add(1);
-                new_ln = new_ln.saturating_add(1);
-                let line = make_line(
-                    text,
-                    DiffLineKind::Context,
-                    &config.prefixes,
-                    config.show_prefixes,
-                    old_line,
-                    new_line,
-                    Vec::new(),
-                );
-                left_lines.push(line.clone());
-                right_lines.push(line.clone());
-                unified_lines.push(line);
-            }
-            ChangeTag::Delete => pending_left.push(text),
-            ChangeTag::Insert => pending_right.push(text),
-        }
-    }
-
-    flush(
-        &mut pending_left,
-        &mut pending_right,
-        &mut left_lines,
-        &mut right_lines,
-        &mut unified_lines,
-        &mut old_ln,
-        &mut new_ln,
-    );
-
-    let (left_lines, right_lines, unified_lines) = if let Some(ctx) = config.context_lines {
-        collapse_context(
-            &left_lines,
-            &right_lines,
-            &unified_lines,
-            ctx,
-            context_collapse_options(
-                config.show_context_separator,
-                config.context_separator_text.as_ref(),
-                default_context_separator_min_lines(),
-                &[],
-            ),
-        )
-    } else {
-        (left_lines, right_lines, unified_lines)
-    };
-
-    DiffData::new_internal(
-        DiffRender::new(left_lines),
-        DiffRender::new(right_lines),
-        DiffRender::new(unified_lines),
-    )
+#[derive(Default)]
+struct DiffRows {
+    pending_left: Vec<Arc<str>>,
+    pending_right: Vec<Arc<str>>,
+    left_lines: Vec<DiffRenderLine>,
+    right_lines: Vec<DiffRenderLine>,
+    unified_lines: Vec<DiffRenderLine>,
 }
 
-/// Parse a raw unified diff (patch) into a single-pane diff display.
-pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData {
-    let mut left_lines = Vec::new();
-    let mut right_lines = Vec::new();
-    let mut unified_lines = Vec::new();
+impl DiffRows {
+    fn context(&mut self, line: DiffRenderLine) {
+        self.left_lines.push(line.clone());
+        self.right_lines.push(line.clone());
+        self.unified_lines.push(line);
+    }
 
-    let mut old_ln_opt: Option<usize> = None;
-    let mut new_ln_opt: Option<usize> = None;
-    let mut old_hunk_side = PatchHunkSide::default();
-    let mut new_hunk_side = PatchHunkSide::default();
-    // Lines the current hunk still owes each side. Inside them, `---` and `+++` start a removed
-    // `--` line or an added `++` line rather than a file header.
-    let mut old_remaining = 0usize;
-    let mut new_remaining = 0usize;
-    let mut current_hunk: Option<DiffHunk> = None;
-    let mut next_hunk_index = 0usize;
-    let mut pending_left: Vec<Arc<str>> = Vec::new();
-    let mut pending_right: Vec<Arc<str>> = Vec::new();
-
-    let flush = |pending_left: &mut Vec<Arc<str>>,
-                 pending_right: &mut Vec<Arc<str>>,
-                 left_lines: &mut Vec<DiffRenderLine>,
-                 right_lines: &mut Vec<DiffRenderLine>,
-                 unified_lines: &mut Vec<DiffRenderLine>,
-                 old_ln_opt: &mut Option<usize>,
-                 new_ln_opt: &mut Option<usize>,
-                 hunk: Option<DiffHunk>| {
-        if pending_left.is_empty() && pending_right.is_empty() {
+    fn flush(
+        &mut self,
+        config: &DiffDataConfig,
+        old_ln_opt: &mut Option<usize>,
+        new_ln_opt: &mut Option<usize>,
+        hunk: Option<DiffHunk>,
+    ) {
+        if self.pending_left.is_empty() && self.pending_right.is_empty() {
             return;
         }
-        let count = std::cmp::max(pending_left.len(), pending_right.len());
-        let mut unified_removed = Vec::new();
-        let mut unified_added = Vec::new();
+        let count = std::cmp::max(self.pending_left.len(), self.pending_right.len());
+        let split_start = self.left_lines.len();
+        self.left_lines.reserve(count);
+        self.right_lines.reserve(count);
+        self.unified_lines
+            .reserve(self.pending_left.len() + self.pending_right.len());
         for idx in 0..count {
-            let left_text = pending_left.get(idx).cloned();
-            let right_text = pending_right.get(idx).cloned();
+            let left_text = self.pending_left.get(idx).cloned();
+            let right_text = self.pending_right.get(idx).cloned();
 
-            let (left_words, right_words) =
-                if config.word_diff && left_text.is_some() && right_text.is_some() {
-                    word_diff_ranges(
-                        left_text.as_deref().unwrap_or(""),
-                        right_text.as_deref().unwrap_or(""),
-                    )
-                } else {
-                    (Vec::new(), Vec::new())
-                };
+            let words = if config.word_diff
+                && let (Some(left), Some(right)) = (&left_text, &right_text)
+                && left != right
+            {
+                Some(Arc::new(WordDiff {
+                    left: left.clone(),
+                    right: right.clone(),
+                    ranges: OnceLock::new(),
+                }))
+            } else {
+                None
+            };
 
             if let Some(text) = left_text {
                 let old_line = *old_ln_opt;
@@ -407,13 +241,12 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                     config.show_prefixes,
                     old_line,
                     None,
-                    left_words,
+                    words.clone(),
                 );
                 let line = with_hunk(line, hunk);
-                left_lines.push(line.clone());
-                unified_removed.push(line);
+                self.left_lines.push(line);
             } else {
-                left_lines.push(with_hunk(
+                self.left_lines.push(with_hunk(
                     make_line(
                         "".into(),
                         DiffLineKind::Empty,
@@ -421,7 +254,7 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                         config.show_prefixes,
                         None,
                         None,
-                        Vec::new(),
+                        None,
                     ),
                     hunk,
                 ));
@@ -439,13 +272,12 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                     config.show_prefixes,
                     None,
                     new_line,
-                    right_words,
+                    words,
                 );
                 let line = with_hunk(line, hunk);
-                right_lines.push(line.clone());
-                unified_added.push(line);
+                self.right_lines.push(line);
             } else {
-                right_lines.push(with_hunk(
+                self.right_lines.push(with_hunk(
                     make_line(
                         "".into(),
                         DiffLineKind::Empty,
@@ -453,30 +285,105 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                         config.show_prefixes,
                         None,
                         None,
-                        Vec::new(),
+                        None,
                     ),
                     hunk,
                 ));
             }
         }
-        unified_lines.extend(unified_removed);
-        unified_lines.extend(unified_added);
-        pending_left.clear();
-        pending_right.clear();
-    };
+        // Unified order is all removals then additions, without split padding.
+        self.unified_lines.extend_from_slice(
+            &self.left_lines[split_start..split_start + self.pending_left.len()],
+        );
+        self.unified_lines.extend_from_slice(
+            &self.right_lines[split_start..split_start + self.pending_right.len()],
+        );
+        self.pending_left.clear();
+        self.pending_right.clear();
+    }
+
+    fn finish(self, config: DiffDataConfig) -> DiffData {
+        let Self {
+            left_lines,
+            right_lines,
+            unified_lines,
+            ..
+        } = self;
+        let (left_lines, right_lines, unified_lines) = if let Some(ctx) = config.context_lines {
+            collapse_context(
+                &left_lines,
+                &right_lines,
+                &unified_lines,
+                ctx,
+                context_collapse_options(
+                    config.show_context_separator,
+                    config.context_separator_text.as_ref(),
+                    default_context_separator_min_lines(),
+                    &[],
+                ),
+            )
+        } else {
+            (left_lines, right_lines, unified_lines)
+        };
+
+        DiffData::new_internal(
+            DiffRender::new(left_lines),
+            DiffRender::new(right_lines),
+            DiffRender::new(unified_lines),
+        )
+    }
+}
+
+pub(crate) fn build_diff_data(before: &str, after: &str, config: DiffDataConfig) -> DiffData {
+    let mut rows = DiffRows::default();
+    let mut old = Some(1usize);
+    let mut new = Some(1usize);
+    algorithm::compare(
+        &algorithm::lines(before),
+        &algorithm::lines(after),
+        |change, value| {
+            let text = Arc::from(strip_newline(value));
+            match change {
+                Change::Equal => {
+                    rows.flush(&config, &mut old, &mut new, None);
+                    rows.context(make_line(
+                        text,
+                        DiffLineKind::Context,
+                        &config.prefixes,
+                        config.show_prefixes,
+                        old,
+                        new,
+                        None,
+                    ));
+                    old = old.map(|n| n + 1);
+                    new = new.map(|n| n + 1);
+                }
+                Change::Delete => rows.pending_left.push(text),
+                Change::Insert => rows.pending_right.push(text),
+            }
+        },
+    );
+    rows.flush(&config, &mut old, &mut new, None);
+    rows.finish(config)
+}
+
+/// Parse a raw unified diff (patch) into a single-pane diff display.
+pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData {
+    let mut rows = DiffRows::default();
+    let mut old_ln_opt: Option<usize> = None;
+    let mut new_ln_opt: Option<usize> = None;
+    let mut old_hunk_side = PatchHunkSide::default();
+    let mut new_hunk_side = PatchHunkSide::default();
+    // Lines the current hunk still owes each side. Inside them, `---` and `+++` start a removed
+    // `--` line or an added `++` line rather than a file header.
+    let mut old_remaining = 0usize;
+    let mut new_remaining = 0usize;
+    let mut current_hunk: Option<DiffHunk> = None;
+    let mut next_hunk_index = 0usize;
 
     for line in patch.lines() {
         if line.starts_with("@@ ") {
-            flush(
-                &mut pending_left,
-                &mut pending_right,
-                &mut left_lines,
-                &mut right_lines,
-                &mut unified_lines,
-                &mut old_ln_opt,
-                &mut new_ln_opt,
-                current_hunk,
-            );
+            rows.flush(&config, &mut old_ln_opt, &mut new_ln_opt, current_hunk);
 
             let parts: Vec<&str> = line.split_whitespace().collect();
             let mut old_start = None;
@@ -501,9 +408,7 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                 {
                     let separator =
                         hunk_gap_separator(hidden, config.context_separator_text.as_ref());
-                    left_lines.push(separator.clone());
-                    right_lines.push(separator.clone());
-                    unified_lines.push(separator);
+                    rows.context(separator);
                 }
                 old_hunk_side = next_old;
                 new_hunk_side = next_new;
@@ -530,16 +435,7 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
             || line.starts_with("Index:")
             || line.starts_with("===")
         {
-            flush(
-                &mut pending_left,
-                &mut pending_right,
-                &mut left_lines,
-                &mut right_lines,
-                &mut unified_lines,
-                &mut old_ln_opt,
-                &mut new_ln_opt,
-                current_hunk,
-            );
+            rows.flush(&config, &mut old_ln_opt, &mut new_ln_opt, current_hunk);
 
             old_ln_opt = None;
             new_ln_opt = None;
@@ -552,28 +448,19 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
             && (current_hunk.is_none() || new_remaining > 0)
         {
             new_remaining = new_remaining.saturating_sub(1);
-            pending_right.push(rest.into());
+            rows.pending_right.push(rest.into());
         } else if let Some(rest) = line.strip_prefix('-')
             && (current_hunk.is_none() || old_remaining > 0)
         {
             old_remaining = old_remaining.saturating_sub(1);
-            pending_left.push(rest.into());
+            rows.pending_left.push(rest.into());
         } else if (line.is_empty() || line.starts_with(' '))
             && (current_hunk.is_none() || (old_remaining > 0 && new_remaining > 0))
         {
             let rest = line.strip_prefix(' ').unwrap_or_default();
             old_remaining = old_remaining.saturating_sub(1);
             new_remaining = new_remaining.saturating_sub(1);
-            flush(
-                &mut pending_left,
-                &mut pending_right,
-                &mut left_lines,
-                &mut right_lines,
-                &mut unified_lines,
-                &mut old_ln_opt,
-                &mut new_ln_opt,
-                current_hunk,
-            );
+            rows.flush(&config, &mut old_ln_opt, &mut new_ln_opt, current_hunk);
 
             let old_line = old_ln_opt;
             let new_line = new_ln_opt;
@@ -592,24 +479,13 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                     config.show_prefixes,
                     old_line,
                     new_line,
-                    Vec::new(),
+                    None,
                 ),
                 current_hunk,
             );
-            left_lines.push(ctx_line.clone());
-            right_lines.push(ctx_line.clone());
-            unified_lines.push(ctx_line);
+            rows.context(ctx_line);
         } else {
-            flush(
-                &mut pending_left,
-                &mut pending_right,
-                &mut left_lines,
-                &mut right_lines,
-                &mut unified_lines,
-                &mut old_ln_opt,
-                &mut new_ln_opt,
-                current_hunk,
-            );
+            rows.flush(&config, &mut old_ln_opt, &mut new_ln_opt, current_hunk);
 
             if !line.starts_with("\\ No newline at end of file") {
                 old_ln_opt = None;
@@ -632,47 +508,15 @@ pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData 
                 false,
                 None,
                 None,
-                Vec::new(),
+                None,
             );
-            left_lines.push(fb_line.clone());
-            right_lines.push(fb_line.clone());
-            unified_lines.push(fb_line);
+            rows.context(fb_line);
         }
     }
 
-    flush(
-        &mut pending_left,
-        &mut pending_right,
-        &mut left_lines,
-        &mut right_lines,
-        &mut unified_lines,
-        &mut old_ln_opt,
-        &mut new_ln_opt,
-        current_hunk,
-    );
+    rows.flush(&config, &mut old_ln_opt, &mut new_ln_opt, current_hunk);
 
-    let (left_lines, right_lines, unified_lines) = if let Some(ctx) = config.context_lines {
-        collapse_context(
-            &left_lines,
-            &right_lines,
-            &unified_lines,
-            ctx,
-            context_collapse_options(
-                config.show_context_separator,
-                config.context_separator_text.as_ref(),
-                default_context_separator_min_lines(),
-                &[],
-            ),
-        )
-    } else {
-        (left_lines, right_lines, unified_lines)
-    };
-
-    DiffData::new_internal(
-        DiffRender::new(left_lines),
-        DiffRender::new(right_lines),
-        DiffRender::new(unified_lines),
-    )
+    rows.finish(config)
 }
 
 fn make_line(
@@ -682,7 +526,7 @@ fn make_line(
     show_prefixes: bool,
     old_line: Option<usize>,
     new_line: Option<usize>,
-    word_ranges: Vec<WordRange>,
+    words: Option<Arc<WordDiff>>,
 ) -> DiffRenderLine {
     let prefix = if show_prefixes {
         match kind {
@@ -703,7 +547,7 @@ fn make_line(
         kind,
         old_line,
         new_line,
-        word_ranges,
+        words,
         context_separator: None,
         hunk: None,
     }
@@ -726,20 +570,20 @@ pub(crate) fn word_diff_ranges(left: &str, right: &str) -> (Vec<WordRange>, Vec<
         return (Vec::new(), Vec::new());
     }
 
-    let diff = TextDiff::from_words(left, right);
     let mut left_ranges = Vec::new();
     let mut right_ranges = Vec::new();
     let mut left_cursor = 0usize;
     let mut right_cursor = 0usize;
 
-    for change in diff.iter_all_changes() {
-        let value = change.value();
-        match change.tag() {
-            ChangeTag::Equal => {
+    algorithm::compare(
+        &algorithm::words(left),
+        &algorithm::words(right),
+        |change, value| match change {
+            Change::Equal => {
                 left_cursor = left_cursor.saturating_add(value.len());
                 right_cursor = right_cursor.saturating_add(value.len());
             }
-            ChangeTag::Delete => {
+            Change::Delete => {
                 if should_highlight_word(value) {
                     left_ranges.push(WordRange {
                         start: left_cursor,
@@ -748,7 +592,7 @@ pub(crate) fn word_diff_ranges(left: &str, right: &str) -> (Vec<WordRange>, Vec<
                 }
                 left_cursor = left_cursor.saturating_add(value.len());
             }
-            ChangeTag::Insert => {
+            Change::Insert => {
                 if should_highlight_word(value) {
                     right_ranges.push(WordRange {
                         start: right_cursor,
@@ -757,8 +601,8 @@ pub(crate) fn word_diff_ranges(left: &str, right: &str) -> (Vec<WordRange>, Vec<
                 }
                 right_cursor = right_cursor.saturating_add(value.len());
             }
-        }
-    }
+        },
+    );
 
     (
         finalize_word_diff_ranges(left, left_ranges),
@@ -766,12 +610,10 @@ pub(crate) fn word_diff_ranges(left: &str, right: &str) -> (Vec<WordRange>, Vec<
     )
 }
 
-fn finalize_word_diff_ranges(text: &str, mut ranges: Vec<WordRange>) -> Vec<WordRange> {
+fn finalize_word_diff_ranges(text: &str, ranges: Vec<WordRange>) -> Vec<WordRange> {
     if ranges.is_empty() {
         return ranges;
     }
-
-    ranges.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
 
     let mut merged: Vec<WordRange> = Vec::new();
     for r in ranges {
@@ -958,7 +800,7 @@ fn hunk_gap_separator(hidden: usize, context_separator_text: &str) -> DiffRender
         kind: DiffLineKind::Separator,
         old_line: None,
         new_line: None,
-        word_ranges: Vec::new(),
+        words: None,
         context_separator: None,
         hunk: None,
     }
@@ -979,7 +821,7 @@ fn push_context_separator(
         kind: DiffLineKind::Separator,
         old_line: None,
         new_line: None,
-        word_ranges: Vec::new(),
+        words: None,
         context_separator: Some(DiffContextSeparator {
             range,
             hidden_lines: skipped,
@@ -1308,12 +1150,62 @@ mod tests {
 
         for line in diff.unified.lines.iter() {
             assert_eq!(line.kind, DiffLineKind::Context);
-            assert!(line.word_ranges.is_empty());
+            assert!(line.word_ranges().0.is_empty());
             assert_eq!(
                 line.prefix.as_ref(),
                 DiffPrefixes::default().context.as_ref()
             );
         }
+    }
+
+    #[test]
+    fn line_endings_participate_in_comparison_and_keep_source_coordinates() {
+        let data = DiffData::new("A\r\nB\rC\nD\n", "A\nB\rC\nD");
+        let rows: Vec<_> = data
+            .unified
+            .lines
+            .iter()
+            .map(|r| (r.text.as_ref(), r.old_line, r.new_line))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("A", Some(1), None),
+                ("A", None, Some(1)),
+                ("B\r", Some(2), Some(2)),
+                ("C", Some(3), Some(3)),
+                ("D", Some(4), None),
+                ("D", None, Some(4))
+            ]
+        );
+    }
+
+    #[test]
+    fn highlighting_a_pane_preserves_cache_keys_and_unicode_word_boundaries() {
+        let patch = "@@ -1 +1 @@\n-変更\u{2003}łąka! 🕊\n+変更\u{2003}łąki? 🕊\n";
+        let data = DiffData::from_patch(patch);
+        for (pane, expected) in [(&data.left, "łąka!"), (&data.right, "łąki?")] {
+            let line = &pane.lines[0];
+            let (ranges, _) = line.word_ranges();
+            assert_eq!(ranges.len(), 1);
+            assert_eq!(&line.text[ranges[0].start..ranges[0].end], expected);
+            assert_eq!(pane.diff_hash, hash_lines(&pane.lines));
+        }
+        assert_eq!(data.unified.diff_hash, hash_lines(&data.unified.lines));
+        let disabled = DiffData::from_patch_with_config(
+            patch,
+            DiffDataConfig {
+                word_diff: false,
+                ..Default::default()
+            },
+        );
+        assert!(
+            disabled
+                .unified
+                .lines
+                .iter()
+                .all(|l| l.word_ranges().0.is_empty())
+        );
     }
 
     #[test]
@@ -1561,7 +1453,7 @@ mod tests {
                 kind: DiffLineKind::Context,
                 old_line: Some(1),
                 new_line: Some(1),
-                word_ranges: Vec::new(),
+                words: None,
                 context_separator: None,
                 hunk: None,
             },
@@ -1571,7 +1463,7 @@ mod tests {
                 kind: DiffLineKind::Empty,
                 old_line: None,
                 new_line: None,
-                word_ranges: Vec::new(),
+                words: None,
                 context_separator: None,
                 hunk: None,
             },
@@ -1581,7 +1473,7 @@ mod tests {
                 kind: DiffLineKind::Context,
                 old_line: Some(2),
                 new_line: Some(2),
-                word_ranges: Vec::new(),
+                words: None,
                 context_separator: None,
                 hunk: None,
             },
@@ -1591,7 +1483,7 @@ mod tests {
                 kind: DiffLineKind::Separator,
                 old_line: None,
                 new_line: None,
-                word_ranges: Vec::new(),
+                words: None,
                 context_separator: None,
                 hunk: None,
             },
@@ -1601,7 +1493,7 @@ mod tests {
                 kind: DiffLineKind::Added,
                 old_line: None,
                 new_line: Some(3),
-                word_ranges: Vec::new(),
+                words: None,
                 context_separator: None,
                 hunk: None,
             },
@@ -1612,24 +1504,14 @@ mod tests {
 
     #[test]
     fn trim_render_common_indent_shifts_text_and_word_ranges() {
-        let render = DiffRender::new(vec![DiffRenderLine {
-            prefix: "- ".into(),
-            text: "    alpha beta".into(),
-            kind: DiffLineKind::Removed,
-            old_line: Some(1),
-            new_line: None,
-            word_ranges: vec![WordRange { start: 4, end: 9 }],
-            context_separator: None,
-            hunk: None,
-        }]);
-
-        let trimmed = trim_render_common_indent(&render, 4);
-
+        let data = build_diff_data("    alpha beta", "    omega beta", default_config());
+        let trimmed = trim_render_common_indent(&data.left, 4);
         assert_eq!(trimmed.raw_text.as_ref(), "alpha beta");
-        assert_eq!(trimmed.lines[0].text.as_ref(), "alpha beta");
+        let (ranges, removed) = trimmed.lines[0].word_ranges();
+        assert_eq!(ranges.len(), 1);
         assert_eq!(
-            trimmed.lines[0].word_ranges,
-            vec![WordRange { start: 0, end: 5 }]
+            &trimmed.raw_text[ranges[0].start - removed..ranges[0].end - removed],
+            "alpha"
         );
     }
 

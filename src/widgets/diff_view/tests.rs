@@ -2594,7 +2594,7 @@ fn context_line_number_style_is_applied_to_number_segment() {
         kind: DiffLineKind::Context,
         old_line: Some(12),
         new_line: Some(12),
-        word_ranges: Vec::new(),
+        words: None,
         context_separator: None,
         hunk: None,
     }];

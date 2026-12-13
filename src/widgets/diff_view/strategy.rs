@@ -208,7 +208,8 @@ impl TextAreaColorStrategy for DiffColorStrategy {
             let mut spans = apply_line_style(base, content_style);
 
             if let Some(word_style) = self.style.word_style(line.kind) {
-                spans = apply_word_ranges(spans, &line.word_ranges, word_style);
+                let (ranges, offset) = line.word_ranges();
+                spans = apply_word_ranges(spans, ranges, offset, word_style);
             }
 
             if self.selected_lines.get(idx).copied().unwrap_or(false) {
@@ -398,14 +399,18 @@ fn apply_line_style(spans: Vec<Span>, style: Style) -> Vec<Span> {
         .collect()
 }
 
-fn apply_word_ranges(spans: Vec<Span>, ranges: &[WordRange], word_style: Style) -> Vec<Span> {
+fn apply_word_ranges(
+    spans: Vec<Span>,
+    ranges: &[WordRange],
+    mut offset: usize,
+    word_style: Style,
+) -> Vec<Span> {
     if ranges.is_empty() {
         return spans;
     }
 
     let mut out = Vec::new();
     let mut range_idx = 0usize;
-    let mut offset = 0usize;
 
     for span in spans {
         let text = span.content.as_ref();
@@ -539,7 +544,7 @@ mod tests {
             kind,
             old_line: None,
             new_line: None,
-            word_ranges: Vec::new(),
+            words: None,
             context_separator: None,
             hunk: None,
         };
@@ -697,16 +702,8 @@ mod tests {
 
     #[test]
     fn full_width_anchor_uses_line_background_without_padding() {
-        let render = DiffRender::new(vec![DiffRenderLine {
-            prefix: Arc::from("1 + "),
-            text: Arc::from("abc"),
-            kind: DiffLineKind::Added,
-            old_line: None,
-            new_line: Some(1),
-            word_ranges: vec![WordRange { start: 2, end: 3 }],
-            context_separator: None,
-            hunk: None,
-        }]);
+        let data = build_diff_data("    a b", "    a ł", Default::default());
+        let render = trim_render_common_indent(&data.right, 4);
 
         let palette = DiffPalette {
             added: Style::new().bg(Color::rgb(0x10, 0x2A, 0x1E)),
@@ -715,7 +712,7 @@ mod tests {
         };
         let strategy = DiffColorStrategy::new(render, None, palette, true, false);
         let lines = strategy.highlight(TextAreaColorInput {
-            value: "abc",
+            value: "a ł",
             language: None,
             theme: None,
         });
@@ -723,6 +720,9 @@ mod tests {
         let spans = &lines[0];
         assert!(spans.iter().any(|s| {
             s.content.is_empty() && s.style.bg == Some(Color::rgb(0x10, 0x2A, 0x1E).into())
+        }));
+        assert!(spans.iter().any(|s| {
+            s.content.as_ref() == "ł" && s.style.bg == Some(Color::rgb(0x16, 0x4E, 0x32).into())
         }));
         assert!(spans.iter().all(|s| s.content.len() < 200));
     }
@@ -735,7 +735,7 @@ mod tests {
             kind: DiffLineKind::Added,
             old_line: None,
             new_line: Some(1),
-            word_ranges: Vec::new(),
+            words: None,
             context_separator: None,
             hunk: None,
         }]);

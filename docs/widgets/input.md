@@ -792,6 +792,19 @@ Backend selection rules:
 - Outer `DiffView` sizing inherits the active backend's `width`/`height` unless you override it with `.width(...)` / `.height(...)`.
 - Pane borders are rendered by internal `Frame` wrappers, not by inner `TextArea`/`DocumentView` borders.
 
+`DiffData` compares text with the same algorithm on native and web hosts. It skips
+unchanged prefixes and suffixes, then searches for a shortest edit sequence in
+the middle. For large changes it limits the search, partitions around unique
+matching lines in order, and falls back to nearby matches when no unique anchors
+remain, so a diff can still include more edits than necessary. When identical lines
+repeat, several alignments may be valid. Supply a unified patch with
+`DiffData::from_patch` to preserve an existing hunk layout.
+
+Word highlighting compares runs of Unicode whitespace and non-whitespace.
+Paired changed lines share their word ranges across split and unified panes.
+The first highlight computes those ranges, so inspecting source coordinates
+alone skips word comparison.
+
 Line numbers in `DiffView` are source-mapped (git-style), not visual-row counters:
 
 - Split left pane shows original (`before`) line numbers.
