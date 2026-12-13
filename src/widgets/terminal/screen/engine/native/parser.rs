@@ -26,12 +26,14 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
 }
 
 /// Length of a prefix that vte consumes from Ground and leaves it in Ground:
-/// a C0 control other than CAN, SUB or ESC, DEL, or a complete CSI with an
+/// a C0 control other than CAN, SUB or ESC, or a complete CSI with an
 /// optional private marker, numeric parameters and a final byte. Anything
 /// else, including intermediates and incomplete sequences, stays with vte.
 fn ground_step(bytes: &[u8]) -> Option<usize> {
+    // DEL reaches vte's print callback, which can buffer it as ASCII.
+    // Keep that byte and the text after it together on the scalar path.
     match *bytes.first()? {
-        0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f => return Some(1),
+        0x00..=0x17 | 0x19 | 0x1c..=0x1f => return Some(1),
         0x1b => {}
         _ => return None,
     }
@@ -285,6 +287,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn del_stays_before_following_printable_text_in_large_reads() {
+        let input = b"\x0c\x7f&\x1b[0m".repeat(24);
+        let run = |read| {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 6, 17, 24);
+            for chunk in input.chunks(read) {
+                screen.process_bytes(chunk);
+            }
+            screen.export_replay_bytes()
+        };
+        assert_eq!(run(input.len()), run(5));
     }
 
     #[test]
