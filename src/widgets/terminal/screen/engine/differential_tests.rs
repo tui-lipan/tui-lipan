@@ -1153,6 +1153,14 @@ fn oversized_delete_preserves_the_prefix_including_tab_markers() {
     let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
     s.process_bytes(b"a\tz\x1b[9999P");
     assert_eq!(s.text_lines(0, 1), ["a"]);
+    let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+    restored.process_bytes(&s.export_replay_bytes());
+    assert_eq!(
+        restored.render_snapshot().color_lines,
+        s.render_snapshot().color_lines
+    );
+    restored.process_bytes(b"\x1b[6Gb");
+    assert_eq!(restored.text_lines(0, 1), ["a\t   b"]);
     s.process_bytes(b"\x1b[6Gb");
     assert_eq!(s.text_lines(0, 1), ["a\t   b"]);
 }
