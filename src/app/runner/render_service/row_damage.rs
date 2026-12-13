@@ -553,19 +553,19 @@ impl<B: Backend> PatchTarget for Terminal<B> {
 pub(super) fn paint_plan(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    mut snapshot: Option<&mut RetainedFrame>,
     frame_area: BufferRect,
     plan: &RowDamagePlan,
 ) -> std::io::Result<()> {
     for band in plan.bands(frame_area.height) {
-        patch_rows(terminal, ctx, snapshot, frame_area, band)?;
+        patch_rows(terminal, ctx, snapshot.as_deref_mut(), frame_area, band)?;
     }
     for &area in &plan.areas {
         let rows = area.top()..area.bottom();
-        if !patch_area(terminal, ctx, snapshot, area)? {
+        if !patch_area(terminal, ctx, snapshot.as_deref_mut(), area)? {
             // The new paint put a double-width glyph across the area's edge, so the rows
             // are painted whole instead.
-            patch_rows(terminal, ctx, snapshot, frame_area, rows)?;
+            patch_rows(terminal, ctx, snapshot.as_deref_mut(), frame_area, rows)?;
         }
     }
     Ok(())
@@ -578,7 +578,7 @@ pub(super) fn paint_plan(
 pub(super) fn patch_rows(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    snapshot: Option<&mut RetainedFrame>,
     frame_area: BufferRect,
     rows: std::ops::Range<u16>,
 ) -> std::io::Result<()> {
@@ -599,7 +599,7 @@ pub(super) fn patch_rows(
 pub(super) fn patch_area(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    snapshot: Option<&mut RetainedFrame>,
     area: BufferRect,
 ) -> std::io::Result<bool> {
     paint_and_send(terminal, ctx, snapshot, area, true)
@@ -612,7 +612,7 @@ pub(super) fn patch_area(
 fn paint_and_send(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
-    snapshot: &mut RetainedFrame,
+    snapshot: Option<&mut RetainedFrame>,
     area: BufferRect,
     check_edges: bool,
 ) -> std::io::Result<bool> {
@@ -651,7 +651,10 @@ fn paint_and_send(
     if !splits {
         // Record each accepted patch before clearing the scratch cells it borrows.
         // On output failure the terminal invalidates and clears the whole scratch buffer.
-        snapshot.patch_area(terminal.send_patch(area)?, area);
+        let painted = terminal.send_patch(area)?;
+        if let Some(snapshot) = snapshot {
+            snapshot.patch_area(painted, area);
+        }
     }
     terminal.scratch_frame().buffer_mut().clear(area);
     Ok(!splits)

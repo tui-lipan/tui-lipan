@@ -713,11 +713,11 @@ fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePl
     let term = &mut harness.term;
     runner.with_render_context(&cursor_position, |ctx| {
         for band in plan.bands(frame_area().height) {
-            patch_rows(term, ctx, &mut patched, frame_area(), band).expect("patching a band");
+            patch_rows(term, ctx, Some(&mut patched), frame_area(), band).expect("patching a band");
         }
         for &area in &plan.areas {
             assert!(
-                patch_area(term, ctx, &mut patched, area).expect("patching an area"),
+                patch_area(term, ctx, Some(&mut patched), area).expect("patching an area"),
                 "no glyph straddles {area:?} in these cases"
             );
         }
@@ -1191,7 +1191,7 @@ fn a_change_and_its_restore_match_a_full_paint() {
             let term = &mut harness.term;
             runner.with_render_context(&cursor_position, |ctx| {
                 for &row in &plan.rows {
-                    patch_rows(term, ctx, &mut patched, frame_area(), row..row + 1)
+                    patch_rows(term, ctx, Some(&mut patched), frame_area(), row..row + 1)
                         .expect("patching a row");
                 }
             });
@@ -1788,7 +1788,7 @@ fn a_patched_row_survives_the_next_ordinary_draw() {
         let term = &mut harness.term;
         runner.with_render_context(&cursor_position, |ctx| {
             for &row in &plan.rows {
-                patch_rows(term, ctx, &mut patched, frame_area(), row..row + 1)
+                patch_rows(term, ctx, Some(&mut patched), frame_area(), row..row + 1)
                     .expect("patching a row");
             }
         });
@@ -1822,7 +1822,7 @@ fn a_full_draw_after_a_patch_restores_the_caret() {
         let term = &mut harness.term;
         runner.with_render_context(&cursor_position, |ctx| {
             for &row in &plan.rows {
-                patch_rows(term, ctx, &mut patched, frame_area(), row..row + 1)
+                patch_rows(term, ctx, Some(&mut patched), frame_area(), row..row + 1)
                     .expect("patching a row");
             }
             term.place_caret(cursor_position.get())
@@ -2003,11 +2003,11 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
         .expect("a text-only scroll takes the fast path");
 
     let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
-    let mut last: RetainedFrame = Buffer::empty(frame_area()).into();
+    let last: RetainedFrame = Buffer::empty(frame_area()).into();
     let cursor = StdCell::new(None);
     harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
-        AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, &mut last).unwrap();
+        AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, last).unwrap();
     });
 
     let output = terminal.backend().test_output();
@@ -2074,7 +2074,7 @@ fn composed_terminal_images_reach_the_host_in_partial_frames() {
     harness.runner.images = terminal.backend().partial_image_target();
     let mut snapshot = harness.runner.presentation.frame.clone().unwrap();
     harness.runner.with_render_context(&cursor, |ctx| {
-        patch_rows(&mut terminal, ctx, &mut snapshot, frame_area(), 1..2).unwrap();
+        patch_rows(&mut terminal, ctx, Some(&mut snapshot), frame_area(), 1..2).unwrap();
     });
     Backend::flush(terminal.backend_mut()).unwrap();
     let output = terminal.backend().test_output();
@@ -3802,8 +3802,12 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
     let mut harness = build(PaneCfg::new(), decorated);
     let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
-    let painted = harness.runner.presentation.frame.clone().unwrap();
-    assert!(!decorations(&painted, 0).is_empty() && !decorations(&painted, 1).is_empty());
+    let painted = harness.runner.presentation.frame.as_ref().unwrap();
+    // Native output and the snapshot should use the same grid, and
+    // accepting a patch must not make a full copy of that grid.
+    let grid = terminal.previous().as_slice().as_ptr();
+    assert_eq!(painted.as_slice().as_ptr(), grid);
+    assert!(!decorations(painted, 0).is_empty() && !decorations(painted, 1).is_empty());
 
     for (change, rows) in [
         // The shape alone, which is all a terminal would not notice.
@@ -3820,7 +3824,8 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
             &[0, 2],
         ),
     ] {
-        let before = harness.runner.presentation.frame.clone().unwrap();
+        let before = harness.runner.presentation.frame.as_ref().unwrap();
+        let prior = [0, 1, 2].map(|row| decorations(before, row));
         harness.screen.borrow_mut().process_bytes(change);
         harness
             .runner
@@ -3830,9 +3835,11 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
             terminal.patched,
             "only a partial paint proves anything here"
         );
-        let after = harness.runner.presentation.frame.clone().unwrap();
+        let after = harness.runner.presentation.frame.as_ref().unwrap();
+        assert_eq!(after.as_slice().as_ptr(), grid);
+        assert_eq!(terminal.previous().as_slice().as_ptr(), grid);
         for y in 0..3 {
-            let changed = decorations(&after, y) != decorations(&before, y);
+            let changed = decorations(after, y) != prior[usize::from(y)];
             assert_eq!(changed, rows.contains(&y), "row {y} of {rows:?}");
         }
     }
@@ -3849,7 +3856,7 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
     let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let painted = harness.runner.presentation.frame.clone().unwrap();
-    let mut scrolled = painted.clone();
+
     let plan = crate::app::runner::scroll_optimize::IncrementalScrollPlan {
         scroll_rows: 0..ROWS,
         delta_rows: 1,
@@ -3864,9 +3871,10 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
     harness
         .runner
         .with_render_context(&StdCell::new(None), |ctx| {
-            AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, &mut scrolled)
+            AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, painted.clone())
                 .unwrap();
         });
+    let scrolled = RetainedFrame::native(terminal.previous());
     for y in 1..ROWS - 1 {
         assert_eq!(decorations(&scrolled, y - 1), decorations(&painted, y));
     }
@@ -3882,10 +3890,10 @@ fn a_frame_waits_for_the_host_to_show_it() {
     let runner = &mut harness.runner;
     let paint = |runner: &mut AppRunner<Pane>, token| {
         runner.core.tree.refresh_live_terminals_detailed();
-        let painted = runner.with_render_context(&StdCell::new(None), |ctx| {
+        let mut painted = runner.with_render_context(&StdCell::new(None), |ctx| {
             crate::render::capture_render::paint_offscreen(frame_area(), ctx)
         });
-        runner.presentation.painted(&painted.buffer);
+        runner.presentation.exchange_host_frame(&mut painted.buffer);
         runner
             .presentation
             .hold_tokens(vec![crate::widgets::PresentedTerminal {
@@ -3968,7 +3976,7 @@ fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
             .with_render_context(&StdCell::new(None), |ctx| match rows {
                 Some(rows) => {
                     let frame = frame.as_mut().expect("a retained frame");
-                    patch_rows(&mut terminal, ctx, frame, frame_area(), rows).unwrap();
+                    patch_rows(&mut terminal, ctx, Some(frame), frame_area(), rows).unwrap();
                     None
                 }
                 None => {
@@ -3977,8 +3985,8 @@ fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
                 }
             });
         harness.runner.presentation.frame = frame;
-        if let Some(buffer) = painted {
-            harness.runner.presentation.painted(&buffer);
+        if let Some(mut buffer) = painted {
+            harness.runner.presentation.exchange_host_frame(&mut buffer);
         }
         let images = harness.runner.images.clone();
         harness.runner.presentation.take_images(&images);

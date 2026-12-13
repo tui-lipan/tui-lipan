@@ -200,7 +200,7 @@ impl<C: Component> AppRunner<C> {
         let mut trail = self.begin_trail_pass();
         let draw_result = self.with_render_context(&cursor_position, |ctx| {
             if let Some(plan) = scroll_plan.as_ref() {
-                let retained = presentation.frame.as_mut().expect("snapshot exists");
+                let retained = presentation.frame.take().expect("snapshot exists");
                 // The scroll shifts painted rows on the host without repainting them, so what was
                 // recorded about where animations paint no longer holds until a full paint.
                 self.core.ctx.env().animations.invalidate_read_areas();
@@ -208,10 +208,12 @@ impl<C: Component> AppRunner<C> {
             } else {
                 // The whole tree paints: every slot with a reader on screen is read now.
                 self.core.ctx.env().animations.begin_paint();
+                // Release the old grid before it becomes scratch again.
+                presentation.frame = None;
                 match terminal.draw(|f| {
                     trail.draw(f, ctx, &cursor_position, false);
                 }) {
-                    Ok(completed) => presentation.painted(completed),
+                    Ok(_) => {}
                     #[cfg(feature = "terminal-images")]
                     Err(error)
                         if crate::render::renderers::image::native_source_unavailable(&error) =>
@@ -219,16 +221,18 @@ impl<C: Component> AppRunner<C> {
                         // Preparation failed before any native commands were written. Retry
                         // the retained scene through composition for this whole frame.
                         ctx.images.compose_only();
-                        let completed = terminal.draw(|f| {
+                        terminal.draw(|f| {
                             trail.draw(f, ctx, &cursor_position, false);
                         })?;
-                        presentation.painted(completed);
                     }
                     Err(error) => return Err(error.into()),
                 }
                 Ok(())
             }
         });
+        if draw_result.is_ok() {
+            presentation.frame = Some(RetainedFrame::native(terminal.previous()));
+        }
         presentation.take_images(&self.images);
         self.presentation = presentation;
         draw_result?;
@@ -308,7 +312,7 @@ impl<C: Component> AppRunner<C> {
     fn settle_presentation(&mut self, outcome: PresentOutcome) {
         self.host_frame_presented = outcome == PresentOutcome::Presented;
         // `None` when the draw left everything as the terminal shows it, with nothing to release.
-        let Some(generation) = self.presentation_frame().map(|frame| frame.generation) else {
+        let Some(generation) = self.presentation.begin_presentation() else {
             return;
         };
         let Some(released) = self.presentation.presented(generation, outcome) else {
@@ -513,15 +517,18 @@ impl<C: Component> AppRunner<C> {
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
         let cursor_position = StdCell::new(None);
+        // Release the shared grid so each accepted patch can update it
+        // in place. If the screen has been replaced, keep its independent
+        // snapshot in sync until a full draw establishes a common baseline.
         let mut snapshot = self
             .presentation
             .frame
             .take()
-            .expect("the plan proved a retained frame of this geometry");
+            .filter(|frame| !frame.shares(terminal.previous()));
 
         vt::send(terminal.backend_mut(), "\x1b[?2026h")?;
         let result = self.with_render_context(&cursor_position, |ctx| {
-            paint_plan(terminal, ctx, &mut snapshot, frame_area, plan)
+            paint_plan(terminal, ctx, snapshot.as_mut(), frame_area, plan)
         });
         // Where the paint above asked for the caret, which is the whole answer because the plan
         // guaranteed the caret's own row was painted. The cursor trail sees it first: a jump a
@@ -545,7 +552,8 @@ impl<C: Component> AppRunner<C> {
         };
         vt::send(terminal.backend_mut(), "\x1b[?2026l")?;
 
-        self.presentation.frame = Some(snapshot);
+        self.presentation.frame =
+            Some(snapshot.unwrap_or_else(|| RetainedFrame::native(terminal.previous())));
         self.presentation.take_images(&self.images);
         result?;
         placed?;
@@ -573,18 +581,18 @@ impl<C: Component> AppRunner<C> {
         terminal: &mut Terminal,
         ctx: &RenderContext<'_>,
         plan: &IncrementalScrollPlan,
-        retained: &mut RetainedFrame,
+        retained: RetainedFrame,
     ) -> Result<()> {
         {
             let mut frame = terminal.get_frame();
             {
                 let rendered = frame.buffer_mut();
-                rendered.clone_cells_from(retained);
+                rendered.clone_cells_from(&retained);
                 apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows);
             }
             render_regions(&mut frame, ctx, &plan.repaint_regions);
-            retained.replace(frame.buffer_mut());
         }
+        drop(retained);
 
         if plan.delta_rows > 0 {
             terminal
