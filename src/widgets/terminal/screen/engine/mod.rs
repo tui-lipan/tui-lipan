@@ -567,6 +567,11 @@ pub(super) trait TerminalEngine: Sized {
     fn push_line_text(&self, absolute: usize, out: &mut String) {
         super::push_plain_line_text(&self.row(absolute), out);
     }
+    /// Fill an empty buffer with a hard-ended, unstyled history row whose
+    /// text can be written verbatim to a VT stream. Other rows need cells.
+    fn plain_replay_row(&self, _absolute: usize, _out: &mut String) -> bool {
+        false
+    }
     /// Spend one bounded step compressing retained history; call while the terminal is idle.
     /// Returns whether more work remains for this idle period.
     fn compress_idle(&mut self) -> bool {
