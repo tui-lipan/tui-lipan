@@ -244,7 +244,7 @@ impl State {
                     let width = if c.is_ascii() {
                         1
                     } else {
-                        if clustered && !cluster::breaks_after(&cells[head], c) {
+                        if clustered && !simple_grapheme_break(&cells[head], c) {
                             // Only a base just written in this run has its
                             // full context available in the input slice.
                             let consumed = text.len() - chars.as_str().len();

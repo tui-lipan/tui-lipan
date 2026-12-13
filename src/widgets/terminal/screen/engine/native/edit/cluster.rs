@@ -5,18 +5,6 @@ use super::*;
 use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthStr;
 
-// A pair of standalone Latin letters, Han ideographs or
-// pictographs has no joining rule. Exclude emoji modifiers,
-// regional indicators and cells with any prior suffix (GB11).
-fn standalone(c: char) -> bool {
-    matches!(c, ' '..='\u{2ff}' | '\u{3400}'..='\u{9fff}'
-                | '\u{1f300}'..='\u{1f3fa}' | '\u{1f400}'..='\u{1faff}')
-}
-
-pub(super) fn breaks_after(cell: &Cell, c: char) -> bool {
-    standalone(c) && standalone(cell.c) && cell.zerowidth().is_empty()
-}
-
 const CONTEXT: usize = 32;
 
 // GB9 attaches these marks to printable bases. Only skip remeasurement
@@ -56,7 +44,7 @@ impl State {
         let x = self.previous_column();
         let y = grid.y;
         let cell = &grid.line(y)[x];
-        if breaks_after(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
+        if simple_grapheme_break(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
             return false;
         }
 
