@@ -1012,6 +1012,11 @@ fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
         let mut s = TerminalScreen::with_engine(kind, 3, 3, 8);
         s.process_bytes("\x1b[4h猫猫".as_bytes());
         assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""], "{kind:?}");
+
+        // IRM shifts the original row, not the row a wide glyph wraps to.
+        let mut s = TerminalScreen::with_engine(kind, 3, 6, 8);
+        s.process_bytes("\x1b[4h\x1b[2;1Hxyz\x1b[1;6H猫".as_bytes());
+        assert_eq!(s.text_lines(0, 3), ["     ", "猫z", ""], "{kind:?}");
     }
 }
 
@@ -1100,5 +1105,27 @@ fn plain_rows_archive_like_cells_across_small_reads() {
         let chunks: Vec<_> = log.as_bytes().chunks(read).collect();
         let actual = observe(TerminalEngineKind::Native, &chunks, size);
         assert_eq!(actual, reference, "read size {read}");
+    }
+}
+
+#[test]
+fn backtab_from_a_pending_wrap_advances_without_joining_the_lines() {
+    for &kind in ENGINES {
+        for (movement, wrapped) in [
+            ("\x1b[Z", false),
+            ("\x1b[2Z", false),
+            ("\x1b[Z\x1b[I", true),
+        ] {
+            let mut s = TerminalScreen::with_engine(kind, 3, 6, 4);
+            s.process_bytes(b"xyz123");
+            s.process_bytes(movement.as_bytes());
+            s.process_bytes(b"q");
+            assert_eq!(s.text_lines(0, 3), ["xyz123", "q", ""], "{kind:?}");
+            assert_eq!(
+                s.render_snapshot().wrapped_rows[0],
+                wrapped,
+                "{kind:?} {movement:?}"
+            );
+        }
     }
 }

@@ -94,11 +94,18 @@ impl State {
     fn wrap(&mut self) {
         if self.flags.contains(ModeFlags::LINE_WRAP) {
             let g = &mut self.screen.grid;
-            g.set_wrapped(g.y, true);
+            // CBT can move left without cancelling the pending line advance.
+            // Only a cursor still at the margin joins the rows for reflow.
+            let (y, x) = (g.y, g.x);
+            let at_margin = x + 1 == g.cols;
+            if at_margin {
+                g.set_wrapped(y, true);
+            }
             g.x = 0;
             g.pending_wrap = false;
-            let (y, x) = (g.y, g.cols - 1);
-            self.damage(y, x, x);
+            if at_margin {
+                self.damage(y, x, x);
+            }
             self.index(true);
         }
     }
@@ -251,6 +258,17 @@ impl State {
         if self.screen.charsets[self.screen.charset] {
             c = vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing.map(c);
         }
+        // Insert mode shifts the input row only. A wide glyph forced to
+        // the next row must not shift a second row of application text.
+        if self.insert && self.screen.grid.x + width < self.screen.grid.cols {
+            if width == 2 && self.screen.grid.x == 0 {
+                // Inserting a wide glyph at the left margin must preserve
+                // its wrap padding through the shift's temporary blank.
+                self.shift_cells(width, true);
+            } else {
+                self.shift(width, true);
+            }
+        }
         if width == 2 && self.screen.grid.x + 1 == self.screen.grid.cols {
             if self.screen.grid.cols == 1 {
                 width = 1;
@@ -261,15 +279,6 @@ impl State {
             } else {
                 self.screen.grid.pending_wrap = true;
                 return;
-            }
-        }
-        if self.insert {
-            if width == 2 && self.screen.grid.x == 0 {
-                // Inserting a wide glyph at the left margin must preserve
-                // its wrap padding through the shift's temporary blank.
-                self.shift_cells(width, true);
-            } else {
-                self.shift(width, true);
             }
         }
         if width == 2 {
