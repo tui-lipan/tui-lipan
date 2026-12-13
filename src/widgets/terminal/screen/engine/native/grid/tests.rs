@@ -245,16 +245,16 @@ fn styled_wide_glyph_moves_past_the_split_and_rejoins_without_anchors() {
 
 #[test]
 fn multibyte_edits_and_splits_round_trip_through_shared_rows() {
-    let mut grid = Grid::new(1, 14, 100);
+    let mut grid = Grid::new(1, 14, 1000);
     // One to four UTF-8 bytes, so patch edits change the byte length.
     let marks = ['a', 'é', '✓', '𝄞'];
     let mut expected = Vec::new();
     for i in 0..32 {
         let text = format!(
             "{}{} row {i:02} {}k",
-            marks[i % 4],
-            marks[i / 4 % 4],
-            marks[i / 2 % 4]
+            marks[(i + 3) % 4],
+            marks[(i / 4 + 3) % 4],
+            marks[(i / 2 + 3) % 4]
         );
         let line = grid.line_mut(0);
         for (cell, c) in line.iter_mut().zip(text.chars()) {
@@ -291,12 +291,12 @@ fn multibyte_edits_and_splits_round_trip_through_shared_rows() {
             .count()
     };
 
-    for cols in [5, 3, 9, 4, 14] {
+    for cols in [5, 7, 3, 9, 4, 14] {
         resize(&mut grid, cols, &[]);
         assert_eq!(logical(&grid), trimmed, "{cols} columns");
     }
     for (y, row) in expected.iter().enumerate() {
         assert_eq!(grid.row(y).as_ref(), row.as_slice());
     }
-    eprintln!("full={}", full(&grid));
+    assert!(full(&grid) <= 4, "joined rows should share bases");
 }
