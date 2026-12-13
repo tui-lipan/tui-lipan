@@ -379,9 +379,9 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                 }
             }
             (b"4", _) => {
-                for pair in rest.chunks_exact(2) {
-                    if pair[1] == b"?"
-                        && let Some(i) = number(pair[0])
+                for &[index, value] in rest.as_chunks::<2>().0 {
+                    if value == b"?"
+                        && let Some(i) = number(index)
                     {
                         reply_color(
                             self.observer,
