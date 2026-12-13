@@ -370,6 +370,18 @@ Bindings that cannot be expressed as discrete events fail with `KeyEventExpansio
 
 ---
 
+## Dropdown navigation
+
+In a `ComboBox`, plain `Up` and `Down` move the result highlight and leave the
+query cursor in place. `Shift+Up` and `Shift+Down` still select text to the start
+and end of the query.
+
+An open [Select](widgets/input.md#select) or [ComboBox](widgets/input.md#combobox)
+pages through visible options with `PageUp` and `PageDown`. Consecutive pages overlap
+by one item when possible. A closed `Select` pages by its configured option capacity,
+excluding the border and padding. Explicit non-pixel heights retain a five-item step
+while closed. `ComboBox` leaves page keys unhandled while closed.
+
 ## TextArea newline and Tab keys
 
 Configure Enter behavior for `TextArea` only (does not affect single-line `Input`):

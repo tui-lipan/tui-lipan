@@ -480,7 +480,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                     .item_hover_style
                     .unwrap_or(crate::style::StyleSlot::Inherit),
             )
-            .activate_on_click(false)
+            .activate_on_click(ctx.props.activate_on_click)
             .on_select({
                 let link = ctx.link().clone();
                 crate::callback::Callback::new(move |event: ListEvent| {

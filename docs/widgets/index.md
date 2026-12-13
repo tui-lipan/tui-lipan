@@ -41,7 +41,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Spacer` | Flexible empty space |
 | `Divider` | Visual separator line |
 | `MouseRegion` | Pointer click, middle-click, context-menu, move and drag wrapper with optional hover style |
-| `Splitter` | Resizable panes with draggable handles |
+| `Splitter` | Resizable panes with draggable handles and [pane bounds for responsive layouts](layout.md#splitter) |
 | `ThemeProvider` | Applies a `Theme` to a subtree (see [styling.md](../styling.md)) |
 | `ContextProvider` | Provides typed context to a subtree (`ctx.use_context::<T>()`) |
 
@@ -91,8 +91,8 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `DiffView` | Read-only diff viewer (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |
-| `Select` | Dropdown selector |
-| `ComboBox` | Input + filtered dropdown selector |
+| `Select` | Dropdown that fits up to eight options by default |
+| `ComboBox` | Searchable dropdown that resizes as you type |
 | `MultiSelect` | List with multi-row selection via space toggle |
 | `HexArea` | Hex/ASCII binary data viewer with cursor navigation |
 | `Slider` | Numeric slider with gradient support |
@@ -129,7 +129,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Tooltip` | Help text or a rich card on hover/focus |
 | `Accordion` | Collapsible sections |
 | `CommandPalette` | Modal command palette backed by the runtime command registry |
-| `SearchPalette` | Fuzzy search palette with optional grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, result context menus |
+| `SearchPalette` | Fuzzy search palette with optional grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, optional single-click activation and result context menus |
 | `ContextMenu` | Right-click menu with optional trailing checkmarks |
 
 ## Tabs → [tabs.md](tabs.md)

@@ -35,19 +35,17 @@ struct SelectState {
 }
 
 struct SelectApp {
-    options: Vec<&'static str>,
+    select: Select,
     initial: Option<usize>,
     initially_expanded: bool,
-    disabled: bool,
 }
 
 impl SelectApp {
     fn new(initial: Option<usize>, initially_expanded: bool) -> Self {
         Self {
-            options: vec!["Alpha", "Beta", "Gamma"],
+            select: Select::new().options(["Alpha", "Beta", "Gamma"]),
             initial,
             initially_expanded,
-            disabled: false,
         }
     }
 }
@@ -77,11 +75,10 @@ impl Component for SelectApp {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        Select::new()
-            .options(self.options.iter().copied())
+        self.select
+            .clone()
             .selected(ctx.state.selected)
             .expanded(ctx.state.expanded)
-            .disabled(self.disabled)
             .on_toggle(ctx.link().callback(SelectMsg::Toggle))
             .on_select(ctx.link().callback(SelectMsg::Pick))
             .key("select")
@@ -135,7 +132,13 @@ fn select_emits_once_per_keyboard_pick_and_none_on_highlight() {
 
 #[test]
 fn select_emits_once_per_mouse_pick() {
-    let mut backend = TestBackend::new(SelectApp::new(Some(0), true));
+    let theme = Theme {
+        border: Style::new().fg(Color::Green),
+        primary: Style::new().fg(Color::White),
+        ..Theme::default()
+    };
+    let mut backend =
+        TestBackend::new_with_app(App::new().theme(theme), SelectApp::new(Some(0), true), ());
     backend.set_viewport(Rect {
         x: 0,
         y: 0,
@@ -144,20 +147,18 @@ fn select_emits_once_per_mouse_pick() {
     });
     backend.render();
 
-    let list_rect = backend
-        .capture_ui_snapshot()
-        .widgets
-        .iter()
-        .find(|w| w.kind == tui_lipan::UiWidgetKind::List)
-        .expect("expanded select renders inner list")
-        .rect;
+    let list_rect = dropdown_rect(&backend);
+    assert_eq!(list_rect.h, 5, "three options and two border rows");
+    let frame = backend.capture_frame();
+    let x = u16::try_from(list_rect.x).unwrap();
+    let y = u16::try_from(list_rect.y).unwrap();
+    assert_eq!(frame.cell(x, y).fg, Color::Green);
+    let beta = frame.row(y + 2).iter().find(|c| c.symbol == "B").unwrap();
+    assert_eq!(beta.fg, Color::White);
 
     // Border is 1 cell; row 0 is at list_rect.y + 1, row 1 ("Beta") is at list_rect.y + 2.
     backend
-        .send_mouse(left_click(
-            (list_rect.x + 2) as u16,
-            (list_rect.y + 2) as u16,
-        ))
+        .send_mouse(left_click(x + 2, y + 2))
         .expect("mouse click dispatches");
     backend.pump().expect("messages pump");
     backend.render();
@@ -200,13 +201,50 @@ fn select_none_clears_selection_and_requires_highlight_before_enter() {
     assert_eq!(backend.state().picks[0].label.as_ref(), "Alpha");
 }
 
+fn dropdown_rect<C: Component>(backend: &TestBackend<C>) -> Rect {
+    backend
+        .capture_ui_snapshot()
+        .widgets
+        .iter()
+        .find(|w| w.kind == tui_lipan::UiWidgetKind::List)
+        .expect("open dropdown")
+        .rect
+}
+
+#[test]
+fn select_pages_by_visible_options_with_an_overflow_scrollbar() {
+    let mut app = SelectApp::new(Some(0), false);
+    app.select =
+        Select::new().options(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]);
+    let mut backend = TestBackend::new(app);
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 16,
+    });
+    backend.render();
+    assert!(backend.focus_key(&Key::from("select")));
+    press(&mut backend, KeyCode::PageDown);
+    assert_eq!(backend.state().selected, Some(7));
+    press(&mut backend, KeyCode::Enter);
+    assert_eq!(dropdown_rect(&backend).h, 10);
+    assert!(backend.capture_frame().plain_text().contains('█'));
+    press(&mut backend, KeyCode::PageUp);
+    press(&mut backend, KeyCode::Enter);
+    assert_eq!(backend.state().selected, Some(0));
+}
+
 #[test]
 fn select_closed_trigger_keys_move_selection_and_emit_on_select_once() {
     let mut backend = TestBackend::new(SelectApp {
-        options: vec!["Alpha", "Beta", "Gamma", "Delta", "Epsilon"],
+        select: Select::new()
+            .options(["Alpha", "Beta", "Gamma", "Delta", "Epsilon"])
+            .list_height(Length::Px(6))
+            .list_border_color(Color::Magenta)
+            .list_scrollbar(false),
         initial: Some(0),
         initially_expanded: false,
-        disabled: false,
     });
     backend.set_viewport(Rect {
         x: 0,
@@ -264,6 +302,19 @@ fn select_closed_trigger_keys_move_selection_and_emit_on_select_once() {
     // Space still opens the popup without emitting on_select.
     press(&mut backend, KeyCode::Char(' '));
     assert!(backend.state().expanded);
+    let rect = dropdown_rect(&backend);
+    assert_eq!(rect.h, 6);
+    let frame = backend.capture_frame();
+    assert_eq!(
+        frame
+            .cell(
+                u16::try_from(rect.x).unwrap(),
+                u16::try_from(rect.y).unwrap()
+            )
+            .fg,
+        Color::Magenta
+    );
+    assert!(!frame.plain_text().contains('█'));
     assert_eq!(backend.state().picks.len(), 6);
 }
 
@@ -289,10 +340,9 @@ fn select_closed_trigger_from_none_empty_and_disabled() {
 
     // Zero options: navigation keys emit nothing.
     let mut empty_backend = TestBackend::new(SelectApp {
-        options: Vec::new(),
+        select: Select::new(),
         initial: None,
         initially_expanded: false,
-        disabled: false,
     });
     empty_backend.set_viewport(Rect {
         x: 0,
@@ -318,10 +368,11 @@ fn select_closed_trigger_from_none_empty_and_disabled() {
 
     // Disabled Select: navigation and open keys emit nothing and keep popup closed.
     let mut disabled_backend = TestBackend::new(SelectApp {
-        options: vec!["Alpha", "Beta", "Gamma"],
+        select: Select::new()
+            .options(["Alpha", "Beta", "Gamma"])
+            .disabled(true),
         initial: Some(0),
         initially_expanded: false,
-        disabled: true,
     });
     disabled_backend.set_viewport(Rect {
         x: 0,
@@ -686,6 +737,8 @@ fn combo_box_selected_and_highlighted_support_none_and_on_highlight() {
         .find(|w| w.kind == tui_lipan::UiWidgetKind::List)
         .expect("open combo renders inner list");
     assert_eq!(list.selected_index, None);
+    assert_eq!(list.rect.h, 3, "one empty message and two border rows");
+    assert!(cleared.capture_frame().plain_text().contains("No matches"));
 
     // Explicit highlighted overrides selected and on_highlight fires on Down.
     let mut highlighted = TestBackend::new(ComboBoxNoneApp {
@@ -704,6 +757,155 @@ fn combo_box_selected_and_highlighted_support_none_and_on_highlight() {
     highlighted.render();
     press(&mut highlighted, KeyCode::Down);
     assert_eq!(highlighted.state().highlights, vec![Some(2)]);
+}
+
+struct FilteredCombo;
+
+#[derive(Clone)]
+enum FilterMsg {
+    Open(bool),
+    Query(std::sync::Arc<str>),
+    Highlight(Option<usize>),
+    Commit(Option<usize>),
+}
+
+#[derive(Default)]
+struct FilterState {
+    query_changes: usize,
+    open_changes: usize,
+    open: bool,
+    query: std::sync::Arc<str>,
+    highlighted: Option<usize>,
+    committed: Option<usize>,
+}
+
+impl Component for FilteredCombo {
+    type Properties = ();
+    type State = FilterState;
+    type Message = FilterMsg;
+    fn create_state(&self, _: &()) -> FilterState {
+        FilterState::default()
+    }
+
+    fn update(&mut self, msg: FilterMsg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            FilterMsg::Open(open) => {
+                ctx.state.open_changes += 1;
+                ctx.state.open = open;
+            }
+            FilterMsg::Query(query) => {
+                ctx.state.query_changes += 1;
+                ctx.state.query = query;
+            }
+            FilterMsg::Highlight(index) => ctx.state.highlighted = index,
+            FilterMsg::Commit(index) => ctx.state.committed = index,
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        ComboBox::new()
+            .items([
+                "red",
+                "blue",
+                "black",
+                "brown",
+                "blueberry",
+                "bronze",
+                "beige",
+                "berry",
+                "banana",
+                "basil",
+                "butter",
+            ])
+            .query(ctx.state.query.clone())
+            .open(ctx.state.open)
+            .on_open_change(ctx.link().callback(FilterMsg::Open))
+            .list_border(false)
+            .list_padding((1, 0))
+            .highlighted(ctx.state.highlighted)
+            .on_query_change(ctx.link().callback(FilterMsg::Query))
+            .on_highlight(ctx.link().callback(FilterMsg::Highlight))
+            .on_commit(
+                ctx.link()
+                    .callback(|ev: ComboBoxCommitEvent| FilterMsg::Commit(ev.index)),
+            )
+            .key("filter")
+    }
+}
+
+#[test]
+fn combo_arrows_move_the_highlight_without_editing_or_reopening() {
+    let mut backend = TestBackend::new(FilteredCombo);
+    backend.render();
+    assert!(backend.focus_key(&Key::from("filter")));
+    press(&mut backend, KeyCode::Char('b'));
+    press(&mut backend, KeyCode::Char('l'));
+    let query_changes = backend.state().query_changes;
+    let open_changes = backend.state().open_changes;
+
+    // "bl" matches blue, black and blueberry at source indices 1, 2 and 4.
+    for (code, index) in [
+        (KeyCode::Down, 2),
+        (KeyCode::Up, 1),
+        (KeyCode::Down, 2),
+        (KeyCode::Up, 1),
+    ] {
+        press(&mut backend, code);
+        assert_eq!(backend.state().highlighted, Some(index));
+    }
+    assert_eq!(backend.state().query_changes, query_changes);
+    assert_eq!(backend.state().open_changes, open_changes);
+    press(&mut backend, KeyCode::Char('u'));
+    assert_eq!(backend.state().query.as_ref(), "blu");
+
+    // Shift+Up still selects the query back to the start.
+    backend
+        .send_key(KeyEvent::new(KeyCode::Up, KeyMods::SHIFT))
+        .unwrap();
+    backend.pump().unwrap();
+    backend.render();
+    press(&mut backend, KeyCode::Char('r'));
+    assert_eq!(backend.state().query.as_ref(), "r");
+}
+
+#[test]
+fn combo_keeps_typing_and_pages_through_the_filtered_viewport() {
+    let mut backend = TestBackend::new(FilteredCombo);
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 32,
+        h: 16,
+    });
+    backend.render();
+    assert!(backend.focus_key(&Key::from("filter")));
+    press(&mut backend, KeyCode::Char('b'));
+    assert_eq!(dropdown_rect(&backend).h, 10);
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 32,
+        h: 9,
+    });
+    backend.render();
+    assert_eq!(dropdown_rect(&backend).h, 6);
+    press(&mut backend, KeyCode::PageDown);
+    assert_eq!(
+        backend.state().highlighted,
+        Some(4),
+        "four visible matches overlap by one row"
+    );
+    press(&mut backend, KeyCode::Char('l'));
+    assert_eq!(backend.state().query.as_ref(), "bl");
+    assert_eq!(dropdown_rect(&backend).h, 5, "three matches plus padding");
+    press(&mut backend, KeyCode::Enter);
+    assert_eq!(backend.state().committed, Some(4));
+    assert!(!backend.state().open);
+    press(&mut backend, KeyCode::Down);
+    assert!(backend.state().open);
+    press(&mut backend, KeyCode::Tab);
+    assert!(!backend.state().open);
 }
 
 struct MultiSelectHighlightApp {

@@ -570,11 +570,15 @@ impl Buffer {
         &mut self,
         positions: impl Iterator<Item = (u16, u16)>,
         symbol: &str,
+        fg: Option<Color>,
     ) {
         let glyph = Glyph::new(symbol);
         let width = glyph_width(symbol).max(1);
         for pos in positions {
-            self[pos].set_glyph(glyph.clone(), width);
+            let cell = self[pos].set_glyph(glyph.clone(), width);
+            if let Some(color) = fg {
+                cell.fg = color;
+            }
         }
     }
 

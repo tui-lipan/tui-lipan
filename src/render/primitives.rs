@@ -4,7 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::buffer::{Buffer, TextRun};
 use super::layout::{Alignment, Rect};
-use super::style::Style;
+use super::style::{Color, Style};
 use super::text::{Line, Text};
 use crate::style::BorderStyle;
 
@@ -36,6 +36,7 @@ pub(crate) struct Block<'a> {
     style: Style,
     borders: Borders,
     border_style: BorderStyle,
+    border_color: Option<Color>,
     title: Option<Line<'a>>,
 }
 
@@ -48,6 +49,11 @@ impl<'a> Block<'a> {
     pub(crate) fn borders(mut self, borders: Borders, style: BorderStyle) -> Self {
         self.borders = borders;
         self.border_style = style;
+        self
+    }
+
+    pub(crate) fn border_color(mut self, color: Option<Color>) -> Self {
+        self.border_color = color;
         self
     }
 
@@ -82,10 +88,14 @@ impl Widget for Block<'_> {
         // one-cell region the top and left edges take precedence.
         let rows = (y0 + u16::from(top))..(area.bottom() - u16::from(bottom));
         if right {
-            buf.repeat_symbol(rows.clone().map(|y| (x1, y)), glyphs.right);
+            buf.repeat_symbol(
+                rows.clone().map(|y| (x1, y)),
+                glyphs.right,
+                self.border_color,
+            );
         }
         if left {
-            buf.repeat_symbol(rows.map(|y| (x0, y)), glyphs.left);
+            buf.repeat_symbol(rows.map(|y| (x0, y)), glyphs.left, self.border_color);
         }
         let start = x0 + u16::from(left);
         let end = area.right() - u16::from(right);
@@ -102,12 +112,12 @@ impl Widget for Block<'_> {
             if !draw {
                 continue;
             }
-            buf.repeat_symbol((start..end).map(|x| (x, y)), edge);
+            buf.repeat_symbol((start..end).map(|x| (x, y)), edge, self.border_color);
             if right {
-                buf[(x1, y)].set_symbol(last);
+                buf.repeat_symbol(std::iter::once((x1, y)), last, self.border_color);
             }
             if left {
-                buf[(x0, y)].set_symbol(first);
+                buf.repeat_symbol(std::iter::once((x0, y)), first, self.border_color);
             }
         }
 

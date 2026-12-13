@@ -420,6 +420,18 @@ Result of `TerminalCopyMode::handle_key` and `TerminalCopyMode::handle_pointer`:
 
 ## Layout & Sizing
 
+### `Breakpoint`
+
+`Breakpoint::for_width(width, medium, large)` classifies a width in columns.
+`ctx.breakpoint(medium, large)` does the same for the root viewport. Both
+accept the thresholds in either order.
+
+| Variant | Width |
+|---------|-------|
+| `Small` | Below both thresholds |
+| `Medium` | At least the lower threshold and below the higher one |
+| `Large` | At or above both thresholds |
+
 ### `Length`
 
 | Variant | Meaning | Default for |

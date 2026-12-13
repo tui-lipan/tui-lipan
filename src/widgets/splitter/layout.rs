@@ -113,7 +113,8 @@ pub(crate) fn layout_splitter(
     bounds: Rect,
 ) -> SplitterLayout {
     let axis = axis_for_splitter(splitter);
-    let handle_count = splitter.children.len().saturating_sub(1) as u16;
+    // Previews run before children exist. Resolved weights have one entry per pane.
+    let handle_count = weights.len().saturating_sub(1) as u16;
     let handle_total = handle_gap_size(splitter).saturating_mul(handle_count);
 
     let available_main = match axis {
@@ -130,8 +131,8 @@ pub(crate) fn layout_splitter(
         available_main,
     );
 
-    let mut pane_rects = Vec::with_capacity(splitter.children.len());
-    let mut handle_rects = Vec::with_capacity(splitter.children.len().saturating_sub(1));
+    let mut pane_rects = Vec::with_capacity(weights.len());
+    let mut handle_rects = Vec::with_capacity(usize::from(handle_count));
 
     let mut cursor = match axis {
         Axis::Horizontal => bounds.x,
