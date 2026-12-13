@@ -1119,3 +1119,40 @@ fn saved_and_alternate_cursors_keep_the_deferred_backtab_advance() {
         }
     }
 }
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn wide_edits_erase_split_pairs_with_the_active_background() {
+    let kind = TerminalEngineKind::Native;
+    let snapshot = |input: &str| {
+        let mut s = TerminalScreen::with_engine(kind, 2, 6, 8);
+        s.process_bytes(input.as_bytes());
+        s.render_snapshot()
+    };
+    for (input, expected) in [
+        (
+            "猫狗9\x1b[2G\x1b[44m\x1b[2P",
+            "\x1b[44m  \x1b[m9 \x1b[44m  ",
+        ),
+        ("猫狗9\x1b[2G\x1b[44m\x1b[@", "\x1b[44m   \x1b[m狗9"),
+        (
+            "猫狗9\x1b[1G\x1b[44m\x1b[3@",
+            "\x1b[44m   \x1b[m猫\x1b[44m ",
+        ),
+        ("中\r\x1b[44ma", "\x1b[44ma "),
+        ("中\x1b[2G\x1b[44ma", "\x1b[44m a"),
+    ] {
+        let got = snapshot(input);
+        assert_eq!(got.color_lines, snapshot(expected).color_lines, "{input:?}");
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn oversized_delete_preserves_the_prefix_including_tab_markers() {
+    let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+    s.process_bytes(b"a\tz\x1b[9999P");
+    assert_eq!(s.text_lines(0, 1), ["a"]);
+    s.process_bytes(b"\x1b[6Gb");
+    assert_eq!(s.text_lines(0, 1), ["a\t   b"]);
+}
