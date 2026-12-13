@@ -229,25 +229,33 @@ impl State {
             }
             let (x, y) = (g.x, g.y);
             let len = bytes.len().min(g.cols - x);
-            let dest = &mut g.line_mut(y)[x..x + len];
-            if dest[0].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
-                || dest[len - 1].attrs().contains(CellAttrs::WIDE_CHAR)
-            {
-                for &b in &bytes[..len] {
-                    self.put(char::from(b));
+            let pen = &self.screen.pen;
+            // An unstyled write to a row that still holds only plain text
+            // keeps that text, so archiving needs no scan and erasing
+            // touches only the written prefix.
+            let plain = pen.flags == 0 && pen.style.is_none() && g.print_plain(y, x, &bytes[..len]);
+            if !plain {
+                let dest = &mut g.line_mut(y)[x..x + len];
+                if dest[0].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
+                    || dest[len - 1].attrs().contains(CellAttrs::WIDE_CHAR)
+                {
+                    for &b in &bytes[..len] {
+                        self.put(char::from(b));
+                    }
+                    bytes = &bytes[len..];
+                    continue;
                 }
-            } else {
-                let pen = &self.screen.pen;
                 for (cell, &b) in dest.iter_mut().zip(bytes) {
                     cell.c = char::from(b);
                     cell.flags = pen.flags;
                     cell.style.clone_from(&pen.style);
                 }
-                self.last = Some(char::from(bytes[len - 1]));
-                g.pending_wrap = x + len == g.cols;
-                g.x = x + len - usize::from(g.pending_wrap);
-                self.damage(y, x, x + len - 1);
             }
+            self.last = Some(char::from(bytes[len - 1]));
+            let g = &mut self.screen.grid;
+            g.pending_wrap = x + len == g.cols;
+            g.x = x + len - usize::from(g.pending_wrap);
+            self.damage(y, x, x + len - 1);
             bytes = &bytes[len..];
         }
     }

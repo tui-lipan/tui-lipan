@@ -1202,3 +1202,28 @@ fn streaming_at_the_bottom_margin_preserves_the_wrapped_header() {
         }
     }
 }
+
+// Unstyled prints keep a row's plain text until another edit. Overwrites,
+// gaps, styles, erases, tabs and wide glyphs must all archive as cells do.
+#[cfg(feature = "terminal-native")]
+#[test]
+fn plain_rows_archive_like_cells_across_small_reads() {
+    let mut log = String::new();
+    for i in 0..40 {
+        log.push_str(&format!("row {i:02} plain text\r\n"));
+        log.push_str("abcdefgh\rXY\x1b[5Cgap\r\n");
+        log.push_str("plain \x1b[32mgreen\x1b[m tail\r\n");
+        log.push_str("\x1b[44m\x1b[K\x1b[mafter blue erase\r\n");
+        log.push_str("a\tb\tc\r\n");
+        log.push_str("ascii 界 then more\r\n");
+        log.push_str("long line that wraps past the edge of the grid\r\n");
+        log.push_str("over\x1b[2Dwrite\x1b[1K\r\n");
+    }
+    let size = (6, 16, 400);
+    let reference = observe(TerminalEngineKind::Alacritty, &[log.as_bytes()], size);
+    for read in [1, 7, 64, log.len()] {
+        let chunks: Vec<_> = log.as_bytes().chunks(read).collect();
+        let actual = observe(TerminalEngineKind::Native, &chunks, size);
+        assert_eq!(actual, reference, "read size {read}");
+    }
+}
