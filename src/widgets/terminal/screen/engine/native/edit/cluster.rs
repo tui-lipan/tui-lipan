@@ -2,8 +2,20 @@
 //! The live cell is the context, so reads, byte splits and cursor edits need
 //! no pending-text buffer or separate invalidation protocol.
 use super::*;
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthStr;
+
+// A pair of standalone Latin letters, Han ideographs or
+// pictographs has no joining rule. Exclude emoji modifiers,
+// regional indicators and cells with any prior suffix (GB11).
+fn standalone(c: char) -> bool {
+    matches!(c, ' '..='\u{2ff}' | '\u{3400}'..='\u{9fff}'
+                | '\u{1f300}'..='\u{1f3fa}' | '\u{1f400}'..='\u{1faff}')
+}
+
+pub(super) fn breaks_after(cell: &Cell, c: char) -> bool {
+    standalone(c) && standalone(cell.c) && cell.zerowidth().is_empty()
+}
 
 impl State {
     pub(super) fn extend_cluster(&mut self, c: char, previous: Option<char>) -> bool {
@@ -14,7 +26,7 @@ impl State {
         let x = self.previous_column();
         let y = grid.y;
         let cell = &grid.line(y)[x];
-        if cell.attrs().intersects(CellAttrs::SPACERS) {
+        if breaks_after(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
             return false;
         }
 
@@ -52,15 +64,14 @@ impl State {
         for ch in &marks[marks.len().saturating_sub(CONTEXT)..] {
             len += ch.encode_utf8(&mut bytes[len..]).len();
         }
+        let boundary = len;
         len += c.encode_utf8(&mut bytes[len..]).len();
         let Ok(text) = str::from_utf8(&bytes[..len]) else {
             return false;
         };
-        if text
-            .graphemes(true)
-            .next_back()
-            .is_none_or(|tail| tail.len() == c.len_utf8())
-        {
+        // Only the break before the final scalar matters. Avoid a
+        // second pass looking for the start of the entire grapheme.
+        if GraphemeCursor::new(boundary, len, true).is_boundary(text, 0) != Ok(false) {
             return false;
         }
 

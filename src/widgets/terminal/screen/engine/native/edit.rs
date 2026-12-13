@@ -191,24 +191,116 @@ impl State {
         let g = &mut self.screen.grid;
         let y = g.y;
         let cell = &mut g.line_mut(y)[x];
-        // An unstyled run often repeats the same accent. Share one
-        // immutable suffix, detaching if another mark is appended.
+        Self::append_mark(&mut self.accents, cell, c);
+        let right = x + usize::from(cell.attrs().contains(CellAttrs::WIDE_CHAR));
+        self.damage(y, x, right);
+    }
+
+    fn append_mark(accents: &mut Accents, cell: &mut Cell, c: char) {
+        // Keep a bounded set of unstyled suffixes. Sharing the same Rc
+        // also lets history compare otherwise identical styles cheaply.
         if cell.style.is_none() {
-            if self.accent.as_ref().is_none_or(|s| s.combining != [c]) {
-                self.accent = Some(Rc::new(Style {
+            let accent = &mut accents[c as usize % accents.len()];
+            if accent.as_ref().is_none_or(|s| s.combining != [c]) {
+                *accent = Some(Rc::new(Style {
                     combining: vec![c],
                     ..Style::default()
                 }));
             }
-            cell.style.clone_from(&self.accent);
+            cell.style.clone_from(accent);
         } else if let Some(style) = &mut cell.style {
             if style.combining.len() >= 1024 {
                 return;
             }
             Rc::make_mut(style).combining.push(c);
         }
-        let right = x + usize::from(cell.attrs().contains(CellAttrs::WIDE_CHAR));
-        self.damage(y, x, right);
+    }
+
+    // Write a mixed run with one row lookup and damage span. A wrap,
+    // a wide cell being overwritten or a mark on a previous glyph needs
+    // the same handling as a single character read.
+    pub(super) fn print_unicode(&mut self, text: &str) {
+        if self.insert || self.screen.charsets[self.screen.charset] {
+            for c in text.chars() {
+                self.put(c);
+            }
+            return;
+        }
+        let clustered = self.grapheme_clustering;
+        let mut chars = text.chars();
+        while !chars.as_str().is_empty() {
+            let mut head = if clustered { self.previous_column() } else { 0 };
+            let grid = &mut self.screen.grid;
+            let (x, y) = (grid.x, grid.y);
+            let pen = &self.screen.pen;
+            let mut end = x;
+            let mut fallback = None;
+            if !grid.pending_wrap {
+                let cells = grid.line_mut(y);
+                for c in chars.by_ref() {
+                    let width = if c.is_ascii() {
+                        1
+                    } else {
+                        // Retain full live-cell segmentation for any
+                        // boundary not provable from a pair of bases.
+                        if clustered && !cluster::breaks_after(&cells[head], c) {
+                            fallback = Some(c);
+                            break;
+                        }
+                        let Some(w) = c.width() else {
+                            fallback = Some(c);
+                            break;
+                        };
+                        w.min(2)
+                    };
+                    if width == 0 && end > x && !clustered {
+                        Self::append_mark(&mut self.accents, &mut cells[head], c);
+                        continue;
+                    }
+                    const WIDE: u16 =
+                        CellAttrs::WIDE_CHAR.bits() | CellAttrs::WIDE_CHAR_SPACER.bits();
+                    if width == 0
+                        || end + width > cells.len()
+                        || cells[end].flags & WIDE != 0
+                        || width == 2 && cells[end + 1].flags & WIDE != 0
+                    {
+                        fallback = Some(c);
+                        break;
+                    }
+                    head = end;
+                    cells[end] = Cell {
+                        c,
+                        flags: pen.flags,
+                        style: pen.style.clone(),
+                    };
+                    if width == 2 {
+                        cells[end].flags |= CellAttrs::WIDE_CHAR.bits();
+                        cells[end + 1] = Cell {
+                            c: ' ',
+                            flags: pen.flags | CellAttrs::WIDE_CHAR_SPACER.bits(),
+                            style: pen.style.clone(),
+                        };
+                    }
+                    end += width;
+                }
+                if clustered && end > x {
+                    // A following VS15 may need the preceding scalar.
+                    self.last = Some(cells[head].c);
+                }
+            } else {
+                fallback = chars.next();
+            }
+            if end > x {
+                grid.pending_wrap = end == grid.cols;
+                grid.x = end - usize::from(grid.pending_wrap);
+                self.damage(y, x, end - 1);
+            }
+            if let Some(c) = fallback {
+                self.put(c);
+            } else {
+                self.last = text.chars().next_back();
+            }
+        }
     }
 
     // A contiguous overwrite needs only one row lookup and one damage

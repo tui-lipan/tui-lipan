@@ -177,6 +177,8 @@ impl Screen {
     }
 }
 
+type Accents = [Option<Rc<Style>>; 8];
+
 struct State {
     config: EngineConfig,
     screen: Screen,
@@ -202,7 +204,7 @@ struct State {
     titles: Vec<Option<String>>,
     bells: u64,
     styles: Vec<Rc<Style>>,
-    accent: Option<Rc<Style>>,
+    accents: Accents,
     sync: bool,
     default_grapheme_clustering: bool,
     grapheme_clustering: bool,
@@ -242,7 +244,7 @@ impl State {
             titles: Vec::new(),
             bells: 0,
             styles: Vec::new(),
-            accent: None,
+            accents: Default::default(),
             sync: false,
             default_grapheme_clustering,
             grapheme_clustering: default_grapheme_clustering,
@@ -294,6 +296,7 @@ struct Dispatch<'a, O> {
     observer: &'a mut O,
     total: GridStep,
     ascii: [u8; 128],
+    printed_unicode: bool,
     stop_at_sync: bool,
     len: usize,
 }
@@ -355,25 +358,45 @@ impl NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
+            printed_unicode: false,
             stop_at_sync: true,
             len: 0,
         };
-        if !d.state.sync && bytes.len() >= 128 && bytes[0].is_ascii() {
-            // We might still be inside a control string. Let vte consume
-            // the first byte (possibly ESC) and only printable bytes after
-            // it. A buffered print then proves the parser is in Ground.
-            let bulk = bytes.len() >= 512;
-            let prefix = 1 + bytes[1..16]
-                .iter()
-                .take_while(|&&b| (32..127).contains(&b))
-                .count();
-            let read = self
-                .parser
-                .advance_until_terminated(&mut d, &bytes[..prefix]);
-            bytes = &bytes[read..];
-            if d.len > 0 {
+        if !d.state.sync && bytes.len() >= 128 {
+            let mut ground = self.parser.in_ground();
+            if !ground && bytes[0].is_ascii() {
+                // A buffered ASCII print after the first byte proves we
+                // have left a control string or a fragmented codepoint.
+                let prefix = 1 + bytes[1..16]
+                    .iter()
+                    .take_while(|&&b| (32..127).contains(&b))
+                    .count();
+                let read = self
+                    .parser
+                    .advance_until_terminated(&mut d, &bytes[..prefix]);
+                bytes = &bytes[read..];
+                ground = d.len > 0;
                 d.print_pending();
-                if bulk {
+            } else if !ground {
+                // A stream of wide scalars can span many reads without
+                // any ASCII. Probe at most one scalar, one byte at a time
+                // to avoid consuming the start of the next character.
+                for _ in 0..4 {
+                    if bytes[0].is_ascii() {
+                        break;
+                    }
+                    let n = self.parser.advance_until_terminated(&mut d, &bytes[..1]);
+                    bytes = &bytes[n..];
+                    if d.printed_unicode {
+                        ground = true;
+                        break;
+                    }
+                }
+            }
+            if ground {
+                // Only plain ASCII records qualify for direct archiving.
+                // Avoid validating a whole styled or Unicode read twice.
+                if bytes.len() >= 512 && bytes[..64].is_ascii() && !bytes[..64].contains(&0x1b) {
                     bytes = &bytes[d.state.ingest_lines(bytes)..];
                 }
                 bytes = self.parser.ingest_runs(&mut d, bytes);
@@ -460,6 +483,7 @@ impl TerminalEngine for NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
+            printed_unicode: false,
             stop_at_sync: true,
             len: 0,
         };
