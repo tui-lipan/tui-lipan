@@ -5,21 +5,52 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::callback::Callback;
 use crate::clipboard::ImageContent;
-use crate::text::edit::{
-    EditMetadata, RestoredMetadata, TextEdit, TextEditEvent, TextEditFields, TextEditKind,
-    TextTarget,
-};
+use crate::text::edit::{EditMetadata, RestoredMetadata, TextEdit, TextEditEvent, TextEditKind};
 use crate::utils::text::clamp_cursor;
 use crate::utils::text::{
     next_char_boundary, prev_char_boundary, word_boundary_left, word_boundary_right,
 };
 use crate::widgets::{SentinelEvent, TextAreaSentinel};
-use undo::Record;
 
 const DEFAULT_HISTORY_LIMIT: usize = 1000;
 const MAX_STAGED_HISTORY_STEPS: usize = 64;
 
-pub(crate) type CoreEdit = TextEdit<TextBufferCore>;
+/// The first `applied` groups belong to undo. The rest are available for redo.
+/// Snapshots have separate positions, so replay never copies history. Forking on
+/// a new edit copies only the group pointers and, on merge, the last group.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EditHistory {
+    groups: Arc<VecDeque<Arc<TextEdit>>>,
+    applied: usize,
+}
+
+impl EditHistory {
+    fn push(&mut self, edit: TextEdit) {
+        let groups = Arc::make_mut(&mut self.groups);
+        groups.truncate(self.applied);
+        if let Some(last) = groups.back_mut()
+            && last.try_merge(&edit)
+        {
+            return;
+        }
+        if groups.len() == DEFAULT_HISTORY_LIMIT {
+            groups.pop_front();
+        }
+        groups.push_back(Arc::new(edit));
+        self.applied = groups.len();
+    }
+
+    fn undo(&mut self) -> Option<&TextEdit> {
+        self.applied = self.applied.checked_sub(1)?;
+        Some(&self.groups[self.applied])
+    }
+
+    fn redo(&mut self) -> Option<&TextEdit> {
+        let edit = self.groups.get(self.applied)?;
+        self.applied += 1;
+        Some(edit)
+    }
+}
 
 /// Proposed image/sentinel metadata staged alongside a bound runtime edit so it can be applied
 /// atomically via `TextEditor::apply_with_metadata` or gated until `TextAreaEvent::apply_to`.
@@ -106,7 +137,7 @@ fn discard_deferred_metadata_callbacks(token: u64) {
 #[derive(Debug)]
 struct StagedHistoryStep {
     expected_text: Arc<str>,
-    record: Arc<Record<CoreEdit>>,
+    record: EditHistory,
     deferred_callbacks_token: Option<u64>,
     staged_metadata: Option<StagedMetadata>,
 }
@@ -139,7 +170,7 @@ pub(crate) struct CommittedStagedChange {
 }
 
 pub(crate) enum StagedCommitOutcome {
-    /// Exact match with the staged `expected_text`; staged `Record` was committed directly.
+    /// Exact match with the staged `expected_text`; staged history was committed directly.
     Verbatim(CommittedStagedChange),
     /// Non-sentinel text was transformed while preserving the staged sentinel sequence.
     TransformedWithMetadata(CommittedStagedChange),
@@ -153,12 +184,17 @@ pub(crate) enum StagedCommitOutcome {
 #[derive(Debug)]
 struct SharedHistoryInner {
     /// Copy-on-write undo/redo record so snapshots and non-mutating operations avoid deep clones.
-    record: Arc<Record<CoreEdit>>,
+    record: EditHistory,
     generation: u64,
     staged: Option<StagedHistory>,
 }
 
 impl SharedHistoryInner {
+    fn changed(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.clear_staged();
+    }
+
     fn clear_staged(&mut self) {
         if let Some(mut staged) = self.staged.take() {
             staged.discard_all_callbacks();
@@ -168,10 +204,9 @@ impl SharedHistoryInner {
 
 /// Undo history backing a [`TextBufferCore`].
 ///
-/// Cloning a `SharedHistory` creates a new independent handle sharing only the immutable
-/// copy-on-write [`Record`] until mutation, so cloning a [`TextEditor`](super::TextEditor) or
-/// [`TextInput`](super::TextInput) is O(1) while preserving independent undo stacks. Sharing the
-/// same history with a bound [`TextArea`](crate::widgets::TextArea) goes explicitly through
+/// Cloning a `SharedHistory` takes an O(1) snapshot with an independent undo position.
+/// The editor's text is still copied when cloning the editor. Sharing a live history
+/// with a bound [`TextArea`](crate::widgets::TextArea) goes explicitly through
 /// [`SharedHistoryHandle`], where runtime edits (and any associated metadata callbacks) are staged
 /// until accepted via [`TextAreaEvent::apply_to`](crate::widgets::TextAreaEvent::apply_to) or
 /// [`TextEditor::apply`](super::TextEditor::apply).
@@ -180,10 +215,10 @@ pub(crate) struct SharedHistory(Arc<Mutex<SharedHistoryInner>>);
 
 impl SharedHistory {
     pub(crate) fn fresh() -> Self {
-        Self::from_arc_record(Arc::new(TextBufferCore::fresh_record()))
+        Self::from_record(EditHistory::default())
     }
 
-    pub(crate) fn from_arc_record(record: Arc<Record<CoreEdit>>) -> Self {
+    pub(crate) fn from_record(record: EditHistory) -> Self {
         Self(Arc::new(Mutex::new(SharedHistoryInner {
             record,
             generation: 0,
@@ -202,45 +237,26 @@ impl SharedHistory {
     }
 
     pub(crate) fn can_undo(&self) -> bool {
-        self.lock().record.can_undo()
+        self.lock().record.applied > 0
     }
 
     pub(crate) fn can_redo(&self) -> bool {
-        self.lock().record.can_redo()
+        let inner = self.lock();
+        inner.record.applied < inner.record.groups.len()
     }
 
     pub(crate) fn generation(&self) -> u64 {
         self.lock().generation
     }
 
-    pub(crate) fn snapshot(&self) -> Arc<Record<CoreEdit>> {
-        Arc::clone(&self.lock().record)
+    pub(crate) fn snapshot(&self) -> EditHistory {
+        self.lock().record.clone()
     }
 
     pub(crate) fn clear(&self) {
         let mut inner = self.lock();
-        inner.record = Arc::new(TextBufferCore::fresh_record());
-        inner.generation = inner.generation.wrapping_add(1);
-        inner.clear_staged();
-    }
-
-    /// Take an owned mutable `Record`, reusing the existing allocation in O(1) when unshared or
-    /// cloning copy-on-write when another handle holds a snapshot.
-    pub(crate) fn take(&self) -> Record<CoreEdit> {
-        let arc = std::mem::replace(
-            &mut self.lock().record,
-            Arc::new(TextBufferCore::fresh_record()),
-        );
-        Arc::try_unwrap(arc).unwrap_or_else(|shared| (*shared).clone())
-    }
-
-    pub(crate) fn put_back_committed(&self, record: Record<CoreEdit>, changed: bool) {
-        let mut inner = self.lock();
-        inner.record = Arc::new(record);
-        if changed {
-            inner.generation = inner.generation.wrapping_add(1);
-            inner.clear_staged();
-        }
+        inner.record = EditHistory::default();
+        inner.changed();
     }
 
     pub(crate) fn commit_or_reconcile_staged(
@@ -319,12 +335,7 @@ impl SharedHistory {
 
 impl Clone for SharedHistory {
     fn clone(&self) -> Self {
-        let inner = self.lock();
-        Self(Arc::new(Mutex::new(SharedHistoryInner {
-            record: Arc::clone(&inner.record),
-            generation: 0,
-            staged: None,
-        })))
+        Self::from_record(self.snapshot())
     }
 }
 
@@ -345,17 +356,17 @@ impl SharedHistoryHandle {
     /// runtime operation arrived before the first `on_change` event was drained), continues from
     /// that staged snapshot; otherwise drops stale staged steps and starts from the committed
     /// record.
-    pub(crate) fn checkout_for_text(&self, text: &str) -> (Arc<Record<CoreEdit>>, u64) {
+    pub(crate) fn checkout_for_text(&self, text: &str) -> (EditHistory, u64) {
         let mut inner = self.lock();
         if let Some(staged) = inner.staged.as_ref()
             && staged.base_generation == inner.generation
             && let Some(last) = staged.steps.back()
             && last.expected_text.as_ref() == text
         {
-            return (Arc::clone(&last.record), staged.base_generation);
+            return (last.record.clone(), staged.base_generation);
         }
         inner.clear_staged();
-        (Arc::clone(&inner.record), inner.generation)
+        (inner.record.clone(), inner.generation)
     }
 
     /// Stage a runtime history checkpoint to be committed when the matching `TextAreaEvent` is
@@ -364,7 +375,7 @@ impl SharedHistoryHandle {
         &self,
         base_generation: u64,
         expected_text: Arc<str>,
-        record: Arc<Record<CoreEdit>>,
+        record: EditHistory,
         deferred_callbacks_token: Option<u64>,
         staged_metadata: Option<StagedMetadata>,
     ) {
@@ -438,20 +449,7 @@ impl PartialEq for TextBufferCore {
 
 impl Eq for TextBufferCore {}
 
-impl TextTarget for TextBufferCore {
-    fn with_parts_mut<R>(
-        &mut self,
-        f: impl FnOnce(&mut String, &mut usize, &mut Option<usize>) -> R,
-    ) -> R {
-        f(&mut self.text, &mut self.cursor, &mut self.anchor)
-    }
-}
-
 impl TextBufferCore {
-    pub(crate) fn fresh_record() -> Record<CoreEdit> {
-        Record::builder().limit(DEFAULT_HISTORY_LIMIT).build()
-    }
-
     pub(crate) fn share_history(&self) -> SharedHistoryHandle {
         self.history.handle()
     }
@@ -505,22 +503,28 @@ impl TextBufferCore {
 
     /// Undo the most recent edit.
     pub fn undo(&mut self) -> bool {
-        let mut history = self.history.take();
-        let outcome = history.undo(self);
-        let changed = outcome.is_some();
-        self.last_restored_metadata = outcome.flatten();
-        self.history.put_back_committed(history, changed);
-        changed
+        let mut inner = self.history.lock();
+        let Some(edit) = inner.record.undo() else {
+            self.last_restored_metadata = None;
+            return false;
+        };
+        self.last_restored_metadata =
+            edit.undo_on(&mut self.text, &mut self.cursor, &mut self.anchor);
+        inner.changed();
+        true
     }
 
     /// Redo the most recently undone edit.
     pub fn redo(&mut self) -> bool {
-        let mut history = self.history.take();
-        let outcome = history.redo(self);
-        let changed = outcome.is_some();
-        self.last_restored_metadata = outcome.flatten();
-        self.history.put_back_committed(history, changed);
-        changed
+        let mut inner = self.history.lock();
+        let Some(edit) = inner.record.redo() else {
+            self.last_restored_metadata = None;
+            return false;
+        };
+        self.last_restored_metadata =
+            edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor);
+        inner.changed();
+        true
     }
 
     /// Clear all undo/redo history without changing the text.
@@ -581,7 +585,7 @@ impl TextBufferCore {
         let anchor_before = anchor_before.map(|anchor| clamp_cursor(&deleted, anchor));
         let cursor_after = clamp_cursor(text, cursor_after);
         let anchor_after = anchor_after.map(|anchor| clamp_cursor(text, anchor));
-        let edit = TextEdit::new(TextEditFields {
+        let edit = TextEdit {
             start: 0,
             deleted,
             inserted: text.to_string(),
@@ -590,11 +594,9 @@ impl TextBufferCore {
             cursor_after,
             anchor_after,
             kind: TextEditKind::Replace,
-        })
-        .with_metadata(metadata);
-        let event = TextEditEvent::from(&edit);
-        self.record_edit(edit);
-        event
+            metadata: metadata.map(Box::new),
+        };
+        self.record_edit(edit).clone()
     }
 
     /// Apply a controlled `TextAreaEvent` back to a bound buffer, committing the matching staged
@@ -748,11 +750,14 @@ impl TextBufferCore {
 
     // ── Edit recording ───────────────────────────────────────────────────
 
-    pub(crate) fn record_edit(&mut self, edit: CoreEdit) {
-        self.last_edit = Some(TextEditEvent::from(&edit));
-        let mut history = self.history.take();
-        self.last_restored_metadata = history.edit(self, edit);
-        self.history.put_back_committed(history, true);
+    fn record_edit(&mut self, edit: TextEdit) -> &TextEditEvent {
+        let event = self.last_edit.insert(TextEditEvent::from(&edit));
+        self.last_restored_metadata =
+            edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor);
+        let mut inner = self.history.lock();
+        inner.record.push(edit);
+        inner.changed();
+        event
     }
 
     pub(crate) fn take_last_edit(&mut self) -> Option<TextEditEvent> {
@@ -796,7 +801,7 @@ impl TextBufferCore {
 
         let deleted = self.text[start..end].to_string();
         let cursor_after = start.saturating_add(inserted.len());
-        let edit = TextEdit::new(TextEditFields {
+        let edit = TextEdit {
             start,
             deleted,
             inserted: inserted.to_owned(),
@@ -805,8 +810,8 @@ impl TextBufferCore {
             cursor_after,
             anchor_after: None,
             kind,
-        })
-        .with_metadata(metadata);
+            metadata: metadata.map(Box::new),
+        };
         self.record_edit(edit);
         true
     }

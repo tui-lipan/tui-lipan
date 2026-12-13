@@ -314,9 +314,8 @@ make -C examples/web search-palette
 - **`Instant`** - all `std::time::Instant` uses are replaced with
   `web_time::Instant` (backed by `performance.now()` on wasm). Native builds
   are unaffected.
-- **`libc` / `crossterm` / `open` / `ignore`** - gated behind
-  `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`; not linked into
-  wasm builds.
+- **Native dependencies** such as `libc` are target-gated. Browser builds
+  exclude desktop URL launchers and native filesystem traversal.
 - **Scrollback** - the paint prefix emits `\x1b[3J` (erase saved lines) before
   each frame so old content does not accumulate in the xterm.js scrollback
   buffer when the viewport is resized.
