@@ -468,13 +468,7 @@ fn decstbm_alt_screen_tabs_selective_erase_and_ls2_ls3_edge_cases() {
 
 #[test]
 fn vertical_position_relative_obeys_origin_mode_across_scroll_margins() {
-    for kind in [
-        #[cfg(feature = "terminal")]
-        TerminalEngineKind::Alacritty,
-        TerminalEngineKind::Native,
-        #[cfg(feature = "terminal-ghostty")]
-        TerminalEngineKind::Ghostty,
-    ] {
+    for &kind in super::super::super::ENGINES {
         for (setup, expected_row) in [("\n", 3), ("\x1b[?6h", 2)] {
             let mut screen = TerminalScreen::with_engine(kind, 4, 7, 10);
             screen.process_bytes(format!("\x1b[2;3r{setup}ab\x1b[2e").as_bytes());
@@ -529,13 +523,7 @@ fn decstr_and_xtmodkeys_disable_reset_modify_other_keys() {
 fn decrst_1049_restores_primary_saved_cursor_across_engines() {
     // Entering via ?47h does not save primary's cursor, so leaving via ?1049l must restore
     // primary's DECSC saved cursor (defaulting to home 0,0). Matches Alacritty and Ghostty.
-    for kind in [
-        #[cfg(feature = "terminal")]
-        TerminalEngineKind::Alacritty,
-        TerminalEngineKind::Native,
-        #[cfg(feature = "terminal-ghostty")]
-        TerminalEngineKind::Ghostty,
-    ] {
+    for &kind in super::super::super::ENGINES {
         let mut screen = TerminalScreen::with_engine(kind, 4, 10, 10);
         screen.process_bytes(b"\r\n\x1b[?47h\x1b8\x1b[?1049l");
         let snap = screen.render_snapshot();
@@ -560,13 +548,7 @@ fn decset_1049_clears_alt_screen_with_active_background_across_engines() {
     // Fuzz seed 81278 (4x6): entering alt screen with a non-default background fills alt blanks
     // using the active background color (BCE) across repeated 1049h/1049l cycles.
     let mut frames = Vec::new();
-    for kind in [
-        #[cfg(feature = "terminal")]
-        TerminalEngineKind::Alacritty,
-        TerminalEngineKind::Native,
-        #[cfg(feature = "terminal-ghostty")]
-        TerminalEngineKind::Ghostty,
-    ] {
+    for &kind in super::super::super::ENGINES {
         let mut screen = TerminalScreen::with_engine(kind, 4, 6, 10);
         screen.process_bytes(b"\x1b[44m\x1b[?1049h\x1b[?1049l\x1b[?1049h");
         let frame = screen.capture_frame();
