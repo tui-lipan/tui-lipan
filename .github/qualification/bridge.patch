@@ -1,0 +1,438 @@
+diff --git c/Cargo.toml w/Cargo.toml
+index fe5dc58b..a8bb658c 100644
+--- c/Cargo.toml
++++ w/Cargo.toml
+@@ -46,9 +46,9 @@ exclude = [
+ [dependencies]
+ # Changing a dependency? Update desktop/Cargo.lock too; see .agents/instructions/framework.md.
+ tui-lipan = { version = "0.55.0", features = [
+-  "terminal",
+-  "terminal-images",
+-  "terminal-serde",
++  "terminal-rust",
++  "terminal-core-images",
++  "terminal-core-serde",
+   "clipboard-images",
+   "theme-reload",
+   "file-tree-watch",
+@@ -92,6 +92,8 @@ schemars = { version = "1.2.2", features = ["semver1"], optional = true }
+ jsonschema = { version = "0.56", default-features = false }
+
+ [features]
++default = ["alacritty-engine"]
++alacritty-engine = ["tui-lipan/terminal"]
+ # Visual-review tests that compare headless PNG captures. PNG encoding itself is always built,
+ # for `capture-pane --render png`; this only turns those tests on. Rozi captures run the built
+ # binary; see the `rozi-ui-snapshot` skill.
+@@ -109,7 +111,7 @@ windows-launcher = []
+ # Build tui-lipan's libghostty-vt terminal engine, the default `[session] terminal_engine` in a build
+ # that has it. Building it needs Zig 0.17; release and nightly builds enable it, a plain source
+ # build does not and runs on Alacritty.
+-ghostty-engine = ["tui-lipan/terminal-ghostty"]
++ghostty-engine = ["alacritty-engine", "tui-lipan/terminal-ghostty"]
+
+ # Regenerates the checked-in control API JSON Schema from the types that actually serialize the
+ # wire format, so documentation cannot drift from the API. Gated because the production binary has
+diff --git c/src/config/file.rs w/src/config/file.rs
+index 91cb6d1a..4ee9cd5d 100644
+--- c/src/config/file.rs
++++ w/src/config/file.rs
+@@ -866,21 +866,18 @@ fn load_config_from_text(text: &str, path: &Path) -> LoadedConfig {
+     )
+ }
+
+-/// `session.terminal_engine`. Ghostty in a build without it quietly uses Alacritty, so one config
+-/// serves release and source builds alike; an unknown name warns and keeps the default.
++/// A known, unavailable engine falls back to this build's default.
+ fn terminal_engine(name: &str, warnings: &mut Vec<String>) -> crate::pane::engine::TerminalEngine {
+     use crate::pane::engine::TerminalEngine;
+-    match name {
+-        "alacritty" => TerminalEngine::Alacritty,
+-        "ghostty" if cfg!(feature = "ghostty-engine") => TerminalEngine::Ghostty,
+-        "ghostty" => TerminalEngine::Alacritty,
+-        other => {
+-            warnings.push(format!(
+-                "Ignored session.terminal_engine {other:?} (expected \"ghostty\" or \"alacritty\")"
+-            ));
+-            TerminalEngine::default()
+-        }
++    if let Some(&engine) = TerminalEngine::COMPILED.iter().find(|e| e.name() == name) {
++        return engine;
+     }
++    if !matches!(name, "alacritty" | "ghostty") {
++        warnings.push(format!(
++            "Ignored session.terminal_engine {name:?} (expected native, ghostty or alacritty)"
++        ));
++    }
++    TerminalEngine::default()
+ }
+
+ /// Out-of-range values warn and keep the built-in default, like `capture.scale`: one bad key must
+@@ -3447,23 +3444,31 @@ on_open = { send = "danger\n" }
+     }
+
+     #[test]
+-    fn a_terminal_engine_this_build_lacks_falls_back_to_alacritty_and_unknown_ones_warn() {
++    fn unavailable_terminal_engines_fall_back_and_unknown_ones_warn() {
+         use crate::pane::engine::TerminalEngine;
+         let path = Path::new("test.toml");
+-        let expected = if cfg!(feature = "ghostty-engine") {
+-            TerminalEngine::Ghostty
+-        } else {
+-            TerminalEngine::Alacritty
+-        };
+-        let loaded = load_config_from_text("[session]\nterminal_engine = \"ghostty\"\n", path);
+-        assert_eq!(loaded.config.session.terminal_engine, expected);
+-        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+-
+-        let loaded = load_config_from_text("[session]\nterminal_engine = \"alacritty\"\n", path);
+-        assert_eq!(
+-            loaded.config.session.terminal_engine,
+-            TerminalEngine::Alacritty
+-        );
++        let expected = TerminalEngine::default();
++        for (name, kind, available) in [
++            ("native", TerminalEngine::Native, true),
++            (
++                "ghostty",
++                TerminalEngine::Ghostty,
++                cfg!(feature = "ghostty-engine"),
++            ),
++            (
++                "alacritty",
++                TerminalEngine::Alacritty,
++                cfg!(feature = "alacritty-engine"),
++            ),
++        ] {
++            let text = format!("[session]\nterminal_engine = {name:?}\n");
++            let loaded = load_config_from_text(&text, path);
++            assert_eq!(
++                loaded.config.session.terminal_engine,
++                if available { kind } else { expected }
++            );
++            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
++        }
+
+         let loaded = load_config_from_text("[session]\nterminal_engine = \"wezterm\"\n", path);
+         assert_eq!(loaded.config.session.terminal_engine, expected);
+diff --git c/src/pane/engine.rs w/src/pane/engine.rs
+index 5fa52c14..cc708621 100644
+--- c/src/pane/engine.rs
++++ w/src/pane/engine.rs
+@@ -4,7 +4,7 @@
+ //! from their own config once, before they build a screen, and keep it for the life of the
+ //! process, so one process never mixes engines and a config reload does not switch it. The two
+ //! processes need not agree: what crosses between them - live output, attach replays, resurrection
+-//! seeds, an upgrade handoff - is VT bytes, which either engine parses. A client on one engine
++//! seeds, an upgrade handoff - is VT bytes, which each engine parses. A client on one engine
+ //! attaching to a server on the other, or an upgraded server on a different engine, rebuilds the
+ //! same screen from them.
+
+@@ -18,31 +18,38 @@ pub enum TerminalEngine {
+     Alacritty,
+     /// libghostty-vt, with the `ghostty-engine` feature. The default in a build that has it.
+     Ghostty,
++    /// Rust engine, also available in a standalone build.
++    Native,
+ }
+
+ impl Default for TerminalEngine {
+     fn default() -> Self {
+         if cfg!(feature = "ghostty-engine") {
+             Self::Ghostty
+-        } else {
++        } else if cfg!(feature = "alacritty-engine") {
+             Self::Alacritty
++        } else {
++            Self::Native
+         }
+     }
+ }
+
+ impl TerminalEngine {
+     /// The engines this build can run, in `--version` order.
+-    pub(crate) const COMPILED: &'static [Self] = if cfg!(feature = "ghostty-engine") {
+-        &[Self::Alacritty, Self::Ghostty]
+-    } else {
+-        &[Self::Alacritty]
+-    };
++    pub(crate) const COMPILED: &'static [Self] = &[
++        #[cfg(feature = "alacritty-engine")]
++        Self::Alacritty,
++        #[cfg(feature = "ghostty-engine")]
++        Self::Ghostty,
++        Self::Native,
++    ];
+
+     /// The config value naming this engine.
+     pub(crate) const fn name(self) -> &'static str {
+         match self {
+             Self::Alacritty => "alacritty",
+             Self::Ghostty => "ghostty",
++            Self::Native => "native",
+         }
+     }
+ }
+@@ -63,12 +70,13 @@ pub(crate) fn active() -> TerminalEngine {
+     *ACTIVE.get_or_init(default_engine)
+ }
+
+-/// The build's default engine, except that the crate's own tests run on Alacritty with
+-/// `ROZI_TEST_TERMINAL_ENGINE=alacritty` (see `dev/terminal-engines.md`).
++/// Unit tests can select any compiled engine without affecting production config.
+ fn default_engine() -> TerminalEngine {
+     #[cfg(test)]
+-    if std::env::var_os("ROZI_TEST_TERMINAL_ENGINE").is_some_and(|engine| engine == "alacritty") {
+-        return TerminalEngine::Alacritty;
++    if let Ok(name) = std::env::var("ROZI_TEST_TERMINAL_ENGINE")
++        && let Some(&engine) = TerminalEngine::COMPILED.iter().find(|e| e.name() == name)
++    {
++        return engine;
+     }
+     TerminalEngine::default()
+ }
+@@ -85,5 +93,13 @@ pub(crate) fn screen(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen
+             scrollback,
+         );
+     }
++    if active() == TerminalEngine::Native {
++        return TerminalScreen::with_engine(
++            tui_lipan::TerminalEngineKind::Native,
++            rows,
++            cols,
++            scrollback,
++        );
++    }
+     TerminalScreen::new(rows, cols, scrollback)
+ }
+diff --git a/src/platform/process/mod.rs b/src/platform/process/mod.rs
+index 9671677f..6a4bbe0d 100644
+--- a/src/platform/process/mod.rs
++++ b/src/platform/process/mod.rs
+@@ -204,16 +204,61 @@ pub fn identity(pid: u32) -> Option<ProcessIdentity> {
+ /// A [`ProcessScan`] captured on first use and then reused, so a poll cycle walks at most once and
+ /// only when some pane actually needs it.
+ #[derive(Debug, Default)]
+-pub struct LazyProcessScan(Option<ProcessScan>);
++pub struct LazyProcessScan {
++    table: Option<ProcessScan>,
++    refresh: Refresh,
++}
++
++#[derive(Debug, Default)]
++enum Refresh {
++    #[default]
++    Inline,
++    Deferred,
++    Requested,
++    Completed,
++}
+
+ impl LazyProcessScan {
+     pub fn get(&mut self) -> &ProcessScan {
+-        self.0.get_or_insert_with(ProcessScan::capture)
++        self.table.get_or_insert_with(ProcessScan::capture)
+     }
+
+     /// Whether the walk actually happened, for tests and diagnostics.
+     pub fn captured(&self) -> bool {
+-        self.0.is_some()
++        self.table.is_some()
++    }
++
++    /// The caller can keep using cached evidence while a Linux /proc walk runs.
++    pub(crate) fn for_poll() -> Self {
++        let mut scan = Self::default();
++        if cfg!(target_os = "linux") {
++            scan.refresh = Refresh::Deferred;
++        }
++        scan
++    }
++
++    /// Mark a refresh as needed, unless this cycle already has a table or needs it inline.
++    pub(crate) fn defer_refresh(&mut self, changed: bool) -> bool {
++        if changed {
++            // The new foreground group may have formed after the background walk.
++            if matches!(self.refresh, Refresh::Completed) {
++                *self = Self::default();
++            }
++            return false;
++        }
++        if self.captured() || matches!(self.refresh, Refresh::Inline) {
++            return false;
++        }
++        self.refresh = Refresh::Requested;
++        true
++    }
++
++    /// A later pane may already have forced a capture. Reuse that table in the follow-up.
++    pub(crate) fn requested(self) -> Option<Self> {
++        matches!(self.refresh, Refresh::Requested).then_some(Self {
++            table: self.table,
++            refresh: Refresh::Completed,
++        })
+     }
+ }
+
+diff --git a/src/session/server/mod.rs b/src/session/server/mod.rs
+index 50c0ab7d..8285d1b2 100644
+--- a/src/session/server/mod.rs
++++ b/src/session/server/mod.rs
+@@ -313,6 +313,7 @@ pub struct SessionServer {
+     media: media::MediaPipeline,
+     last_snapshot: Instant,
+     last_runtime_poll: Instant,
++    pending_process_scan: Option<mpsc::Receiver<crate::platform::process::LazyProcessScan>>,
+     #[cfg(feature = "ghostty-engine")]
+     idle_compression: idle_compression::IdleCompression,
+     last_attached_count: u32,
+@@ -2204,6 +2205,7 @@ impl SessionServer {
+             media: media::MediaPipeline::default(),
+             last_snapshot: Instant::now(),
+             last_runtime_poll: Instant::now(),
++            pending_process_scan: None,
+             #[cfg(feature = "ghostty-engine")]
+             idle_compression: Default::default(),
+             last_attached_count: 0,
+diff --git a/src/session/server/runtime.rs b/src/session/server/runtime.rs
+index 143a3a38..6f611503 100644
+--- a/src/session/server/runtime.rs
++++ b/src/session/server/runtime.rs
+@@ -2173,33 +2173,69 @@ impl SessionServer {
+
+     pub(super) fn poll_pane_runtime(&mut self) {
+         self.flush_program_status();
+-        if self.last_runtime_poll.elapsed() < RUNTIME_POLL_INTERVAL {
++        let completed = self.pending_process_scan.as_ref().and_then(|pending| {
++            match pending.try_recv() {
++                Ok(scan) => Some(scan),
++                Err(mpsc::TryRecvError::Empty) => None,
++                // A failed spawn or worker falls back to the synchronous path.
++                Err(mpsc::TryRecvError::Disconnected) => Some(LazyProcessScan::default()),
++            }
++        });
++        if completed.is_some() {
++            self.pending_process_scan = None;
++        }
++        let due = self.last_runtime_poll.elapsed() >= RUNTIME_POLL_INTERVAL;
++        if due {
++            self.last_runtime_poll = Instant::now();
++            self.flush_pane_titles();
++        } else if completed.is_none() {
+             return;
+         }
+-        self.last_runtime_poll = Instant::now();
+-        self.flush_pane_titles();
++        // Only the process table crosses threads. Recheck the live panes, their foreground
++        // groups and candidate PIDs on the server when the table arrives.
++        let mut scan = completed.unwrap_or_else(LazyProcessScan::for_poll);
++        let needs_poll = |pane: &ServerPane| {
++            pane.pty.is_some()
++                && (due
++                    || pane
++                        .agent
++                        .probe
++                        .as_ref()
++                        .is_some_and(|probe| process_probe_is_stale(pane, probe)))
++        };
+         let panes: Vec<_> = self
+             .panes
+             .iter()
+-            .filter(|(_, pane)| pane.pty.is_some())
++            .filter(|(_, pane)| needs_poll(pane))
+             .map(|(&id, pane)| (id, pane.generation))
+             .collect();
+-        // One process-table walk serves every pane in this cycle, and is captured only if some
+-        // pane's detection is actually stale (see `LazyProcessScan`). Without this each pane
+-        // walked the whole host separately, so idle cost scaled with pane count.
+-        let mut scan = LazyProcessScan::default();
+         for (id, generation) in panes {
+             self.sync_pane_runtime_inner(None, id, generation, true, &mut scan);
+         }
+         let local_panes: Vec<_> = self
+             .local_panes
+             .iter()
+-            .filter(|(_, pane)| pane.pty.is_some())
++            .filter(|(_, pane)| needs_poll(pane))
+             .map(|(&(owner, id), pane)| (owner, id, pane.generation))
+             .collect();
+         for (owner, id, generation) in local_panes {
+             self.sync_pane_runtime_inner(Some(owner), id, generation, true, &mut scan);
+         }
++        if self.pending_process_scan.is_none()
++            && let Some(mut work) = scan.requested()
++        {
++            let (send, receive) = mpsc::channel();
++            self.pending_process_scan = Some(receive);
++            let wake = self.loop_wake();
++            let _ = std::thread::Builder::new()
++                .name("rozi-process-scan".into())
++                .spawn(move || {
++                    work.get();
++                    if send.send(work).is_ok() {
++                        wake.wake();
++                    }
++                });
++        }
+         self.reconcile_sleep_policy();
+     }
+
+@@ -2937,7 +2973,8 @@ fn foreground_job_evidence(
+         remember_process_probe(pane, probe, None);
+         return evidence(None, None, changed);
+     }
+-    if !process_probe_is_stale(pane, &probe) {
++    // A changed program or phase still gets immediate, complete evidence.
++    if !process_probe_is_stale(pane, &probe) || scan.defer_refresh(changed) {
+         return evidence(pane.agent.foreground_job.clone().or(leader), None, false);
+     }
+
+@@ -6079,6 +6116,48 @@ mod tests {
+             !next_scan.captured(),
+             "the cached process group must serve unchanged fast polls"
+         );
++
++        // An ordinary stale refresh must leave the session pump free to forward input.
++        let mut server = SessionServer::new_named("process-scan");
++        let stale = Instant::now() - AGENT_DETECT_REFRESH;
++        pane.agent.detected_at = Some(stale);
++        server.panes.insert(1, pane);
++        server.last_runtime_poll = Instant::now() - RUNTIME_POLL_INTERVAL;
++        server.poll_pane_runtime();
++        assert_eq!(server.panes[&1].agent.detected_at, Some(stale));
++        let table = server
++            .pending_process_scan
++            .take()
++            .expect("deferred refresh")
++            .recv_timeout(Duration::from_secs(3))
++            .expect("process table");
++        assert!(table.captured());
++
++        // Hold the result across another poll. It must not queue a second scan or block.
++        let (send, receive) = mpsc::channel();
++        server.pending_process_scan = Some(receive);
++        server.last_runtime_poll = Instant::now() - RUNTIME_POLL_INTERVAL;
++        server.poll_pane_runtime();
++        assert_eq!(server.panes[&1].agent.detected_at, Some(stale));
++        send.send(table).unwrap();
++        server.last_runtime_poll = Instant::now();
++        server.poll_pane_runtime();
++        assert!(server.pending_process_scan.is_none());
++        let pane = &server.panes[&1];
++        assert!(pane.agent.detected_at.is_some_and(|at| at > stale));
++        assert_eq!(pane.runtime.foreground_program.as_deref(), Some("sleep"));
++
++        // A failed worker (or thread creation) cannot strand discovery indefinitely.
++        server.panes.get_mut(&1).unwrap().agent.detected_at = Some(stale);
++        server.pending_process_scan = Some(mpsc::channel().1);
++        server.poll_pane_runtime();
++        assert!(server.pending_process_scan.is_none());
++        assert!(
++            server.panes[&1]
++                .agent
++                .detected_at
++                .is_some_and(|at| at > stale)
++        );
+     }
+
+     #[test]
