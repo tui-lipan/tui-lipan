@@ -16,7 +16,14 @@ fn encode(line: &str, cols: usize) -> Option<Row<'_>> {
         return None;
     }
     let trimmed = line.trim_end_matches(' ');
-    let mut text = String::with_capacity(trimmed.len() + trimmed.len() / 3);
+    // A one- or two-byte scalar never needs a wide continuation. Avoid
+    // reserving and freeing padding across a whole batch of narrow rows.
+    let extra = if trimmed.as_bytes().iter().any(|&byte| byte >= 0xe0) {
+        trimmed.len() / 3
+    } else {
+        0
+    };
+    let mut text = String::with_capacity(trimmed.len() + extra);
     let mut used = 0;
     for c in trimmed.chars() {
         let width = c.width()?.min(2);
