@@ -47,6 +47,13 @@ impl Default for DcsState {
     }
 }
 
+#[cfg(feature = "terminal-images")]
+impl NativeEngine {
+    pub(in super::super::super) fn in_dcs_query(&self) -> bool {
+        self.state.dcs.phase == DcsPhase::Active
+    }
+}
+
 impl DcsState {
     #[inline]
     pub(super) fn has_pending(&self) -> bool {

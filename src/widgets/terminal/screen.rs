@@ -1943,10 +1943,14 @@ impl TerminalScreen {
         // closes the current sequence just like ESC but leaves the parser
         // in ground state. The scanner still owns the actual ESC and all
         // wire output. Never insert a byte into a held synchronized frame.
+        // CAN aborts a DCS query, whereas ESC followed by a backslash
+        // completes it. Let the scanner return the held ESC on the next
+        // read before deciding whether a DCS request deserves a reply.
         #[cfg(feature = "terminal-native")]
         if bytes.last() == Some(&0x1b)
             && self.graphics_scanner.holds_escape()
-            && matches!(self.engine, Engine::Native(_))
+            && let Engine::Native(engine) = &self.engine
+            && !engine.in_dcs_query()
             && !self.engine.sync_pending()
         {
             unsettled += self.advance_vte(b"\x18");

@@ -91,6 +91,9 @@ fn dcs_queries_are_split_invariant_and_drop_aborted_sequences() {
     let mut screen = native_screen(6, 20);
     let aborted = b"\x1bP$qm\x18\x1b\\\x1bP$qm\x1a\x1b\\\x1bP$qm\x1b[A\x1b\\\x1bP$qm\x1b7\x1b\\\x1bP+q4D73\x18\x1b\\";
     assert!(replies(&mut screen, aborted).is_empty());
+    for byte in aborted {
+        assert!(replies(&mut screen, std::slice::from_ref(byte)).is_empty());
+    }
 
     // Valid DECRQSS and XTGETTCAP must produce identical replies for every single-byte cut.
     let stream = b"\x1b[0;4:3m\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP+q524742;4d73\x1b\\";
