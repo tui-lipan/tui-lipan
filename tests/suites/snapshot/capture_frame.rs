@@ -1228,6 +1228,23 @@ fn a_space_after_a_narrow_emoji_keeps_its_own_background() {
 
 #[cfg(feature = "terminal")]
 #[test]
+fn full_repaint_keeps_the_wide_indicator_background_on_a_narrow_receiver() {
+    let mut frame = symbol_frame(&[&["🇵", "", "!"]]);
+    let background = Color::Rgb(7, 42, 255);
+    frame.cells[0].bg = background;
+    frame.cells[1].bg = background;
+
+    let mut screen = TerminalScreen::new(1, 3, 0);
+    screen.process_bytes(frame.to_ansi().as_bytes());
+    let received = screen.capture_frame();
+    assert_eq!(received.to_fixed_grid(), "🇵 !");
+    assert_eq!(received.cell(0, 0).bg, background);
+    assert_eq!(received.cell(1, 0).bg, background);
+    assert_eq!(received.cell(2, 0).bg, frame.cells[2].bg);
+}
+
+#[cfg(feature = "terminal")]
+#[test]
 fn a_narrow_receiver_clears_the_previous_character_under_a_wide_indicator() {
     let old = symbol_frame(&[&["a", "b", "!"]]);
     let frame = symbol_frame(&[&["🇵", "", "!"]]);

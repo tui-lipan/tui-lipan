@@ -599,10 +599,10 @@ impl CapturedFrame {
                     cell.write_style_change(&mut out, last_styled_cell);
                     last_styled_cell = Some(cell);
                 }
-                // A narrower receiver may leave the old second cell visible.
-                // ECH clears both columns without moving the cursor or writing
-                // over the continuation after a wide receiver draws the glyph.
-                if !full_repaint && span == 2 && !can_chain {
+                // ECH applies the glyph's background to both columns even if
+                // the receiver draws only one. Erase first so a wide receiver
+                // keeps the continuation intact.
+                if span == 2 && !can_chain {
                     out.push_str("\x1b[2X");
                 }
                 out.push_str(glyph);

@@ -256,8 +256,8 @@ ANSI exports, row runs and PNG rendering follow the captured columns. An empty
 symbol marks a continuation. UI captures also use a space after fixed-width CJK
 characters. A real space after a one-column emoji keeps its own style, even when
 a variation selector makes the emoji look two columns wide to Unicode width
-calculations. Incremental ANSI replay clears both captured columns before
-drawing a variable-width two-column glyph that another terminal may render in one.
+calculations. Full and incremental ANSI repaints apply the glyph's background
+to both captured columns even when the receiving terminal draws it in one.
 
 `CapturedFrame::images` holds the pixel images drawn with the cells, such as a terminal pane's Kitty
 graphics. Each `CapturedImage` has its RGBA pixels, the `area` it covers, `z_index`, and per-cell
