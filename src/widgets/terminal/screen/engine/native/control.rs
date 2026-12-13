@@ -300,6 +300,9 @@ impl State {
         let (x, y, cols, rows) = (grid.x, grid.y, grid.cols, grid.rows);
         match action {
             'A' => self.relative(-(n as isize), 0),
+            // VPR addresses a row relative to the cursor. Only origin
+            // mode constrains that address to the scrolling region.
+            'e' if !self.origin => self.position(y + n, x),
             'B' | 'e' => self.relative(n as isize, 0),
             'C' | 'a' => self.relative(0, n as isize),
             'D' => self.relative(0, -(n as isize)),

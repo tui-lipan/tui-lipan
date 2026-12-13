@@ -437,3 +437,24 @@ fn decstbm_alt_screen_tabs_selective_erase_and_ls2_ls3_edge_cases() {
     let live_top = screen.total_scrollback_rows();
     assert_eq!(screen.text_lines(live_top, live_top + 1)[0], "─q");
 }
+
+#[test]
+fn vertical_position_relative_obeys_origin_mode_across_scroll_margins() {
+    for kind in [
+        TerminalEngineKind::Alacritty,
+        TerminalEngineKind::Native,
+        #[cfg(feature = "terminal-ghostty")]
+        TerminalEngineKind::Ghostty,
+    ] {
+        for (setup, expected_row) in [("\n", 3), ("\x1b[?6h", 2)] {
+            let mut screen = TerminalScreen::with_engine(kind, 4, 7, 10);
+            screen.process_bytes(format!("\x1b[2;3r{setup}ab\x1b[2e").as_bytes());
+            let frame = screen.render_snapshot();
+            assert_eq!(
+                (frame.cursor_row, frame.cursor_col),
+                (expected_row, 2),
+                "{kind:?}"
+            );
+        }
+    }
+}
