@@ -625,9 +625,62 @@ impl Buffer {
         let visible = &bytes[usize::from(left - x)..];
         self.invalidate_columns(left, y, visible.len() as u16);
         let cells = &mut self.content[start..start + visible.len()];
-        for (cell, &byte) in cells.iter_mut().zip(visible) {
-            cell.set_glyph(Glyph::Ascii(byte), 1).set_style(style);
+        if style == Style::default() {
+            for (cell, &byte) in cells.iter_mut().zip(visible) {
+                cell.set_glyph(Glyph::Ascii(byte), 1);
+            }
+        } else {
+            for (cell, &byte) in cells.iter_mut().zip(visible) {
+                cell.set_glyph(Glyph::Ascii(byte), 1).set_style(style);
+            }
         }
+    }
+
+    /// Adjacent CJK letters have independent two-column cells. Keep the final
+    /// base for grapheme segmentation if an unclassified character follows it,
+    /// even beyond the clip (combining marks, variation selectors, Hangul).
+    fn write_cjk(&mut self, x: u16, y: u16, text: &str, limit: u16, style: Style) -> u16 {
+        let mut tail = text;
+        let mut count = 0u16;
+        while count <= limit / 2
+            && let Some(letter) = tail.get(..3)
+            && crate::style::ansi::is_cjk_double_width(letter)
+        {
+            count += 1;
+            tail = &tail[3..];
+        }
+        if tail.as_bytes().first().is_some_and(|b| !b.is_ascii()) {
+            count = count.saturating_sub(1);
+        }
+        count = count.min(limit / 2);
+        if count == 0 {
+            return 0;
+        }
+        let width = count * 2;
+        self.invalidate_columns(x, y, width);
+        self.clear_crossing(x, y);
+        let mut start = self.index_of(x, y);
+        let letters = text.as_bytes().as_chunks::<3>().0;
+        let mut edge = x;
+        let right = self.area.right();
+        for &bytes in &letters[..usize::from(count)] {
+            edge += 2;
+            // Keep the same edge-repair order as individual puts. Direct
+            // glyph edits can leave stale continuations until normalization.
+            if edge < right && self.content[start + 2].offset() != 0 {
+                self.clear_crossing(edge, y);
+            }
+            let [lead, continuation] = self.content[start..]
+                .first_chunk_mut()
+                .expect("clipped CJK letter must fit both columns");
+            lead.set_glyph(Glyph::Cjk(bytes), 2).set_style(style);
+            *continuation = Cell {
+                occupancy: Occupancy::Continuation(1),
+                ..Cell::EMPTY
+            };
+            start += 2;
+        }
+        count
     }
 
     #[inline]
@@ -650,8 +703,34 @@ impl Buffer {
             .area
             .right()
             .min(x.saturating_add(u16::try_from(limit).unwrap_or(u16::MAX)));
-        let mut text = text.as_ref().graphemes(true);
-        while let Some(run) = TextRun::next(&mut text, end.saturating_sub(x)) {
+        let text = text.as_ref();
+        let bytes = text.as_bytes();
+        // Only scan a whole span if it fits. The non-short-circuit reduction
+        // lets the compiler check printable bytes in parallel.
+        if bytes.len() <= usize::from(end.saturating_sub(x))
+            && bytes
+                .iter()
+                .fold(true, |ok, b| ok & matches!(b, b' '..=b'~'))
+        {
+            self.write_ascii(x, y, bytes, style);
+            return (x + bytes.len() as u16, y);
+        }
+        let mut text = text.graphemes(true);
+        while x < end {
+            let rest = text.as_str();
+            if rest.as_bytes().first().is_some_and(|b| !b.is_ascii())
+                && self.area.contains((x, y).into())
+            {
+                let count = self.write_cjk(x, y, rest, end - x, style);
+                if count != 0 {
+                    text = rest[usize::from(count) * 3..].graphemes(true);
+                    x += count * 2;
+                    continue;
+                }
+            }
+            let Some(run) = TextRun::next(&mut text, end - x) else {
+                break;
+            };
             let width = run.width();
             if width > end - x {
                 break;
@@ -1145,6 +1224,17 @@ mod tests {
         buf.set_stringn(6, 2, "xe\u{301}y", 2, Style::default());
         assert_eq!(buf[(7, 2)].symbol(), "e\u{301}");
         assert_eq!(buf[(8, 2)].symbol(), "d");
+
+        // The clipped final kana still owns its combining mark. A run
+        // starting on a continuation must also erase the old lead.
+        buf.put(5, 2, "界", 2, style);
+        buf.set_stringn(6, 2, "海語か\u{3099}未", 6, Style::default());
+        assert_eq!(buf[(5, 2)].symbol(), " ");
+        for (x, expected) in [(6, "海"), (8, "語"), (10, "か\u{3099}")] {
+            assert_eq!(buf[(x, 2)].symbol(), expected);
+            assert_eq!(buf[(x, 2)].width(), 2);
+            assert_eq!(buf[(x + 1, 2)].offset(), 1);
+        }
 
         // A border can replace a lead before its neighbor is drawn.
         buf.put(5, 2, "界", 2, style);
