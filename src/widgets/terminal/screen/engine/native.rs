@@ -421,8 +421,23 @@ impl TerminalEngine for NativeEngine {
         } else {
             (&mut s.screen, &mut s.other)
         };
-        let out = primary.grid.resize(&request, false);
-        alt.grid.resize(&request, true);
+        let mut out = primary.grid.resize(&request, false);
+        let alt_resize = alt.grid.resize(&request, true);
+        // Primary reflow leaves alternate placements unmarked. Their grid
+        // only clips cells and scrolls up to keep the cursor in view.
+        if let (Some(points), Some(locations)) = (request.track, &mut out.relocated) {
+            for (point, location) in points.iter().zip(locations) {
+                if point.alt_screen {
+                    *location = point
+                        .absolute_line
+                        .checked_sub(alt_resize.evicted)
+                        .filter(|&row| {
+                            row < alt.grid.rows && usize::from(point.column) < alt.grid.cols
+                        })
+                        .map(|row| (row, point.column));
+                }
+            }
+        }
         let width = usize::from(request.cols);
         s.tabs.truncate(width);
         s.tabs.extend((s.tabs.len()..width).map(|i| i % 8 == 0));

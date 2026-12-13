@@ -7975,6 +7975,30 @@ mod tests {
             }
         }
 
+        #[cfg(feature = "terminal-native")]
+        #[test]
+        fn native_primary_reflow_keeps_surviving_alternate_images() {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 6, 8, 10);
+            screen.set_cell_size(TerminalCellSize::new(10, 20));
+            screen.process_bytes(b"XXXXXXXXXXXXXX\r\nab");
+            screen.process_bytes(&place(10, 20, "i=1,C=1"));
+            screen.process_bytes(b"\x1b[?1049h\x1b[3;4H");
+            screen.process_bytes(&place(10, 20, "i=2,C=1"));
+            screen.process_bytes(b"\x1b[4;7H");
+            screen.process_bytes(&place(10, 20, "i=3,C=1"));
+
+            // The alternate grid scrolls one row to keep the cursor visible and
+            // clips column 7. The hidden primary line rewraps to three rows.
+            screen.resize(3, 5);
+            assert_eq!(image_cells(&mut screen), vec![(1, 3)]);
+            screen.resize(6, 8);
+            assert_eq!(image_cells(&mut screen), vec![(1, 3)]);
+
+            screen.process_bytes(b"\x1b[?1049l");
+            let row = row_of(&mut screen, "ab");
+            assert_eq!(image_cells(&mut screen), vec![(row, 2)]);
+        }
+
         /// The marks that carry anchors through a rewrap are bookkeeping, never content.
         #[test]
         fn a_rewrap_leaves_no_anchor_marks_in_the_text() {
