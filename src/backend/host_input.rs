@@ -1,14 +1,8 @@
 //! Reading the host terminal from the UI thread.
 //!
-//! On Unix every read of the host terminal goes through termina. crossterm's Unix event source
-//! retries a tty read that returns end-of-file forever, without checking the timeout it was given,
-//! and a pty whose far end has closed returns exactly that. No check made before handing a read to
-//! crossterm can close that race, because the terminal can go away while crossterm is inside its
-//! loop. termina's source returns `UnexpectedEof` instead, so a hang-up ends the read.
-//!
-//! The fullscreen runner reads through its own worker (`TerminaInputCoordinator`). Everything that
-//! reads on the UI thread instead - inline input, the drains around a terminal handoff, and cursor
-//! position queries - uses the reader registered here, so the tty keeps one reader at a time.
+//! Unix inline reads, handoff drains and cursor queries share one reader. Fullscreen input
+//! has its own worker with the same decoder and descriptor operations. Both treat EOF as a
+//! hang-up, including when the PTY master closes between polling and reading.
 //! Windows console input does not go through that loop and keeps crossterm.
 
 use std::io;
@@ -35,221 +29,216 @@ pub(crate) use imp::{InlineHostReader, is_hang_up};
 #[cfg(unix)]
 mod imp {
     use std::collections::VecDeque;
+    use std::fs::File;
     use std::io::{self, Write};
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use termina::escape::csi::{Csi, Cursor};
-    use termina::event::Event as TerminaEvent;
-    use termina::{EventReader, PlatformTerminal, Terminal as _};
-
     use super::HostRead;
-    use crate::app::runner::input_coordinator::map_termina_event;
-    use crate::host::HostEvent;
+    use crate::app::input::pixel_mouse;
+    use crate::backend::unix_input::{Decoder, Report, tty::*};
+    use crate::host::{HostEvent, HostSize};
 
-    /// The reader UI-thread consumers share while an inline runner owns input.
-    static REGISTERED: Mutex<Option<Registered>> = Mutex::new(None);
+    static REGISTERED: Mutex<Option<Reader>> = Mutex::new(None);
 
-    struct Registered {
-        reader: EventReader,
-        hung_up: &'static AtomicBool,
-    }
-
-    static INLINE_HUNG_UP: AtomicBool = AtomicBool::new(false);
-
-    /// Input that arrived while startup was reading the host's replies, read before the terminal.
-    static EARLY: Mutex<VecDeque<TerminaEvent>> = Mutex::new(VecDeque::new());
-
-    /// Whether `err` means the terminal is gone rather than that one read failed.
-    ///
-    /// termina reports end-of-file as `UnexpectedEof`. A pty slave read after its master closed,
-    /// but before the kernel finishes hanging it up, fails with `EIO` instead.
     pub(crate) fn is_hang_up(err: &io::Error) -> bool {
         err.kind() == io::ErrorKind::UnexpectedEof || err.raw_os_error() == Some(libc::EIO)
     }
 
-    /// Input for an inline runner, read synchronously on the UI thread.
-    ///
-    /// Registered for as long as it lives, so the drains and the presenter's cursor queries read through
-    /// the same reader instead of racing it for the tty.
+    /// The waker never locks the reader. A read may be holding its lock while waiting for us.
     pub(crate) struct InlineHostReader {
-        _private: (),
+        wake: Arc<UnixStream>,
     }
 
     impl InlineHostReader {
         pub(crate) fn start() -> io::Result<Self> {
-            let reader = open_reader()?;
-            INLINE_HUNG_UP.store(false, Ordering::SeqCst);
-            let mut parser = termina::Parser::default();
-            // Nothing more of it is coming, so a lone escape is the Escape key.
-            parser.parse(&crate::style::startup_input::take(), false);
-            if let Ok(mut early) = EARLY.lock() {
-                early.clear();
-                early.extend(std::iter::from_fn(|| parser.pop()));
-            }
-            if let Ok(mut registered) = REGISTERED.lock() {
-                *registered = Some(Registered {
-                    reader,
-                    hung_up: &INLINE_HUNG_UP,
-                });
-            }
-            Ok(Self { _private: () })
+            let mut reader = Reader::open()?;
+            reader.feed(&crate::style::startup_input::take());
+            reader.settle();
+            let wake = Arc::clone(&reader.writer);
+            *REGISTERED.lock().unwrap_or_else(|e| e.into_inner()) = Some(reader);
+            Ok(Self { wake })
         }
-
-        /// Ends a [`Self::read`] from any thread.
         pub(crate) fn waker(&self) -> Option<impl Fn() + Send + Sync + 'static> {
-            let waker = REGISTERED.lock().ok()?.as_ref()?.reader.waker();
+            let wake = Arc::clone(&self.wake);
             Some(move || {
-                let _ = waker.wake();
+                let _ = (&*wake).write(&[1]);
             })
         }
-
         pub(crate) fn read(&self, wait: Duration) -> io::Result<HostRead> {
-            if let Some(event) = EARLY.lock().ok().and_then(|mut early| early.pop_front()) {
-                return Ok(host_event(event));
-            }
-            if INLINE_HUNG_UP.load(Ordering::SeqCst) {
-                // Asking again would fail at once; the runner is only waiting out its grace period.
-                // Nothing can wake this wait, so it is short.
-                std::thread::sleep(wait.min(Duration::from_millis(50)));
-                return Ok(HostRead::Quiet);
-            }
-            with_reader(|reader, hung_up| read_one(reader, wait, hung_up))?
+            with_reader(|reader| {
+                if reader.hung_up && reader.pending.is_empty() {
+                    std::thread::sleep(wait.min(Duration::from_millis(50)));
+                    return Ok(HostRead::Quiet);
+                }
+                reader.read(wait)
+            })
         }
     }
 
     impl Drop for InlineHostReader {
         fn drop(&mut self) {
-            if let Ok(mut registered) = REGISTERED.lock() {
-                *registered = None;
-            }
+            *REGISTERED.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 
-    fn open_reader() -> io::Result<EventReader> {
-        // Dropping the terminal restores the termios it captured a moment ago, which changes nothing.
-        Ok(PlatformTerminal::new()?.event_reader())
-    }
-
-    /// Run `f` with the registered reader, or with a reader opened for this call alone.
-    fn with_reader<T>(f: impl FnOnce(&EventReader, &AtomicBool) -> T) -> io::Result<T> {
-        let registered = REGISTERED
-            .lock()
-            .ok()
-            .and_then(|registered| registered.as_ref().map(|r| (r.reader.clone(), r.hung_up)));
-        match registered {
-            Some((reader, hung_up)) => Ok(f(&reader, hung_up)),
-            None => {
-                let local = AtomicBool::new(false);
-                Ok(f(&open_reader()?, &local))
-            }
+    fn with_reader<T>(f: impl FnOnce(&mut Reader) -> io::Result<T>) -> io::Result<T> {
+        let mut reader = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+        match reader.as_mut() {
+            Some(reader) => f(reader),
+            None => f(&mut Reader::open()?),
         }
     }
 
-    fn read_one(
-        reader: &EventReader,
-        wait: Duration,
-        hung_up: &AtomicBool,
-    ) -> io::Result<HostRead> {
-        let event = match reader.poll(Some(wait), |_| true) {
-            Ok(true) => reader.read(|_| true),
-            Ok(false) => return Ok(HostRead::Quiet),
-            Err(err) => Err(err),
-        };
-        match event {
-            Ok(event) => Ok(host_event(event)),
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => Ok(HostRead::Quiet),
-            Err(err) if is_hang_up(&err) => {
-                hung_up.store(true, Ordering::SeqCst);
-                Ok(HostRead::HungUp)
-            }
-            Err(err) => Err(err),
-        }
+    struct Reader {
+        terminal: File,
+        wake: UnixStream,
+        writer: Arc<UnixStream>,
+        resize: Option<ResizeSignal>,
+        decoder: Decoder,
+        pending: VecDeque<HostEvent>,
+        cursor: Option<(u16, u16)>,
+        escape_deadline: Option<Instant>,
+        hung_up: bool,
     }
 
-    fn host_event(event: TerminaEvent) -> HostRead {
-        match map_termina_event(event) {
-            Some(HostEvent::ColorScheme(_)) => HostRead::ThemeRefresh,
-            Some(event) => HostRead::Input(event),
-            None => HostRead::Quiet,
+    impl Reader {
+        fn open() -> io::Result<Self> {
+            let (wake, writer) = worker_wake_pipe()?;
+            Ok(Self {
+                terminal: open_terminal_input()?,
+                wake,
+                writer: Arc::new(writer),
+                resize: ResizeSignal::register().ok(),
+                decoder: Decoder::default(),
+                pending: VecDeque::new(),
+                cursor: None,
+                escape_deadline: None,
+                hung_up: false,
+            })
+        }
+
+        fn feed(&mut self, bytes: &[u8]) {
+            for &byte in bytes {
+                match self.decoder.advance(byte) {
+                    Some(Report::Host(event)) => self.pending.push_back(event),
+                    Some(Report::Cursor(x, y)) => self.cursor = Some((x, y)),
+                    _ => {}
+                }
+            }
+            self.escape_deadline =
+                (!self.decoder.at_input_boundary()).then(|| Instant::now() + ESCAPE_DISAMBIGUATION);
+        }
+
+        fn settle(&mut self) {
+            if let Some(key) = self.decoder.settle() {
+                self.pending.push_back(key);
+            }
+            self.escape_deadline = None;
+        }
+
+        fn read(&mut self, wait: Duration) -> io::Result<HostRead> {
+            if self.pending.is_empty() {
+                self.wait(wait, false)?;
+            }
+            Ok(match self.pending.pop_front() {
+                Some(HostEvent::ColorScheme(_)) => HostRead::ThemeRefresh,
+                Some(event) => HostRead::Input(event),
+                None if self.hung_up => HostRead::HungUp,
+                None => HostRead::Quiet,
+            })
+        }
+
+        // Cursor queries leave all input in the queue, including keys in the same read as the
+        // reply. A zero-duration drain still polls the descriptor once.
+        fn wait(&mut self, wait: Duration, cursor_only: bool) -> io::Result<()> {
+            let deadline = Instant::now() + wait;
+            while !self.hung_up {
+                let until = self.escape_deadline.map_or(deadline, |t| t.min(deadline));
+                let ready = match poll_terminal_input(
+                    &self.terminal,
+                    &self.wake,
+                    self.resize.as_ref().map(|s| s.reader.as_raw_fd()),
+                    until.saturating_duration_since(Instant::now()),
+                ) {
+                    Ok(ready) => ready,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => WorkerReady::default(),
+                    Err(err) => return Err(err),
+                };
+                if ready.wake {
+                    drain_worker_wake(&mut self.wake)?;
+                }
+                if ready.resized
+                    && let Some(signal) = &mut self.resize
+                {
+                    signal.drain()?;
+                    if let Ok(size) = window_size(&self.terminal) {
+                        pixel_mouse::note_window_size(
+                            size.columns,
+                            size.rows,
+                            Some(size.width),
+                            Some(size.height),
+                        );
+                        self.pending
+                            .push_back(HostEvent::Resize(HostSize::new(size.columns, size.rows)));
+                    }
+                }
+                if ready.terminal {
+                    let mut bytes = [0; 1024];
+                    match read_nonblocking(&mut self.terminal, &mut bytes) {
+                        Ok(0) => self.hung_up = true,
+                        Ok(n) => self.feed(&bytes[..n]),
+                        Err(err) if is_hang_up(&err) => self.hung_up = true,
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                            ) => {}
+                        Err(err) => return Err(err),
+                    }
+                }
+                let now = Instant::now();
+                if self.escape_deadline.is_some_and(|t| t <= now) {
+                    self.settle();
+                }
+                if now >= deadline
+                    || (cursor_only && self.cursor.is_some())
+                    || (!cursor_only && (ready.wake || !self.pending.is_empty()))
+                {
+                    break;
+                }
+            }
+            Ok(())
         }
     }
 
     pub(crate) fn read_host_event(wait: Duration) -> io::Result<HostRead> {
-        with_reader(|reader, hung_up| {
-            if hung_up.load(Ordering::SeqCst) {
-                return Ok(HostRead::HungUp);
-            }
-            read_one(reader, wait, hung_up)
-        })?
+        with_reader(|reader| reader.read(wait))
     }
 
-    /// The cursor's zero-based column and row, or `None` when the terminal does not answer within
-    /// `timeout` or goes away first.
     pub(crate) fn cursor_position(timeout: Duration) -> io::Result<Option<(u16, u16)>> {
         let was_raw = crossterm::terminal::is_raw_mode_enabled()?;
         if !was_raw {
             crossterm::terminal::enable_raw_mode()?;
         }
-        let position = with_reader(|reader, hung_up| query_cursor(reader, timeout, hung_up));
+        let position = with_reader(|reader| {
+            if reader.hung_up {
+                return Ok(None);
+            }
+            reader.cursor = None;
+            let mut out = io::stdout().lock();
+            out.write_all(b"\x1b[6n")?;
+            out.flush()?;
+            drop(out);
+            reader.wait(timeout, true)?;
+            Ok(reader.cursor.take())
+        });
         if !was_raw {
             let _ = crossterm::terminal::disable_raw_mode();
         }
-        position?
-    }
-
-    fn query_cursor(
-        reader: &EventReader,
-        timeout: Duration,
-        hung_up: &AtomicBool,
-    ) -> io::Result<Option<(u16, u16)>> {
-        if hung_up.load(Ordering::SeqCst) {
-            return Ok(None);
-        }
-        let mut out = io::stdout().lock();
-        out.write_all(b"\x1b[6n")?;
-        out.flush()?;
-        drop(out);
-
-        let is_report = |event: &TerminaEvent| {
-            matches!(
-                event,
-                TerminaEvent::Csi(Csi::Cursor(Cursor::ActivePositionReport { .. }))
-            )
-        };
-        let deadline = Instant::now() + timeout;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(None);
-            }
-            // The filter leaves every other event queued in the reader, so input typed while the
-            // terminal answers is still delivered afterwards.
-            let found = match reader.poll(Some(remaining), is_report) {
-                Ok(found) => found,
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) if is_hang_up(&err) => {
-                    hung_up.store(true, Ordering::SeqCst);
-                    return Ok(None);
-                }
-                Err(err) => return Err(err),
-            };
-            if !found {
-                continue;
-            }
-            match reader.read(is_report) {
-                Ok(TerminaEvent::Csi(Csi::Cursor(Cursor::ActivePositionReport { line, col }))) => {
-                    return Ok(Some((col.get_zero_based(), line.get_zero_based())));
-                }
-                Ok(_) => continue,
-                Err(err) if is_hang_up(&err) => {
-                    hung_up.store(true, Ordering::SeqCst);
-                    return Ok(None);
-                }
-                Err(err) => return Err(err),
-            }
-        }
+        position
     }
 }
 
@@ -494,6 +483,33 @@ mod tests {
         let module = module_path!();
         let module = module.split_once("::").map_or(module, |(_, rest)| rest);
         format!("{module}::{name}")
+    }
+
+    #[test]
+    fn cursor_queries_keep_keys_on_both_sides_of_the_reply() {
+        if let Some(report) = child_report() {
+            let reader = InlineHostReader::start().unwrap();
+            crossterm::terminal::enable_raw_mode().unwrap();
+            report.line("ready", 1);
+            let position = cursor_position(Duration::from_secs(3)).unwrap();
+            report.line("position", position == Some((8, 6)));
+            for label in ["first", "second"] {
+                let Ok(HostRead::Input(crate::host::HostEvent::Key(key))) =
+                    reader.read(Duration::from_secs(1))
+                else {
+                    panic!("lost key")
+                };
+                report.line(label, format!("{:?}", key.code));
+            }
+            return;
+        }
+        let report = super::pty_test::run_with_text(
+            &test_path("cursor_queries_keep_keys_on_both_sides_of_the_reply"),
+            "ł\x1b[7;9R\x1b[A",
+        );
+        assert_eq!(report["position"], "true");
+        assert_eq!(report["first"], "Char('ł')");
+        assert_eq!(report["second"], "Up");
     }
 
     #[test]

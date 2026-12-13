@@ -160,14 +160,20 @@ windows-sys = { version = "0.61", features = ["Win32_System_Console"], optional 
 ghostty-vt-sys = { package = "tui-lipan-ghostty-vt-sys", version = "0.3.2", path = "crates/ghostty-vt-sys", optional = true }
 syntect = { version = "5.2", optional = true, default-features = false, features = ["default-onig"] }
 two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-onig"] }
-crossterm = "0.29"
 libc = "0.2"
 open = "5.4.0"
 ignore = "0.4.31"
 
+[target.'cfg(all(not(unix), not(target_arch = "wasm32")))'.dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["windows", "events", "bracketed-paste"] }
+
+# Conversion and wire parity tests exercise the Windows event adapter on Unix too.
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dev-dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
+
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
-termina = "0.4"
-signal-hook = "0.3"
+crossterm = { version = "0.29", default-features = false }
+signal-hook = { version = "0.4", default-features = false }
 
 [target.'cfg(all(target_os = "linux", not(target_arch = "wasm32")))'.dependencies]
 wl-clipboard-rs = { version = "0.9.3", optional = true }

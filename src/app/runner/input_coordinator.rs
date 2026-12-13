@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -9,33 +9,20 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use termina::Parser;
-use termina::escape::csi::{Csi, Mode};
-use termina::event::{
-    Event as TerminaEvent, KeyCode as TerminaKeyCode, KeyEvent as TerminaKeyEvent,
-    KeyEventKind as TerminaKeyEventKind, ModifierKeyCode as TerminaModifierKeyCode,
-    Modifiers as TerminaModifiers, MouseButton as TerminaMouseButton,
-    MouseEvent as TerminaMouseEvent, MouseEventKind as TerminaMouseEventKind,
-};
-
-use crate::app::input::convert;
-use crate::app::input::pixel_mouse::{self, PointerReport};
+use crate::app::input::pixel_mouse;
 use crate::backend::host_input::is_hang_up;
 use crate::backend::terminal_handoff::{
     InputHandoffControl, InputHandoffSlot, register_input_handoff_control,
     unregister_input_handoff_control,
 };
-use crate::core::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, MediaKey, ModifierKey, MouseButton,
-};
-use crate::host::{HostEvent, HostPointer, HostPointerKind, HostSize};
+use crate::backend::unix_input::{Decoder, Report, tty::*};
+use crate::host::{HostEvent, HostPointerKind, HostSize};
 use crate::style::HostTerminalColors;
 use crate::style::terminal_colors::{HostColorResponseParser, build_live_color_query_batch};
 
 use super::RunnerEvent;
 
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(100);
-const ESCAPE_DISAMBIGUATION: Duration = Duration::from_millis(10);
 const HOST_COLOR_QUERY_TIMEOUT: Duration = Duration::from_millis(200);
 /// How often the worker asks the host for its size. `SIGWINCH` reports a resize as it happens; this
 /// only backs up a signal that never arrived, and asking after every read would cost a system call
@@ -46,10 +33,10 @@ const SIZE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const PIXEL_SWITCH_TIMEOUT: Duration = Duration::from_millis(500);
 /// Asks the host which way it reports the pointer, for [`PixelSwitch`] to find the answer.
 const PIXEL_MODE_QUERY: &[u8] = b"\x1b[?1016$p";
-/// Asks the host for its cell size in pixels, for [`CellSizeReplyScanner`] to find the answer.
+/// Asks the host for its cell size in pixels, reported by [`Report::CellSize`].
 const CELL_SIZE_QUERY: &[u8] = b"\x1b[16t";
 
-pub(super) struct TerminaInputCoordinator {
+pub(super) struct UnixInputCoordinator {
     events: mpsc::Receiver<RunnerEvent>,
     /// Spare sender so other producers (the control channel) can wake this loop.
     sender: mpsc::Sender<RunnerEvent>,
@@ -58,7 +45,7 @@ pub(super) struct TerminaInputCoordinator {
     panic_control: InputHandoffSlot,
 }
 
-impl TerminaInputCoordinator {
+impl UnixInputCoordinator {
     pub(super) fn start(panic_control: InputHandoffSlot) -> io::Result<Self> {
         let terminal = open_terminal_input()?;
         let (wake_reader, wake_writer) = worker_wake_pipe()?;
@@ -74,7 +61,7 @@ impl TerminaInputCoordinator {
         let worker_control = Arc::clone(&control);
         let panic_events = event_tx.clone();
         let worker = std::thread::Builder::new()
-            .name("termina-reader".into())
+            .name("unix-reader".into())
             .spawn(move || {
                 contain_worker_panic(&panic_events, || {
                     run_worker(terminal, wake_reader, command_rx, event_tx, worker_control);
@@ -130,7 +117,7 @@ impl TerminaInputCoordinator {
     }
 }
 
-impl Drop for TerminaInputCoordinator {
+impl Drop for UnixInputCoordinator {
     fn drop(&mut self) {
         unregister_input_handoff_control();
         if let Ok(mut slot) = self.panic_control.lock() {
@@ -217,7 +204,7 @@ impl InputHandoffControl for WorkerControl {
 }
 
 fn worker_stopped() -> io::Error {
-    io::Error::new(io::ErrorKind::BrokenPipe, "Termina input worker stopped")
+    io::Error::new(io::ErrorKind::BrokenPipe, "Unix input worker stopped")
 }
 
 fn contain_worker_panic(events: &mpsc::Sender<RunnerEvent>, worker: impl FnOnce()) {
@@ -230,24 +217,9 @@ fn contain_worker_panic(events: &mpsc::Sender<RunnerEvent>, worker: impl FnOnce(
             "unknown panic payload"
         };
         let _ = events.send(RunnerEvent::InputError(format!(
-            "Termina input worker panicked: {message}"
+            "Unix input worker panicked: {message}"
         )));
     }
-}
-
-fn worker_wake_pipe() -> io::Result<(UnixStream, UnixStream)> {
-    let (reader, writer) = UnixStream::pair()?;
-    reader.set_nonblocking(true)?;
-    writer.set_nonblocking(true)?;
-    Ok((reader, writer))
-}
-
-fn open_terminal_input() -> io::Result<File> {
-    let terminal = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
-    if let Ok(size) = window_size(&terminal) {
-        pixel_mouse::note_window_size(size.columns, size.rows, Some(size.width), Some(size.height));
-    }
-    Ok(terminal)
 }
 
 fn run_worker(
@@ -467,44 +439,13 @@ fn process_worker_commands(
     Ok(true)
 }
 
+#[derive(Default)]
 struct WorkerInput {
-    // Both decoders observe every byte read from the TTY for the worker's full lifetime. The color
-    // scanner never takes ownership of a suffix that Termina's parser expects to finish later.
-    parser: Parser,
-    text: crate::app::input::kitty_text::KittyText,
+    decoder: Decoder,
     colors: HostColorResponseParser,
-    /// The newest plain motion report of the read being dispatched. See [`WorkerInput::send`].
     pending_motion: Option<HostEvent>,
     pixel: PixelSwitch,
-    cell_reply: CellSizeReplyScanner,
-    /// Finds the host's drag-and-drop escape codes, which termina's parser drops.
-    drag_and_drop: crate::dnd::OscScanner,
     drag_and_drop_events: crate::dnd::EventDecoder,
-}
-
-impl Default for WorkerInput {
-    fn default() -> Self {
-        Self {
-            parser: Parser::default(),
-            text: Default::default(),
-            colors: Default::default(),
-            pending_motion: None,
-            pixel: Default::default(),
-            cell_reply: Default::default(),
-            drag_and_drop: crate::dnd::OscScanner::for_terminal_input(),
-            drag_and_drop_events: Default::default(),
-        }
-    }
-}
-
-/// A host answer found in raw input, ahead of the parser. See [`WorkerInput::push`].
-enum HostReply {
-    /// The host's answer to [`PIXEL_MODE_QUERY`]: what its pointer reports carry from here on.
-    PixelMode(u16),
-    /// The host's answer to [`CELL_SIZE_QUERY`], as width and height in pixels.
-    CellSize(u16, u16),
-    /// The body of a drag-and-drop escape code (OSC 72).
-    DragAndDrop(Vec<u8>),
 }
 
 fn is_plain_motion(event: &HostEvent) -> bool {
@@ -513,57 +454,49 @@ fn is_plain_motion(event: &HostEvent) -> bool {
 
 impl WorkerInput {
     fn push(&mut self, bytes: &[u8], events: &mpsc::Sender<RunnerEvent>) -> bool {
-        // A switch of the pointer encoding takes effect exactly at the host's answer to the query
-        // behind it, so the bytes before the answer are decoded, and their reports sent, first. A
-        // new cell size divides the reports after its answer, and not the ones before it, the same
-        // way.
-        let mut rest = bytes;
-        while let Some((end, reply)) = self.next_reply(rest) {
-            if !self.decode(&rest[..end], events) {
-                return false;
-            }
-            match reply {
-                HostReply::PixelMode(setting) => {
+        for &byte in bytes {
+            let Some(report) = self.decoder.advance(byte) else {
+                continue;
+            };
+            match report {
+                Report::Host(event) => {
+                    if self.pixel.unsure && matches!(event, HostEvent::Pointer(_)) {
+                        continue;
+                    }
+                    if !self.send(event, events) {
+                        return false;
+                    }
+                }
+                Report::PixelMode(setting) => {
+                    if !self.flush_motion(events) {
+                        return false;
+                    }
                     if let Some(pixels) = self.pixel.confirm(setting) {
                         pixel_mouse::note_mode_enabled(pixels);
                     }
                 }
-                HostReply::CellSize(width, height) => {
+                Report::CellSize(width, height) => {
+                    if !self.flush_motion(events) {
+                        return false;
+                    }
                     pixel_mouse::note_cell_size(width, height);
-                    // The first size this run learns can make the mode worth asking for.
                     self.sync_pixel_mouse(&mut io::stdout());
                 }
-                HostReply::DragAndDrop(body) => {
-                    for event in self.drag_and_drop_events.push_body(&body) {
-                        if events
-                            .send(RunnerEvent::Host(HostEvent::DragAndDrop(event)))
-                            .is_err()
-                        {
-                            return false;
+                Report::Osc(body) => {
+                    if let Some(body) = body.strip_prefix(b"72;") {
+                        for event in self.drag_and_drop_events.push_body(body) {
+                            if !self.send(HostEvent::DragAndDrop(event), events) {
+                                return false;
+                            }
                         }
+                    } else {
+                        self.colors.capture_body(body);
                     }
                 }
+                Report::Cursor(..) => {}
             }
-            rest = &rest[end..];
         }
-        self.decode(rest, events)
-    }
-
-    /// The offset just past the first complete host answer in `bytes`, and what it said.
-    fn next_reply(&mut self, bytes: &[u8]) -> Option<(usize, HostReply)> {
-        bytes.iter().enumerate().find_map(|(index, &byte)| {
-            // Every scanner sees every byte, so none loses its place in an answer split across
-            // reads. They end on different final bytes, so at most one answers per byte.
-            let mode = self.pixel.reply.step(byte).map(HostReply::PixelMode);
-            let cell = self
-                .cell_reply
-                .step(byte)
-                .map(|(width, height)| HostReply::CellSize(width, height));
-            let drag_and_drop = self.drag_and_drop.step(byte).map(HostReply::DragAndDrop);
-            mode.or(cell)
-                .or(drag_and_drop)
-                .map(|reply| (index + 1, reply))
-        })
+        self.flush_motion(events)
     }
 
     /// Ask the host how big its cells are now, after something that may have changed them.
@@ -577,40 +510,10 @@ impl WorkerInput {
         }
     }
 
-    fn decode(&mut self, bytes: &[u8], events: &mpsc::Sender<RunnerEvent>) -> bool {
-        self.colors.push(bytes);
-        self.parser.parse(&self.text.push(bytes), true);
-        self.dispatch(events)
-    }
-
     fn settle(&mut self, events: &mpsc::Sender<RunnerEvent>) -> bool {
-        self.parser.parse(&self.text.settle(), false);
-        self.colors.settle_input();
-        self.dispatch(events)
-    }
-
-    fn dispatch(&mut self, events: &mpsc::Sender<RunnerEvent>) -> bool {
-        let mut resized = false;
-        while let Some(event) = self.parser.pop() {
-            let Some(event) = map_termina_event(event) else {
-                continue;
-            };
-            resized |= matches!(event, HostEvent::Resize(_));
-            // A report whose coordinates could mean either cells or pixels is not placed anywhere.
-            if self.pixel.unsure && matches!(event, HostEvent::Pointer(_)) {
-                continue;
-            }
-            if !self.send(event, events) {
-                return false;
-            }
-        }
-        // A resize is where a padded window can first divide evenly, and so where the mode can
-        // first be worth asking for. It is also what a font zoom looks like from here.
-        if resized {
-            self.ask_cell_size(&mut io::stdout());
-            self.sync_pixel_mouse(&mut io::stdout());
-        }
-        self.flush_motion(events)
+        self.decoder
+            .settle()
+            .is_none_or(|event| self.send(event, events))
     }
 
     /// Bring the host's SGR-pixels mode in line with what this run can make sense of and has a
@@ -620,8 +523,8 @@ impl WorkerInput {
     /// is re-derived from every resize, and a program can ask for pixels at any time. So the mode
     /// is synced whenever either may have changed, not only at startup.
     ///
-    /// Only the Termina worker calls this: it is the one decoder that can read a pixel report, and
-    /// the switch only takes effect once its input reaches the host's answer. See [`PixelSwitch`].
+    /// Only the fullscreen worker requests pixel mode. The switch takes effect once its input
+    /// reaches the host's answer. See [`PixelSwitch`].
     fn sync_pixel_mouse(&mut self, out: &mut impl Write) {
         let wanted = pixel_mouse::should_request();
         if wanted == self.pixel.requested() {
@@ -694,7 +597,6 @@ struct PixelSwitch {
     deadline: Option<Instant>,
     /// An answer is overdue, so the reports arriving could be in either encoding.
     unsure: bool,
-    reply: ModeReplyScanner,
 }
 
 impl PixelSwitch {
@@ -751,129 +653,6 @@ impl PixelSwitch {
     }
 }
 
-/// Finds the host's answer to `CSI ? 1016 $ p` (`CSI ? 1016 ; Ps $ y`) in raw input, across reads.
-///
-/// Termina parses mode reports only for the modes it knows, and drops this one, so it is found in
-/// the bytes before they are parsed. That also gives its exact place among the reports around it.
-#[derive(Default)]
-struct ModeReplyScanner {
-    /// How much of the answer has matched so far.
-    matched: usize,
-    setting: u16,
-}
-
-impl ModeReplyScanner {
-    const PREFIX: &[u8] = b"\x1b[?1016;";
-
-    /// The offset just past the first complete answer in `bytes`, and the setting it reports.
-    #[cfg(test)]
-    fn find(&mut self, bytes: &[u8]) -> Option<(usize, u16)> {
-        bytes
-            .iter()
-            .enumerate()
-            .find_map(|(index, &byte)| self.step(byte).map(|setting| (index + 1, setting)))
-    }
-
-    fn step(&mut self, byte: u8) -> Option<u16> {
-        let prefix = Self::PREFIX.len();
-        if self.matched < prefix {
-            if byte == Self::PREFIX[self.matched] {
-                self.matched += 1;
-                self.setting = 0;
-            } else {
-                self.restart(byte);
-            }
-            return None;
-        }
-        match (self.matched - prefix, byte) {
-            (0 | 1, b'0'..=b'9') => {
-                self.setting = self
-                    .setting
-                    .saturating_mul(10)
-                    .saturating_add(u16::from(byte - b'0'));
-                self.matched = prefix + 1;
-            }
-            (1, b'$') => self.matched += 1,
-            (2, b'y') => {
-                self.matched = 0;
-                return Some(self.setting);
-            }
-            _ => self.restart(byte),
-        }
-        None
-    }
-
-    /// Anything unexpected ends the match, though it may itself begin the next one.
-    fn restart(&mut self, byte: u8) {
-        self.matched = usize::from(byte == Self::PREFIX[0]);
-    }
-}
-
-/// Finds the host's answer to `CSI 16 t` (`CSI 6 ; height ; width t`) in raw input, across reads.
-///
-/// Termina has no event for it and drops it, so, like [`ModeReplyScanner`], it is found in the
-/// bytes before they are parsed, at its exact place among the pointer reports around it.
-#[derive(Default)]
-struct CellSizeReplyScanner {
-    /// How much of the prefix has matched so far.
-    matched: usize,
-    height: u16,
-    width: u16,
-    /// The height is complete and the width is being read.
-    reading_width: bool,
-    /// The field being read has at least one digit.
-    has_digits: bool,
-}
-
-impl CellSizeReplyScanner {
-    const PREFIX: &[u8] = b"\x1b[6;";
-
-    /// Width and height in pixels, once a complete answer ends at `byte`.
-    fn step(&mut self, byte: u8) -> Option<(u16, u16)> {
-        let prefix = Self::PREFIX.len();
-        if self.matched < prefix {
-            if byte == Self::PREFIX[self.matched] {
-                // Every answer starts its fields afresh once the prefix is in.
-                *self = Self {
-                    matched: self.matched + 1,
-                    ..Self::default()
-                };
-            } else {
-                self.restart(byte);
-            }
-            return None;
-        }
-        match byte {
-            b'0'..=b'9' => {
-                let field = if self.reading_width {
-                    &mut self.width
-                } else {
-                    &mut self.height
-                };
-                *field = field
-                    .saturating_mul(10)
-                    .saturating_add(u16::from(byte - b'0'));
-                self.has_digits = true;
-            }
-            b';' if self.has_digits && !self.reading_width => {
-                self.reading_width = true;
-                self.has_digits = false;
-            }
-            b't' if self.has_digits && self.reading_width => {
-                self.matched = 0;
-                return Some((self.width, self.height));
-            }
-            _ => self.restart(byte),
-        }
-        None
-    }
-
-    /// Anything unexpected ends the match, though it may itself begin the next one.
-    fn restart(&mut self, byte: u8) {
-        self.matched = usize::from(byte == Self::PREFIX[0]);
-    }
-}
-
 /// Read what `poll` reported ready, without ever blocking.
 ///
 /// A read is the usual way the app finds out it has lost the terminal: it
@@ -902,26 +681,6 @@ fn read_terminal_bytes(
             Err(err) => return Err(err),
         }
     }
-}
-
-/// One `read` with `O_NONBLOCK` set for its duration only. The worker opened
-/// this description itself, so the flag reaches nobody else, and the worker's
-/// own writes stay blocking.
-fn read_nonblocking(terminal: &mut (impl Read + AsRawFd), bytes: &mut [u8]) -> io::Result<usize> {
-    let fd = terminal.as_raw_fd();
-    // SAFETY: `fcntl` with `F_GETFL`/`F_SETFL` takes no pointers.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 || flags & libc::O_NONBLOCK != 0 {
-        return terminal.read(bytes);
-    }
-    // SAFETY: as above.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return terminal.read(bytes);
-    }
-    let read = terminal.read(bytes);
-    // SAFETY: as above.
-    unsafe { libc::fcntl(fd, libc::F_SETFL, flags) };
-    read
 }
 
 struct ActiveColorQuery {
@@ -953,7 +712,7 @@ fn start_color_query_if_ready(
     let Some(active) = query.as_mut() else {
         return Ok(());
     };
-    if active.deadline.is_some() || !input_is_quiet || !input.colors.at_input_boundary() {
+    if active.deadline.is_some() || !input_is_quiet || !input.decoder.at_input_boundary() {
         return Ok(());
     }
     terminal.write_all(&build_live_color_query_batch())?;
@@ -1003,31 +762,9 @@ fn next_poll_timeout(
         .fold(INPUT_POLL_INTERVAL, Duration::min)
 }
 
-/// The host's size, asked of the terminal this worker already holds.
-///
-/// `crossterm::terminal::window_size` answers the same question by opening `/dev/tty`, asking, and
-/// closing it again, which cost more than everything else a read of pointer motion did.
-fn window_size(terminal: &impl AsRawFd) -> io::Result<crossterm::terminal::WindowSize> {
-    // SAFETY: `winsize` is plain integers, for which all-zero is a valid value.
-    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-    // The request's integer type differs between libcs, hence `.into()`.
-    #[allow(clippy::useless_conversion)]
-    // SAFETY: `TIOCGWINSZ` writes one `winsize` through the pointer, which outlives the call.
-    if unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCGWINSZ.into(), &mut size) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(crossterm::terminal::WindowSize {
-        rows: size.ws_row,
-        columns: size.ws_col,
-        width: size.ws_xpixel,
-        height: size.ws_ypixel,
-    })
-}
-
 /// The host size as last seen.
 ///
-/// termina reports a resize only when the host sends one in-band, so the worker watches for it
-/// itself. The kernel signals the terminal's foreground process group with `SIGWINCH` on every
+/// The kernel signals the terminal's foreground process group with `SIGWINCH` on every
 /// resize, and [`ResizeSignal`] turns that into a readable pipe the worker polls alongside its
 /// input, so a resize is seen as soon as it happens. The size is also asked for on a cadence of its
 /// own, in case the signal could not be watched or was taken by another handler. Asking after every
@@ -1117,366 +854,21 @@ impl WindowSizeWatch {
     }
 }
 
-/// A `SIGWINCH` handler that writes to a pipe, registered for as long as this lives.
-///
-/// The handler chains with any other the process installs through `signal-hook`, so it takes the
-/// signal from no one. Signals that arrive while the worker is paused wait in the pipe, and the
-/// size is checked once it resumes.
-struct ResizeSignal {
-    reader: UnixStream,
-    id: signal_hook::SigId,
-}
-
-impl ResizeSignal {
-    fn register() -> io::Result<Self> {
-        Self::register_for(signal_hook::consts::SIGWINCH)
-    }
-
-    fn register_for(signal: libc::c_int) -> io::Result<Self> {
-        let (reader, writer) = worker_wake_pipe()?;
-        let id = signal_hook::low_level::pipe::register(signal, writer)?;
-        Ok(Self { reader, id })
-    }
-
-    /// Empty the pipe so the next poll waits for the next signal.
-    fn drain(&mut self) -> io::Result<()> {
-        drain_pipe(&mut self.reader, "resize signal pipe closed")
-    }
-}
-
-impl Drop for ResizeSignal {
-    fn drop(&mut self) {
-        // Dropping the handler closes the pipe's write end.
-        signal_hook::low_level::unregister(self.id);
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct WorkerReady {
-    terminal: bool,
-    wake: bool,
-    resized: bool,
-}
-
-fn drain_worker_wake(wake_reader: &mut UnixStream) -> io::Result<()> {
-    drain_pipe(wake_reader, "input worker wake channel closed")
-}
-
-/// Read a nonblocking wake pipe until it is empty. A closed pipe is an error: it would stay ready.
-fn drain_pipe(reader: &mut UnixStream, closed: &'static str) -> io::Result<()> {
-    let mut buffer = [0; 64];
-    loop {
-        match reader.read(&mut buffer) {
-            Ok(0) => return Err(io::Error::new(io::ErrorKind::BrokenPipe, closed)),
-            Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => return Err(err),
-        }
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn poll_terminal_input(
-    terminal: &impl AsRawFd,
-    wake_reader: &impl AsRawFd,
-    resize_signal: Option<RawFd>,
-    timeout: Duration,
-) -> io::Result<WorkerReady> {
-    let mut descriptors = [
-        libc::pollfd {
-            fd: terminal.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        },
-        libc::pollfd {
-            fd: wake_reader.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        },
-        // `poll` skips a negative descriptor and reports nothing for it.
-        libc::pollfd {
-            fd: resize_signal.unwrap_or(-1),
-            events: libc::POLLIN,
-            revents: 0,
-        },
-    ];
-    // Rounded up: `poll` counts whole milliseconds, and truncating a wait for a deadline less than
-    // one away turns it into a busy loop until the deadline passes.
-    let timeout = timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
-    let result = unsafe { libc::poll(descriptors.as_mut_ptr(), descriptors.len() as _, timeout) };
-    if result < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if descriptors
-        .iter()
-        .any(|fd| fd.revents & libc::POLLNVAL != 0)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::BrokenPipe,
-            "input worker polling failed",
-        ));
-    }
-    let ready = |descriptor: &libc::pollfd| {
-        result > 0 && descriptor.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0
-    };
-    Ok(WorkerReady {
-        terminal: ready(&descriptors[0]),
-        wake: ready(&descriptors[1]),
-        resized: ready(&descriptors[2]),
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn poll_terminal_input(
-    terminal: &impl AsRawFd,
-    wake_reader: &impl AsRawFd,
-    resize_signal: Option<RawFd>,
-    timeout: Duration,
-) -> io::Result<WorkerReady> {
-    let terminal_fd = terminal.as_raw_fd();
-    let wake_fd = wake_reader.as_raw_fd();
-    let mut read_fds = unsafe { std::mem::zeroed::<libc::fd_set>() };
-    unsafe {
-        libc::FD_ZERO(&mut read_fds);
-        libc::FD_SET(terminal_fd, &mut read_fds);
-        libc::FD_SET(wake_fd, &mut read_fds);
-        if let Some(resize_fd) = resize_signal {
-            libc::FD_SET(resize_fd, &mut read_fds);
-        }
-    }
-    let mut timeout = libc::timeval {
-        tv_sec: timeout.as_secs().min(libc::time_t::MAX as u64) as libc::time_t,
-        tv_usec: timeout.subsec_micros() as libc::suseconds_t,
-    };
-    let result = unsafe {
-        libc::select(
-            terminal_fd.max(wake_fd).max(resize_signal.unwrap_or(-1)) + 1,
-            &mut read_fds,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut timeout,
-        )
-    };
-    if result < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(WorkerReady {
-        terminal: result > 0 && unsafe { libc::FD_ISSET(terminal_fd, &read_fds) },
-        wake: result > 0 && unsafe { libc::FD_ISSET(wake_fd, &read_fds) },
-        resized: result > 0
-            && resize_signal.is_some_and(|fd| unsafe { libc::FD_ISSET(fd, &read_fds) }),
-    })
-}
-
-/// What the app should hear about a parsed host event, if anything.
-pub(crate) fn map_termina_event(event: TerminaEvent) -> Option<HostEvent> {
-    Some(match event {
-        TerminaEvent::Key(key) => HostEvent::Key(map_key_event(key)),
-        TerminaEvent::Mouse(mouse) => HostEvent::Pointer(map_pointer_event(mouse)),
-        TerminaEvent::WindowResized(size) => {
-            // The pixel dimensions ride along with every resize, which is what keeps the cell size
-            // current through a font zoom rather than only at startup.
-            pixel_mouse::note_window_size(
-                size.cols,
-                size.rows,
-                size.pixel_width,
-                size.pixel_height,
-            );
-            HostEvent::Resize(HostSize::new(size.cols, size.rows))
-        }
-        TerminaEvent::FocusIn => HostEvent::Focus(true),
-        TerminaEvent::FocusOut => HostEvent::Focus(false),
-        TerminaEvent::Paste(text) => HostEvent::Paste(text),
-        // Solicited by `CSI ? 996 n` or sent on change under mode 2031.
-        TerminaEvent::Csi(Csi::Mode(Mode::ReportTheme(mode))) => {
-            HostEvent::ColorScheme(match mode {
-                termina::escape::csi::ThemeMode::Dark => crate::style::ColorScheme::Dark,
-                termina::escape::csi::ThemeMode::Light => crate::style::ColorScheme::Light,
-            })
-        }
-        TerminaEvent::Csi(_) | TerminaEvent::Osc(_) | TerminaEvent::Dcs(_) => return None,
-    })
-}
-
-/// A pointer report, in cells or in pixels depending on what the host was asked for.
-///
-/// Mode 1016 puts pixels on the wire in the same shape 1006 puts cells, and termina's input parser
-/// does not distinguish the two - it subtracts the protocol's one-based origin and hands back
-/// `column`/`row` either way. So when the mode is on, those fields hold zero-based *pixels*, and the
-/// split has to happen here, before anything downstream can mistake one for the other.
-/// (`MouseReport::Sgr1016` models the sequence for emitting, and never arrives as input.)
-fn map_pointer_event(mouse: TerminaMouseEvent) -> HostPointer {
-    let kind = match mouse.kind {
-        TerminaMouseEventKind::Down(button) => HostPointerKind::Down(map_mouse_button(button)),
-        TerminaMouseEventKind::Up(button) => HostPointerKind::Up(map_mouse_button(button)),
-        TerminaMouseEventKind::Drag(button) => HostPointerKind::Drag(map_mouse_button(button)),
-        TerminaMouseEventKind::Moved => HostPointerKind::Moved,
-        TerminaMouseEventKind::ScrollDown => HostPointerKind::ScrollDown,
-        TerminaMouseEventKind::ScrollUp => HostPointerKind::ScrollUp,
-        TerminaMouseEventKind::ScrollLeft => HostPointerKind::ScrollLeft,
-        TerminaMouseEventKind::ScrollRight => HostPointerKind::ScrollRight,
-    };
-    let mut pointer = HostPointer {
-        modifiers: map_modifiers(mouse.modifiers),
-        ..HostPointer::new(kind, mouse.column, mouse.row)
-    };
-    if let PointerReport::Pixels(position) = pixel_mouse::read_report(mouse.column, mouse.row) {
-        (pointer.column, pointer.row) = position.cell;
-        pointer.sub_cell = Some(position.sub_cell);
-    }
-    pointer
-}
-
-/// A terminal's key report. See [`crossterm_events::key`](crate::app::input::convert) for what a
-/// terminal does not tell.
-fn map_key_event(key: TerminaKeyEvent) -> KeyEvent {
-    use termina::event::KeyEventState;
-    let kind = match key.kind {
-        TerminaKeyEventKind::Press => KeyEventKind::Press,
-        TerminaKeyEventKind::Release => KeyEventKind::Release,
-        TerminaKeyEventKind::Repeat => KeyEventKind::Repeat,
-    };
-    let mods = map_modifiers(key.modifiers);
-    let code = map_reported_key_code(key.code, key.kind, key.modifiers);
-    let keypad = key.state.contains(KeyEventState::KEYPAD);
-    KeyEvent::new(code, mods)
-        .with_kind(kind)
-        .with_physical(keypad.then(|| convert::keypad_key(code)).flatten())
-        .with_text(convert::reported_text(code, kind, mods))
-        .with_locks(KeyLocks {
-            caps_lock: key.state.contains(KeyEventState::CAPS_LOCK)
-                || key.modifiers.contains(TerminaModifiers::CAPS_LOCK),
-            num_lock: key.state.contains(KeyEventState::NUM_LOCK)
-                || key.modifiers.contains(TerminaModifiers::NUM_LOCK),
-        })
-}
-
-fn map_reported_key_code(
-    code: TerminaKeyCode,
-    kind: TerminaKeyEventKind,
-    modifiers: TerminaModifiers,
-) -> KeyCode {
-    // Ghostty/Wayland can pair a LeftShift press (57441) with a CapsLock-coded release (57358)
-    // while the release's modifier mask still contains Shift. Treat that exact release shape as
-    // Shift; a real CapsLock release without Shift remains CapsLock.
-    if matches!(kind, TerminaKeyEventKind::Release)
-        && matches!(code, TerminaKeyCode::CapsLock)
-        && modifiers.contains(TerminaModifiers::SHIFT)
-    {
-        return KeyCode::Modifier(ModifierKey::LeftShift);
-    }
-    // Some Kitty-protocol terminals append `:0` as the shifted alternate for a Shift release.
-    // Termina 0.4 treats that zero as U+0000 and replaces the already-decoded Shift key with it,
-    // so the release would never reach modifier-state tracking. REPORT_ALL_KEYS makes ordinary
-    // modified text report its physical non-NUL key, which keeps this release-only repair narrow.
-    if matches!(kind, TerminaKeyEventKind::Release) && matches!(code, TerminaKeyCode::Char('\0')) {
-        return KeyCode::Modifier(ModifierKey::LeftShift);
-    }
-    map_key_code(code)
-}
-
-fn map_key_code(code: TerminaKeyCode) -> KeyCode {
-    match code {
-        TerminaKeyCode::Char(ch) => KeyCode::Char(ch),
-        TerminaKeyCode::Enter => KeyCode::Enter,
-        TerminaKeyCode::Backspace => KeyCode::Backspace,
-        TerminaKeyCode::Tab => KeyCode::Tab,
-        TerminaKeyCode::Escape => KeyCode::Esc,
-        TerminaKeyCode::Left => KeyCode::Left,
-        TerminaKeyCode::Right => KeyCode::Right,
-        TerminaKeyCode::Up => KeyCode::Up,
-        TerminaKeyCode::Down => KeyCode::Down,
-        TerminaKeyCode::Home => KeyCode::Home,
-        TerminaKeyCode::End => KeyCode::End,
-        TerminaKeyCode::BackTab => KeyCode::BackTab,
-        TerminaKeyCode::PageUp => KeyCode::PageUp,
-        TerminaKeyCode::PageDown => KeyCode::PageDown,
-        TerminaKeyCode::Insert => KeyCode::Insert,
-        TerminaKeyCode::Delete => KeyCode::Delete,
-        TerminaKeyCode::Function(number) => KeyCode::F(number),
-        TerminaKeyCode::CapsLock => KeyCode::CapsLock,
-        TerminaKeyCode::ScrollLock => KeyCode::ScrollLock,
-        TerminaKeyCode::NumLock => KeyCode::NumLock,
-        TerminaKeyCode::PrintScreen => KeyCode::PrintScreen,
-        TerminaKeyCode::Pause => KeyCode::Pause,
-        TerminaKeyCode::Menu => KeyCode::Menu,
-        TerminaKeyCode::Media(media) => KeyCode::Media(map_media_key(media)),
-        TerminaKeyCode::Modifier(modifier) => KeyCode::Modifier(map_modifier_key(modifier)),
-        TerminaKeyCode::KeypadBegin | TerminaKeyCode::Null => KeyCode::Unidentified,
-    }
-}
-
-fn map_media_key(media: termina::event::MediaKeyCode) -> MediaKey {
-    use termina::event::MediaKeyCode as M;
-    match media {
-        M::Play => MediaKey::Play,
-        M::Pause => MediaKey::Pause,
-        M::PlayPause => MediaKey::PlayPause,
-        M::Reverse => MediaKey::Reverse,
-        M::Stop => MediaKey::Stop,
-        M::FastForward => MediaKey::FastForward,
-        M::Rewind => MediaKey::Rewind,
-        M::TrackNext => MediaKey::TrackNext,
-        M::TrackPrevious => MediaKey::TrackPrevious,
-        M::Record => MediaKey::Record,
-        M::LowerVolume => MediaKey::LowerVolume,
-        M::RaiseVolume => MediaKey::RaiseVolume,
-        M::MuteVolume => MediaKey::MuteVolume,
-    }
-}
-
-fn map_modifiers(modifiers: TerminaModifiers) -> KeyMods {
-    KeyMods {
-        ctrl: modifiers.contains(TerminaModifiers::CONTROL),
-        alt: modifiers.contains(TerminaModifiers::ALT),
-        shift: modifiers.contains(TerminaModifiers::SHIFT),
-        super_key: modifiers.contains(TerminaModifiers::SUPER),
-        hyper: modifiers.contains(TerminaModifiers::HYPER),
-        meta: modifiers.contains(TerminaModifiers::META),
-    }
-}
-
-fn map_modifier_key(modifier: TerminaModifierKeyCode) -> ModifierKey {
-    match modifier {
-        TerminaModifierKeyCode::LeftShift => ModifierKey::LeftShift,
-        TerminaModifierKeyCode::LeftControl => ModifierKey::LeftControl,
-        TerminaModifierKeyCode::LeftAlt => ModifierKey::LeftAlt,
-        TerminaModifierKeyCode::LeftSuper => ModifierKey::LeftSuper,
-        TerminaModifierKeyCode::LeftHyper => ModifierKey::LeftHyper,
-        TerminaModifierKeyCode::LeftMeta => ModifierKey::LeftMeta,
-        TerminaModifierKeyCode::RightShift => ModifierKey::RightShift,
-        TerminaModifierKeyCode::RightControl => ModifierKey::RightControl,
-        TerminaModifierKeyCode::RightAlt => ModifierKey::RightAlt,
-        TerminaModifierKeyCode::RightSuper => ModifierKey::RightSuper,
-        TerminaModifierKeyCode::RightHyper => ModifierKey::RightHyper,
-        TerminaModifierKeyCode::RightMeta => ModifierKey::RightMeta,
-        TerminaModifierKeyCode::IsoLevel3Shift => ModifierKey::AltGraph,
-        TerminaModifierKeyCode::IsoLevel5Shift => ModifierKey::IsoLevel5Shift,
-    }
-}
-
-fn map_mouse_button(button: TerminaMouseButton) -> MouseButton {
-    match button {
-        TerminaMouseButton::Left => MouseButton::Left,
-        TerminaMouseButton::Right => MouseButton::Right,
-        TerminaMouseButton::Middle => MouseButton::Middle,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use termina::escape::csi::ThemeMode;
-    use termina::escape::osc::Osc;
-    use termina::event::KeyEventState;
+    use crate::core::event::KeyEvent;
+    use crate::core::event::{KeyCode, KeyEventKind, KeyLocks, KeyMods, ModifierKey, MouseButton};
+    use crate::host::HostPointer;
     #[cfg(target_os = "linux")]
     use web_time::Instant;
 
-    fn parsed_event(bytes: &[u8]) -> TerminaEvent {
-        let mut parser = Parser::default();
-        parser.parse(bytes, false);
-        parser.pop().expect("sequence should parse")
+    fn parsed_event(bytes: &[u8]) -> Option<HostEvent> {
+        let mut decoder = Decoder::default();
+        bytes.iter().find_map(|&byte| match decoder.advance(byte)? {
+            Report::Host(event) => Some(event),
+            _ => None,
+        })
     }
 
     /// The key as an app is told of it.
@@ -1488,32 +880,14 @@ mod tests {
     #[test]
     fn exact_dark_and_light_theme_reports_carry_the_scheme() {
         use crate::style::ColorScheme;
-        for (bytes, expected, scheme) in [
-            (
-                b"\x1b[?997;1n".as_slice(),
-                ThemeMode::Dark,
-                ColorScheme::Dark,
-            ),
-            (
-                b"\x1b[?997;2n".as_slice(),
-                ThemeMode::Light,
-                ColorScheme::Light,
-            ),
-        ] {
-            let event = parsed_event(bytes);
-            assert_eq!(
-                event,
-                TerminaEvent::Csi(Csi::Mode(Mode::ReportTheme(expected)))
-            );
-            assert_eq!(
-                map_termina_event(event.clone()),
-                Some(HostEvent::ColorScheme(scheme))
-            );
-            assert!(matches!(
-                map_termina_event(event),
-                Some(HostEvent::ColorScheme(reported)) if reported == scheme
-            ));
-        }
+        assert_eq!(
+            parsed_event(b"\x1b[?997;1n"),
+            Some(HostEvent::ColorScheme(ColorScheme::Dark))
+        );
+        assert_eq!(
+            parsed_event(b"\x1b[?997;2n"),
+            Some(HostEvent::ColorScheme(ColorScheme::Light))
+        );
     }
 
     #[test]
@@ -1749,19 +1123,7 @@ mod tests {
 
     #[test]
     fn maps_ordinary_events_without_casting_flags() {
-        let key = TerminaKeyEvent {
-            code: TerminaKeyCode::Function(12),
-            kind: TerminaKeyEventKind::Repeat,
-            modifiers: TerminaModifiers::SHIFT
-                | TerminaModifiers::CONTROL
-                | TerminaModifiers::ALT
-                | TerminaModifiers::SUPER
-                | TerminaModifiers::HYPER
-                | TerminaModifiers::META
-                | TerminaModifiers::CAPS_LOCK,
-            state: KeyEventState::KEYPAD | KeyEventState::NUM_LOCK,
-        };
-        let Some(HostEvent::Key(mapped)) = map_termina_event(TerminaEvent::Key(key)) else {
+        let Some(HostEvent::Key(mapped)) = parsed_event(b"\x1b[24;256:2~") else {
             panic!("key should map to input");
         };
         assert_eq!(mapped.code, (KeyCode::F(12)));
@@ -1785,14 +1147,8 @@ mod tests {
             }
         );
 
-        let mouse = TerminaMouseEvent {
-            kind: TerminaMouseEventKind::Drag(TerminaMouseButton::Right),
-            column: 7,
-            row: 9,
-            modifiers: TerminaModifiers::SHIFT,
-        };
         std::assert_matches!(
-            map_termina_event(TerminaEvent::Mouse(mouse)),
+            parsed_event(b"\x1b[<38;8;10M"),
             Some(HostEvent::Pointer(HostPointer {
                 kind: HostPointerKind::Drag(MouseButton::Right),
                 column: 7,
@@ -1802,34 +1158,17 @@ mod tests {
                 modifiers: KeyMods::SHIFT,
             }))
         );
+        assert_eq!(parsed_event(b"\x1b[I"), Some(HostEvent::Focus(true)));
+        assert_eq!(parsed_event(b"\x1b[O"), Some(HostEvent::Focus(false)));
         assert_eq!(
-            map_termina_event(TerminaEvent::FocusIn),
-            Some(HostEvent::Focus(true))
-        );
-        assert_eq!(
-            map_termina_event(TerminaEvent::FocusOut),
-            Some(HostEvent::Focus(false))
-        );
-        assert_eq!(
-            map_termina_event(TerminaEvent::WindowResized(termina::WindowSize {
-                cols: 80,
-                rows: 24,
-                pixel_width: None,
-                pixel_height: None,
-            })),
-            Some(HostEvent::Resize(HostSize::new(80, 24)))
-        );
-        assert_eq!(
-            map_termina_event(TerminaEvent::Paste("hello".into())),
+            parsed_event(b"\x1b[200~hello\x1b[201~"),
             Some(HostEvent::Paste("hello".into()))
         );
     }
 
     #[test]
     fn malformed_shift_releases_map_back_to_shift() {
-        let Some(HostEvent::Key(capslock_coded)) =
-            map_termina_event(parsed_event(b"\x1b[57358;130:3u"))
-        else {
+        let Some(HostEvent::Key(capslock_coded)) = parsed_event(b"\x1b[57358;130:3u") else {
             panic!("CapsLock-coded Shift release should map to input");
         };
         assert_eq!(
@@ -1838,8 +1177,7 @@ mod tests {
         );
         assert_eq!(capslock_coded.kind, KeyEventKind::Release);
 
-        let Some(HostEvent::Key(mapped)) = map_termina_event(parsed_event(b"\x1b[57441:0;2:3u"))
-        else {
+        let Some(HostEvent::Key(mapped)) = parsed_event(b"\x1b[57441:0;2:3u") else {
             panic!("Shift release should map to input");
         };
 
@@ -1849,14 +1187,7 @@ mod tests {
 
     #[test]
     fn unrelated_protocol_responses_are_not_exposed_as_input() {
-        assert_eq!(
-            map_termina_event(TerminaEvent::Csi(Csi::Mode(Mode::QueryTheme))),
-            None
-        );
-        assert_eq!(
-            map_termina_event(TerminaEvent::Osc(Osc::SetWindowTitle("ignored"))),
-            None
-        );
+        assert_eq!(parsed_event(b"\x1b[?996n\x1b]0;ignored\x07"), None);
     }
 
     #[test]
@@ -2026,21 +1357,30 @@ mod tests {
 
     #[test]
     fn the_hosts_answer_about_pixel_reports_is_found_across_reads() {
-        let mut scanner = ModeReplyScanner::default();
+        let mut decoder = Decoder::default();
+        let mut find = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .enumerate()
+                .find_map(|(index, &byte)| match decoder.advance(byte)? {
+                    Report::PixelMode(setting) => Some((index + 1, setting)),
+                    _ => None,
+                })
+        };
         assert_eq!(
-            scanner.find(b"\x1b[<35;4;2M\x1b[?1016;1$y\x1b[<35;40;20M"),
+            find(b"\x1b[<35;4;2M\x1b[?1016;1$y\x1b[<35;40;20M"),
             Some((21, 1))
         );
 
         // Split anywhere, the answer still ends where its last byte arrives.
-        assert_eq!(scanner.find(b"x\x1b[?10"), None);
-        assert_eq!(scanner.find(b"16;"), None);
-        assert_eq!(scanner.find(b"2$y\x1b[A"), Some((3, 2)));
+        assert_eq!(find(b"x\x1b[?10"), None);
+        assert_eq!(find(b"16;"), None);
+        assert_eq!(find(b"2$y\x1b[A"), Some((3, 2)));
 
         // Another mode's answer, or a broken one, is not it - but can be followed straight by it.
-        assert_eq!(scanner.find(b"\x1b[?2026;2$y"), None);
-        assert_eq!(scanner.find(b"\x1b[?1016;$y"), None);
-        assert_eq!(scanner.find(b"\x1b[?1016;\x1b[?1016;4$y"), Some((19, 4)));
+        assert_eq!(find(b"\x1b[?2026;2$y"), None);
+        assert_eq!(find(b"\x1b[?1016;$y"), None);
+        assert_eq!(find(b"\x1b[?1016;\x1b[?1016;4$y"), Some((19, 4)));
     }
 
     /// Input kept during a start that then fails belongs to nobody. Here the first start is refused
@@ -2072,7 +1412,7 @@ mod tests {
                 &AtomicBool::new(false),
             )
             .expect("enter");
-            let coordinator = TerminaInputCoordinator::start(input_handoff_slot()).expect("start");
+            let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             let started = Instant::now();
             while started.elapsed() < Duration::from_secs(5) {
                 if let Ok(RunnerEvent::Host(HostEvent::Key(key))) = coordinator
@@ -2166,7 +1506,7 @@ mod tests {
                 &AtomicBool::new(false),
             )
             .expect("enter");
-            let coordinator = TerminaInputCoordinator::start(input_handoff_slot()).expect("start");
+            let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             report.line("ready", 1);
             let started = Instant::now();
             while started.elapsed() < Duration::from_secs(10) {
@@ -2245,7 +1585,7 @@ mod tests {
                 &AtomicBool::new(false),
             )
             .expect("enter");
-            let coordinator = TerminaInputCoordinator::start(input_handoff_slot()).expect("start");
+            let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             let started = Instant::now();
             let mut seen = Vec::new();
             while seen.len() < 2 && started.elapsed() < Duration::from_secs(5) {
@@ -2386,7 +1726,7 @@ mod tests {
             // Cells of 10 by 20 pixels.
             pixel_mouse::note_window_size(80, 24, Some(800), Some(480));
             pixel_mouse::note_wanted(true);
-            let coordinator = TerminaInputCoordinator::start(input_handoff_slot()).expect("start");
+            let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             report.line("ready", 1);
             let started = Instant::now();
             let mut seen = 0;
@@ -2484,7 +1824,7 @@ mod tests {
             // Cells of 10 by 20 pixels.
             pixel_mouse::note_window_size(80, 24, Some(800), Some(480));
             pixel_mouse::note_wanted(true);
-            let coordinator = TerminaInputCoordinator::start(input_handoff_slot()).expect("start");
+            let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             report.line("ready", 1);
             let started = Instant::now();
             let mut seen = 0;
@@ -2565,12 +1905,15 @@ mod tests {
 
     #[test]
     fn the_hosts_cell_size_answer_is_found_across_reads() {
-        let mut scanner = CellSizeReplyScanner::default();
-        let find = |scanner: &mut CellSizeReplyScanner, bytes: &[u8]| {
+        let mut scanner = Decoder::default();
+        let find = |scanner: &mut Decoder, bytes: &[u8]| {
             bytes
                 .iter()
                 .enumerate()
-                .find_map(|(index, &byte)| scanner.step(byte).map(|cell| (index + 1, cell)))
+                .find_map(|(index, &byte)| match scanner.advance(byte)? {
+                    Report::CellSize(w, h) => Some((index + 1, (w, h))),
+                    _ => None,
+                })
         };
         assert_eq!(
             find(&mut scanner, b"\x1b[<35;4;2M\x1b[6;18;8t\x1b[A"),
@@ -2599,7 +1942,7 @@ mod tests {
 
         let name = "worker_stops_cleanly_when_the_terminal_hangs_up_during_a_read";
         if let Some(report) = child_report() {
-            let coordinator = TerminaInputCoordinator::start(input_handoff_slot()).expect("start");
+            let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             report.line("ready", 1);
             let started = Instant::now();
             loop {

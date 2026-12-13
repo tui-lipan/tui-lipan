@@ -331,7 +331,7 @@ pub fn resume_after_external_process(
     let _ = crate::dnd::host::restore_registrations(&mut out);
     STDIN_READER_PAUSED.store(false, Ordering::SeqCst);
     FULL_REPAINT_AFTER_HANDOFF.store(true, Ordering::SeqCst);
-    // Pixel reporting, which the suspend turned off, is asked for again by the resumed Termina
+    // Pixel reporting, which the suspend turned off, is asked for again by the resumed Unix
     // worker: the one decoder that can read a pixel report, and the one that can tell where in its
     // input the reports switch over.
     Ok(())

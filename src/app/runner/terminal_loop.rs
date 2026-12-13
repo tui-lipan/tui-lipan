@@ -56,17 +56,12 @@ pub(super) const HOST_HANG_UP_GRACE: Duration = Duration::from_secs(10);
 
 /// The one reader of the host terminal for a run.
 ///
-/// On Unix that is Termina, whose event source ends a read at end-of-file where crossterm's spins
-/// forever. A fullscreen run reads through a managed worker thread. An inline run reads on the UI
-/// thread instead, because the inline viewport asks the terminal where the cursor is, and a
-/// second reader running alongside would take the reply. Termina is also the only decoder that can
-/// read a pixel pointer report: mode 1016 puts pixels where a report's cells go, and a decoder that
-/// does not know that lands every click hundreds of columns away.
-///
+/// Unix fullscreen sessions use a worker that negotiates pixel coordinates. Inline sessions
+/// read on the UI thread so a second reader cannot consume a cursor position reply.
 /// Windows reads console input through crossterm on a managed worker thread.
 pub(super) struct PlatformInputCoordinator {
     #[cfg(unix)]
-    termina: Option<input_coordinator::TerminaInputCoordinator>,
+    unix_worker: Option<input_coordinator::UnixInputCoordinator>,
     #[cfg(unix)]
     inline: Option<crate::backend::host_input::InlineHostReader>,
     #[cfg(not(unix))]
@@ -89,14 +84,14 @@ impl PlatformInputCoordinator {
                     panic_input_control,
                 );
                 return Ok(Self {
-                    termina: None,
+                    unix_worker: None,
                     inline: Some(crate::backend::host_input::InlineHostReader::start()?),
                 });
             }
             let _ = (host_color_refresh_enabled, initial_colors);
-            let termina = input_coordinator::TerminaInputCoordinator::start(panic_input_control)?;
+            let unix_worker = input_coordinator::UnixInputCoordinator::start(panic_input_control)?;
             Ok(Self {
-                termina: Some(termina),
+                unix_worker: Some(unix_worker),
                 inline: None,
             })
         }
@@ -116,14 +111,14 @@ impl PlatformInputCoordinator {
 
     pub(super) fn owns_fullscreen_input(&self) -> bool {
         cfg_select! {
-            unix => self.termina.is_some(),
+            unix => self.unix_worker.is_some(),
             _ => false,
         }
     }
 
     pub(super) fn receiver(&self) -> Option<&mpsc::Receiver<RunnerEvent>> {
         cfg_select! {
-            unix => self.termina.as_ref().map(|coordinator| coordinator.receiver()),
+            unix => self.unix_worker.as_ref().map(|coordinator| coordinator.receiver()),
             _ => self.crossterm.as_ref().map(|reader| &reader.events),
         }
     }
@@ -148,7 +143,7 @@ impl PlatformInputCoordinator {
     /// A sender into the channel [`Self::receiver`] drains, so the control channel wakes the loop.
     pub(super) fn sender(&self) -> Option<mpsc::Sender<RunnerEvent>> {
         cfg_select! {
-            unix => self.termina.as_ref().map(|coordinator| coordinator.sender()),
+            unix => self.unix_worker.as_ref().map(|coordinator| coordinator.sender()),
             _ => self.crossterm.as_ref().map(|reader| reader.sender.clone()),
         }
     }
@@ -158,7 +153,7 @@ impl PlatformInputCoordinator {
         previous: Option<HostTerminalColors>,
     ) -> std::io::Result<bool> {
         #[cfg(unix)]
-        if let Some(coordinator) = &self.termina {
+        if let Some(coordinator) = &self.unix_worker {
             coordinator.request_host_colors(previous)?;
             return Ok(true);
         }
@@ -166,23 +161,23 @@ impl PlatformInputCoordinator {
         Ok(false)
     }
 
-    /// Whether the reader checks the host size itself, sending a resize when it changes. Termina
+    /// Whether the reader checks the host size itself, sending a resize when it changes. Unix
     /// does, so a second check on the UI thread would only repeat its system call.
     pub(super) fn watches_window_size(&self) -> bool {
         #[cfg(unix)]
-        return self.termina.is_some() || self.inline.is_some();
+        return self.unix_worker.is_some() || self.inline.is_some();
         #[cfg(not(unix))]
         false
     }
 
     /// Ask the host for pixel-precise pointer reports exactly while some terminal on screen will
-    /// read them. Only the Termina worker can decode them, so every other reader leaves the host
+    /// read them. Only the Unix worker negotiates them, so every other reader leaves the host
     /// reporting cells.
     #[cfg(feature = "terminal")]
     pub(super) fn sync_pixel_mouse(&self, wanted: bool) {
         #[cfg(unix)]
         if crate::app::input::pixel_mouse::note_wanted(wanted)
-            && let Some(coordinator) = &self.termina
+            && let Some(coordinator) = &self.unix_worker
             && let Err(err) = coordinator.sync_pixel_mouse()
         {
             crate::debug::internal_log!(

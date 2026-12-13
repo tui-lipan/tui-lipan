@@ -1,11 +1,6 @@
 use std::io::{self, Write};
 
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{
-    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-    EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-    PushKeyboardEnhancementFlags,
-};
 use crossterm::execute;
 use crossterm::style::Print;
 use crossterm::terminal::{
@@ -285,52 +280,72 @@ impl<W> CrosstermTransitionExecutor<W> {
     }
 }
 
-/// Default reporting preserves host-decoded text. Explicit physical-modifier reporting adds
-/// all-keys, alternate keys and associated text; the Unix input adapter preserves composed text
-/// before Termina's key-only conversion discards it.
-fn keyboard_enhancement_flags() -> KeyboardEnhancementFlags {
-    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+// On Unix these are output commands only. Enabling crossterm's event source here would
+// also pull in a second polling and signal stack.
+#[cfg(unix)]
+pub(super) mod modes {
+    use crossterm::style::Print;
+    pub(crate) const MOUSE_ON: Print<&str> =
+        Print("\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1015h\x1b[?1006h");
+    pub(crate) const MOUSE_OFF: Print<&str> =
+        Print("\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l");
+    pub(crate) const FOCUS_ON: Print<&str> = Print("\x1b[?1004h");
+    pub(crate) const FOCUS_OFF: Print<&str> = Print("\x1b[?1004l");
+    pub(crate) const PASTE_ON: Print<&str> = Print("\x1b[?2004h");
+    pub(crate) const PASTE_OFF: Print<&str> = Print("\x1b[?2004l");
+    pub(crate) const POP_KEYBOARD: Print<&str> = Print("\x1b[<1u");
+
+    pub(crate) fn push_keyboard(flags: u8) -> Print<String> {
+        Print(format!("\x1b[>{flags}u"))
+    }
+}
+#[cfg(not(unix))]
+pub(super) mod modes {
+    pub(crate) use crossterm::event::{
+        DisableBracketedPaste as PASTE_OFF, DisableFocusChange as FOCUS_OFF,
+        DisableMouseCapture as MOUSE_OFF, EnableBracketedPaste as PASTE_ON,
+        EnableFocusChange as FOCUS_ON, EnableMouseCapture as MOUSE_ON,
+        PopKeyboardEnhancementFlags as POP_KEYBOARD,
+    };
+    use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
+    pub(crate) fn push_keyboard(flags: u8) -> PushKeyboardEnhancementFlags {
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::from_bits_retain(flags))
+    }
 }
 
-fn modifier_key_reporting_flags() -> KeyboardEnhancementFlags {
-    keyboard_enhancement_flags()
-        | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
-        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-        // Crossterm has no named flag yet; Kitty assigns bit 16 to associated text.
-        | KeyboardEnhancementFlags::from_bits_retain(16)
-}
+// Kitty defaults disambiguate escapes (1) and report event types (2). Physical modifier
+// tracking adds alternate keys (4), all keys (8) and associated text (16).
+const KEYBOARD_FLAGS: u8 = 1 | 2;
+const MODIFIER_FLAGS: u8 = KEYBOARD_FLAGS | 4 | 8 | 16;
 
 impl<W: Write> TerminalTransitionExecutor for CrosstermTransitionExecutor<W> {
     fn execute_op(&mut self, op: TerminalOp) -> io::Result<()> {
-        let flags = keyboard_enhancement_flags();
         match op {
             TerminalOp::EnableRawMode => enable_raw_mode(),
             TerminalOp::DisableRawMode => disable_raw_mode(),
             TerminalOp::EnterAlternateScreen => execute!(self.writer, EnterAlternateScreen),
             TerminalOp::LeaveAlternateScreen => execute!(self.writer, LeaveAlternateScreen),
-            TerminalOp::EnableMouseCapture => execute!(self.writer, EnableMouseCapture),
+            TerminalOp::EnableMouseCapture => execute!(self.writer, modes::MOUSE_ON),
             TerminalOp::DisableMouseCapture => {
-                execute!(self.writer, DisableMouseAllMotion, DisableMouseCapture)
+                execute!(self.writer, DisableMouseAllMotion, modes::MOUSE_OFF)
             }
-            TerminalOp::EnableBracketedPaste => execute!(self.writer, EnableBracketedPaste),
-            TerminalOp::DisableBracketedPaste => execute!(self.writer, DisableBracketedPaste),
-            TerminalOp::EnableFocusChange => execute!(self.writer, EnableFocusChange),
-            TerminalOp::DisableFocusChange => execute!(self.writer, DisableFocusChange),
+            TerminalOp::EnableBracketedPaste => execute!(self.writer, modes::PASTE_ON),
+            TerminalOp::DisableBracketedPaste => execute!(self.writer, modes::PASTE_OFF),
+            TerminalOp::EnableFocusChange => execute!(self.writer, modes::FOCUS_ON),
+            TerminalOp::DisableFocusChange => execute!(self.writer, modes::FOCUS_OFF),
             TerminalOp::DisableAutoWrap => execute!(self.writer, DisableAutoWrap),
             TerminalOp::EnableAutoWrap => execute!(self.writer, EnableAutoWrap),
             TerminalOp::ShowCursor => execute!(self.writer, Show),
             TerminalOp::HideCursor => execute!(self.writer, Hide),
             TerminalOp::ClearScreen => execute!(self.writer, Print("\x1b[2J\x1b[H")),
             TerminalOp::PushKeyboardEnhancement => {
-                execute!(self.writer, PushKeyboardEnhancementFlags(flags))
+                execute!(self.writer, modes::push_keyboard(KEYBOARD_FLAGS))
             }
-            TerminalOp::PushModifierKeyReporting => execute!(
-                self.writer,
-                PushKeyboardEnhancementFlags(modifier_key_reporting_flags())
-            ),
+            TerminalOp::PushModifierKeyReporting => {
+                execute!(self.writer, modes::push_keyboard(MODIFIER_FLAGS))
+            }
             TerminalOp::PopKeyboardEnhancement => {
-                execute!(self.writer, PopKeyboardEnhancementFlags)
+                execute!(self.writer, modes::POP_KEYBOARD)
             }
             // Subscribe, then ask once (`CSI ? 996 n`) so the current scheme is known before
             // the first change.
@@ -384,14 +399,40 @@ mod tests {
     /// typing the wrong character.
     #[test]
     fn keyboard_enhancement_leaves_text_keys_to_the_host() {
-        assert!(
-            !keyboard_enhancement_flags()
-                .contains(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)
+        use crossterm::event::KeyboardEnhancementFlags as Flags;
+        let flags = Flags::from_bits_retain(KEYBOARD_FLAGS);
+        assert!(!flags.contains(Flags::REPORT_ALL_KEYS_AS_ESCAPE_CODES));
+        assert!(flags.contains(Flags::DISAMBIGUATE_ESCAPE_CODES));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_modes_keep_the_console_commands_wire_format() {
+        use crossterm::event::*;
+        fn bytes(command: impl crossterm::Command) -> String {
+            let mut out = String::new();
+            command.write_ansi(&mut out).unwrap();
+            out
+        }
+        assert_eq!(modes::MOUSE_ON.to_string(), bytes(EnableMouseCapture));
+        assert_eq!(modes::MOUSE_OFF.to_string(), bytes(DisableMouseCapture));
+        assert_eq!(modes::FOCUS_ON.to_string(), bytes(EnableFocusChange));
+        assert_eq!(modes::FOCUS_OFF.to_string(), bytes(DisableFocusChange));
+        assert_eq!(modes::PASTE_ON.to_string(), bytes(EnableBracketedPaste));
+        assert_eq!(modes::PASTE_OFF.to_string(), bytes(DisableBracketedPaste));
+        assert_eq!(
+            modes::POP_KEYBOARD.to_string(),
+            bytes(PopKeyboardEnhancementFlags)
         );
-        assert!(
-            keyboard_enhancement_flags()
-                .contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-        );
+
+        for flags in [KEYBOARD_FLAGS, MODIFIER_FLAGS] {
+            assert_eq!(
+                modes::push_keyboard(flags).to_string(),
+                bytes(PushKeyboardEnhancementFlags(
+                    KeyboardEnhancementFlags::from_bits_retain(flags)
+                ))
+            );
+        }
     }
 
     #[test]

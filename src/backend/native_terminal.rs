@@ -2,6 +2,7 @@ use std::io::{self, BufWriter, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use super::terminal_transition::modes::{MOUSE_OFF, MOUSE_ON};
 use crate::app::context::SurfaceMode;
 use crate::backend::terminal::{Backend, draw_cells};
 use crate::host::PresentOutcome;
@@ -9,7 +10,6 @@ use crate::style::{
     drain_pending_terminal_responses, flush_pending_terminal_responses_on_exit, host_renders_utf8,
     query_host_capabilities_with,
 };
-use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::execute;
 use crossterm::style::Print;
 use crossterm::{
@@ -1025,9 +1025,9 @@ pub(crate) fn set_mouse_capture_enabled(
     enabled: bool,
 ) -> io::Result<()> {
     if enabled {
-        execute!(writer, EnableMouseCapture)?;
+        execute!(writer, MOUSE_ON)?;
     } else {
-        execute!(writer, DisableMouseAllMotion, DisableMouseCapture)?;
+        execute!(writer, DisableMouseAllMotion, MOUSE_OFF)?;
     }
     Ok(())
 }
@@ -1210,8 +1210,7 @@ impl TerminalGuard {
     }
 
     pub(crate) fn set_modifier_key_reporting(&mut self, enabled: bool) -> io::Result<bool> {
-        // Unix inline input goes through Termina's EventReader, which drops CSI-u associated
-        // text. Keep its ordinary text mode until that reader can preprocess raw bytes too.
+        // Keep ordinary inline text reporting. Physical modifier tracking is fullscreen only.
         #[cfg(unix)]
         if !self.policy.uses_alternate_screen {
             return Ok(false);
@@ -1224,7 +1223,7 @@ impl TerminalGuard {
         execute_plan_with_rollback(&mut executor, &plan)?;
         self.modifier_key_reporting = enabled;
         #[cfg(unix)]
-        crate::app::input::kitty_text::set_enabled(enabled);
+        super::unix_input::set_all_keys(enabled);
         Ok(true)
     }
 }
@@ -1274,13 +1273,13 @@ fn note_terminal_restored() {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        crate::app::input::kitty_text::set_enabled(false);
+        super::unix_input::set_all_keys(false);
         #[cfg(unix)]
         super::terminal_handoff::pause_input_for_terminal_restore();
         #[cfg(unix)]
         if self.theme_notifications {
             // Stop notifications and flush the command while raw mode is still
-            // active, then discard any report that raced the Termina shutdown.
+            // active, then discard any report that raced input shutdown.
             let mut executor = CrosstermTransitionExecutor::new(&mut self.stdout);
             let _ = execute_plan(&mut executor, &theme_notification_plan(false));
             self.theme_notifications = false;
