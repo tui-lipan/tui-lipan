@@ -1686,6 +1686,14 @@ mod tests {
         assert!(!parser.at_input_boundary());
         parser.settle_input();
         assert!(parser.at_input_boundary());
+
+        for shortcut in [b"\x1bX".as_slice(), b"\x1b_", b"\x1b^"] {
+            parser.push(shortcut);
+            assert!(
+                parser.at_input_boundary(),
+                "{shortcut:?} must finish as a legacy Alt key instead of blocking input"
+            );
+        }
     }
 
     #[test]

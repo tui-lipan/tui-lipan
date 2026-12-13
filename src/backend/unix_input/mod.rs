@@ -229,4 +229,114 @@ mod tests {
             matches!(decoder.advance(b'x'),Some(Report::Host(HostEvent::Key(k))) if k.code==KeyCode::Char('x'))
         );
     }
+
+    #[test]
+    fn legacy_alt_shortcuts_do_not_block_subsequent_input() {
+        let alt_shift = KeyMods {
+            alt: true,
+            shift: true,
+            ..KeyMods::NONE
+        };
+        let cases = [
+            (b"\x1bX".as_slice(), KeyCode::Char('X'), alt_shift),
+            (b"\x1b_".as_slice(), KeyCode::Char('_'), KeyMods::ALT),
+            (b"\x1b^".as_slice(), KeyCode::Char('^'), KeyMods::ALT),
+        ];
+
+        for (shortcut, expected_code, expected_mods) in cases {
+            // Same-buffer stream: shortcut followed by ASCII, UTF-8, and SGR mouse input.
+            let mut decoder = Decoder::default();
+            let mut stream = Vec::new();
+            stream.extend_from_slice(shortcut);
+            stream.extend_from_slice("abł\x1b[<0;7;9M".as_bytes());
+            let events: Vec<_> = stream
+                .into_iter()
+                .filter_map(|byte| match decoder.advance(byte)? {
+                    Report::Host(event) => Some(event),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                decoder.at_input_boundary(),
+                "{shortcut:?} left decoder blocked"
+            );
+            assert!(decoder.settle().is_none());
+            assert_eq!(events.len(), 5, "{shortcut:?}: {events:?}");
+            assert!(
+                matches!(
+                    &events[0],
+                    HostEvent::Key(k) if k.code == expected_code && k.mods == expected_mods
+                ),
+                "{shortcut:?}: {:?}",
+                events[0]
+            );
+            assert!(
+                matches!(&events[1], HostEvent::Key(k) if k.code == KeyCode::Char('a') && k.mods == KeyMods::NONE)
+            );
+            assert!(
+                matches!(&events[2], HostEvent::Key(k) if k.code == KeyCode::Char('b') && k.mods == KeyMods::NONE)
+            );
+            assert!(
+                matches!(&events[3], HostEvent::Key(k) if k.code == KeyCode::Char('ł') && k.mods == KeyMods::NONE)
+            );
+            assert!(matches!(
+                &events[4],
+                HostEvent::Pointer(HostPointer {
+                    kind: HostPointerKind::Down(MouseButton::Left),
+                    column: 6,
+                    row: 8,
+                    ..
+                })
+            ));
+
+            // Split across chunks with settle() after the shortcut.
+            let mut decoder = Decoder::default();
+            assert!(decoder.advance(shortcut[0]).is_none());
+            assert!(!decoder.at_input_boundary());
+            let Some(Report::Host(HostEvent::Key(key))) = decoder.advance(shortcut[1]) else {
+                panic!("split {shortcut:?} did not decode as an Alt key");
+            };
+            assert_eq!((key.code, key.mods), (expected_code, expected_mods));
+            assert!(decoder.at_input_boundary());
+            assert!(decoder.settle().is_none());
+            assert!(matches!(
+                decoder.advance(b'a'),
+                Some(Report::Host(HostEvent::Key(k))) if k.code == KeyCode::Char('a')
+            ));
+            let mouse = b"\x1b[<0;7;9M"
+                .iter()
+                .find_map(|&byte| match decoder.advance(byte)? {
+                    Report::Host(event) => Some(event),
+                    _ => None,
+                });
+            assert!(matches!(
+                mouse,
+                Some(HostEvent::Pointer(HostPointer {
+                    kind: HostPointerKind::Down(MouseButton::Left),
+                    column: 6,
+                    row: 8,
+                    ..
+                }))
+            ));
+        }
+
+        // Alt+_ followed by Shift+G must decode as two keys, not start a Kitty APC string.
+        let mut decoder = Decoder::default();
+        let events: Vec<_> = b"\x1b_Ga"
+            .iter()
+            .filter_map(|&byte| match decoder.advance(byte)? {
+                Report::Host(HostEvent::Key(k)) => Some((k.code, k.mods)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (KeyCode::Char('_'), KeyMods::ALT),
+                (KeyCode::Char('G'), KeyMods::SHIFT),
+                (KeyCode::Char('a'), KeyMods::NONE),
+            ]
+        );
+        assert!(decoder.at_input_boundary());
+    }
 }

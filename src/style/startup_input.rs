@@ -80,13 +80,13 @@ pub(crate) struct Split {
 /// - CSI sequences ending in `t` (window and cell sizes), `n` (status) or `R` (cursor position).
 ///   The legacy encoding of F3 with a modifier shares the `R` shape, but no reader could deliver
 ///   it: the input decoder reads every `CSI … R` as a cursor report, during startup or after;
-/// - OSC, DCS, APC, PM and SOS strings: colors, capabilities and graphics answers.
+/// - OSC, DCS and APC strings: colors, capabilities and graphics answers.
 ///
 /// A sequence cut off at the end is kept as input. Its remainder is still on its way, and the input
 /// reader puts the two halves back together - and drops the whole if it was a reply after all.
 pub(crate) fn split(bytes: &[u8]) -> Split {
     let mut split = Split::default();
-    let mut frames = crate::backend::unix_input::Framer::default();
+    let mut frames = crate::backend::unix_input::Framer::for_startup();
     let mut start = 0;
     for (index, &byte) in bytes.iter().enumerate() {
         if frames.restarts(byte) {
@@ -102,7 +102,7 @@ pub(crate) fn split(bytes: &[u8]) -> Split {
             [27, b'[', b'?' | b'>', ..] => true,
             [27, b'[', b'M', ..] => false, // X10 coordinates may look like a CSI final byte.
             [27, b'[', .., b't' | b'n' | b'R'] => true,
-            [27, b']' | b'P' | b'_' | b'^' | b'X', ..] => true,
+            [27, b']' | b'P' | b'_', ..] => true,
             _ => false,
         };
         if reply {
@@ -162,6 +162,13 @@ mod tests {
         let split = split(b"\x1b[\x1b[?1c");
         assert_eq!(split.input, b"\x1b[");
         assert_eq!(split.replies, b"\x1b[?1c");
+    }
+
+    #[test]
+    fn legacy_alt_shortcuts_stay_input_alongside_startup_replies() {
+        let result = split(b"\x1bX\x1b^\x1b_Gi=31;OK\x1b\\\x1b_a");
+        assert_eq!(result.input, b"\x1bX\x1b^\x1b_a");
+        assert_eq!(result.replies, b"\x1b_Gi=31;OK\x1b\\");
     }
 
     /// Why `CSI … R` can be counted a reply without losing a key: the live decoder

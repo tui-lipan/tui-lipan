@@ -8,6 +8,9 @@ const MAX_CONTROL: usize = 16 * 1024;
 pub(crate) struct Framer {
     state: State,
     bytes: Vec<u8>,
+    /// Startup probe reads expect Kitty graphics APC replies (`ESC _ ... ST`).
+    /// Live input does not solicit APC, and legacy terminals encode `Alt+_` as `ESC _`.
+    accept_apc: bool,
 }
 
 #[derive(Default, PartialEq)]
@@ -32,6 +35,15 @@ pub(crate) enum Frame<'a> {
 }
 
 impl Framer {
+    /// Framing for startup probe reads, where Kitty graphics APC replies (`ESC _ ... ST`) must
+    /// be separated from concurrent user input.
+    pub(crate) fn for_startup() -> Self {
+        Self {
+            accept_apc: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn at_input_boundary(&self) -> bool {
         self.state == State::Ground
     }
@@ -67,7 +79,10 @@ impl Framer {
             Ground if byte == 27 => Escape,
             Escape if byte == b'[' => Csi,
             Escape if byte == b'O' => Fixed(1),
-            Escape if matches!(byte, b']' | b'P' | b'_' | b'^' | b'X') => String {
+            // Live input only frames OSC and DCS as control strings; APC (`ESC _`), PM (`ESC ^`)
+            // and SOS (`ESC X`) collide with legacy Alt shortcuts (`Alt+_`, `Alt+^`,
+            // `Alt+Shift+X`). Startup probes opt into APC for Kitty graphics replies.
+            Escape if matches!(byte, b']' | b'P') || (self.accept_apc && byte == b'_') => String {
                 osc: byte == b']',
                 escape: false,
             },

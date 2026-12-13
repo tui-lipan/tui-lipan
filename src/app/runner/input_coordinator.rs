@@ -1191,6 +1191,54 @@ mod tests {
     }
 
     #[test]
+    fn worker_input_decodes_legacy_alt_shortcuts_before_typing_and_mouse() {
+        let (events, receiver) = mpsc::channel();
+        let mut input = WorkerInput::default();
+
+        assert!(input.push(b"\x1bXa\x1b_b\x1b^\x1b[<0;7;9M", &events));
+        assert!(input.decoder.at_input_boundary());
+        assert!(input.settle(&events));
+        drop(events);
+
+        let received: Vec<_> = receiver.into_iter().collect();
+        assert_eq!(received.len(), 6, "{received:?}");
+        let alt_shift = KeyMods {
+            alt: true,
+            shift: true,
+            ..KeyMods::NONE
+        };
+        std::assert_matches!(
+            &received[0],
+            RunnerEvent::Host(HostEvent::Key(k)) if k.code == KeyCode::Char('X') && k.mods == alt_shift
+        );
+        std::assert_matches!(
+            &received[1],
+            RunnerEvent::Host(HostEvent::Key(k)) if k.code == KeyCode::Char('a') && k.mods == KeyMods::NONE
+        );
+        std::assert_matches!(
+            &received[2],
+            RunnerEvent::Host(HostEvent::Key(k)) if k.code == KeyCode::Char('_') && k.mods == KeyMods::ALT
+        );
+        std::assert_matches!(
+            &received[3],
+            RunnerEvent::Host(HostEvent::Key(k)) if k.code == KeyCode::Char('b') && k.mods == KeyMods::NONE
+        );
+        std::assert_matches!(
+            &received[4],
+            RunnerEvent::Host(HostEvent::Key(k)) if k.code == KeyCode::Char('^') && k.mods == KeyMods::ALT
+        );
+        std::assert_matches!(
+            &received[5],
+            RunnerEvent::Host(HostEvent::Pointer(HostPointer {
+                kind: HostPointerKind::Down(MouseButton::Left),
+                column: 6,
+                row: 8,
+                ..
+            }))
+        );
+    }
+
+    #[test]
     fn worker_control_wake_makes_poll_immediately_ready() {
         let (terminal_reader, _terminal_writer) = UnixStream::pair().unwrap();
         let (mut wake_reader, wake_writer) = worker_wake_pipe().unwrap();
