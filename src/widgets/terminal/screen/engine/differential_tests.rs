@@ -853,6 +853,7 @@ fn replay_preserves_columns_and_empty_wrapped_continuations() {
             (4, b"abcd \r\nnext"),
             (4, b"abcdX\r\x1b[K\r\nnext\r\nlast"),
             (4, b"0\r\n1\r\nabcd\x1b[44me\x1b[0m\x1b[K"),
+            (4, b"\x1b[?1049habcdef\x1b[?7l"),
             (12, b"a\tb\tc"),
             (16, b"a\tb\x1b[4Gf"),
         ] {
@@ -873,6 +874,11 @@ fn replay_preserves_columns_and_empty_wrapped_continuations() {
                 original.render_snapshot().wrapped_rows,
                 "{kind:?} {input:?}"
             );
+            // The application's final wrap mode must also survive the repaint.
+            for screen in [&mut original, &mut restored] {
+                screen.process_bytes(b"\x1b[3;4Habc");
+            }
+            assert_eq!(text(&restored), text(&original), "{kind:?} {input:?}");
         }
     }
 }

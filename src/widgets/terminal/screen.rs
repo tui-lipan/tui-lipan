@@ -2655,7 +2655,9 @@ impl TerminalScreen {
             if !was_alt {
                 return Ok(());
             }
-            writer.write_all(b"\x1b[?1049h")?;
+            // The primary replay just restored the application's modes.
+            // Repainting soft wraps needs DECAWM until write_modes below.
+            writer.write_all(b"\x1b[?1049h\x1b[?7h")?;
             self.semantic.pointer.write_stack(writer, true)?;
             let replay = self.replay_context();
             with_engine!(&self.engine, engine => {
