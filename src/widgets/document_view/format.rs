@@ -648,13 +648,45 @@ mod tests {
             panic!("expected DocumentView");
         };
 
-        assert_eq!(dv.doc_styles.code_block_style.bg, Some(custom_bg.into()));
-        assert_eq!(dv.doc_styles.heading_styles, theme.document.heading_styles);
+        let styles = dv.doc_styles.into_styles();
+        assert_eq!(styles.code_block_style.bg, Some(custom_bg.into()));
+        assert_eq!(styles.heading_styles, theme.document.heading_styles);
         assert_eq!(
-            dv.doc_styles.code_block_header_style,
+            styles.code_block_header_style,
             theme.document.code_block_header
         );
-        assert_eq!(dv.doc_styles.file_icons, theme.file_icons);
+        assert_eq!(styles.file_icons, theme.file_icons);
+    }
+
+    #[test]
+    fn inherited_document_styles_resolve_transforms_within_each_theme_scope() {
+        fn code_style(el: &Element) -> Style {
+            let crate::core::element::ElementKind::DocumentView(dv) = &el.kind else {
+                panic!("expected DocumentView");
+            };
+            dv.doc_styles.clone().into_styles().code_block_style
+        }
+
+        let mut outer = Theme::one_dark();
+        outer.document.code_block = Style::new()
+            .bg(crate::style::Color::rgb(10, 20, 30))
+            .lighten_by(0.5);
+        let mut inner = outer.clone();
+        inner.document.code_block = Style::new().bold();
+        let doc = DocumentView::new("example");
+        let el = crate::widgets::VStack::new()
+            .child(doc.clone())
+            .child(ThemeProvider::new(inner).child(doc.clone()))
+            .child(doc);
+        let baked = apply_document_theme_carve_out(&outer, el.into());
+        let children = baked.kind.children();
+        let expected = outer.document.code_block.patch(Style::new());
+        assert_eq!(code_style(children[0]), expected);
+        assert_eq!(
+            code_style(children[1].kind.children()[0]),
+            Style::new().bold()
+        );
+        assert_eq!(code_style(children[2]), expected);
     }
 
     #[test]
@@ -674,7 +706,7 @@ mod tests {
             panic!("expected DocumentView");
         };
 
-        assert_eq!(dv.doc_styles, custom);
+        assert_eq!(*dv.doc_styles.into_styles(), custom);
     }
 
     #[test]
