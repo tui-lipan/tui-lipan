@@ -27,6 +27,7 @@
 
 use super::super::semantic::is_mouse_tracking_mode;
 use super::super::{GridStep, PRIMARY_DEVICE_ATTRIBUTES, SGR_PIXELS_MOUSE, URXVT_MOUSE};
+use super::{History, RECENT};
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::cell::Flags;
@@ -120,6 +121,7 @@ pub(super) struct LedgerTerm<'a, T: EventListener> {
     cursor_overrides: &'a mut CursorStyleOverrides,
     /// Scrollback depth actually exposed to callers.
     limit: usize,
+    history: &'a mut History,
     /// Grid capacity, always `limit + rows`.
     capacity: usize,
     evicted: usize,
@@ -146,9 +148,11 @@ impl<'a, T: EventListener> LedgerTerm<'a, T> {
         capacity: usize,
         modes: HostModes<'a>,
         cursor_overrides: &'a mut CursorStyleOverrides,
+        history: &'a mut History,
     ) -> Self {
         Self {
             inner,
+            history,
             modes,
             cursor_overrides,
             limit,
@@ -182,7 +186,11 @@ impl<'a, T: EventListener> LedgerTerm<'a, T> {
     fn settle(&mut self) {
         // Every call into Term can change the cursor, template or character sets.
         self.ascii_remaining = 0;
-        self.evicted += settle_history(self.inner, self.limit, self.capacity);
+        if self.inner.history_size() > self.limit.min(RECENT) {
+            self.evicted += self
+                .history
+                .settle(self.inner.grid_mut(), self.limit, self.capacity);
+        }
     }
 
     /// Only write within the current row. The last column belongs to Term,
@@ -236,7 +244,10 @@ impl<'a, T: EventListener> LedgerTerm<'a, T> {
     fn counting_discarded(&mut self, apply: impl FnOnce(&mut Term<T>)) {
         let history = self.inner.history_size();
         apply(self.inner);
-        self.evicted += history.saturating_sub(self.inner.history_size());
+        if history > self.inner.history_size() {
+            self.evicted += history - self.inner.history_size() + self.history.len();
+            *self.history = History::default();
+        }
         self.settle();
     }
 }
@@ -448,6 +459,7 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
         self.grid_mutated = true;
         *self.cursor_overrides = CursorStyleOverrides::default();
         *self.modes.pointer = PointerEncodings::default();
+        *self.history = History::default();
         self.inner.reset_state();
         self.reset = true;
         self.settle();
@@ -674,12 +686,14 @@ mod tests {
             let mut pointer = PointerEncodings::default();
             let responses = std::cell::RefCell::new(Vec::new());
             let mut cursor_overrides = CursorStyleOverrides::default();
+            let mut history = History::default();
             let mut ledger = LedgerTerm::new(
                 &mut wrapped,
                 10_000,
                 10_000,
                 HostModes::detached(&mut pointer, &responses),
                 &mut cursor_overrides,
+                &mut history,
             );
             wrapped_parser.advance(&mut ledger, chunk);
             assert_eq!(ledger.evicted(), 0);
@@ -715,12 +729,14 @@ mod tests {
             let mut pointer = PointerEncodings::default();
             let responses = std::cell::RefCell::new(Vec::new());
             let mut cursor_overrides = CursorStyleOverrides::default();
+            let mut history = History::default();
             let mut ledger = LedgerTerm::new(
                 &mut term,
                 3,
                 ledger_capacity(3, 2),
                 HostModes::detached(&mut pointer, &responses),
                 &mut cursor_overrides,
+                &mut history,
             );
             parser.advance(&mut ledger, format!("l{i}\r\n").as_bytes());
             total += ledger.evicted();
@@ -749,12 +765,14 @@ mod tests {
         let mut pointer = PointerEncodings::default();
         let responses = std::cell::RefCell::new(Vec::new());
         let mut cursor_overrides = CursorStyleOverrides::default();
+        let mut history = History::default();
         let mut ledger = LedgerTerm::new(
             &mut term,
             2,
             capacity,
             HostModes::detached(&mut pointer, &responses),
             &mut cursor_overrides,
+            &mut history,
         );
         parser.advance(&mut ledger, b"a\r\nb\r\nc\r\nd");
         parser.advance(&mut ledger, b"\x1b[999S");

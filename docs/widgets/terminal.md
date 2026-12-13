@@ -568,6 +568,12 @@ VT100/VT220 screen emulator. Maintains scrollback buffer. It wraps `alacritty_te
 default; with the `terminal-ghostty` feature, `TerminalScreen::with_engine` can select
 libghostty-vt instead (see [Ghostty engine](#ghostty-engine)).
 
+The default engine keeps recent rows in the editable grid. It stores older
+scrollback as text with shared styles across runs of cells, omitting trailing
+default blanks. Rows with many style changes can stay dense. Reading history
+materializes individual rows on demand. Resizes that require reflow can
+temporarily use memory proportional to the full grid, including scrollback.
+
 ```rust
 use tui_lipan::TerminalColorPalette;
 
