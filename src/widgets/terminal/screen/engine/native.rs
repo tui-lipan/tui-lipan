@@ -11,7 +11,9 @@ struct Style {
     bg: CellColor,
     underline: Option<CellColor>,
     link: Option<Rc<str>>,
-    combining: Vec<char>,
+    // Keep common emoji sequences in the shared style. Long clusters
+    // spill to the heap and still obey the per-cell retention limit.
+    combining: smallvec::SmallVec<[char; 4]>,
 }
 
 impl Default for Style {
@@ -21,7 +23,7 @@ impl Default for Style {
             bg: CellColor::BACKGROUND,
             underline: None,
             link: None,
-            combining: Vec::new(),
+            combining: smallvec::SmallVec::new(),
         }
     }
 }

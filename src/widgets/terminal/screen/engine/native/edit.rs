@@ -201,9 +201,12 @@ impl State {
         // also lets history compare otherwise identical styles cheaply.
         if cell.style.is_none() {
             let accent = &mut accents[c as usize % accents.len()];
-            if accent.as_ref().is_none_or(|s| s.combining != [c]) {
+            if accent
+                .as_ref()
+                .is_none_or(|s| s.combining.as_slice() != [c])
+            {
                 *accent = Some(Rc::new(Style {
-                    combining: vec![c],
+                    combining: smallvec::smallvec![c],
                     ..Style::default()
                 }));
             }
@@ -237,13 +240,20 @@ impl State {
             let mut fallback = None;
             if !grid.pending_wrap {
                 let cells = grid.line_mut(y);
-                for c in chars.by_ref() {
+                while let Some(c) = chars.next() {
                     let width = if c.is_ascii() {
                         1
                     } else {
-                        // Retain full live-cell segmentation for any
-                        // boundary not provable from a pair of bases.
                         if clustered && !cluster::breaks_after(&cells[head], c) {
+                            // Only a base just written in this run has its
+                            // full context available in the input slice.
+                            let consumed = text.len() - chars.as_str().len();
+                            if end > x
+                                && cluster::joins_in_place(&cells[head], c, &text[..consumed])
+                            {
+                                Self::append_mark(&mut self.accents, &mut cells[head], c);
+                                continue;
+                            }
                             fallback = Some(c);
                             break;
                         }
@@ -284,7 +294,8 @@ impl State {
                     end += width;
                 }
                 if clustered && end > x {
-                    // A following VS15 may need the preceding scalar.
+                    // A following VS15 may need the preceding scalar
+                    // when the last cell has no combining suffix.
                     self.last = Some(cells[head].c);
                 }
             } else {
