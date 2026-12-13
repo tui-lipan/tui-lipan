@@ -8,8 +8,9 @@ use std::time::Instant;
 use tui_lipan::{TerminalEngineKind, TerminalScreen};
 
 const ENGINES: &[(TerminalEngineKind, &str)] = &[
+    #[cfg(feature = "terminal")]
     (TerminalEngineKind::Alacritty, "alacritty"),
-    #[cfg(feature = "terminal-native")]
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     (TerminalEngineKind::Native, "native"),
     #[cfg(feature = "terminal-ghostty")]
     (TerminalEngineKind::Ghostty, "ghostty"),

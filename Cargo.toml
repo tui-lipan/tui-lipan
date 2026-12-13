@@ -246,7 +246,7 @@ required-features = ["big-text"]
 
 [[example]]
 name = "terminal_filetree_devtools"
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[example]]
 name = "terminal_images"
@@ -262,19 +262,19 @@ required-features = ["terminal-images"]
 
 [[example]]
 name = "terminal_search_highlight"
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[example]]
 name = "terminal_hints"
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[example]]
 name = "animated_panes"
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[example]]
 name = "terminal_copy_mode"
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[example]]
 name = "yazi"
@@ -381,17 +381,17 @@ harness = false
 [[bench]]
 name = "terminal_ingest"
 harness = false
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[bench]]
 name = "terminal_lifecycle"
 harness = false
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[bench]]
 name = "terminal_snapshot"
 harness = false
-required-features = ["terminal"]
+required-features = ["terminal-core"]
 
 [[bench]]
 name = "image_backdrop"
