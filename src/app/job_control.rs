@@ -808,7 +808,7 @@ fn set_disposition(
     }
 }
 
-#[cfg(all(test, feature = "terminal-images"))]
+#[cfg(all(test, feature = "terminal-core-images"))]
 pub(crate) fn lock_test_terminal_state() -> std::sync::MutexGuard<'static, ()> {
     tests::STATE
         .lock()
@@ -816,7 +816,7 @@ pub(crate) fn lock_test_terminal_state() -> std::sync::MutexGuard<'static, ()> {
 }
 
 // The buffered test output holds lock_test_terminal_state for its whole test.
-#[cfg(all(test, feature = "terminal-images"))]
+#[cfg(all(test, feature = "terminal-core-images"))]
 pub(crate) fn with_released_terminal(
     _state: &std::sync::MutexGuard<'static, ()>,
     test: impl FnOnce(),

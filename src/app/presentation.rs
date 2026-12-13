@@ -782,7 +782,7 @@ impl Presentation {
 
     /// Take panes' new pixels without a paint, for a host whose frame has not moved otherwise.
     /// `false` unless each pane shows its images where they were painted.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn refresh_images(
         &mut self,
         panes: &[(
@@ -826,7 +826,7 @@ impl Presentation {
     }
 
     /// The images a host would draw, and where each shows.
-    #[cfg(all(test, feature = "terminal-images"))]
+    #[cfg(all(test, feature = "terminal-core-images"))]
     pub(crate) fn scene_for_test(
         &self,
     ) -> (

@@ -99,7 +99,7 @@ pub(crate) enum Output {
     #[default]
     Normal,
     Skip,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     Force,
     #[cfg(feature = "image")]
     Underlay(Box<Cell>),

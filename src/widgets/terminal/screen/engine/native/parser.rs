@@ -22,7 +22,7 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl super::NativeEngine {
     pub(in super::super::super) fn in_osc(&self) -> bool {
         self.parser.osc.is_some()
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(s.text_lines(0, 1), ["visible"]);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn held_escape_completes_an_osc_but_can_cancels_it() {
         let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(s.text_lines(0, 1), ["ok"]);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn discarded_apc_still_terminates_the_preceding_osc() {
         let input = b"\x1b]2;title\x1b_ignored\x1b\\ok";

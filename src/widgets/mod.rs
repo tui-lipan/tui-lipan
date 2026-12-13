@@ -118,7 +118,7 @@ pub(crate) use scroll_view::utils::{
     calc_scroll_view_window, normalize_input_offset, scroll_view_scrollbar_metrics,
 };
 pub(crate) use status_bar_layout::StatusBarLayout;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) use terminal::{
     KITTY_PLACEHOLDER, composite_terminal_images, crop_for_visible_cells, image_cell_has_pixels,
     image_cell_is_opaque, image_covers_cell, kitty_diacritic, terminal_images_use_placements,
@@ -334,7 +334,7 @@ pub use terminal::{
     key_event_to_bytes, mouse_event_to_bytes, paste_sequences, rebase_selection,
     terminal_selection_text, to_viewport, viewport_row,
 };
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use terminal::{
     GraphicsMediaPolicy, GraphicsRelayPolicy, ImagePlacementIdentity, ImagePlacementKey,
     ImageSourceKey, ImageSourceRevision, TerminalImage, TerminalImageCrop, TerminalImagePlacement,
@@ -385,7 +385,7 @@ pub use terminal::{
     TerminalPresentationSubscription,
 };
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use terminal::{
     GraphicsDependency, TerminalImmutableFile, TerminalOutputClass, TerminalOutputMedia,
     TerminalOutputTransaction,

@@ -252,7 +252,7 @@ pub enum TerminalContextMenuPolicy {
 ///
 /// Independent of [`MouseEncoding`], which only says how a report is framed on the wire.
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -286,7 +286,7 @@ impl MouseMode {
 
 /// Mouse protocol encoding.
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -312,7 +312,7 @@ pub enum MouseEncoding {
 
 /// Combined mouse mode state.
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -592,7 +592,7 @@ pub fn mouse_event_to_bytes(
     }
 }
 
-#[cfg(all(test, feature = "terminal-serde"))]
+#[cfg(all(test, feature = "terminal-core-serde"))]
 mod terminal_serde_tests {
     use super::*;
 

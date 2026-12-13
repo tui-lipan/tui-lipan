@@ -194,14 +194,14 @@ impl From<f32> for EffectAmount {
 // Serialized as its resting value. A late-bound amount names a registry slot that lives in one
 // running app, so another process could not resolve it anyway, and a plain number keeps the wire
 // format what it was when transforms carried an `f32`.
-#[cfg(feature = "terminal-serde")]
+#[cfg(feature = "terminal-core-serde")]
 impl serde::Serialize for EffectAmount {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_f32(self.resting_value())
     }
 }
 
-#[cfg(feature = "terminal-serde")]
+#[cfg(feature = "terminal-core-serde")]
 impl<'de> serde::Deserialize<'de> for EffectAmount {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         f32::deserialize(deserializer).map(Self::fixed)
@@ -468,7 +468,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-serde")]
+    #[cfg(feature = "terminal-core-serde")]
     #[test]
     fn amounts_serialize_as_their_resting_number() {
         let pulse = EffectAmount::pulsing(handle(0), 0.2);

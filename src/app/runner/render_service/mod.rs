@@ -1224,7 +1224,7 @@ impl<C: Component> AppRunner<C> {
     #[cfg(test)]
     fn assert_frame_is_a_full_paint(&self) {
         let has_images = self.core.tree.iter().any(|node| match &node.kind {
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             NodeKind::Terminal(terminal) => !terminal.images.is_empty(),
             #[cfg(feature = "image")]
             NodeKind::Image(_) => true,
@@ -1335,7 +1335,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Where the images of a draw go, with every terminal that still exists.
     fn frame_images(&self) -> ImageTarget {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             let panes = self
                 .core
@@ -1346,7 +1346,7 @@ impl<C: Component> AppRunner<C> {
                 .clone()
                 .with_alive_owners(panes.map(|node| node.id).collect())
         }
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         {
             self.images.clone()
         }
@@ -2225,7 +2225,7 @@ mod tests {
     fn editable_carets_keep_their_blink_cadence_while_other_content_repaints() {
         use crate::CaretShape;
         use crate::app::runner::terminal::TerminalManager;
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         let _image_host = crate::backend::image_support::test_kitty_host((8, 16), true);
         let viewport = Rect {
             x: 0,
@@ -3472,7 +3472,7 @@ mod tests {
         assert!(runner.core.ctx.devtools_visible());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn first_host_frame_carries_titles_set_during_init() {
         use crate::prelude::*;
@@ -3556,7 +3556,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn changing_the_host_default_background_resends_unchanged_cells() {
         use crate::prelude::*;
@@ -3605,7 +3605,7 @@ mod tests {
         assert!(!second.contains("48;2;10;11;12"), "{second:?}");
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pulsing_tint_scope_keeps_trough_concrete_and_restores_default_background_when_cleared() {
         use crate::prelude::*;
@@ -3698,7 +3698,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn fg_only_pulse_non_moving_pulse_and_covering_sibling_keep_default_background() {
         use crate::prelude::*;
@@ -3780,7 +3780,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pulsing_label_effects_keep_only_overflowing_label_cells_concrete() {
         use crate::prelude::*;
@@ -3874,7 +3874,7 @@ mod tests {
         assert!(output.contains("48;2;10;11;12"), "{output:?}");
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pulsing_background_respects_covering_paint() {
         use crate::prelude::*;
@@ -4028,7 +4028,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pulsing_background_survives_overlay_compositing_at_trough() {
         use crate::prelude::*;
@@ -4111,7 +4111,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pulsing_background_tracks_animated_background_opacity() {
         use crate::prelude::*;
@@ -4206,7 +4206,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pulsing_background_resends_live_text_when_only_background_ownership_changes() {
         use crate::TextSource;
@@ -4275,7 +4275,7 @@ mod tests {
         assert!(runner.presentation.frame.as_ref().unwrap()[(0, 0)].solid_background);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn pulsing_background_in_scroll_band_disables_host_scroll() {
         use crate::prelude::*;

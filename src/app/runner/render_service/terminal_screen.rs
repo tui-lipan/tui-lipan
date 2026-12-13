@@ -65,11 +65,11 @@ impl Screen for Terminal {
         runner: &mut AppRunner<C>,
         refresh: &LiveTerminalRefresh,
     ) -> Result<bool> {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             runner.try_present_terminal_graphics(self, refresh)
         }
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         {
             let _ = (runner, refresh);
             Ok(false)
@@ -214,7 +214,7 @@ impl<C: Component> AppRunner<C> {
                     trail.draw(f, ctx, &cursor_position, false);
                 }) {
                     Ok(_) => {}
-                    #[cfg(feature = "terminal-images")]
+                    #[cfg(feature = "terminal-core-images")]
                     Err(error)
                         if crate::render::renderers::image::native_source_unavailable(&error) =>
                     {
@@ -274,7 +274,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "terminal-core")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         if self.host_frame_presented {
             self.graphics_plan_epoch = Some(self.graphics_presentation_epochs(frame_area));
             self.native_terminal_plans = terminal.backend().native_plan_owners();
@@ -332,7 +332,7 @@ impl<C: Component> AppRunner<C> {
         let _ = released;
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn try_present_terminal_graphics(
         &mut self,
         terminal: &mut Terminal,
@@ -384,7 +384,7 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn presented_graphics_tokens(
         &self,
         terminal: &Terminal,
