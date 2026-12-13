@@ -650,6 +650,18 @@ measurement loop. An empty disabled store skips the status scanner, while a disa
 with records still observes prompt and reset lifecycle events. Report enabled overhead against
 the empty disabled case from the same revision and run.
 
+### Unix PTY reads
+
+Run `cargo bench --bench terminal_pty --features terminal-rust` on Unix.
+The child writes a three-byte echo per key. Compare a single key with eight
+keys in one write and in eight separate writes. The percentiles measure
+the time from the first input write to the reader callback for the final
+echo. They exclude screen updates and drawing. The other cases send two
+million short lines through newline expansion and 64 MiB without newlines.
+Compare throughput, output events, parent process CPU and voluntary context
+switches alongside latency. A context switch may reflect other waits in the
+process. Repeat runs on the same cores before drawing conclusions.
+
 ### Terminal history and replay
 
 `terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
