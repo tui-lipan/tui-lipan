@@ -83,7 +83,7 @@ unicode-segmentation = "1.10"
 undo = { version = "0.52", default-features = false, features = ["alloc"] }
 web-time = "1.1"
 
-nucleo = "0.5.0"
+nucleo-matcher = "0.3.1"
 regex-lite = { version = "0.1", optional = true }
 
 rustc-hash = "2"
@@ -158,7 +158,7 @@ windows-sys = { version = "0.61", features = ["Win32_System_Console"], optional 
 # Opt-in libghostty-vt engine for `TerminalScreen`; needs Zig 0.17 to build. See
 # crates/ghostty-vt-sys/build.rs. Native only: terminal features do not build for wasm32 (see lib.rs).
 ghostty-vt-sys = { package = "tui-lipan-ghostty-vt-sys", version = "0.3.2", path = "crates/ghostty-vt-sys", optional = true }
-syntect = { version = "5.2", optional = true, default-features = false, features = ["default-onig"] }
+syntect = { version = "5.2", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-onig"] }
 two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-onig"] }
 crossterm = "0.29"
 libc = "0.2"
@@ -173,7 +173,7 @@ signal-hook = "0.3"
 wl-clipboard-rs = { version = "0.9.3", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-syntect = { version = "5.2", optional = true, default-features = false, features = ["default-fancy"] }
+syntect = { version = "5.2", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-fancy"] }
 two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-fancy"] }
 
 # ─── Features ────────────────────────────────────────────────────────────────

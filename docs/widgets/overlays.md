@@ -523,7 +523,7 @@ and clips the content while neighboring sections move.
 
 ## SearchPalette
 
-Fuzzy search widget powered by `nucleo`. Composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for the `Fuzzy` (default) and `Hybrid` matching strategies.
+Fuzzy search widget powered by `nucleo-matcher`. Composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for the `Fuzzy` (default) and `Hybrid` matching strategies.
 
 SearchPalette is **not** an overlay by itself - wrap it in `Modal` for the classic command-palette experience, or embed it inline in a `Frame`, sidebar, or any other container.
 
@@ -895,12 +895,12 @@ a match that respects word boundaries: `tabs` lists `Sidebar tabs` above
 | `normalization` | `Normalization` | Unicode normalization (default: `Smart`) |
 
 > Matching uses synchronous updates for lists up to `sync_match_limit`
-> items and off-thread `nucleo` searches for larger lists; items do not need
+> items and off-thread `nucleo-matcher` searches for larger lists; items do not need
 > `Send`/`Sync`.
 
 #### `SearchMatchMode`
 
-- **`Fuzzy`** (default) - plain `nucleo` fuzzy matching. Label matches keep a
+- **`Fuzzy`** (default) - plain `nucleo-matcher` fuzzy matching. Label matches keep a
   ranking bonus over synonym-only alias hits; description text (left and
   right) adds to the score.
 - **`Hybrid`** - evaluates exact, prefix, word-prefix, substring, and fuzzy
