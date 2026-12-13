@@ -168,7 +168,7 @@ fn cell_layout(
                 x = x.saturating_add(1);
                 continue;
             };
-            let cell_span = cell.span_at(x, width);
+            let cell_span = cell.span(cells.get(idx + 1).filter(|_| x + 1 < width));
             layout.push((
                 idx,
                 x,

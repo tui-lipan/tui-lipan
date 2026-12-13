@@ -252,6 +252,13 @@ assert_eq!(frame.height, 10);
 | `to_png(&PngOptions)` | `Result<Vec<u8>>` | PNG bytes with font-backed or bitmap rendering (`ui-snapshot-png`) |
 | `visible_image_underlays()` | `Vec<Vec<Option<CapturedCell>>>` | PNG-required original cells, one row-major array per image (`ui-snapshot-png`) |
 
+ANSI exports, row runs and PNG rendering follow the captured columns. An empty
+symbol marks a continuation. UI captures also use a space after fixed-width CJK
+characters. A real space after a one-column emoji keeps its own style, even when
+a variation selector makes the emoji look two columns wide to Unicode width
+calculations. Full and incremental ANSI repaints apply the glyph's background
+to both captured columns even when the receiving terminal draws it in one.
+
 `CapturedFrame::images` holds the pixel images drawn with the cells, such as a terminal pane's Kitty
 graphics. Each `CapturedImage` has its RGBA pixels, the `area` it covers, `z_index`, and per-cell
 `visible` flags (`shows(x, y)`). An opaque image or later UI surface hides lower images; translucent

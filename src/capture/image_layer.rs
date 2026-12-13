@@ -259,7 +259,7 @@ impl CapturedImage {
                 if image.z_index < 0 {
                     let x = (offset % usize::from(frame_width)) as u16;
                     preserve_text[offset] = original.symbol != " "
-                        || (x > 0 && cells[offset - 1].span_at(x - 1, frame_width) > 1);
+                        || (x > 0 && cells[offset - 1].span(Some(original)) > 1);
                 }
             }
         }
