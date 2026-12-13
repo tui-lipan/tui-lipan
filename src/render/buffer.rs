@@ -574,7 +574,15 @@ impl Buffer {
     ) {
         let glyph = Glyph::new(symbol);
         let width = glyph_width(symbol).max(1);
-        for pos in positions {
+        for pos @ (x, y) in positions {
+            // A border can cross an existing glyph on either side. Keep the
+            // precomputed symbol on the common single-column path.
+            if self[pos].width() != 1 {
+                self.clear_crossing(x, y);
+                if x + 1 < self.area.right() {
+                    self.clear_crossing(x + 1, y);
+                }
+            }
             let cell = self[pos].set_glyph(glyph.clone(), width);
             if let Some(color) = fg {
                 cell.fg = color;

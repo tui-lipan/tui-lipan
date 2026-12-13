@@ -1475,7 +1475,7 @@ impl CaretPalette {
 
 /// Custom glyphs for borders.
 ///
-/// Mirrors `crate::render::symbols::border::Set`.
+/// Each edge or corner occupies one column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BorderGlyphs {
     /// Top left corner.

@@ -256,6 +256,19 @@ mod tests {
     use crate::render::text::Span;
 
     #[test]
+    fn overlay_border_replaces_a_wide_glyph_crossing_its_left_edge() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 4, 1));
+        Paragraph::new("界ab").render(buf.area, &mut buf);
+        Block::default()
+            .borders(Borders::LEFT, BorderStyle::Plain)
+            .render(Rect::new(1, 0, 3, 1), &mut buf);
+        buf.normalize(buf.area);
+
+        let line: String = (0..4).map(|x| buf[(x, 0)].symbol()).collect();
+        assert_eq!(line, " │ab");
+    }
+
+    #[test]
     fn voiced_kana_leave_room_for_the_following_character() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
         Paragraph::new("ﾊﾞX").render(buf.area, &mut buf);
