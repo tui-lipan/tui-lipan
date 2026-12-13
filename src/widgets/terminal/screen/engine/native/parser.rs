@@ -237,4 +237,84 @@ mod tests {
             [format!("a{}b", "\u{301}".repeat(1024))]
         );
     }
+
+    /// A PTY may split an unfinished UTF-8 scalar or control string anywhere. Mix
+    /// real commands with arbitrary bytes, then force a reply and reflow the result.
+    /// Seeds 810 and 15996 used to change REP's operand on a fragmented C1 control.
+    #[test]
+    fn malformed_native_streams_are_chunk_invariant() {
+        const TOKENS: &[&[u8]] = &[
+            b"\x1b[99999999999;",
+            b"\x1b[",
+            b"\x1bP$q",
+            b"\x1b]4;1;?",
+            b"\x1b]2;",
+            b"\x1b\\",
+            b"\x1b[?2027h",
+            b"\x1b[0m",
+            b"\x1b[?1049h",
+            b"\x1b[?2026h",
+            b"\x1bc",
+            b"\x1b]52;c;",
+            b"\x07",
+            b"\x18",
+            b"\x1a",
+            "中".as_bytes(),
+            "👩‍💻".as_bytes(),
+            b"\x1b[155b",
+        ];
+        let count = std::env::var("TUI_LIPAN_VT_STRESS_SEEDS").map_or(256, |n| {
+            n.parse::<u64>().expect("expected an unsigned seed count")
+        });
+        for seed in [810, 15996].into_iter().chain(1..=count) {
+            let mut r = seed;
+            let mut next = || {
+                r ^= r << 13;
+                r ^= r >> 7;
+                r ^= r << 17;
+                r
+            };
+            let mut data = Vec::new();
+            for _ in 0..1 + next() % 48 {
+                let x = next();
+                if x.is_multiple_of(4) {
+                    data.extend_from_slice(TOKENS[(next() % TOKENS.len() as u64) as usize]);
+                } else {
+                    data.push((x >> 8) as u8);
+                }
+            }
+            let observe = |chunk| {
+                let mut screen = TerminalScreen::with_engine(
+                    TerminalEngineKind::Native,
+                    1 + ((seed / 5) % 6) as u16,
+                    1 + (seed % 17) as u16,
+                    20,
+                );
+                for part in data.chunks(chunk) {
+                    screen.process_bytes(part);
+                }
+                screen.process_bytes(b"\x1b\\\x1b[?2026l\x1b[6nZ");
+                let frame = screen.capture_frame();
+                let wraps = screen.render_snapshot().wrapped_rows;
+                let history = screen.text_lines(0, screen.total_text_lines());
+                screen.resize(4, 3);
+                screen.resize(1, 1);
+                (
+                    frame,
+                    wraps,
+                    history,
+                    screen.title(),
+                    screen.drain_responses(),
+                    screen.drain_clipboard_events(),
+                    screen.export_replay_bytes(),
+                )
+            };
+            let chunk = 1 + (seed % 9) as usize;
+            assert_eq!(
+                observe(chunk),
+                observe(usize::MAX),
+                "seed={seed} chunk={chunk} bytes={data:02x?}"
+            );
+        }
+    }
 }
