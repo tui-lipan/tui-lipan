@@ -368,7 +368,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         }
     }
     fn terminated(&self) -> bool {
-        self.state.sync
+        (self.stop_at_sync && self.state.sync) || self.state.dcs.has_pending()
     }
 
     fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {

@@ -95,6 +95,22 @@ fn dcs_queries_are_split_invariant_and_drop_aborted_sequences() {
         assert!(replies(&mut screen, std::slice::from_ref(byte)).is_empty());
     }
 
+    // vte emits no intermediate dispatch for these aborted strings.
+    for bytes in [
+        &b"\x1bP$qm\x1b\x1b\\"[..],
+        b"\x1bP$qm\x1b_foo\x1b\\",
+        b"\x1bP$qm\x1b[1\x1b\\",
+        b"\x1bP$qm\x9c\x1b\\",
+        b"\x1b[?2026h\x1bP$qm\x1b^ignored\x1b\\\x1b[?2026l",
+    ] {
+        for cut in 0..=bytes.len() {
+            let mut s = native_screen(6, 20);
+            s.process_bytes(&bytes[..cut]);
+            s.process_bytes(&bytes[cut..]);
+            assert!(s.drain_responses().is_empty(), "{bytes:?} split at {cut}");
+        }
+    }
+
     // Valid DECRQSS and XTGETTCAP must produce identical replies for every single-byte cut.
     let stream = b"\x1b[0;4:3m\x1bP$qm\x1b\\\x1bP$q q\x1b\\\x1bP+q524742;4d73\x1b\\";
     let mut whole_screen = native_screen(6, 20);

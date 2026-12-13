@@ -270,6 +270,7 @@ struct Dispatch<'a, O> {
     observer: &'a mut O,
     total: GridStep,
     ascii: [u8; 128],
+    stop_at_sync: bool,
     len: usize,
 }
 
@@ -330,6 +331,7 @@ impl NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
+            stop_at_sync: true,
             len: 0,
         };
         // A printable prefix alone does not establish parser state (we
@@ -424,6 +426,7 @@ impl TerminalEngine for NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
+            stop_at_sync: true,
             len: 0,
         };
         self.parser.advance(&mut d, &self.held);

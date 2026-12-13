@@ -1,6 +1,7 @@
 //! Bound vte's growable OSC buffer even when a child never ends the string.
 //! Leave decoding to vte. Only split at an OSC opener, a terminator or the limit.
-use vte::{Parser, Perform};
+use super::{Dispatch, EngineObserver};
+use vte::Parser;
 
 const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
 
@@ -22,17 +23,39 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
 }
 
 impl BoundedParser {
-    pub(super) fn advance_until_terminated(&mut self, p: &mut impl Perform, input: &[u8]) -> usize {
+    pub(super) fn advance_until_terminated(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        input: &[u8],
+    ) -> usize {
         self.feed(p, input, true)
     }
 
-    pub(super) fn advance(&mut self, p: &mut impl Perform, input: &[u8]) {
+    pub(super) fn advance(&mut self, p: &mut Dispatch<'_, impl EngineObserver>, input: &[u8]) {
         self.feed(p, input, false);
     }
 
-    fn feed(&mut self, p: &mut impl Perform, input: &[u8], stop: bool) -> usize {
+    fn feed(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        input: &[u8],
+        stop: bool,
+    ) -> usize {
+        p.stop_at_sync = stop;
         let mut bytes = input;
         while !bytes.is_empty() {
+            // unhook() does not identify the byte that terminated DCS. A
+            // later APC or CSI can hide intervening bytes from Perform.
+            // Only a backslash immediately following ESC completes a query.
+            if p.state.dcs.has_pending() {
+                if bytes[0] == b'\\' {
+                    self.vt.advance(p, &bytes[..1]);
+                    self.escape = false;
+                    bytes = &bytes[1..];
+                    continue;
+                }
+                p.state.dcs.cancel_pending();
+            }
             if let Some(len) = self.osc {
                 let body = bytes
                     .iter()
@@ -69,14 +92,15 @@ impl BoundedParser {
             let opener =
                 memchr::memchr_iter(b']', bytes).find(|&at| escaped(&bytes[..at], self.escape));
             let part = &bytes[..opener.map_or(bytes.len(), |at| at + 1)];
-            let n = if stop {
-                self.vt.advance_until_terminated(p, part)
-            } else {
-                self.vt.advance(p, part);
-                part.len()
-            };
+            let n = self.vt.advance_until_terminated(p, part);
             self.escape = escaped(&part[..n], self.escape);
             bytes = &bytes[n..];
+            if p.state.dcs.has_pending() {
+                if part[..n].last() != Some(&0x1b) {
+                    p.state.dcs.cancel_pending();
+                }
+                continue;
+            }
             if n < part.len() {
                 break;
             }
