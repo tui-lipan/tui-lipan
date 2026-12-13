@@ -15,6 +15,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[cfg(all(test, feature = "terminal-rust", any(unix, windows)))]
+mod native_tests;
 #[cfg(all(windows, test))]
 mod windows_tests;
 
