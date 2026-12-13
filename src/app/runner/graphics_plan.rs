@@ -1,7 +1,7 @@
 //! Dependencies of the cached native presentation plan. Compare complete geometry values so a
 //! layout animation cannot reuse a plan merely because reconciliation kept the same node IDs.
 use crate::app::AppRunner;
-use crate::backend::ratatui_backend::image_support;
+use crate::backend::image_support;
 use crate::core::component::Component;
 use crate::core::element::Key;
 use crate::core::node::NodeId;
@@ -14,14 +14,14 @@ pub(super) struct GraphicsPresentationEpochs {
     overlay_composition: Vec<(NodeId, Rect, Vec<Key>)>,
     backdrop_effects: (u64, u64, u64),
     host_cell_geometry: Option<(u16, u16)>,
-    host_capability: (ratatui_image::picker::ProtocolType, bool),
-    frame_area: ratatui::layout::Rect,
+    host_capability: (crate::widgets::ImageProtocol, bool),
+    frame_area: crate::render::layout::Rect,
 }
 
 impl<C: Component + 'static> AppRunner<C> {
     pub(super) fn graphics_presentation_epochs(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> GraphicsPresentationEpochs {
         let env = self.core.ctx.env();
         GraphicsPresentationEpochs {
@@ -47,7 +47,7 @@ impl<C: Component + 'static> AppRunner<C> {
             ),
             host_cell_geometry: image_support::measured_host_cell_size(),
             host_capability: (
-                image_support::picker_snapshot().protocol_type(),
+                image_support::capabilities().protocol,
                 image_support::image_rendering_suspended(),
             ),
             frame_area,

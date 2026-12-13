@@ -17,7 +17,6 @@ pub use event::{
     HostSemanticActionKind, HostSize, Preedit, ScrollDelta, SemanticScrollDirection,
 };
 pub use font::{WindowFont, WindowZoom};
-pub(crate) use frame::cell_width;
 pub use frame::{
     BackdropChannels, BackdropTransform, CellGrid, CellRef, CellRow, Cursor, Damage, Hyperlink,
     PixelPoint, PixelRect, PixelSize, PresentOutcome, PresentationFrame, RowDamage, Surface,

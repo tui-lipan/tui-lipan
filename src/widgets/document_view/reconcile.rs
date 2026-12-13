@@ -125,9 +125,9 @@ use super::layout::{
     ParentIntegrated, measure_document_view_constrained_with, measure_document_view_with,
     standalone_scrollbar_cols,
 };
-use super::node::DocumentViewNode;
 #[cfg(feature = "diff-view")]
 use super::node::source_visual_heights;
+use super::node::{DocumentViewNode, VisualCacheKey};
 use super::planner::{
     apply_visual_plan_to_node, auto_height_for_visual_plan, build_document_visual_plan,
     should_use_visual_auto_height, viewport_height_for_visual_plan,
@@ -202,8 +202,10 @@ pub fn reconcile_document_view(
 
     let (nat_w, nat_h) = if matches!(dv.resolved_height(), crate::style::Length::Auto) {
         measure_document_view_constrained_with(dv, Some(rect.w), parent_integrated)
-    } else {
+    } else if matches!(dv.width, crate::style::Length::Auto) {
         measure_document_view_with(dv, parent_integrated)
+    } else {
+        (rect.w, rect.h)
     };
     let available_h = rect.h;
     let mut rect = resolve_rect_with_auto(
@@ -214,13 +216,6 @@ pub fn reconcile_document_view(
         nat_w,
         nat_h,
     );
-
-    // Content hash for cache invalidation.
-    let value_hash = {
-        let mut h = FxHasher::default();
-        dv.value.hash(&mut h);
-        h.finish()
-    };
 
     // Extract old state from an existing node, or from a keyed ScrollView row
     // that was virtualized out of the node tree and is now visible again.
@@ -303,27 +298,10 @@ pub fn reconcile_document_view(
         )
     };
 
-    let content_changed = old_content_hash != 0 && value_hash != old_content_hash;
-    #[cfg(feature = "diff-view")]
-    let scroll_anchor_source_line = if dv.diff_context_separator_click.is_some()
-        && content_changed
-        && dv.scroll_offset.is_none()
-        && dv.scroll_to_source_line.is_none()
-    {
-        old_visual_cache.source_line_map.get(old_offset).copied()
-    } else {
-        None
-    };
-    #[cfg(not(feature = "diff-view"))]
-    let scroll_anchor_source_line: Option<usize> = None;
-    #[cfg(not(feature = "diff-view"))]
-    let _ = content_changed;
-
     // Build the new node.
     let mut dv_node = DocumentViewNode::from(dv.clone());
     dv_node.parent_integrated_v = parent_integrated.v;
     dv_node.parent_integrated_h = parent_integrated.h;
-    dv_node.content_hash = value_hash;
     dv_node.format_cache = old_format_cache;
     dv_node.visual_cache = old_visual_cache;
     dv_node.smooth_scroll = old_smooth_scroll;
@@ -343,6 +321,27 @@ pub fn reconcile_document_view(
         &dv_node.doc_styles,
     );
 
+    dv_node.content_hash = dv_node.format_cache.key.map_or(0, |key| key.value_hash);
+    let content_changed = old_content_hash != 0 && dv_node.content_hash != old_content_hash;
+    #[cfg(feature = "diff-view")]
+    let scroll_anchor_source_line = if dv.diff_context_separator_click.is_some()
+        && content_changed
+        && dv.scroll_offset.is_none()
+        && dv.scroll_to_source_line.is_none()
+    {
+        dv_node
+            .visual_cache
+            .source_line_map
+            .get(old_offset)
+            .copied()
+    } else {
+        None
+    };
+    #[cfg(not(feature = "diff-view"))]
+    let scroll_anchor_source_line: Option<usize> = None;
+    #[cfg(not(feature = "diff-view"))]
+    let _ = content_changed;
+
     // ── Compute inner dimensions (accounting for border + padding) ──────
     let inner = rect.inner(dv_node.border, dv_node.padding);
 
@@ -354,54 +353,32 @@ pub fn reconcile_document_view(
     );
 
     // ── Visual cache lookup ─────────────────────────────────────────────
-    // Skip the (expensive) planner when the inputs that affect visual-line
-    // output haven't changed. Keyed on content hash (`value_hash`, already
-    // computed above) rather than Arc pointer identity, because callers
-    // routinely rebuild Arc<str> content each frame from formatted strings
-    // even when bytes are identical. Split-wrap DiffView panes include the
-    // current dual-pass state in the key; Visual line-numbering still rebuilds
-    // because it re-flattens once the gutter width is known.
+    // Key the planner's inputs, not its predicted content width. A visual
+    // line count can grow the gutter and require a second pass. Both passes
+    // are deterministic for the same formatted document and layout inputs.
     #[cfg(feature = "diff-view")]
     let split_wrap_hash = split_wrap_visual_cache_hash(&dv_node);
     #[cfg(not(feature = "diff-view"))]
-    let split_wrap_hash = 0_u64;
-    // Visual line-number mode re-flattens once the gutter width is known,
-    // creating a chicken-and-egg with the cache key — but only when line
-    // numbers are actually rendered. When they're off the mode is inert.
-    let visual_line_number_active = dv_node.line_numbers
-        && matches!(
-            dv_node.line_number_mode,
-            super::DocumentLineNumberMode::Visual
-        );
-    #[cfg(feature = "diff-view")]
-    let split_wrap_cache_ready = split_wrap_hash.is_some();
-    #[cfg(not(feature = "diff-view"))]
-    let split_wrap_cache_ready = true;
-    let cache_eligible = split_wrap_cache_ready && !visual_line_number_active;
-    let visual_key = if cache_eligible {
-        let source_line_count = dv_node.value.split('\n').count().max(1);
-        let gutter = super::layout::resolved_gutter_base_width(
-            source_line_count,
-            dv_node.line_numbers,
-            dv_node.min_line_number_width,
-            dv_node.line_number_separator,
-            dv_node.line_number_content_gap,
-            dv_node.gutter_col_width,
-        );
-        let total_gutter = super::layout::gutter_total_width(gutter, dv_node.gutter_gap);
-        let static_content_w =
-            super::layout::content_width_from_inner(inner.w, total_gutter, scrollbar_cols);
-        let value_id = value_hash;
-        let formatter_hash = formatter.cache_key();
-        #[cfg(feature = "syntax-syntect")]
-        let syntax_strategy_hash = dv_node
-            .code_syntax_strategy
-            .as_deref()
-            .map_or(0, crate::widgets::TextAreaColorStrategy::cache_key);
-        #[cfg(not(feature = "syntax-syntect"))]
-        let syntax_strategy_hash = 0_u64;
-        let table_and_styles_hash = {
+    let split_wrap_hash = Some(0_u64);
+    let visual_key = if let (Some(format), Some(split_wrap_hash)) =
+        (dv_node.format_cache.key, split_wrap_hash)
+    {
+        let layout_hash = {
             let mut h = FxHasher::default();
+            #[cfg(feature = "syntax-syntect")]
+            dv_node
+                .code_syntax_strategy
+                .as_deref()
+                .map(crate::widgets::TextAreaColorStrategy::cache_key)
+                .hash(&mut h);
+            dv_node.wrap.hash(&mut h);
+            dv_node.line_numbers.hash(&mut h);
+            dv_node.line_number_mode.hash(&mut h);
+            dv_node.min_line_number_width.hash(&mut h);
+            dv_node.line_number_separator.hash(&mut h);
+            dv_node.line_number_content_gap.hash(&mut h);
+            dv_node.gutter_col_width.hash(&mut h);
+            dv_node.gutter_gap.hash(&mut h);
             dv_node.table_wrap.hash(&mut h);
             dv_node.table_width_mode.hash(&mut h);
             dv_node.table_outer_frame.hash(&mut h);
@@ -413,42 +390,15 @@ pub fn reconcile_document_view(
             dv_node.code_block_padding.hash(&mut h);
             dv_node.code_block_header.hash(&mut h);
             dv_node.code_block_inset.hash(&mut h);
-            dv_node.doc_styles.heading_styles.hash(&mut h);
-            dv_node.doc_styles.code_inline_style.hash(&mut h);
-            dv_node.doc_styles.code_block_style.hash(&mut h);
-            dv_node.doc_styles.code_block_header_style.hash(&mut h);
-            dv_node.doc_styles.emphasis_style.hash(&mut h);
-            dv_node.doc_styles.strong_style.hash(&mut h);
-            dv_node.doc_styles.strikethrough_style.hash(&mut h);
-            dv_node.doc_styles.link_style.hash(&mut h);
-            dv_node.doc_styles.blockquote_bar_style.hash(&mut h);
-            dv_node.doc_styles.table_border_style.hash(&mut h);
-            dv_node.doc_styles.table_header_style.hash(&mut h);
-            dv_node.doc_styles.hr_style.hash(&mut h);
-            dv_node.doc_styles.list_item_style.hash(&mut h);
-            dv_node.doc_styles.list_enumeration_style.hash(&mut h);
-            dv_node.doc_styles.diagram_node_fill_style.hash(&mut h);
-            dv_node.doc_styles.diagram_node_border_style.hash(&mut h);
-            dv_node.doc_styles.diagram_node_label_style.hash(&mut h);
-            dv_node.doc_styles.diagram_edge_style.hash(&mut h);
-            dv_node.doc_styles.diagram_muted_style.hash(&mut h);
-            dv_node.doc_styles.diff_palette.hash(&mut h);
-            dv_node.doc_styles.file_icons.hash(&mut h);
             h.finish()
         };
-        #[cfg(feature = "diff-view")]
-        let split_wrap_hash_value = split_wrap_hash.unwrap_or(0);
-        #[cfg(not(feature = "diff-view"))]
-        let split_wrap_hash_value = split_wrap_hash;
-        Some((
-            value_id,
-            formatter_hash,
-            syntax_strategy_hash,
-            static_content_w,
-            dv_node.wrap,
-            table_and_styles_hash,
-            split_wrap_hash_value,
-        ))
+        Some(VisualCacheKey {
+            format,
+            inner_width: inner.w,
+            scrollbar_cols,
+            layout_hash,
+            split_wrap_hash,
+        })
     } else {
         dv_node.visual_cache.key = None;
         increment_visual_cache_counter(&VISUAL_CACHE_INELIGIBLE);
@@ -467,7 +417,7 @@ pub fn reconcile_document_view(
         dv_node.max_line_width = dv_node.visual_cache.max_line_width;
         #[cfg(feature = "diff-view")]
         record_split_wrap_pass1_cache_hit(&dv_node);
-        key.3
+        dv_node.visual_cache.content_width
     } else {
         if let Some(key) = visual_key {
             increment_visual_cache_counter(&VISUAL_CACHE_MISSES);
@@ -1109,6 +1059,35 @@ mod tests {
             node.visual_cache.key, first_key,
             "second reconcile with identical inputs must reuse the cached key"
         );
+    }
+
+    #[test]
+    fn visual_line_numbers_reuse_the_final_wrap_after_gutter_growth() {
+        let mut tree = NodeTree::new();
+        let hits = super::visual_cache_hits();
+        // Nine columns initially fit ten rows. The extra digit leaves eight
+        // columns, so the narrow viewport actually needs twelve rows.
+        for (width, gap, expected_rows) in [(12, 0, 12), (16, 0, 7), (12, 0, 12), (12, 1, 13)] {
+            let root = DocumentView::new("x".repeat(90))
+                .line_numbers(true)
+                .line_number_content_gap(gap)
+                .scrollbar(false)
+                .into();
+            let viewport = Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: 20,
+            };
+            LayoutEngine::reconcile_with_focus(&mut tree, &root, viewport, None);
+            let node = document_node(&tree, tree.root);
+            assert_eq!(node.total_visual_lines, expected_rows);
+            assert_eq!(
+                node.visual_cache.line_lengths[0],
+                90usize.div_ceil(expected_rows)
+            );
+        }
+        assert_eq!(super::visual_cache_hits(), hits + 1);
     }
 
     #[cfg(feature = "diff-view")]

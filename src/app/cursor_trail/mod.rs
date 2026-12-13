@@ -19,8 +19,8 @@ mod raster;
 
 use std::time::Duration;
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Position;
+use crate::render::buffer::Buffer;
+use crate::render::layout::Position;
 use web_time::Instant;
 
 use crate::CaretShape;
@@ -1204,7 +1204,7 @@ impl CursorTrailFrame {
             .or_else(|| {
                 let target = self.smear.as_ref()?.target;
                 buffer.cell(target).and_then(|cell| match cell.fg {
-                    ratatui::style::Color::Rgb(r, g, b) => Some(Color::Rgb(r, g, b)),
+                    crate::render::style::Color::Rgb(r, g, b) => Some(Color::Rgb(r, g, b)),
                     _ => None,
                 })
             })
@@ -1228,7 +1228,7 @@ impl CursorTrailFrame {
             particles::paint(
                 &self.sparks,
                 buffer,
-                crate::backend::ratatui_backend::common::to_ratatui_color(color),
+                crate::render::common::to_cell_color(color),
                 smear.as_ref(),
                 self.caret,
                 host_bg,
@@ -1244,8 +1244,8 @@ impl CursorTrailFrame {
 mod tests {
     use super::*;
     use crate::core::event::MouseButton;
-    use ratatui::layout::Rect;
-    use ratatui::style::Color as RColor;
+    use crate::render::layout::Rect;
+    use crate::render::style::Color as RColor;
 
     const RED: (u8, u8, u8) = (255, 0, 0);
     const LANDING_QUIET: Duration = CursorTrailSettle::SHELL.quiet;
@@ -2391,7 +2391,7 @@ mod tests {
         let frame = state.frame(tint).expect("running");
         assert!(!frame.hides_caret());
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
             cell.set_symbol("x");
         }
@@ -2474,7 +2474,7 @@ mod tests {
         };
         frame.paint(&mut buffer, Some(host));
         assert!(
-            buffer.content.iter().any(
+            buffer.as_slice().iter().any(
                 |cell| cell.bg == RColor::Rgb(9, 99, 199) || cell.fg == RColor::Rgb(9, 99, 199)
             ),
             "painted in the host's cursor color"

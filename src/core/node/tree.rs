@@ -987,6 +987,7 @@ impl NodeTree {
 
     /// Returns `true` if any ancestor of `id` is an [`AnimatedNode`] currently running a position
     /// or size motion transition.
+    #[cfg(feature = "terminal")]
     pub(crate) fn has_animating_motion_ancestor(&self, id: NodeId) -> bool {
         let mut cur = self.is_valid(id).then(|| self.node(id).parent).flatten();
         while let Some(anc_id) = cur {

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "src/widget_manifest.rs"
 ELEMENT = ROOT / "src/core/element.rs"
 NODE_KIND = ROOT / "src/core/node/kind.rs"
-RENDER = ROOT / "src/backend/ratatui_backend/render/mod.rs"
+RENDER = ROOT / "src/render/tree/mod.rs"
 
 ELEMENT_ONLY_CATEGORY = "element_only_const_auto"
 

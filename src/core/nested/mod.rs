@@ -970,6 +970,11 @@ impl ComponentRegistry {
         viewport: Rect,
     ) -> Element {
         host.begin_render();
+        if !expansion::needs_expansion(&root) {
+            // The previous tree may still own slots that have to leave this host.
+            host.finish_render();
+            return root;
+        }
 
         let mut path = vec![PathSegment {
             tag: ContainerTag::Root,
@@ -1348,15 +1353,18 @@ impl ComponentRegistry {
             }
         }
 
-        let old_ids = host.prev_ids(path);
-        let plan = reuse_plan(
-            old_ids,
-            &specs,
-            |id| self.arena.get(*id).key.clone(),
-            |spec| spec.key.clone(),
-            |id| self.is_valid(*id),
-            |id, spec| self.arena.get(*id).type_id == spec.type_id,
-        );
+        let plan = if specs.is_empty() {
+            Vec::new()
+        } else {
+            reuse_plan(
+                host.prev_ids(path),
+                &specs,
+                |id| self.arena.get(*id).key.clone(),
+                |spec| spec.key.clone(),
+                |id| self.is_valid(*id),
+                |id, spec| self.arena.get(*id).type_id == spec.type_id,
+            )
+        };
         let mut plan_cursor = 0usize;
 
         let mut next_ids: Vec<ComponentId> = Vec::with_capacity(specs.len());
@@ -1493,7 +1501,11 @@ impl ComponentRegistry {
             }
         }
 
-        host.set_next_ids(path, next_ids);
+        // An absent path already means no components. finish_render retires
+        // old slots, including those replaced with ordinary widgets.
+        if !next_ids.is_empty() {
+            host.set_next_ids(path, next_ids);
+        }
         out
     }
 
@@ -1554,9 +1566,6 @@ impl ComponentRegistry {
             pointer_shape,
             host_drag,
         };
-        // A non-component child claims no slot, so this container's slot list is empty - the same
-        // thing `expand_children` records when its `specs` come out empty.
-        host.set_next_ids(path, Vec::new());
         self.expand_element(
             host,
             path,

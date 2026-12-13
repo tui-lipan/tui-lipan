@@ -33,7 +33,7 @@ use tui_lipan::terminal_handoff::{
 | `suspend_for_external_process(surface_mode)` | Pause the fullscreen stdin reader (when applicable), leave interactive terminal state so the child can use the TTY. |
 | `resume_after_external_process(surface_mode, mouse_enabled)` | Restore raw mode, alternate screen (if not inline), mouse capture if it was enabled, resume the reader, and **request a host redraw** on the next frame. |
 
-The framework consumes that request on the next tick: it promotes the frame to a **full** render, invalidates Ratatui's previous frame in memory, and drops incremental scroll snapshots so the UI matches the TTY again. Retained native graphics and the application title are restored as part of that frame. The next complete frame is emitted through the normal draw path without first flushing a cleared terminal. You can still call [`Context::request_full_repaint()`](components.md#context-methods) for other cases where the host display may be stale.
+The framework consumes that request on the next tick: it promotes the frame to a **full** render, invalidates the terminal output baseline, and drops incremental scroll snapshots so the UI matches the TTY again. Retained native graphics and the application title are restored as part of that frame. The next complete frame is emitted through the normal draw path without first flushing a cleared terminal. You can still call [`Context::request_full_repaint()`](components.md#context-methods) for other cases where the host display may be stale.
 
 **Stale stdin:** Before the event reader is unpaused, `resume_after_external_process` discards pending terminal input and, on Unix, runs `tcflush(TCIFLUSH)` on stdin so CSI/OSC/DA tails and other mode-switch bytes are not delivered as fake key input to the focused widget.
 
@@ -105,8 +105,7 @@ No-op on targets without POSIX job control (Windows, wasm), so the keybinding ca
 ## Streaming non-interactive processes (`process`)
 
 `tui_lipan::process` is available only on native targets
-(`#[cfg(not(target_arch = "wasm32"))]`). It does not expose crossterm, ratatui,
-or PTY types, and it is separate from the `terminal` feature/LSP integrations.
+(`#[cfg(not(target_arch = "wasm32"))]`). It does not expose crossterm or PTY types, and it is separate from the `terminal` feature/LSP integrations.
 
 Use it for commands such as `rg`, formatters, compilers, or small shell helpers
 whose stdout/stderr should become messages for the component identified by the
@@ -178,7 +177,7 @@ Use `link.send(...)` inside the closure to push follow-up messages; they are pro
 
 ## Force a **full** redraw after handoff
 
-[`Update::render()`](components.md#the-update-return-type) rebuilds only the emitting component scope, while [`Update::full()`](components.md#the-update-return-type) rebuilds from the root. Neither alone tells Ratatui that another process changed the physical terminal, so unchanged cells may still be omitted from its next buffer diff.
+[`Update::render()`](components.md#the-update-return-type) rebuilds only the emitting component scope, while [`Update::full()`](components.md#the-update-return-type) rebuilds from the root. Neither alone tells the presenter that another process changed the physical terminal, so unchanged cells may still be omitted from its next buffer diff.
 
 Call **`Context::request_full_repaint()`** from the message handler that runs **after** the external program exits (success or failure), before or alongside your usual state updates:
 
@@ -190,7 +189,7 @@ Msg::EditorDone(text) => {
 }
 ```
 
-On the next loop iteration the runner promotes the frame to a **full** render, invalidates Ratatui's previous-frame cache in memory, and emits the complete drawable frame through the normal draw path.
+On the next loop iteration the runner promotes the frame to a **full** render, invalidates the terminal output baseline, and emits the complete drawable frame through the normal draw path.
 
 ---
 

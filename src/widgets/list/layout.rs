@@ -1,8 +1,6 @@
 use crate::style::Length;
 use crate::widgets::List;
-use crate::widgets::list::effective_extra_line_indent;
-use crate::widgets::list::effective_prefix;
-use crate::widgets::list::leading_metrics;
+use crate::widgets::list::ListColumns;
 use crate::widgets::list::reconcile::wrap_right_lines_for_runtime;
 use unicode_width::UnicodeWidthStr;
 
@@ -65,6 +63,7 @@ pub fn measure_list_constrained(list: &List, max_w: Option<u16>) -> (u16, u16) {
 }
 
 pub fn measure_list(list: &List) -> (u16, u16) {
+    let columns = ListColumns::new(list);
     let mut w = 0usize;
     for (idx, item) in list.items.iter().enumerate() {
         let row_padding_w = if matches!(item.role, crate::widgets::ListItemRole::Header) {
@@ -73,18 +72,15 @@ pub fn measure_list(list: &List) -> (u16, u16) {
             list.item_horizontal_padding.horizontal() as usize
         };
 
-        let leading = leading_metrics(list, item, list.selected == Some(idx));
+        let leading = columns.leading_metrics(list, item, list.selected == Some(idx));
         let symbol_w = leading.symbol_width as usize;
         let gutter_w = leading.gutter_width as usize;
         let active_right_w = leading.active_right_symbol_width as usize;
         let selection_right_w = leading.selection_right_symbol_width as usize;
         let trailing_symbol_w = active_right_w.saturating_add(selection_right_w);
 
-        let prefix_w = effective_prefix(list, item)
-            .as_ref()
-            .map(|prefix| UnicodeWidthStr::width(prefix.as_ref()))
-            .unwrap_or(0);
-        let extra_line_indent = effective_extra_line_indent(list, item) as usize;
+        let prefix_w = leading.prefix_width;
+        let extra_line_indent = usize::from(leading.extra_line_indent);
 
         let primary_w = spans_width(&item.spans)
             .saturating_add(spans_width(&item.description_spans))

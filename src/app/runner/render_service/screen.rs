@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use ratatui::layout::{Rect as RatatuiRect, Size};
+use crate::render::layout::{Rect as BufferRect, Size};
 
 use super::DrawMode;
 use super::row_damage::RowDamagePlan;
@@ -31,7 +31,7 @@ pub(crate) trait Screen: Sized {
     fn forget(&mut self, cause: Redraw);
 
     /// The cells a frame covers.
-    fn area(&mut self) -> RatatuiRect;
+    fn area(&mut self) -> BufferRect;
 
     /// Draw the tree as it stands, with live terminals already refreshed.
     fn draw_tree<C: Component>(

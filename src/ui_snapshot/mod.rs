@@ -31,10 +31,10 @@ pub(crate) use script::{execute, parse_script};
 pub use sketch::Sketch;
 pub use slot::UiSnapshotSlot;
 
-use crate::backend::ratatui_backend::capture_render::{
+use crate::core::node::NodeTree;
+use crate::render::capture_render::{
     CaptureInteraction, render_to_captured_frame_with_interaction,
 };
-use crate::core::node::NodeTree;
 use crate::style::Rect;
 
 /// Build a combined visual + semantic UI snapshot from runtime state.
@@ -43,7 +43,7 @@ pub(crate) fn build_ui_snapshot(
     viewport: Rect,
     interaction: CaptureInteraction,
     effect_phase: u64,
-    screen_background: Option<ratatui::style::Style>,
+    screen_background: Option<crate::render::style::Style>,
     options: &UiSnapshotOptions,
 ) -> UiSnapshot {
     let CaptureInteraction {
@@ -55,6 +55,7 @@ pub(crate) fn build_ui_snapshot(
         interaction,
         effect_phase,
         screen_background,
+        Vec::new(),
     );
     let widgets = describe_widgets(tree, focused, hovered, options);
     UiSnapshot {

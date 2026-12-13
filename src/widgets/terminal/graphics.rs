@@ -4,7 +4,7 @@
 //! else entirely (sixel, iTerm2, or nothing at all). So this module does not forward the child's
 //! escape sequences to the host: it decodes them into pixels, anchors each *placement* to an
 //! absolute scrollback line, and hands the renderer a plain list of "these pixels, at this cell
-//! rect". The renderer re-encodes through the same [`ratatui_image`] path the
+//! rect". The renderer re-encodes through the same protocol encoders the
 //! [`Image`](crate::widgets::Image) widget uses, which is what makes images survive a host that
 //! cannot speak Kitty, a pane that is only half on screen, and two panes that both picked image
 //! id `1`.
@@ -182,7 +182,7 @@ pub struct TerminalImage {
     placement_lifetime: Option<Arc<()>>,
     placement_identity: ImagePlacementIdentity,
     source_revision: ImageSourceRevision,
-    native: Arc<crate::backend::ratatui_backend::renderers::image::NativeImageLease>,
+    native: Arc<crate::render::renderers::image::NativeImageLease>,
     width: u32,
     height: u32,
     source_hash: u64,
@@ -223,7 +223,7 @@ struct DeferredDecode {
 #[derive(Clone)]
 enum ImageSource {
     File {
-        input: Arc<crate::backend::ratatui_backend::file_frame::FilePixels>,
+        input: Arc<crate::backend::file_frame::FilePixels>,
         decoded: Arc<std::sync::OnceLock<Option<Arc<DynamicImage>>>>,
     },
     Decoded(Arc<DynamicImage>),
@@ -326,9 +326,7 @@ impl TerminalImage {
         }
     }
 
-    pub(crate) fn file_pixels(
-        &self,
-    ) -> Option<&Arc<crate::backend::ratatui_backend::file_frame::FilePixels>> {
+    pub(crate) fn file_pixels(&self) -> Option<&Arc<crate::backend::file_frame::FilePixels>> {
         match &self.source {
             ImageSource::File { input, .. } => Some(input),
             _ => None,
@@ -346,9 +344,7 @@ impl TerminalImage {
     }
 
     #[cfg(test)]
-    pub(crate) fn native_lease(
-        &self,
-    ) -> Arc<crate::backend::ratatui_backend::renderers::image::NativeImageLease> {
+    pub(crate) fn native_lease(&self) -> Arc<crate::render::renderers::image::NativeImageLease> {
         Arc::clone(&self.native)
     }
 
@@ -929,7 +925,7 @@ pub(super) struct GraphicsCommand {
     delete_safe: bool,
 }
 
-type FilePixels = crate::backend::ratatui_backend::file_frame::FilePixels;
+type FilePixels = crate::backend::file_frame::FilePixels;
 
 /// The pixels downstream readers hold for one image, so a relay can send only what a replacement
 /// changes. Cheap to take: it shares the stored image's buffers.
@@ -979,7 +975,7 @@ impl RelayBase {
 /// preparation off the screen's thread.
 #[derive(Clone, Debug)]
 pub(super) struct MediaFiles {
-    pool: Arc<crate::backend::ratatui_backend::file_frame::SnapshotPool>,
+    pool: Arc<crate::backend::file_frame::SnapshotPool>,
     budget: usize,
 }
 
@@ -1617,336 +1613,8 @@ fn base64_symbol_value(symbol: u8) -> u8 {
 
 // ─── Unicode placeholders ────────────────────────────────────────────────────
 
-/// The character a virtual placement is drawn with.
-///
-/// A program that wants an image to sit in the text flow - which is what every terminal UI
-/// toolkit wants - transmits it with `U=1` and then writes this character into the cells the image
-/// should cover, tagging each with the image id (in the cell's foreground colour) and its position
-/// inside the image (in combining marks). Nothing is drawn where the *transmission* happened, so a
-/// virtual placement is stored and then found again by reading the grid.
-pub(crate) const PLACEHOLDER: char = '\u{10EEEE}';
-
-/// The Kitty protocol's row/column diacritics, in the order the protocol assigns them.
-///
-/// A placeholder cell names its position inside the image with up to three of these: the first is
-/// the image row, the second the column, and the third the most significant byte of the image id.
-/// The list is the one in the protocol specification, and is sorted by code point so a lookup can
-/// binary-search it.
-static ROWCOLUMN_DIACRITICS: [char; 297] = [
-    '\u{305}',
-    '\u{30d}',
-    '\u{30e}',
-    '\u{310}',
-    '\u{312}',
-    '\u{33d}',
-    '\u{33e}',
-    '\u{33f}',
-    '\u{346}',
-    '\u{34a}',
-    '\u{34b}',
-    '\u{34c}',
-    '\u{350}',
-    '\u{351}',
-    '\u{352}',
-    '\u{357}',
-    '\u{35b}',
-    '\u{363}',
-    '\u{364}',
-    '\u{365}',
-    '\u{366}',
-    '\u{367}',
-    '\u{368}',
-    '\u{369}',
-    '\u{36a}',
-    '\u{36b}',
-    '\u{36c}',
-    '\u{36d}',
-    '\u{36e}',
-    '\u{36f}',
-    '\u{483}',
-    '\u{484}',
-    '\u{485}',
-    '\u{486}',
-    '\u{487}',
-    '\u{592}',
-    '\u{593}',
-    '\u{594}',
-    '\u{595}',
-    '\u{597}',
-    '\u{598}',
-    '\u{599}',
-    '\u{59c}',
-    '\u{59d}',
-    '\u{59e}',
-    '\u{59f}',
-    '\u{5a0}',
-    '\u{5a1}',
-    '\u{5a8}',
-    '\u{5a9}',
-    '\u{5ab}',
-    '\u{5ac}',
-    '\u{5af}',
-    '\u{5c4}',
-    '\u{610}',
-    '\u{611}',
-    '\u{612}',
-    '\u{613}',
-    '\u{614}',
-    '\u{615}',
-    '\u{616}',
-    '\u{617}',
-    '\u{657}',
-    '\u{658}',
-    '\u{659}',
-    '\u{65a}',
-    '\u{65b}',
-    '\u{65d}',
-    '\u{65e}',
-    '\u{6d6}',
-    '\u{6d7}',
-    '\u{6d8}',
-    '\u{6d9}',
-    '\u{6da}',
-    '\u{6db}',
-    '\u{6dc}',
-    '\u{6df}',
-    '\u{6e0}',
-    '\u{6e1}',
-    '\u{6e2}',
-    '\u{6e4}',
-    '\u{6e7}',
-    '\u{6e8}',
-    '\u{6eb}',
-    '\u{6ec}',
-    '\u{730}',
-    '\u{732}',
-    '\u{733}',
-    '\u{735}',
-    '\u{736}',
-    '\u{73a}',
-    '\u{73d}',
-    '\u{73f}',
-    '\u{740}',
-    '\u{741}',
-    '\u{743}',
-    '\u{745}',
-    '\u{747}',
-    '\u{749}',
-    '\u{74a}',
-    '\u{7eb}',
-    '\u{7ec}',
-    '\u{7ed}',
-    '\u{7ee}',
-    '\u{7ef}',
-    '\u{7f0}',
-    '\u{7f1}',
-    '\u{7f3}',
-    '\u{816}',
-    '\u{817}',
-    '\u{818}',
-    '\u{819}',
-    '\u{81b}',
-    '\u{81c}',
-    '\u{81d}',
-    '\u{81e}',
-    '\u{81f}',
-    '\u{820}',
-    '\u{821}',
-    '\u{822}',
-    '\u{823}',
-    '\u{825}',
-    '\u{826}',
-    '\u{827}',
-    '\u{829}',
-    '\u{82a}',
-    '\u{82b}',
-    '\u{82c}',
-    '\u{82d}',
-    '\u{951}',
-    '\u{953}',
-    '\u{954}',
-    '\u{f82}',
-    '\u{f83}',
-    '\u{f86}',
-    '\u{f87}',
-    '\u{135d}',
-    '\u{135e}',
-    '\u{135f}',
-    '\u{17dd}',
-    '\u{193a}',
-    '\u{1a17}',
-    '\u{1a75}',
-    '\u{1a76}',
-    '\u{1a77}',
-    '\u{1a78}',
-    '\u{1a79}',
-    '\u{1a7a}',
-    '\u{1a7b}',
-    '\u{1a7c}',
-    '\u{1b6b}',
-    '\u{1b6d}',
-    '\u{1b6e}',
-    '\u{1b6f}',
-    '\u{1b70}',
-    '\u{1b71}',
-    '\u{1b72}',
-    '\u{1b73}',
-    '\u{1cd0}',
-    '\u{1cd1}',
-    '\u{1cd2}',
-    '\u{1cda}',
-    '\u{1cdb}',
-    '\u{1ce0}',
-    '\u{1dc0}',
-    '\u{1dc1}',
-    '\u{1dc3}',
-    '\u{1dc4}',
-    '\u{1dc5}',
-    '\u{1dc6}',
-    '\u{1dc7}',
-    '\u{1dc8}',
-    '\u{1dc9}',
-    '\u{1dcb}',
-    '\u{1dcc}',
-    '\u{1dd1}',
-    '\u{1dd2}',
-    '\u{1dd3}',
-    '\u{1dd4}',
-    '\u{1dd5}',
-    '\u{1dd6}',
-    '\u{1dd7}',
-    '\u{1dd8}',
-    '\u{1dd9}',
-    '\u{1dda}',
-    '\u{1ddb}',
-    '\u{1ddc}',
-    '\u{1ddd}',
-    '\u{1dde}',
-    '\u{1ddf}',
-    '\u{1de0}',
-    '\u{1de1}',
-    '\u{1de2}',
-    '\u{1de3}',
-    '\u{1de4}',
-    '\u{1de5}',
-    '\u{1de6}',
-    '\u{1dfe}',
-    '\u{20d0}',
-    '\u{20d1}',
-    '\u{20d4}',
-    '\u{20d5}',
-    '\u{20d6}',
-    '\u{20d7}',
-    '\u{20db}',
-    '\u{20dc}',
-    '\u{20e1}',
-    '\u{20e7}',
-    '\u{20e9}',
-    '\u{20f0}',
-    '\u{2cef}',
-    '\u{2cf0}',
-    '\u{2cf1}',
-    '\u{2de0}',
-    '\u{2de1}',
-    '\u{2de2}',
-    '\u{2de3}',
-    '\u{2de4}',
-    '\u{2de5}',
-    '\u{2de6}',
-    '\u{2de7}',
-    '\u{2de8}',
-    '\u{2de9}',
-    '\u{2dea}',
-    '\u{2deb}',
-    '\u{2dec}',
-    '\u{2ded}',
-    '\u{2dee}',
-    '\u{2def}',
-    '\u{2df0}',
-    '\u{2df1}',
-    '\u{2df2}',
-    '\u{2df3}',
-    '\u{2df4}',
-    '\u{2df5}',
-    '\u{2df6}',
-    '\u{2df7}',
-    '\u{2df8}',
-    '\u{2df9}',
-    '\u{2dfa}',
-    '\u{2dfb}',
-    '\u{2dfc}',
-    '\u{2dfd}',
-    '\u{2dfe}',
-    '\u{2dff}',
-    '\u{a66f}',
-    '\u{a67c}',
-    '\u{a67d}',
-    '\u{a6f0}',
-    '\u{a6f1}',
-    '\u{a8e0}',
-    '\u{a8e1}',
-    '\u{a8e2}',
-    '\u{a8e3}',
-    '\u{a8e4}',
-    '\u{a8e5}',
-    '\u{a8e6}',
-    '\u{a8e7}',
-    '\u{a8e8}',
-    '\u{a8e9}',
-    '\u{a8ea}',
-    '\u{a8eb}',
-    '\u{a8ec}',
-    '\u{a8ed}',
-    '\u{a8ee}',
-    '\u{a8ef}',
-    '\u{a8f0}',
-    '\u{a8f1}',
-    '\u{aab0}',
-    '\u{aab2}',
-    '\u{aab3}',
-    '\u{aab7}',
-    '\u{aab8}',
-    '\u{aabe}',
-    '\u{aabf}',
-    '\u{aac1}',
-    '\u{fe20}',
-    '\u{fe21}',
-    '\u{fe22}',
-    '\u{fe23}',
-    '\u{fe24}',
-    '\u{fe25}',
-    '\u{fe26}',
-    '\u{10a0f}',
-    '\u{10a38}',
-    '\u{1d185}',
-    '\u{1d186}',
-    '\u{1d187}',
-    '\u{1d188}',
-    '\u{1d189}',
-    '\u{1d1aa}',
-    '\u{1d1ab}',
-    '\u{1d1ac}',
-    '\u{1d1ad}',
-    '\u{1d242}',
-    '\u{1d243}',
-    '\u{1d244}',
-];
-
-/// The diacritic that encodes `index`, saturating at the last one the protocol defines.
-///
-/// The decoder never needs this - it only reads marks - but building the sequences a real sender
-/// emits is how the placeholder path is tested, so it lives next to the table it indexes.
-pub(crate) fn diacritic(index: u16) -> char {
-    ROWCOLUMN_DIACRITICS[usize::from(index).min(ROWCOLUMN_DIACRITICS.len() - 1)]
-}
-
-/// The position a row/column diacritic encodes, or `None` if the character is not one.
-fn diacritic_value(mark: char) -> Option<u16> {
-    ROWCOLUMN_DIACRITICS
-        .binary_search(&mark)
-        .ok()
-        .map(|index| index as u16)
-}
+use crate::backend::image_support::kitty::diacritic_value;
+pub(crate) use crate::backend::image_support::kitty::{PLACEHOLDER, diacritic};
 
 /// One placeholder cell, as read off the grid.
 #[derive(Clone, Copy, Debug)]
@@ -2392,7 +2060,7 @@ pub(super) struct TerminalGraphics {
     clock: u64,
     storage_enabled: bool,
     file_storage_enabled: bool,
-    file_pool: Arc<crate::backend::ratatui_backend::file_frame::SnapshotPool>,
+    file_pool: Arc<crate::backend::file_frame::SnapshotPool>,
     media: GraphicsMediaPolicy,
     /// Counts transmissions that named their pixels rather than carrying them. See
     /// [`TerminalGraphics::named_source_identity`].
@@ -2425,11 +2093,9 @@ impl Default for TerminalGraphics {
             clock: 0,
             storage_enabled: true,
             file_storage_enabled: false,
-            file_pool: Arc::new(
-                crate::backend::ratatui_backend::file_frame::SnapshotPool::new(
-                    DEFAULT_IMAGE_BUDGET_BYTES,
-                ),
-            ),
+            file_pool: Arc::new(crate::backend::file_frame::SnapshotPool::new(
+                DEFAULT_IMAGE_BUDGET_BYTES,
+            )),
             media: GraphicsMediaPolicy::default(),
             source_serial: 0,
             next_incarnation: 0,
@@ -2553,8 +2219,7 @@ impl TerminalGraphics {
     }
 
     fn replace_file_pool(&mut self) {
-        self.file_pool =
-            Arc::new(crate::backend::ratatui_backend::file_frame::SnapshotPool::new(self.budget));
+        self.file_pool = Arc::new(crate::backend::file_frame::SnapshotPool::new(self.budget));
     }
 
     /// Drop everything, for `RIS` or a screen reset.
@@ -3163,10 +2828,7 @@ impl TerminalGraphics {
         &self,
         command: &GraphicsCommand,
         payload: &[u8],
-    ) -> Option<(
-        crate::backend::ratatui_backend::file_frame::FilePixels,
-        usize,
-    )> {
+    ) -> Option<(crate::backend::file_frame::FilePixels, usize)> {
         if !self.file_storage_enabled
             || command.medium != GraphicsMedium::File
             || !self.media.allows(command.medium)
@@ -5295,10 +4957,8 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn the_named_frame_sequences_this_writes_to_a_host_are_the_ones_it_reads() {
-        use crate::backend::ratatui_backend::renderers::image::kitty_transmit_shared_memory;
-        use crate::backend::ratatui_backend::shared_frame::{
-            Medium, SharedFrame, kitty_frame_probe,
-        };
+        use crate::backend::shared_frame::{Medium, SharedFrame, kitty_frame_probe};
+        use crate::render::renderers::image::kitty_transmit_shared_memory;
 
         for medium in [Medium::SharedMemory, Medium::TempFile] {
             let (mut probe_frame, query) = kitty_frame_probe(300, medium).expect("probe frame");
@@ -5321,7 +4981,7 @@ mod tests {
                 3,
                 24,
                 7,
-                ratatui::layout::Size::new(6, 2),
+                crate::render::layout::Size::new(6, 2),
             );
             frame.handed_over();
             let (_, commands) = scan_all(&mut scanner, transmit.as_bytes());
@@ -5349,7 +5009,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_abandons_an_unfinished_direct_run() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut graphics = TerminalGraphics::default();
         let mut scanner = GraphicsScanner::default();
@@ -5380,7 +5040,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_ends_a_discarded_run() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut graphics = TerminalGraphics::default();
         let mut scanner = GraphicsScanner::default();
@@ -5410,7 +5070,7 @@ mod tests {
     #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn an_out_of_band_transmission_ignores_the_chunking_flag() {
-        use crate::backend::ratatui_backend::shared_frame::SharedFrame;
+        use crate::backend::shared_frame::SharedFrame;
 
         let mut frame = SharedFrame::write(&[0x40u8; 3 * 4 * 2]).expect("frame");
         let name = BASE64.encode(frame.name());
@@ -5612,12 +5272,12 @@ mod tests {
         let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder.write_all(&pixels).unwrap();
         let compressed = encoder.finish().unwrap();
-        let wire = crate::backend::ratatui_backend::renderers::image::kitty_transmit_compressed_for(
+        let wire = crate::render::renderers::image::kitty_transmit_compressed_for(
             &compressed,
             30,
             40,
             33,
-            ratatui::layout::Size::new(5, 4),
+            crate::render::layout::Size::new(5, 4),
             false,
         );
 

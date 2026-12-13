@@ -9,18 +9,19 @@
 //! production render context, clipped to a band of rows, so a patched row is by construction the
 //! same cells a full paint would have produced there.
 
-use ratatui::backend::Backend;
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Position, Rect as RatatuiRect};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::backend::terminal::{Backend, Terminal};
+use crate::render::buffer::Buffer;
+use crate::render::layout::Rect as BufferRect;
 
 use crate::app::AppRunner;
 use crate::app::interaction_state::PaintDamage;
 use crate::app::presentation::RetainedFrame;
-use crate::backend::ratatui_backend::{RenderContext, render_regions};
 use crate::core::component::Component;
 use crate::core::node::NodeId;
 #[cfg(feature = "terminal")]
 use crate::core::node::{LiveTerminalRefresh, NodeKind};
+use crate::render::{RenderContext, render_regions};
 #[cfg(feature = "terminal")]
 use crate::widgets::internal::TerminalDamage;
 
@@ -33,7 +34,7 @@ pub(crate) enum DamageRejection {
     /// More than half the frame's rows changed, so patching them costs more than an ordinary
     /// single tree walk.
     DenseDamage,
-    /// The terminal reported `Full` - a resize, a screen swap, decorations.
+    /// The terminal reported `Full` and its entire paint cannot be isolated to a small pane.
     #[cfg(feature = "terminal")]
     FullDamage,
     /// A snapshot changed but its damage was already consumed by another screen observer.
@@ -65,17 +66,16 @@ pub(crate) enum DamageRejection {
 /// Live content and runtime-owned damage, resolved to physical frame rows and areas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RowDamagePlan {
-    /// Physical frame rows this repaint has to paint across the whole frame width, ascending,
-    /// each inside the frame: every row the terminal moved, every row of a damaged node, plus the
-    /// row the focused widget's caret sits on unless the plan [keeps the caret](Self::keeps_caret).
+    /// Physical frame rows to paint across the whole width, ascending and inside the frame.
+    /// Include the caret row unless an area paints the caret or the plan [keeps it](Self::keeps_caret).
     ///
     /// Resolved here rather than in the draw: the mapping from a viewport row to a screen row is
     /// geometry, and geometry is what the planner is for. The draw only paints rows.
     pub rows: Vec<u16>,
-    /// Frame areas to paint on their own, narrower than the frame: where render-resolved
-    /// animations that changed are painted. Inside the frame, clear of [`rows`](Self::rows), and
-    /// clear of any double-width glyph straddling their edges in the retained frame.
-    pub areas: Vec<RatatuiRect>,
+    /// Frame areas to paint on their own, narrower than the frame: changed animations and
+    /// terminal panes. Inside the frame, clear of any double-width glyph straddling their
+    /// edges in the retained frame.
+    pub areas: Vec<BufferRect>,
     /// Whether the caret stays where the latest draw recorded it. Only animation areas changed,
     /// which moves no content, focus or layout, so the caret's row is not repainted to place it.
     pub keeps_caret: bool,
@@ -120,7 +120,7 @@ where
 {
     fn validate_damage_surface(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         self.validate_damage_compositing()?;
         self.validate_retained_damage_frame(frame_area)?;
@@ -151,13 +151,13 @@ where
     fn validate_rows_beside_overlays(
         &self,
         rows: &[u16],
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         let tree = &self.core.tree;
         if tree.overlay_roots().is_empty() {
             return Ok(());
         }
-        let spans = crate::backend::ratatui_backend::render::overlay_row_spans(tree)
+        let spans = crate::render::tree::overlay_row_spans(tree)
             .ok_or(DamageRejection::CompositeSurface)?;
         let covered = rows.iter().any(|&row| {
             let row = i32::from(row) - i32::from(frame_area.y);
@@ -171,7 +171,7 @@ where
 
     fn validate_retained_damage_frame(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         if !self.core.tree.is_valid(self.core.tree.root) {
             return Err(DamageRejection::NodeMissing);
@@ -181,7 +181,7 @@ where
             .frame
             .as_ref()
             .ok_or(DamageRejection::NoMatchingRetainedFrame)?;
-        if *snapshot.area() != frame_area || frame_area.width == 0 || frame_area.height == 0 {
+        if snapshot.area != frame_area || frame_area.width == 0 || frame_area.height == 0 {
             return Err(DamageRejection::NoMatchingRetainedFrame);
         }
         Ok(())
@@ -190,7 +190,7 @@ where
     #[cfg(feature = "terminal-images")]
     fn validate_damage_images(
         &self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         // A host that draws images itself keeps each where the partial paint leaves it.
         if self.images.is_host() {
@@ -217,7 +217,7 @@ where
         &self,
         refresh: &LiveTerminalRefresh,
         damage: &PaintDamage,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         self.validate_damage_surface(frame_area)?;
         if refresh.damage.is_empty()
@@ -231,45 +231,28 @@ where
         let colours_only =
             refresh.damage.is_empty() && refresh.text_damage.is_empty() && damage.nodes.is_empty();
         let mut rows = Vec::new();
+        let mut areas = std::borrow::Cow::Borrowed(damage.areas.as_slice());
         for (node, damage) in &refresh.damage {
-            self.add_terminal_damage(&mut rows, *node, damage, frame_area)?;
+            self.add_terminal_damage(&mut rows, &mut areas, *node, damage, frame_area)?;
         }
         self.add_node_damage(&mut rows, &refresh.text_damage, frame_area)?;
         self.add_node_damage(&mut rows, &damage.nodes, frame_area)?;
-        self.finish_damage_plan(rows, &damage.areas, colours_only, frame_area)
+        self.finish_damage_plan(rows, &areas, colours_only, frame_area)
     }
 
     #[cfg(feature = "terminal")]
     fn add_terminal_damage(
         &self,
         rows: &mut Vec<u16>,
+        areas: &mut std::borrow::Cow<'_, [crate::style::Rect]>,
         node: NodeId,
         damage: &TerminalDamage,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
-        let damaged = match damage {
-            TerminalDamage::Rows(rows) => rows,
-            TerminalDamage::Full => return Err(DamageRejection::FullDamage),
-            // Shared screen observers can consume damage before another mounted widget sees
-            // the newer snapshot. Without its own rows that widget needs a complete paint.
-            TerminalDamage::None => return Err(DamageRejection::MissingDamage),
-        };
-        let (content_top, content_rows) = self.terminal_damage_geometry(node)?;
-        let frame_top = i32::from(frame_area.y);
-        let frame_bottom = frame_top + i32::from(frame_area.height);
-        rows.extend(
-            damaged
-                .iter()
-                .filter(|row| row.row < content_rows)
-                .map(|row| content_top + i32::from(row.row))
-                .filter(|row| *row >= frame_top && *row < frame_bottom)
-                .map(|row| row as u16),
-        );
-        Ok(())
-    }
-
-    #[cfg(feature = "terminal")]
-    fn terminal_damage_geometry(&self, node: NodeId) -> Result<(i32, u16), DamageRejection> {
+        if matches!(damage, TerminalDamage::None) {
+            // A shared screen observer already consumed this widget's damage.
+            return Err(DamageRejection::MissingDamage);
+        }
         if !self.core.tree.is_valid(node) {
             return Err(DamageRejection::NodeMissing);
         }
@@ -290,12 +273,75 @@ where
         if node.rect.w == 0 || node.rect.h == 0 {
             return Err(DamageRejection::NoMatchingRetainedFrame);
         }
-        Ok((
-            i32::from(node.rect.y) + i32::from(terminal.padding.top),
-            node.rect
-                .h
-                .saturating_sub(terminal.padding.top.saturating_add(terminal.padding.bottom)),
-        ))
+        let TerminalDamage::Rows(damaged) = damage else {
+            let pane = self.full_pane_area(node, terminal, frame_area)?;
+            areas.to_mut().push(pane);
+            return Ok(());
+        };
+        let content_top = i32::from(node.rect.y) + i32::from(terminal.padding.top);
+        let content_rows = node.rect.h.saturating_sub(terminal.padding.vertical());
+        let frame_top = i32::from(frame_area.y);
+        let frame_bottom = frame_top + i32::from(frame_area.height);
+        rows.extend(
+            damaged
+                .iter()
+                .filter(|row| row.row < content_rows)
+                .map(|row| content_top + i32::from(row.row))
+                .filter(|row| *row >= frame_top && *row < frame_bottom)
+                .map(|row| row as u16),
+        );
+        Ok(())
+    }
+
+    /// A scroll or screen swap can replace a whole pane while its neighbours stay put.
+    /// Include the track on an ancestor frame when the pane paints its scrollbar there.
+    #[cfg(feature = "terminal")]
+    fn full_pane_area(
+        &self,
+        node: &crate::core::node::Node,
+        terminal: &crate::widgets::internal::TerminalNode,
+        frame: BufferRect,
+    ) -> Result<crate::style::Rect, DamageRejection> {
+        use crate::style::{Rect, ScrollbarVariant, VisualEffect};
+
+        let tree = &self.core.tree;
+        let mut pane = node.rect;
+        if terminal.scrollbar
+            && terminal.scrollbar_variant == ScrollbarVariant::Integrated
+            && let Some(x) = tree.ancestor_frame_integrated_vscrollbar_x(node.parent)
+        {
+            pane = pane.bounding(&Rect { x, w: 1, ..pane });
+        }
+        if frame.x != 0
+            || frame.y != 0
+            || u32::from(pane.w) * u32::from(pane.h)
+                > u32::from(frame.width) * u32::from(frame.height) / 2
+        {
+            return Err(DamageRejection::FullDamage);
+        }
+        // Even a now-empty pane can owe an image retirement. A cached layout plan alone
+        // says nothing about image usage, as text-only panes also have one on Kitty.
+        #[cfg(feature = "terminal-images")]
+        if terminal.live_graphics_generation != 0 || !terminal.images.is_empty() {
+            return Err(DamageRejection::HasImages);
+        }
+        let mut parent = node.parent;
+        while let Some(id) = parent {
+            let ancestor = tree.node(id);
+            let contained = match &ancestor.kind {
+                NodeKind::EffectScope(scope) => scope
+                    .effects
+                    .iter()
+                    .all(|effect| matches!(effect, VisualEffect::ColorTransform { .. })),
+                NodeKind::Animated(animated) => animated.visual_position_offset_cells() == (0, 0),
+                _ => true,
+            };
+            if !contained {
+                return Err(DamageRejection::CompositeSurface);
+            }
+            parent = ancestor.parent;
+        }
+        Ok(pane)
     }
 
     /// Fixed-allocation nodes without live terminals use the same planner and retained-row draw.
@@ -303,7 +349,7 @@ where
     pub(crate) fn plan_node_damage(
         &self,
         damage: &PaintDamage,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         self.validate_damage_surface(frame_area)?;
         if damage.nodes.is_empty() && damage.areas.is_empty() {
@@ -320,7 +366,7 @@ where
     pub(crate) fn plan_area_damage(
         &self,
         areas: &[crate::style::Rect],
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         self.validate_damage_surface(frame_area)?;
         self.finish_damage_plan(Vec::new(), areas, true, frame_area)
@@ -331,7 +377,7 @@ where
     pub(super) fn plan_graphics_rows(
         &self,
         rows: Vec<u16>,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Option<RowDamagePlan> {
         self.validate_damage_surface(frame_area).ok()?;
         self.finish_damage_plan(rows, &[], true, frame_area).ok()
@@ -341,7 +387,7 @@ where
         &self,
         rows: &mut Vec<u16>,
         nodes: &[NodeId],
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         let frame_top = i32::from(frame_area.y);
         let frame_bottom = frame_top + i32::from(frame_area.height);
@@ -364,7 +410,7 @@ where
         mut rows: Vec<u16>,
         areas: &[crate::style::Rect],
         colours_only: bool,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Result<RowDamagePlan, DamageRejection> {
         let frame_top = i32::from(frame_area.y);
         let frame_bottom = frame_top + i32::from(frame_area.height);
@@ -392,6 +438,7 @@ where
             && i32::from(caret.y) >= frame_top
             && i32::from(caret.y) < frame_bottom
             && !rows.contains(&caret.y)
+            && !areas.iter().any(|area| area.contains(caret))
         {
             rows.push(caret.y);
             rows.sort_unstable();
@@ -427,21 +474,21 @@ where
         &self,
         areas: &[crate::style::Rect],
         rows: &mut Vec<u16>,
-        frame_area: ratatui::layout::Rect,
-    ) -> Vec<RatatuiRect> {
+        frame_area: crate::render::layout::Rect,
+    ) -> Vec<BufferRect> {
         let frame = crate::style::Rect {
             x: frame_area.x as i16,
             y: frame_area.y as i16,
             w: frame_area.width,
             h: frame_area.height,
         };
-        let mut planned: Vec<RatatuiRect> = Vec::new();
+        let mut planned: Vec<BufferRect> = Vec::new();
         for area in areas {
             let area = area.intersection(&frame);
             if area.is_empty() {
                 continue;
             }
-            let area = RatatuiRect::new(area.x as u16, area.y as u16, area.w, area.h);
+            let area = BufferRect::new(area.x as u16, area.y as u16, area.w, area.h);
             merge_area(&mut planned, area);
         }
         let snapshot = self.presentation.frame.as_ref();
@@ -462,7 +509,7 @@ where
     pub(crate) fn prepare_terminal_damage_plan(
         &self,
         refresh: &LiveTerminalRefresh,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
     ) -> Option<RowDamagePlan> {
         match self.plan_live_damage(refresh, &PaintDamage::default(), frame_area) {
             Ok(plan) => Some(plan),
@@ -474,27 +521,52 @@ where
     }
 }
 
-/// Repaint what `plan` names, adding each row to `painted` once the host has it.
-pub(super) fn paint_plan<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+/// Only a physical terminal sends cells as they are painted. Other hosts
+/// read the retained frame and damage after all the patches have landed.
+pub(super) trait PatchTarget {
+    fn scratch_frame(&mut self) -> crate::render::Frame<'_>;
+    /// Return the painted buffer only once the target has accepted this patch.
+    fn send_patch(&mut self, area: BufferRect) -> std::io::Result<&Buffer>;
+}
+
+impl PatchTarget for Buffer {
+    fn scratch_frame(&mut self) -> crate::render::Frame<'_> {
+        crate::render::Frame::new(self)
+    }
+    fn send_patch(&mut self, _: BufferRect) -> std::io::Result<&Buffer> {
+        Ok(self)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<B: Backend> PatchTarget for Terminal<B> {
+    fn scratch_frame(&mut self) -> crate::render::Frame<'_> {
+        self.get_frame()
+    }
+
+    fn send_patch(&mut self, area: BufferRect) -> std::io::Result<&Buffer> {
+        self.patch(area)
+    }
+}
+
+/// Apply each patch before moving on to the next band.
+pub(super) fn paint_plan(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    frame_area: RatatuiRect,
+    frame_area: BufferRect,
     plan: &RowDamagePlan,
-    painted: &mut Vec<u16>,
-) -> std::result::Result<(), B::Error> {
+) -> std::io::Result<()> {
     for band in plan.bands(frame_area.height) {
-        patch_rows(terminal, ctx, snapshot, frame_area, band.clone())?;
-        painted.extend(band);
+        patch_rows(terminal, ctx, snapshot, frame_area, band)?;
     }
     for &area in &plan.areas {
         let rows = area.top()..area.bottom();
         if !patch_area(terminal, ctx, snapshot, area)? {
             // The new paint put a double-width glyph across the area's edge, so the rows
             // are painted whole instead.
-            patch_rows(terminal, ctx, snapshot, frame_area, rows.clone())?;
+            patch_rows(terminal, ctx, snapshot, frame_area, rows)?;
         }
-        painted.extend(rows);
     }
     Ok(())
 }
@@ -503,16 +575,14 @@ pub(super) fn paint_plan<B: Backend>(
 ///
 /// [`patch_area`] across the whole frame width, where no double-width glyph can be split.
 ///
-/// Generic over the backend only so a test can hand it a `TestBackend` and read back what the host
-/// was actually sent. Nothing here is backend-specific.
-pub(super) fn patch_rows<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+pub(super) fn patch_rows(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    frame_area: RatatuiRect,
+    frame_area: BufferRect,
     rows: std::ops::Range<u16>,
-) -> std::result::Result<(), B::Error> {
-    let band = RatatuiRect::new(
+) -> std::io::Result<()> {
+    let band = BufferRect::new(
         frame_area.x,
         rows.start,
         frame_area.width,
@@ -526,50 +596,42 @@ pub(super) fn patch_rows<B: Backend>(
 /// Returns `false`, having sent nothing and recorded nothing, when the new paint puts a
 /// double-width glyph across the area's edge: half of it lies outside, so the area cannot be
 /// brought to match on its own. The caller repaints its rows whole instead.
-pub(super) fn patch_area<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+pub(super) fn patch_area(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    area: RatatuiRect,
-) -> std::result::Result<bool, B::Error> {
+    area: BufferRect,
+) -> std::io::Result<bool> {
     paint_and_send(terminal, ctx, snapshot, area, true)
 }
 
 /// Paint `area` and send what changed.
 ///
-/// Ratatui's current buffer is the scratch surface, chosen so the paint sees the real viewport
-/// geometry rather than a buffer that merely looks like it. It is saved, blanked, painted, read
-/// back and restored - and the restore runs before anything fallible does, which is what makes it
-/// unconditional: there is no error path between taking the area and putting it back.
-///
-/// The retained frame's copy of the area is the diff baseline, and only that. It is deliberately
-/// not the paint's starting point: see `blank_area` below.
-fn paint_and_send<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
+/// Paint with the viewport's usual geometry, clearing only the destination.
+/// Keep scratch blank for the next draw, even when output fails.
+fn paint_and_send(
+    terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
     snapshot: &mut RetainedFrame,
-    area: RatatuiRect,
+    area: BufferRect,
     check_edges: bool,
-) -> std::result::Result<bool, B::Error> {
+) -> std::io::Result<bool> {
     if area.is_empty() {
         return Ok(true);
     }
-    let previous = read_area(snapshot, area);
 
-    let next = {
-        let mut frame = terminal.get_frame();
-        let scratch = read_area(frame.buffer_mut(), area);
-        // A full draw paints into a buffer Ratatui has just reset, so every cell no widget writes
-        // ends up blank - including the trailing half of a wide glyph, which the renderer skips
-        // rather than clears. Seeding the retained frame's cells here instead would leave that
-        // half showing whatever used to be under it. Blank is what the paint expects to find.
-        blank_area(frame.buffer_mut(), area);
+    let splits = {
+        let mut frame = terminal.scratch_frame();
+        // Unpainted cells must match a fresh draw, including the space after
+        // a glyph that used to occupy two columns.
+        frame.buffer_mut().clear(area);
         // Then the opt-in root background, which `render` paints first and `render_regions` does
         // not, because a region repaint has no root of its own to fill.
-        if let Some(background) =
-            crate::backend::ratatui_backend::common::current_render_screen_background()
-        {
-            frame.render_widget(ratatui::widgets::Block::default().style(background), area);
+        if let Some(background) = crate::render::common::current_render_screen_background() {
+            frame.render_widget(
+                crate::render::primitives::Block::default().style(background),
+                area,
+            );
         }
         render_regions(
             &mut frame,
@@ -583,63 +645,43 @@ fn paint_and_send<B: Backend>(
         );
         // The cells left of the area are not painted here and still hold what the host shows,
         // which `plan_areas` checked. The paint can only put a new glyph across the right edge.
-        let splits = check_edges && spills_right(frame.buffer_mut(), area);
-        let next = read_area(frame.buffer_mut(), area);
-        write_area(frame.buffer_mut(), &scratch);
-        if splits {
-            return Ok(false);
-        }
-        next
+        check_edges && spills_right(frame.buffer_mut(), area)
     };
 
-    // Ratatui's own diff over a buffer of just the area, so multi-width glyphs and per-cell diff
-    // options behave exactly as they do in a full draw. The area buffers carry their absolute
-    // position, so the updates are already in screen coordinates.
-    let updates = previous.diff(&next);
-    if !updates.is_empty() {
-        terminal.backend_mut().draw(updates.into_iter())?;
+    if !splits {
+        // Record each accepted patch before clearing the scratch cells it borrows.
+        // On output failure the terminal invalidates and clears the whole scratch buffer.
+        snapshot.patch_area(terminal.send_patch(area)?, area);
     }
-    // The host has these cells. Recording them cannot wait for the rest of the frame to succeed.
-    snapshot.patch(&next, &ctx.extras.take());
-    Ok(true)
+    terminal.scratch_frame().buffer_mut().clear(area);
+    Ok(!splits)
 }
 
-/// Whether a double-width glyph in `buffer` lies across the left or right edge of `area`.
-///
-/// Ratatui stores such a glyph in its first cell and leaves the next one as its trailing half, so
-/// it straddles the left edge when the cell just outside starts a wide glyph, and the right edge
-/// when the area's last cell does.
-fn splits_wide_glyph(buffer: &Buffer, area: RatatuiRect) -> bool {
-    let wide = |x: u16, y: u16| {
-        buffer
-            .cell((x, y))
-            .is_some_and(|cell| unicode_width::UnicodeWidthStr::width(cell.symbol()) > 1)
-    };
+/// A forced-width glyph may reach across a boundary from several columns away.
+fn splits_wide_glyph(buffer: &Buffer, area: BufferRect) -> bool {
     (area.top()..area.bottom()).any(|y| {
-        (area.left() > buffer.area.left() && wide(area.left() - 1, y))
-            || (area.right() < buffer.area.right() && wide(area.right() - 1, y))
-    })
+        buffer
+            .cell((area.left(), y))
+            .is_some_and(|cell| cell.offset() != 0)
+    }) || spills_right(buffer, area)
 }
 
-/// Whether the last cell of a row in `area` starts a double-width glyph, whose second half lies
-/// outside the area.
-fn spills_right(buffer: &Buffer, area: RatatuiRect) -> bool {
-    area.right() < buffer.area.right()
-        && (area.top()..area.bottom()).any(|y| {
-            buffer
-                .cell((area.right() - 1, y))
-                .is_some_and(|cell| unicode_width::UnicodeWidthStr::width(cell.symbol()) > 1)
-        })
+fn spills_right(buffer: &Buffer, area: BufferRect) -> bool {
+    (area.top()..area.bottom()).any(|y| {
+        buffer
+            .cell((area.right(), y))
+            .is_some_and(|cell| cell.offset() != 0)
+    })
 }
 
 /// Add `area` to `planned`, joining it with any area it overlaps or adjoins when one rectangle
 /// around both wastes little: each area is a tree walk of its own, and every cell joined in is
 /// painted and compared for nothing.
-fn merge_area(planned: &mut Vec<RatatuiRect>, mut area: RatatuiRect) {
-    let cells = |rect: RatatuiRect| u32::from(rect.width) * u32::from(rect.height);
+fn merge_area(planned: &mut Vec<BufferRect>, mut area: BufferRect) {
+    let cells = |rect: BufferRect| u32::from(rect.width) * u32::from(rect.height);
     loop {
         let joined = planned.iter().position(|known| {
-            let grown = RatatuiRect::new(
+            let grown = BufferRect::new(
                 known.x.saturating_sub(1),
                 known.y.saturating_sub(1),
                 known.width.saturating_add(2),
@@ -654,117 +696,4 @@ fn merge_area(planned: &mut Vec<RatatuiRect>, mut area: RatatuiRect) {
         }
     }
     planned.push(area);
-}
-
-/// Put the host caret where the paint asked for it, or hide it when no paint asked for one.
-///
-/// The rule [`ratatui::Terminal::draw`] applies once a full draw finishes, applied by hand because
-/// this draw never calls it. Without it the caret is not merely stale: every backend write leaves
-/// it one column past the run it just sent, so it wanders to wherever the last patched row
-/// happened to end.
-///
-/// Generic over the backend for the same reason [`patch_rows`] is - so a test can watch what the
-/// host was told.
-pub(super) fn place_caret<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
-    caret: Option<Position>,
-) -> std::result::Result<(), B::Error> {
-    match caret {
-        Some(position) => {
-            terminal.show_cursor()?;
-            terminal.set_cursor_position(position)?;
-        }
-        None => terminal.hide_cursor()?,
-    }
-    Ok(())
-}
-
-/// Reset an area of a buffer, leaving it as a fresh draw would find it.
-fn blank_area(target: &mut Buffer, area: RatatuiRect) {
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            target[(x, y)].reset();
-        }
-    }
-}
-
-/// Copy an area out of a full-frame buffer into a buffer of just that area.
-fn read_area(source: &Buffer, area: RatatuiRect) -> Buffer {
-    let mut copy = Buffer::empty(area);
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            copy[(x, y)] = source[(x, y)].clone();
-        }
-    }
-    copy
-}
-
-/// Copy a buffer of one area back over the same area of a full-frame buffer.
-fn write_area(target: &mut Buffer, copy: &Buffer) {
-    let area = copy.area;
-    for y in area.top()..area.bottom() {
-        for x in area.left()..area.right() {
-            target[(x, y)] = copy[(x, y)].clone();
-        }
-    }
-}
-
-/// Put Ratatui's previous buffer back in agreement with the host over rows a patch wrote directly.
-///
-/// Called once, on the next ordinary draw, with the rows as the host holds them, the frame that
-/// draw just produced, and the caret that draw placed. Every cell that differs is sent again;
-/// cells Ratatui's own diff already sent are simply re-sent, which is cheaper than tracking which
-/// ones those were.
-///
-/// The caret is a parameter because this runs *after* the draw placed it, and sending cells moves
-/// it: a backend prints each cell where it sits and ends one column past the last symbol. Anything
-/// re-sent here would therefore leave the caret at the end of the last row this touched. Restoring
-/// it belongs to the function that disturbs it, not to the caller that has already finished.
-pub(super) fn resync_host_patched_rows<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
-    host_rows: &[Buffer],
-    frame: &Buffer,
-    caret: Option<Position>,
-) -> std::result::Result<(), B::Error> {
-    let mut sent = false;
-    for previous in host_rows {
-        if !frame.area.contains(ratatui::layout::Position::new(
-            previous.area.x,
-            previous.area.y,
-        )) || previous.area.right() > frame.area.right()
-        {
-            continue;
-        }
-        let next = read_area(frame, previous.area);
-        let updates = previous.diff(&next);
-        if !updates.is_empty() {
-            terminal.backend_mut().draw(updates.into_iter())?;
-            sent = true;
-        }
-    }
-    if sent {
-        place_caret(terminal, caret)?;
-    }
-    Ok(())
-}
-
-/// Copy the rows a patch wrote to the host out of the retained frame, before it is replaced.
-pub(super) fn take_host_patched_rows(
-    rows: &mut Vec<u16>,
-    snapshot: Option<&Buffer>,
-) -> Vec<Buffer> {
-    let drained = std::mem::take(rows);
-    let Some(snapshot) = snapshot else {
-        return Vec::new();
-    };
-    drained
-        .into_iter()
-        .filter(|row| *row >= snapshot.area.y && *row < snapshot.area.bottom())
-        .map(|row| {
-            read_area(
-                snapshot,
-                RatatuiRect::new(snapshot.area.x, row, snapshot.area.width, 1),
-            )
-        })
-        .collect()
 }

@@ -608,8 +608,7 @@ fn release_and_stop_body() {
         return;
     }
     let pop_keyboard = !USES_ALTERNATE_SCREEN.load(Ordering::SeqCst)
-        && crate::backend::ratatui_backend::MAIN_SCREEN_KEYBOARD_PUSHED
-            .swap(false, Ordering::SeqCst);
+        && crate::backend::MAIN_SCREEN_KEYBOARD_PUSHED.swap(false, Ordering::SeqCst);
     release_terminal(
         libc::STDOUT_FILENO,
         USES_ALTERNATE_SCREEN.load(Ordering::SeqCst),

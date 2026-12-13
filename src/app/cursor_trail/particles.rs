@@ -7,11 +7,11 @@
 
 use std::time::Duration;
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Position;
-use ratatui::style::Color as RColor;
+use crate::render::buffer::Buffer;
+use crate::render::layout::Position;
+use crate::render::style::Color as RColor;
 
-use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
+use crate::render::decorations::clear_modifiers;
 
 use super::raster::{SmearPaint, mix, rgb, under};
 use super::{CaretOwnerId, CursorTrailParticles, Vec2};
@@ -219,7 +219,7 @@ pub(crate) fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::layout::Rect;
+    use crate::render::layout::Rect;
 
     fn config() -> CursorTrailParticles {
         CursorTrailParticles::default()
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn sparks_in_one_cell_share_a_braille_glyph() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 2));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
         }
         let sparks = [

@@ -19,9 +19,6 @@ use std::time::SystemTime;
 use web_time::Instant;
 
 use crate::Result;
-use crate::backend::ratatui_backend::render::JoinIndex;
-#[cfg(feature = "image")]
-use crate::backend::ratatui_backend::renderers::image::image_protocol_ready_epoch;
 use crate::callback::{Callback, ScopeId};
 use crate::clipboard::asking::Wanted;
 use crate::clipboard::{ClipboardConfig, ClipboardProvider, ClipboardService};
@@ -32,6 +29,9 @@ use crate::core::event::{MouseEvent, MouseKind};
 use crate::core::nested::ComponentEvent;
 use crate::core::node::NodeId;
 use crate::host::{HostEvent, HostPointer};
+#[cfg(feature = "image")]
+use crate::render::renderers::image::image_protocol_ready_epoch;
+use crate::render::tree::JoinIndex;
 use crate::runtime::{RuntimeCore, RuntimeCoreConfig};
 use crate::style::{HostTerminalColors, Rect, Theme, query_host_colors};
 use crate::widgets::SpinnerSpeed;
@@ -346,11 +346,10 @@ pub struct AppRunner<C: Component> {
     pub(crate) scrollbar_metrics_cache:
         std::cell::RefCell<crate::utils::scrollbar::ScrollbarMetricsCache>,
     /// Per-draw Spinner/ProgressBar glyph memo slab (borrowed via `RenderContext`).
-    pub(crate) paint_glyph_caches: std::rc::Rc<
-        std::cell::RefCell<crate::backend::ratatui_backend::glyph_paint_cache::PaintGlyphCaches>,
-    >,
+    pub(crate) paint_glyph_caches:
+        std::rc::Rc<std::cell::RefCell<crate::render::glyph_paint_cache::PaintGlyphCaches>>,
     /// Reusable overlay cell snapshot buffer for transparent overlays.
-    pub(crate) overlay_bg_snapshot: std::cell::RefCell<Vec<ratatui::buffer::Cell>>,
+    pub(crate) overlay_bg_snapshot: std::cell::RefCell<Vec<crate::render::buffer::Cell>>,
     /// Live-control requests waiting to be answered on the UI thread.
     #[cfg(unix)]
     control_queue: control::ControlQueue,
@@ -363,7 +362,7 @@ pub struct AppRunner<C: Component> {
     last_bounds: crate::style::Rect,
     /// Cached terminal cells for `DragPreview::SourceSnapshot` after the source subtree is collapsed.
     pub(crate) dnd_snapshot_cells:
-        std::cell::RefCell<Option<(u16, u16, Vec<ratatui::buffer::Cell>)>>,
+        std::cell::RefCell<Option<(u16, u16, Vec<crate::render::buffer::Cell>)>>,
     frame_rendered: bool,
     /// Reconcile without drawing: more keyboard input is queued, and this pass's frame
     /// is presented together with that input's.
@@ -372,29 +371,19 @@ pub struct AppRunner<C: Component> {
     /// The latest paint, and what of it the host has not shown.
     pub(crate) presentation: crate::app::presentation::Presentation,
     /// Where the latest draw left its images.
-    pub(crate) images: crate::backend::ratatui_backend::image_target::ImageTarget,
+    pub(crate) images: crate::render::image_target::ImageTarget,
     #[cfg(feature = "terminal-images")]
     graphics_plan_epoch: Option<graphics_plan::GraphicsPresentationEpochs>,
     #[cfg(feature = "terminal-images")]
     native_terminal_plans: std::collections::HashSet<NodeId>,
-    /// Scratch buffer used to build the pre-scroll diff baseline.
-    pub(crate) scroll_diff_snapshot: Option<ratatui::buffer::Buffer>,
-    /// Physical rows a terminal-damage repaint wrote straight to the host.
-    ///
-    /// Those writes bypass Ratatui's own previous buffer, which then claims the host still shows
-    /// what the last full draw put there. The next ordinary draw diffs against that stale record
-    /// and would skip a cell whose new content happens to match it, leaving the patch on screen.
-    /// The rows are replayed against the retained frame once, on that draw, and forgotten.
-    pub(crate) host_patched_rows: Vec<u16>,
     /// Where the latest draw's paint asked for the caret, before any cursor trail hid it.
     ///
     /// A repaint of nothing but animation areas changes no content, focus or layout, so the caret
     /// stays where this says, and that repaint re-places it here instead of painting its row.
-    pub(crate) recorded_caret: Option<ratatui::layout::Position>,
-    /// Reusable scratch terminal for inline transcript element commits.
+    pub(crate) recorded_caret: Option<crate::render::layout::Position>,
+    /// Reusable scratch buffer for inline transcript element commits.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) inline_commit_scratch:
-        Option<ratatui::Terminal<ratatui::backend::CrosstermBackend<Vec<u8>>>>,
+    pub(crate) inline_commit_scratch: Option<crate::render::buffer::Buffer>,
     /// ScrollView geometry captured from the last presented frame.
     pub(crate) last_scroll_frames: Vec<ScrollFrameSnapshot>,
     /// Tracks the last tree epoch for post-reconcile cache pruning.
@@ -755,8 +744,6 @@ impl<C: Component> AppRunner<C> {
             graphics_plan_epoch: None,
             #[cfg(feature = "terminal-images")]
             native_terminal_plans: Default::default(),
-            scroll_diff_snapshot: None,
-            host_patched_rows: Vec::new(),
             recorded_caret: None,
             #[cfg(not(target_arch = "wasm32"))]
             inline_commit_scratch: None,
@@ -1361,7 +1348,7 @@ impl<C: Component> AppRunner<C> {
     /// the realized root node — so apps that swap themes via a root
     /// `ThemeProvider` (rather than re-building the `App`) keep the backdrop in
     /// sync. Falls back to the startup app theme before the first reconcile.
-    pub(crate) fn resolved_screen_background(&self) -> Option<ratatui::style::Style> {
+    pub(crate) fn resolved_screen_background(&self) -> Option<crate::render::style::Style> {
         let app_root = self.app_content_root_node();
         let theme = if self.core.tree.is_valid(app_root) {
             self.core.tree.node(app_root).active_theme()
@@ -1370,7 +1357,7 @@ impl<C: Component> AppRunner<C> {
         };
         self.screen_background
             .resolve(theme)
-            .map(crate::backend::ratatui_backend::common::to_ratatui_style)
+            .map(crate::render::common::to_cell_style)
     }
 
     /// The effective rendering palette derived from the active theme, or `None` when the app has
@@ -1539,7 +1526,7 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    pub(crate) fn set_viewport_metrics(&mut self, area: ratatui::layout::Rect) {
+    pub(crate) fn set_viewport_metrics(&mut self, area: crate::render::layout::Rect) {
         self.surface.inline.viewport_metrics = ViewportMetrics {
             x: area.x,
             y: area.y,

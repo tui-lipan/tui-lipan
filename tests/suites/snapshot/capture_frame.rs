@@ -418,6 +418,18 @@ fn viewport_resize_changes_captured_dimensions() {
     assert_eq!(first.height, 5);
     assert_eq!(second.width, 31);
     assert_eq!(second.height, 8);
+
+    let mut reused = first;
+    backend.capture_frame_into(&mut reused);
+    assert_eq!(reused, second);
+    backend.set_viewport(Rect {
+        w: 12,
+        h: 3,
+        ..second.viewport
+    });
+    backend.render();
+    backend.capture_frame_into(&mut reused);
+    assert_eq!(reused, backend.capture_frame());
 }
 
 #[test]
@@ -1104,31 +1116,52 @@ fn to_ansi_text_is_a_fixed_width_sgr_only_document() {
 
 #[test]
 fn to_ansi_text_styles_each_run_once() {
-    let mut frame = symbol_frame(&[&["r", "e", "d", "x"]]);
+    let mut frame = symbol_frame(&[&["r", "e", "d", "x", "y"]]);
     for cell in &mut frame.cells[..3] {
         cell.fg = Color::Red;
     }
 
-    let ansi = frame.to_ansi_text();
-
-    assert_eq!(ansi.matches("\x1b[31m").count(), 1, "{ansi:?}");
-    let spans = tui_lipan::style::parse_ansi(&ansi);
-    let red: String = spans
-        .iter()
-        .filter(|span| span.style.fg == Some(Color::Red.into()))
-        .map(|span| span.content.as_ref())
-        .collect();
-    assert_eq!(red, "red");
+    // Change the background alone, then reset each channel independently.
+    let bg = Color::Rgb(7, 42, 255);
+    frame.cells[2].bg = bg;
+    frame.cells[3].bg = bg;
+    for ansi in [frame.to_ansi_text(), frame.to_ansi()] {
+        assert_eq!(ansi.matches("\x1b[31m").count(), 1, "{ansi:?}");
+        let spans = tui_lipan::style::parse_ansi(&ansi);
+        let style = |ch| {
+            spans
+                .iter()
+                .find(|span| span.content.contains(ch))
+                .unwrap()
+                .style
+        };
+        assert_eq!(style('d').fg, Some(Color::Red.into()));
+        assert_eq!(style('d').bg, Some(bg.into()));
+        assert_eq!(style('x').fg, None);
+        assert_eq!(style('x').bg, Some(bg.into()));
+        assert_eq!(style('y').bg, None);
+    }
 }
 
 #[test]
-fn to_ansi_text_skips_the_column_a_wide_glyph_covers() {
+fn ansi_exports_skip_a_wide_glyph_continuation_and_repaint_it_when_exposed() {
     // A terminal capture leaves the covered column empty; a rendered UI leaves a space there.
     let terminal = symbol_frame(&[&["a", "中", "", "b"]]);
     let rendered = symbol_frame(&[&["a", "中", " ", "b"]]);
 
     assert_eq!(strip_sgr(&terminal.to_ansi_text()), "a中b\n");
     assert_eq!(strip_sgr(&rendered.to_ansi_text()), "a中b\n");
+
+    let emitted = |ansi: String| -> String {
+        tui_lipan::style::parse_ansi(&ansi)
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    };
+    assert_eq!(emitted(rendered.to_ansi()), "a中b");
+    let narrow = symbol_frame(&[&["a", "-", " ", "b"]]);
+    assert_eq!(emitted(narrow.to_ansi_diff(Some(&rendered))), "- ");
+    assert_eq!(emitted(rendered.to_ansi_diff(Some(&narrow))), "中");
 }
 
 #[test]

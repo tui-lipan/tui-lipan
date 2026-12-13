@@ -6,8 +6,8 @@ use std::rc::Rc;
 use super::HostedApp;
 use super::tests::{Slow, ctrl, key, settle};
 use crate::clipboard::{
-    ClipboardConfig, ClipboardError, ClipboardProvider, PasteOrigin, PasteShiftInsertBehavior,
-    PasteSource, RightClickAction,
+    ClipboardConfig, ClipboardError, ClipboardProvider, PasteShiftInsertBehavior, PasteSource,
+    RightClickAction,
 };
 use crate::core::event::MouseButton;
 use crate::host::{HostEvent, HostPointer, HostPointerKind, HostProfile, PixelSize};
@@ -320,7 +320,7 @@ mod pane {
         let empty = same(pasting_pane, &[HostEvent::Paste(String::new()), key('b')]);
         assert_eq!(pastes(&empty), 1, "{empty:?}");
         assert!(
-            empty[0].contains(&format!("{:?}", PasteOrigin::Terminal)),
+            empty[0].contains(&format!("{:?}", crate::clipboard::PasteOrigin::Terminal)),
             "{empty:?}"
         );
     }

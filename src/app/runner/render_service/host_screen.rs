@@ -1,13 +1,10 @@
 //! Drawing for a host outside a terminal: into the retained frame, which the host is handed.
 
 use std::cell::Cell as StdCell;
-use std::convert::Infallible;
 use std::time::Duration;
 
-use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::{Position, Rect as RatatuiRect, Size};
-use ratatui::{Terminal as RatatuiTerminal, TerminalOptions, Viewport};
+use crate::render::buffer::Buffer;
+use crate::render::layout::{Position, Rect as BufferRect, Size};
 #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
 use web_time::Instant;
 
@@ -19,22 +16,21 @@ use crate::app::cursor_trail::CursorTrailFrame;
 use crate::app::interaction_state::ActiveDrag;
 use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
 use crate::app::runner::pass::Redraw;
-use crate::backend::ratatui_backend::cell_extras::CellExtras;
-use crate::backend::ratatui_backend::image_target::ImageTarget;
-use crate::backend::ratatui_backend::render::{
-    SurfaceMotionInput, compute_surface_motion_updates, render_host_surfaces,
-};
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 #[cfg(any(feature = "terminal", feature = "image"))]
 use crate::core::node::NodeKind;
 use crate::host::{HostSize, PixelPoint, PixelRect, PixelSize, SurfaceId};
+use crate::render::image_target::ImageTarget;
+use crate::render::tree::{
+    SurfaceMotionInput, compute_surface_motion_updates, render_host_surfaces,
+};
 use crate::style::{HostTerminalColors, Rect};
 
 /// The frame of a host that presents it itself.
 pub(crate) struct HostScreen {
-    terminal: RatatuiTerminal<Nowhere>,
+    scratch: Buffer,
     cell: PixelSize,
     images: ImageTarget,
     max_surfaces: usize,
@@ -45,7 +41,7 @@ pub(crate) struct HostScreen {
 impl HostScreen {
     pub(crate) fn new(columns: u16, rows: u16, cell: PixelSize, max_surfaces: usize) -> Self {
         Self {
-            terminal: frame_of(columns, rows),
+            scratch: frame_of(columns, rows),
             cell,
             images: ImageTarget::host(cell),
             max_surfaces: max_surfaces.max(1),
@@ -56,20 +52,13 @@ impl HostScreen {
 }
 
 /// A frame to paint into.
-fn frame_of(columns: u16, rows: u16) -> RatatuiTerminal<Nowhere> {
-    let area = RatatuiRect::new(0, 0, columns.max(1), rows.max(1));
-    let options = TerminalOptions {
-        viewport: Viewport::Fixed(area),
-    };
-    match RatatuiTerminal::with_options(Nowhere(area.as_size()), options) {
-        Ok(terminal) => terminal,
-        Err(never) => match never {},
-    }
+fn frame_of(columns: u16, rows: u16) -> Buffer {
+    Buffer::empty(BufferRect::new(0, 0, columns.max(1), rows.max(1)))
 }
 
 impl Screen for HostScreen {
     fn size(&self) -> Result<Size> {
-        Ok(self.terminal.backend().0)
+        Ok(self.scratch.area.as_size())
     }
 
     fn fit(&mut self) -> Result<()> {
@@ -77,9 +66,9 @@ impl Screen for HostScreen {
     }
 
     fn resized(&mut self, size: HostSize) {
-        let known = self.terminal.backend().0;
+        let known = self.scratch.area.as_size();
         if (known.width, known.height) != (size.columns.max(1), size.rows.max(1)) {
-            self.terminal = frame_of(size.columns, size.rows);
+            self.scratch = frame_of(size.columns, size.rows);
         }
         if let Some(cell) = size.cell_size.filter(|cell| *cell != self.cell) {
             self.cell = cell;
@@ -89,8 +78,8 @@ impl Screen for HostScreen {
 
     fn forget(&mut self, _cause: Redraw) {}
 
-    fn area(&mut self) -> RatatuiRect {
-        self.terminal.get_frame().area()
+    fn area(&mut self) -> BufferRect {
+        self.scratch.area
     }
 
     fn draw_tree<C: Component>(
@@ -149,7 +138,6 @@ impl Screen for HostScreen {
 impl<C: Component> AppRunner<C> {
     fn draw_tree_to_host(&mut self, screen: &mut HostScreen) -> Result<Duration> {
         self.animation.paint_damage.clear();
-        self.host_patched_rows.clear();
         self.core.clear_pending_transcript_entries();
         self.images = screen.images.clone();
         self.sync_pointer_item_hover_suppression();
@@ -170,9 +158,8 @@ impl<C: Component> AppRunner<C> {
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         let mut presentation = std::mem::take(&mut self.presentation);
         let mut trail = self.begin_trail_pass();
-        let mut frame = screen.terminal.get_frame();
+        let mut frame = crate::render::Frame::fresh(&mut screen.scratch);
         let area = frame.area();
-        frame.buffer_mut().reset();
         let split_surfaces = screen.max_surfaces > 1;
         let pixel_scroll = split_surfaces.then(|| self.active_pixel_scroll()).flatten();
         let mut overlay_cursor = None;
@@ -180,7 +167,7 @@ impl<C: Component> AppRunner<C> {
             // The whole tree paints: every slot with a reader on screen is read now.
             self.core.ctx.env().animations.begin_paint();
             if split_surfaces {
-                crate::backend::ratatui_backend::common::forget_caret_slide();
+                crate::render::common::forget_caret_slide();
                 let mut painted = render_host_surfaces(
                     &mut frame,
                     ctx,
@@ -192,7 +179,7 @@ impl<C: Component> AppRunner<C> {
                 let screen_caret = painted.caret_settles_at.or_else(|| {
                     cursor_position
                         .get()
-                        .map(crate::backend::ratatui_backend::common::caret_settles_at)
+                        .map(crate::render::common::caret_settles_at)
                 });
                 trail.advance_frame(screen_caret);
                 if let Some(trail_frame) = trail.painted.as_ref() {
@@ -210,12 +197,12 @@ impl<C: Component> AppRunner<C> {
                         painted.overlays.push(trail_surface);
                     }
                 }
-                presentation.painted(frame.buffer_mut(), ctx.extras.take());
+                presentation.exchange_host_frame(frame.buffer_mut());
                 presentation.set_overlays(painted.overlays);
                 overlay_cursor = painted.overlay_cursor;
             } else {
                 trail.draw(&mut frame, ctx, &cursor_position, screen.max_surfaces > 1);
-                presentation.painted(frame.buffer_mut(), ctx.extras.take());
+                presentation.exchange_host_frame(frame.buffer_mut());
                 presentation.clear_overlays();
             }
         });
@@ -232,7 +219,7 @@ impl<C: Component> AppRunner<C> {
             self.frame_rendered = true;
             self.set_presented_cursor_on(
                 surface_id,
-                RatatuiRect::new(0, 0, u16::MAX, u16::MAX),
+                BufferRect::new(0, 0, u16::MAX, u16::MAX),
                 caret,
             );
         } else {
@@ -272,15 +259,9 @@ impl<C: Component> AppRunner<C> {
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let cursor_position = StdCell::new(None);
         let area = screen.area();
-        let mut painted = Vec::new();
-        let result = self.with_render_context(&cursor_position, |ctx| {
-            let frame = &mut screen.terminal;
-            row_damage::paint_plan(frame, ctx, &mut retained, area, plan, &mut painted)
-        });
-        match result {
-            Ok(()) => {}
-            Err(never) => match never {},
-        }
+        self.with_render_context(&cursor_position, |ctx| {
+            row_damage::paint_plan(&mut screen.scratch, ctx, &mut retained, area, plan)
+        })?;
         self.presentation.frame = Some(retained);
         self.presentation.take_images(&self.images);
 
@@ -300,7 +281,7 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    fn finish_host_paint(&mut self, area: RatatuiRect, caret: Option<Position>) {
+    fn finish_host_paint(&mut self, area: BufferRect, caret: Option<Position>) {
         self.frame_rendered = true;
         self.set_presented_cursor_on(SurfaceId::FRAME, area, caret);
     }
@@ -434,7 +415,7 @@ impl<C: Component> AppRunner<C> {
     fn plan_host_graphics(
         &self,
         refresh: &LiveTerminalRefresh,
-        frame_area: RatatuiRect,
+        frame_area: BufferRect,
     ) -> Option<RowDamagePlan> {
         if !refresh.text_damage.is_empty() || refresh.graphics_only.len() != refresh.damage.len() {
             return None;
@@ -473,18 +454,11 @@ fn paint_cursor_trail_surface(
     trail_frame.paint(&mut trail_buf, host);
 
     let mut any_opaque = false;
-    let transparent: Vec<bool> = trail_buf
-        .content
-        .iter()
-        .zip(seeded.content.iter())
-        .map(|(after, before)| {
-            let unchanged = after == before;
-            if !unchanged {
-                any_opaque = true;
-            }
-            unchanged
-        })
-        .collect();
+    trail_buf.normalize(area);
+    for (after, before) in trail_buf.as_mut_slice().iter_mut().zip(seeded.as_slice()) {
+        after.transparent = after == before;
+        any_opaque |= !after.transparent;
+    }
     if !any_opaque {
         return None;
     }
@@ -508,8 +482,6 @@ fn paint_cursor_trail_surface(
         scroll_meta: None,
         local_cursor: None,
         cells: trail_buf,
-        extras: CellExtras::default(),
-        transparent: Some(transparent),
         images: ImageTarget::host(cell_size),
     })
 }
@@ -566,11 +538,7 @@ fn seed_under_trail(
                     continue;
                 }
                 let src_idx = usize::from(row) * usize::from(ow) + usize::from(col);
-                if overlay
-                    .transparent
-                    .as_ref()
-                    .is_some_and(|mask| mask.get(src_idx).copied().unwrap_or(false))
-                {
+                if overlay.cells.as_slice()[src_idx].transparent {
                     continue;
                 }
                 if let (Some(src), Some(dst)) = (
@@ -593,17 +561,13 @@ fn apply_backdrop(
     channels: crate::host::BackdropChannels,
     host: Option<HostTerminalColors>,
 ) {
-    use ratatui::style::Color as RColor;
+    use crate::render::style::Color as RColor;
     let rgb = |color: RColor| match color {
         RColor::Rgb(r, g, b) => Some((r, g, b)),
         _ => None,
     };
     let host_rgb = |pick: fn(&HostTerminalColors) -> crate::style::Color| {
-        host.and_then(|host| {
-            rgb(crate::backend::ratatui_backend::common::to_ratatui_color(
-                pick(&host),
-            ))
-        })
+        host.and_then(|host| rgb(crate::render::common::to_cell_color(pick(&host))))
     };
     let (host_bg, host_fg) = (host_rgb(|host| host.bg), host_rgb(|host| host.fg));
     let transform = |(r, g, b): (u8, u8, u8)| -> Option<RColor> {
@@ -621,9 +585,7 @@ fn apply_backdrop(
             crate::host::BackdropTransform::Tint { color, amount } => {
                 let to = match color {
                     crate::style::Color::Reset | crate::style::Color::Backdrop => host_bg,
-                    other => rgb(crate::backend::ratatui_backend::common::to_ratatui_color(
-                        other,
-                    )),
+                    other => rgb(crate::render::common::to_cell_color(other)),
                 }?;
                 RColor::Rgb(
                     channel(r, f32::from(to.0), amount),
@@ -637,7 +599,7 @@ fn apply_backdrop(
         RColor::Reset => default,
         other => rgb(other),
     };
-    for cell in &mut buffer.content {
+    for cell in buffer.as_mut_slice() {
         if let Some(bg) = resolve(cell.bg, host_bg).and_then(transform) {
             cell.bg = bg;
         }
@@ -649,91 +611,16 @@ fn apply_backdrop(
     }
 }
 
-/// A backend that shows nothing: the frame is read from where it was painted.
-struct Nowhere(Size);
-
-impl Backend for Nowhere {
-    type Error = Infallible;
-
-    fn draw<'a, I>(&mut self, _content: I) -> std::result::Result<(), Infallible>
-    where
-        I: Iterator<Item = (u16, u16, &'a Cell)>,
-    {
-        Ok(())
-    }
-
-    fn hide_cursor(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn show_cursor(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn get_cursor_position(&mut self) -> std::result::Result<Position, Infallible> {
-        Ok(Position::ORIGIN)
-    }
-
-    fn set_cursor_position<P: Into<Position>>(
-        &mut self,
-        _position: P,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn clear(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn clear_region(&mut self, _clear_type: ClearType) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    fn size(&self) -> std::result::Result<Size, Infallible> {
-        Ok(self.0)
-    }
-
-    fn window_size(&mut self) -> std::result::Result<WindowSize, Infallible> {
-        Ok(WindowSize {
-            columns_rows: self.0,
-            pixels: Size::ZERO,
-        })
-    }
-
-    fn flush(&mut self) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn scroll_region_up(
-        &mut self,
-        _region: std::ops::Range<u16>,
-        _line_count: u16,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn scroll_region_down(
-        &mut self,
-        _region: std::ops::Range<u16>,
-        _line_count: u16,
-    ) -> std::result::Result<(), Infallible> {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod trail_seed_tests {
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect as RatatuiRect;
-    use ratatui::style::Color as RColor;
+    use crate::render::buffer::Buffer;
+    use crate::render::layout::Rect as BufferRect;
+    use crate::render::style::Color as RColor;
 
     use super::seed_under_trail;
     use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
-    use crate::backend::ratatui_backend::cell_extras::CellExtras;
-    use crate::backend::ratatui_backend::image_target::ImageTarget;
     use crate::host::{BackdropChannels, BackdropTransform, PixelPoint, PixelRect, PixelSize};
+    use crate::render::image_target::ImageTarget;
 
     #[test]
     fn a_trail_blends_into_the_screen_a_dialog_backdrop_dims() {
@@ -741,11 +628,11 @@ mod trail_seed_tests {
             width: 10,
             height: 20,
         };
-        let mut base = Buffer::empty(RatatuiRect::new(0, 0, 4, 1));
+        let mut base = Buffer::empty(BufferRect::new(0, 0, 4, 1));
         for column in 0..4 {
             base[(column, 0)].set_bg(RColor::Rgb(200, 100, 40));
         }
-        let mut dialog_cells = Buffer::empty(RatatuiRect::new(0, 0, 1, 1));
+        let mut dialog_cells = Buffer::empty(BufferRect::new(0, 0, 1, 1));
         dialog_cells[(0, 0)].set_bg(RColor::Rgb(10, 20, 30));
         let dialog = PaintedOverlay {
             key: OverlaySurfaceKey::CursorTrail,
@@ -766,8 +653,6 @@ mod trail_seed_tests {
             scroll_meta: None,
             local_cursor: None,
             cells: dialog_cells,
-            extras: CellExtras::default(),
-            transparent: None,
             images: ImageTarget::host(cell),
         };
 

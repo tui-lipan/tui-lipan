@@ -780,12 +780,16 @@ mod tests {
 
     #[test]
     fn an_encoded_report_verifies_with_its_arguments_intact() {
-        let resume = ProgramResume::new(["lazygit", "$(reboot)", "a; b", "", "ünï"])
-            .cwd("/home/user/src/project");
+        let cwd = match PathStyle::HOST {
+            PathStyle::Posix => "/home/user/src/project",
+            PathStyle::Windows => r"C:\Users\user\src\project",
+        };
+        let resume = ProgramResume::new(["lazygit", "$(reboot)", "a; b", "", "ünï"]).cwd(cwd);
+        let verify_host = |body: &[u8]| verify_report(body, &token(), NOW, PathStyle::HOST);
         let sequence = encode_report(&resume, 4242, NOW, &token()).unwrap();
         let body = &sequence[PREFIX.len()..sequence.len() - TERMINATOR.len()];
         assert_eq!(
-            verify(body),
+            verify_host(body),
             ProgramResumeVerdict::Verified(VerifiedProgramResume {
                 pid: 4242,
                 time: NOW,
@@ -795,7 +799,7 @@ mod tests {
         let clear = encode_clear(4242, NOW, &token());
         let body = &clear[PREFIX.len()..clear.len() - TERMINATOR.len()];
         assert!(matches!(
-            verify(body),
+            verify_host(body),
             ProgramResumeVerdict::Verified(VerifiedProgramResume {
                 action: ProgramResumeAction::Clear,
                 ..

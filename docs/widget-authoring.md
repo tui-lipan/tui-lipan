@@ -67,7 +67,7 @@ Every file you need to create or update when adding a primitive widget named `Fo
 | `src/widgets/foo/node.rs` | `FooNode` runtime state, `WidgetNode` impl, `From<Foo> for FooNode` |
 | `src/widgets/foo/layout.rs` | `measure_foo()` - intrinsic min-size measurement |
 | `src/widgets/foo/reconcile.rs` | `reconcile_foo()` - update node from element |
-| `src/backend/ratatui_backend/renderers/foo.rs` | Renderer - draw node to terminal frame |
+| `src/render/renderers/foo.rs` | Paint node into the cell grid |
 
 ### Files to update (mandatory wiring)
 
@@ -80,8 +80,8 @@ Every file you need to create or update when adding a primitive widget named `Fo
 | 5 | `src/core/node/kind.rs` | `NodeKind::Foo(FooNode)` variant + any needed `From` impl; `WidgetNode` delegation arms are generated |
 | 6 | `src/layout/measure.rs` | Call `measure_foo` in the min-size dispatch |
 | 7 | `src/layout/reconcile/element.rs` | Reconcile branch for `ElementKind::Foo` |
-| 8 | `src/backend/ratatui_backend/renderers/mod.rs` | `pub(crate) mod foo;` |
-| 9 | `src/backend/ratatui_backend/render/mod.rs` | `NodeKind::Foo` render dispatch arm |
+| 8 | `src/render/renderers/mod.rs` | `pub(crate) mod foo;` |
+| 9 | `src/render/tree/mod.rs` | `NodeKind::Foo` render dispatch arm |
 | 10 | `docs/widgets/<category>.md` + `docs/widgets/index.md` | User-facing widget docs |
 | 11 | `docs/events.md` | Event structs and callback tables (if interactive) |
 
@@ -214,7 +214,7 @@ There is no `Widget` trait. Conversion to `Element` is the only integration poin
 
 ### Hard rules
 
-- **No `ratatui` types in the public API.** Use `Style`, `Length`, `Color`, `Callback`, etc. from `tui_lipan`.
+- **Keep renderer types private.** Use `Style`, `Length`, `Color`, `Callback`, etc. from `tui_lipan`.
 - **Use `Arc<str>`** for immutable shared strings (labels, titles, placeholder text).
 - **Use `Callback<T>`** for event callbacks and `KeyHandler` for `on_key` props.
 - **Content-sized widgets default to `Length::Auto`**; containers and fill widgets (inputs, editors, lists, tables, trees, bars) default to `Length::Flex(1)` on their main axes (see [`widget-defaults.md`](widget-defaults.md)).
@@ -395,7 +395,7 @@ Manual variant sync checklist:
   `From<Foo> for NodeKind` impl, then run
   `python3 scripts/generate-node-kind-delegate-arms.py --write` to refresh the
   generated `node_kind_delegate_match!` arms.
-- `src/backend/ratatui_backend/render/mod.rs`: add the `NodeKind::Foo` arm in
+- `src/render/tree/mod.rs`: add the `NodeKind::Foo` arm in
   `render_node`.
 - Run `python3 scripts/check-widget-variant-parity.py` and
   `python3 scripts/generate-node-kind-delegate-arms.py` to catch drift.
@@ -458,11 +458,11 @@ is `delegate`; `src/layout/hash.rs` dispatch is generated from that category.
 
 ## 7. Renderer and Clipping
 
-Create `src/backend/ratatui_backend/renderers/foo.rs`. The renderer receives the
-ratatui frame, node data, layout rect, and clip bounds:
+Create `src/render/renderers/foo.rs`. The renderer receives the
+shared frame, node data, layout rect and clip bounds.
 
 ```rust
-use ratatui::Frame;
+use crate::render::Frame;
 use crate::widgets::internal::FooNode;
 use crate::style::Rect;
 
@@ -479,7 +479,7 @@ pub(crate) fn render_foo(
         return;
     }
 
-    // Draw using ratatui APIs within the visible area
+    // Paint the visible area with shared drawing primitives
     // Use base.patch(detail) for style layering, not replacement
 }
 ```
@@ -488,11 +488,11 @@ Key rules:
 - **Always clip.** Intersect with the clip rect before any drawing.
 - **Patch styles, don't replace.** Use `base_style.patch(detail_style)` to layer styles
   so parent/theme styles are preserved.
-- **Keep `ratatui` types confined to this file.** The node and public API must not
-  expose `ratatui` types.
+- **Keep the node independent of the renderer.** Store widget state on the node
+  and resolve paint in the renderer.
 
-Register the module in `src/backend/ratatui_backend/renderers/mod.rs` and add the
-dispatch arm in `src/backend/ratatui_backend/render/mod.rs`.
+Register the module in `src/render/renderers/mod.rs` and add the
+dispatch arm in `src/render/tree/mod.rs`.
 
 ---
 
@@ -794,11 +794,10 @@ Add `Foo` to `src/widget_manifest.rs`, then manually sync `ElementKind`,
 `python3 scripts/generate-node-kind-delegate-arms.py --write` and
 `python3 scripts/check-widget-variant-parity.py`.
 
-### Using ratatui types in public API
+### Exposing renderer types in public APIs
 
-All `ratatui` and `crossterm` types must stay confined to `src/backend/` and
-`src/app/`. The widget struct and its builder methods must use only `tui_lipan`
-types (`Style`, `Color`, `Length`, `Callback`, etc.).
+Use framework types such as `Style`, `Color`, `Length` and `Callback` in builders.
+Keep terminal operations in `src/backend/` and `src/app/`.
 
 ---
 

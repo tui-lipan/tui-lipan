@@ -279,8 +279,9 @@ fn mute_spans(spans: &mut [Span], style: Style) {
 }
 
 fn mute_spinner(spinner: &mut ListItemSpinnerSlot, style: Style) {
-    spinner.style = spinner.style.patch(style);
-    spinner.label_style = spinner.label_style.patch(style);
+    let styles = Arc::make_mut(spinner.styles.get_or_insert_default());
+    styles.glyph = styles.glyph.patch(style);
+    styles.label = styles.label.patch(style);
     spinner.preserve_foreground = true;
 }
 

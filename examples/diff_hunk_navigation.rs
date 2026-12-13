@@ -18,11 +18,11 @@ struct GlobalHunk {
 const PATCHES: &[PatchExample] = &[
     PatchExample {
         title: "Renderer hover states",
-        path: "src/backend/ratatui_backend/renderers/text_area.rs",
+        path: "src/render/tree/mod.rs/text_area.rs",
         patch: concat!(
-            "diff --git a/src/backend/ratatui_backend/renderers/text_area.rs b/src/backend/ratatui_backend/renderers/text_area.rs\n",
-            "--- a/src/backend/ratatui_backend/renderers/text_area.rs\n",
-            "+++ b/src/backend/ratatui_backend/renderers/text_area.rs\n",
+            "diff --git a/src/render/tree/mod.rs/text_area.rs b/src/render/tree/mod.rs/text_area.rs\n",
+            "--- a/src/render/tree/mod.rs/text_area.rs\n",
+            "+++ b/src/render/tree/mod.rs/text_area.rs\n",
             "@@ -24,6 +24,15 @@ fn render_text_area_row(row: Row) {\n",
             "     let mut style = row.style;\n",
             "     if row.selected {\n",

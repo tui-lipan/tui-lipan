@@ -1499,31 +1499,6 @@ pub(crate) fn assert_inline_surface_commit_render_path_is_unified() {
     assert!(matches!(
         pending.back(),
         Some(TranscriptEntry::Element(element)) if matches!(element.kind, crate::core::element::ElementKind::Text(_))));
-
-    // Task-8 guardrail: transcript element commits must not use a TestBackend
-    // terminal scratch path.
-    let render_service_src = include_str!("app/runner/render_service/inline.rs");
-    assert!(
-        !render_service_src.contains("scratch.draw(|f| render(f, &ctx))"),
-        "inline element commits must render directly via frame/buffer path, not scratch draw()"
-    );
-    assert!(
-        !render_service_src.contains(
-            "inline_commit_scratch: Option<ratatui::Terminal<ratatui::backend::TestBackend>>"
-        ),
-        "inline element commit scratch terminal must not use TestBackend"
-    );
-    assert!(
-        !render_service_src
-            .contains("let backend = ratatui::backend::TestBackend::new(width, height);"),
-        "inline element commit path must not allocate TestBackend terminals"
-    );
-    assert!(
-        render_service_src.contains("let mut frame = scratch.get_frame();")
-            && render_service_src.contains("frame.buffer_mut().reset();")
-            && render_service_src.contains("render(&mut frame, &ctx);"),
-        "inline element commits must render through a direct frame/buffer path"
-    );
 }
 
 #[cfg(test)]

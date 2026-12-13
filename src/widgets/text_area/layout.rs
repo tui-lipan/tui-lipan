@@ -87,7 +87,7 @@ impl TextAreaGeometry {
 pub(crate) struct TextAreaVisualCacheEntry {
     pub key: TextAreaVisualKey,
     pub geometry: TextAreaGeometry,
-    pub lines: Vec<TextAreaVisualLine>,
+    pub lines: Arc<[TextAreaVisualLine]>,
     /// Whether this layout reserves/reflows for an exactly full caret row.
     pub caret_adjusted: bool,
     #[cfg(feature = "diff-view")]
@@ -113,21 +113,23 @@ struct TextAreaPreparedKey {
 struct TextAreaPreparedCacheEntry {
     key: TextAreaPreparedKey,
     prepared: Arc<PreparedText>,
+    max_line_width: usize,
 }
 
 impl TextAreaVisualCache {
+    fn entry(&self, key: &TextAreaVisualKey) -> Option<&TextAreaVisualCacheEntry> {
+        self.entries.iter().find(|entry| entry.key == *key)
+    }
+
     pub(crate) fn get_lines(&self, key: &TextAreaVisualKey) -> Option<&[TextAreaVisualLine]> {
-        self.entries
-            .iter()
-            .find(|entry| entry.key == *key)
-            .map(|entry| entry.lines.as_slice())
+        self.entry(key).map(|entry| entry.lines.as_ref())
     }
 
     pub(crate) fn get_lines_cloned(
         &self,
         key: &TextAreaVisualKey,
     ) -> Option<Arc<[TextAreaVisualLine]>> {
-        self.get_lines(key).map(Arc::from)
+        self.entry(key).map(|entry| entry.lines.clone())
     }
 
     fn get_caret_adjusted_entry(
@@ -145,31 +147,63 @@ impl TextAreaVisualCache {
         &mut self,
         key: TextAreaVisualKey,
         geometry: TextAreaGeometry,
-        lines: Vec<TextAreaVisualLine>,
+        lines: impl Into<Arc<[TextAreaVisualLine]>>,
         caret_adjusted: bool,
         #[cfg(feature = "diff-view")] own_source_heights: Option<Arc<Vec<u16>>>,
     ) {
-        if let Some(idx) = self.entries.iter().position(|entry| entry.key == key) {
-            self.entries.remove(idx);
-        }
-
-        self.entries.push(TextAreaVisualCacheEntry {
+        self.insert(TextAreaVisualCacheEntry {
             key,
             geometry,
-            lines,
+            lines: lines.into(),
             caret_adjusted,
             #[cfg(feature = "diff-view")]
             own_source_heights,
         });
+    }
+
+    fn insert(&mut self, entry: TextAreaVisualCacheEntry) {
+        self.entries.retain(|old| {
+            // Once the caret has reflowed a row, revisiting an earlier cursor
+            // position must not restore the unadjusted break for this layout.
+            let superseded = entry.caret_adjusted
+                && !old.caret_adjusted
+                && old.key.matches_without_caret(&entry.key);
+            old.key != entry.key && !superseded
+        });
+        self.entries.push(entry);
         if self.entries.len() > 2 {
             self.entries.remove(0);
         }
     }
 
     /// Find the entry for `key` and make it the latest one.
-    fn promote(&mut self, key: &TextAreaVisualKey) -> Option<&TextAreaVisualCacheEntry> {
-        let idx = self.entries.iter().position(|entry| entry.key == *key)?;
-        self.entries[idx..].rotate_left(1);
+    fn promote(
+        &mut self,
+        key: &TextAreaVisualKey,
+        value: &str,
+    ) -> Option<&TextAreaVisualCacheEntry> {
+        if let Some(idx) = self.entries.iter().position(|entry| entry.key == *key) {
+            self.entries[idx..].rotate_left(1);
+        } else {
+            // Only a hard line end can reserve a new caret cell. A soft wrap
+            // already has a following row starting at the same byte. Preserve
+            // a previously adjusted wrap just as the full layout path does.
+            let caret = key.caret?;
+            if matches!(value.as_bytes().get(caret), None | Some(b'\n' | b'\r')) {
+                return None;
+            }
+            let mut reused = self
+                .get_caret_adjusted_entry(key)
+                .or_else(|| {
+                    self.entries
+                        .iter()
+                        .rev()
+                        .find(|entry| entry.key.matches_without_caret(key))
+                })?
+                .clone();
+            reused.key.caret = Some(caret);
+            self.insert(reused);
+        }
         self.entries.last()
     }
 
@@ -182,7 +216,7 @@ impl TextAreaVisualCache {
     /// `crate::utils::text::clamp_cursor` / `next_char_boundary`), or they can
     /// panic inside multi-byte characters.
     pub(crate) fn latest_lines(&self) -> Option<&[TextAreaVisualLine]> {
-        self.entries.last().map(|e| e.lines.as_slice())
+        self.entries.last().map(|e| e.lines.as_ref())
     }
 
     /// Zero-based source line shown on visual row `row`.
@@ -197,7 +231,7 @@ impl TextAreaVisualCache {
         value: &str,
         sentinel: Option<&crate::utils::text::SentinelInfo>,
         tab_stop: u8,
-    ) -> Arc<PreparedText> {
+    ) -> (Arc<PreparedText>, usize) {
         if let Some((idx, _)) = self
             .prepared_entries
             .iter()
@@ -205,20 +239,22 @@ impl TextAreaVisualCache {
             .find(|(_, entry)| entry.key == key)
         {
             let entry = self.prepared_entries.remove(idx);
-            let prepared = entry.prepared.clone();
+            let result = (entry.prepared.clone(), entry.max_line_width);
             self.prepared_entries.push(entry);
-            return prepared;
+            return result;
         }
 
         let prepared = Arc::new(prepare_text(value, sentinel, tab_stop as usize));
+        let max_line_width = max_logical_line_width(&prepared);
         self.prepared_entries.push(TextAreaPreparedCacheEntry {
             key,
             prepared: prepared.clone(),
+            max_line_width,
         });
         if self.prepared_entries.len() > 2 {
             self.prepared_entries.remove(0);
         }
-        prepared
+        (prepared, max_line_width)
     }
 }
 
@@ -387,21 +423,21 @@ pub(crate) fn text_area_visual_line_for_cursor(
     lines: &[TextAreaVisualLine],
     cursor: usize,
 ) -> usize {
-    for (idx, line) in lines.iter().enumerate() {
-        if cursor == line.start && line.continuation {
-            return idx;
-        }
-        if cursor >= line.start && cursor < line.end {
-            return idx;
-        }
-        let next_starts_at_boundary = lines.get(idx + 1).is_some_and(|next| {
+    // Row ends are ordered. At a shared boundary the first continuation
+    // owns the caret, even when several empty rows cover the same byte.
+    let idx = lines.partition_point(|line| line.end < cursor);
+    let Some(line) = lines.get(idx).filter(|line| line.start <= cursor) else {
+        return lines.len().saturating_sub(1);
+    };
+    if cursor == line.end
+        && !(cursor == line.start && line.continuation)
+        && lines.get(idx + 1).is_some_and(|next| {
             next.line_num == line.line_num && next.continuation && next.start == cursor
-        });
-        if cursor == line.end && !next_starts_at_boundary {
-            return idx;
-        }
+        })
+    {
+        return idx + 1;
     }
-    lines.len().saturating_sub(1)
+    idx
 }
 
 fn cursor_visual_line_for_cursor(lines: &[TextAreaVisualLine], cursor: usize) -> usize {
@@ -980,7 +1016,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
     );
 
     if let Some(cache) = cache.as_mut()
-        && let Some(entry) = cache.promote(&cache_key)
+        && let Some(entry) = cache.promote(&cache_key, value)
     {
         let mut geometry = entry.geometry.clone();
         geometry.cursor_visual_line = if text_area.wrap {
@@ -1038,20 +1074,14 @@ pub(crate) fn calculate_text_area_visual_metrics(
         };
     }
 
-    let mut current_byte_offset = 0usize;
-    let mut line_starts: Vec<usize> = Vec::with_capacity(logical_lines_count);
-    let mut line_end_offsets: Vec<usize> = Vec::with_capacity(logical_lines_count);
-    let mut visual_lines: Vec<TextAreaVisualLine> = Vec::new();
-    let lines = if value.is_empty() {
-        vec![""]
-    } else {
-        value.split('\n').collect()
-    };
-    for line in &lines {
-        line_starts.push(current_byte_offset);
-        line_end_offsets.push(current_byte_offset + line.len());
-        current_byte_offset += line.len() + 1;
+    let mut source_lines = Vec::with_capacity(logical_lines_count);
+    let mut start = 0;
+    for line in value.split('\n') {
+        let end = start + line.len();
+        source_lines.push(start..end);
+        start = end + 1;
     }
+    let mut visual_lines = Vec::<TextAreaVisualLine>::with_capacity(logical_lines_count);
 
     let has_inline_virtual_text = text_area.virtual_texts.iter().any(|vt| {
         vt.placement == super::VirtualTextPlacement::Inline
@@ -1061,9 +1091,10 @@ pub(crate) fn calculate_text_area_visual_metrics(
     let mut caret_adjusted = false;
     let max_line_width = if has_inline_virtual_text {
         let mut max_line_width = 0usize;
-        for (idx, line) in lines.iter().enumerate() {
-            let line_start = line_starts.get(idx).copied().unwrap_or(0);
-            let line_end = line_end_offsets.get(idx).copied().unwrap_or(line_start);
+        for (idx, source) in source_lines.iter().enumerate() {
+            let line_start = source.start;
+            let line_end = source.end;
+            let line = &value[source.clone()];
             let insertions = super::inline_virtual_insertions_for_line(
                 value,
                 &text_area.virtual_texts,
@@ -1096,7 +1127,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
             custom_sentinel_hash: custom_sentinel_widths_hash,
             tab_stop: text_area.tab_display_width,
         };
-        let prepared = if let Some(cache) = cache.as_deref_mut() {
+        let (prepared, max_line_width) = if let Some(cache) = cache.as_deref_mut() {
             cache.prepared_text(
                 prepared_key,
                 value,
@@ -1104,14 +1135,15 @@ pub(crate) fn calculate_text_area_visual_metrics(
                 text_area.tab_display_width,
             )
         } else {
-            Arc::new(prepare_text(
+            let prepared = prepare_text(
                 value,
                 sentinel.as_ref(),
                 text_area.tab_display_width as usize,
-            ))
+            );
+            let width = max_logical_line_width(&prepared);
+            (Arc::new(prepared), width)
         };
 
-        let max_line_width = max_logical_line_width(&prepared);
         if wrap {
             let line_ranges = if text_area.read_only {
                 layout_lines(&prepared, content_width)
@@ -1121,23 +1153,33 @@ pub(crate) fn calculate_text_area_visual_metrics(
                 ranges
             };
             let mut logical_line_idx = 0usize;
-            let mut seen_visual_in_line = vec![false; logical_lines_count.max(1)];
+            let mut additive_width = false;
             for range in line_ranges {
                 while logical_line_idx + 1 < logical_lines_count
-                    && range.start >= line_starts[logical_line_idx + 1]
+                    && range.start >= source_lines[logical_line_idx + 1].start
                 {
                     logical_line_idx += 1;
                 }
                 let line_num = logical_line_idx + 1;
-                let continuation = seen_visual_in_line[logical_line_idx];
-                seen_visual_in_line[logical_line_idx] = true;
-                let logical_line_start = line_starts[logical_line_idx];
-                let start_col = str_visual_width_with_tabs(
-                    &value[logical_line_start..range.start],
-                    sentinel.as_ref(),
-                    0,
-                    text_area.tab_display_width as usize,
-                );
+                let source = &source_lines[logical_line_idx];
+                let previous = visual_lines.last().filter(|row| row.line_num == line_num);
+                let continuation = previous.is_some();
+                // Do not repeatedly measure an ever-growing prefix on long
+                // lines. Sentinel text uses scalar widths, as does ASCII.
+                // Other text can form grapheme clusters across a wrap.
+                let start_col = match previous {
+                    None => {
+                        additive_width = sentinel.is_some() || value[source.clone()].is_ascii();
+                        0
+                    }
+                    Some(row) if additive_width && row.end == range.start => row.visual_end_col,
+                    Some(_) => str_visual_width_with_tabs(
+                        &value[source.start..range.start],
+                        sentinel.as_ref(),
+                        0,
+                        text_area.tab_display_width as usize,
+                    ),
+                };
                 let end_col = start_col.saturating_add(str_visual_width_with_tabs(
                     &value[range.start..range.end],
                     sentinel.as_ref(),
@@ -1156,8 +1198,8 @@ pub(crate) fn calculate_text_area_visual_metrics(
                 });
             }
         } else {
-            for (idx, (&start, &end)) in line_starts.iter().zip(line_end_offsets.iter()).enumerate()
-            {
+            for (idx, source) in source_lines.iter().enumerate() {
+                let (start, end) = (source.start, source.end);
                 let line_width = str_visual_width_with_tabs(
                     &value[start..end],
                     sentinel.as_ref(),
@@ -1273,14 +1315,14 @@ pub(crate) fn calculate_text_area_visual_metrics(
             let mut padded = Vec::with_capacity(visual_lines.len().saturating_add(extra_rows));
             let mut src = 0usize;
 
-            for source_idx in 0..logical_lines_count {
+            for (source_idx, source) in source_lines.iter().enumerate() {
                 let line_num = source_idx + 1;
                 while src < visual_lines.len() && visual_lines[src].line_num == line_num {
                     padded.push(visual_lines[src].clone());
                     src = src.saturating_add(1);
                 }
 
-                let line_end = line_end_offsets.get(source_idx).copied().unwrap_or(0);
+                let line_end = source.end;
                 let extra = padding.get(source_idx).copied().unwrap_or(0);
                 for _ in 0..extra {
                     padded.push(TextAreaVisualLine {
@@ -1534,7 +1576,7 @@ mod tests {
 
         assert_eq!(start_geometry.total_visual_lines, 1);
         assert_eq!(end_geometry.total_visual_lines, 2);
-        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(end_geometry.cursor_visual_line, 1);
     }
 
     #[test]

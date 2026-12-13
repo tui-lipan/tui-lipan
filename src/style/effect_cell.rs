@@ -1,7 +1,7 @@
 //! The cell and color types custom visual effects read and write.
 
-use ratatui::buffer::Cell;
-use ratatui::style::{Color as RColor, Modifier};
+use crate::render::buffer::Cell;
+use crate::render::style::Modifier;
 
 use crate::capture::{CellModifiers, UnderlineStyle};
 
@@ -79,58 +79,6 @@ impl From<TerminalColor> for crate::style::Color {
     }
 }
 
-impl TerminalColor {
-    #[inline]
-    pub(crate) const fn from_ratatui(color: RColor) -> Self {
-        match color {
-            RColor::Reset => Self::Reset,
-            RColor::Black => Self::Black,
-            RColor::Red => Self::Red,
-            RColor::Green => Self::Green,
-            RColor::Yellow => Self::Yellow,
-            RColor::Blue => Self::Blue,
-            RColor::Magenta => Self::Magenta,
-            RColor::Cyan => Self::Cyan,
-            RColor::Gray => Self::Gray,
-            RColor::DarkGray => Self::DarkGray,
-            RColor::LightRed => Self::LightRed,
-            RColor::LightGreen => Self::LightGreen,
-            RColor::LightYellow => Self::LightYellow,
-            RColor::LightBlue => Self::LightBlue,
-            RColor::LightMagenta => Self::LightMagenta,
-            RColor::LightCyan => Self::LightCyan,
-            RColor::White => Self::White,
-            RColor::Rgb(r, g, b) => Self::Rgb(r, g, b),
-            RColor::Indexed(index) => Self::Indexed(index),
-        }
-    }
-
-    #[inline]
-    pub(crate) const fn to_ratatui(self) -> RColor {
-        match self {
-            TerminalColor::Reset => RColor::Reset,
-            TerminalColor::Black => RColor::Black,
-            TerminalColor::Red => RColor::Red,
-            TerminalColor::Green => RColor::Green,
-            TerminalColor::Yellow => RColor::Yellow,
-            TerminalColor::Blue => RColor::Blue,
-            TerminalColor::Magenta => RColor::Magenta,
-            TerminalColor::Cyan => RColor::Cyan,
-            TerminalColor::Gray => RColor::Gray,
-            TerminalColor::DarkGray => RColor::DarkGray,
-            TerminalColor::LightRed => RColor::LightRed,
-            TerminalColor::LightGreen => RColor::LightGreen,
-            TerminalColor::LightYellow => RColor::LightYellow,
-            TerminalColor::LightBlue => RColor::LightBlue,
-            TerminalColor::LightMagenta => RColor::LightMagenta,
-            TerminalColor::LightCyan => RColor::LightCyan,
-            TerminalColor::White => RColor::White,
-            TerminalColor::Rgb(r, g, b) => RColor::Rgb(r, g, b),
-            TerminalColor::Indexed(index) => RColor::Indexed(index),
-        }
-    }
-}
-
 /// The text attributes [`CellModifiers`] names, as the renderer stores them.
 const VISIBLE_MODIFIERS: Modifier = Modifier::BOLD
     .union(Modifier::DIM)
@@ -147,6 +95,11 @@ const VISIBLE_MODIFIERS: Modifier = Modifier::BOLD
 pub struct EffectCell(pub(crate) Cell);
 
 impl EffectCell {
+    /// Create an unstyled cell with the given symbol, for example to test an effect.
+    pub fn new(symbol: &str) -> Self {
+        Self(Cell::new(symbol))
+    }
+
     /// The grapheme drawn in this cell.
     #[inline]
     pub fn symbol(&self) -> &str {
@@ -170,39 +123,39 @@ impl EffectCell {
     /// Foreground color.
     #[inline]
     pub fn fg(&self) -> TerminalColor {
-        TerminalColor::from_ratatui(self.0.fg)
+        self.0.fg
     }
 
     /// Set the foreground color.
     #[inline]
     pub fn set_fg(&mut self, color: TerminalColor) -> &mut Self {
-        self.0.fg = color.to_ratatui();
+        self.0.fg = color;
         self
     }
 
     /// Background color.
     #[inline]
     pub fn bg(&self) -> TerminalColor {
-        TerminalColor::from_ratatui(self.0.bg)
+        self.0.bg
     }
 
     /// Set the background color.
     #[inline]
     pub fn set_bg(&mut self, color: TerminalColor) -> &mut Self {
-        self.0.bg = color.to_ratatui();
+        self.0.set_bg(color);
         self
     }
 
     /// Underline color. [`TerminalColor::Reset`] is the color of the text.
     #[inline]
     pub fn underline_color(&self) -> TerminalColor {
-        TerminalColor::from_ratatui(self.0.underline_color)
+        self.0.underline_color
     }
 
     /// Set the underline color.
     #[inline]
     pub fn set_underline_color(&mut self, color: TerminalColor) -> &mut Self {
-        self.0.underline_color = color.to_ratatui();
+        self.0.underline_color = color;
         self
     }
 

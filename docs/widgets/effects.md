@@ -111,7 +111,21 @@ Nested `Clipped` layers compose; each layer’s `bounds` / `mask` uses the same 
 
 ## Custom Effects
 
-`VisualEffect::Custom(Arc<dyn CellEffect>)` lets applications add their own per-cell post-processing pass without forking the renderer. The effect receives an `EffectCell` plus an `EffectContext` containing the absolute cell position, the absolute effect-scope bounds, the animation `phase`, the monotonic runtime clock `elapsed`, and the host terminal background when known. An `EffectCell` exposes its grapheme, colors and modifiers through getters and setters such as `symbol()`, `fg()` and `set_bg()`; its colors are `TerminalColor`, a color as a painted cell holds it, so `Reset` is the host's default.
+`VisualEffect::Custom(Arc<dyn CellEffect>)` lets applications add their own per-cell post-processing pass without forking the renderer. The effect receives an `EffectCell` plus an `EffectContext` containing the absolute cell position, the absolute effect-scope bounds, the animation `phase`, the monotonic runtime clock `elapsed`, and the host terminal background when known. Use `symbol()` for the grapheme and `TerminalColor` for painted colors. Its `Reset` variant selects the host default.
+
+When migrating a custom effect from 0.55, import `EffectCell` and `TerminalColor` from `tui_lipan`.
+The same accessors work in prepared effects and on the backdrop. Existing tests can
+keep constructing cells with `EffectCell::new("x")`.
+
+| Previous access | Native cell |
+| --- | --- |
+| `cell.fg`, `cell.bg` | `cell.fg()`, `cell.bg()` |
+| `cell.bg = color` | `cell.set_bg(color)` |
+| `cell.fg = backdrop.fg` | `cell.set_fg(backdrop.fg())` |
+| `cell.modifier = Default::default()` | `cell.set_modifiers(Default::default())` |
+
+Read attributes with `cell.modifiers()`. Use `cell.set_symbol(grapheme)` to change the glyph.
+The renderer restores wide glyph boundaries before presentation.
 
 `phase` counts effect ticks, so it slows down when frames are delayed. Evaluate time-based animation from `elapsed` (time since the runtime started, following the virtual clock in headless capture and `TestBackend::advance`) to keep its pace regardless of frame timing. `elapsed` is read per draw, so a partial repaint between two of the effect's ticks sees a later time than the cells it leaves alone; quantize to your `animation_interval()` if that matters. For a transform whose strength simply breathes, you do not need a custom effect at all: pass `ctx.pulsing_amount(key, EffectPulse::new(from, to))` to `EffectScope::dim_by` / `lighten_by` / `tint_by` or any `ColorTransform`.
 

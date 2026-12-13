@@ -112,16 +112,76 @@ impl CastRecording {
     ///
     /// Returns whether an event was recorded.
     pub fn push_frame(&mut self, time_secs: f64, frame: &CapturedFrame) -> bool {
-        // Compared against the last frame only while it still describes the
-        // screen: a resize or raw output since then clears it.
-        if self.last_frame.as_ref() == Some(frame) {
+        let Some(rows) = self.record_change(time_secs, frame) else {
             return false;
+        };
+        // The recording owns its baseline, but an ordinary update can reuse
+        // every cell string. A resize or raw output drops the baseline above.
+        if let Some(last) = &mut self.last_frame
+            && last.cells.len() == frame.cells.len()
+        {
+            last.viewport = frame.viewport;
+            last.width = frame.width;
+            last.height = frame.height;
+            last.cursor.clone_from(&frame.cursor);
+            last.images.clone_from(&frame.images);
+            let width = usize::from(frame.width);
+            let range = usize::from(rows.start) * width..usize::from(rows.end) * width;
+            for (dst, src) in last.cells[range.clone()]
+                .iter_mut()
+                .zip(&frame.cells[range])
+            {
+                dst.symbol.clone_from(&src.symbol);
+                dst.fg = src.fg;
+                dst.bg = src.bg;
+                dst.underline_color = src.underline_color;
+                dst.modifiers = src.modifiers;
+            }
+        } else {
+            self.last_frame = Some(frame.clone());
         }
-        self.push_resize(time_secs, frame.width, frame.height);
-        let data = frame.to_ansi_diff(self.last_frame.as_ref());
-        self.push_event(time_secs, CastEventKind::Output, data);
-        self.last_frame = Some(frame.clone());
         true
+    }
+
+    /// The headless runner owns both frames. Move the new baseline into the
+    /// recording and return the old strings for the next paint.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn push_owned_frame(
+        &mut self,
+        time_secs: f64,
+        frame: CapturedFrame,
+        spare: &mut Vec<super::CapturedCell>,
+    ) -> (&CapturedFrame, bool) {
+        let changed = self.record_change(time_secs, &frame).is_some();
+        if let Some(previous) = self.last_frame.take() {
+            *spare = previous.cells;
+        }
+        (self.last_frame.insert(frame), changed)
+    }
+
+    fn record_change(
+        &mut self,
+        time_secs: f64,
+        frame: &CapturedFrame,
+    ) -> Option<std::ops::Range<u16>> {
+        // A resize or raw output invalidates the previous frame.
+        self.push_resize(time_secs, frame.width, frame.height);
+        let previous = self.last_frame.as_ref();
+        let rows = frame.changed_rows(previous);
+        if rows.is_empty()
+            && previous.is_some_and(|p| {
+                p.viewport == frame.viewport
+                    && p.width == frame.width
+                    && p.height == frame.height
+                    && p.cursor == frame.cursor
+                    && p.images == frame.images
+            })
+        {
+            return None;
+        }
+        let data = frame.ansi_rows(previous, rows.clone());
+        self.push_event(time_secs, CastEventKind::Output, data);
+        Some(rows)
     }
 
     /// Append raw terminal output at `time_secs`.
@@ -493,13 +553,17 @@ mod tests {
 
     #[test]
     fn first_frame_is_a_full_repaint_and_later_frames_are_diffs() {
-        let mut recording = CastRecording::new(4, 1);
-        assert!(recording.push_frame(0.0, &frame(4, 1, "a")));
-        assert!(recording.push_frame(1.0, &frame(4, 1, "b")));
+        let mut recording = CastRecording::new(4, 3);
+        let mut screen = frame(4, 3, "a");
+        assert!(recording.push_frame(0.0, &screen));
+        screen.cells[5].symbol = "b".into();
+        assert!(recording.push_frame(1.0, &screen));
+        assert!(!recording.push_frame(2.0, &screen));
 
         let cast = recording.to_cast();
         let lines: Vec<&str> = cast.lines().collect();
         assert_eq!(lines.len(), 3, "header + two events: {cast}");
+        assert_eq!(replay(&cast), ["aaaa", "abaa", "aaaa"]);
         // A full repaint clears the screen; an incremental update must not.
         assert!(
             lines[1].contains("[2J"),

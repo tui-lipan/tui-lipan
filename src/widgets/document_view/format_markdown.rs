@@ -242,16 +242,7 @@ impl ContentFormatter for MarkdownFormatter {
         } else {
             &self.styles
         };
-        let lines: Vec<(usize, String)> = if input.value.is_empty() {
-            vec![(0, String::new())]
-        } else {
-            input
-                .value
-                .split('\n')
-                .enumerate()
-                .map(|(i, line)| (i, line.to_string()))
-                .collect()
-        };
+        let lines: Vec<_> = input.value.split('\n').enumerate().collect();
 
         FormattedDocument {
             blocks: parse_blocks(&lines, self, styles),
@@ -324,7 +315,7 @@ struct FenceOpen<'a> {
 }
 
 fn parse_blocks(
-    lines: &[(usize, String)],
+    lines: &[(usize, &str)],
     fmt: &MarkdownFormatter,
     styles: &DocumentStyles,
 ) -> Vec<FormattedBlock> {
@@ -332,7 +323,7 @@ fn parse_blocks(
     let mut i = 0usize;
 
     while i < lines.len() {
-        let (source_line, raw) = (lines[i].0, lines[i].1.as_str());
+        let (source_line, raw) = lines[i];
         let trimmed = raw.trim();
 
         if trimmed.is_empty() {
@@ -388,21 +379,26 @@ fn parse_blocks(
 
         // Table: header row + separator row + data rows
         if i + 1 < lines.len() {
-            let row0 = lines[i].1.as_str();
-            let row1 = lines[i + 1].1.as_str();
+            let row0 = lines[i].1;
+            let row1 = lines[i + 1].1;
             if looks_like_table_row(row0) && looks_like_table_separator(row1) {
                 let start_line = source_line;
                 let headers = parse_table_cells(row0);
                 let alignments = parse_table_alignments(row1);
                 i += 2;
 
-                let mut rows = Vec::new();
+                let mut row_spans = Vec::new();
                 while i < lines.len() {
-                    let row = lines[i].1.as_str();
+                    let row = lines[i].1;
                     if row.trim().is_empty() || !looks_like_table_row(row) {
                         break;
                     }
-                    rows.push(parse_table_cells(row));
+                    row_spans.push(
+                        parse_table_cells(row)
+                            .into_iter()
+                            .map(|cell| parse_inline(cell, fmt, styles, Style::default()).0)
+                            .collect(),
+                    );
                     i += 1;
                 }
 
@@ -410,15 +406,6 @@ fn parse_blocks(
                     .iter()
                     .map(|cell| parse_inline(cell, fmt, styles, styles.table_header_style).0)
                     .collect();
-                let row_spans: Vec<Vec<Vec<Span>>> = rows
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|cell| parse_inline(cell, fmt, styles, Style::default()).0)
-                            .collect()
-                    })
-                    .collect();
-
                 parsed.push(ParsedBlock {
                     kind: ParsedBlockKind::Table,
                     block: FormattedBlock::Table(FormattedTable {
@@ -436,16 +423,11 @@ fn parse_blocks(
         // Blockquote (supports nesting by computing minimum quote depth)
         if is_blockquote_line(trimmed) {
             let start_line = source_line;
-            let mut quote_lines: Vec<(usize, String)> = Vec::new();
-            while i < lines.len() {
-                let t = lines[i].1.trim_start();
-                if !is_blockquote_line(t) {
-                    break;
-                }
-                quote_lines.push((lines[i].0, lines[i].1.clone()));
+            let start = i;
+            while i < lines.len() && is_blockquote_line(lines[i].1.trim_start()) {
                 i += 1;
             }
-
+            let quote_lines = &lines[start..i];
             let depth = quote_lines
                 .iter()
                 .map(|(_, l)| quote_depth(l.trim_start()))
@@ -453,9 +435,9 @@ fn parse_blocks(
                 .unwrap_or(1)
                 .max(1);
 
-            let stripped: Vec<(usize, String)> = quote_lines
-                .into_iter()
-                .map(|(line_no, line)| (line_no, strip_quote_depth(line.as_str(), depth)))
+            let stripped: Vec<_> = quote_lines
+                .iter()
+                .map(|&(line_no, line)| (line_no, strip_quote_depth(line, depth)))
                 .collect();
 
             parsed.push(ParsedBlock {
@@ -471,7 +453,7 @@ fn parse_blocks(
         }
 
         // Ordered / unordered list (indent-aware; supports nested lists)
-        if parse_indented_list_line(lines[i].1.as_str()).is_some()
+        if parse_indented_list_line(lines[i].1).is_some()
             && let Some(list) = parse_list_at(lines, &mut i, 0, fmt, styles)
         {
             let start_line = list.source_line_start;
@@ -487,7 +469,7 @@ fn parse_blocks(
         let para_start = source_line;
         let mut para_lines = Vec::new();
         while i < lines.len() {
-            let (line_no, line) = (lines[i].0, lines[i].1.as_str());
+            let (line_no, line) = lines[i];
             let t = line.trim();
             if t.is_empty()
                 || parse_fence_start(line).is_some()
@@ -500,7 +482,7 @@ fn parse_blocks(
             }
             if i + 1 < lines.len()
                 && looks_like_table_row(line)
-                && looks_like_table_separator(lines[i + 1].1.as_str())
+                && looks_like_table_separator(lines[i + 1].1)
             {
                 break;
             }
@@ -537,7 +519,7 @@ fn parse_blocks(
 }
 
 fn consume_fenced_top_level_block(
-    lines: &[(usize, String)],
+    lines: &[(usize, &str)],
     i: &mut usize,
     open: FenceOpen<'_>,
     start_line: usize,
@@ -547,7 +529,7 @@ fn consume_fenced_top_level_block(
     let mut code_lines: Vec<String> = Vec::new();
     let mut fence_closed = false;
     while *i < lines.len() {
-        let raw = lines[*i].1.as_str();
+        let raw = lines[*i].1;
         if is_fence_close(raw, open) {
             *i += 1;
             fence_closed = true;
@@ -707,6 +689,28 @@ fn parse_inline(
     styles: &DocumentStyles,
     base_style: Style,
 ) -> (Vec<Span>, Vec<FormattedLink>) {
+    // Plain labels and numbers are common in tables. Only bypass Markdown
+    // when the entire input must be a single literal text event. In particular
+    // leave escapes, entities, block markers and edge whitespace to the parser.
+    if text
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && !text.ends_with(' ')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b':' | b',' | b'/'))
+    {
+        return (
+            vec![Span {
+                content: Arc::from(text),
+                style: Style::default().patch(base_style),
+                row_style_policy: RowStylePolicy::Full,
+            }],
+            Vec::new(),
+        );
+    }
+
     let mut spans = Vec::new();
     let mut links = Vec::new();
 
@@ -714,12 +718,14 @@ fn parse_inline(
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
     let inline_prefix_len = if needs_inline_prefix(text) { 1 } else { 0 };
+    let prefixed;
     let inline_source = if inline_prefix_len == 0 {
-        text.into()
+        text
     } else {
-        format!("x{text}")
+        prefixed = format!("x{text}");
+        &prefixed
     };
-    let parser = Parser::new_ext(&inline_source, options);
+    let parser = Parser::new_ext(inline_source, options);
 
     let mut style_stack = vec![base_style];
     let mut byte_cursor = 0usize;
@@ -939,19 +945,15 @@ fn parse_heading(trimmed: &str) -> Option<(usize, &str)> {
 }
 
 fn is_horizontal_rule(trimmed: &str) -> bool {
-    let s = trimmed.replace(' ', "");
-    if s.len() < 3 {
+    let mut marks = trimmed.bytes().filter(|&b| b != b' ');
+    let Some(mark @ (b'-' | b'*' | b'_')) = marks.next() else {
         return false;
-    }
-    let bytes = s.as_bytes();
-    bytes.iter().all(|&b| b == b'-')
-        || bytes.iter().all(|&b| b == b'*')
-        || bytes.iter().all(|&b| b == b'_')
+    };
+    marks.next() == Some(mark) && marks.next() == Some(mark) && marks.all(|b| b == mark)
 }
 
 fn looks_like_table_row(line: &str) -> bool {
-    let t = line.trim();
-    t.contains('|') && parse_table_cells(t).len() >= 2
+    table_body(line).contains('|')
 }
 
 fn looks_like_table_separator(line: &str) -> bool {
@@ -966,14 +968,17 @@ fn looks_like_table_separator(line: &str) -> bool {
     })
 }
 
-fn parse_table_cells(line: &str) -> Vec<String> {
+fn table_body(line: &str) -> &str {
     let trimmed = line.trim();
-    let inner = trimmed
+    trimmed
         .strip_prefix('|')
         .unwrap_or(trimmed)
         .strip_suffix('|')
-        .unwrap_or(trimmed);
-    inner.split('|').map(|c| c.trim().to_string()).collect()
+        .unwrap_or(trimmed)
+}
+
+fn parse_table_cells(line: &str) -> Vec<&str> {
+    table_body(line).split('|').map(str::trim).collect()
 }
 
 fn parse_table_alignments(sep_line: &str) -> Vec<ColumnAlign> {
@@ -1010,14 +1015,14 @@ fn quote_depth(trimmed_start: &str) -> u16 {
     depth
 }
 
-fn strip_quote_depth(line: &str, depth: u16) -> String {
+fn strip_quote_depth(line: &str, depth: u16) -> &str {
     let mut s = line.trim_start();
     for _ in 0..depth {
         if s.starts_with('>') {
             s = s.trim_start_matches('>').trim_start();
         }
     }
-    s.to_string()
+    s
 }
 
 /// Visual column count for leading spaces and tabs (tab advances to next 4-col tab stop).
@@ -1086,14 +1091,13 @@ fn parse_indented_list_line(line: &str) -> Option<(usize, bool, usize, &str)> {
 /// Parse a list whose first line is at `lines[*i]` with marker column ≥ `min_marker_indent`.
 /// Advances `*i` past all consumed lines; leaves `*i` on the first line not in this list.
 fn parse_list_at(
-    lines: &[(usize, String)],
+    lines: &[(usize, &str)],
     i: &mut usize,
     min_marker_indent: usize,
     fmt: &MarkdownFormatter,
     styles: &DocumentStyles,
 ) -> Option<FormattedList> {
-    let (marker_col, list_ordered, first_num, _) =
-        parse_indented_list_line(lines.get(*i)?.1.as_str())?;
+    let (marker_col, list_ordered, first_num, _) = parse_indented_list_line(lines.get(*i)?.1)?;
     if marker_col < min_marker_indent {
         return None;
     }
@@ -1157,7 +1161,7 @@ struct ListItemIndent {
 }
 
 fn parse_list_item_body(
-    lines: &[(usize, String)],
+    lines: &[(usize, &str)],
     i: &mut usize,
     indent: ListItemIndent,
     fmt: &MarkdownFormatter,
@@ -1214,7 +1218,7 @@ fn push_list_para(blocks: &mut Vec<ParsedBlock>, para: &mut Vec<FormattedLine>) 
 }
 
 fn parse_list_item_tail(
-    lines: &[(usize, String)],
+    lines: &[(usize, &str)],
     i: &mut usize,
     indent: ListItemIndent,
     fmt: &MarkdownFormatter,
@@ -1231,7 +1235,7 @@ fn parse_list_item_tail(
             while next < lines.len() && lines[next].1.trim().is_empty() {
                 next += 1;
             }
-            let Some(next_raw) = lines.get(next).map(|(_, raw)| raw.as_str()) else {
+            let Some(&(_, next_raw)) = lines.get(next) else {
                 break;
             };
             let (next_ind, _) = line_leading_columns(next_raw);
@@ -1308,7 +1312,7 @@ fn parse_list_item_tail(
 }
 
 fn consume_fenced_list_block(
-    lines: &[(usize, String)],
+    lines: &[(usize, &str)],
     i: &mut usize,
     container_col: usize,
     open: FenceOpen<'_>,
@@ -1323,7 +1327,7 @@ fn consume_fenced_list_block(
     let mut code_lines: Vec<String> = Vec::new();
     let mut fence_closed = false;
     while *i < lines.len() {
-        let raw = lines[*i].1.as_str();
+        let raw = lines[*i].1;
         if !raw.trim().is_empty() {
             let (line_ind, _) = line_leading_columns(raw);
             if line_ind < container_col {

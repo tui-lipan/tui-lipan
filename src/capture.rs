@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use unicode_width::UnicodeWidthStr;
 
-use crate::style::ansi::write_cell_style_sgr;
+use crate::style::ansi::{write_bg_sgr, write_cell_style_sgr, write_fg_sgr};
 use crate::style::{Color, Rect, Style};
 
 mod cast;
@@ -86,6 +86,29 @@ pub struct CellModifiers {
     pub strikethrough: bool,
     /// Text that is not to be shown. A capture reports its cells as spaces.
     pub hidden: bool,
+}
+
+impl CellModifiers {
+    #[inline]
+    fn matches(&self, other: &Self) -> bool {
+        // Compare the flags together, avoiding a branch for every modifier.
+        let Self {
+            bold,
+            dim,
+            italic,
+            reverse,
+            strikethrough,
+            hidden,
+            underline,
+        } = *self;
+        (bold == other.bold)
+            & (dim == other.dim)
+            & (italic == other.italic)
+            & (reverse == other.reverse)
+            & (strikethrough == other.strikethrough)
+            & (hidden == other.hidden)
+            & (underline == other.underline)
+    }
 }
 
 /// Shape of an underline, as `SGR 4:n` selects it.
@@ -353,12 +376,70 @@ impl CapturedCell {
         }
     }
 
+    // A color ramp changes one or both channels on each cell. Preserve the
+    // other channels and decorations until a full style reset is needed.
+    fn write_style_change(&self, out: &mut String, previous: Option<&Self>) {
+        let Some(old) = previous.filter(|old| {
+            old.modifiers.matches(&self.modifiers) && old.underline_color == self.underline_color
+        }) else {
+            self.write_ansi_style(out);
+            return;
+        };
+        if old.fg != self.fg {
+            match self.fg {
+                Color::Reset | Color::Backdrop | Color::Transparent => out.push_str("\x1b[39m"),
+                fg => write_fg_sgr(out, fg),
+            }
+        }
+        if old.bg != self.bg {
+            match self.bg {
+                Color::Reset | Color::Backdrop | Color::Transparent => out.push_str("\x1b[49m"),
+                bg => write_bg_sgr(out, bg),
+            }
+        }
+    }
+
     /// Returns true when this cell's visual style matches `other`.
+    #[inline]
     pub fn ansi_style_matches(&self, other: &CapturedCell) -> bool {
         self.fg == other.fg
             && self.bg == other.bg
             && self.underline_color == other.underline_color
-            && self.modifiers == other.modifiers
+            && self.modifiers.matches(&other.modifiers)
+    }
+
+    #[inline]
+    fn matches_cell(&self, other: &Self) -> bool {
+        let same_symbol = match (self.symbol.as_bytes(), other.symbol.as_bytes()) {
+            ([a], [b]) => a == b,
+            (a, b) => a == b,
+        };
+        same_symbol && self.ansi_style_matches(other)
+    }
+
+    /// An empty placeholder on its own or a wide glyph clipped by the right
+    /// edge occupies one blank column. A continuation is skipped by the caller.
+    /// The last flag permits writing the following glyph without reanchoring.
+    #[inline]
+    fn ansi_glyph(&self, x: u16, width: u16) -> (&str, u16, bool) {
+        let glyph = self.symbol.as_str();
+        if glyph.is_empty() {
+            return (" ", 1, true);
+        }
+        let cjk = crate::style::ansi::is_cjk_double_width(glyph);
+        if cjk || self.is_wide() {
+            return if x + 1 == width {
+                (" ", 1, true)
+            } else {
+                (glyph, 2, cjk)
+            };
+        }
+        (glyph, 1, true)
+    }
+
+    #[inline]
+    fn is_wide(&self) -> bool {
+        self.symbol.len() > 1 && UnicodeWidthStr::width(self.symbol.as_str()) >= 2
     }
 
     /// Columns this cell covers at column `x` of a `frame_width`-wide row.
@@ -367,7 +448,7 @@ impl CapturedCell {
     /// symbol from a terminal capture, or a space from a rendered UI. At the last column there is
     /// nothing left to cover.
     pub(crate) fn span_at(&self, x: u16, frame_width: u16) -> u16 {
-        if UnicodeWidthStr::width(self.symbol.as_str()) >= 2 && x + 1 < frame_width {
+        if x + 1 < frame_width && self.is_wide() {
             2
         } else {
             1
@@ -444,19 +525,11 @@ impl CapturedFrame {
             while x < self.width {
                 let cell = &row[usize::from(x)];
                 if !styled.is_some_and(|prev| prev.ansi_style_matches(cell)) {
-                    cell.write_ansi_style(&mut out);
+                    cell.write_style_change(&mut out, styled);
                     styled = Some(cell);
                 }
-                let span = cell.span_at(x, self.width);
-                // A glyph wider than the columns left, or an uncovered empty cell, would change
-                // the row's width; a space keeps it.
-                if cell.symbol.is_empty()
-                    || (span == 1 && UnicodeWidthStr::width(cell.symbol.as_str()) > 1)
-                {
-                    out.push(' ');
-                } else {
-                    out.push_str(&cell.symbol);
-                }
+                let (glyph, span, _) = cell.ansi_glyph(x, self.width);
+                out.push_str(glyph);
                 x += span;
             }
             out.push_str("\x1b[0m\n");
@@ -469,44 +542,79 @@ impl CapturedFrame {
     /// When `prev` is `None` or dimensions differ, emits a full clear + home cursor prelude
     /// suitable for terminal backends (including xterm.js).
     pub fn to_ansi_diff(&self, prev: Option<&CapturedFrame>) -> String {
+        self.ansi_rows(prev, self.changed_rows(prev))
+    }
+
+    // Compare each unchanged edge row once. A recording can also use these
+    // bounds to update its baseline without copying the entire screen.
+    fn changed_rows(&self, prev: Option<&Self>) -> std::ops::Range<u16> {
+        let Some(old) = prev.filter(|p| p.width == self.width && p.height == self.height) else {
+            return 0..self.height;
+        };
+        let changed = |&y: &u16| {
+            self.row(y)
+                .iter()
+                .zip(old.row(y))
+                .any(|(a, b)| !a.matches_cell(b))
+        };
+        let mut rows = 0..self.height;
+        let Some(start) = rows.find(changed) else {
+            return 0..0;
+        };
+        start..rows.rfind(changed).unwrap_or(start) + 1
+    }
+
+    fn ansi_rows(&self, prev: Option<&Self>, rows: std::ops::Range<u16>) -> String {
         let full_repaint = prev
             .map(|p| p.width != self.width || p.height != self.height)
             .unwrap_or(true);
         let mut out = String::with_capacity(if full_repaint {
-            usize::from(self.width) * usize::from(self.height) * 12 + 64
+            (usize::from(self.width) + 32) * usize::from(self.height) + 64
         } else {
-            usize::from(self.width) * usize::from(self.height) * 3 + 512
+            usize::from(self.width) + 64
         });
 
         if full_repaint {
             out.push_str("\x1b[2J\x1b[3J\x1b[H\x1b[?25l");
         }
 
-        let w = usize::from(self.width);
-        let mut last_written: Option<(u16, u16)> = None;
-        let mut last_styled_cell: Option<&CapturedCell> = None;
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let idx = usize::from(y) * w + usize::from(x);
-                let cell = &self.cells[idx];
-                if !full_repaint
-                    && let Some(prev_frame) = prev
-                    && prev_frame.cells[idx] == *cell
+        let previous = prev.filter(|_| !full_repaint);
+        for y in rows {
+            let row = self.row(y);
+            let old = previous.map(|frame| frame.row(y));
+            let mut last_styled_cell: Option<&CapturedCell> = None;
+            let mut contiguous = false;
+            let mut x = 0;
+            while x < self.width {
+                let idx = usize::from(x);
+                let cell = &row[idx];
+                // Repaint an exposed continuation even when the new blank happens
+                // to equal the old placeholder. The former lead owned its style.
+                if let Some(old) = old
+                    && old[idx].matches_cell(cell)
+                    && (x == 0 || !old[idx - 1].is_wide())
                 {
+                    contiguous = false;
+                    x += cell.span_at(x, self.width);
                     continue;
                 }
-                let contiguous = matches!(last_written, Some((lx, ly)) if ly == y && lx + 1 == x);
                 if !contiguous {
                     let _ = write!(out, "\x1b[{};{}H", y + 1, x + 1);
                 }
-                if !(contiguous
-                    && last_styled_cell.is_some_and(|prev_cell| prev_cell.ansi_style_matches(cell)))
-                {
-                    cell.write_ansi_style(&mut out);
+                if !last_styled_cell.is_some_and(|old| old.ansi_style_matches(cell)) {
+                    cell.write_style_change(&mut out, last_styled_cell);
                     last_styled_cell = Some(cell);
                 }
-                out.push_str(&cell.symbol);
-                last_written = Some((x, y));
+                if cell.symbol.len() == 1 {
+                    out.push_str(&cell.symbol);
+                    contiguous = true;
+                    x += 1;
+                } else {
+                    let (glyph, span, can_chain) = cell.ansi_glyph(x, self.width);
+                    out.push_str(glyph);
+                    contiguous = can_chain;
+                    x += span;
+                }
             }
         }
         if let Some(c) = self.cursor.as_ref().filter(|c| c.visible) {

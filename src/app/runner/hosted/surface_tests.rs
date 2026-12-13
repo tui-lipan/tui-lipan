@@ -3545,6 +3545,16 @@ fn cursor_trail_aims_at_where_a_sliding_modal_comes_to_rest() {
 /// is not promoted; otherwise the surface hides all of it behind its own background.
 #[test]
 fn a_see_through_surface_shows_what_lies_beneath_its_unpainted_cells() {
+    #[derive(Debug)]
+    struct PaintBackground(i16);
+    impl CellEffect for PaintBackground {
+        fn apply(&self, cell: &mut EffectCell, ctx: &EffectContext) {
+            if (ctx.x, ctx.y) == (self.0, 0) {
+                cell.set_bg(crate::TerminalColor::Blue);
+            }
+        }
+    }
+
     struct SparseLayer {
         see_through: bool,
     }
@@ -3575,10 +3585,18 @@ fn a_see_through_surface_shows_what_lies_beneath_its_unpainted_cells() {
                 .style(Style::new().bg(Color::Rgb(90, 20, 20)))
                 .child(Text::new("under"))
                 .child(
-                    Animated::new(layer)
-                        .surface_offset(0.0, 0.5)
-                        .surface_see_through(self.see_through)
-                        .key("layer"),
+                    Animated::new(
+                        EffectScope::new()
+                            .child(layer)
+                            .custom_effect(PaintBackground(1))
+                            .effect(
+                                VisualEffect::Custom(Arc::new(PaintBackground(2)))
+                                    .foreground_only(),
+                            ),
+                    )
+                    .surface_offset(0.0, 0.5)
+                    .surface_see_through(self.see_through)
+                    .key("layer"),
                 )
                 .into()
         }
@@ -3596,6 +3614,17 @@ fn a_see_through_surface_shows_what_lies_beneath_its_unpainted_cells() {
             .cell(panel_x as u16, panel_y)
             .expect("panel cell");
         assert!(!panel.is_transparent(), "the panel itself paints");
+        let painted = layer.cells.cell(1, 0).unwrap();
+        assert_eq!(painted.bg(), Color::Blue);
+        assert!(
+            !painted.is_transparent(),
+            "the effect painted this background"
+        );
+        assert_eq!(
+            layer.cells.cell(2, 0).unwrap().is_transparent(),
+            see_through,
+            "a foreground-only effect cannot fill the background"
+        );
         assert_eq!(
             layer.cells.cell(0, 0).unwrap().is_transparent(),
             see_through,

@@ -285,7 +285,7 @@ fn baseline_images_kitty_on() {
 
 #[test]
 fn baseline_images_kitty_off() {
-    // ratatui-image halfblocks draw with U+2584 LOWER HALF BLOCK.
+    // Half-blocks draw with U+2584 LOWER HALF BLOCK.
     const HALFBLOCK_UTF8: &[u8] = "▄".as_bytes();
     run_or_verify(
         "images_kitty_off",

@@ -484,6 +484,14 @@ pub(crate) enum ListItemStatusKind {
     Spinner(ListItemSpinnerSlot),
 }
 
+/// Keep the two styles out of the four optional slots in every ListItem.
+/// Wrapped rows share them while their animation frames advance independently.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListSpinnerStyles {
+    pub glyph: Style,
+    pub label: Style,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ListItemSpinnerSlot {
     pub spinner_style: SpinnerStyle,
@@ -494,8 +502,7 @@ pub(crate) struct ListItemSpinnerSlot {
     pub gap: u16,
     /// Blank cells before the glyph, so a 1-cell frame can match text markers like `" ●"`.
     pub leading: u16,
-    pub style: Style,
-    pub label_style: Style,
+    pub styles: Option<Arc<ListSpinnerStyles>>,
     /// Keep semantic foregrounds when the row selection supplies its own colour.
     pub preserve_foreground: bool,
 }
@@ -511,10 +518,28 @@ impl ListItemSpinnerSlot {
             label: spinner.label,
             gap: spinner.gap,
             leading: 0,
-            style: spinner.style,
-            label_style: spinner.label_style,
+            styles: (!spinner.style.is_empty() || !spinner.label_style.is_empty()).then(|| {
+                Arc::new(ListSpinnerStyles {
+                    glyph: spinner.style,
+                    label: spinner.label_style,
+                })
+            }),
             preserve_foreground: false,
         }
+    }
+
+    pub(crate) fn glyph_style(&self) -> Style {
+        self.styles
+            .as_ref()
+            .map(|styles| styles.glyph)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn label_style(&self) -> Style {
+        self.styles
+            .as_ref()
+            .map(|styles| styles.label)
+            .unwrap_or_default()
     }
 
     /// Columns the spinner itself occupies, including its own label and leading inset.
@@ -593,18 +618,7 @@ impl ListItemGutter {
 impl From<Spinner> for ListItemGutter {
     fn from(spinner: Spinner) -> Self {
         Self {
-            kind: ListItemGutterKind::Spinner(ListItemSpinnerSlot {
-                spinner_style: spinner.spinner_style,
-                speed: spinner.speed,
-                frame: spinner.frame.unwrap_or(0),
-                auto_frame: spinner.frame.is_none(),
-                label: spinner.label,
-                gap: spinner.gap,
-                leading: 0,
-                style: spinner.style,
-                label_style: spinner.label_style,
-                preserve_foreground: false,
-            }),
+            kind: ListItemGutterKind::Spinner(ListItemSpinnerSlot::from_spinner(spinner)),
         }
     }
 }
@@ -651,20 +665,12 @@ impl ListItemStatus {
 }
 
 impl From<Spinner> for ListItemStatus {
-    fn from(spinner: Spinner) -> Self {
+    fn from(mut spinner: Spinner) -> Self {
+        // Only the glyph belongs in the status column.
+        spinner.label = None;
+        spinner.gap = 0;
         Self {
-            kind: ListItemStatusKind::Spinner(ListItemSpinnerSlot {
-                spinner_style: spinner.spinner_style,
-                speed: spinner.speed,
-                frame: spinner.frame.unwrap_or(0),
-                auto_frame: spinner.frame.is_none(),
-                label: None,
-                gap: 0,
-                leading: 0,
-                style: spinner.style,
-                label_style: spinner.label_style,
-                preserve_foreground: false,
-            }),
+            kind: ListItemStatusKind::Spinner(ListItemSpinnerSlot::from_spinner(spinner)),
         }
     }
 }
@@ -696,10 +702,10 @@ pub(crate) struct ListItemSemantic {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListItem {
     pub(crate) pointer_shape: Option<crate::PointerShape>,
-    pub(crate) spans: Vec<Span>,
+    pub(crate) spans: smallvec::SmallVec<[Span; 1]>,
     /// Width of tree chrome prepended to the label, before its spinner.
     pub(crate) label_prefix_width: u16,
-    pub(crate) description_spans: Vec<Span>,
+    pub(crate) description_spans: smallvec::SmallVec<[Span; 1]>,
     pub(crate) label_spinner: Option<ListItemSpinnerSlot>,
     pub(crate) label_spinner_position: ListSymbolPosition,
     pub(crate) description_spinner: Option<ListItemSpinnerSlot>,
@@ -732,7 +738,7 @@ pub struct ListItem {
     pub(crate) symbol_line: usize,
     /// When set, the row is drawn as a horizontal rule in this style with the label centered on
     /// it. See [`ListItem::divider`].
-    pub(crate) rule: Option<Style>,
+    pub(crate) rule: Option<Arc<Style>>,
     /// Element drawn in place of the label. See [`ListItem::content`].
     pub(crate) content: Option<ElementSlot>,
     pub(crate) content_height: u16,
@@ -1057,7 +1063,7 @@ impl ListItem {
     /// Draw this row as a horizontal rule in `style`, with its label centered on the rule. The
     /// label keeps its own span styles. Intended for [`ListItemRole::Header`] rows.
     pub fn rule(mut self, style: Style) -> Self {
-        self.rule = Some(style);
+        self.rule = Some(Arc::new(style));
         self
     }
 
@@ -1072,7 +1078,7 @@ impl ListItem {
             pointer_shape: None,
             spans: spans.into_iter().collect(),
             label_prefix_width: 0,
-            description_spans: Vec::new(),
+            description_spans: Default::default(),
             label_spinner: None,
             label_spinner_position: ListSymbolPosition::Left,
             description_spinner: None,
@@ -1148,7 +1154,7 @@ impl ListItem {
 
     /// Set description as plain text (creates a single unstyled span).
     pub fn description(mut self, text: impl Into<Arc<str>>) -> Self {
-        self.description_spans = vec![Span::new(text)];
+        self.description_spans = smallvec::smallvec![Span::new(text)];
         self
     }
 
@@ -1539,17 +1545,6 @@ pub(crate) fn reserved_symbol_width_for_items(
         .min(u16::MAX as usize) as u16
 }
 
-pub(crate) fn reserved_symbol_width(list: &List) -> u16 {
-    reserved_symbol_width_for_items(
-        &list.items,
-        list.symbol_column,
-        list.active_symbol_position,
-        list.active_symbol.as_deref(),
-        list.selection_symbol.as_deref(),
-        list.unselected_symbol.as_deref(),
-    )
-}
-
 pub(crate) struct ListSymbolWidthCtx<'a> {
     pub active_symbol_position: ListSymbolPosition,
     pub active_symbol: Option<&'a str>,
@@ -1593,20 +1588,6 @@ pub(crate) fn item_symbol_width_for_reserved(
     unselected_symbol
         .map(|symbol| UnicodeWidthStr::width(symbol).min(u16::MAX as usize) as u16)
         .unwrap_or(reserved)
-}
-
-pub(crate) fn item_symbol_width(list: &List, item: &ListItem, is_selected: bool) -> u16 {
-    item_symbol_width_for_reserved(
-        reserved_symbol_width(list),
-        item,
-        is_selected,
-        ListSymbolWidthCtx {
-            active_symbol_position: list.active_symbol_position,
-            active_symbol: list.active_symbol.as_deref(),
-            selection_symbol: list.selection_symbol.as_deref(),
-            unselected_symbol: list.unselected_symbol.as_deref(),
-        },
-    )
 }
 
 pub(crate) fn item_active_right_symbol_width(list: &List, item: &ListItem) -> u16 {
@@ -1665,59 +1646,93 @@ pub(crate) fn reserved_gutter_width_for_items(
     }
 }
 
-pub(crate) fn reserved_gutter_width(list: &List) -> u16 {
-    reserved_gutter_width_for_items(&list.items, list.gutter_gap, list.gutter_for_non_selectable)
+/// Shared by every row in one measurement or wrapping pass. Derive these
+/// widths from the current items once, including rows outside the viewport.
+struct ListColumns {
+    symbol: u16,
+    gutter: u16,
+    numbered_prefix: u16,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListLeadingMetrics {
+struct ListLeadingMetrics {
     pub symbol_width: u16,
     pub gutter_width: u16,
     pub active_right_symbol_width: u16,
     pub selection_right_symbol_width: u16,
+    pub prefix_width: usize,
+    pub extra_line_indent: u16,
 }
 
-pub(crate) fn leading_metrics(
-    list: &List,
-    item: &ListItem,
-    is_selected: bool,
-) -> ListLeadingMetrics {
-    ListLeadingMetrics {
-        symbol_width: item_symbol_width(list, item, is_selected),
-        gutter_width: if item_uses_gutter(item, list.gutter_for_non_selectable) {
-            reserved_gutter_width(list)
-        } else {
-            0
-        },
-        active_right_symbol_width: item_active_right_symbol_width(list, item),
-        selection_right_symbol_width: item_selection_right_symbol_width(list, item, is_selected),
+impl ListColumns {
+    fn new(list: &List) -> Self {
+        Self {
+            symbol: reserved_symbol_width_for_items(
+                &list.items,
+                list.symbol_column,
+                list.active_symbol_position,
+                list.active_symbol.as_deref(),
+                list.selection_symbol.as_deref(),
+                list.unselected_symbol.as_deref(),
+            ),
+            gutter: reserved_gutter_width_for_items(
+                &list.items,
+                list.gutter_gap,
+                list.gutter_for_non_selectable,
+            ),
+            numbered_prefix: max_numbered_prefix_width_for_items(&list.items),
+        }
+    }
+
+    fn leading_metrics(
+        &self,
+        list: &List,
+        item: &ListItem,
+        is_selected: bool,
+    ) -> ListLeadingMetrics {
+        ListLeadingMetrics {
+            symbol_width: item_symbol_width_for_reserved(
+                self.symbol,
+                item,
+                is_selected,
+                ListSymbolWidthCtx {
+                    active_symbol_position: list.active_symbol_position,
+                    active_symbol: list.active_symbol.as_deref(),
+                    selection_symbol: list.selection_symbol.as_deref(),
+                    unselected_symbol: list.unselected_symbol.as_deref(),
+                },
+            ),
+            gutter_width: if item_uses_gutter(item, list.gutter_for_non_selectable) {
+                self.gutter
+            } else {
+                0
+            },
+            active_right_symbol_width: item_active_right_symbol_width(list, item),
+            selection_right_symbol_width: item_selection_right_symbol_width(
+                list,
+                item,
+                is_selected,
+            ),
+            prefix_width: match item.prefix_kind {
+                ListItemPrefixKind::Numbered(_) => usize::from(self.numbered_prefix),
+                ListItemPrefixKind::Plain => {
+                    item.prefix.as_deref().map_or(0, UnicodeWidthStr::width)
+                }
+            },
+            extra_line_indent: effective_extra_line_indent_for_width(item, self.numbered_prefix),
+        }
     }
 }
 
-pub(crate) fn max_numbered_prefix_width(list: &List) -> u16 {
-    list.items
-        .iter()
-        .filter_map(|item| match item.prefix_kind {
-            ListItemPrefixKind::Numbered(n) => Some(n),
-            ListItemPrefixKind::Plain => None,
-        })
-        .map(|n| UnicodeWidthStr::width(format!("{n}. ").as_str()))
-        .max()
-        .unwrap_or(0)
-        .min(u16::MAX as usize) as u16
-}
-
 pub(crate) fn max_numbered_prefix_width_for_items(items: &[ListItem]) -> u16 {
+    // Decimal digits and the trailing ". " each take one cell.
     items
         .iter()
         .filter_map(|item| match item.prefix_kind {
             ListItemPrefixKind::Numbered(n) => Some(n),
             ListItemPrefixKind::Plain => None,
         })
-        .map(|n| UnicodeWidthStr::width(format!("{n}. ").as_str()))
         .max()
-        .unwrap_or(0)
-        .min(u16::MAX as usize) as u16
+        .map_or(0, |n| n.max(1).ilog10() as u16 + 3)
 }
 
 pub(crate) fn effective_prefix_for_width<'a>(
@@ -1725,16 +1740,10 @@ pub(crate) fn effective_prefix_for_width<'a>(
     numbered_prefix_width: u16,
 ) -> Option<std::borrow::Cow<'a, str>> {
     match (&item.prefix, &item.prefix_kind) {
-        (Some(prefix), ListItemPrefixKind::Numbered(n)) => {
-            let target_width = numbered_prefix_width as usize;
-            let text = format!("{n}. ");
-            let width = UnicodeWidthStr::width(text.as_str());
-            if target_width > width {
-                Some(std::borrow::Cow::Owned(format!(
-                    "{}{}",
-                    " ".repeat(target_width - width),
-                    text
-                )))
+        (Some(prefix), ListItemPrefixKind::Numbered(_)) => {
+            let target_width = usize::from(numbered_prefix_width);
+            if target_width > prefix.len() {
+                Some(std::borrow::Cow::Owned(format!("{prefix:>target_width$}")))
             } else {
                 Some(std::borrow::Cow::Borrowed(prefix.as_ref()))
             }
@@ -1756,17 +1765,6 @@ pub(crate) fn effective_extra_line_indent_for_width(
         }
         ListItemPrefixKind::Plain => item.extra_line_indent,
     }
-}
-
-pub(crate) fn effective_prefix<'a>(
-    list: &List,
-    item: &'a ListItem,
-) -> Option<std::borrow::Cow<'a, str>> {
-    effective_prefix_for_width(item, max_numbered_prefix_width(list))
-}
-
-pub(crate) fn effective_extra_line_indent(list: &List, item: &ListItem) -> u16 {
-    effective_extra_line_indent_for_width(item, max_numbered_prefix_width(list))
 }
 
 /// A vertically scrolling list.

@@ -20,8 +20,8 @@ use termina::event::{
 
 use crate::app::input::convert;
 use crate::app::input::pixel_mouse::{self, PointerReport};
-use crate::backend::ratatui_backend::host_input::is_hang_up;
-use crate::backend::ratatui_backend::terminal_handoff::{
+use crate::backend::host_input::is_hang_up;
+use crate::backend::terminal_handoff::{
     InputHandoffControl, InputHandoffSlot, register_input_handoff_control,
     unregister_input_handoff_control,
 };
@@ -630,7 +630,7 @@ impl WorkerInput {
         let switch: &[u8] = if wanted {
             b"\x1b[?1016h"
         } else {
-            crate::backend::ratatui_backend::terminal_transition::PIXEL_MOUSE_OFF.as_bytes()
+            crate::backend::terminal_transition::PIXEL_MOUSE_OFF.as_bytes()
         };
         // A host that never heard the escape keeps sending what it sent, and is read that way.
         if out
@@ -1891,7 +1891,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn sigwinch_reports_a_resize_before_the_size_check_is_due() {
-        use crate::backend::ratatui_backend::host_input::pty_test::open_pty;
+        use crate::backend::host_input::pty_test::open_pty;
 
         let (master, terminal) = open_pty();
         let (_wake_writer, wake_reader) = worker_wake_pipe().unwrap();
@@ -2052,9 +2052,9 @@ mod tests {
         use std::sync::atomic::AtomicBool;
 
         use crate::app::context::SurfaceMode;
-        use crate::backend::ratatui_backend::TerminalGuard;
-        use crate::backend::ratatui_backend::host_input::pty_test::{child_report, run_on_pty};
-        use crate::backend::ratatui_backend::terminal_handoff::input_handoff_slot;
+        use crate::backend::TerminalGuard;
+        use crate::backend::host_input::pty_test::{child_report, run_on_pty};
+        use crate::backend::terminal_handoff::input_handoff_slot;
 
         let name = "input_kept_by_a_failed_start_is_not_the_next_runs";
         if let Some(report) = child_report() {
@@ -2148,9 +2148,9 @@ mod tests {
         use std::sync::atomic::AtomicBool;
 
         use crate::app::context::SurfaceMode;
-        use crate::backend::ratatui_backend::TerminalGuard;
-        use crate::backend::ratatui_backend::host_input::pty_test::{child_report, run_on_pty};
-        use crate::backend::ratatui_backend::terminal_handoff::input_handoff_slot;
+        use crate::backend::TerminalGuard;
+        use crate::backend::host_input::pty_test::{child_report, run_on_pty};
+        use crate::backend::terminal_handoff::input_handoff_slot;
 
         let name = "entering_puts_the_host_back_to_reporting_cells";
         if let Some(report) = child_report() {
@@ -2229,9 +2229,9 @@ mod tests {
         use std::sync::atomic::AtomicBool;
 
         use crate::app::context::SurfaceMode;
-        use crate::backend::ratatui_backend::TerminalGuard;
-        use crate::backend::ratatui_backend::host_input::pty_test::{child_report, run_on_pty};
-        use crate::backend::ratatui_backend::terminal_handoff::input_handoff_slot;
+        use crate::backend::TerminalGuard;
+        use crate::backend::host_input::pty_test::{child_report, run_on_pty};
+        use crate::backend::terminal_handoff::input_handoff_slot;
 
         let name = "input_made_during_startup_reaches_the_app";
         if let Some(report) = child_report() {
@@ -2376,8 +2376,8 @@ mod tests {
     #[test]
     #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn a_pixel_switch_takes_effect_where_the_host_confirms_it() {
-        use crate::backend::ratatui_backend::host_input::pty_test::{child_report, run_on_pty};
-        use crate::backend::ratatui_backend::terminal_handoff::input_handoff_slot;
+        use crate::backend::host_input::pty_test::{child_report, run_on_pty};
+        use crate::backend::terminal_handoff::input_handoff_slot;
 
         let name = "a_pixel_switch_takes_effect_where_the_host_confirms_it";
         if let Some(report) = child_report() {
@@ -2474,8 +2474,8 @@ mod tests {
     #[test]
     #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn a_font_zoom_redivides_pixel_reports_from_the_hosts_answer() {
-        use crate::backend::ratatui_backend::host_input::pty_test::{child_report, run_on_pty};
-        use crate::backend::ratatui_backend::terminal_handoff::input_handoff_slot;
+        use crate::backend::host_input::pty_test::{child_report, run_on_pty};
+        use crate::backend::terminal_handoff::input_handoff_slot;
 
         let name = "a_font_zoom_redivides_pixel_reports_from_the_hosts_answer";
         if let Some(report) = child_report() {
@@ -2594,10 +2594,8 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn worker_stops_cleanly_when_the_terminal_hangs_up_during_a_read() {
-        use crate::backend::ratatui_backend::host_input::pty_test::{
-            child_report, cpu_time, run_and_hang_up,
-        };
-        use crate::backend::ratatui_backend::terminal_handoff::input_handoff_slot;
+        use crate::backend::host_input::pty_test::{child_report, cpu_time, run_and_hang_up};
+        use crate::backend::terminal_handoff::input_handoff_slot;
 
         let name = "worker_stops_cleanly_when_the_terminal_hangs_up_during_a_read";
         if let Some(report) = child_report() {

@@ -43,7 +43,7 @@ impl Drop for CompositionCache {
     fn drop(&mut self) {
         self.alive
             .store(false, std::sync::atomic::Ordering::Release);
-        crate::backend::ratatui_backend::renderers::image::release_closed_terminal_images();
+        crate::render::renderers::image::release_closed_terminal_images();
     }
 }
 

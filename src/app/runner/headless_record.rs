@@ -131,11 +131,12 @@ fn env_u64(key: &str) -> Option<u64> {
 /// because an encoder reproduces timing from a numbered sequence. Unchanged
 /// frames reuse the previous encode rather than paying for it again.
 pub(super) struct FrameSink {
+    pub(super) cells: Vec<crate::capture::CapturedCell>,
     dir: Option<PathBuf>,
     #[cfg(feature = "ui-snapshot-png")]
     written: usize,
     #[cfg(feature = "ui-snapshot-png")]
-    previous: Option<(crate::capture::CapturedFrame, Vec<u8>)>,
+    previous: Option<Vec<u8>>,
 }
 
 impl FrameSink {
@@ -145,6 +146,7 @@ impl FrameSink {
             std::fs::create_dir_all(dir)?;
         }
         Ok(Self {
+            cells: Vec::new(),
             dir,
             #[cfg(feature = "ui-snapshot-png")]
             written: 0,
@@ -155,23 +157,32 @@ impl FrameSink {
 
     /// Write `frame` as the next numbered PNG, if frame export is on.
     #[cfg(feature = "ui-snapshot-png")]
-    pub(super) fn capture(&mut self, frame: &crate::capture::CapturedFrame) -> crate::Result<()> {
+    pub(super) fn capture(
+        &mut self,
+        frame: &crate::capture::CapturedFrame,
+        changed: bool,
+    ) -> crate::Result<()> {
         let Some(dir) = self.dir.as_ref() else {
             return Ok(());
         };
-        let bytes = match self.previous.as_ref() {
-            Some((last, bytes)) if last == frame => bytes.clone(),
-            _ => frame.to_png(&crate::capture::PngOptions::default())?,
+        let bytes = match &self.previous {
+            Some(bytes) if !changed => bytes,
+            _ => self
+                .previous
+                .insert(frame.to_png(&crate::capture::PngOptions::default())?),
         };
-        std::fs::write(dir.join(format!("frame_{:05}.png", self.written)), &bytes)?;
-        self.previous = Some((frame.clone(), bytes));
+        std::fs::write(dir.join(format!("frame_{:05}.png", self.written)), bytes)?;
         self.written += 1;
         Ok(())
     }
 
     /// Frame export needs `ui-snapshot-png`; without it this is a no-op.
     #[cfg(not(feature = "ui-snapshot-png"))]
-    pub(super) fn capture(&mut self, _frame: &crate::capture::CapturedFrame) -> crate::Result<()> {
+    pub(super) fn capture(
+        &mut self,
+        _frame: &crate::capture::CapturedFrame,
+        _changed: bool,
+    ) -> crate::Result<()> {
         Ok(())
     }
 
@@ -234,7 +245,7 @@ mod tests {
             cursor: None,
             images: Vec::new(),
         };
-        sink.capture(&frame).expect("inert capture succeeds");
+        sink.capture(&frame, true).expect("inert capture succeeds");
         sink.report(30);
     }
 

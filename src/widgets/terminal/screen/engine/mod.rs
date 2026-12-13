@@ -58,6 +58,13 @@ pub enum TerminalEngineKind {
     Ghostty,
 }
 
+#[cfg(test)]
+pub(super) const ENGINES: &[TerminalEngineKind] = &[
+    TerminalEngineKind::Alacritty,
+    #[cfg(feature = "terminal-ghostty")]
+    TerminalEngineKind::Ghostty,
+];
+
 /// DEC private mode for SGR-pixel mouse reporting.
 pub(super) const SGR_PIXELS_MOUSE: u16 = 1016;
 
@@ -219,6 +226,16 @@ pub(super) trait CellRead {
     fn underline_color(&self) -> Option<CellColor>;
     fn attrs(&self) -> CellAttrs;
     fn hyperlink(&self) -> Option<Self::Link>;
+    /// Whether this single-column ASCII cell can extend the first cell's
+    /// text run without processing links, combining marks or a style change.
+    #[inline]
+    fn continues_run(&self, first: &Self) -> bool {
+        self.attrs() == first.attrs()
+            && self.fg() == first.fg()
+            && self.bg() == first.bg()
+            && self.zerowidth().is_empty()
+            && self.hyperlink().is_none()
+    }
     /// Blank with default colors and no visible decoration: what trailing-space trimming skips.
     fn is_empty(&self) -> bool;
 }

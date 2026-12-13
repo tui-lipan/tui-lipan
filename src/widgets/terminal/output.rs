@@ -8,9 +8,7 @@ use super::{ImageSourceKey, ImageSourceRevision};
 
 /// An owning handle to immutable raw pixels. Exporting permanently prevents inode reuse.
 #[derive(Clone, Debug)]
-pub struct TerminalImmutableFile(
-    pub(crate) Arc<crate::backend::ratatui_backend::file_frame::FilePixels>,
-);
+pub struct TerminalImmutableFile(pub(crate) Arc<crate::backend::file_frame::FilePixels>);
 
 impl PartialEq for TerminalImmutableFile {
     fn eq(&self, other: &Self) -> bool {
@@ -25,9 +23,7 @@ impl TerminalImmutableFile {
     /// Never call this for a producer-supplied path inferred from terminal bytes.
     pub fn acquire(path: &std::path::Path, byte_len: usize, format: u32) -> std::io::Result<Self> {
         Ok(Self(Arc::new(
-            crate::backend::ratatui_backend::file_frame::FilePixels::import(
-                path, byte_len, format,
-            )?,
+            crate::backend::file_frame::FilePixels::import(path, byte_len, format)?,
         )))
     }
     /// Transport path, valid while this handle is retained.
@@ -42,9 +38,7 @@ impl TerminalImmutableFile {
     pub fn format(&self) -> u32 {
         self.0.format
     }
-    pub(super) fn export(
-        file: Arc<crate::backend::ratatui_backend::file_frame::FilePixels>,
-    ) -> Self {
+    pub(super) fn export(file: Arc<crate::backend::file_frame::FilePixels>) -> Self {
         file.expose();
         Self(file)
     }

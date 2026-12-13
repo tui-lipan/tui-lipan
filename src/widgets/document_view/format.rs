@@ -293,7 +293,7 @@ impl ContentFormatter for PlainFormatter {
 // ─── Format cache ───────────────────────────────────────────────────────────
 
 /// Cache key combining hashes of all formatter inputs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FormatCacheKey {
     pub value_hash: u64,
     pub formatter_hash: u64,

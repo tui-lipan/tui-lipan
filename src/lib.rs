@@ -4,8 +4,7 @@
 
 //! tui-lipan: opinionated, component-based, modern TUI framework.
 //!
-//! This crate is built on top of `ratatui` + `crossterm` internally, but the
-//! public API is backend-agnostic (no `ratatui` types leak).
+//! All hosts share the same cell renderer. Presentation stays internal.
 
 #[cfg(all(target_arch = "wasm32", any(feature = "image", feature = "terminal")))]
 compile_error!(
@@ -64,6 +63,7 @@ pub mod callbacks;
 mod layout;
 mod mockup;
 mod overlay;
+mod render;
 mod runtime;
 mod session;
 mod ui;
@@ -93,7 +93,7 @@ mod widgets;
 /// [`Component::init`] or later.
 #[cfg(all(feature = "terminal-images", not(target_arch = "wasm32")))]
 pub fn host_cell_size() -> crate::widgets::TerminalCellSize {
-    crate::backend::ratatui_backend::image_support::host_cell_size()
+    crate::backend::image_support::host_cell_size()
 }
 
 /// Why pointer reports are, or are not, pixel-precise on this host.
@@ -160,8 +160,7 @@ impl PixelPointerStatus {
 /// Always false under `TMUX`, where the reader is tmux rather than a terminal on this machine.
 #[cfg(all(feature = "terminal-images", not(target_arch = "wasm32")))]
 pub fn host_reads_shared_frames() -> bool {
-    crate::backend::ratatui_backend::shared_frame::host_reads_named_frames()
-        && std::env::var_os("TMUX").is_none()
+    crate::backend::shared_frame::host_reads_named_frames() && std::env::var_os("TMUX").is_none()
 }
 
 /// Temporarily release the interactive terminal for an external program (e.g. `$EDITOR`).
@@ -171,7 +170,7 @@ pub fn host_reads_shared_frames() -> bool {
 /// return when a full frame redraw is needed. Human-oriented guide: `docs/external-programs.md` in the repo.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod terminal_handoff {
-    pub use crate::backend::ratatui_backend::terminal_handoff::{
+    pub use crate::backend::terminal_handoff::{
         resume_after_external_process, suspend_for_external_process,
     };
 }
@@ -597,7 +596,7 @@ fn inline_surface_commit_render_path_is_unified() {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn inline_surface_internal_wrap_policy_is_opaque() {
-    crate::backend::ratatui_backend::assert_inline_surface_internal_wrap_policy_is_opaque();
+    crate::backend::assert_inline_surface_internal_wrap_policy_is_opaque();
 }
 
 extern crate self as tui_lipan;

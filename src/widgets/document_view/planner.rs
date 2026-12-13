@@ -291,6 +291,7 @@ pub(crate) fn viewport_height_for_visual_plan(
 }
 
 pub(crate) fn apply_visual_plan_to_node(dv_node: &mut DocumentViewNode, plan: DocumentVisualPlan) {
+    dv_node.visual_cache.content_width = plan.content_w;
     dv_node.visual_cache.lines = plan.visual_lines;
     dv_node.visual_cache.source_line_map = dv_node
         .visual_cache

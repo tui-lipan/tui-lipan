@@ -8,18 +8,17 @@
 use std::collections::HashMap;
 use std::ops::{Deref, Range};
 
-use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::Position;
+use crate::render::buffer::{Buffer, Cell};
+use crate::render::layout::Position;
 
-use crate::backend::ratatui_backend::cell_extras::{CellExtras, embed};
-use crate::backend::ratatui_backend::image_target::ImageTarget;
 use crate::core::node::NodeId;
 use crate::host::{
     BackdropChannels, BackdropTransform, CellGrid, Cursor, Damage, ImageScene, PixelPoint,
     PixelRect, PixelSize, PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface,
-    SurfaceId, SurfaceShadow, cell_width,
+    SurfaceId, SurfaceShadow,
 };
 use crate::overlay::OverlayId;
+use crate::render::image_target::ImageTarget;
 use crate::style::{Color, Rect};
 #[cfg(feature = "terminal")]
 use crate::widgets::PresentedTerminal;
@@ -50,6 +49,10 @@ impl DamageLog {
         let Self::Rows(rows) = self else {
             return;
         };
+        if rows.last().is_none_or(|last| last.row < damage.row) {
+            rows.push(damage);
+            return;
+        }
         match rows.binary_search_by_key(&damage.row, |known| known.row) {
             Ok(index) => {
                 let known = &mut rows[index].columns;
@@ -61,6 +64,10 @@ impl DamageLog {
     }
 
     fn merge(&mut self, other: Self) {
+        if self.is_empty() {
+            *self = other;
+            return;
+        }
         match other {
             Self::Full => *self = Self::Full,
             Self::Rows(rows) => rows.into_iter().for_each(|damage| self.add(damage)),
@@ -75,21 +82,16 @@ impl DamageLog {
     }
 }
 
-/// The cells of the latest paint and what Ratatui's cannot hold. Every change of either goes
-/// through here, so they cannot come apart, and is recorded as damage.
+/// Latest logical paint and the rows pending presentation.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedFrame {
     cells: Buffer,
-    extras: CellExtras,
-    transparent: Option<Vec<bool>>,
     damage: DamageLog,
 }
 
 impl PartialEq for RetainedFrame {
     fn eq(&self, other: &Self) -> bool {
         self.cells == other.cells
-            && self.extras == other.extras
-            && self.transparent == other.transparent
     }
 }
 
@@ -98,11 +100,11 @@ impl Eq for RetainedFrame {}
 #[cfg(test)]
 impl From<Buffer> for RetainedFrame {
     fn from(cells: Buffer) -> Self {
-        Self::new(cells, CellExtras::default())
+        Self::new(cells)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "terminal"))]
 impl RetainedFrame {
     pub(crate) fn into_cells(self) -> Buffer {
         self.cells
@@ -118,131 +120,100 @@ impl Deref for RetainedFrame {
 }
 
 impl RetainedFrame {
-    pub(crate) fn new(cells: Buffer, extras: CellExtras) -> Self {
-        Self::new_with_transparency(cells, extras, None)
-    }
-
-    pub(crate) fn new_with_transparency(
-        cells: Buffer,
-        extras: CellExtras,
-        transparent: Option<Vec<bool>>,
-    ) -> Self {
+    pub(crate) fn new(mut cells: Buffer) -> Self {
+        cells.discard_output();
         Self {
             cells,
-            extras,
-            transparent,
             damage: DamageLog::Full,
         }
     }
 
-    pub(crate) fn extras(&self) -> &CellExtras {
-        &self.extras
-    }
-
     pub(crate) fn cell_grid(&self) -> CellGrid<'_> {
-        CellGrid::with_transparency(&self.cells, &self.extras, self.transparent.as_deref())
+        CellGrid::new(&self.cells)
     }
 
-    /// A cell to paint elsewhere: with its extras, but without its link, which belongs here.
+    /// Drag previews carry the painted decoration but cannot activate a pane link.
     pub(crate) fn detached_cell(&self, x: u16, y: u16) -> Option<Cell> {
         let mut cell = self.cells.cell((x, y))?.clone();
-        if let Some(extra) = self.extras.get(x, y) {
-            embed(&mut cell, extra);
-        }
+        cell.link = None;
         Some(cell)
     }
 
-    /// Take over a whole paint.
-    pub(crate) fn replace(&mut self, painted: &Buffer, extras: CellExtras) {
-        self.replace_with_transparency(painted, extras, None);
+    pub(crate) fn replace(&mut self, painted: &Buffer) {
+        if self.cells.area != painted.area {
+            self.cells.clone_cells_from(painted);
+            self.damage = DamageLog::Full;
+        } else {
+            self.patch(painted);
+        }
     }
 
-    /// Take over a whole paint with optional per-cell transparency flags.
-    pub(crate) fn replace_with_transparency(
-        &mut self,
-        painted: &Buffer,
-        extras: CellExtras,
-        transparent: Option<Vec<bool>>,
-    ) {
-        if self.cells.area != painted.area {
-            *self = Self::new_with_transparency(painted.clone(), extras, transparent);
+    /// A hosted full paint owns its scratch storage. Compare the edges of
+    /// each changed row, then exchange the two grids without copying cells.
+    fn exchange(&mut self, painted: &mut Buffer) {
+        painted.discard_output();
+        let area = self.cells.area;
+        if area != painted.area {
+            self.damage = DamageLog::Full;
+        } else if !matches!(self.damage, DamageLog::Full) && !area.is_empty() {
+            let width = usize::from(area.width);
+            let old = self.cells.as_slice().chunks_exact(width);
+            let new = painted.as_slice().chunks_exact(width);
+            for (row, (old, new)) in old.zip(new).enumerate() {
+                let a = self.cells.uniform_run(row);
+                let b = painted.uniform_run(row);
+                let shared = a.start.max(b.start)..a.end.min(b.end);
+                let changed = changed_around_run(old, new, shared);
+                #[cfg(test)]
+                assert_eq!(changed, changed_columns(old, new), "damage on row {row}");
+                if let Some(changed) = changed {
+                    let before = whole_glyphs(old, changed.clone());
+                    let after = whole_glyphs(new, changed);
+                    self.damage.add(RowDamage {
+                        row: row as u16,
+                        columns: before.start.min(after.start)..before.end.max(after.end),
+                    });
+                }
+            }
+        }
+        std::mem::swap(&mut self.cells, painted);
+    }
+
+    pub(crate) fn patch(&mut self, painted: &Buffer) {
+        self.patch_area(painted, painted.area);
+    }
+
+    /// The scratch buffer may also hold stale rows outside this paint.
+    pub(crate) fn patch_area(&mut self, painted: &Buffer, area: crate::render::layout::Rect) {
+        let area = area
+            .intersection(painted.area)
+            .intersection(self.cells.area);
+        if area.is_empty() {
             return;
         }
-        for y in painted.area.top()..painted.area.bottom() {
-            self.replace_row(y, painted, &extras, transparent.as_deref());
-        }
-        self.extras = extras;
-        self.transparent = transparent;
-    }
-
-    /// Take over the paint of one area, which `painted` covers and no more.
-    pub(crate) fn patch(&mut self, painted: &Buffer, extras: &CellExtras) {
-        let area = painted.area.intersection(self.cells.area);
         for y in area.top()..area.bottom() {
-            self.replace_row(y, painted, extras, None);
+            self.replace_row(y, painted, area.left()..area.right());
         }
-        self.extras.replace_area(area, extras);
     }
 
-    /// Copy row `y` of `painted`, as far as it reaches, and record what that changes.
-    fn replace_row(
-        &mut self,
-        y: u16,
-        painted: &Buffer,
-        extras: &CellExtras,
-        transparent: Option<&[bool]>,
-    ) {
-        let area = painted.area.intersection(self.cells.area);
-        let columns = area.left()..area.right();
+    fn replace_row(&mut self, y: u16, painted: &Buffer, columns: Range<u16>) {
         let old = row_cells(&self.cells, y, &columns);
         let new = row_cells(painted, y, &columns);
-        let differs = |(old, new): (&Cell, &Cell)| old != new;
-        let first = old.iter().zip(new).position(differs);
-        let last = old.iter().zip(new).rposition(differs);
-        let cells = first
-            .zip(last)
-            .map(|(first, last)| first as u16..last as u16 + 1)
-            .map(|changed| columns.start + changed.start..columns.start + changed.end);
-        let extras = self.extras.changed(extras, y, &columns);
-        let transparent_changed = transparent_row_diff(
-            &self.cells,
-            self.transparent.as_deref(),
-            painted,
-            transparent,
-            y,
-            &columns,
-        );
-        let mut changed = match (&cells, extras) {
-            (None, None) => None,
-            (Some(cells), None) => Some(cells.clone()),
-            (None, Some(extras)) => Some(extras),
-            (Some(cells), Some(extras)) => {
-                Some(cells.start.min(extras.start)..cells.end.max(extras.end))
-            }
-        };
-        if let Some(trans) = transparent_changed {
-            changed = Some(match changed {
-                Some(prev) => prev.start.min(trans.start)..prev.end.max(trans.end),
-                None => trans,
-            });
-        }
-        let Some(changed) = changed else {
+        let Some(changed) = changed_columns(old, new) else {
             return;
         };
         let left = self.cells.area.x;
-        let offset = usize::from(columns.start - left);
-        let local = changed.start - left..changed.end - left;
+        let offset = columns.start - left;
+        let local = offset + changed.start..offset + changed.end;
         let old = row_cells(&self.cells, y, &(left..self.cells.area.right()));
         let mut damage = whole_glyphs(old, local.clone());
-        if let Some(cells) = cells {
+        {
             let width = usize::from(self.cells.area.width);
             let start = usize::from(y - self.cells.area.y) * width;
-            let row = &mut self.cells.content[start..start + width];
-            let range = usize::from(cells.start - left)..usize::from(cells.end - left);
-            for (old, new) in row[range.clone()]
-                .iter_mut()
-                .zip(&new[range.start - offset..range.end - offset])
-            {
+            let row = &mut self.cells.as_mut_slice()[start..start + width];
+            let range = usize::from(local.start)..usize::from(local.end);
+            let source = usize::from(changed.start)..usize::from(changed.end);
+            for (old, new) in row[range].iter_mut().zip(&new[source]) {
                 if old != new {
                     old.clone_from(new);
                 }
@@ -259,59 +230,55 @@ impl RetainedFrame {
     }
 }
 
-fn transparent_row_diff(
-    old_buf: &Buffer,
-    old_flags: Option<&[bool]>,
-    new_buf: &Buffer,
-    new_flags: Option<&[bool]>,
-    y: u16,
-    columns: &Range<u16>,
-) -> Option<Range<u16>> {
-    if old_flags.is_none() && new_flags.is_none() {
-        return None;
+/// The intersection of two uniform runs is either entirely equal or
+/// entirely changed. Scan only the edges that can extend the damage.
+fn changed_around_run(old: &[Cell], new: &[Cell], run: Range<u16>) -> Option<Range<u16>> {
+    if run.is_empty() {
+        return changed_columns(old, new);
     }
-    let len = usize::from(columns.end - columns.start);
-    let old_start = old_buf.index_of(columns.start, y);
-    let new_start = new_buf.index_of(columns.start, y);
-    let flag_at = |flags: Option<&[bool]>, index: usize| {
-        flags
-            .and_then(|slice| slice.get(index))
-            .copied()
-            .unwrap_or(false)
-    };
-    let differs = |i: usize| flag_at(old_flags, old_start + i) != flag_at(new_flags, new_start + i);
-    let first = (0..len).find(|&i| differs(i))?;
-    let last = (0..len).rfind(|&i| differs(i))?;
-    Some(columns.start + first as u16..columns.start + last as u16 + 1)
+    let start = usize::from(run.start);
+    let end = usize::from(run.end);
+    debug_assert!(old[start..end].iter().all(|cell| cell == &old[start]));
+    debug_assert!(new[start..end].iter().all(|cell| cell == &new[start]));
+    let mut left = old[..start].iter().zip(&new[..start]);
+    let mut right = old[end..].iter().zip(&new[end..]);
+    let first = left.position(|(a, b)| a != b);
+    let last = right.rposition(|(a, b)| a != b).map(|i| end + i + 1);
+    if first.is_some() && last.is_some() || old[start] != new[start] {
+        return Some(first.unwrap_or(start) as u16..last.unwrap_or(end) as u16);
+    }
+    // A change on just one side can end before the run or start after it.
+    if let Some(first) = first {
+        let width = left.rposition(|(a, b)| a != b).map_or(1, |i| i + 2);
+        return Some(first as u16..(first + width) as u16);
+    }
+    last.map(|last| {
+        let offset = right.position(|(a, b)| a != b).unwrap_or(last - 1 - end);
+        (end + offset) as u16..last as u16
+    })
+}
+
+fn changed_columns(old: &[Cell], new: &[Cell]) -> Option<Range<u16>> {
+    let mut pairs = old.iter().zip(new);
+    let start = pairs.position(|(a, b)| a != b)?;
+    // Search only the remaining suffix. Unchanged rows are scanned once.
+    let end = start + 1 + pairs.rposition(|(a, b)| a != b).map_or(0, |i| i + 1);
+    Some(start as u16..end as u16)
 }
 
 fn row_cells<'a>(buffer: &'a Buffer, y: u16, columns: &Range<u16>) -> &'a [Cell] {
     let start = buffer.index_of(columns.start, y);
-    &buffer.content[start..start + usize::from(columns.end - columns.start)]
+    &buffer.as_slice()[start..start + usize::from(columns.end - columns.start)]
 }
 
 /// Widen `columns` of a row until no glyph reaches across either end.
 fn whole_glyphs(row: &[Cell], mut columns: Range<u16>) -> Range<u16> {
-    // No glyph is wider than three columns: two and a standalone sound mark.
-    let covers = |start: u16, distance: u16| {
-        start
-            .checked_sub(distance)
-            .and_then(|column| row.get(usize::from(column)))
-            .is_some_and(|cell| cell_width(cell) > distance)
-    };
-    while let Some(distance) = (1..=2).find(|distance| covers(columns.start, *distance)) {
-        columns.start -= distance;
-    }
-    if let Some(reach) = (1..=2)
-        .filter_map(|distance| {
-            let start = columns.end.checked_sub(distance)?;
-            Some(start + cell_width(row.get(usize::from(start))?))
-        })
-        .max()
-    {
-        let width = u16::try_from(row.len()).unwrap_or(u16::MAX);
-        columns.end = columns.end.max(reach.min(width));
-    }
+    let start = usize::from(columns.start);
+    let last = usize::from(columns.end - 1);
+    columns.start = columns.start.saturating_sub(row[start].offset());
+    let lead = last.saturating_sub(usize::from(row[last].offset()));
+    let reach = lead + usize::from(row[lead].width());
+    columns.end = columns.end.max(reach.min(row.len()) as u16);
     columns
 }
 
@@ -393,8 +360,6 @@ pub(crate) struct PaintedOverlay {
     pub(crate) scroll_meta: Option<ScrollSurfaceMeta>,
     pub(crate) local_cursor: Option<Position>,
     pub(crate) cells: Buffer,
-    pub(crate) extras: CellExtras,
-    pub(crate) transparent: Option<Vec<bool>>,
     #[cfg_attr(not(feature = "image"), allow(dead_code))]
     pub(crate) images: ImageTarget,
 }
@@ -560,10 +525,21 @@ impl Presentation {
     }
 
     /// Take over a whole paint of surface 0.
-    pub(crate) fn painted(&mut self, cells: &Buffer, extras: CellExtras) {
-        match &mut self.frame {
-            Some(frame) => frame.replace(cells, extras),
-            None => self.frame = Some(RetainedFrame::new(cells.clone(), extras)),
+    pub(crate) fn painted(&mut self, cells: &Buffer) {
+        self.frame
+            .get_or_insert_with(|| RetainedFrame::new(Buffer::default()))
+            .replace(cells);
+    }
+
+    /// Return the previous grid for the host to reuse on the next paint.
+    pub(crate) fn exchange_host_frame(&mut self, scratch: &mut Buffer) {
+        if let Some(frame) = &mut self.frame
+            && frame.cells.area == scratch.area
+        {
+            frame.exchange(scratch);
+        } else {
+            let empty = Buffer::empty(scratch.area);
+            self.frame = Some(RetainedFrame::new(std::mem::replace(scratch, empty)));
         }
     }
 
@@ -695,7 +671,7 @@ impl Presentation {
         let mut next_ids = HashMap::with_capacity(painted.len());
         let mut structure_changed = false;
 
-        for item in painted {
+        for mut item in painted {
             if let Some(mut existing) = previous.remove(&item.key) {
                 if existing.origin != item.origin
                     || existing.clip != item.clip
@@ -720,11 +696,7 @@ impl Presentation {
                 }
                 existing.scroll_meta = item.scroll_meta;
                 existing.local_cursor = item.local_cursor;
-                existing.frame.replace_with_transparency(
-                    &item.cells,
-                    item.extras,
-                    item.transparent,
-                );
+                existing.frame.exchange(&mut item.cells);
                 #[cfg(feature = "image")]
                 update_overlay_images(
                     &mut existing.images,
@@ -754,11 +726,7 @@ impl Presentation {
                     chrome_box: item.chrome_box,
                     scroll_meta: item.scroll_meta,
                     local_cursor: item.local_cursor,
-                    frame: RetainedFrame::new_with_transparency(
-                        item.cells,
-                        item.extras,
-                        item.transparent,
-                    ),
+                    frame: RetainedFrame::new(item.cells),
                     scene: SceneData::default(),
                     #[cfg(feature = "image")]
                     images: HostImages::default(),
@@ -1029,9 +997,7 @@ impl Presentation {
         cell_size: PixelSize,
         terminal_bg: Option<Color>,
     ) -> Option<RetainedFrame> {
-        use crate::backend::ratatui_backend::common::{
-            apply_color_transforms_to_cell, to_ratatui_color,
-        };
+        use crate::render::common::{apply_color_transforms_to_cell, to_cell_color};
         use crate::style::ColorTransform;
 
         let base = self.frame.as_ref()?;
@@ -1039,7 +1005,7 @@ impl Presentation {
         let area = flat.cells.area;
         let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
         let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
-        let terminal_bg = terminal_bg.map(to_ratatui_color);
+        let terminal_bg = terminal_bg.map(to_cell_color);
         for overlay in &self.overlays {
             if let Some(backdrop) = overlay.backdrop {
                 let transform = match backdrop {
@@ -1049,7 +1015,7 @@ impl Presentation {
                     }
                 };
                 let fg = (overlay.backdrop_channels == BackdropChannels::All).then_some(transform);
-                for cell in &mut flat.cells.content {
+                for cell in flat.cells.as_mut_slice() {
                     apply_color_transforms_to_cell(cell, fg, Some(transform), terminal_bg);
                 }
             }
@@ -1080,25 +1046,11 @@ impl Presentation {
                         continue;
                     }
                     let idx = usize::from(ly) * usize::from(o_area.width) + usize::from(lx);
-                    if overlay
-                        .frame
-                        .transparent
-                        .as_ref()
-                        .and_then(|flags| flags.get(idx))
-                        .copied()
-                        .unwrap_or(false)
-                    {
+                    if overlay.frame.cells.as_slice()[idx].transparent {
                         continue;
                     }
                     let dst = (sx as u16, sy as u16);
                     flat.cells[dst] = overlay.frame.cells[(o_area.x + lx, o_area.y + ly)].clone();
-                    let src_area = ratatui::layout::Rect::new(o_area.x + lx, o_area.y + ly, 1, 1);
-                    let dst_area = ratatui::layout::Rect::new(dst.0, dst.1, 1, 1);
-                    let mut shifted = CellExtras::default();
-                    if let Some(extra) = overlay.frame.extras.get(src_area.x, src_area.y) {
-                        shifted.insert_for_test(dst.0, dst.1, extra.clone());
-                    }
-                    flat.extras.replace_area(dst_area, &shifted);
                 }
             }
         }
@@ -1156,21 +1108,7 @@ fn show(shown: &mut Option<RetainedFrame>, frame: &RetainedFrame, damage: &Damag
         for column in row.columns.clone() {
             let position = (area.x + column, area.y + row.row);
             shown.cells[position] = frame.cells[position].clone();
-            if let (Some(dst), Some(src)) = (shown.transparent.as_mut(), frame.transparent.as_ref())
-            {
-                let idx = shown.cells.index_of(position.0, position.1);
-                if idx < dst.len() && idx < src.len() {
-                    dst[idx] = src[idx];
-                }
-            }
         }
-        let columns = row.columns.end - row.columns.start;
-        let changed =
-            ratatui::layout::Rect::new(area.x + row.columns.start, area.y + row.row, columns, 1);
-        shown.extras.replace_area(changed, &frame.extras);
-    }
-    if shown.transparent.is_some() != frame.transparent.is_some() && !rows.is_empty() {
-        shown.transparent = frame.transparent.clone();
     }
     assert_eq!(*shown, *frame, "the damage left out a change: {damage:?}");
 }
@@ -1191,7 +1129,7 @@ mod tests {
         ] {
             let mut retained = RetainedFrame::from(frame(old));
             retained.damage = DamageLog::default();
-            retained.replace(&frame(new), CellExtras::default());
+            retained.replace(&frame(new));
             let damage = RowDamage { row: 0, columns };
             assert_eq!(
                 retained.damage,
@@ -1203,21 +1141,16 @@ mod tests {
 
     #[test]
     fn transparency_flag_diff_marks_cell_damaged_and_reports_via_cell_ref() {
-        let buf = Buffer::with_lines(["abcd"]);
-        let mut retained = RetainedFrame::new_with_transparency(
-            buf.clone(),
-            CellExtras::default(),
-            Some(vec![true, false, true, false]),
-        );
+        let mut buf = Buffer::with_lines(["abcd"]);
+        buf[(0, 0)].transparent = true;
+        buf[(2, 0)].transparent = true;
+        let mut retained = RetainedFrame::new(buf.clone());
         retained.damage = DamageLog::default();
         assert!(retained.cell_grid().cell(0, 0).unwrap().is_transparent());
         assert!(!retained.cell_grid().cell(1, 0).unwrap().is_transparent());
 
-        retained.replace_with_transparency(
-            &buf,
-            CellExtras::default(),
-            Some(vec![true, false, false, false]),
-        );
+        buf[(2, 0)].transparent = false;
+        retained.replace(&buf);
         assert_eq!(
             retained.damage,
             DamageLog::Rows(vec![RowDamage {

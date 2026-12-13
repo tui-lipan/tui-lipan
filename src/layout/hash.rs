@@ -126,7 +126,10 @@ pub(crate) fn element_layout_hash(el: &Element) -> Option<u64> {
 
     let mut hasher = layout_hasher();
     tag_of_element(el).hash(&mut hasher);
-    el.layout_constraints().hash(&mut hasher);
+    // Every hashable transparent wrapper hashes its child below. Hash each
+    // level's own constraints once instead of merging the same descendant
+    // constraints again at every ancestor.
+    el.layout.hash(&mut hasher);
 
     el.kind.layout_hash(&mut hasher, &element_layout_hash)?;
 

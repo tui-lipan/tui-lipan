@@ -333,6 +333,14 @@ fn load_fixture(path: &Path) -> Fixture {
     assert!(fixture.rows > 0 && fixture.cols > 0, "{}", path.display());
     assert!(!fixture.description.trim().is_empty(), "{}", path.display());
     assert!(!fixture.source.trim().is_empty(), "{}", path.display());
+    for difference in &fixture.differences {
+        assert!(
+            !difference.reason.trim().is_empty(),
+            "difference {} needs a reason in {}",
+            difference.path,
+            path.display()
+        );
+    }
     fixture
 }
 
@@ -456,9 +464,6 @@ fn without_differences(
     differences: &[Difference],
 ) -> Result<(), String> {
     for difference in differences {
-        if difference.reason.trim().is_empty() {
-            return Err(format!("difference {} needs a reason", difference.path));
-        }
         let field = golden
             .pointer_mut(&difference.path)
             .filter(|_| !difference.path.is_empty())

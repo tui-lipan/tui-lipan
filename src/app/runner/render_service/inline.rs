@@ -1,23 +1,23 @@
+use crate::backend::terminal::Backend;
+use crate::render::layout::Position;
+use crate::render::primitives::{Paragraph, Widget};
+use crate::render::text::Line;
 use crossterm::{
     cursor::MoveTo,
     execute,
     style::Print,
     terminal::{Clear, ClearType},
 };
-use ratatui::backend::Backend;
-use ratatui::layout::Position;
-use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Widget};
 use std::cell::{Cell as StdCell, RefCell};
 
 use crate::Result;
-use crate::backend::ratatui_backend::{RenderContext, render};
 use crate::core::component::Component;
 use crate::core::element::Element;
 use crate::core::node::NodeTree;
 use crate::core::runtime_env::TranscriptEntry;
 use crate::layout::measure::min_size_constrained;
 use crate::layout::reconcile::reconcile_with_overlays_mode;
+use crate::render::{RenderContext, render};
 use crate::style::Rect;
 
 use super::AppRunner;
@@ -31,24 +31,21 @@ pub(crate) struct InlineAutoHeightPlan {
 }
 
 pub(super) fn reanchor_inline_viewport_to_top<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
-) -> std::result::Result<(), B::Error> {
-    let size = terminal.size()?;
-    terminal.set_cursor_position(Position::ORIGIN)?;
-    terminal.resize(size.into())?;
-    Ok(())
+    terminal: &mut crate::backend::terminal::Terminal<B>,
+) -> std::io::Result<()> {
+    terminal.reanchor()
 }
 
 pub(super) fn clear_inline_transcript_surface<B: Backend>(
-    terminal: &mut ratatui::Terminal<B>,
-) -> std::result::Result<(), B::Error> {
+    terminal: &mut crate::backend::terminal::Terminal<B>,
+) -> std::io::Result<()> {
     terminal.clear()?;
     reanchor_inline_viewport_to_top(terminal)?;
     Ok(())
 }
 
 pub(super) fn host_terminal_erase_scrollback_and_visible(
-    terminal: &mut crate::backend::ratatui_backend::Terminal,
+    terminal: &mut crate::backend::Terminal,
 ) -> std::io::Result<()> {
     let out = terminal.backend_mut();
     std::io::Write::flush(out)?;
@@ -59,7 +56,7 @@ pub(super) fn host_terminal_erase_scrollback_and_visible(
 impl<C: Component> AppRunner<C> {
     pub(super) fn flush_inline_inserts(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
     ) -> Result<()> {
         if !self.surface.is_inline() {
             self.core.clear_pending_transcript_entries();
@@ -93,7 +90,7 @@ impl<C: Component> AppRunner<C> {
 
     pub(crate) fn replay_inline_transcript_document(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
         include_live_viewport: bool,
     ) -> Result<()> {
         if !self.surface.is_transcript() {
@@ -108,14 +105,13 @@ impl<C: Component> AppRunner<C> {
 
         clear_inline_transcript_surface(terminal)?;
         self.presentation.invalidate();
-        self.scroll_diff_snapshot = None;
 
         self.flush_transcript_document_entries(terminal, document)
     }
 
     pub(super) fn flush_transcript_document_entries(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
         document: Vec<TranscriptEntry>,
     ) -> Result<()> {
         if document.is_empty() {
@@ -146,7 +142,7 @@ impl<C: Component> AppRunner<C> {
 
     pub(crate) fn clear_inline_transcript_surface_for_exit(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
     ) -> Result<()> {
         if !self.surface.is_transcript() {
             return Ok(());
@@ -154,13 +150,12 @@ impl<C: Component> AppRunner<C> {
 
         clear_inline_transcript_surface(terminal)?;
         self.presentation.invalidate();
-        self.scroll_diff_snapshot = None;
         Ok(())
     }
 
     fn flush_inline_transcript_lines(
         &self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
         lines: &[crate::style::RichText],
         max_chunk_lines: usize,
     ) -> Result<()> {
@@ -184,7 +179,7 @@ impl<C: Component> AppRunner<C> {
         &mut self,
         width: u16,
         element: Element,
-    ) -> Option<ratatui::buffer::Buffer> {
+    ) -> Option<&crate::render::buffer::Buffer> {
         let height = min_size_constrained(&element, Some(width), None).1;
         if height == 0 {
             return None;
@@ -199,7 +194,7 @@ impl<C: Component> AppRunner<C> {
 
         let mut tree = NodeTree::new();
         reconcile_with_overlays_mode(&mut tree, &element, bounds, None, &[], true);
-        let join_index = crate::backend::ratatui_backend::render::build_join_index(&tree);
+        let join_index = crate::render::tree::build_join_index(&tree);
         let scrollbar_metrics_cache = RefCell::new(Default::default());
         let overlay_bg_snapshot = RefCell::new(Vec::new());
         let dnd_snapshot_cells = RefCell::new(None);
@@ -220,9 +215,7 @@ impl<C: Component> AppRunner<C> {
             overlay_bg_snapshot: &overlay_bg_snapshot,
             join_index: &join_index,
             cursor_position: &cursor_position,
-            terminal_bg: self
-                .terminal_bg
-                .map(crate::backend::ratatui_backend::common::to_ratatui_color),
+            terminal_bg: self.terminal_bg.map(crate::render::common::to_cell_color),
             drag_preview_label: None,
             drag_preview_at_mouse: false,
             drag_preview_snapshot_rect: None,
@@ -235,39 +228,26 @@ impl<C: Component> AppRunner<C> {
             paint_glyph_caches: Some(self.paint_glyph_caches.clone()),
             copy_feedback: None,
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
-            extras: Default::default(),
             images: self.images.clone(),
         };
 
-        let _host_palette_scope = crate::backend::ratatui_backend::common::push_render_host_palette(
-            self.core.ctx.host_terminal_colors(),
-        );
+        let _host_palette_scope =
+            crate::render::common::push_render_host_palette(self.core.ctx.host_terminal_colors());
+        let area = crate::render::layout::Rect::new(0, 0, width, height);
         let scratch = self
             .inline_commit_scratch
-            .get_or_insert_with(|| new_inline_commit_scratch(width, height));
-
-        let current_area = scratch.current_buffer_mut().area;
-        if current_area.width != width || current_area.height != height {
-            // `Terminal::resize` on a fixed viewport queries the host terminal
-            // size (`backend.size()` in `clear_fixed_viewport`), which fails
-            // with EAGAIN on tty-less runners. Recreating the scratch stays
-            // fully in-memory: `with_options` never touches the backend for
-            // `Viewport::Fixed`.
-            *scratch = new_inline_commit_scratch(width, height);
+            .get_or_insert_with(|| crate::render::buffer::Buffer::empty(area));
+        if scratch.area != area {
+            scratch.resize(area);
         }
-
-        {
-            let mut frame = scratch.get_frame();
-            frame.buffer_mut().reset();
-            render(&mut frame, &ctx);
-        }
-
-        Some(scratch.current_buffer_mut().clone())
+        scratch.reset();
+        render(&mut crate::render::Frame::new(scratch), &ctx);
+        Some(scratch)
     }
 
     pub(crate) fn flush_inline_element_commit(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
         element: Element,
     ) -> Result<()> {
         // Match `content_bounds` inline width: last column is reserved so the cursor
@@ -346,7 +326,7 @@ impl<C: Component> AppRunner<C> {
     /// (up to the `max` cap and terminal height) so the base UI never shifts.
     pub(super) fn sync_inline_auto_height(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
         bounds: Rect,
         overlay_bounds: Rect,
     ) -> Result<Option<(Rect, Rect)>> {
@@ -356,7 +336,7 @@ impl<C: Component> AppRunner<C> {
         else {
             return Ok(None);
         };
-        if terminal.get_frame().area().height != plan.viewport_rows {
+        if terminal.area().height != plan.viewport_rows {
             self.resize_inline_viewport(terminal, plan.viewport_rows)?;
         }
 
@@ -367,16 +347,16 @@ impl<C: Component> AppRunner<C> {
 
     /// Recreate the inline terminal with a new viewport height, anchored at
     /// the current viewport top. Growing near the bottom of the screen scrolls
-    /// host content up (via ratatui's `compute_inline_size`).
+    /// host content up to reserve the additional rows.
     fn resize_inline_viewport(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
         rows: u16,
     ) -> Result<()> {
-        let viewport = terminal.get_frame().area();
+        let viewport = terminal.area();
         // The recreated terminal anchors its viewport to the cursor row.
         execute!(terminal.backend_mut(), MoveTo(0, viewport.y))?;
-        *terminal = crate::backend::ratatui_backend::create_inline_terminal(rows)?;
+        *terminal = crate::backend::create_inline_terminal(rows)?;
         // The new terminal's back buffer is empty, so the next draw skips
         // cells that are blank in the frame. Erase from the new viewport top
         // to the end of the display (old viewport rows always sit at or below
@@ -388,14 +368,13 @@ impl<C: Component> AppRunner<C> {
             self.surface.inline.last_terminal_size = (size.width, size.height);
         }
         self.presentation.invalidate();
-        self.scroll_diff_snapshot = None;
         self.last_scroll_frames.clear();
         Ok(())
     }
 
     pub(super) fn capture_inline_cursor_offset(
         &mut self,
-        frame_area: ratatui::layout::Rect,
+        frame_area: crate::render::layout::Rect,
         cursor_position: Option<Position>,
     ) {
         if !self.surface.is_inline() || frame_area.height == 0 {
@@ -412,7 +391,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         // When the renderer does not request a cursor this frame (for example
-        // blink-off phase), ratatui leaves the backend cursor at the last
+        // blink-off phase), the terminal leaves the backend cursor at the last
         // painted cell. Sampling that position would corrupt the inline anchor
         // offset and break resize/reflow placement. Keep the previous offset
         // until a real caret is rendered again.
@@ -435,7 +414,7 @@ impl<C: Component> AppRunner<C> {
 
     pub(super) fn stabilize_inline_resize_anchor(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
     ) -> Result<()> {
         if !self.surface.is_inline() || self.focused_node_requests_cursor() {
             return Ok(());
@@ -449,7 +428,7 @@ impl<C: Component> AppRunner<C> {
             .saturating_sub(1);
         let offset = self.surface.inline.inline_cursor_offset.min(max_offset);
 
-        terminal.set_cursor_position(ratatui::layout::Position {
+        terminal.set_cursor_position(crate::render::layout::Position {
             x: self.surface.inline.viewport_metrics.x,
             y: self
                 .surface
@@ -472,16 +451,16 @@ pub(super) fn wrap_transcript_visual_lines(
     for line in lines {
         for logical_line in crate::widgets::internal::split_spans_on_newlines(&line.spans) {
             for wrapped in crate::utils::text::wrap_spans_for_budgets(&logical_line, width, width) {
-                let rat_spans = wrapped
+                let paint_spans = wrapped
                     .into_iter()
                     .map(|span| {
-                        ratatui::text::Span::styled(
+                        crate::render::text::Span::styled(
                             span.content.to_string(),
-                            crate::backend::ratatui_backend::common::to_ratatui_style(span.style),
+                            crate::render::common::to_cell_style(span.style),
                         )
                     })
                     .collect::<Vec<_>>();
-                visual_lines.push(Line::from(rat_spans));
+                visual_lines.push(Line::from(paint_spans));
             }
         }
     }
@@ -491,21 +470,4 @@ pub(super) fn wrap_transcript_visual_lines(
     }
 
     visual_lines
-}
-
-/// Builds the in-memory scratch terminal used for inline transcript element
-/// commits. Uses a `Vec<u8>` writer and a `Viewport::Fixed`, so construction
-/// never queries the host terminal and works on tty-less runners.
-fn new_inline_commit_scratch(
-    width: u16,
-    height: u16,
-) -> ratatui::Terminal<ratatui::backend::CrosstermBackend<Vec<u8>>> {
-    let backend = ratatui::backend::CrosstermBackend::new(Vec::new());
-    ratatui::Terminal::with_options(
-        backend,
-        ratatui::TerminalOptions {
-            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, width, height)),
-        },
-    )
-    .expect("inline commit scratch terminal should init")
 }

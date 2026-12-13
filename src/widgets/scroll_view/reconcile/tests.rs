@@ -2195,11 +2195,31 @@ fn scroll_content_hashes_include_viewport_h_when_percent_min_height() {
 }
 
 #[test]
-fn scroll_child_percent_min_height_depends_on_scroll_viewport_h() {
-    let el: Element = Text::new("x")
-        .height(Length::Auto)
-        .min_height(Length::Percent(10));
-    assert!(scroll_child_height_depends_on_scroll_viewport_h(&el));
+fn wrapped_percent_min_height_tracks_viewport_and_inner_constraint_changes() {
+    use crate::widgets::{EffectScope, MouseRegion};
+
+    let mut tree = NodeTree::new();
+    for (height, percent, expected) in [(20, 10, 2), (80, 10, 8), (80, 20, 16)] {
+        let row = MouseRegion::new().child(
+            EffectScope::new()
+                .child(Text::new("x").min_height(Length::Percent(percent)))
+                .min_height(Length::Px(1)),
+        );
+        let root = ScrollView::new()
+            .child(row)
+            .child(Text::new("next").key("next"))
+            .into();
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 50,
+            h: height,
+        };
+
+        LayoutEngine::reconcile_with_focus(&mut tree, &root, bounds, None);
+        let next = find_by_key(&tree, "next").unwrap();
+        assert_eq!(tree.node(next).rect.y, expected);
+    }
 }
 
 #[test]

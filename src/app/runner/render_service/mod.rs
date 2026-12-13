@@ -1,28 +1,26 @@
 #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
 use web_time::Instant;
 
-use ratatui::buffer::Cell;
-use ratatui::layout::Position;
+use crate::render::buffer::Cell;
+use crate::render::layout::Position;
 use std::cell::Cell as StdCell;
 use std::collections::HashSet;
 #[cfg(feature = "profiling-tracing")]
 use tracing::trace_span;
 
 use crate::Result;
-use crate::backend::ratatui_backend::RenderContext;
-use crate::backend::ratatui_backend::common::caret_occluded;
-use crate::backend::ratatui_backend::image_target::ImageTarget;
-use crate::backend::ratatui_backend::render::render_whole_then;
-#[cfg(feature = "terminal")]
-use crate::backend::ratatui_backend::renderers::terminal_cursor_position;
-use crate::backend::ratatui_backend::renderers::{
-    input_cursor_position, text_area_cursor_position,
-};
 use crate::core::component::Component;
 use crate::core::node::{NodeId, NodeKind};
 use crate::host::{PixelSize, PresentOutcome, PresentationFrame};
 use crate::layout::drag_source_layout_hint::DragSourceLayoutScope;
 use crate::layout::measure::min_size_constrained;
+use crate::render::RenderContext;
+use crate::render::common::caret_occluded;
+use crate::render::image_target::ImageTarget;
+#[cfg(feature = "terminal")]
+use crate::render::renderers::terminal_cursor_position;
+use crate::render::renderers::{input_cursor_position, text_area_cursor_position};
+use crate::render::tree::render_whole_then;
 use crate::style::{Rect, ThemeRole};
 use crate::widgets::DragPreview;
 
@@ -30,9 +28,8 @@ use crate::app::focus_service;
 use crate::app::input::{focus, scrollbar};
 
 use super::{
-    ActiveDrag, AppRunner, DirtyLevel, DirtyTracker,
-    messages::Intake,
-    scroll_optimize::{capture_scroll_frames, replace_buffer_snapshot},
+    ActiveDrag, AppRunner, DirtyLevel, DirtyTracker, messages::Intake,
+    scroll_optimize::capture_scroll_frames,
 };
 
 mod row_damage;
@@ -197,7 +194,7 @@ impl<C: Component> AppRunner<C> {
         let Some(prev) = self.presentation.frame.as_ref() else {
             return;
         };
-        let src_rect = ratatui::layout::Rect::new(
+        let src_rect = crate::render::layout::Rect::new(
             anchor.x.max(0) as u16,
             anchor.y.max(0) as u16,
             anchor.w,
@@ -208,7 +205,7 @@ impl<C: Component> AppRunner<C> {
         }
         let mut cells: Vec<Cell> =
             Vec::with_capacity((src_rect.width as usize) * (src_rect.height as usize));
-        let area = prev.area();
+        let area = prev.area;
         for dy in 0..src_rect.height {
             for dx in 0..src_rect.width {
                 let sx = src_rect.x + dx;
@@ -362,8 +359,7 @@ impl<C: Component> AppRunner<C> {
             .filter(|&id| self.core.tree.is_valid(id))?;
         let tree = &self.core.tree;
         let rect = tree.node(id).rect;
-        let (dx, dy) =
-            crate::backend::ratatui_backend::render::node_resting_paint_offset(tree, id).cells();
+        let (dx, dy) = crate::render::tree::node_resting_paint_offset(tree, id).cells();
         let (rest_x, rest_y) = self.caret_rest_offset();
         Some(crate::app::cursor_trail::CaretOwner {
             id: crate::app::cursor_trail::CaretOwnerId::of(id, tree.node(id).key.as_ref()),
@@ -486,10 +482,10 @@ impl<C: Component> AppRunner<C> {
         }
 
         let node = self.core.tree.node(id);
-        let scroll_clip = crate::backend::ratatui_backend::render::scroll_view_clip_rect(
+        let scroll_clip = crate::render::tree::scroll_view_clip_rect(
             &self.core.tree,
             node.parent,
-            ratatui::layout::Rect::new(0, 0, 0, 0),
+            crate::render::layout::Rect::new(0, 0, 0, 0),
         );
 
         match &node.kind {
@@ -501,13 +497,13 @@ impl<C: Component> AppRunner<C> {
                     &input.value,
                     input.cursor,
                     input.anchor,
-                    crate::backend::ratatui_backend::renderers::text_area::InputCursorDecor {
+                    crate::render::renderers::text_area::InputCursorDecor {
                         prefix: input.prefix.as_deref(),
                         suffix: input.suffix.as_deref(),
                         truncate_head: input.truncate_head,
                         mask: input.mask,
                     },
-                    crate::backend::ratatui_backend::renderers::text_area::InputCursorLayout {
+                    crate::render::renderers::text_area::InputCursorLayout {
                         content: input.geometry(node.rect).content,
                         clip_rect: scroll_clip,
                     },
@@ -519,16 +515,16 @@ impl<C: Component> AppRunner<C> {
                 }
                 text_area_cursor_position(
                     &text_area.value,
-                    crate::backend::ratatui_backend::renderers::text_area::TextAreaCursorInput {
+                    crate::render::renderers::text_area::TextAreaCursorInput {
                         cursor: text_area.cursor,
                         anchor: text_area.anchor,
                         allow_selection_cursor: text_area.vim_motions,
                     },
-                    crate::backend::ratatui_backend::renderers::text_area::TextAreaCursorVimCtx {
+                    crate::render::renderers::text_area::TextAreaCursorVimCtx {
                         search_feedback: text_area.vim_search_feedback.as_ref(),
                         visual_line_caret: text_area.vim_visual_line_caret,
                     },
-                    crate::backend::ratatui_backend::renderers::text_area::TextAreaCursorLayout {
+                    crate::render::renderers::text_area::TextAreaCursorLayout {
                         wrap: text_area.wrap,
                         h_scroll_offset: text_area.h_scroll_offset,
                         scroll_offset: text_area.scroll_offset,
@@ -549,7 +545,7 @@ impl<C: Component> AppRunner<C> {
                             .parent_frame_integrated_h_edge(id)
                             .unwrap_or(false),
                     },
-                    crate::backend::ratatui_backend::renderers::text_area::TextAreaCursorScrollCtx {
+                    crate::render::renderers::text_area::TextAreaCursorScrollCtx {
                         scrollbar: text_area.scrollbar,
                         scrollbar_variant: text_area.scrollbar_variant,
                         scrollbar_gap: text_area.scrollbar_gap,
@@ -558,7 +554,7 @@ impl<C: Component> AppRunner<C> {
                         max_line_width: text_area.max_line_width,
                         read_only: text_area.read_only,
                     },
-                    crate::backend::ratatui_backend::renderers::text_area::TextAreaCursorExtrasCtx {
+                    crate::render::renderers::text_area::TextAreaCursorExtrasCtx {
                         visual_cache: &text_area.visual_cache,
                         value_hash: text_area.content_hash,
                         peer_hash: crate::widgets::hash_peer_source_lines(
@@ -987,8 +983,7 @@ impl<C: Component> AppRunner<C> {
         self.prune_widget_caches_if_needed();
 
         // Tree structure changed - rebuild the JoinIndex for frame adjacency lookups.
-        self.cached_join_index =
-            crate::backend::ratatui_backend::render::build_join_index(&self.core.tree);
+        self.cached_join_index = crate::render::tree::build_join_index(&self.core.tree);
 
         // Layout changed - invalidate the scrollbar metrics cache so that
         // thumb positions are recomputed against the new geometry.
@@ -1220,9 +1215,9 @@ impl<C: Component> AppRunner<C> {
             return;
         };
         let full = self.with_render_context(&StdCell::new(None), |ctx| {
-            crate::backend::ratatui_backend::capture_render::paint_offscreen(frame.area, ctx)
+            crate::render::capture_render::paint_offscreen(frame.area, ctx)
         });
-        let full = crate::app::presentation::RetainedFrame::new(full.buffer, full.extras);
+        let full = crate::app::presentation::RetainedFrame::new(full.buffer);
         if self.presentation.has_overlays() {
             let (width, height) = host_cell_size().unwrap_or(ASSUMED_CELL_SIZE);
             let cell_size = self.core.ctx.env().host_cell.get().unwrap_or(PixelSize {
@@ -1232,7 +1227,7 @@ impl<C: Component> AppRunner<C> {
             if !self.presentation.overlays_at_rest(cell_size) {
                 return;
             }
-            let _host_palette = crate::backend::ratatui_backend::common::push_render_host_palette(
+            let _host_palette = crate::render::common::push_render_host_palette(
                 self.core.ctx.host_terminal_colors(),
             );
             let flattened = self
@@ -1255,12 +1250,16 @@ impl<C: Component> AppRunner<C> {
         let background = self.resolved_screen_background().and_then(|style| style.bg);
         self.presentation.frame(
             cell_size,
-            background.map(crate::backend::ratatui_backend::common::from_ratatui_color),
+            background.map(crate::render::common::from_cell_color),
         )
     }
 
     /// Put the caret a draw placed into the frame, in the frame's own coordinates.
-    fn set_presented_cursor(&mut self, frame_area: ratatui::layout::Rect, caret: Option<Position>) {
+    fn set_presented_cursor(
+        &mut self,
+        frame_area: crate::render::layout::Rect,
+        caret: Option<Position>,
+    ) {
         self.set_presented_cursor_on(crate::host::SurfaceId::FRAME, frame_area, caret);
     }
 
@@ -1268,14 +1267,14 @@ impl<C: Component> AppRunner<C> {
     fn set_presented_cursor_on(
         &mut self,
         surface: crate::host::SurfaceId,
-        surface_area: ratatui::layout::Rect,
+        surface_area: crate::render::layout::Rect,
         caret: Option<Position>,
     ) {
         let cursor = caret.and_then(|caret| {
             let column = caret.x.checked_sub(surface_area.x)?;
             let row = caret.y.checked_sub(surface_area.y)?;
             let interaction = self.capture_interaction();
-            let mut cursor = crate::backend::ratatui_backend::capture_render::frame_cursor(
+            let mut cursor = crate::render::capture_render::frame_cursor(
                 &self.core.tree,
                 interaction.focused,
                 interaction.static_caret_node,
@@ -1301,7 +1300,7 @@ impl<C: Component> AppRunner<C> {
         let trail = self.cursor_trail.painted().cloned();
         let host_colors = self.cursor_trail_host_colors();
         self.with_render_context(&cursor_position, |ctx| {
-            crate::backend::ratatui_backend::capture_render::capture_live_frame(
+            crate::render::capture_render::capture_live_frame(
                 self.core.ctx.viewport(),
                 ctx,
                 vim_mode,
@@ -1351,9 +1350,8 @@ impl<C: Component> AppRunner<C> {
         cursor_position: &StdCell<Option<Position>>,
         f: impl FnOnce(&RenderContext<'_>) -> R,
     ) -> R {
-        let _preedit = crate::backend::ratatui_backend::render::preedit::PreeditScope::install(
-            self.focused_preedit().cloned(),
-        );
+        let _preedit =
+            crate::render::tree::preedit::PreeditScope::install(self.focused_preedit().cloned());
         let tab_drag_preview_label: Option<std::sync::Arc<str>> = match &self.drag.active {
             // Suppress text label when a snapshot preview is available.
             ActiveDrag::DraggableTabBar(d) if d.started && d.preview_snapshot_anchor.is_none() => {
@@ -1369,14 +1367,18 @@ impl<C: Component> AppRunner<C> {
                         let rect = drag
                             .preview_snapshot_anchor
                             .filter(|r| !r.is_empty() && r.x >= 0 && r.y >= 0)
-                            .map(|r| ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h))
+                            .map(|r| {
+                                crate::render::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h)
+                            })
                             .or_else(|| {
                                 if !self.core.tree.is_valid(drag.source_id) {
                                     return None;
                                 }
                                 let r = self.core.tree.node(drag.source_id).rect;
                                 (r.x >= 0 && r.y >= 0).then(|| {
-                                    ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h)
+                                    crate::render::layout::Rect::new(
+                                        r.x as u16, r.y as u16, r.w, r.h,
+                                    )
                                 })
                             });
                         (None, rect, None)
@@ -1406,7 +1408,7 @@ impl<C: Component> AppRunner<C> {
             drag_preview_snapshot_rect = d
                 .preview_snapshot_anchor
                 .filter(|r| !r.is_empty() && r.x >= 0 && r.y >= 0)
-                .map(|r| ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h));
+                .map(|r| crate::render::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h));
         }
         if drag_preview_label_owned.is_none() {
             drag_preview_label_owned = tab_drag_preview_label;
@@ -1450,7 +1452,7 @@ impl<C: Component> AppRunner<C> {
             }
             let r = node.rect;
             (r.x >= 0 && r.y >= 0)
-                .then(|| ratatui::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h))
+                .then(|| crate::render::layout::Rect::new(r.x as u16, r.y as u16, r.w, r.h))
         });
         let drag_preview_grab_offset = match &self.drag.active {
             ActiveDrag::DragDrop(d) if d.started => d.preview_snapshot_anchor.and_then(|r| {
@@ -1494,9 +1496,7 @@ impl<C: Component> AppRunner<C> {
             overlay_bg_snapshot: &self.overlay_bg_snapshot,
             join_index: &self.cached_join_index,
             cursor_position,
-            terminal_bg: self
-                .terminal_bg
-                .map(crate::backend::ratatui_backend::common::to_ratatui_color),
+            terminal_bg: self.terminal_bg.map(crate::render::common::to_cell_color),
             drag_preview_label,
             drag_preview_at_mouse,
             drag_preview_snapshot_rect,
@@ -1509,7 +1509,6 @@ impl<C: Component> AppRunner<C> {
             paint_glyph_caches: Some(self.paint_glyph_caches.clone()),
             copy_feedback: Some(&self.copy_feedback),
             copy_feedback_style: self.clipboard_config.copy_feedback.style,
-            extras: Default::default(),
             images: self.frame_images(),
         };
 
@@ -1519,16 +1518,12 @@ impl<C: Component> AppRunner<C> {
         // covers both the full-redraw and the incremental-scroll fast paths so
         // exposed scroll rows stay filled with the configured surface.
         let _screen_bg_scope =
-            crate::backend::ratatui_backend::common::push_render_screen_background(
-                self.resolved_screen_background(),
-            );
+            crate::render::common::push_render_screen_background(self.resolved_screen_background());
         // The ANSI slots the host reported, so blends resolve theme colors exactly.
-        let _host_palette_scope = crate::backend::ratatui_backend::common::push_render_host_palette(
-            self.core.ctx.host_terminal_colors(),
-        );
+        let _host_palette_scope =
+            crate::render::common::push_render_host_palette(self.core.ctx.host_terminal_colors());
         // Inspector outline, so what a client highlights is what the operator sees.
-        let _highlight_scope =
-            crate::backend::ratatui_backend::common::push_render_highlight(self.highlight());
+        let _highlight_scope = crate::render::common::push_render_highlight(self.highlight());
 
         f(&ctx)
     }
@@ -1661,15 +1656,15 @@ impl TrailPass {
     /// takes several surfaces: the trail keeps the frame whole, so moving panes paint in it.
     fn draw(
         &mut self,
-        f: &mut ratatui::Frame<'_>,
+        f: &mut crate::render::Frame<'_>,
         ctx: &RenderContext<'_>,
         cursor_position: &StdCell<Option<Position>>,
         native_panes: bool,
     ) {
         {
-            use crate::backend::ratatui_backend::common::{caret_settles_at, defer_host_caret};
+            use crate::render::common::{caret_settles_at, defer_host_caret};
             let _deferred = defer_host_caret();
-            crate::backend::ratatui_backend::common::forget_caret_slide();
+            crate::render::common::forget_caret_slide();
             render_whole_then(f, ctx, native_panes, |f| {
                 // Aim at where the caret comes to rest, not where a sliding picker carries it.
                 self.paint(f, cursor_position.get().map(caret_settles_at));
@@ -1698,7 +1693,7 @@ impl TrailPass {
 
     /// After the tree has painted and placed the caret: see where it went, move the trail on, and
     /// paint it over the frame.
-    fn paint(&mut self, f: &mut ratatui::Frame<'_>, caret: Option<Position>) {
+    fn paint(&mut self, f: &mut crate::render::Frame<'_>, caret: Option<Position>) {
         self.advance_frame(caret);
         if let Some(frame) = self.painted.as_ref() {
             frame.paint(f.buffer_mut(), self.host);
@@ -1723,11 +1718,11 @@ mod tests {
     use web_time::Instant;
 
     use crate::app::context::SurfaceMode;
-    use ratatui::backend::TestBackend;
-    use ratatui::buffer::Buffer;
-    use ratatui::layout::Position;
-    use ratatui::widgets::{Paragraph, Widget};
-    use ratatui::{Terminal, TerminalOptions, Viewport};
+    use crate::backend::terminal::Terminal;
+    use crate::backend::terminal::TestBackend;
+    use crate::render::buffer::Buffer;
+    use crate::render::layout::Position;
+    use crate::render::primitives::{Paragraph, Widget};
 
     use super::inline::{
         clear_inline_transcript_surface, reanchor_inline_viewport_to_top,
@@ -2120,9 +2115,8 @@ mod tests {
         let cursor_position = Cell::new(None);
         let buffer = runner.with_render_context(&cursor_position, |ctx| {
             terminal
-                .draw(|f| crate::backend::ratatui_backend::render::render(f, ctx))
+                .draw(|f| crate::render::tree::render(f, ctx))
                 .expect("paint should succeed")
-                .buffer
                 .clone()
         });
         (buffer, cursor_position.get())
@@ -2174,8 +2168,7 @@ mod tests {
         use crate::CaretShape;
         use crate::app::runner::terminal::TerminalManager;
         #[cfg(feature = "terminal-images")]
-        let _image_host =
-            crate::backend::ratatui_backend::image_support::test_kitty_host((8, 16), true);
+        let _image_host = crate::backend::image_support::test_kitty_host((8, 16), true);
         let viewport = Rect {
             x: 0,
             y: 0,
@@ -2369,12 +2362,12 @@ mod tests {
                     assert_eq!(cell.symbol, expected.symbol(), "symbol at ({x}, {y})");
                     assert_eq!(
                         cell.fg,
-                        crate::backend::ratatui_backend::common::from_ratatui_color(expected.fg),
+                        crate::render::common::from_cell_color(expected.fg),
                         "fg at ({x}, {y})",
                     );
                     assert_eq!(
                         cell.bg,
-                        crate::backend::ratatui_backend::common::from_ratatui_color(expected.bg),
+                        crate::render::common::from_cell_color(expected.bg),
                         "bg at ({x}, {y})",
                     );
                 }
@@ -2421,11 +2414,85 @@ mod tests {
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &[],
                 )
                 .is_none()
         );
+    }
+
+    struct NestedScroll;
+
+    impl Component for NestedScroll {
+        type Message = ();
+        type Properties = ();
+        type State = (usize, usize);
+
+        fn create_state(&self, _: &()) -> Self::State {
+            (0, 0)
+        }
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> crate::Element {
+            ScrollView::new()
+                .border(true)
+                .offset(ctx.state.0)
+                .child(Text::new("above").height(Length::Px(3)))
+                .child(
+                    ScrollView::new()
+                        .height(Length::Px(8))
+                        .offset(ctx.state.1)
+                        .children((0..20).map(|i| Text::new(format!("row {i}")).into())),
+                )
+                .child(Text::new("below"))
+                .into()
+        }
+    }
+
+    #[test]
+    fn incremental_scroll_keeps_the_outer_border_fixed() {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 10,
+        };
+        let mut runner = AppRunner::new(App::new().mouse(false), NestedScroll, ());
+        runner.core = RuntimeCore::new_test(
+            NestedScroll,
+            (),
+            viewport,
+            Theme::default(),
+            SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(false)),
+        )
+        .into();
+        runner.core.init();
+
+        // The inner view fills rows 1..9 at offset 3. Other offsets clip it at
+        // the bottom border, past the end of the screen, or at the top border.
+        for outer in [3, 2, 1, 4] {
+            runner.core.ctx.state = (outer, 0);
+            runner.core.render_element(viewport, None, None, None);
+            runner.last_scroll_frames = capture_scroll_frames(&runner.core.tree);
+            let (before, _) = production_paint(&runner);
+            let area = before.area;
+
+            runner.core.ctx.state = (outer, 1);
+            runner.core.render_element(viewport, None, None, None);
+            assert_ne!(before, production_paint(&runner).0, "inner content moved");
+            runner.presentation.frame = Some(before.into());
+            let current = capture_scroll_frames(&runner.core.tree);
+            let plan = runner.prepare_incremental_scroll_plan(DrawMode::LayoutOnly, area, &current);
+            assert_eq!(
+                plan.map(|plan| plan.scroll_rows),
+                (outer == 3).then_some(1..9),
+                "outer offset {outer}, frames {current:?}"
+            );
+        }
     }
 
     struct ScrollWithTallerLinkedScrollbar;
@@ -2482,13 +2549,17 @@ mod tests {
             scroll_offset: current[0].scroll_offset + 1,
             ..current[0].clone()
         }];
-        runner.presentation.frame =
-            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
+        runner.presentation.frame = Some(
+            Buffer::empty(crate::render::layout::Rect::new(
+                0, 0, viewport.w, viewport.h,
+            ))
+            .into(),
+        );
 
         let plan = runner
             .prepare_incremental_scroll_plan(
                 DrawMode::LayoutOnly,
-                ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                 &current,
             )
             .expect("a pure scroll takes the fast path");
@@ -2535,14 +2606,18 @@ mod tests {
         };
 
         runner.last_scroll_frames = vec![previous.clone()];
-        runner.presentation.frame =
-            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
+        runner.presentation.frame = Some(
+            Buffer::empty(crate::render::layout::Rect::new(
+                0, 0, viewport.w, viewport.h,
+            ))
+            .into(),
+        );
 
         assert!(
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &current_frames,
                 )
                 .is_some(),
@@ -2558,7 +2633,7 @@ mod tests {
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &current_frames,
                 )
                 .is_none(),
@@ -2733,8 +2808,12 @@ mod tests {
         };
 
         runner.last_scroll_frames = vec![previous];
-        runner.presentation.frame =
-            Some(Buffer::empty(ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h)).into());
+        runner.presentation.frame = Some(
+            Buffer::empty(crate::render::layout::Rect::new(
+                0, 0, viewport.w, viewport.h,
+            ))
+            .into(),
+        );
         runner
             .mouse
             .last_mouse
@@ -2744,7 +2823,7 @@ mod tests {
             runner
                 .prepare_incremental_scroll_plan(
                     DrawMode::LayoutOnly,
-                    ratatui::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
                     &current_frames,
                 )
                 .is_none()
@@ -2754,16 +2833,9 @@ mod tests {
     #[test]
     fn reanchor_inline_viewport_to_top_resets_stale_offset_after_resize() {
         let backend = TestBackend::new(20, 5);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(2),
-            },
-        )
-        .expect("inline terminal should initialize");
+        let mut terminal = Terminal::inline(backend, 2).expect("inline terminal should initialize");
 
-        // Resize first so the viewport adopts the final terminal width. Under
-        // ratatui 0.30 `resize` itself re-anchors the inline viewport to the top.
+        // Resize first so the viewport adopts the final terminal width.
         terminal.backend_mut().resize(12, 5);
         terminal.autoresize().expect("autoresize should succeed");
 
@@ -2788,13 +2860,7 @@ mod tests {
     #[test]
     fn clear_inline_transcript_surface_keeps_host_scrollback_and_reanchors_inline_viewport() {
         let backend = TestBackend::new(20, 6);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(3),
-            },
-        )
-        .expect("inline terminal should initialize");
+        let mut terminal = Terminal::inline(backend, 3).expect("inline terminal should initialize");
 
         terminal
             .insert_before(2, |buf| {
@@ -2813,16 +2879,10 @@ mod tests {
     }
 
     #[test]
-    fn inline_element_commit_reuses_scratch_terminal_and_resizes_with_width() {
+    fn inline_element_commit_reuses_scratch_buffer_and_resizes_with_width() {
         let mut runner = make_runner();
         let backend = TestBackend::new(20, 8);
-        let mut terminal = Terminal::with_options(
-            backend,
-            TerminalOptions {
-                viewport: Viewport::Inline(4),
-            },
-        )
-        .expect("inline terminal should initialize");
+        let mut terminal = Terminal::inline(backend, 4).expect("inline terminal should initialize");
 
         assert!(runner.inline_commit_scratch.is_none());
         let rendered = runner
@@ -2833,8 +2893,8 @@ mod tests {
         let scratch = runner
             .inline_commit_scratch
             .as_mut()
-            .expect("scratch terminal should be initialized");
-        assert_eq!(scratch.current_buffer_mut().area.width, 19);
+            .expect("scratch buffer should be initialized");
+        assert_eq!(scratch.area.width, 19);
 
         terminal.backend_mut().resize(12, 8);
         terminal.autoresize().expect("autoresize should succeed");
@@ -2847,8 +2907,8 @@ mod tests {
         let scratch = runner
             .inline_commit_scratch
             .as_mut()
-            .expect("scratch terminal should remain initialized");
-        assert_eq!(scratch.current_buffer_mut().area.width, 11);
+            .expect("scratch buffer should remain initialized");
+        assert_eq!(scratch.area.width, 11);
     }
 
     #[test]
@@ -2954,8 +3014,7 @@ mod tests {
         assert!(runner.set_devtools_visible(true));
         runner.devtools_state.borrow_mut().set_active_tab(2);
         runner.core.init();
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(60, 20).expect("test terminal");
+        let mut terminal = crate::backend::create_test_terminal(60, 20).expect("test terminal");
         runner.render(&mut terminal).expect("app frame");
         assert_eq!(app_views.get(), 1);
         assert_eq!(runner.devtools_state.borrow().frame_history.len(), 1);
@@ -2981,9 +3040,8 @@ mod tests {
         let expected = runner.with_render_context(&cursor, |ctx| {
             let mut oracle = Terminal::new(TestBackend::new(60, 20)).expect("oracle");
             oracle
-                .draw(|f| crate::backend::ratatui_backend::render(f, ctx))
+                .draw(|f| crate::render::render(f, ctx))
                 .expect("full paint")
-                .buffer
                 .clone()
         });
         assert_eq!(runner.presentation.frame.as_deref(), Some(&expected));
@@ -3029,8 +3087,7 @@ mod tests {
         );
         assert!(runner.set_devtools_visible(true));
         runner.core.init();
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(60, 20).expect("test terminal");
+        let mut terminal = crate::backend::create_test_terminal(60, 20).expect("test terminal");
         runner.render(&mut terminal).expect("app frame");
         runner
             .render_devtools_panel_refresh(&mut terminal)
@@ -3079,9 +3136,8 @@ mod tests {
         let expected = runner.with_render_context(&cursor, |ctx| {
             let mut oracle = Terminal::new(TestBackend::new(60, 20)).expect("oracle");
             oracle
-                .draw(|f| crate::backend::ratatui_backend::render(f, ctx))
+                .draw(|f| crate::render::render(f, ctx))
                 .expect("full paint")
-                .buffer
                 .clone()
         });
         assert_eq!(runner.presentation.frame.as_deref(), Some(&expected));
@@ -3286,8 +3342,7 @@ mod tests {
         assert!(runner.set_devtools_visible(true));
         runner.devtools_state.borrow_mut().set_active_tab(1);
         runner.core.init();
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(60, 20).expect("test terminal");
+        let mut terminal = crate::backend::create_test_terminal(60, 20).expect("test terminal");
         runner.render(&mut terminal).expect("app frame");
         let filter = runner
             .core
@@ -3422,8 +3477,7 @@ mod tests {
                 TitledRoot { child },
                 (),
             );
-            let mut terminal =
-                crate::backend::ratatui_backend::create_test_terminal(20, 4).unwrap();
+            let mut terminal = crate::backend::create_test_terminal(20, 4).unwrap();
             runner.core.init();
             // `render` would ask the host for its size, which CI's tty-less runners cannot answer;
             // reconcile at fixed bounds and draw, the same two steps it takes.
@@ -3470,7 +3524,7 @@ mod tests {
         }
 
         let mut runner = AppRunner::new(App::new().mouse(false), OnHostBackground, ());
-        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(8, 2).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(8, 2).unwrap();
         runner.core.init();
         let bounds = Rect {
             x: 0,
@@ -3543,7 +3597,7 @@ mod tests {
         }
 
         let mut runner = AppRunner::new(App::new().mouse(false), SplitPanes, ());
-        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(8, 1).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(8, 1).unwrap();
         runner.core.init();
         runner.core.ctx.set_host_default_background(Some(HOST_BG));
         let bounds = Rect {
@@ -3645,7 +3699,7 @@ mod tests {
         }
 
         let mut runner = AppRunner::new(App::new().mouse(false), Cases, ());
-        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(9, 1).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(9, 1).unwrap();
         runner.core.init();
         runner.core.ctx.set_host_default_background(Some(HOST_BG));
         let bounds = Rect {
@@ -3733,7 +3787,7 @@ mod tests {
         }
 
         let mut runner = AppRunner::new(App::new().mouse(false), Labels, ());
-        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(8, 2).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(8, 2).unwrap();
         runner.core.init();
         runner.core.ctx.set_host_default_background(Some(HOST_BG));
         runner.core.render_element(
@@ -3749,13 +3803,13 @@ mod tests {
         );
         runner.render_paint_only(&mut terminal).unwrap();
 
-        let mask = terminal.backend().solid_background_mask();
+        let frame = runner.presentation.frame.as_ref().unwrap();
         assert_eq!(
-            std::array::from_fn(|x| mask.contains(x as u16, 0)),
+            std::array::from_fn(|x| frame[(x as u16, 0)].solid_background),
             [true, true, true, true, false, false, false, false]
         );
         assert_eq!(
-            std::array::from_fn(|x| mask.contains(x as u16, 1)),
+            std::array::from_fn(|x| frame[(x as u16, 1)].solid_background),
             [false, true, true, true, true, false, false, false]
         );
         let output = String::from_utf8_lossy(&terminal.backend().test_output()).into_owned();
@@ -3799,6 +3853,7 @@ mod tests {
             Text,
             ThemedText,
             BackdropLabel,
+            MaskedLabel,
             ZStackWithThemeBackground,
         }
 
@@ -3823,6 +3878,23 @@ mod tests {
                     Self::AlphaCenter => Center::new().style(Style::new().bg(HALF_HOST_BG)).into(),
                     Self::ZStack => ZStack::new().style(host_style).into(),
                     Self::Text => Text::new("T").style(host_style).into(),
+                    Self::MaskedLabel => Text::new("COVER")
+                        .style(host_style)
+                        .presentation(
+                            LabelPresentation::new()
+                                .overflow(Overflow::Clip)
+                                .overflow_effect(VisualEffect::Clipped {
+                                    bounds: None,
+                                    mask: Some(Arc::new(crate::CellMask {
+                                        origin: (0, 0),
+                                        w: 4,
+                                        h: 1,
+                                        bits: Arc::from([0b0101]),
+                                    })),
+                                    inner: Box::new(VisualEffect::tint(Color::Red, pulse)),
+                                }),
+                        )
+                        .into(),
                     Self::BackdropLabel => Text::new("COVER")
                         .style(host_style)
                         .presentation(
@@ -3872,18 +3944,19 @@ mod tests {
             (Cover::Text, [false, true, true, true]),
             (Cover::ThemedText, [false, true, true, true]),
             (Cover::BackdropLabel, [false, false, true, true]),
+            (Cover::MaskedLabel, [true, false, true, false]),
             (Cover::ZStackWithThemeBackground, [true; 4]),
         ] {
             let mut runner = AppRunner::new(App::new().mouse(false), cover, ());
-            let mut terminal = crate::backend::ratatui_backend::create_test_terminal(4, 1).unwrap();
+            let mut terminal = crate::backend::create_test_terminal(4, 1).unwrap();
             runner.core.init();
             runner.core.ctx.set_host_default_background(Some(HOST_BG));
             runner.core.render_element(bounds, None, None, None);
             runner.render_paint_only(&mut terminal).unwrap();
 
-            let mask = terminal.backend().solid_background_mask();
+            let frame = runner.presentation.frame.as_ref().unwrap();
             assert_eq!(
-                std::array::from_fn(|x| mask.contains(x as u16, 0)),
+                std::array::from_fn(|x| frame[(x as u16, 0)].solid_background),
                 expected,
                 "{cover:?}"
             );
@@ -3957,8 +4030,7 @@ mod tests {
         ] {
             let component = CoveredPulse { surface, backdrop };
             let mut runner = AppRunner::new(App::new().mouse(false), component, ());
-            let mut terminal =
-                crate::backend::ratatui_backend::create_test_terminal(bounds.w, bounds.h).unwrap();
+            let mut terminal = crate::backend::create_test_terminal(bounds.w, bounds.h).unwrap();
             runner.core.init();
             runner.core.ctx.set_host_default_background(Some(HOST_BG));
             runner.core.render_element(bounds, None, None, None);
@@ -4060,8 +4132,7 @@ mod tests {
                 pulse_on_top,
             };
             let mut runner = AppRunner::new(App::new().mouse(false), component, ());
-            let mut terminal =
-                crate::backend::ratatui_backend::create_test_terminal(bounds.w, bounds.h).unwrap();
+            let mut terminal = crate::backend::create_test_terminal(bounds.w, bounds.h).unwrap();
             runner.core.init();
             runner.core.ctx.set_host_default_background(Some(HOST_BG));
             runner.core.render_element(bounds, None, None, None);
@@ -4079,7 +4150,7 @@ mod tests {
 
     #[cfg(feature = "terminal-images")]
     #[test]
-    fn pulsing_background_resends_live_text_when_only_mask_membership_changes() {
+    fn pulsing_background_resends_live_text_when_only_background_ownership_changes() {
         use crate::TextSource;
         use crate::prelude::*;
         use crate::style::EffectPulse;
@@ -4120,13 +4191,12 @@ mod tests {
         };
         let source = TextSource::new([Span::new("LIVE tail").bg(HOST_BG)]);
         let mut runner = AppRunner::new(App::new().mouse(false), LiveCover(source.clone()), ());
-        let mut terminal =
-            crate::backend::ratatui_backend::create_test_terminal(bounds.w, bounds.h).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(bounds.w, bounds.h).unwrap();
         runner.core.init();
         runner.core.ctx.set_host_default_background(Some(HOST_BG));
         runner.core.render_element(bounds, None, None, None);
         runner.render_paint_only(&mut terminal).unwrap();
-        assert!(!terminal.backend().solid_background_mask().contains(0, 0));
+        assert!(!runner.presentation.frame.as_ref().unwrap()[(0, 0)].solid_background);
         let before = terminal.backend().test_output().len();
 
         assert!(source.set([Span::new("LIVE tail").bg(Color::Transparent)]));
@@ -4144,7 +4214,7 @@ mod tests {
             .find('L')
             .expect("unchanged logical cells must be resent");
         assert!(output[..text].contains("48;2;10;11;12"), "{output:?}");
-        assert!(terminal.backend().solid_background_mask().contains(0, 0));
+        assert!(runner.presentation.frame.as_ref().unwrap()[(0, 0)].solid_background);
     }
 
     #[cfg(feature = "terminal-images")]
@@ -4201,19 +4271,27 @@ mod tests {
             h: 4,
         };
         let mut runner = AppRunner::new(App::new().mouse(false), ScrollingUnderPulse, ());
-        let mut terminal = crate::backend::ratatui_backend::create_test_terminal(8, 4).unwrap();
+        let mut terminal = crate::backend::create_test_terminal(8, 4).unwrap();
         runner.core.init();
         runner.core.ctx.set_host_default_background(Some(HOST_BG));
         runner.core.render_element(bounds, None, None, None);
         runner.render_paint_only(&mut terminal).unwrap();
 
-        let previous_mask = terminal.backend().solid_background_mask().clone();
-        assert!(previous_mask.contains(0, 0));
-        assert!(!previous_mask.contains(0, 1));
+        let ownership = |frame: &crate::app::presentation::RetainedFrame| {
+            frame
+                .as_slice()
+                .iter()
+                .map(|cell| cell.solid_background)
+                .collect::<Vec<_>>()
+        };
+        let frame = runner.presentation.frame.as_ref().unwrap();
+        let previous = ownership(frame);
+        assert!(frame[(0, 0)].solid_background);
+        assert!(!frame[(0, 1)].solid_background);
         let before_scroll = terminal.backend().test_output().len();
         runner.core.ctx.state = 1;
         runner.core.render_element(bounds, None, None, None);
-        let frame_area = ratatui::layout::Rect::new(0, 0, 8, 4);
+        let frame_area = crate::render::layout::Rect::new(0, 0, 8, 4);
         let current_scroll_frames = capture_scroll_frames(&runner.core.tree);
         assert!(
             runner
@@ -4228,7 +4306,10 @@ mod tests {
             .draw_current_tree(&mut terminal, DrawMode::LayoutOnly)
             .unwrap();
 
-        assert_eq!(*terminal.backend().solid_background_mask(), previous_mask);
+        assert_eq!(
+            ownership(runner.presentation.frame.as_ref().unwrap()),
+            previous
+        );
         let output = terminal.backend().test_output();
         let scroll = String::from_utf8_lossy(&output[before_scroll..]);
         assert!(!scroll.contains("\x1b[1;4r"), "{scroll:?}");

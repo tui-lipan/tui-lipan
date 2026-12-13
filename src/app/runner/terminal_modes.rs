@@ -2,7 +2,7 @@
 
 use super::AppRunner;
 use crate::Result;
-use crate::backend::ratatui_backend::terminal_handoff::{
+use crate::backend::terminal_handoff::{
     resume_after_external_process, suspend_for_external_process,
 };
 use crate::core::component::Component;
@@ -59,7 +59,7 @@ impl<C: Component> AppRunner<C> {
 
     pub(super) fn sync_mouse_capture_preference(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
     ) -> Result<bool> {
         let changed = self.adopt_mouse_capture_preference();
         if changed {
@@ -70,16 +70,13 @@ impl<C: Component> AppRunner<C> {
 
     pub(super) fn sync_mouse_capture_enabled(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
     ) -> Result<()> {
         if self.mouse_capture_active == self.mouse_enabled {
             return Ok(());
         }
 
-        crate::backend::ratatui_backend::set_mouse_capture_enabled(
-            terminal.backend_mut(),
-            self.mouse_enabled,
-        )?;
+        crate::backend::set_mouse_capture_enabled(terminal.backend_mut(), self.mouse_enabled)?;
         self.mouse_capture_active = self.mouse_enabled;
 
         if !self.mouse_capture_active {
@@ -133,14 +130,11 @@ impl<C: Component> AppRunner<C> {
 
     pub(super) fn sync_mouse_motion_capture(
         &mut self,
-        terminal: &mut crate::backend::ratatui_backend::Terminal,
+        terminal: &mut crate::backend::Terminal,
     ) -> Result<()> {
         if !self.mouse_enabled {
             if self.mouse_all_motion_enabled {
-                crate::backend::ratatui_backend::set_mouse_all_motion_enabled(
-                    terminal.backend_mut(),
-                    false,
-                )?;
+                crate::backend::set_mouse_all_motion_enabled(terminal.backend_mut(), false)?;
                 self.mouse_all_motion_enabled = false;
             }
             return Ok(());
@@ -151,10 +145,7 @@ impl<C: Component> AppRunner<C> {
             return Ok(());
         }
 
-        crate::backend::ratatui_backend::set_mouse_all_motion_enabled(
-            terminal.backend_mut(),
-            needed,
-        )?;
+        crate::backend::set_mouse_all_motion_enabled(terminal.backend_mut(), needed)?;
         self.mouse_all_motion_enabled = needed;
         Ok(())
     }

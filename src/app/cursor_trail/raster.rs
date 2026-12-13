@@ -13,12 +13,12 @@
 //! A cell the smear covers evenly keeps its character and takes the smear in its colors, turning to
 //! inverse video as it is covered, the way a block cursor shows the character under it.
 
-use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::Position;
-use ratatui::style::{Color as RColor, Modifier};
+use crate::render::buffer::{Buffer, Cell};
+use crate::render::layout::Position;
+use crate::render::style::{Color as RColor, Modifier};
 
 use super::{CursorTrailFill, Vec2};
-use crate::backend::ratatui_backend::cell_extras::clear_modifiers;
+use crate::render::decorations::clear_modifiers;
 use crate::style::Color;
 
 /// Glyph masks are 8x8 samples per cell.
@@ -810,7 +810,7 @@ impl SmearPaint {
             }
         }
         let along = (self.along.len() == pieces.len()).then_some(self.along.as_slice());
-        let trail = crate::backend::ratatui_backend::common::to_ratatui_color(self.color);
+        let trail = crate::render::common::to_cell_color(self.color);
         let trail_rgb = rgb(trail);
         for row in top..=bottom {
             for column in left..=right {
@@ -988,7 +988,7 @@ fn blocky(cell: &mut Cell, mask: u64, under: Option<(u8, u8, u8)>, color: RColor
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::layout::Rect;
+    use crate::render::layout::Rect;
 
     fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Hull {
         Hull::of(&[
@@ -1167,7 +1167,7 @@ mod tests {
         ];
         for set in [GlyphSet::Blocks, GlyphSet::Sextants, GlyphSet::Octants] {
             let mut buffer = Buffer::empty(Rect::new(0, 0, 26, 12));
-            for cell in buffer.content.iter_mut() {
+            for cell in buffer.as_mut_slice() {
                 cell.bg = RColor::Rgb(under.0, under.1, under.2);
             }
             SmearPaint {
@@ -1187,7 +1187,7 @@ mod tests {
                 (f32::from(r) - f32::from(under.0)) / f32::from(trail.0 - under.0)
             };
             let mut painted = 0;
-            for (index, cell) in buffer.content.iter().enumerate() {
+            for (index, cell) in buffer.as_slice().iter().enumerate() {
                 let parts = if cell.symbol() == " " {
                     vec![shade(cell.bg)]
                 } else {
@@ -1242,7 +1242,7 @@ mod tests {
             ),
         ] {
             let mut buffer = Buffer::empty(Rect::new(0, 0, 26, 11));
-            for cell in buffer.content.iter_mut() {
+            for cell in buffer.as_mut_slice() {
                 cell.bg = RColor::Rgb(0, 0, 0);
                 cell.set_char('.');
             }
@@ -1367,7 +1367,7 @@ mod tests {
 
     fn paint(fill: CursorTrailFill, hull: Hull) -> Buffer {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.set_char('x');
             cell.bg = RColor::Rgb(0, 0, 0);
             cell.fg = RColor::Rgb(200, 200, 200);
@@ -1412,7 +1412,7 @@ mod tests {
     #[test]
     fn a_tint_draws_smooth_edges_over_blank_cells() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for (index, cell) in buffer.content.iter_mut().enumerate() {
+        for (index, cell) in buffer.as_mut_slice().iter_mut().enumerate() {
             if index % 12 < 6 {
                 cell.set_char('x');
             }
@@ -1465,7 +1465,7 @@ mod tests {
     #[test]
     fn taper_fades_along_the_pieces() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
         }
         SmearPaint {
@@ -1493,7 +1493,7 @@ mod tests {
     #[test]
     fn taper_fades_the_tail() {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 12, 3));
-        for cell in buffer.content.iter_mut() {
+        for cell in buffer.as_mut_slice() {
             cell.bg = RColor::Rgb(0, 0, 0);
         }
         SmearPaint {

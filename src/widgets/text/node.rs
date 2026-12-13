@@ -16,10 +16,14 @@ pub(crate) struct TextRenderKey {
 
 impl TextRenderKey {
     fn new(text: &Text) -> Self {
+        Self::from_parts(&text.spans, &text.style, &text.presentation)
+    }
+
+    fn from_parts(spans: &[Span], style: &Style, presentation: &LabelPresentation) -> Self {
         let mut hasher = FxHasher::default();
-        text.spans.hash(&mut hasher);
-        text.style.hash(&mut hasher);
-        text.presentation.hash(&mut hasher);
+        spans.hash(&mut hasher);
+        style.hash(&mut hasher);
+        presentation.hash(&mut hasher);
         Self {
             hash: hasher.finish(),
         }
@@ -146,9 +150,9 @@ impl TextNode {
         if self.spans.as_slice() == spans.as_ref() {
             return false;
         }
-        self.spans = spans.to_vec();
+        spans.as_ref().clone_into(&mut self.spans);
         self.label_clock = LabelClock::default();
-        self.render_key = TextRenderKey::new(&Text::from(self.clone()));
+        self.render_key = TextRenderKey::from_parts(&self.spans, &self.style, &self.presentation);
         self.widget_key.render_key = self.render_key;
         true
     }

@@ -258,7 +258,8 @@ pub(crate) fn layout_scroll_content_cached(
         viewport_h_affects_layout,
         has_split_wrap_sync,
     );
-    let width_sensitive_children = children.iter().any(scroll_child_height_depends_on_width);
+    // A hit with a warm virtual cache needs no width-sensitivity scan.
+    let width_sensitive_children = || children.iter().any(scroll_child_height_depends_on_width);
     if hashes.is_none() {
         SCROLL_LAYOUT_CACHE_UNHASHABLE.fetch_add(1, Ordering::Relaxed);
     }
@@ -285,7 +286,7 @@ pub(crate) fn layout_scroll_content_cached(
                 &layout,
                 viewport_w,
                 horizontal_overflow,
-                width_sensitive_children,
+                width_sensitive_children(),
                 virtual_cache,
             );
         } else {
@@ -325,7 +326,7 @@ pub(crate) fn layout_scroll_content_cached(
                 &result,
                 viewport_w,
                 horizontal_overflow,
-                width_sensitive_children,
+                width_sensitive_children(),
                 virtual_cache,
             );
         } else {
@@ -339,6 +340,8 @@ pub(crate) fn layout_scroll_content_cached(
         maybe_log_scroll_layout_cache_stats();
         return result;
     }
+
+    let width_sensitive_children = width_sensitive_children();
 
     // Width-sensitive resize detection: if the virtual cache was built at a
     // different width and the content is width-sensitive, reset the cache so
@@ -688,6 +691,20 @@ pub(crate) fn scroll_child_height_depends_on_scroll_viewport_h(el: &Element) -> 
     use crate::layout::axis::{Axis, requested_main_axis};
     use crate::style::Length;
 
+    // These wrappers pass through the child's requested height and merge
+    // minimums. Check each local minimum once instead of resolving the whole
+    // chain again at every level.
+    let child = match &el.kind {
+        ElementKind::Group(group) => Some(group.child.as_ref()),
+        ElementKind::EffectScope(scope) => scope.child.as_deref(),
+        ElementKind::MouseRegion(region) => region.child.as_deref(),
+        _ => None,
+    };
+    if let Some(child) = child {
+        return matches!(el.layout.min_h, Length::Percent(_))
+            || scroll_child_height_depends_on_scroll_viewport_h(child);
+    }
+
     if el.layout_constraints().min_h.has_percent() {
         return true;
     }
@@ -712,17 +729,6 @@ pub(crate) fn scroll_child_height_depends_on_scroll_viewport_h(el: &Element) -> 
                     .as_deref()
                     .is_some_and(scroll_child_height_depends_on_scroll_viewport_h)
         }
-        ElementKind::Group(group) => {
-            scroll_child_height_depends_on_scroll_viewport_h(group.child.as_ref())
-        }
-        ElementKind::EffectScope(scope) => scope
-            .child
-            .as_deref()
-            .is_some_and(scroll_child_height_depends_on_scroll_viewport_h),
-        ElementKind::MouseRegion(region) => region
-            .child
-            .as_deref()
-            .is_some_and(scroll_child_height_depends_on_scroll_viewport_h),
         ElementKind::Popover(_) => true,
         _ => false,
     }

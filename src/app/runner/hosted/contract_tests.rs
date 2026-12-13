@@ -1,6 +1,6 @@
 use super::*;
 use crate::automation::ClockMode;
-use crate::backend::ratatui_backend::terminal_handoff::require_terminal;
+use crate::backend::terminal_handoff::require_terminal;
 use crate::host::PixelSize;
 use crate::prelude::*;
 

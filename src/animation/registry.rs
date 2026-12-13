@@ -68,6 +68,7 @@ trait DynEntry: Any {
     /// Whether this entry animates until it is dropped, rather than settling.
     fn is_perpetual(&self) -> bool;
     fn state(&self) -> &EntryState;
+    fn state_mut(&mut self) -> &mut EntryState;
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn as_any(&self) -> &dyn Any;
 }
@@ -84,13 +85,30 @@ struct EntryState {
     render_interval: Cell<Option<Duration>>,
     /// Paint epoch in which a renderer last read this entry. See
     /// [`AnimationRegistry::begin_paint`].
-    resolved_epoch: Cell<u64>,
+    resolved_epoch: u64,
+    /// Only valid for resolved_epoch. Keep the allocation across full paints.
+    read_area: Option<ReadArea>,
     /// A perpetual animation the latest full paint did not read: it neither advances nor asks for
     /// paints until a paint reads it again.
     suspended: Cell<bool>,
 }
 
 impl EntryState {
+    // A full paint starts a fresh set of areas. Partial paints extend that set.
+    fn record_read(&mut self, epoch: u64) {
+        let read = self
+            .read_area
+            .get_or_insert_with(|| ReadArea::Areas(Vec::new()));
+        if self.resolved_epoch != epoch {
+            match read {
+                ReadArea::Areas(areas) => areas.clear(),
+                ReadArea::Unbounded => *read = ReadArea::Areas(Vec::new()),
+            }
+            self.resolved_epoch = epoch;
+        }
+        read.record(current_paint_area());
+    }
+
     fn new(
         render_resolved: bool,
         render_interval: Option<Duration>,
@@ -101,7 +119,8 @@ impl EntryState {
             requested_epoch: Cell::new(requested_epoch),
             render_resolved: Cell::new(render_resolved),
             render_interval: Cell::new(render_interval),
-            resolved_epoch: Cell::new(paint_epoch),
+            resolved_epoch: paint_epoch,
+            read_area: None,
             suspended: Cell::new(false),
         }
     }
@@ -249,6 +268,10 @@ impl<T: Lerp + PartialEq + 'static> DynEntry for TypedEntry<T> {
 
     fn state(&self) -> &EntryState {
         &self.state
+    }
+
+    fn state_mut(&mut self) -> &mut EntryState {
+        &mut self.state
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -403,6 +426,10 @@ pub(crate) fn resolve_render_scalar(handle: AnimationHandle) -> Option<f32> {
     resolve_render_handle(handle)
 }
 
+pub(crate) fn render_pulse_range(handle: AnimationHandle) -> Option<(f32, f32)> {
+    RENDER_SCOPE.with(|installed| installed.borrow().as_ref()?.registry.pulse_range(handle))
+}
+
 fn resolve_render_handle<T: Lerp + PartialEq + Copy + 'static>(
     handle: AnimationHandle,
 ) -> Option<T> {
@@ -455,10 +482,7 @@ pub(crate) struct AnimationRegistry {
     paint_epoch: Cell<u64>,
     /// Whether a full paint has begun and not yet finished.
     painting: Cell<bool>,
-    /// Where on screen each entry was resolved since the latest full paint. See
-    /// [`render_damage`](TransitionTick::render_damage).
-    read_areas: RefCell<HashMap<AnimationKey, ReadArea>>,
-    /// Whether [`read_areas`](Self::read_areas) still describes the screen: set by a full paint,
+    /// Whether recorded paint areas still describe the screen: set by a full paint,
     /// cleared by a draw that moved painted content without recording where it went.
     read_areas_valid: Cell<bool>,
     /// Scopes whose `view()` ran since the last [`end_frame_gc`](Self::end_frame_gc).
@@ -747,41 +771,32 @@ impl AnimationRegistry {
         handle: AnimationHandle,
         now: Duration,
     ) -> Option<T> {
-        let key = {
-            let slots = self.render_slots.borrow();
-            let slot = slots.get(usize::from(handle.slot()))?;
-            if slot.generation != handle.generation() {
-                return None;
-            }
-            slot.key.clone()?
-        };
+        let slots = self.render_slots.borrow();
+        let slot = slots.get(usize::from(handle.slot()))?;
+        if slot.generation != handle.generation() {
+            return None;
+        }
+        let key = slot.key.as_ref()?;
         let mut entries = self.entries.borrow_mut();
-        let entry = entries.get_mut(&key)?;
+        let entry = entries.get_mut(key)?;
         if entry.state().suspended.replace(false) {
             entry.wake(now);
         }
-        entry.state().resolved_epoch.set(self.paint_epoch.get());
-        self.read_areas
-            .borrow_mut()
-            .entry(key)
-            .or_insert(ReadArea::Areas(Vec::new()))
-            .record(current_paint_area());
+        entry.state_mut().record_read(self.paint_epoch.get());
         let typed = entry.as_any().downcast_ref::<TypedEntry<T>>()?;
         Some(typed.current)
     }
 
     /// The `(from, to)` endpoints of a live pulsing scalar handle, without mutating read tracking.
-    pub(crate) fn pulse_range(&self, handle: AnimationHandle) -> Option<(f32, f32)> {
-        let key = {
-            let slots = self.render_slots.borrow();
-            let slot = slots.get(usize::from(handle.slot()))?;
-            if slot.generation != handle.generation() {
-                return None;
-            }
-            slot.key.clone()?
-        };
+    fn pulse_range(&self, handle: AnimationHandle) -> Option<(f32, f32)> {
+        let slots = self.render_slots.borrow();
+        let slot = slots.get(usize::from(handle.slot()))?;
+        if slot.generation != handle.generation() {
+            return None;
+        }
+        let key = slot.key.as_ref()?;
         let entries = self.entries.borrow();
-        let entry = entries.get(&key)?;
+        let entry = entries.get(key)?;
         let typed = entry.as_any().downcast_ref::<TypedEntry<f32>>()?;
         match typed.animation.as_ref() {
             Some(RenderAnimation::Pulse(pulse)) => Some((pulse.from, pulse.to)),
@@ -939,10 +954,10 @@ impl AnimationRegistry {
     /// so a stalled loop never slows a pulse down. A suspended pulse is not advanced at all.
     pub(crate) fn tick(&self, dt: Duration, now: Duration) -> TransitionTick {
         let mut entries = self.entries.borrow_mut();
-        let read_areas = self.read_areas.borrow();
+        let epoch = self.paint_epoch.get();
         let read_areas_valid = self.read_areas_valid.get();
         let mut result = TransitionTick::default();
-        for (key, entry) in entries.iter_mut() {
+        for entry in entries.values_mut() {
             if entry.state().suspended.get() {
                 continue;
             }
@@ -951,7 +966,10 @@ impl AnimationRegistry {
                     result.render_changed = true;
                     // An entry no paint has read since the latest full one has nothing on screen.
                     if read_areas_valid {
-                        result.render_damage.add(read_areas.get(key));
+                        let state = entry.state();
+                        if state.resolved_epoch == epoch {
+                            result.render_damage.add(state.read_area.as_ref());
+                        }
                     } else {
                         result.render_damage = RenderDamage::Unbounded;
                     }
@@ -1021,7 +1039,6 @@ impl AnimationRegistry {
             .retain(|&scope, _| is_mounted(scope));
         for key in &dropped {
             self.release_handle(key);
-            self.read_areas.borrow_mut().remove(key);
         }
         if !dropped.is_empty() {
             self.generation
@@ -1044,7 +1061,6 @@ impl AnimationRegistry {
     pub(crate) fn begin_paint(&self) {
         self.paint_epoch.set(self.paint_epoch.get().wrapping_add(1));
         self.painting.set(true);
-        self.read_areas.borrow_mut().clear();
         self.read_areas_valid.set(true);
     }
 
@@ -1065,9 +1081,7 @@ impl AnimationRegistry {
         let epoch = self.paint_epoch.get();
         for entry in self.entries.borrow().values() {
             let state = entry.state();
-            if entry.is_perpetual()
-                && state.render_resolved.get()
-                && state.resolved_epoch.get() != epoch
+            if entry.is_perpetual() && state.render_resolved.get() && state.resolved_epoch != epoch
             {
                 state.suspended.set(true);
             }

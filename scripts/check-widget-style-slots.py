@@ -238,7 +238,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("src/widgets/list/mod.rs", "active_symbol_style"): "legacy raw state style; TODO migrate to StyleSlot",
     ("src/widgets/list/mod.rs", "disabled_style"): "legacy raw state style; TODO migrate to StyleSlot",
     ("src/widgets/list/mod.rs", "empty_text_style"): "non-state visual part style",
-    ("src/widgets/list/mod.rs", "label_style"): "non-state visual part style",
     ("src/widgets/list/mod.rs", "prefix_style"): "non-state visual part style",
     ("src/widgets/list/mod.rs", "scroll_indicator_style"): "non-state visual part style",
     ("src/widgets/list/mod.rs", "selection_symbol_style"): "legacy raw state style; TODO migrate to StyleSlot",

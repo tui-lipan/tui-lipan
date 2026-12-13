@@ -275,7 +275,7 @@ preserves the backdrop for that channel but is not the same as
 `Color::Transparent`: widgets may still draw symbols or clear cells according to
 their normal rendering behavior.
 
-`Color::Transparent` is not a pigment: it tells the renderer **not** to set that style channel on ratatui cells, so lower layers stay visible. It differs from `Color::Reset`, which selects the terminal’s default palette for that attribute. In `Style::patch`, a transparent overlay leaves the resolved base color for that channel unchanged.
+`Color::Transparent` leaves the destination channel untouched so lower layers stay visible. `Color::Reset` selects the host's default for that channel. In `Style::patch`, a transparent overlay leaves the resolved base color for that channel unchanged.
 
 `Color::Backdrop` is intended for surface/background fills. It preserves the background color already in the buffer while still allowing the surface to clear text/foreground content above it.
 
@@ -398,6 +398,9 @@ let inherited_opacity = Style::new().transform_fg(ColorTransform::opacity(0.6));
 > **Note**: `ColorTransform::Opacity` composes with paint alpha. For opaque colors it behaves like an alpha paint over the resolved cell background. To make opacity work predictably through terminal-default/reset backgrounds, supply the terminal's default background color with `App::host_background_hint(...)` for static apps, or enable `App::system_theme()` / `App::live_host_terminal_colors(true)` so the runner updates the resolved background after startup, focus-gained, or manual host color refreshes. To actually paint a solid backdrop behind the whole UI tree instead of letting the host terminal show through, use `App::background(ScreenBackground::Theme)` or `App::background(color)`.
 
 ## Visual Effects
+
+See [Custom effects](widgets/effects.md#custom-effects) for the painted cell API
+and migration examples for `EffectCell`.
 
 `VisualEffect` is a value-based post-processing model for `EffectScope`. Unlike `Style`, these effects do not describe widget-local text styling; they mutate the already-rendered cells inside an `EffectScope` rect.
 

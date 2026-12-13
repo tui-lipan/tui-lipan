@@ -3,15 +3,15 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use ratatui::layout::Rect as RRect;
+use crate::render::layout::Rect as RRect;
 
-use crate::backend::ratatui_backend::renderers::image::{
-    CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
-};
 use crate::core::node::NodeId;
 use crate::host::{
     ImagePlacement, ImagePlane, ImageRevision, ImageSourceKey, PixelRect, PixelSize, RecolorArea,
     RecolorKey, RecolorTables, RecoloringId, RegionId, SceneData,
+};
+use crate::render::renderers::image::{
+    CellRun, RecolorLayers, RecordedImage, RecordedScene, SourceIdentity, repaint_runs,
 };
 use crate::widgets::internal::ImageNode;
 

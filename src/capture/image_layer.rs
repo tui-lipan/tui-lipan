@@ -210,43 +210,65 @@ impl CapturedImage {
         ])
     }
 
-    /// Replace the visible cells this image covers with a half-block approximation of it, drawn with
-    /// cells of `cell_w` x `cell_h` pixels, remembering each cell's background in
-    /// [`Self::backgrounds`]. A transparent half keeps the image approximation or background below
-    /// it; a cell outside the drawn image is left as it is.
+    /// Draw visible layers back to front. Save the original cells each image
+    /// covers before drawing any half blocks, so even overlapping layers see the
+    /// same text without cloning the entire frame.
     #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
     pub(crate) fn paint_half_blocks(
-        &mut self,
+        images: &mut [Self],
         cells: &mut [CapturedCell],
         frame_width: u16,
         cell_w: u32,
         cell_h: u32,
-        original_cells: &[CapturedCell],
     ) {
+        // Negative layers leave both halves of a wide glyph alone. Its lead
+        // can lie outside the image, so check the intact frame here.
+        let mut preserve_text = if images.iter().any(|image| image.z_index < 0) {
+            vec![false; cells.len()]
+        } else {
+            Vec::new()
+        };
+        for image in images.iter_mut() {
+            for (local, visible) in image.visible.iter().enumerate() {
+                if !visible {
+                    continue;
+                }
+                let Some(offset) = image.frame_cell_offset(local, frame_width, cells.len()) else {
+                    continue;
+                };
+                let original = &cells[offset];
+                image.underlying_cells[local] = Some(original.clone());
+                image.backgrounds[local] = original.bg;
+                if image.z_index < 0 {
+                    let x = (offset % usize::from(frame_width)) as u16;
+                    preserve_text[offset] = original.symbol != " "
+                        || (x > 0 && cells[offset - 1].span_at(x - 1, frame_width) > 1);
+                }
+            }
+        }
+
         let (cell_w, cell_h) = (cell_w.max(1), cell_h.max(2));
-        let fitted = self.fitted_size(cell_w, cell_h);
-        for local in 0..usize::from(self.area.w) * usize::from(self.area.h) {
-            if !self.visible[local] {
-                continue;
+        for image in images {
+            let fitted = image.fitted_size(cell_w, cell_h);
+            for local in 0..image.visible.len() {
+                if !image.visible[local] {
+                    continue;
+                }
+                let Some(offset) = image.frame_cell_offset(local, frame_width, cells.len()) else {
+                    continue;
+                };
+                if image.z_index < 0 && preserve_text[offset] {
+                    continue;
+                }
+                let col = (local % usize::from(image.area.w)) as u16;
+                let row = (local / usize::from(image.area.w)) as u16;
+                image.paint_half_block_cell(
+                    &mut cells[offset],
+                    fitted,
+                    (col, row),
+                    (cell_w, cell_h),
+                );
             }
-            let Some(offset) = self.frame_cell_offset(local, frame_width, cells.len()) else {
-                continue;
-            };
-            let x = (offset % usize::from(frame_width)) as u16;
-            let continuation = x > 0
-                && original_cells
-                    .get(offset - 1)
-                    .is_some_and(|previous| previous.span_at(x - 1, frame_width) > 1);
-            let cell = &mut cells[offset];
-            let original = original_cells.get(offset).unwrap_or(cell);
-            self.underlying_cells[local] = Some(original.clone());
-            self.backgrounds[local] = original.bg;
-            if self.z_index < 0 && (original.symbol != " " || continuation) {
-                continue;
-            }
-            let col = (local % usize::from(self.area.w)) as u16;
-            let row = (local / usize::from(self.area.w)) as u16;
-            self.paint_half_block_cell(cell, fitted, (col, row), (cell_w, cell_h));
         }
     }
 
@@ -277,7 +299,7 @@ impl CapturedImage {
         } else {
             background
         };
-        cell.symbol = UPPER_HALF.to_string();
+        UPPER_HALF.clone_into(&mut cell.symbol);
         cell.fg = half_block_sample_color(upper, foreground);
         cell.bg = half_block_sample_color(lower, background);
         cell.modifiers = super::CellModifiers::default();
@@ -350,7 +372,13 @@ mod tests {
             modifiers: super::super::CellModifiers::default(),
         };
         let mut cells = vec![blank.clone(); 3];
-        two_tone.paint_half_blocks(&mut cells, 3, 10, 20, &[]);
+        CapturedImage::paint_half_blocks(
+            std::slice::from_mut(&mut two_tone),
+            &mut cells,
+            3,
+            10,
+            20,
+        );
 
         assert_eq!(cells[0], blank);
         assert_eq!(cells[1].symbol, UPPER_HALF);
@@ -362,14 +390,14 @@ mod tests {
 
     #[test]
     fn a_transparent_upper_half_keeps_the_lower_images_foreground() {
-        let mut base = image(area(0, 0, 1, 1), 10, 20, |_, y| {
+        let base = image(area(0, 0, 1, 1), 10, 20, |_, y| {
             if y < 10 {
                 [255, 0, 0, 255]
             } else {
                 [0, 0, 255, 255]
             }
         });
-        let mut patch = image(area(0, 0, 1, 1), 10, 20, |_, y| {
+        let patch = image(area(0, 0, 1, 1), 10, 20, |_, y| {
             if y < 10 {
                 [0, 0, 0, 0]
             } else {
@@ -383,8 +411,12 @@ mod tests {
             underline_color: Color::Reset,
             modifiers: super::super::CellModifiers::default(),
         }];
-        base.paint_half_blocks(&mut cells, 1, 10, 20, &[]);
-        patch.paint_half_blocks(&mut cells, 1, 10, 20, &[]);
+        let original = cells[0].clone();
+        let mut layers = [base, patch];
+        CapturedImage::paint_half_blocks(&mut layers, &mut cells, 1, 10, 20);
+        for layer in layers {
+            assert_eq!(layer.underlying_cells[0].as_ref(), Some(&original));
+        }
         assert_eq!(cells[0].fg, Color::Rgb(255, 0, 0));
         assert_eq!(cells[0].bg, Color::Rgb(0, 255, 0));
     }
@@ -403,7 +435,13 @@ mod tests {
             modifiers: super::super::CellModifiers::default(),
         };
         let mut cells = vec![blank.clone(); 2];
-        clear_below.paint_half_blocks(&mut cells, 2, 10, 20, &[]);
+        CapturedImage::paint_half_blocks(
+            std::slice::from_mut(&mut clear_below),
+            &mut cells,
+            2,
+            10,
+            20,
+        );
 
         assert_eq!(cells[0].fg, Color::Rgb(9, 9, 9));
         assert_eq!(cells[0].bg, Color::Blue);
@@ -412,7 +450,7 @@ mod tests {
         // A cell the image leaves wholly transparent keeps its text.
         let mut clear = image(area(0, 0, 1, 1), 10, 20, |_, _| [0, 0, 0, 0]);
         let mut cells = vec![blank.clone()];
-        clear.paint_half_blocks(&mut cells, 1, 10, 20, &[]);
+        CapturedImage::paint_half_blocks(std::slice::from_mut(&mut clear), &mut cells, 1, 10, 20);
         assert_eq!(cells[0], blank);
         assert_eq!(clear.backgrounds, vec![Color::Blue]);
         assert!(clear_below.shows(0, 0));

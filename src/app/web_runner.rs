@@ -65,6 +65,7 @@ pub struct WebTerminal<C: Component> {
     backend: TestBackend<C>,
     term: JsValue,
     prev_frame: Option<CapturedFrame>,
+    spare_cells: Vec<crate::capture::CapturedCell>,
     effect_phase: u64,
 }
 
@@ -113,6 +114,7 @@ impl<C: Component> WebTerminal<C> {
             backend,
             term,
             prev_frame: None,
+            spare_cells: Vec::new(),
             effect_phase: 0,
         };
         s.paint_now()?;
@@ -195,9 +197,14 @@ impl<C: Component> WebTerminal<C> {
         self.effect_phase = self.effect_phase.wrapping_add(1);
         self.backend.runner.core.set_effect_phase(self.effect_phase);
         self.backend.runner.core.ensure_valid_commit()?;
-        let frame = self.backend.capture_frame();
+        let frame = self.backend.runner.capture_reusing(
+            self.backend.viewport(),
+            std::mem::take(&mut self.spare_cells),
+        );
         xterm_write(&self.term, &frame.to_ansi_diff(self.prev_frame.as_ref()));
-        self.prev_frame = Some(frame);
+        if let Some(previous) = self.prev_frame.replace(frame) {
+            self.spare_cells = previous.cells;
+        }
         Ok(())
     }
 }

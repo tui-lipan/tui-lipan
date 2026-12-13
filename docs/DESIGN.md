@@ -27,7 +27,7 @@ tui-lipan is a component-based TUI framework with a React/Elm-like runtime model
 
 Core architectural constraints:
 
-- No `ratatui` types in the public API.
+- Keep the cell buffer and platform types private.
 - UI tree and component state are single-threaded.
 - Background work returns through `Command` / `CommandLink` messages.
 - Mouse, focus, hover, overlays, and scrollbars are routed through precise runtime
@@ -66,7 +66,8 @@ Primary runtime modules:
 | Layout and reconciliation | `src/layout/` |
 | Input dispatch | `src/app/input/`, `src/app/runner/` |
 | Overlay state and routing | `src/overlay.rs`, app runner overlay handlers |
-| Internal terminal backend | `src/backend/ratatui_backend/` |
+| Cell painting | `src/render/` |
+| Terminal presentation and lifecycle | `src/backend/` |
 | Headless test runtime | `src/test_backend.rs` |
 | Host API | `src/host/` |
 | Widgets | `src/widgets/` |
@@ -248,10 +249,11 @@ type; the conventions above are the load-bearing invariant.
 
 ## Rendering
 
-The terminal backend is internal and lives under `src/backend/ratatui_backend/`.
-It maps realized `NodeKind` values to ratatui rendering primitives and owns
-terminal guard behavior such as raw mode, alternate screen, mouse capture,
-keyboard enhancement negotiation, and panic-safe restoration.
+The [shared renderer](design/native-renderer.md) walks realized `NodeKind` values
+in `src/render/tree/`. Widget renderers paint directly into a clipped cell grid.
+The terminal presenter in `src/backend/terminal/` handles viewport placement,
+cell differences and output encoding. The terminal guard owns raw mode, alternate
+screen, mouse capture, keyboard negotiation and panic-safe restoration.
 
 Render invalidation has three broad levels:
 
@@ -271,27 +273,20 @@ scheduler, and a full paint clears clocks for labels it did not visit.
 
 ### Frame contract
 
-A draw paints into Ratatui's buffer, and the paint goes into the runner's `Presentation`
-(`src/app/presentation.rs`): the retained frame, what of it the host has not shown, and the
-presentation tokens that wait for that. Frames are handed out under a generation
-([`host::PresentationFrame`](hosting.md)). The terminal answers `Presented` only when the flush
-succeeded and nothing of the frame was discarded, and `Lost` otherwise. Image uploads and retired
-placements wait for the same flush.
+A draw writes a native `Buffer`. Each lead cell stores its width. Continuations
+point back to the lead. Underlines, links, surface coverage and background
+ownership travel with the cells through scrolls, overlays and partial paints.
+A [host](hosting.md) reads the retained cells directly through `CellGrid`.
 
-`host::CellGrid` reads Ratatui's buffer in place. On a full 400x120 frame, reading every cell
-takes about 0.25 ms and copying it into a buffer of our own about 0.4 ms, so there is no second
-buffer.
+`Presentation` in `src/app/presentation.rs` tracks the retained frame, pending
+damage and the tokens waiting for a particular generation. Each damaged row
+covers complete glyphs. A presenter can omit a change its output cannot express.
+The terminal compares against its own expected screen, including any scrolls
+it issued. Graphics may also suppress text or request a fresh write.
 
-Underline shapes, a pane's underline colors and OSC 8 links do not fit a Ratatui cell, and no
-terminal is sent them. `cell_extras.rs` keeps them:
-
-- While painting, they travel inside the cell in unused modifier bits, so whatever moves, blends,
-  copies or overwrites a cell takes them along. A link is kept by position and holds only while
-  the cell keeps its mark and its glyph.
-- `render` and `render_regions` settle them into a sparse table and clear the bits before
-  anything diffs the buffer.
-- `RetainedFrame` owns cells and table after that. Scrolls and partial paints go through it, and
-  it records damage by comparing.
+A successful, undiscarded flush commits the terminal frame, image uploads and
+retired placements together. Losing a frame invalidates the output baseline
+and forces a full redraw.
 
 #### Images
 
@@ -398,7 +393,7 @@ redesigned:
 `ElementKind` and `NodeKind` are deliberately closed internal enums. Exhaustive
 dispatch keeps layout, reconciliation, hit-testing, scrollbar routing, and
 backend rendering predictable, while preserving the rule that public APIs use
-crate-owned types rather than `ratatui` or backend internals.
+crate-owned types.
 
 Apps and external crates extend tui-lipan by composing existing primitives in
 `Component`s, view helpers, or composite widget structs that return `Element`.

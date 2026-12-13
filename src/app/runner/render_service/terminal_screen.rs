@@ -2,13 +2,12 @@
 
 use std::time::Duration;
 
+use crate::backend::terminal::Backend as _;
+use crate::render::layout::{Rect as BufferRect, Size};
 use crossterm::{cursor::MoveTo, execute, style::Print};
-use ratatui::backend::Backend as _;
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Rect as RatatuiRect, Size};
 
 use super::inline::host_terminal_erase_scrollback_and_visible;
-use super::row_damage::{RowDamagePlan, paint_plan, place_caret};
+use super::row_damage::{RowDamagePlan, paint_plan};
 use super::*;
 use crate::app::presentation::RetainedFrame;
 use crate::app::runner::pass::Redraw;
@@ -16,27 +15,15 @@ use crate::app::runner::scroll_optimize::{
     IncrementalScrollPlan, apply_rendered_scroll, apply_terminal_scroll,
 };
 use crate::app::runner::terminal_loop::invalidate_previous_frame;
-use crate::backend::ratatui_backend::common::to_ratatui_rect;
-use crate::backend::ratatui_backend::{
-    SolidBackgroundMask, Terminal, create_inline_terminal, render_regions,
-};
+use crate::backend::{Terminal, create_inline_terminal};
 #[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
-
-fn invalidate_previous_frame_mask(
-    terminal: &mut Terminal,
-    previous: &SolidBackgroundMask,
-    next: &SolidBackgroundMask,
-) {
-    terminal.swap_buffers();
-    SolidBackgroundMask::invalidate_changed_cells(previous, next, terminal.current_buffer_mut());
-    terminal.swap_buffers();
-}
+use crate::render::render_regions;
 
 impl Screen for Terminal {
     fn size(&self) -> Result<Size> {
-        Ok(ratatui::Terminal::size(self)?)
+        Ok(crate::backend::terminal::Terminal::size(self)?)
     }
 
     fn fit(&mut self) -> Result<()> {
@@ -52,8 +39,8 @@ impl Screen for Terminal {
         invalidate_previous_frame(self);
     }
 
-    fn area(&mut self) -> RatatuiRect {
-        self.get_frame().area()
+    fn area(&mut self) -> BufferRect {
+        Terminal::area(self)
     }
 
     fn draw_tree<C: Component>(
@@ -108,22 +95,6 @@ impl Screen for Terminal {
 }
 
 impl<C: Component> AppRunner<C> {
-    fn terminal_solid_background_mask(&self, frame_area: RatatuiRect) -> SolidBackgroundMask {
-        match self.core.ctx.host_default_background() {
-            Some(host_bg) => crate::backend::ratatui_backend::render::solid_background_mask(
-                &self.core.tree,
-                (self.mouse.hovered, self.mouse.last_mouse.get()),
-                frame_area,
-                host_bg,
-                self.core.ctx.host_terminal_colors(),
-                self.terminal_bg
-                    .map(crate::backend::ratatui_backend::common::to_ratatui_color),
-                &self.core.ctx.env().animations,
-            ),
-            None => SolidBackgroundMask::default(),
-        }
-    }
-
     /// Draw the tree as it stands, with live terminals already refreshed.
     ///
     /// Split from [`Self::draw_current_tree`] so a mode that needs the refresh's damage *before*
@@ -150,15 +121,14 @@ impl<C: Component> AppRunner<C> {
         );
 
         // Before anything is drawn, inline inserts included. Every cell has to be resent after a
-        // change, since ratatui would skip the ones whose buffer contents did not change.
+        // change, since a diff would skip the ones whose buffer contents did not change.
         if terminal
             .backend_mut()
             .set_default_background(self.core.ctx.host_default_background())
+            || terminal.backend().cells_lost()
         {
             invalidate_previous_frame(terminal);
             self.presentation.invalidate();
-            self.scroll_diff_snapshot = None;
-            self.host_patched_rows.clear();
         }
 
         self.flush_inline_inserts(terminal)?;
@@ -177,7 +147,7 @@ impl<C: Component> AppRunner<C> {
             // InlineTranscript) but is kept as a defensive guard.
             if size_changed && !self.surface.is_transcript() && !self.core.has_transcript_history()
             {
-                let new_y = terminal.get_frame().area().y;
+                let new_y = terminal.area().y;
                 let old_y = self.surface.inline.viewport_metrics.y;
                 let clear_from = old_y.min(new_y);
                 let _ = execute!(
@@ -192,17 +162,7 @@ impl<C: Component> AppRunner<C> {
 
         self.sync_pointer_item_hover_suppression();
 
-        let frame_area = {
-            let frame = terminal.get_frame();
-            frame.area()
-        };
-        let solid_mask = self.terminal_solid_background_mask(frame_area);
-        let previous_mask = terminal.backend_mut().set_solid_background_mask(solid_mask);
-        if let Some(previous_mask) = previous_mask.as_ref() {
-            let next_mask = terminal.backend().solid_background_mask().clone();
-            invalidate_previous_frame_mask(terminal, previous_mask, &next_mask);
-            self.scroll_diff_snapshot = None;
-        }
+        let frame_area = terminal.area();
         #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
@@ -216,102 +176,64 @@ impl<C: Component> AppRunner<C> {
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
         let current_scroll_frames = capture_scroll_frames(&self.core.tree);
-        // The regular draw resends mask changes, including cells outside the scroll band.
-        // Even a stable mask inside that band would be moved by the host scroll while the
-        // incremental diff only compares logical colors.
-        let scroll_plan = if previous_mask.is_some() {
-            None
-        } else {
-            self.prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames)
-                .filter(|plan| {
-                    let band = ratatui::layout::Rect::new(
-                        frame_area.x,
-                        plan.scroll_rows.start,
-                        frame_area.width,
-                        plan.scroll_rows.end - plan.scroll_rows.start,
-                    );
-                    !terminal.backend().solid_background_mask().intersects(band)
-                })
-        };
+        // Host scrolling would move a fixed pulse with its rows. Repaint the band
+        // normally when the host distinguishes concrete and default backgrounds.
+        let scroll_plan = self
+            .prepare_incremental_scroll_plan(draw_mode, frame_area, &current_scroll_frames)
+            .filter(|plan| {
+                self.core.ctx.host_default_background().is_none()
+                    || !self.presentation.frame.as_ref().is_some_and(|frame| {
+                        let start = frame.index_of(frame_area.x, plan.scroll_rows.start);
+                        let end = frame.index_of(frame_area.x, plan.scroll_rows.end);
+                        frame.as_slice()[start..end]
+                            .iter()
+                            .any(|cell| cell.solid_background)
+                    })
+            });
         let cursor_position = StdCell::new(None);
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         if scroll_plan.is_some() && self.focused_node_requests_cursor() {
             cursor_position.set(self.incremental_cursor_position());
         }
 
-        // The render context borrows `self`, and both draws below need to *write* the retained
-        // frame. Moving the two buffers out for the length of the draw keeps that a disjoint
-        // local rather than a second borrow of the runner.
+        // The render context borrows the runner while the draw updates its presentation.
         let mut presentation = std::mem::take(&mut self.presentation);
-        let mut diff_snapshot = self.scroll_diff_snapshot.take();
-        // Rows a terminal-damage repaint wrote straight to the host, as the host holds them. The
-        // ordinary draw below diffs against Ratatui's previous buffer, which never saw them.
-        let host_patched_rows = row_damage::take_host_patched_rows(
-            &mut self.host_patched_rows,
-            presentation.frame.as_deref(),
-        );
         // The fast scroll path never paints a trail; `prepare_incremental_scroll_plan` declines
         // whenever one is on screen, so only the full draw below needs it.
         let mut trail = self.begin_trail_pass();
         let draw_result = self.with_render_context(&cursor_position, |ctx| {
             if let Some(plan) = scroll_plan.as_ref() {
                 let retained = presentation.frame.as_mut().expect("snapshot exists");
-                replace_buffer_snapshot(&mut diff_snapshot, retained);
-
-                let cursor_requested = self.focused_node_requests_cursor();
-                if cursor_requested && cursor_position.get().is_none() {
-                    cursor_position.set(self.incremental_cursor_position());
-                }
-                let diff_snapshot = diff_snapshot.as_mut().expect("diff snapshot exists");
                 // The scroll shifts painted rows on the host without repainting them, so what was
                 // recorded about where animations paint no longer holds until a full paint.
                 self.core.ctx.env().animations.invalidate_read_areas();
-                Self::draw_incremental_scroll(
-                    terminal,
-                    ctx,
-                    plan,
-                    retained,
-                    diff_snapshot,
-                    cursor_requested,
-                )
+                Self::draw_incremental_scroll(terminal, ctx, plan, retained)
             } else {
-                {
-                    // The whole tree paints: every slot with a reader on screen is read now.
-                    self.core.ctx.env().animations.begin_paint();
-                    match terminal.draw(|f| {
-                        trail.draw(f, ctx, &cursor_position, false);
-                    }) {
-                        Ok(completed) => presentation.painted(completed.buffer, ctx.extras.take()),
-                        #[cfg(feature = "terminal-images")]
-                        Err(error) if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(&error) => {
-                            // Preparation failed before any native commands were written. Retry
-                            // the retained scene through composition for this whole frame.
-                            ctx.images.compose_only();
-                            let completed = terminal.draw(|f| {
-                                trail.draw(f, ctx, &cursor_position, false);
-                            })?;
-                            presentation.painted(completed.buffer, ctx.extras.take());
-                        }
-                        Err(error) => return Err(error.into()),
+                // The whole tree paints: every slot with a reader on screen is read now.
+                self.core.ctx.env().animations.begin_paint();
+                match terminal.draw(|f| {
+                    trail.draw(f, ctx, &cursor_position, false);
+                }) {
+                    Ok(completed) => presentation.painted(completed),
+                    #[cfg(feature = "terminal-images")]
+                    Err(error)
+                        if crate::render::renderers::image::native_source_unavailable(&error) =>
+                    {
+                        // Preparation failed before any native commands were written. Retry
+                        // the retained scene through composition for this whole frame.
+                        ctx.images.compose_only();
+                        let completed = terminal.draw(|f| {
+                            trail.draw(f, ctx, &cursor_position, false);
+                        })?;
+                        presentation.painted(completed);
                     }
-                }
-                if let Some(frame) = presentation.frame.as_ref() {
-                    // The draw above has already placed the caret, and the resync sends cells,
-                    // which moves it. It puts the caret back, from the same sink the renderers
-                    // filled while that frame was painted.
-                    row_damage::resync_host_patched_rows(
-                        terminal,
-                        &host_patched_rows,
-                        frame,
-                        cursor_position.get().filter(|_| !trail.hides_caret()),
-                    )?;
+                    Err(error) => return Err(error.into()),
                 }
                 Ok(())
             }
         });
         presentation.take_images(&self.images);
         self.presentation = presentation;
-        self.scroll_diff_snapshot = diff_snapshot;
         draw_result?;
         self.frame_rendered = true;
         self.recorded_caret = cursor_position.get();
@@ -373,7 +295,7 @@ impl<C: Component> AppRunner<C> {
     fn present_to_terminal(
         &mut self,
         terminal: &mut Terminal,
-        output: crate::backend::ratatui_backend::HostFrame,
+        output: crate::backend::HostFrame,
     ) -> Result<()> {
         let finished = terminal.backend_mut().finish_output_frame(output);
         let outcome = match &finished {
@@ -415,11 +337,11 @@ impl<C: Component> AppRunner<C> {
         terminal: &mut Terminal,
         refresh: &crate::core::node::LiveTerminalRefresh,
     ) -> Result<bool> {
-        if !refresh.text_damage.is_empty()
+        if terminal.backend().cells_lost()
+            || !refresh.text_damage.is_empty()
             || refresh.graphics_only.len() != refresh.damage.len()
             || self.surface.is_inline()
-            || self.graphics_plan_epoch
-                != Some(self.graphics_presentation_epochs(terminal.get_frame().area()))
+            || self.graphics_plan_epoch != Some(self.graphics_presentation_epochs(terminal.area()))
         {
             return Ok(false);
         }
@@ -435,7 +357,7 @@ impl<C: Component> AppRunner<C> {
                 });
         match terminal.backend_mut().present_graphics(updates) {
             Ok(presentation) => {
-                use crate::backend::ratatui_backend::GraphicsPresentation;
+                use crate::backend::GraphicsPresentation;
                 match presentation {
                     GraphicsPresentation::Unavailable => Ok(false),
                     GraphicsPresentation::Unchanged => Ok(true),
@@ -454,11 +376,7 @@ impl<C: Component> AppRunner<C> {
                     }
                 }
             }
-            Err(error)
-                if crate::backend::ratatui_backend::renderers::image::native_source_unavailable(
-                    &error,
-                ) =>
-            {
+            Err(error) if crate::render::renderers::image::native_source_unavailable(&error) => {
                 Ok(false)
             }
             Err(error) => Err(error.into()),
@@ -549,7 +467,6 @@ impl<C: Component> AppRunner<C> {
             self.surface.inline.last_terminal_size = (size.width, size.height);
         }
         self.presentation.invalidate();
-        self.scroll_diff_snapshot = None;
         self.last_scroll_frames.clear();
         self.clear_dirty_scopes();
 
@@ -562,15 +479,13 @@ impl<C: Component> AppRunner<C> {
     /// Repaint the plan's bands: the rows it names, plus the undamaged rows a band joins them
     /// across (see [`RowDamagePlan::bands`]).
     ///
-    /// Each band is painted by one ordinary tree walk clipped to that band, over Ratatui's current
+    /// Each band is painted by one ordinary tree walk clipped to that band, over the presenter's current
     /// buffer used as scratch. Only the band is read, written, compared or sent, so the cost tracks
     /// the band's cells and one tree traversal per band rather than the size of the window. A row
     /// painted only because a band crosses it comes out as it already was and sends nothing.
     ///
-    /// The retained frame advances one band at a time, at the moment the host accepts that band.
-    /// That is the transaction boundary and it is not the end of this function: a band the backend
-    /// rejected must not be recorded as shown, and a band it accepted must be recorded even if the
-    /// cursor sync or the flush afterwards fails, because the host already has it.
+    /// Update the expected screen one band at a time. The frame is presented only after
+    /// the enclosing output transaction flushes successfully.
     pub(super) fn draw_rows_to_terminal(
         &mut self,
         terminal: &mut Terminal,
@@ -584,15 +499,13 @@ impl<C: Component> AppRunner<C> {
             crate::animation::registry::PaintExtent::Partial,
         );
 
-        let frame_area = terminal.get_frame().area();
+        let frame_area = terminal.area();
         if terminal
             .backend()
             .default_background_differs(self.core.ctx.host_default_background())
-            || self.terminal_solid_background_mask(frame_area)
-                != *terminal.backend().solid_background_mask()
+            || terminal.backend().cells_lost()
         {
-            // Row diffs compare logical colors, so they cannot resend a cell whose only
-            // change is how the host background is encoded. The full draw invalidates it.
+            // A patch needs the same color mapping and a reliable copy of the last frame.
             drop(animations);
             self.draw_tree_to_terminal(terminal, DrawMode::PaintOnly)?;
             return Ok(());
@@ -613,9 +526,8 @@ impl<C: Component> AppRunner<C> {
             terminal.backend_mut(),
             crossterm::style::Print("\x1b[?2026h")
         )?;
-        let mut painted: Vec<u16> = Vec::with_capacity(plan.rows.len());
         let result = self.with_render_context(&cursor_position, |ctx| {
-            paint_plan(terminal, ctx, &mut snapshot, frame_area, plan, &mut painted)
+            paint_plan(terminal, ctx, &mut snapshot, frame_area, plan)
         });
         // Where the paint above asked for the caret, which is the whole answer because the plan
         // guaranteed the caret's own row was painted. The cursor trail sees it first: a jump a
@@ -633,7 +545,7 @@ impl<C: Component> AppRunner<C> {
             caret = cursor_position
                 .get()
                 .filter(|_| !self.cursor_trail.hides_caret());
-            place_caret(terminal, caret)
+            terminal.place_caret(caret)
         } else {
             Ok(())
         };
@@ -644,13 +556,6 @@ impl<C: Component> AppRunner<C> {
 
         self.presentation.frame = Some(snapshot);
         self.presentation.take_images(&self.images);
-        // A continuously animated spinner may run for hours without a full paint. Retain each
-        // physical row only once, rather than accumulating one entry per animation frame.
-        for row in painted {
-            if !self.host_patched_rows.contains(&row) {
-                self.host_patched_rows.push(row);
-            }
-        }
         result?;
         placed?;
         self.frame_rendered = true;
@@ -670,9 +575,6 @@ impl<C: Component> AppRunner<C> {
         #[cfg(feature = "terminal")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
-        // Deliberately no `swap_buffers`. Ratatui's current buffer was borrowed as scratch and put
-        // back as it was found; its previous buffer still describes the last full draw, and
-        // `host_patched_rows` is what reconciles that with the rows written here.
         Ok(())
     }
 
@@ -681,50 +583,17 @@ impl<C: Component> AppRunner<C> {
         ctx: &RenderContext<'_>,
         plan: &IncrementalScrollPlan,
         retained: &mut RetainedFrame,
-        diff_snapshot: &mut Buffer,
-        _cursor_requested: bool,
     ) -> Result<()> {
-        diff_snapshot.clone_from(retained);
-
-        let exposed_rows = if plan.delta_rows > 0 {
-            plan.scroll_rows.end - plan.delta_rows as u16..plan.scroll_rows.end
-        } else {
-            plan.scroll_rows.start..plan.scroll_rows.start + plan.delta_rows.unsigned_abs()
-        };
         {
             let mut frame = terminal.get_frame();
-            let mut extras = retained.extras().clone();
-            extras.scroll(&plan.scroll_rows, plan.delta_rows);
-            let regions = plan.repaint_regions.iter();
-            let regions: Vec<_> = regions.map(|region| to_ratatui_rect(*region)).collect();
             {
                 let rendered = frame.buffer_mut();
-                rendered.clone_from(retained);
-                apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows, &exposed_rows);
-                // The regions are painted over what they hold, which may stay.
-                for &region in &regions {
-                    extras.embed(rendered, region, &ctx.extras);
-                }
+                rendered.clone_cells_from(retained);
+                apply_rendered_scroll(rendered, &plan.scroll_rows, plan.delta_rows);
             }
             render_regions(&mut frame, ctx, &plan.repaint_regions);
-            let painted = ctx.extras.take();
-            for &region in &regions {
-                extras.replace_area(region, &painted);
-            }
-            retained.replace(frame.buffer_mut(), extras);
+            retained.replace(frame.buffer_mut());
         }
-
-        // The diff baseline is what the terminal shows once it has run the
-        // scroll-region command below, which is not the same fill as the frame
-        // above — see `apply_terminal_scroll`.
-        apply_terminal_scroll(
-            diff_snapshot,
-            &plan.scroll_rows,
-            plan.delta_rows,
-            &exposed_rows,
-        );
-
-        let updates = diff_snapshot.diff(retained);
 
         if plan.delta_rows > 0 {
             terminal
@@ -735,20 +604,10 @@ impl<C: Component> AppRunner<C> {
                 .backend_mut()
                 .scroll_region_down(plan.scroll_rows.clone(), plan.delta_rows.unsigned_abs())?;
         }
-        terminal.backend_mut().draw(updates.into_iter())?;
-
-        if let Some(cursor_pos) = ctx.cursor_position.get() {
-            terminal.show_cursor()?;
-            terminal.set_cursor_position(Position {
-                x: cursor_pos.x,
-                y: cursor_pos.y,
-            })?;
-        } else {
-            terminal.hide_cursor()?;
-        }
-
-        terminal.swap_buffers();
-        terminal.backend_mut().flush()?;
+        // The terminal filled newly exposed rows with its default background.
+        // Shift the actual diff baseline once, including any earlier patches.
+        apply_terminal_scroll(terminal.previous_mut(), &plan.scroll_rows, plan.delta_rows);
+        terminal.present(ctx.cursor_position.get())?;
         Ok(())
     }
 }
