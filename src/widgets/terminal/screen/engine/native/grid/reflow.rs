@@ -578,7 +578,6 @@ impl Grid {
 }
 
 // The edits that turn `record` into the row `text` with `runs`, if any.
-// The edits that turn `record` into the row `text` with `runs`, if any.
 // Equal bytes are skipped in chunks, and scalars are decoded only where
 // the bytes differ.
 fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
@@ -603,6 +602,9 @@ fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
     loop {
         // Equal bytes end on the same scalar boundary in both texts.
         let mut same = common_prefix(old.as_bytes(), new.as_bytes());
+        if same == old.len() && same == new.len() {
+            return Some(edits);
+        }
         while !new.is_char_boundary(same) {
             same -= 1;
         }
