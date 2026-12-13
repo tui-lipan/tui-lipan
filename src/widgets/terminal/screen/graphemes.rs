@@ -2,6 +2,13 @@
 
 use super::*;
 
+const CLUSTER_ENGINES: &[TerminalEngineKind] = &[
+    #[cfg(feature = "terminal-ghostty")]
+    TerminalEngineKind::Ghostty,
+    #[cfg(feature = "terminal-native")]
+    TerminalEngineKind::Native,
+];
+
 const CASES: &[(&str, &str)] = &[
     ("keycap-1", "1\u{fe0f}\u{20e3}"),
     ("keycap-hash", "#\u{fe0f}\u{20e3}"),
@@ -81,14 +88,17 @@ fn grapheme_measurements() {
             (1, 2),
         ],
     ];
-    for (mode, (kind, enabled)) in [
-        (TerminalEngineKind::Alacritty, false),
-        (TerminalEngineKind::Ghostty, false),
-        (TerminalEngineKind::Ghostty, true),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (mode, kind, enabled) in [
+        (0, TerminalEngineKind::Alacritty, false),
+        #[cfg(feature = "terminal-ghostty")]
+        (1, TerminalEngineKind::Ghostty, false),
+        #[cfg(feature = "terminal-ghostty")]
+        (2, TerminalEngineKind::Ghostty, true),
+        #[cfg(feature = "terminal-native")]
+        (0, TerminalEngineKind::Native, false),
+        #[cfg(feature = "terminal-native")]
+        (2, TerminalEngineKind::Native, true),
+    ] {
         for (case, &wrap_cursor) in wrap_cursors[mode].iter().enumerate() {
             for cols in [40, 5] {
                 check_case(kind, enabled, case, cols, wrap_cursor);
@@ -99,7 +109,13 @@ fn grapheme_measurements() {
 
 #[test]
 fn grapheme_default_survives_resets_and_child_can_toggle_it() {
-    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 4, 40, 0);
+    for &kind in CLUSTER_ENGINES {
+        check_resets(kind);
+    }
+}
+
+fn check_resets(kind: TerminalEngineKind) {
+    let mut screen = TerminalScreen::with_engine(kind, 4, 40, 0);
     screen.process_bytes(b"\x1b[?2027$p");
     assert_eq!(screen.drain_responses(), [b"\x1b[?2027;2$y".to_vec()]);
     let mut screen = screen.with_grapheme_clustering(true);
@@ -113,6 +129,15 @@ fn grapheme_default_survives_resets_and_child_can_toggle_it() {
     assert_eq!(cells(&mut screen), [(0, 0, "1\u{fe0f}\u{20e3}".into(), 2)]);
     screen.process_bytes(b"\x1b[?2027l\x1bc\x1b[?2027$p");
     assert_eq!(screen.drain_responses(), [b"\x1b[?2027;1$y".to_vec()]);
+    screen.process_bytes(b"\x1b[?2027l");
+    screen.process_bytes("🇯🇵".as_bytes());
+    assert_eq!(cells(&mut screen).len(), 2);
+    screen.process_bytes(b"\r\n\x1b[?2027h");
+    screen.process_bytes("🇵🇱🇫🇷".as_bytes());
+    assert_eq!(
+        &cells(&mut screen)[2..],
+        &[(1, 0, "🇵🇱".into(), 2), (1, 2, "🇫🇷".into(), 2)]
+    );
     let mut disabled = screen.with_grapheme_clustering(false);
     disabled.process_bytes(b"\x1b[?2027h\x1bc\x1b[?2027$p");
     assert_eq!(disabled.drain_responses(), [b"\x1b[?2027;2$y".to_vec()]);
@@ -120,12 +145,18 @@ fn grapheme_default_survives_resets_and_child_can_toggle_it() {
 
 #[test]
 fn unicode_width_tui_placement() {
+    for &kind in CLUSTER_ENGINES {
+        check_placement(kind);
+    }
+}
+
+fn check_placement(kind: TerminalEngineKind) {
     use unicode_width::UnicodeWidthStr;
     for enabled in [false, true] {
         for &(name, text) in CASES {
             let width = text.width();
-            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 4, 40, 0)
-                .with_grapheme_clustering(enabled);
+            let mut screen =
+                TerminalScreen::with_engine(kind, 4, 40, 0).with_grapheme_clustering(enabled);
             // A TUI writes a label then positions its next column using unicode-width.
             screen.process_bytes(text.as_bytes());
             let printed = screen.render_snapshot().cursor_col;
@@ -137,7 +168,7 @@ fn unicode_width_tui_placement() {
             );
             assert_eq!(frame.cell(width as u16, 0).symbol, "X");
             if enabled {
-                // unicode-width 0.2 treats a lone RI as one column; Ghostty uses two
+                // unicode-width 0.2 treats a lone RI as one column; mode 2027 uses two
                 // even with clustering on. Positioning X at column one erases that RI.
                 assert_eq!(
                     usize::from(printed),
@@ -172,8 +203,10 @@ fn expected_cells(
     match (kind, enabled, case) {
         (_, true, 3 | 9) => vec![(text, 1)],
         (_, true, _) => vec![(text, 2)],
-        (TerminalEngineKind::Alacritty, _, 4) => vec![("🇯", 1), ("🇵", 1)],
-        (TerminalEngineKind::Alacritty, _, 5) => vec![(text, 1)],
+        #[cfg(feature = "terminal-ghostty")]
+        (TerminalEngineKind::Ghostty, _, _) => legacy[case].to_vec(),
+        (_, _, 4) => vec![("🇯", 1), ("🇵", 1)],
+        (_, _, 5) => vec![(text, 1)],
         _ => legacy[case].to_vec(),
     }
 }
@@ -241,4 +274,67 @@ fn check_case(
     for (_, _, text, _) in cells(&mut screen) {
         assert!(frame.cells.iter().any(|cell| cell.symbol == text));
     }
+}
+
+#[test]
+fn selectors_after_snapshot_move_and_shrink_right_edge_glyphs() {
+    for &kind in CLUSTER_ENGINES {
+        let mut screen = TerminalScreen::with_engine(kind, 4, 5, 0).with_grapheme_clustering(true);
+        screen.process_bytes("abcd❤".as_bytes());
+        assert_eq!(screen.render_snapshot().cursor_row, 0);
+        screen.take_damage();
+        screen.process_bytes("\u{fe0f}".as_bytes());
+        let snapshot = screen.render_snapshot();
+        assert_eq!(
+            (snapshot.cursor_row, snapshot.cursor_col),
+            (1, 2),
+            "{kind:?}"
+        );
+        assert!(snapshot.text.contains("❤\u{fe0f}"), "{kind:?}");
+        match screen.take_damage() {
+            TerminalDamage::Rows(rows) => {
+                assert!(rows.iter().any(|r| r.row == 0 && r.right == 4));
+                assert!(
+                    rows.iter()
+                        .any(|r| r.row == 1 && r.left == 0 && r.right >= 1)
+                );
+            }
+            TerminalDamage::Full => {}
+            TerminalDamage::None => panic!("missing damage for {kind:?}"),
+        }
+        screen.process_bytes("x⚡".as_bytes());
+        assert!(screen.render_snapshot().text.contains('⚡'));
+        screen.process_bytes("\u{fe0e}X".as_bytes());
+        let frame = screen.capture_frame();
+        assert_eq!(frame.cell(3, 1).symbol, "⚡\u{fe0e}", "{kind:?}");
+        assert_eq!(frame.cell(4, 1).symbol, "X", "{kind:?}");
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn clusters_stay_intact_through_history_and_replay() {
+    let new = || {
+        TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 8, 8)
+            .with_grapheme_clustering(true)
+    };
+    let mut screen = new();
+    screen.process_bytes("👨‍👩‍👧🇯🇵❤\u{fe0f}e\u{301}\r\nabc\r\ndef".as_bytes());
+    let saved = cells(&mut screen);
+    assert_eq!(
+        &saved[..4],
+        &[
+            (0, 0, "👨‍👩‍👧".into(), 2),
+            (0, 2, "🇯🇵".into(), 2),
+            (0, 4, "❤\u{fe0f}".into(), 2),
+            (0, 6, "e\u{301}".into(), 1),
+        ]
+    );
+    let mut restored = new();
+    restored.process_bytes(&screen.export_replay_bytes());
+    assert_eq!(cells(&mut restored), saved);
+    screen.resize(2, 1);
+    screen.reset();
+    screen.process_bytes("❤\u{fe0f}".as_bytes());
+    assert_eq!(screen.capture_frame().cell(0, 0).symbol, "�");
 }

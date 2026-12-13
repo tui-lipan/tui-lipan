@@ -181,10 +181,12 @@ struct State {
     styles: Vec<Rc<Style>>,
     accent: Option<Rc<Style>>,
     sync: bool,
+    default_grapheme_clustering: bool,
+    grapheme_clustering: bool,
 }
 
 impl State {
-    fn new(config: EngineConfig) -> Self {
+    fn new(config: EngineConfig, default_grapheme_clustering: bool) -> Self {
         let mut flags = ModeFlags::LINE_WRAP;
         flags.set(ModeFlags::SHOW_CURSOR, true);
         Self {
@@ -214,6 +216,8 @@ impl State {
             styles: Vec::new(),
             accent: None,
             sync: false,
+            default_grapheme_clustering,
+            grapheme_clustering: default_grapheme_clustering,
         }
     }
 
@@ -289,6 +293,11 @@ pub(in super::super) struct NativeEngine {
 }
 
 impl NativeEngine {
+    pub(in super::super) fn set_default_grapheme_clustering(&mut self, enabled: bool) {
+        self.state.default_grapheme_clustering = enabled;
+        self.state.grapheme_clustering = enabled;
+    }
+
     #[cfg(test)]
     pub(super) fn limit(&self) -> usize {
         self.state.config.scrollback
@@ -345,14 +354,16 @@ impl TerminalEngine for NativeEngine {
     fn new(config: EngineConfig) -> Self {
         Self {
             parser: Parser::new(),
-            state: State::new(config),
+            state: State::new(config, false),
             held: Vec::new(),
             painted_cursor: Some(GridPoint { line: 0, column: 0 }),
         }
     }
     fn reset(&mut self) {
         let geometry = self.state.geometry;
+        let default = self.state.default_grapheme_clustering;
         *self = Self::new(self.state.config);
+        self.set_default_grapheme_clustering(default);
         self.state.geometry = geometry;
     }
     fn set_default_cursor_style(&mut self, style: EngineCursorStyle) -> bool {

@@ -58,6 +58,7 @@ impl State {
                 }
             }
             2026 => self.sync = on,
+            2027 => self.grapheme_clustering = on,
             _ => {}
         }
     }
@@ -78,6 +79,7 @@ impl State {
             ),
             47 | 1047 | 1049 => Some(self.alt()),
             2026 => Some(self.sync),
+            2027 => Some(self.grapheme_clustering),
             _ => private_flag(code).map(|flag| self.flags.contains(flag)),
         }
     }
@@ -232,7 +234,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             (b"", b'c') => {
                 self.flush();
                 let s = &mut *self.state;
-                let mut fresh = State::new(s.config);
+                let mut fresh = State::new(s.config, s.default_grapheme_clustering);
                 fresh.geometry = s.geometry;
                 fresh.palette = s.palette;
                 // The outer screen retains the last reported title on RIS.

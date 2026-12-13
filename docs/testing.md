@@ -1006,7 +1006,8 @@ Ghostty defect against the golden uses `[[known_defects]]` with `engine = "ghost
 --all-features --lib` runs the library's own tests on Ghostty; tests that pin documented
 Alacritty-only behavior skip themselves with a reason.
 
-The Ghostty mode 2027 (grapheme clustering) checks run through `TerminalScreen` reads:
+The Ghostty and Native mode 2027 (grapheme clustering) checks run through
+`TerminalScreen` reads:
 `cargo test --all-features --lib screen::graphemes -- --nocapture --test-threads=1`.
 They cover cluster text, cell widths, cursor positions, wrapping, byte-at-a-time
 input, reset defaults, and `unicode-width`-based placement with clustering off and on.
