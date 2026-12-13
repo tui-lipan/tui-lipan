@@ -476,7 +476,7 @@ impl Buffer {
         self.content.fill_with(Cell::default);
     }
 
-    pub(super) fn reset_graphics(&mut self) {
+    pub(crate) fn reset_graphics(&mut self) {
         for row in &mut self.graphics {
             row.clear();
         }
@@ -485,7 +485,14 @@ impl Buffer {
     /// Initialize the remaining full rows except the interior that a
     /// bordered frame is about to replace. Fill across row boundaries.
     pub(super) fn fill_outside(&mut self, first: u16, interior: Rect, style: Style) {
-        self.fill_remaining(first, interior, || Cell::styled_ascii(b' ', style));
+        // Most viewport fills set just the background. Keep the other
+        // channels constant across the hot loop, as in reset_outside.
+        if style.fg.is_none() && style.underline_color.is_none() && style.add_modifier.is_empty() {
+            let bg = style.bg.unwrap_or(Color::Reset);
+            self.fill_remaining(first, interior, || Cell { bg, ..Cell::EMPTY });
+        } else {
+            self.fill_remaining(first, interior, || Cell::styled_ascii(b' ', style));
+        }
     }
 
     pub(super) fn reset_outside(&mut self, interior: Rect) {

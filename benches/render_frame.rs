@@ -62,7 +62,7 @@ fn present<C: Component>(app: &mut HostedApp<C>) {
     app.presented(generation, PresentOutcome::Presented);
 }
 
-fn hosted(all: bool) -> impl FnMut() {
+fn hosted(all: bool, background: ScreenBackground) -> impl FnMut() {
     let mut profile = HostProfile::new(
         WIDTH,
         HEIGHT,
@@ -72,7 +72,14 @@ fn hosted(all: bool) -> impl FnMut() {
         },
     );
     profile.clock = ClockMode::Controlled;
-    let mut app = HostedApp::new(App::new(), Screen::new(all), (), profile, ()).unwrap();
+    let mut app = HostedApp::new(
+        App::new().background(background),
+        Screen::new(all),
+        (),
+        profile,
+        (),
+    )
+    .unwrap();
     present(&mut app);
     move || {
         app.advance_clock(Duration::from_millis(16));
@@ -154,8 +161,12 @@ fn screen() -> TestBackend<Screen> {
 }
 
 fn bench(c: &mut criterion::Criterion) {
-    for (name, all) in [("hosted/change_row", false), ("hosted/change_all", true)] {
-        let mut step = hosted(all);
+    for (name, all, background) in [
+        ("hosted/change_row", false, ScreenBackground::Transparent),
+        ("hosted/change_all", true, ScreenBackground::Transparent),
+        ("hosted/change_row_themed", false, ScreenBackground::Theme),
+    ] {
+        let mut step = hosted(all, background);
         c.bench_function(name, |b| b.iter(&mut step));
     }
     #[cfg(feature = "terminal")]

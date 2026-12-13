@@ -173,8 +173,10 @@ impl<B: Backend> Terminal<B> {
 
     pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Frame<'_>)) -> io::Result<&Buffer> {
         let cursor = {
-            let mut frame = self.get_frame();
+            let mut frame = Frame::recycled(&mut self.scratch);
             paint(&mut frame);
+            // Even a cursor-only draw must present a fresh grid.
+            frame.buffer_mut();
             frame.cursor_position()
         };
         self.present(cursor)?;
@@ -221,7 +223,9 @@ impl<B: Backend> Terminal<B> {
         }
         self.valid = true;
         std::mem::swap(&mut self.scratch, Rc::make_mut(&mut self.previous));
-        self.scratch.reset();
+        // Release protocol payloads now. The next paint initializes the
+        // cells it uses, whether a full draw, a patch or a scroll copy.
+        self.scratch.reset_graphics();
         #[cfg(test)]
         {
             self.patched = false;

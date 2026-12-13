@@ -1131,6 +1131,31 @@ fn one_changed_row_matches_a_full_paint() {
 }
 
 #[test]
+fn successive_patches_restore_the_screen_background_after_a_wide_glyph() {
+    let mut harness = build(PaneCfg::new(), SETUP);
+    harness.runner.screen_background =
+        crate::ScreenBackground::Custom(Style::new().bg(Color::Blue).fg(Color::Yellow).bold());
+    let (retained, _) = full_paint(&harness.runner, &mut harness.term);
+    harness.runner.presentation.frame = Some(retained.clone().into());
+    harness.retained = retained;
+    for text in ["\r\x1b[31m界old", "\r\x1b[0m\x1b[Kx", "\r\x1b[K"] {
+        harness.screen.borrow_mut().process_bytes(text.as_bytes());
+        assert_harness_patch_matches_full_paint(&mut harness);
+
+        // A pre-cleared grid takes the ordinary style overlay path, independent
+        // of both the patch fill and the full draw's deferred initialization.
+        let mut clean = Buffer::empty(frame_area());
+        let _scope = crate::widgets::presentation::PresentationScope::suspend();
+        harness
+            .runner
+            .with_render_context(&StdCell::new(None), |ctx| {
+                render(&mut crate::render::Frame::new(&mut clean), ctx);
+            });
+        assert_same(&harness.retained, &clean, "pre-cleared grid");
+    }
+}
+
+#[test]
 fn several_writes_coalescing_into_one_row_match_a_full_paint() {
     assert_patch_matches_full_paint(PaneCfg::new(), SETUP, b"\rone\rtwo\rthree");
 }

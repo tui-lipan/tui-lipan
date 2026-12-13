@@ -30,11 +30,16 @@ impl<'a> Frame<'a> {
         }
     }
 
+    /// A hosted full paint can use uniform runs when exchanging the grids.
+    pub(crate) fn fresh(buffer: &'a mut Buffer) -> Self {
+        buffer.track_uniform_rows();
+        Self::recycled(buffer)
+    }
+
     /// Begin a full repaint of recycled storage. A first opaque fill can
     /// initialize the cells itself. Finish through `buffer_mut` even for an
     /// empty tree so the reset takes effect before presenting the buffer.
-    pub(crate) fn fresh(buffer: &'a mut Buffer) -> Self {
-        buffer.track_uniform_rows();
+    pub(crate) fn recycled(buffer: &'a mut Buffer) -> Self {
         Self {
             background: Background::PendingReset,
             ..Self::new(buffer)
@@ -58,6 +63,17 @@ impl<'a> Frame<'a> {
         }
         self.background = Background::Painted;
         self.buffer
+    }
+
+    /// On a fresh frame, initialize cells directly in the screen style.
+    /// A seeded frame still needs to preserve existing glyphs and attributes.
+    pub(super) fn set_screen_background(&mut self, style: Style) {
+        let area = self.area();
+        if matches!(self.background, Background::PendingReset) {
+            self.fill_blank(area, style);
+        } else {
+            self.buffer_mut().set_style(area, style);
+        }
     }
 
     /// For painters confined to the rows of `area`. Materialize a prefix
@@ -146,7 +162,7 @@ impl<'a> Frame<'a> {
 
     /// Nested containers can request the same opaque fill. Only reuse cells
     /// painted in this pass, with the entire resolved style unchanged.
-    pub(super) fn fill_blank(&mut self, area: Rect, style: Style) {
+    pub(crate) fn fill_blank(&mut self, area: Rect, style: Style) {
         if let Background::Blank(outer, previous) = self.background
             && previous == style
             && outer.intersection(area) == area

@@ -607,8 +607,8 @@ pub(super) fn patch_area(
 
 /// Paint `area` and send what changed.
 ///
-/// Paint with the viewport's usual geometry, clearing only the destination.
-/// Keep scratch blank for the next draw, even when output fails.
+/// Only the destination is initialized. Both native and hosted scratch
+/// can hold stale cells from previous full draws or other patches.
 fn paint_and_send(
     terminal: &mut impl PatchTarget,
     ctx: &RenderContext<'_>,
@@ -622,17 +622,12 @@ fn paint_and_send(
 
     let splits = {
         let mut frame = terminal.scratch_frame();
-        // Unpainted cells must match a fresh draw, including the space after
-        // a glyph that used to occupy two columns.
-        frame.buffer_mut().clear(area);
-        // Then the opt-in root background, which `render` paints first and `render_regions` does
-        // not, because a region repaint has no root of its own to fill.
-        if let Some(background) = crate::render::common::current_render_screen_background() {
-            frame.render_widget(
-                crate::render::primitives::Block::default().style(background),
-                area,
-            );
-        }
+        // A region has no root fill of its own. Erase old glyphs and
+        // supply the viewport background in the same pass.
+        frame.fill_blank(
+            area,
+            crate::render::common::current_render_screen_background().unwrap_or_default(),
+        );
         render_regions(
             &mut frame,
             ctx,
@@ -649,14 +644,15 @@ fn paint_and_send(
     };
 
     if !splits {
-        // Record each accepted patch before clearing the scratch cells it borrows.
         // On output failure the terminal invalidates and clears the whole scratch buffer.
         let painted = terminal.send_patch(area)?;
         if let Some(snapshot) = snapshot {
             snapshot.patch_area(painted, area);
         }
     }
-    terminal.scratch_frame().buffer_mut().clear(area);
+    // Protocol payloads can be large. Release them as soon as the patch
+    // has been sent, without visiting the logical cells a second time.
+    terminal.scratch_frame().buffer_mut().reset_graphics();
     Ok(!splits)
 }
 
