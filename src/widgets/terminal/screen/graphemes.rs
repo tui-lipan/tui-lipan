@@ -338,3 +338,114 @@ fn clusters_stay_intact_through_history_and_replay() {
     screen.process_bytes("❤\u{fe0f}".as_bytes());
     assert_eq!(screen.capture_frame().cell(0, 0).symbol, "�");
 }
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn replay_preserves_mixed_cluster_widths_and_active_mode() {
+    for default in [false, true] {
+        for active in [false, true] {
+            let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 28, 12);
+            let mut original = new().with_grapheme_clustering(default);
+            let mixed = "\x1b[?2027l❤️👩‍💻🇯🇵\x1b[?2027h🇯🇵❤️👩‍💻⚡︎1️⃣\x1b[?2027l❤️";
+            original.process_bytes(mixed.as_bytes());
+            original.process_bytes(b"\r\nnext\r\nlast\x1b[?1049h");
+            original.process_bytes(mixed.as_bytes());
+            // The first flag stays in two scalar cells when the application
+            // switches modes immediately before printing the second.
+            assert_eq!(
+                &cells(&mut original)[3..6],
+                &[
+                    (0, 5, "🇯".into(), 1),
+                    (0, 6, "🇵".into(), 1),
+                    (0, 7, "🇯🇵".into(), 2),
+                ]
+            );
+            if active {
+                original.process_bytes(b"\x1b[?2027h");
+            }
+            let mut restored = new();
+            for byte in original.export_replay_bytes() {
+                restored.process_bytes(&[byte]);
+            }
+            for alt in [true, false] {
+                assert_eq!(
+                    cells(&mut restored),
+                    cells(&mut original),
+                    "default={default}, active={active}, alt={alt}"
+                );
+                restored.process_bytes(b"\x1b[?2027$p");
+                let status = if active { 1 } else { 2 };
+                assert_eq!(
+                    restored.drain_responses(),
+                    [format!("\x1b[?2027;{status}$y").into_bytes()]
+                );
+                for screen in [&mut original, &mut restored] {
+                    screen.process_bytes(b"\x1b[?1049l");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn one_column_reflow_replaces_the_whole_cluster_and_preserves_vs15_text() {
+    let new = |cols| {
+        TerminalScreen::with_engine(TerminalEngineKind::Native, 4, cols, 20)
+            .with_grapheme_clustering(true)
+    };
+    for (glyph, expected) in [
+        ("🇯🇵", "�"),
+        ("👩‍💻", "�"),
+        ("👍🏽", "�"),
+        ("⚡\u{fe0e}", "⚡\u{fe0e}"),
+    ] {
+        let mut source = new(8);
+        source.process_bytes(glyph.as_bytes());
+        source.resize(4, 1);
+        assert_eq!(source.text_lines(0, 1), [expected], "{glyph}");
+        let mut restored = new(1);
+        for byte in source.export_replay_bytes() {
+            restored.process_bytes(&[byte]);
+        }
+        assert_eq!(cells(&mut restored), cells(&mut source), "{glyph}");
+    }
+}
+
+#[test]
+fn widening_in_insert_mode_overwrites_at_the_wrap_destination() {
+    for &kind in CLUSTER_ENGINES {
+        for glyph in ["❤️", "☝🏻"] {
+            let mut screen =
+                TerminalScreen::with_engine(kind, 2, 5, 0).with_grapheme_clustering(true);
+            screen.process_bytes(b"\x1b[2;1HABCDE\x1b[1;5H\x1b[4h");
+            screen.process_bytes(glyph.as_bytes());
+            assert_eq!(
+                screen.text_lines(0, 2),
+                ["    ".to_owned(), format!("{glyph}CDE")],
+                "{kind:?}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn replay_preserves_text_presentation_reflowed_to_the_last_column() {
+    for suffix in ["", "X"] {
+        let new = |cols| TerminalScreen::with_engine(TerminalEngineKind::Native, 4, cols, 20);
+        let mut original = new(8);
+        original
+            .process_bytes(format!("\x1b[?2027hABC\x1b[31m⚡\u{fe0e}\x1b[m{suffix}").as_bytes());
+        original.resize(4, 4);
+        let mut restored = new(4);
+        for byte in original.export_replay_bytes() {
+            restored.process_bytes(&[byte]);
+        }
+        assert_eq!(cells(&mut restored), cells(&mut original));
+        assert_eq!(
+            restored.render_snapshot().color_lines,
+            original.render_snapshot().color_lines
+        );
+    }
+}

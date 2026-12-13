@@ -240,13 +240,13 @@ impl State {
 
     #[inline]
     pub(super) fn put(&mut self, mut c: char) {
-        self.last = Some(c);
+        let previous = self.last.replace(c);
         let mut width = if c.is_ascii() {
             1
         } else {
             let Some(mut w) = c.width() else { return };
             if self.grapheme_clustering {
-                if self.extend_cluster(c) || w == 0 {
+                if self.extend_cluster(c, previous) || w == 0 {
                     return;
                 }
                 // A regional indicator begins a two-column flag, even
