@@ -25,6 +25,15 @@ impl State {
     }
 
     pub(super) fn scroll(&mut self, top: usize, bottom: usize, n: usize, up: bool) {
+        if up && top < bottom && n != 0 && bottom < self.screen.grid.rows {
+            // The old bottom row is moving away from its continuation
+            // below the region. Autowrap instead creates a new continuation.
+            self.screen.grid.detach_wrap_before(bottom);
+        }
+        self.move_rows(top, bottom, n, up);
+    }
+
+    fn move_rows(&mut self, top: usize, bottom: usize, n: usize, up: bool) {
         if top >= bottom || n == 0 {
             return;
         }
@@ -41,7 +50,7 @@ impl State {
         }
         // A full upward scroll keeps adjacent rows together in history.
         // Other scrolls detach the region from the row immediately above.
-        let detached = (top != 0 || !up) && grid.repair_wrap_padding(top);
+        let detached = (top != 0 || !up) && grid.detach_wrap_before(top);
         self.step.grid_mutated = true;
         if top == 0 || grid.offset != 0 {
             self.damage.mark_full();
@@ -106,7 +115,11 @@ impl State {
             if at_margin {
                 self.damage(y, x, x);
             }
-            self.index(true);
+            if y + 1 == self.bottom && at_margin {
+                self.move_rows(self.top, self.bottom, 1, true);
+            } else {
+                self.index(true);
+            }
         }
     }
 
