@@ -480,7 +480,7 @@ impl Reflow {
             && self.pending.is_empty()
             && self.current.is_empty()
             && !(rows.len() == 1 && usize::from(rows[0].used) <= self.cols)
-            && !self.marks.last().is_some_and(|m| m.0 < end)
+            && self.marks.last().is_none_or(|m| m.0 >= end)
             && !(first < self.viewport && self.viewport < end)
         {
             if first == self.viewport {
