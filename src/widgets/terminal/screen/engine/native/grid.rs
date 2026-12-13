@@ -242,41 +242,55 @@ impl Record {
         let wide = CellAttrs::WIDE_CHAR.bits();
         let spacer = CellAttrs::WIDE_CHAR_SPACER.bits();
         let width = wide | spacer | CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
-        let mut continuation = false;
-        for (x, cell) in cells.iter().enumerate() {
-            let mut flags = cell.flags;
-            if continuation {
-                self.text.push(CONTINUATION);
-                flags &= !spacer;
-                continuation = false;
-            } else {
-                self.text.push(cell.c);
-                if flags & width == wide
-                    && cells
-                        .get(x + 1)
-                        .is_some_and(|next| next.c == ' ' && next.flags & width == spacer)
-                {
-                    flags &= !wide;
-                    continuation = true;
-                }
-            }
-            if flags == 0 && cell.style.is_none() {
-                continue;
-            }
-            if let Some(last) = self.runs.last_mut()
-                && usize::from(last.end) == x
-                && last.flags == flags
-                && last.style.as_ref().map(Rc::as_ptr) == cell.style.as_ref().map(Rc::as_ptr)
+        // Copy ordinary spans in one pass per style, including accented
+        // text. Only a wide pair needs separate flags for its two cells.
+        let mut start = 0;
+        while start < used {
+            let first = &cells[start];
+            if first.flags & width == wide
+                && let Some(next) = cells.get(start + 1)
+                && next.c == ' '
+                && next.flags & width == spacer
             {
-                last.end += 1;
+                self.text.push(first.c);
+                self.text.push(CONTINUATION);
+                self.push_run(start, start + 1, first.flags & !wide, &first.style);
+                self.push_run(start + 1, start + 2, next.flags & !spacer, &next.style);
+                start += 2;
             } else {
-                self.runs.push(Run {
-                    start: x as u16,
-                    end: (x + 1) as u16,
-                    flags,
-                    style: cell.style.clone(),
-                });
+                let style = first.style.as_ref().map(Rc::as_ptr);
+                let end = cells[start + 1..]
+                    .iter()
+                    .position(|cell| {
+                        cell.flags != first.flags || cell.style.as_ref().map(Rc::as_ptr) != style
+                    })
+                    .map_or(used, |n| start + 1 + n);
+                self.text
+                    .extend(cells[start..end].iter().map(|cell| cell.c));
+                self.push_run(start, end, first.flags, &first.style);
+                start = end;
             }
+        }
+    }
+
+    #[inline]
+    fn push_run(&mut self, start: usize, end: usize, flags: u16, style: &Option<Rc<Style>>) {
+        if flags == 0 && style.is_none() {
+            return;
+        }
+        if let Some(last) = self.runs.last_mut()
+            && usize::from(last.end) == start
+            && last.flags == flags
+            && last.style.as_ref().map(Rc::as_ptr) == style.as_ref().map(Rc::as_ptr)
+        {
+            last.end = end as u16;
+        } else {
+            self.runs.push(Run {
+                start: start as u16,
+                end: end as u16,
+                flags,
+                style: style.clone(),
+            });
         }
     }
 
