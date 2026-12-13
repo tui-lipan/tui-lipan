@@ -288,6 +288,18 @@ fn xtgettcap_reply(upper_hex_key: &[u8]) -> Option<&'static [u8]> {
         b"5463" => Some(b"\x1bP1+r5463\x1b\\"),
         // Su (boolean)
         b"5375" => Some(b"\x1bP1+r5375\x1b\\"),
+        // AX (boolean)
+        b"4158" => Some(b"\x1bP1+r4158\x1b\\"),
+        // XT (boolean)
+        b"5854" => Some(b"\x1bP1+r5854\x1b\\"),
+        // fullkbd (boolean)
+        b"66756C6C6B6264" => Some(b"\x1bP1+r66756C6C6B6264\x1b\\"),
+        // am (boolean)
+        b"616D" => Some(b"\x1bP1+r616D\x1b\\"),
+        // bce (boolean)
+        b"626365" => Some(b"\x1bP1+r626365\x1b\\"),
+        // xenl (boolean)
+        b"78656E6C" => Some(b"\x1bP1+r78656E6C\x1b\\"),
         // colors = "256"
         b"636F6C6F7273" => Some(b"\x1bP1+r636F6C6F7273=323536\x1b\\"),
         // Co = "256"
@@ -298,6 +310,14 @@ fn xtgettcap_reply(upper_hex_key: &[u8]) -> Option<&'static [u8]> {
         b"536574756C63" => Some(
             b"\x1bP1+r536574756C63=5C455B35383A323A3A257031257B36353533367D252F25643A257031257B3235367D252F257B3235357D252625643A257031257B3235357D25262564253B6D\x1b\\",
         ),
+        // setrgbf = "\E[38:2:%p1%d:%p2%d:%p3%dm"
+        b"73657472676266" => {
+            Some(b"\x1bP1+r73657472676266=5C455B33383A323A25703125643A25703225643A25703325646D\x1b\\")
+        }
+        // setrgbb = "\E[48:2:%p1%d:%p2%d:%p3%dm"
+        b"73657472676262" => {
+            Some(b"\x1bP1+r73657472676262=5C455B34383A323A25703125643A25703225643A25703325646D\x1b\\")
+        }
         // Ss = "\E[%p1%d q"
         b"5373" => Some(b"\x1bP1+r5373=5C455B25703125642071\x1b\\"),
         // Se = "\x1b[0 q"
@@ -308,6 +328,56 @@ fn xtgettcap_reply(upper_hex_key: &[u8]) -> Option<&'static [u8]> {
         b"53796E63" => Some(
             b"\x1bP1+r53796E63=5C455B3F32303236253F257031257B317D252D25746C256568253B\x1b\\",
         ),
+        // E3 = "\x1b[3J"
+        b"4533" => Some(b"\x1bP1+r4533=1B5B334A\x1b\\"),
+        // BE = "\x1b[?2004h"
+        b"4245" => Some(b"\x1bP1+r4245=1B5B3F3230303468\x1b\\"),
+        // BD = "\x1b[?2004l"
+        b"4244" => Some(b"\x1bP1+r4244=1B5B3F323030346C\x1b\\"),
+        // PS = "\x1b[200~"
+        b"5053" => Some(b"\x1bP1+r5053=1B5B3230307E\x1b\\"),
+        // PE = "\x1b[201~"
+        b"5045" => Some(b"\x1bP1+r5045=1B5B3230317E\x1b\\"),
+        // fe = "\x1b[?1004h"
+        b"6665" => Some(b"\x1bP1+r6665=1B5B3F3130303468\x1b\\"),
+        // fd = "\x1b[?1004l"
+        b"6664" => Some(b"\x1bP1+r6664=1B5B3F313030346C\x1b\\"),
+        // kxIN = "\x1b[I"
+        b"6B78494E" => Some(b"\x1bP1+r6B78494E=1B5B49\x1b\\"),
+        // kxOUT = "\x1b[O"
+        b"6B784F5554" => Some(b"\x1bP1+r6B784F5554=1B5B4F\x1b\\"),
+        // XM = "\E[?1006;1000%?%p1%{1}%=%th%el%;"
+        b"584D" => Some(
+            b"\x1bP1+r584D=5C455B3F313030363B31303030253F257031257B317D253D25746825656C253B\x1b\\",
+        ),
+        // xm = "\E[<%i%p3%d;%p1%d;%p2%d;%?%p4%tM%em%;"
+        b"786D" => Some(
+            b"\x1bP1+r786D=5C455B3C256925703325643B25703125643B25703225643B253F25703425744D25656D253B\x1b\\",
+        ),
+        // sitm = "\x1b[3m"
+        b"7369746D" => Some(b"\x1bP1+r7369746D=1B5B336D\x1b\\"),
+        // ritm = "\x1b[23m"
+        b"7269746D" => Some(b"\x1bP1+r7269746D=1B5B32336D\x1b\\"),
+        // smxx = "\x1b[9m"
+        b"736D7878" => Some(b"\x1bP1+r736D7878=1B5B396D\x1b\\"),
+        // rmxx = "\x1b[29m"
+        b"726D7878" => Some(b"\x1bP1+r726D7878=1B5B32396D\x1b\\"),
+        // smcup = "\x1b[?1049h"
+        b"736D637570" => Some(b"\x1bP1+r736D637570=1B5B3F3130343968\x1b\\"),
+        // rmcup = "\x1b[?1049l"
+        b"726D637570" => Some(b"\x1bP1+r726D637570=1B5B3F313034396C\x1b\\"),
+        // u6 = "\E[%i%d;%dR"
+        b"7536" => Some(b"\x1bP1+r7536=5C455B256925643B256452\x1b\\"),
+        // u7 = "\x1b[6n"
+        b"7537" => Some(b"\x1bP1+r7537=1B5B366E\x1b\\"),
+        // u8 = "\E[?%[;0123456789]c"
+        b"7538" => Some(b"\x1bP1+r7538=5C455B3F255B3B303132333435363738395D63\x1b\\"),
+        // u9 = "\x1b[c"
+        b"7539" => Some(b"\x1bP1+r7539=1B5B63\x1b\\"),
+        // RV = "\x1b[>c"
+        b"5256" => Some(b"\x1bP1+r5256=1B5B3E63\x1b\\"),
+        // XR = "\x1b[>0q"
+        b"5852" => Some(b"\x1bP1+r5852=1B5B3E3071\x1b\\"),
         _ => None,
     }
 }
