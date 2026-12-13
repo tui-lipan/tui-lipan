@@ -71,7 +71,7 @@ pub(crate) fn draw_cells<'a>(
             #[cfg(not(unix))]
             move_to(out, x, y)?;
             #[cfg(unix)]
-            move_to(out, x, y)?;
+            move_to(out, x, y, if after_wide { None } else { next })?;
         }
         if modifiers != cell.modifier {
             set_modifiers(out, modifiers, cell.modifier)?;
@@ -130,7 +130,15 @@ pub(crate) fn draw_cells<'a>(
                 n += 1;
                 current = cells.next();
             }
-            out.write_all(&bytes[..prefix + n])?;
+            let run = &bytes[..prefix + n];
+            #[cfg(unix)]
+            if n >= 8 && run[prefix] == run[prefix + 1] {
+                ansi::repeat(out, run, prefix)?;
+            } else {
+                out.write_all(run)?;
+            }
+            #[cfg(not(unix))]
+            out.write_all(run)?;
             next = Some((x.saturating_add(n as u16), y));
             after_wide = false;
             continue;
