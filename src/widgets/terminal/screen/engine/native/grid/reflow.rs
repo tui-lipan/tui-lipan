@@ -2,8 +2,8 @@
 //! that still fit and do not belong to a wrapped line move as-is. Rows
 //! without anchors are split and joined as UTF-8 text with style spans,
 //! and a split row that differs from a recent output row in a few columns
-//! shares its base like a scrolled row does. ASCII text needs no column
-//! table, so plain history moves as byte slices. The queue stays bounded
+//! shares its base like a scrolled row does. A byte offset advances with
+//! each output row, including when a single source row wraps many times. The queue stays bounded
 //! even when a wide history shrinks to one column.
 use std::rc::Rc;
 
@@ -27,14 +27,24 @@ struct Span {
     style: Option<Rc<Style>>,
 }
 
-// The unread tail of a logical line, one scalar per column. ASCII columns
-// take one byte each, so only multibyte scalars record a position.
+// A saved record stores one scalar per terminal column (including
+// spacers). Walk the UTF-8 once in output order without an offset table.
 #[derive(Default)]
 struct Pending {
     text: String,
-    // Each multibyte scalar's column and the extra bytes up to its end.
-    multibyte: Vec<(usize, usize)>,
+    cols: usize,
     spans: Vec<Span>,
+}
+
+// Return the byte offset after at most n scalars. Each step consumes at
+// least one byte, so an ASCII prefix can be copied without decoding.
+fn boundary(text: &str, n: usize) -> usize {
+    if n >= text.len() || text.as_bytes()[..n].is_ascii() {
+        return n.min(text.len());
+    }
+    let mut chars = text.chars();
+    let _ = chars.nth(n - 1);
+    text.len() - chars.as_str().len()
 }
 
 impl Pending {
@@ -42,32 +52,8 @@ impl Pending {
         self.text.is_empty()
     }
 
-    fn extra(&self) -> usize {
-        self.multibyte.last().map_or(0, |m| m.1)
-    }
-
     fn len(&self) -> usize {
-        self.text.len() - self.extra()
-    }
-
-    fn byte(&self, col: usize) -> usize {
-        let i = self.multibyte.partition_point(|m| m.0 < col);
-        col + i.checked_sub(1).map_or(0, |i| self.multibyte[i].1)
-    }
-
-    // Append `text`; `ascii` skips the scan for multibyte scalars.
-    fn push(&mut self, text: &str, ascii: bool) {
-        if !ascii && !text.is_ascii() {
-            let (mut col, mut extra) = (self.len(), self.extra());
-            for c in text.chars() {
-                if c.len_utf8() > 1 {
-                    extra += c.len_utf8() - 1;
-                    self.multibyte.push((col, extra));
-                }
-                col += 1;
-            }
-        }
-        self.text.push_str(text);
+        self.cols
     }
 
     // Append the first `cols` scalars of `text` with `edits` applied. Edit
@@ -81,14 +67,11 @@ impl Pending {
         };
         let text = if count <= cols {
             text
-        } else if ascii {
-            &text[..cols]
         } else {
-            text.char_indices()
-                .nth(cols)
-                .map_or(text, |(end, _)| &text[..end])
+            &text[..boundary(text, cols)]
         };
         let taken = count.min(cols);
+        self.cols += taken;
         // `from` is the byte where column `col` of `text` starts.
         let (mut from, mut col) = (0, 0);
         for (&x, &c) in edits.iter().flat_map(|e| e.columns.iter().zip(&e.chars)) {
@@ -99,34 +82,29 @@ impl Pending {
             let at = if ascii {
                 x
             } else {
-                from + text[from..]
-                    .char_indices()
-                    .nth(x - col)
-                    .map_or(0, |(i, _)| i)
+                from + boundary(&text[from..], x - col)
             };
-            self.push(&text[from..at], ascii);
-            self.push(c.encode_utf8(&mut [0; 4]), c.is_ascii());
+            self.text.push_str(&text[from..at]);
+            self.text.push(c);
             from = at + text[at..].chars().next().map_or(0, char::len_utf8);
             col = x + 1;
         }
-        self.push(&text[from..], ascii);
+        self.text.push_str(&text[from..]);
     }
 
     // Pad with blanks or cut to `cols` columns.
     fn resize(&mut self, cols: usize) {
-        let len = self.len();
-        if cols < len {
-            self.text.truncate(self.byte(cols));
-            let keep = self.multibyte.partition_point(|m| m.0 < cols);
-            self.multibyte.truncate(keep);
+        if cols < self.cols {
+            self.text.truncate(boundary(&self.text, cols));
         } else {
-            self.text.extend(std::iter::repeat_n(' ', cols - len));
+            self.text.extend(std::iter::repeat_n(' ', cols - self.cols));
         }
+        self.cols = cols;
     }
 
     fn clear(&mut self) {
         self.text.clear();
-        self.multibyte.clear();
+        self.cols = 0;
         self.spans.clear();
     }
 
@@ -159,18 +137,12 @@ impl Pending {
     }
 
     // Forget the first `read` columns.
-    fn consume(&mut self, read: usize) {
+    fn consume(&mut self, read: usize, bytes: usize) {
         if read == 0 {
             return;
         }
-        let bytes = self.byte(read);
         self.text.drain(..bytes);
-        let first = self.multibyte.partition_point(|m| m.0 < read);
-        self.multibyte.drain(..first);
-        for m in &mut self.multibyte {
-            m.0 -= read;
-            m.1 -= bytes - read;
-        }
+        self.cols -= read;
         self.spans.retain_mut(|s| {
             s.start = s.start.saturating_sub(read);
             s.end = s.end.saturating_sub(read);
@@ -311,22 +283,23 @@ impl Reflow {
         }
 
         let mut read = 0;
+        let mut bytes = 0;
         while self.pending.len() - read >= self.cols {
             let last = read + self.cols - 1;
             if self.cols > 1 && self.pending.flags_at(last) & CellAttrs::WIDE_CHAR.bits() != 0 {
-                self.emit(read, last, true, true);
+                bytes = self.emit(bytes, read, last, true, true);
                 read = last;
             } else if self.pending.len() - read > self.cols {
-                self.emit(read, read + self.cols, false, true);
+                bytes = self.emit(bytes, read, read + self.cols, false, true);
                 read += self.cols;
             } else {
                 break;
             }
         }
         if row.wrapped {
-            self.pending.consume(read);
+            self.pending.consume(read, bytes);
         } else {
-            self.emit(read, self.pending.len(), false, false);
+            self.emit(bytes, read, self.pending.len(), false, false);
             self.pending.clear();
         }
         true
@@ -334,10 +307,25 @@ impl Reflow {
 
     // Emit pending columns `start..end` as one output row, followed by a
     // leading wide spacer when a wide glyph moves to the next row.
-    fn emit(&mut self, start: usize, end: usize, spacer: bool, wrapped: bool) {
+    // Return the byte offset where the next output row starts.
+    fn emit(
+        &mut self,
+        bytes: usize,
+        start: usize,
+        end: usize,
+        spacer: bool,
+        wrapped: bool,
+    ) -> usize {
         self.text.clear();
-        self.text
-            .push_str(&self.pending.text[self.pending.byte(start)..self.pending.byte(end)]);
+        let tail = &self.pending.text[bytes..];
+        let n = if end == self.pending.len() {
+            tail.len()
+        } else if tail.len() == self.pending.len() - start {
+            end - start
+        } else {
+            boundary(tail, end - start)
+        };
+        self.text.push_str(&tail[..n]);
         self.runs.clear();
         let first = self.pending.spans.partition_point(|s| s.end <= start);
         for span in self.pending.spans[first..]
@@ -381,6 +369,7 @@ impl Reflow {
             used: used as u16,
             wrapped,
         });
+        bytes + n
     }
 
     // Refer to a recent record with the same runs that differs from the
@@ -547,7 +536,7 @@ impl Grid {
         }
         if !flow.pending.is_empty() {
             let end = flow.pending.len();
-            flow.emit(0, end, false, false);
+            flow.emit(0, 0, end, false, false);
         }
         if !flow.current.is_empty() {
             flow.flush(false);
