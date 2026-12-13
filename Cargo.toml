@@ -337,6 +337,11 @@ name = "theme_hot_reload"
 required-features = ["theme-reload"]
 
 [[bench]]
+name = "diff_view"
+harness = false
+required-features = ["diff-view"]
+
+[[bench]]
 name = "document_view_markdown"
 harness = false
 required-features = ["markdown"]
