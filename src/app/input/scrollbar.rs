@@ -240,14 +240,8 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
                 }
                 let mut inner = node.rect.inner(ta.border, ta.padding);
 
-                let logical_lines_count = if ta.value.is_empty() {
-                    1
-                } else {
-                    ta.value.split('\n').count()
-                };
-
                 let gutter_width = text_area_total_gutter_width(
-                    logical_lines_count,
+                    ta.geometry.total_logical_lines,
                     ta.line_numbers,
                     ta.min_line_number_width,
                     ta.gutter_col_width,
@@ -366,14 +360,8 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
 
                 let mut inner = node.rect.inner(ta.border, ta.padding);
 
-                let logical_lines_count = if ta.value.is_empty() {
-                    1
-                } else {
-                    ta.value.split('\n').count()
-                };
-
                 let gutter_width = text_area_total_gutter_width(
-                    logical_lines_count,
+                    ta.geometry.total_logical_lines,
                     ta.line_numbers,
                     ta.min_line_number_width,
                     ta.gutter_col_width,

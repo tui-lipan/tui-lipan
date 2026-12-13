@@ -82,7 +82,6 @@ pub struct TextAreaNode {
     pub h_scroll_offset: usize,
     pub h_scroll_override: Option<usize>,
     pub visual_lines_count: usize, // Total visual lines (after wrapping)
-    pub logical_lines_count: usize,
     pub scroll_override: Option<usize>,
     pub disabled: bool,
 
@@ -316,7 +315,7 @@ impl TextAreaNode {
             h_scroll_offset: self.h_scroll_offset,
             visible_logical_lines,
             visible_visual_rows: start..end,
-            total_logical_lines: self.logical_lines_count,
+            total_logical_lines: self.geometry.total_logical_lines,
             total_visual_lines: self.geometry.total_visual_lines,
             scrollbars: crate::core::component::ScrollbarVisibility {
                 v: self.geometry.v_scrollbar_visible,
@@ -549,7 +548,16 @@ impl WidgetNode for TextAreaNode {
 
 impl From<super::TextArea> for TextAreaNode {
     fn from(value: super::TextArea) -> Self {
-        let logical_lines_count = logical_line_count(&value.value);
+        let geometry = TextAreaGeometry {
+            total_logical_lines: logical_line_count(&value.value),
+            ..Default::default()
+        };
+        Self::with_geometry(value, geometry)
+    }
+}
+
+impl TextAreaNode {
+    pub(super) fn with_geometry(value: super::TextArea, geometry: TextAreaGeometry) -> Self {
         let uncontrolled = crate::utils::text::UncontrolledTextState::reconciled(
             value.value.clone(),
             value.cursor,
@@ -609,13 +617,12 @@ impl From<super::TextArea> for TextAreaNode {
             h_scroll_offset: 0,
             h_scroll_override: None,
             visual_lines_count: 0, // Will be computed in layout
-            logical_lines_count,
             scroll_override: None,
             disabled: value.disabled,
             content_hash: 0,
             visual_cache: TextAreaVisualCache::default(),
             color_cache: TextAreaColorCache::default(),
-            geometry: TextAreaGeometry::default(),
+            geometry,
             disabled_style: value.disabled_style,
             read_only: value.read_only,
             newline_binding: value.newline_binding,
