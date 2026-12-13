@@ -222,7 +222,7 @@ fn exchange(_: &[u8]) -> Response {
 
 fn window_cell_size() -> Option<Size> {
     #[cfg(unix)]
-    if let Ok(size) = crossterm::terminal::window_size() {
+    if let Ok(size) = crate::backend::unix_input::tty::host_window_size() {
         let width = size.width.checked_div(size.columns)?;
         let height = size.height.checked_div(size.rows)?;
         if width != 0 && height != 0 {

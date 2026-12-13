@@ -1,7 +1,7 @@
 //! The terminal as the host of an app: its loop, and what reads it.
 
 use crate::backend::terminal::Terminal as NativeTerminal;
-use crossterm::{cursor::MoveTo, execute, style::Print};
+use crate::backend::terminal::control as vt;
 
 use super::terminal_services::TerminalServices;
 use super::wait::poll_timeout;
@@ -593,7 +593,7 @@ impl<C: Component> AppRunner<C> {
                 self.advance_pass(&mut pass, &mut turn);
 
                 // Fallback for missed Resize events. In fullscreen mode the
-                // loop relies on crossterm delivering a Resize event (driven by
+                // loop relies on the reader delivering a Resize event (driven by
                 // SIGWINCH) to redraw. Some compositors — e.g. a tiling WM
                 // reflowing our window after a neighbor closes — resize the PTY
                 // without that event reaching us, so the UI stays at the old
@@ -602,10 +602,9 @@ impl<C: Component> AppRunner<C> {
                 // background-reader (fullscreen) path; inline mode reads events
                 // on the main thread and relies on the presenter to detect size changes.
                 //
-                // The poll keeps its own cadence rather than the loop's. Asking the host for its
-                // size is not free - crossterm opens and closes `/dev/tty` for every answer - and
-                // this loop turns once per input event, which pointer motion alone can make
-                // hundreds of times a second. A reader that watches the size itself needs no poll.
+                // Poll on a timer to bound the number of system calls during pointer motion,
+                // which can drive hundreds of passes a second. Readers that watch the window
+                // size themselves need no extra poll.
                 let size_poll_due = platform_input.receiver().is_some()
                     && !platform_input.watches_window_size()
                     && last_size_poll.elapsed() >= SIZE_POLL_INTERVAL;
@@ -862,7 +861,8 @@ impl<C: Component> AppRunner<C> {
             .saturating_add(self.surface.inline.viewport_metrics.height);
         let row = below_viewport.min(size.height.saturating_sub(1));
 
-        execute!(terminal.backend_mut(), MoveTo(0, row), Print("\n"))?;
+        vt::move_to(terminal.backend_mut(), 0, row)?;
+        vt::send(terminal.backend_mut(), "\n")?;
         terminal.backend_mut().flush()?;
         Ok(())
     }

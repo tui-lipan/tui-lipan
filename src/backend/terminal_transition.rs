@@ -1,15 +1,7 @@
 use std::io::{self, Write};
 
-use crossterm::cursor::{Hide, Show};
-use crossterm::execute;
-use crossterm::style::Print;
-use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-};
-
-use super::native_terminal::{
-    DisableAutoWrap, DisableMouseAllMotion, EnableAutoWrap, SurfaceTerminalPolicy,
-};
+use super::native_terminal::{SurfaceTerminalPolicy, set_mouse_capture_enabled};
+use super::terminal::control as modes;
 
 /// Turns pixel reporting (DEC 1016) off and puts the host back on SGR (1006) reports.
 ///
@@ -265,11 +257,11 @@ fn rollback_applied<E: TerminalTransitionExecutor>(executor: &mut E, applied: &[
     }
 }
 
-pub(crate) struct CrosstermTransitionExecutor<W> {
+pub(crate) struct TransitionWriter<W> {
     writer: W,
 }
 
-impl<W> CrosstermTransitionExecutor<W> {
+impl<W> TransitionWriter<W> {
     pub(crate) fn new(writer: W) -> Self {
         Self { writer }
     }
@@ -280,89 +272,48 @@ impl<W> CrosstermTransitionExecutor<W> {
     }
 }
 
-// On Unix these are output commands only. Enabling crossterm's event source here would
-// also pull in a second polling and signal stack.
-#[cfg(unix)]
-pub(super) mod modes {
-    use crossterm::style::Print;
-    pub(crate) const MOUSE_ON: Print<&str> =
-        Print("\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1015h\x1b[?1006h");
-    pub(crate) const MOUSE_OFF: Print<&str> =
-        Print("\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l");
-    pub(crate) const FOCUS_ON: Print<&str> = Print("\x1b[?1004h");
-    pub(crate) const FOCUS_OFF: Print<&str> = Print("\x1b[?1004l");
-    pub(crate) const PASTE_ON: Print<&str> = Print("\x1b[?2004h");
-    pub(crate) const PASTE_OFF: Print<&str> = Print("\x1b[?2004l");
-    pub(crate) const POP_KEYBOARD: Print<&str> = Print("\x1b[<1u");
-
-    pub(crate) fn push_keyboard(flags: u8) -> Print<String> {
-        Print(format!("\x1b[>{flags}u"))
-    }
-}
-#[cfg(not(unix))]
-pub(super) mod modes {
-    pub(crate) use crossterm::event::{
-        DisableBracketedPaste as PASTE_OFF, DisableFocusChange as FOCUS_OFF,
-        DisableMouseCapture as MOUSE_OFF, EnableBracketedPaste as PASTE_ON,
-        EnableFocusChange as FOCUS_ON, EnableMouseCapture as MOUSE_ON,
-        PopKeyboardEnhancementFlags as POP_KEYBOARD,
-    };
-    use crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
-    pub(crate) fn push_keyboard(flags: u8) -> PushKeyboardEnhancementFlags {
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::from_bits_retain(flags))
-    }
-}
-
 // Kitty defaults disambiguate escapes (1) and report event types (2). Physical modifier
 // tracking adds alternate keys (4), all keys (8) and associated text (16).
 const KEYBOARD_FLAGS: u8 = 1 | 2;
 const MODIFIER_FLAGS: u8 = KEYBOARD_FLAGS | 4 | 8 | 16;
 
-impl<W: Write> TerminalTransitionExecutor for CrosstermTransitionExecutor<W> {
+impl<W: Write> TerminalTransitionExecutor for TransitionWriter<W> {
     fn execute_op(&mut self, op: TerminalOp) -> io::Result<()> {
+        let out = &mut self.writer;
         match op {
-            TerminalOp::EnableRawMode => enable_raw_mode(),
-            TerminalOp::DisableRawMode => disable_raw_mode(),
-            TerminalOp::EnterAlternateScreen => execute!(self.writer, EnterAlternateScreen),
-            TerminalOp::LeaveAlternateScreen => execute!(self.writer, LeaveAlternateScreen),
-            TerminalOp::EnableMouseCapture => execute!(self.writer, modes::MOUSE_ON),
-            TerminalOp::DisableMouseCapture => {
-                execute!(self.writer, DisableMouseAllMotion, modes::MOUSE_OFF)
-            }
-            TerminalOp::EnableBracketedPaste => execute!(self.writer, modes::PASTE_ON),
-            TerminalOp::DisableBracketedPaste => execute!(self.writer, modes::PASTE_OFF),
-            TerminalOp::EnableFocusChange => execute!(self.writer, modes::FOCUS_ON),
-            TerminalOp::DisableFocusChange => execute!(self.writer, modes::FOCUS_OFF),
-            TerminalOp::DisableAutoWrap => execute!(self.writer, DisableAutoWrap),
-            TerminalOp::EnableAutoWrap => execute!(self.writer, EnableAutoWrap),
-            TerminalOp::ShowCursor => execute!(self.writer, Show),
-            TerminalOp::HideCursor => execute!(self.writer, Hide),
-            TerminalOp::ClearScreen => execute!(self.writer, Print("\x1b[2J\x1b[H")),
+            TerminalOp::EnableRawMode => return modes::enable_raw_mode(),
+            TerminalOp::DisableRawMode => return modes::disable_raw_mode(),
+            TerminalOp::EnterAlternateScreen => modes::queue(out, modes::ENTER)?,
+            TerminalOp::LeaveAlternateScreen => modes::queue(out, modes::LEAVE)?,
+            TerminalOp::EnableMouseCapture => return set_mouse_capture_enabled(out, true),
+            TerminalOp::DisableMouseCapture => return set_mouse_capture_enabled(out, false),
+            TerminalOp::EnableBracketedPaste => modes::queue(out, modes::PASTE_ON)?,
+            TerminalOp::DisableBracketedPaste => modes::queue(out, modes::PASTE_OFF)?,
+            TerminalOp::EnableFocusChange => modes::queue(out, modes::FOCUS_ON)?,
+            TerminalOp::DisableFocusChange => modes::queue(out, modes::FOCUS_OFF)?,
+            TerminalOp::DisableAutoWrap => out.write_all(b"\x1b[?7l")?,
+            TerminalOp::EnableAutoWrap => out.write_all(b"\x1b[?7h")?,
+            TerminalOp::ShowCursor => modes::queue(out, modes::SHOW)?,
+            TerminalOp::HideCursor => modes::queue(out, modes::HIDE)?,
+            TerminalOp::ClearScreen => out.write_all(b"\x1b[2J\x1b[H")?,
             TerminalOp::PushKeyboardEnhancement => {
-                execute!(self.writer, modes::push_keyboard(KEYBOARD_FLAGS))
+                modes::queue(out, modes::push_keyboard(KEYBOARD_FLAGS))?
             }
             TerminalOp::PushModifierKeyReporting => {
-                execute!(self.writer, modes::push_keyboard(MODIFIER_FLAGS))
+                modes::queue(out, modes::push_keyboard(MODIFIER_FLAGS))?
             }
-            TerminalOp::PopKeyboardEnhancement => {
-                execute!(self.writer, modes::POP_KEYBOARD)
-            }
-            // Subscribe, then ask once (`CSI ? 996 n`) so the current scheme is known before
+            TerminalOp::PopKeyboardEnhancement => modes::queue(out, modes::POP_KEYBOARD)?,
+            // Subscribe, then ask once (CSI ? 996 n) so the current scheme is known before
             // the first change.
-            TerminalOp::EnableThemeNotifications => {
-                execute!(self.writer, Print("\x1b[?2031h\x1b[?996n"))
-            }
-            TerminalOp::DisableThemeNotifications => {
-                execute!(self.writer, Print("\x1b[?2031l"))
-            }
+            TerminalOp::EnableThemeNotifications => out.write_all(b"\x1b[?2031h\x1b[?996n")?,
+            TerminalOp::DisableThemeNotifications => out.write_all(b"\x1b[?2031l")?,
             // Named fallback handles hosts that ignore empty resets. Supporting hosts then restore
             // their configured default, and disabling mouse capture restores text on older hosts.
-            TerminalOp::ResetPointer => {
-                execute!(self.writer, Print("\x1b]22;default\x1b\\\x1b]22;\x1b\\"))
-            }
-            TerminalOp::DisablePixelMouse => execute!(self.writer, Print(PIXEL_MOUSE_OFF)),
-            TerminalOp::Flush => self.writer.flush(),
+            TerminalOp::ResetPointer => out.write_all(b"\x1b]22;default\x1b\\\x1b]22;\x1b\\")?,
+            TerminalOp::DisablePixelMouse => out.write_all(PIXEL_MOUSE_OFF.as_bytes())?,
+            TerminalOp::Flush => {}
         }
+        out.flush()
     }
 }
 
@@ -414,20 +365,27 @@ mod tests {
             command.write_ansi(&mut out).unwrap();
             out
         }
-        assert_eq!(modes::MOUSE_ON.to_string(), bytes(EnableMouseCapture));
-        assert_eq!(modes::MOUSE_OFF.to_string(), bytes(DisableMouseCapture));
-        assert_eq!(modes::FOCUS_ON.to_string(), bytes(EnableFocusChange));
-        assert_eq!(modes::FOCUS_OFF.to_string(), bytes(DisableFocusChange));
-        assert_eq!(modes::PASTE_ON.to_string(), bytes(EnableBracketedPaste));
-        assert_eq!(modes::PASTE_OFF.to_string(), bytes(DisableBracketedPaste));
         assert_eq!(
-            modes::POP_KEYBOARD.to_string(),
-            bytes(PopKeyboardEnhancementFlags)
+            modes::ENTER,
+            bytes(crossterm::terminal::EnterAlternateScreen)
         );
+        assert_eq!(
+            modes::LEAVE,
+            bytes(crossterm::terminal::LeaveAlternateScreen)
+        );
+        assert_eq!(modes::SHOW, bytes(crossterm::cursor::Show));
+        assert_eq!(modes::HIDE, bytes(crossterm::cursor::Hide));
+        assert_eq!(modes::MOUSE_ON, bytes(EnableMouseCapture));
+        assert_eq!(modes::MOUSE_OFF, bytes(DisableMouseCapture));
+        assert_eq!(modes::FOCUS_ON, bytes(EnableFocusChange));
+        assert_eq!(modes::FOCUS_OFF, bytes(DisableFocusChange));
+        assert_eq!(modes::PASTE_ON, bytes(EnableBracketedPaste));
+        assert_eq!(modes::PASTE_OFF, bytes(DisableBracketedPaste));
+        assert_eq!(modes::POP_KEYBOARD, bytes(PopKeyboardEnhancementFlags));
 
         for flags in [KEYBOARD_FLAGS, MODIFIER_FLAGS] {
             assert_eq!(
-                modes::push_keyboard(flags).to_string(),
+                modes::push_keyboard(flags),
                 bytes(PushKeyboardEnhancementFlags(
                     KeyboardEnhancementFlags::from_bits_retain(flags)
                 ))
@@ -515,7 +473,7 @@ mod tests {
 
     #[test]
     fn pointer_reset_includes_a_named_default_for_hosts_without_empty_reset() {
-        let mut executor = CrosstermTransitionExecutor::new(Vec::new());
+        let mut executor = TransitionWriter::new(Vec::new());
         executor.execute_op(TerminalOp::ResetPointer).unwrap();
         assert_eq!(
             executor.into_inner(),
@@ -583,7 +541,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn theme_notification_operations_emit_exact_dec_mode_2031_sequences() {
-        let mut executor = CrosstermTransitionExecutor::new(Vec::new());
+        let mut executor = TransitionWriter::new(Vec::new());
 
         assert_eq!(
             theme_notification_plan(false).ops(),

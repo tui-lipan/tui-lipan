@@ -15,7 +15,7 @@ use crate::host::HostEvent;
 use super::host_input::{HostRead, read_host_event};
 use super::native_terminal::surface_terminal_policy;
 use super::terminal_transition::{
-    CrosstermTransitionExecutor, execute_plan_with_rollback, resume_plan, suspend_plan,
+    TransitionWriter, execute_plan_with_rollback, resume_plan, suspend_plan,
 };
 #[cfg(unix)]
 use super::terminal_transition::{disable_pixel_mouse_plan, execute_plan, theme_notification_plan};
@@ -149,21 +149,12 @@ fn for_each_host_event(
 /// Must run while the fullscreen reader thread is still paused so only this call competes
 /// for it. On Unix, also flushes the kernel TTY input queue (`tcflush`).
 fn discard_pending_terminal_input() -> io::Result<()> {
-    drain_crossterm_events(8192)?;
+    for_each_host_event(8192, Duration::ZERO, drop)?;
     #[cfg(unix)]
     {
         flush_stdin_input_queue_unix();
     }
-    drain_crossterm_events_until_quiet(4096)?;
-    Ok(())
-}
-
-fn drain_crossterm_events(max_events: usize) -> io::Result<()> {
-    for_each_host_event(max_events, Duration::ZERO, drop)
-}
-
-fn drain_crossterm_events_until_quiet(max_events: usize) -> io::Result<()> {
-    for_each_host_event(max_events, Duration::from_millis(10), drop)
+    for_each_host_event(4096, Duration::from_millis(10), drop)
 }
 
 #[cfg(unix)]
@@ -214,7 +205,7 @@ pub fn suspend_for_external_process(surface_mode: SurfaceMode) -> io::Result<()>
     if termina_paused {
         #[cfg(unix)]
         if let Err(err) = execute_plan_with_rollback(
-            &mut CrosstermTransitionExecutor::new(&mut out),
+            &mut TransitionWriter::new(&mut out),
             &theme_notification_plan(false),
         ) {
             if let Some(control) = input_handoff_control() {
@@ -235,7 +226,7 @@ pub fn suspend_for_external_process(surface_mode: SurfaceMode) -> io::Result<()>
     // The program about to run may register for drags itself; the app's must not catch them. If
     // the suspend fails, the app keeps the terminal and its registrations are written again.
     let result = crate::dnd::host::withdrawn_for(&mut out, |out| {
-        let mut executor = CrosstermTransitionExecutor::new(out);
+        let mut executor = TransitionWriter::new(out);
         let result = execute_plan_with_rollback(&mut executor, &plan);
         // The plan turns pixel reporting off before handing the terminal over, and a rollback
         // leaves it off. A plan that failed before reaching it may not have, so it is turned off
@@ -255,7 +246,7 @@ pub fn suspend_for_external_process(surface_mode: SurfaceMode) -> io::Result<()>
 
     if result.is_err() {
         #[cfg(unix)]
-        let mut executor = CrosstermTransitionExecutor::new(&mut out);
+        let mut executor = TransitionWriter::new(&mut out);
         #[cfg(unix)]
         if termina_paused {
             let _ = execute_plan(&mut executor, &theme_notification_plan(true));
@@ -285,7 +276,7 @@ pub fn resume_after_external_process(
         && super::MAIN_SCREEN_KEYBOARD_WANTED.load(Ordering::SeqCst)
         && !super::MAIN_SCREEN_KEYBOARD_PUSHED.load(Ordering::SeqCst);
     let plan = resume_plan(policy, mouse_enabled, push_keyboard);
-    let mut executor = CrosstermTransitionExecutor::new(&mut out);
+    let mut executor = TransitionWriter::new(&mut out);
     let resumed = execute_plan_with_rollback(&mut executor, &plan);
     if resumed.is_ok() && push_keyboard {
         super::MAIN_SCREEN_KEYBOARD_PUSHED.store(true, Ordering::SeqCst);

@@ -770,7 +770,7 @@ fn next_poll_timeout(
 /// own, in case the signal could not be watched or was taken by another handler. Asking after every
 /// read instead would cost a system call per pointer report.
 struct WindowSizeWatch {
-    last: Option<crossterm::terminal::WindowSize>,
+    last: Option<WindowSize>,
     next_check: Instant,
     signal: Option<ResizeSignal>,
 }
@@ -834,11 +834,7 @@ impl WindowSizeWatch {
         let Ok(size) = window_size(terminal) else {
             return true;
         };
-        let changed = self.last.as_ref().is_none_or(|old| {
-            (old.columns, old.rows, old.width, old.height)
-                != (size.columns, size.rows, size.width, size.height)
-        });
-        if !changed {
+        if self.last == Some(size) {
             return true;
         }
         let (columns, rows, width, height) = (size.columns, size.rows, size.width, size.height);
@@ -1769,7 +1765,7 @@ mod tests {
 
         let name = "a_pixel_switch_takes_effect_where_the_host_confirms_it";
         if let Some(report) = child_report() {
-            crossterm::terminal::enable_raw_mode().expect("raw mode");
+            enable_raw_mode().expect("raw mode");
             pixel_mouse::note_host_support(true);
             // Cells of 10 by 20 pixels.
             pixel_mouse::note_window_size(80, 24, Some(800), Some(480));
@@ -1807,7 +1803,7 @@ mod tests {
                     coordinator.sync_pixel_mouse().expect("sync");
                 }
             }
-            let _ = crossterm::terminal::disable_raw_mode();
+            let _ = disable_raw_mode();
             report.line("done", 1);
             return;
         }
@@ -1867,7 +1863,7 @@ mod tests {
 
         let name = "a_font_zoom_redivides_pixel_reports_from_the_hosts_answer";
         if let Some(report) = child_report() {
-            crossterm::terminal::enable_raw_mode().expect("raw mode");
+            enable_raw_mode().expect("raw mode");
             pixel_mouse::note_host_support(true);
             // Cells of 10 by 20 pixels.
             pixel_mouse::note_window_size(80, 24, Some(800), Some(480));
@@ -1901,7 +1897,7 @@ mod tests {
                     _ => {}
                 }
             }
-            let _ = crossterm::terminal::disable_raw_mode();
+            let _ = disable_raw_mode();
             report.line("done", 1);
             return;
         }

@@ -1,14 +1,11 @@
 use std::collections::HashMap;
 
-use crossterm::cursor::SetCursorStyle;
-use crossterm::execute;
-use crossterm::style::Print;
-
 use crate::Result;
 use crate::app::caret::active_caret;
 #[cfg(test)]
 use crate::app::caret::focused_caret;
 use crate::app::input::text_area_vim::TextAreaVimState;
+use crate::backend::terminal::control::{self, CursorStyle};
 use crate::core::node::{NodeId, NodeTree};
 use crate::style::{CaretShape, Color, TerminalCursorStyle};
 
@@ -31,13 +28,10 @@ impl PointerManager {
             return Ok(());
         }
         match desired {
-            Some(shape) => execute!(
-                backend,
-                Print(format!("\x1b]22;{}\x1b\\", shape.host_name()))
-            )?,
+            Some(shape) => control::send(backend, &format!("\x1b]22;{}\x1b\\", shape.host_name()))?,
             // Named fallback handles older hosts; the empty reset then releases ownership on
             // conforming hosts, which may use a different default after mouse capture ends.
-            None => execute!(backend, Print("\x1b]22;default\x1b\\\x1b]22;\x1b\\"))?,
+            None => control::send(backend, "\x1b]22;default\x1b\\\x1b]22;\x1b\\")?,
         }
         self.last = desired;
         Ok(())
@@ -81,7 +75,7 @@ impl TerminalManager {
         host_cursor_style: Option<TerminalCursorStyle>,
         text_area_vim_state: &HashMap<NodeId, TextAreaVimState>,
     ) -> Result<()> {
-        let mut target_style = SetCursorStyle::DefaultUserShape;
+        let mut target_style = CursorStyle::DefaultUserShape;
         let mut desired_cursor_color: Option<(u8, u8, u8)> = None;
 
         let caret_node = crate::app::caret::caret_owner_node(tree, focused, static_caret);
@@ -116,24 +110,21 @@ impl TerminalManager {
 
         if desired_cursor_color != self.last_cursor_color {
             if let Some((r, g, b)) = desired_cursor_color {
-                execute!(
-                    backend,
-                    Print(format!("\x1b]12;#{r:02x}{g:02x}{b:02x}\x07"))
-                )?;
+                control::send(backend, &format!("\x1b]12;#{r:02x}{g:02x}{b:02x}\x07"))?;
             } else if self.last_cursor_color.is_some() {
-                execute!(backend, Print("\x1b]112\x07"))?;
+                control::send(backend, "\x1b]112\x07")?;
             }
             self.last_cursor_color = desired_cursor_color;
         }
 
-        execute!(backend, target_style)?;
+        control::set_cursor_style(backend, target_style)?;
         Ok(())
     }
 
     pub fn reset_cursor<B: std::io::Write>(&mut self, backend: &mut B) -> Result<()> {
         self.pointer.update(backend, None)?;
         if self.last_cursor_color.is_some() {
-            execute!(backend, Print("\x1b]112\x07"))?;
+            control::send(backend, "\x1b]112\x07")?;
             self.last_cursor_color = None;
         }
         Ok(())
@@ -146,15 +137,15 @@ impl TerminalManager {
 /// declines to pick a style so the caller keeps `DefaultUserShape` and the
 /// terminal's own cursor configuration stands. Blink is part of that
 /// configuration, so `blinking` is ignored in that case.
-fn cursor_style_for(shape: CaretShape, blinking: bool) -> Option<SetCursorStyle> {
+fn cursor_style_for(shape: CaretShape, blinking: bool) -> Option<CursorStyle> {
     Some(match (shape, blinking) {
         (CaretShape::TerminalDefault, _) => return None,
-        (CaretShape::Bar, false) => SetCursorStyle::SteadyBar,
-        (CaretShape::Bar, true) => SetCursorStyle::BlinkingBar,
-        (CaretShape::Block, false) => SetCursorStyle::SteadyBlock,
-        (CaretShape::Block, true) => SetCursorStyle::BlinkingBlock,
-        (CaretShape::Underline, false) => SetCursorStyle::SteadyUnderScore,
-        (CaretShape::Underline, true) => SetCursorStyle::BlinkingUnderScore,
+        (CaretShape::Bar, false) => CursorStyle::SteadyBar,
+        (CaretShape::Bar, true) => CursorStyle::BlinkingBar,
+        (CaretShape::Block, false) => CursorStyle::SteadyBlock,
+        (CaretShape::Block, true) => CursorStyle::BlinkingBlock,
+        (CaretShape::Underline, false) => CursorStyle::SteadyUnderScore,
+        (CaretShape::Underline, true) => CursorStyle::BlinkingUnderScore,
     })
 }
 
