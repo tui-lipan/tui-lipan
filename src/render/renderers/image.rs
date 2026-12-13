@@ -1,5 +1,6 @@
 mod host_scene;
 mod protocol;
+mod sixel;
 use protocol::EncodedProtocol;
 mod paint_state;
 pub(crate) use host_scene::{

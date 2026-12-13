@@ -589,6 +589,11 @@ binary size modest. Add `image-full-formats` if your app needs the broader
 `image` crate default codec set, such as AVIF, BMP, DDS, EXR, HDR, ICO, PNM,
 QOI, TGA, or TIFF.
 
+SIXEL preserves up to 256 visible colors at the protocol's whole-percent RGB
+precision. For richer images it uses an adaptive palette and ordered dithering.
+When the background is known, the renderer composites alpha against it first.
+Otherwise, pixels with alpha below 128 stay transparent and the rest are opaque.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `src` | `impl Into<String>` | **Constructor** - image file path |
