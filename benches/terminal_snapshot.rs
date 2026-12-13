@@ -77,6 +77,36 @@ fn ingest(c: &mut Criterion) {
     group.finish();
 }
 
+fn ingest_programs(c: &mut Criterion) {
+    let mut group = c.benchmark_group("terminal_ingest_program");
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/terminal-corpus");
+    for name in [
+        "git-log",
+        "cargo-error",
+        "nvim-edit",
+        "btop-sample",
+        "less-page",
+        "man-demo",
+        "python-repl",
+        "long-lines",
+        "unicode-text",
+    ] {
+        let bytes = std::fs::read(fixtures.join(format!("{name}.vt"))).expect("terminal recording");
+        group.throughput(Throughput::Bytes(bytes.len() as u64));
+        for (engine, prefix) in engines() {
+            group.bench_function(format!("{prefix}{name}"), |b| {
+                b.iter_batched_ref(
+                    || TerminalScreen::with_engine(engine, 24, 80, 10_000),
+                    |screen| screen.process_bytes(black_box(&bytes)),
+                    BatchSize::PerIteration,
+                );
+            });
+        }
+    }
+    group.finish();
+}
+
 fn snapshots(c: &mut Criterion) {
     let mut group = c.benchmark_group("terminal_snapshot");
     for (engine, prefix) in engines() {
@@ -183,5 +213,12 @@ fn live_ascii_paint(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, ingest, snapshots, resize_cycles, live_ascii_paint);
+criterion_group!(
+    benches,
+    ingest,
+    ingest_programs,
+    snapshots,
+    resize_cycles,
+    live_ascii_paint
+);
 criterion_main!(benches);

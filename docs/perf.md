@@ -600,6 +600,7 @@ cargo bench --bench scroll_reorder_reconcile
 cargo bench --bench list_rows
 cargo bench --bench image_backdrop --features terminal-images
 cargo bench --bench terminal_snapshot --features terminal -- terminal_resize
+cargo bench --bench terminal_snapshot --features terminal-ghostty -- terminal_ingest_program
 cargo bench --bench terminal_ingest --features terminal -- program_status_ingest
 ```
 
@@ -608,6 +609,10 @@ The `terminal_resize` group measures resize plus snapshot on persistent 253×64 
 alternating width and height changes. Repeating `TerminalScreen::resize` with the same clamped
 dimensions preserves the cached snapshot and pending paint damage; genuine geometry changes
 still resize and reflow normally. Cell-pixel changes use `set_cell_size` independently.
+
+The `terminal_ingest_program` group feeds nine checked-in PTY recordings to fresh 80×24
+screens with 10,000 history lines. Only `process_bytes` is timed. Use the `terminal` feature
+for Alacritty alone or `terminal-ghostty` to compare both engines on the same recordings.
 
 The `program_status_ingest` group compares OSC 7501 enabled, disabled with an empty store,
 and disabled with a retained working record. It ingests 256 KiB of ordinary log output or
