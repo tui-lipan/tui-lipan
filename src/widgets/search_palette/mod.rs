@@ -5,7 +5,7 @@ mod render;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nucleo::pattern::{CaseMatching, Normalization};
+use nucleo_matcher::pattern::{CaseMatching, Normalization};
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, Key};

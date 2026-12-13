@@ -3,14 +3,13 @@
 use crate::clipboard::ImageContent;
 use crate::core::event::KeyEvent;
 use crate::text::buffer::{
-    CoreEdit, SharedHistory, SharedHistoryHandle, StagedMetadata, TextBufferCore,
+    EditHistory, SharedHistory, SharedHistoryHandle, StagedMetadata, TextBufferCore,
 };
 use crate::text::edit::{EditMetadata, RestoredMetadata, TextEditEvent, TextEditKind};
 use crate::utils::text::clamp_cursor;
 use crate::widgets::{SentinelEvent, SentinelId, TextAreaEvent, TextAreaSentinel};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use undo::Record;
 
 /// A multi-line text editor with selection support.
 ///
@@ -53,7 +52,7 @@ struct PendingEditTransaction {
     pre_cursor: usize,
     pre_anchor: Option<usize>,
     /// Copy-on-write pre-edit record captured only when needed for sentinel remapping.
-    pre_record: Option<Arc<Record<CoreEdit>>>,
+    pre_record: Option<EditHistory>,
     pre_generation: u64,
     bound: Option<(SharedHistoryHandle, u64)>,
 }
@@ -214,8 +213,8 @@ impl TextEditor {
                 self.visual_row_end = None;
             }
             let (starting_record, base_generation) = handle.checkout_for_text(&self.core.text);
-            let pre_record = track_sentinel_remap.then(|| Arc::clone(&starting_record));
-            self.core.history = SharedHistory::from_arc_record(starting_record);
+            let pre_record = track_sentinel_remap.then(|| starting_record.clone());
+            self.core.history = SharedHistory::from_record(starting_record);
             self.active_tx.0 = Some(PendingEditTransaction {
                 pre_text: if track_sentinel_remap {
                     self.core.text.clone()
@@ -271,7 +270,7 @@ impl TextEditor {
         metadata: Option<EditMetadata>,
     ) -> Option<TextEditEvent> {
         let pre = self.active_tx.0.as_ref()?;
-        let pre_record = pre.pre_record.as_ref().map(Arc::clone)?;
+        let pre_record = pre.pre_record.clone()?;
         let pre_text = pre.pre_text.clone();
         let pre_cursor = pre.pre_cursor;
         let pre_anchor = pre.pre_anchor;
@@ -279,7 +278,7 @@ impl TextEditor {
         self.core.text = pre_text;
         self.core.cursor = pre_cursor;
         self.core.anchor = pre_anchor;
-        self.core.history = SharedHistory::from_arc_record(pre_record);
+        self.core.history = SharedHistory::from_record(pre_record);
         let event = self.core.record_full_replace_edit(
             final_text,
             pre_cursor,
@@ -291,7 +290,7 @@ impl TextEditor {
         self.core.last_edit = None;
         self.core.last_restored_metadata = None;
         if let Some(tx) = self.active_tx.0.as_mut() {
-            // `from_arc_record` starts local generation at 0 and `record_full_replace_edit`
+            // `from_record` starts local generation at 0 and `record_full_replace_edit`
             // bumped it to 1, so `pre_generation` must be 0 to mark the transaction as mutated.
             tx.pre_generation = 0;
         }
@@ -1536,6 +1535,70 @@ mod tests {
         assert!(!original.can_redo());
         assert!(original.undo());
         assert_eq!(original.text(), "");
+    }
+
+    #[test]
+    fn typing_after_undo_merges_only_on_the_new_branch() {
+        let mut original = TextEditor::new("");
+        original.insert_char('猫');
+        original.insert_char('\n');
+        assert!(original.undo());
+
+        let mut branch = original.clone();
+        branch.insert_char('ł');
+        assert!(!branch.can_redo());
+        assert!(branch.undo());
+        assert_eq!(branch.text(), "");
+        assert!(branch.redo());
+        assert_eq!(branch.text(), "猫ł");
+        assert_eq!(branch.cursor(), "猫ł".len());
+
+        assert!(original.redo());
+        assert_eq!(original.text(), "猫\n");
+        assert!(original.undo());
+        assert!(original.undo());
+        assert_eq!(original.text(), "");
+    }
+
+    #[test]
+    fn changing_delete_direction_starts_a_new_unicode_undo_group() {
+        let mut editor = TextEditor::new("a猫ł🦀éb");
+        editor.set_cursor("a猫ł".len());
+        editor.backspace();
+        editor.backspace();
+        editor.delete();
+        editor.delete();
+        assert_eq!(editor.text(), "ab");
+
+        assert!(editor.undo());
+        assert_eq!((editor.text(), editor.cursor()), ("a🦀éb", 1));
+        assert!(editor.undo());
+        assert_eq!((editor.text(), editor.cursor()), ("a猫ł🦀éb", "a猫ł".len()));
+        assert!(editor.redo());
+        assert!(editor.redo());
+        assert_eq!((editor.text(), editor.cursor()), ("ab", 1));
+    }
+
+    #[test]
+    fn history_evicts_only_whole_groups_and_replays_after_wraparound() {
+        let mut editor = TextEditor::new("");
+        for _ in 0..1099 {
+            editor.insert_char('\n');
+        }
+        editor.insert_char('猫');
+        editor.insert_char('ł');
+        let complete = editor.text().to_owned();
+
+        for _ in 0..1000 {
+            assert!(editor.undo());
+        }
+        assert_eq!(editor.text(), "\n".repeat(100));
+        assert!(!editor.undo());
+        for _ in 0..1000 {
+            assert!(editor.redo());
+        }
+        assert_eq!(editor.text(), complete);
+        assert!(!editor.redo());
     }
 
     #[test]

@@ -63,16 +63,17 @@ impl EncodedProtocol {
         let mut clear_underlay = false;
         let data = match protocol {
             ImageProtocol::Sixel => {
-                let pixels = image.to_rgba8();
+                let converted;
+                let pixels = match image.as_rgba8() {
+                    Some(pixels) => pixels,
+                    None => {
+                        converted = image.to_rgba8();
+                        &converted
+                    }
+                };
                 clear_underlay =
                     image.color().has_alpha() && pixels.pixels().any(|pixel| pixel[3] < 255);
-                icy_sixel::SixelImage::from_rgba(
-                    pixels.into_raw(),
-                    image.width() as usize,
-                    image.height() as usize,
-                )
-                .encode()
-                .ok()?
+                super::sixel::encode(pixels, image.width() as usize, image.height() as usize)?
             }
             ImageProtocol::Iterm2 => {
                 let pixels = png(image)?;
@@ -326,9 +327,8 @@ mod tests {
                 let decoded = image::load_from_memory(&STANDARD.decode(payload).unwrap()).unwrap();
                 assert_eq!(decoded.to_rgb8(), image.to_rgb8());
             } else {
-                let decoded = icy_sixel::SixelImage::decode(data.as_bytes()).unwrap();
-                assert_eq!((decoded.width, decoded.height), (8, 6));
-                assert_eq!(&decoded.pixels[..4], &[255, 0, 0, 255]);
+                // Square pixels, 8 × 6 raster, red register 0 and eight solid columns.
+                assert_eq!(data, "\x1bP9;1;0q\"1;1;8;6#0;2;100;0;0#0!8~\x1b\\");
             }
             for y in 0..3 {
                 for x in 0..4 {

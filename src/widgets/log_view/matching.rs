@@ -1,5 +1,5 @@
-use nucleo::Utf32String;
-use nucleo::pattern::{CaseMatching, Normalization};
+use nucleo_matcher::Utf32String;
+use nucleo_matcher::pattern::{CaseMatching, Normalization};
 
 use super::LogEntry;
 use crate::utils::nucleo::{MatchMode, NucleoMatcher};
