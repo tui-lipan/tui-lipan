@@ -75,8 +75,6 @@ codegen-units = 16
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 
-arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"], optional = true }
-
 unicode-width = "0.2.3"
 unicode-segmentation = "1.10"
 undo = { version = "0.52", default-features = false, features = ["alloc"] }
@@ -169,7 +167,14 @@ termina = "0.4"
 signal-hook = "0.3"
 
 [target.'cfg(all(target_os = "linux", not(target_arch = "wasm32")))'.dependencies]
-wl-clipboard-rs = { version = "0.9.3", optional = true }
+arboard = { version = "3.6.1", default-features = false, optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
+wayland-client = { version = "0.31.11", optional = true }
+wayland-protocols = { version = "0.32.9", features = ["client", "staging"], optional = true }
+wayland-protocols-wlr = { version = "0.3.9", features = ["client"], optional = true }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 syntect = { version = "5.2", optional = true, default-features = false, features = ["default-fancy"] }
@@ -179,12 +184,12 @@ two-face = { version = "0.5.1", optional = true, default-features = false, featu
 
 [features]
 default = ["clipboard"]
-clipboard = ["dep:arboard"]
+clipboard = ["dep:arboard", "dep:rustix", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr"]
 devtools = ["dep:chrono"]
 big-text      = ["dep:font8x8"]
 diff-view     = ["dep:similar"]
 qr-code       = ["dep:qrcode"]
-clipboard-images = ["dep:image", "dep:wl-clipboard-rs", "arboard?/image-data"]
+clipboard-images = ["dep:image", "arboard?/image-data"]
 image            = ["clipboard-images", "dep:windows-sys"]
 image-full-formats = ["image?/default-formats"]
 syntax-syntect = ["dep:syntect"]
