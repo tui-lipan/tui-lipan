@@ -51,6 +51,9 @@ Category rules:
 - Changed means an intentional change to existing behavior, rendering, configuration, or
   performance. Typical subjects start with `perf` or describe a behavior change that is not a bug
   fix.
+- When a Summary includes measured performance, include a representative result in Changed.
+  Keep the comparison baseline, workload, units and platform together. Do not generalize a
+  benchmark to every app or turn CPU time into a claim about display latency.
 - Fixed means incorrect user-visible behavior that was corrected. Typical subjects start with `fix`.
 - Compatibility covers public API removals or renames, feature flags, MSRV changes, upgrade steps,
   and terminal or platform interoperability. State exactly what app authors need to change. If no
