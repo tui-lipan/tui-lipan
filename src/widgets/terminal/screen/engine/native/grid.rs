@@ -316,6 +316,43 @@ impl Grid {
     pub(super) fn line(&self, y: usize) -> &[Cell] {
         &self.live[y].cells
     }
+
+    /// Replacing the leading wide glyph turns its previous row's wrap
+    /// padding into a real space. The previous row may be in scrollback.
+    pub(super) fn repair_wrap_padding(&mut self, y: usize) -> bool {
+        let pad = CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        let last = self.cols - 1;
+        if y != 0 {
+            let previous = &mut self.live[y - 1].cells[last];
+            if previous.flags & pad == 0 {
+                return false;
+            }
+            previous.flags &= !pad;
+            return true;
+        }
+
+        let Some(row) = self.history.back_mut() else {
+            return false;
+        };
+        let record = match &row.data {
+            Content::Full(record) => record,
+            Content::Patch { base, .. } => base.as_ref(),
+        };
+        if !record
+            .runs
+            .last()
+            .is_some_and(|run| usize::from(run.end) == self.cols && run.flags & pad != 0)
+        {
+            return false;
+        }
+        // Detach this one row only. Other patches may still refer to its base.
+        let mut line = row.decode(self.cols);
+        line.cells[last].flags &= !pad;
+        row.write(&line.cells, line.wrapped);
+        self.predictor = Some(line);
+        true
+    }
+
     pub(super) fn set_wrapped(&mut self, y: usize, wrapped: bool) {
         self.live[y].wrapped = wrapped;
     }
@@ -399,6 +436,11 @@ impl Grid {
         for row in self.live.range_mut(top..top + count) {
             row.erase(blank);
         }
+        // The row that used to continue the last surviving line was lost.
+        // Never join it to unrelated text below the scroll region on reflow.
+        let last = &mut self.live[bottom - 1];
+        last.wrapped = false;
+        last.cells[self.cols - 1].flags &= !CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
     }
 
     pub(super) fn clear_history(&mut self) -> usize {

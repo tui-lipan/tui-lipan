@@ -876,3 +876,41 @@ fn replay_preserves_columns_and_empty_wrapped_continuations() {
         }
     }
 }
+
+/// Overwriting a wide glyph also changes the previous row's last cell:
+/// it is now an ordinary space needed to keep the replacement on its row.
+#[cfg(feature = "terminal-native")]
+#[test]
+fn erased_wide_glyph_releases_its_wrap_padding() {
+    for rows in [1, 3] {
+        for edit in ["ab", "a", "\x1b[K", "\x1b[2P", "\x1b[@"] {
+            let make_screen =
+                || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 6, 8);
+            let mut s = make_screen();
+            s.process_bytes("ABC猫猫\r".as_bytes());
+            s.render_snapshot();
+            s.process_bytes(edit.as_bytes());
+            let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+            let before = text(&s);
+            assert_eq!(before[0], "ABC猫 ", "rows={rows} edit={edit:?}");
+            let mut replayed = make_screen();
+            replayed.process_bytes(&s.export_replay_bytes());
+            assert_eq!(text(&replayed), before, "rows={rows} edit={edit:?}");
+            s.resize(rows, 14);
+            replayed.resize(rows, 14);
+            assert_eq!(text(&replayed), text(&s), "rows={rows} edit={edit:?}");
+        }
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn reverse_scroll_discards_the_last_rows_dangling_wrap() {
+    for scroll in ["\x1b[T", "\x1b[H\x1bM", "\x1b[H\x1b[L"] {
+        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 3, 4);
+        s.process_bytes(b"01234 a");
+        s.process_bytes(scroll.as_bytes());
+        assert_eq!(&*s.render_snapshot().wrapped_rows, &[false, true, false]);
+        assert_eq!(s.text_lines(0, 3), ["", "012", "34"]);
+    }
+}

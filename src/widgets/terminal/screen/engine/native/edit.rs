@@ -4,9 +4,17 @@ use unicode_width::UnicodeWidthChar;
 
 impl State {
     fn damage(&mut self, y: usize, left: usize, right: usize) {
-        let grid = &self.screen.grid;
+        let grid = &mut self.screen.grid;
         self.step.grid_mutated = true;
         self.damage.add_row(y + grid.offset, left, right, grid.rows);
+        if left == 0
+            && !grid.line(y)[0].attrs().contains(CellAttrs::WIDE_CHAR)
+            && grid.repair_wrap_padding(y)
+            && let Some(previous) = (y + grid.offset).checked_sub(1)
+        {
+            let last = grid.cols - 1;
+            self.damage.add_row(previous, last, last, grid.rows);
+        }
     }
 
     pub(super) fn scroll(&mut self, top: usize, bottom: usize, n: usize, up: bool) {
@@ -369,8 +377,10 @@ impl State {
 fn repair_wide(row: &mut [Cell]) {
     for i in 0..row.len() {
         let flags = row[i].attrs();
-        if (flags.contains(CellAttrs::WIDE_CHAR)
-            && (i + 1 == row.len() || !row[i + 1].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)))
+        if flags.contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
+            || (flags.contains(CellAttrs::WIDE_CHAR)
+                && (i + 1 == row.len()
+                    || !row[i + 1].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)))
             || (flags.contains(CellAttrs::WIDE_CHAR_SPACER)
                 && (i == 0 || !row[i - 1].attrs().contains(CellAttrs::WIDE_CHAR)))
         {
