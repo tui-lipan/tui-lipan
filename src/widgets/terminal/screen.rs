@@ -2638,9 +2638,10 @@ impl TerminalScreen {
     /// is intentionally a replay stream rather than a stable data format: replaying it goes through
     /// the normal VTE parser and future parser fixes naturally apply to exported state.
     ///
-    /// Non-goals: tab stops, custom scrolling regions, cursor style, exact Kitty
-    /// keyboard stack depth (the effective flags are preserved), and the current
-    /// display offset. The receiver lands on the live view.
+    /// Non-goals: cursor style, exact Kitty keyboard stack depth (the effective
+    /// flags are preserved), and the current display offset; cross-engine
+    /// restoration also need not preserve tab stops or custom scrolling regions
+    /// (Native restores both). The receiver lands on the live view.
     pub fn export_replay_bytes(&mut self) -> Vec<u8> {
         let mut bytes = Vec::new();
         let result = self.write_replay_bytes(&mut bytes);
