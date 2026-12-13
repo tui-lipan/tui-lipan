@@ -25,6 +25,25 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
+/// Length of a prefix that vte consumes from Ground and leaves it in Ground:
+/// a C0 control other than CAN, SUB or ESC, DEL, or a complete CSI with an
+/// optional private marker, numeric parameters and a final byte. Anything
+/// else, including intermediates and incomplete sequences, stays with vte.
+fn ground_step(bytes: &[u8]) -> Option<usize> {
+    match *bytes.first()? {
+        0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f => return Some(1),
+        0x1b => {}
+        _ => return None,
+    }
+    let rest = bytes.strip_prefix(b"\x1b[")?;
+    let marker = usize::from(rest.first().is_some_and(|b| matches!(b, b'<'..=b'?')));
+    let n = marker
+        + rest[marker..]
+            .iter()
+            .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))?;
+    (0x40..=0x7e).contains(&rest[n]).then_some(n + 3)
+}
+
 #[cfg(feature = "terminal-core-images")]
 impl super::NativeEngine {
     pub(in super::super::super) fn in_osc(&self) -> bool {
@@ -94,14 +113,17 @@ impl BoundedParser {
                 p.state.relative(0, -(p.state.screen.grid.x as isize));
                 p.state.index(true);
                 bytes = next;
-            } else if let Some(rest) = bytes.strip_prefix(b"\x1b[")
-                && let Some(n) = rest
-                    .iter()
-                    .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))
-                && rest[n] == b'm'
-            {
-                self.vt.advance(p, &bytes[..n + 3]);
-                bytes = &rest[n + 1..];
+            } else if let Some(len) = ground_step(bytes) {
+                // Hand one control or complete CSI to vte, which ends in
+                // Ground, then keep batching. Replays toggle mode 2027 around
+                // single glyphs, so stopping here sent the rest of the read
+                // through vte one scalar at a time. Synchronized output must
+                // reach the caller's hold buffer.
+                self.vt.advance(p, &bytes[..len]);
+                bytes = &bytes[len..];
+                if p.state.sync {
+                    return bytes;
+                }
             } else {
                 return bytes;
             }
@@ -261,6 +283,41 @@ mod tests {
                         "read {size}, width {width}, clustering {cluster}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn mode_toggles_and_cluster_starts_match_scalar_delivery() {
+        // Session replays toggle mode 2027 around single glyphs inside
+        // large reads. Flags and symbol-block pictographs begin clusters
+        // in the batched path, then VS16, ZWJ or a second indicator join.
+        let mut input = b"\x1b[?2027h".to_vec();
+        for i in 0..12 {
+            input.extend(
+                format!(
+                    "job {i:02} 🇲🇽 👩\u{200d}⚕\u{fe0f} ❤\u{fe0f}\u{200d}🔥 ⚕x🇲🇽🇽\t\x1b[?2027l😀 \
+                     \x1b[?2027h🏳\u{fe0f}\u{200d}🌈 ↔\u{301}⌚\x08✈\u{fe0f}\x1b[2b\x1b[3D\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        for width in [1, 7, 23, 80] {
+            let run = |n| {
+                let mut screen =
+                    TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 40);
+                for bytes in input.chunks(n) {
+                    screen.process_bytes(bytes);
+                }
+                (
+                    screen.export_replay_bytes(),
+                    screen.capture_frame(),
+                    screen.text_lines(0, screen.total_text_lines()),
+                )
+            };
+            let expected = run(1);
+            for size in [128, 257, input.len()] {
+                assert_eq!(run(size), expected, "read {size}, width {width}");
             }
         }
     }
