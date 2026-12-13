@@ -37,6 +37,13 @@ impl Line {
         }
     }
 
+    fn detach_wrap(&mut self) {
+        self.wrapped = false;
+        if let Some(last) = self.cells.last_mut() {
+            last.flags &= !CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        }
+    }
+
     fn erase(&mut self, blank: &Cell) {
         self.cells.fill(blank.clone());
         self.wrapped = false;
@@ -438,9 +445,7 @@ impl Grid {
         }
         // The row that used to continue the last surviving line was lost.
         // Never join it to unrelated text below the scroll region on reflow.
-        let last = &mut self.live[bottom - 1];
-        last.wrapped = false;
-        last.cells[self.cols - 1].flags &= !CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        self.live[bottom - 1].detach_wrap();
     }
 
     pub(super) fn clear_history(&mut self) -> usize {
@@ -479,6 +484,7 @@ impl Grid {
             evicted = self.scroll_up(0, self.rows, scroll, &Cell::default());
             self.y -= scroll;
             self.live.truncate(rows);
+            self.live[rows - 1].detach_wrap();
         }
         self.rows = rows;
         self.predictor = None;
@@ -501,9 +507,13 @@ impl Grid {
                 relocated = result.relocated;
             } else {
                 for row in &mut self.live {
+                    if alternate {
+                        // This grid is cropped, not reflowed. Remove the pad
+                        // while it is still at the original right margin.
+                        row.detach_wrap();
+                    }
                     row.cells.resize(cols, Cell::default());
                     if alternate {
-                        row.wrapped = false;
                         if cols == 1 {
                             narrow(&mut row.cells[0]);
                         } else if let Some(last) = row.cells.last_mut()

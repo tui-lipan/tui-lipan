@@ -981,3 +981,35 @@ fn generated_edits_survive_bytewise_ingestion() {
         }
     }
 }
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn clipping_or_moving_a_wide_continuation_does_not_shift_replay() {
+    for (prefix, edit, rows, cols) in [
+        ("", "\x1b[M", 3, 4),
+        ("", "\x1b[H", 1, 4),
+        ("\x1b[?1049h", "", 3, 8),
+    ] {
+        let kind = TerminalEngineKind::Native;
+        let mut original = TerminalScreen::with_engine(kind, 3, 4, 8);
+        original.process_bytes(format!("{prefix}abc中{edit}").as_bytes());
+        original.resize(rows, cols);
+        let mut restored = TerminalScreen::with_engine(kind, rows, cols, 8);
+        restored.process_bytes(&original.export_replay_bytes());
+        let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+        assert_eq!(text(&restored), text(&original));
+        assert_eq!(
+            restored.render_snapshot().wrapped_rows,
+            original.render_snapshot().wrapped_rows,
+        );
+    }
+}
+
+#[test]
+fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
+    for &kind in ENGINES {
+        let mut s = TerminalScreen::with_engine(kind, 3, 3, 8);
+        s.process_bytes("\x1b[4h猫猫".as_bytes());
+        assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""], "{kind:?}");
+    }
+}

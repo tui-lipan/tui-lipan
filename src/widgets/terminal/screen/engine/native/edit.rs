@@ -4,9 +4,14 @@ use unicode_width::UnicodeWidthChar;
 
 impl State {
     fn damage(&mut self, y: usize, left: usize, right: usize) {
-        let grid = &mut self.screen.grid;
+        let grid = &self.screen.grid;
         self.step.grid_mutated = true;
         self.damage.add_row(y + grid.offset, left, right, grid.rows);
+        self.repair_padding(y, left);
+    }
+
+    fn repair_padding(&mut self, y: usize, left: usize) {
+        let grid = &mut self.screen.grid;
         if left == 0
             && !grid.line(y)[0].attrs().contains(CellAttrs::WIDE_CHAR)
             && grid.repair_wrap_padding(y)
@@ -32,10 +37,17 @@ impl State {
         } else {
             grid.scroll_down(top, bottom, n, &blank);
         }
+        // A full upward scroll keeps adjacent rows together in history.
+        // Other scrolls detach the region from the row immediately above.
+        let detached = (top != 0 || !up) && grid.repair_wrap_padding(top);
         self.step.grid_mutated = true;
         if top == 0 || grid.offset != 0 {
             self.damage.mark_full();
         } else {
+            if detached {
+                self.damage
+                    .add_row(top - 1, grid.cols - 1, grid.cols - 1, grid.rows);
+            }
             for y in top..bottom {
                 self.damage.add_row(y, 0, grid.cols - 1, grid.rows);
             }
@@ -226,7 +238,13 @@ impl State {
             }
         }
         if self.insert {
-            self.shift(width, true);
+            if width == 2 && self.screen.grid.x == 0 {
+                // Inserting a wide glyph at the left margin must preserve
+                // its wrap padding through the shift's temporary blank.
+                self.shift_cells(width, true);
+            } else {
+                self.shift(width, true);
+            }
         }
         if width == 2 {
             self.write(c, CellAttrs::WIDE_CHAR);
@@ -272,6 +290,12 @@ impl State {
     }
 
     pub(super) fn shift(&mut self, n: usize, right: bool) {
+        self.shift_cells(n, right);
+        let g = &self.screen.grid;
+        self.repair_padding(g.y, g.x.saturating_sub(1));
+    }
+
+    fn shift_cells(&mut self, n: usize, right: bool) {
         let blank = self.blank();
         let grid = &mut self.screen.grid;
         let (x, y, end) = (grid.x, grid.y, grid.cols);
@@ -287,7 +311,9 @@ impl State {
         // A shift can split a wide glyph at either boundary.
         repair_wide(row);
         grid.set_wrapped(y, false);
-        self.damage(y, x.saturating_sub(1), end - 1);
+        self.step.grid_mutated = true;
+        self.damage
+            .add_row(y + grid.offset, x.saturating_sub(1), end - 1, grid.rows);
     }
 
     pub(super) fn erase(&mut self, y: usize, start: usize, end: usize) {
