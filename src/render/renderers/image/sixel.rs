@@ -361,7 +361,7 @@ mod tests {
             assert!(palette.len() <= 256);
             assert_eq!(&indices[visible..], &[TRANSPARENT; 64]);
             let mut error = 0u64;
-            for (src, &index) in image.chunks_exact(4).zip(&indices[..visible]) {
+            for (src, &index) in image.as_chunks::<4>().0.iter().zip(&indices[..visible]) {
                 for (a, b) in src.iter().zip(palette[usize::from(index)]) {
                     error += u64::from(a.abs_diff(b)).pow(2);
                 }
