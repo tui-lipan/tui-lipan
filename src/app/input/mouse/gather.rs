@@ -973,7 +973,7 @@ pub(crate) fn gather_hit_actions(
                     tab_stop: ta.tab_display_width as usize,
                     gutter_col_width: ta.gutter_col_width,
                     gutter_gap: ta.gutter_gap,
-                    logical_lines_count: ta.logical_lines_count,
+                    logical_lines_count: ta.geometry.total_logical_lines,
                     visual_lines: ta.visual_cache.get_lines_cloned(&visual_key),
                     virtual_texts: ta.virtual_texts.clone(),
                     multi_click_select: ta.multi_click_select,

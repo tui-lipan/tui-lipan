@@ -40,6 +40,8 @@ struct BorderCellDraw<'a> {
     preserve_titles: bool,
     /// An opaque interior can still hold the previous painter's cells.
     pending_interior: Option<&'a ClipBounds>,
+    /// Cells outside a region repaint hold stale content, not neighbors.
+    current: &'a ClipBounds,
 }
 
 struct CapDraw<'a> {
@@ -521,7 +523,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, draw: &BorderCellDraw<'_>)
     // Replace mode still overwrites so occluding frames win.
     if draw.preserve_titles
         && draw.border_merge_mode != BorderMergeMode::Replace
-        && should_preserve_border_content(buf, x, y, existing, draw.pending_interior)
+        && should_preserve_border_content(buf, x, y, existing, draw)
     {
         return;
     }
@@ -551,14 +553,17 @@ fn should_preserve_border_content(
     x: i32,
     y: i32,
     existing: &str,
-    pending: Option<&ClipBounds>,
+    draw: &BorderCellDraw<'_>,
 ) -> bool {
     if is_box_drawing_symbol(existing) {
         return false;
     }
     if existing.is_empty() || existing == " " {
         let is_title = |col| {
-            !pending.is_some_and(|area| area.contains(col, y))
+            draw.current.contains(col, y)
+                && !draw
+                    .pending_interior
+                    .is_some_and(|area| area.contains(col, y))
                 && neighbor_is_border_title_content(buf, col, y)
         };
         return is_title(x - 1) || is_title(x + 1);
@@ -577,12 +582,12 @@ fn neighbor_is_border_title_content(buf: &Buffer, x: i32, y: i32) -> bool {
     !sym.is_empty() && sym != " " && !is_box_drawing_symbol(sym)
 }
 
-fn row_has_box_drawing(buf: &Buffer, y: i32, x0: i32, x1: i32) -> bool {
-    if y < 0 {
+fn row_has_box_drawing(buf: &Buffer, current: &ClipBounds, y: i32, x0: i32, x1: i32) -> bool {
+    if y < current.min_y || y >= current.max_y {
         return false;
     }
-    let lo = x0.min(x1).max(0);
-    let hi = x0.max(x1).max(0);
+    let lo = x0.min(x1).max(current.min_x);
+    let hi = x0.max(x1).min(current.max_x - 1);
     for x in lo..=hi {
         if buf
             .cell((x as u16, y as u16))
@@ -594,12 +599,12 @@ fn row_has_box_drawing(buf: &Buffer, y: i32, x0: i32, x1: i32) -> bool {
     false
 }
 
-fn col_has_box_drawing(buf: &Buffer, x: i32, y0: i32, y1: i32) -> bool {
-    if x < 0 {
+fn col_has_box_drawing(buf: &Buffer, current: &ClipBounds, x: i32, y0: i32, y1: i32) -> bool {
+    if x < current.min_x || x >= current.max_x {
         return false;
     }
-    let lo = y0.min(y1).max(0);
-    let hi = y0.max(y1).max(0);
+    let lo = y0.min(y1).max(current.min_y);
+    let hi = y0.max(y1).min(current.max_y - 1);
     for y in lo..=hi {
         if buf
             .cell((x as u16, y as u16))
@@ -640,6 +645,7 @@ fn draw_symbol_rect(
         border_merge_mode,
         preserve_titles: false,
         pending_interior: None,
+        current: buf_bounds,
     };
 
     for cy in start_y..=end_y {
@@ -913,6 +919,7 @@ fn render_border_frame(
     // rect rather than bleeding into the neighbor it draws its shared border onto.
     let fill_rect = rect.inset(geometry.border_padding);
     let interior = to_buffer_rect(fill_rect);
+    let current = ClipBounds::from_rrect(f.current_area());
     let mut pending_interior = None;
     let buf = if geometry.border_padding == crate::style::Padding::BORDER
         && !interior.is_empty()
@@ -965,11 +972,12 @@ fn render_border_frame(
     let border_merge_mode = props.border_merge_mode;
     // Snapshot before we paint: only preserve titles on seams that already carry a neighbor's
     // border. Detecting after our own corners land would also "preserve" plain underlay text.
+    // Only this pass's cells count: a region repaint is surrounded by stale ones.
     let merging = border_merge_mode != BorderMergeMode::Replace;
-    let top_preserve = merging && row_has_box_drawing(buf, top, left, right);
-    let bottom_preserve = merging && row_has_box_drawing(buf, bottom, left, right);
-    let left_preserve = merging && col_has_box_drawing(buf, left, top, bottom);
-    let right_preserve = merging && col_has_box_drawing(buf, right, top, bottom);
+    let top_preserve = merging && row_has_box_drawing(buf, &current, top, left, right);
+    let bottom_preserve = merging && row_has_box_drawing(buf, &current, bottom, left, right);
+    let left_preserve = merging && col_has_box_drawing(buf, &current, left, top, bottom);
+    let right_preserve = merging && col_has_box_drawing(buf, &current, right, top, bottom);
     let gradient = prepare_border_gradient(props, (right - left + 1) as usize);
     // A custom edge can be a whole grapheme. Prepare it once for the run.
     let border_draw = |symbol, preserve_titles| BorderCellDraw {
@@ -981,6 +989,7 @@ fn render_border_frame(
         border_merge_mode,
         preserve_titles,
         pending_interior: pending_interior.as_ref(),
+        current: &current,
     };
 
     draw_border_cell(

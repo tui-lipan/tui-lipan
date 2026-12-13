@@ -248,6 +248,10 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          # Include the PR merge commit's first parent, also for fork PRs.
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -274,6 +278,12 @@ jobs:
 
       - name: Test baseline syntax set
         run: cargo test --no-default-features --features syntax-syntect
+
+      # Reuse the native dependencies above. See docs/editor-work.md for the gate.
+      - name: Check editor work per dispatch
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: ./scripts/check-editor-work "$BASE"
 
   licenses:
     name: Licenses & Advisories

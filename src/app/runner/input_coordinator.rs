@@ -1445,13 +1445,19 @@ mod tests {
             report.line("ready", 1);
             // As if typed while an earlier query read the terminal.
             crate::style::startup_input::keep(b"s");
-            let refused =
-                TerminalGuard::enter(SurfaceMode::Fullscreen, true, true, &AtomicBool::new(false));
-            report.line("refused", refused.is_err());
-            drop(refused);
-            let (_terminal, guard) = TerminalGuard::enter(
+            let refused = TerminalGuard::enter(
                 SurfaceMode::Fullscreen,
                 true,
+                true,
+                false,
+                &AtomicBool::new(false),
+            );
+            report.line("refused", refused.is_err());
+            drop(refused);
+            let (_terminal, guard, _) = TerminalGuard::enter(
+                SurfaceMode::Fullscreen,
+                true,
+                false,
                 false,
                 &AtomicBool::new(false),
             )
@@ -1500,28 +1506,8 @@ mod tests {
         );
     }
 
-    /// Read what a pty child writes until `wanted` appears in it.
     #[cfg(all(target_os = "linux", feature = "terminal"))]
-    fn read_child_until(terminal: &mut File, output: &mut Vec<u8>, wanted: &[u8]) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !output.windows(wanted.len()).any(|bytes| bytes == wanted) {
-            assert!(
-                Instant::now() < deadline,
-                "the child never wrote {wanted:?}"
-            );
-            let mut poll = libc::pollfd {
-                fd: terminal.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            // SAFETY: one valid descriptor, bounded wait.
-            if unsafe { libc::poll(&mut poll, 1, 50) } > 0 {
-                let mut buffer = [0; 4096];
-                let count = terminal.read(&mut buffer).expect("read the child");
-                output.extend_from_slice(&buffer[..count]);
-            }
-        }
-    }
+    use crate::backend::host_input::pty_test::read_child_until;
 
     /// A run cannot know what the host was left in, by a teardown that failed or an app this one
     /// runs inside, nor inherit what an earlier run in the process learned. So entering turns pixel
@@ -1543,9 +1529,10 @@ mod tests {
             pixel_mouse::note_window_size(80, 24, Some(800), Some(480));
             pixel_mouse::note_mode_enabled(true);
             pixel_mouse::note_wanted(true);
-            let (_terminal, guard) = TerminalGuard::enter(
+            let (_terminal, guard, _) = TerminalGuard::enter(
                 SurfaceMode::Fullscreen,
                 true,
+                false,
                 false,
                 &AtomicBool::new(false),
             )
@@ -1622,9 +1609,10 @@ mod tests {
             report.line("ready", 1);
             std::thread::sleep(Duration::from_millis(300));
             let _ = crate::style::query_host_colors();
-            let (_terminal, guard) = TerminalGuard::enter(
+            let (_terminal, guard, _) = TerminalGuard::enter(
                 SurfaceMode::Fullscreen,
                 true,
+                false,
                 false,
                 &AtomicBool::new(false),
             )

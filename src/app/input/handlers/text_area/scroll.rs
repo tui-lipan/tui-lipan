@@ -53,7 +53,7 @@ fn plan_scroll(
         crate::widgets::internal::ScrollAction::LineLeft(_)
         | crate::widgets::internal::ScrollAction::LineRight(_) => {
             let gutter_width = text_area_total_gutter_width(
-                ta.logical_lines_count,
+                ta.geometry.total_logical_lines,
                 ta.line_numbers,
                 ta.min_line_number_width,
                 ta.gutter_col_width,

@@ -87,6 +87,8 @@ struct PaneCfg {
     /// the widget's own rectangle: `1` is the terminal's vertical one on the right border, `2` a
     /// document's horizontal one on the bottom border.
     framed_scrollbar_pulse: u8,
+    /// Put a bordered frame directly right of a half-width terminal.
+    frame_beside: bool,
     /// Show a one-row notice in the middle of the screen over the pane: `1` on its own, `2` with a
     /// backdrop dimming everything else, `3` inside an `Animated` wrapper a test can move.
     toast: u8,
@@ -221,6 +223,19 @@ impl Component for Pane {
                 } else {
                     Element::from(self.terminal(&self.screen))
                 })
+                .into();
+        }
+        if self.cfg.frame_beside {
+            body = crate::widgets::HStack::new()
+                .child(
+                    self.terminal(&self.screen)
+                        .width(crate::style::Length::Px(COLS / 2)),
+                )
+                .child(
+                    crate::widgets::Frame::new()
+                        .border(true)
+                        .child(Text::new("framed")),
+                )
                 .into();
         }
         if self.cfg.spinner {
@@ -530,7 +545,11 @@ struct Harness {
 }
 
 fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
-    let columns = if cfg.side_by_side { COLS / 2 } else { COLS };
+    let columns = if cfg.side_by_side || cfg.frame_beside {
+        COLS / 2
+    } else {
+        COLS
+    };
     let screen = Rc::new(RefCell::new(TerminalScreen::new(
         cfg.grid_rows(),
         columns,
@@ -713,11 +732,11 @@ fn assert_harness_patch_matches_full_paint(harness: &mut Harness) -> RowDamagePl
     let term = &mut harness.term;
     runner.with_render_context(&cursor_position, |ctx| {
         for band in plan.bands(frame_area().height) {
-            patch_rows(term, ctx, &mut patched, frame_area(), band).expect("patching a band");
+            patch_rows(term, ctx, Some(&mut patched), frame_area(), band).expect("patching a band");
         }
         for &area in &plan.areas {
             assert!(
-                patch_area(term, ctx, &mut patched, area).expect("patching an area"),
+                patch_area(term, ctx, Some(&mut patched), area).expect("patching an area"),
                 "no glyph straddles {area:?} in these cases"
             );
         }
@@ -1131,6 +1150,52 @@ fn one_changed_row_matches_a_full_paint() {
 }
 
 #[test]
+fn successive_patches_restore_the_screen_background_after_a_wide_glyph() {
+    let mut harness = build(PaneCfg::new(), SETUP);
+    harness.runner.screen_background =
+        crate::ScreenBackground::Custom(Style::new().bg(Color::Blue).fg(Color::Yellow).bold());
+    let (retained, _) = full_paint(&harness.runner, &mut harness.term);
+    harness.runner.presentation.frame = Some(retained.clone().into());
+    harness.retained = retained;
+    for text in ["\r\x1b[31m界old", "\r\x1b[0m\x1b[Kx", "\r\x1b[K"] {
+        harness.screen.borrow_mut().process_bytes(text.as_bytes());
+        assert_harness_patch_matches_full_paint(&mut harness);
+
+        // A pre-cleared grid takes the ordinary style overlay path, independent
+        // of both the patch fill and the full draw's deferred initialization.
+        let mut clean = Buffer::empty(frame_area());
+        let _scope = crate::widgets::presentation::PresentationScope::suspend();
+        harness
+            .runner
+            .with_render_context(&StdCell::new(None), |ctx| {
+                render(&mut crate::render::Frame::new(&mut clean), ctx);
+            });
+        assert_same(&harness.retained, &clean, "pre-cleared grid");
+    }
+}
+
+#[test]
+fn text_against_a_neighbor_frame_keeps_its_border_after_recycled_draws() {
+    let mut harness = build(
+        PaneCfg {
+            frame_beside: true,
+            ..PaneCfg::new()
+        },
+        SETUP,
+    );
+    // Leave the frame's border in both grids that a patch can paint into.
+    let (retained, _) = full_paint(&harness.runner, &mut harness.term);
+    harness.runner.presentation.frame = Some(retained.clone().into());
+    harness.retained = retained;
+    // Text in the terminal's last column sits beside the frame's left border.
+    harness
+        .screen
+        .borrow_mut()
+        .process_bytes(format!("\x1b[2;1H{}", "x".repeat(usize::from(COLS / 2))).as_bytes());
+    assert_harness_patch_matches_full_paint(&mut harness);
+}
+
+#[test]
 fn several_writes_coalescing_into_one_row_match_a_full_paint() {
     assert_patch_matches_full_paint(PaneCfg::new(), SETUP, b"\rone\rtwo\rthree");
 }
@@ -1191,7 +1256,7 @@ fn a_change_and_its_restore_match_a_full_paint() {
             let term = &mut harness.term;
             runner.with_render_context(&cursor_position, |ctx| {
                 for &row in &plan.rows {
-                    patch_rows(term, ctx, &mut patched, frame_area(), row..row + 1)
+                    patch_rows(term, ctx, Some(&mut patched), frame_area(), row..row + 1)
                         .expect("patching a row");
                 }
             });
@@ -1788,7 +1853,7 @@ fn a_patched_row_survives_the_next_ordinary_draw() {
         let term = &mut harness.term;
         runner.with_render_context(&cursor_position, |ctx| {
             for &row in &plan.rows {
-                patch_rows(term, ctx, &mut patched, frame_area(), row..row + 1)
+                patch_rows(term, ctx, Some(&mut patched), frame_area(), row..row + 1)
                     .expect("patching a row");
             }
         });
@@ -1822,7 +1887,7 @@ fn a_full_draw_after_a_patch_restores_the_caret() {
         let term = &mut harness.term;
         runner.with_render_context(&cursor_position, |ctx| {
             for &row in &plan.rows {
-                patch_rows(term, ctx, &mut patched, frame_area(), row..row + 1)
+                patch_rows(term, ctx, Some(&mut patched), frame_area(), row..row + 1)
                     .expect("patching a row");
             }
             term.place_caret(cursor_position.get())
@@ -2003,11 +2068,11 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
         .expect("a text-only scroll takes the fast path");
 
     let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
-    let mut last: RetainedFrame = Buffer::empty(frame_area()).into();
+    let last: RetainedFrame = Buffer::empty(frame_area()).into();
     let cursor = StdCell::new(None);
     harness.runner.images = terminal.backend().image_target();
     harness.runner.with_render_context(&cursor, |ctx| {
-        AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, &mut last).unwrap();
+        AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, last).unwrap();
     });
 
     let output = terminal.backend().test_output();
@@ -2074,7 +2139,7 @@ fn composed_terminal_images_reach_the_host_in_partial_frames() {
     harness.runner.images = terminal.backend().partial_image_target();
     let mut snapshot = harness.runner.presentation.frame.clone().unwrap();
     harness.runner.with_render_context(&cursor, |ctx| {
-        patch_rows(&mut terminal, ctx, &mut snapshot, frame_area(), 1..2).unwrap();
+        patch_rows(&mut terminal, ctx, Some(&mut snapshot), frame_area(), 1..2).unwrap();
     });
     Backend::flush(terminal.backend_mut()).unwrap();
     let output = terminal.backend().test_output();
@@ -3802,8 +3867,12 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
     let mut harness = build(PaneCfg::new(), decorated);
     let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
-    let painted = harness.runner.presentation.frame.clone().unwrap();
-    assert!(!decorations(&painted, 0).is_empty() && !decorations(&painted, 1).is_empty());
+    let painted = harness.runner.presentation.frame.as_ref().unwrap();
+    // Native output and the snapshot should use the same grid, and
+    // accepting a patch must not make a full copy of that grid.
+    let grid = terminal.previous().as_slice().as_ptr();
+    assert_eq!(painted.as_slice().as_ptr(), grid);
+    assert!(!decorations(painted, 0).is_empty() && !decorations(painted, 1).is_empty());
 
     for (change, rows) in [
         // The shape alone, which is all a terminal would not notice.
@@ -3820,7 +3889,8 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
             &[0, 2],
         ),
     ] {
-        let before = harness.runner.presentation.frame.clone().unwrap();
+        let before = harness.runner.presentation.frame.as_ref().unwrap();
+        let prior = [0, 1, 2].map(|row| decorations(before, row));
         harness.screen.borrow_mut().process_bytes(change);
         harness
             .runner
@@ -3830,9 +3900,11 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
             terminal.patched,
             "only a partial paint proves anything here"
         );
-        let after = harness.runner.presentation.frame.clone().unwrap();
+        let after = harness.runner.presentation.frame.as_ref().unwrap();
+        assert_eq!(after.as_slice().as_ptr(), grid);
+        assert_eq!(terminal.previous().as_slice().as_ptr(), grid);
         for y in 0..3 {
-            let changed = decorations(&after, y) != decorations(&before, y);
+            let changed = decorations(after, y) != prior[usize::from(y)];
             assert_eq!(changed, rows.contains(&y), "row {y} of {rows:?}");
         }
     }
@@ -3849,7 +3921,7 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
     let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
     harness.runner.render_paint_only(&mut terminal).unwrap();
     let painted = harness.runner.presentation.frame.clone().unwrap();
-    let mut scrolled = painted.clone();
+
     let plan = crate::app::runner::scroll_optimize::IncrementalScrollPlan {
         scroll_rows: 0..ROWS,
         delta_rows: 1,
@@ -3864,9 +3936,10 @@ fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
     harness
         .runner
         .with_render_context(&StdCell::new(None), |ctx| {
-            AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, &mut scrolled)
+            AppRunner::<Pane>::draw_incremental_scroll(&mut terminal, ctx, &plan, painted.clone())
                 .unwrap();
         });
+    let scrolled = RetainedFrame::native(terminal.previous());
     for y in 1..ROWS - 1 {
         assert_eq!(decorations(&scrolled, y - 1), decorations(&painted, y));
     }
@@ -3882,10 +3955,10 @@ fn a_frame_waits_for_the_host_to_show_it() {
     let runner = &mut harness.runner;
     let paint = |runner: &mut AppRunner<Pane>, token| {
         runner.core.tree.refresh_live_terminals_detailed();
-        let painted = runner.with_render_context(&StdCell::new(None), |ctx| {
+        let mut painted = runner.with_render_context(&StdCell::new(None), |ctx| {
             crate::render::capture_render::paint_offscreen(frame_area(), ctx)
         });
-        runner.presentation.painted(&painted.buffer);
+        runner.presentation.exchange_host_frame(&mut painted.buffer);
         runner
             .presentation
             .hold_tokens(vec![crate::widgets::PresentedTerminal {
@@ -3968,7 +4041,7 @@ fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
             .with_render_context(&StdCell::new(None), |ctx| match rows {
                 Some(rows) => {
                     let frame = frame.as_mut().expect("a retained frame");
-                    patch_rows(&mut terminal, ctx, frame, frame_area(), rows).unwrap();
+                    patch_rows(&mut terminal, ctx, Some(frame), frame_area(), rows).unwrap();
                     None
                 }
                 None => {
@@ -3977,8 +4050,8 @@ fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
                 }
             });
         harness.runner.presentation.frame = frame;
-        if let Some(buffer) = painted {
-            harness.runner.presentation.painted(&buffer);
+        if let Some(mut buffer) = painted {
+            harness.runner.presentation.exchange_host_frame(&mut buffer);
         }
         let images = harness.runner.images.clone();
         harness.runner.presentation.take_images(&images);

@@ -12,8 +12,10 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::reconcile::{apply_constraints, reuse_or_replace_kind};
 use crate::style::{LayoutConstraints, Length, Rect};
 
-use super::layout::{ImageAxis, record_source_decode_result, sized_with_alt, source_pixel_size};
-use super::node::{ImageAnimation, ImageNode, source_hash};
+use super::layout::{
+    ImageAxis, record_source_decode_result, sized_with_alt, source_hash, source_pixel_size,
+};
+use super::node::{ImageAnimation, ImageNode};
 use super::{Image, ImageSource};
 
 type DecodedImageSource = (Option<Arc<image::DynamicImage>>, Option<ImageAnimation>);

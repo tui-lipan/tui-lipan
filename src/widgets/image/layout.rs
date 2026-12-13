@@ -1,7 +1,9 @@
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use unicode_width::UnicodeWidthStr;
 
 use super::{Image, ImageFit, ImageSource};
@@ -58,20 +60,56 @@ fn measure_cache() -> &'static Mutex<ImageMeasureCache> {
     CACHE.get_or_init(|| Mutex::new(ImageMeasureCache::default()))
 }
 
+// A weak handle prevents address reuse until layout ends. Arc::make_mut
+// dissociates weak handles before allowing a change to the bytes.
+type SourceHashes = FxHashMap<*const [u8], (Weak<[u8]>, u64)>;
+
 thread_local! {
+    static SOURCE_HASHES: RefCell<Option<SourceHashes>> = const { RefCell::new(None) };
     static HOST_CELL: std::cell::Cell<Option<PixelSize>> = const { std::cell::Cell::new(None) };
 }
 
 /// Lay images out on a host's cells until the result is dropped. `None` leaves them to the terminal.
 #[must_use]
 pub(crate) fn layout_on_cells(cell: Option<PixelSize>) -> impl Drop {
-    struct Restore(Option<PixelSize>);
+    struct Restore {
+        cell: Option<PixelSize>,
+        hashes: Option<SourceHashes>,
+    }
     impl Drop for Restore {
         fn drop(&mut self) {
-            HOST_CELL.set(self.0);
+            HOST_CELL.set(self.cell);
+            SOURCE_HASHES.replace(self.hashes.take());
         }
     }
-    Restore(HOST_CELL.replace(cell))
+    Restore {
+        cell: HOST_CELL.replace(cell),
+        hashes: SOURCE_HASHES.replace(Some(SourceHashes::default())),
+    }
+}
+
+/// Layout hashing, measurement and reconciliation all need the same content
+/// hash. Read a shared byte buffer only once per layout pass. The address
+/// is local to this lookup and never enters a layout or decoded image key.
+pub(super) fn source_hash(source: &ImageSource) -> u64 {
+    let compute = || {
+        let mut hasher = DefaultHasher::new();
+        source.hash(&mut hasher);
+        hasher.finish()
+    };
+    let ImageSource::Bytes(bytes) = source else {
+        return compute();
+    };
+
+    SOURCE_HASHES.with_borrow_mut(|cache| {
+        let Some(hashes) = cache else {
+            return compute();
+        };
+        hashes
+            .entry(Arc::as_ptr(bytes))
+            .or_insert_with(|| (Arc::downgrade(bytes), compute()))
+            .1
+    })
 }
 
 /// The cells of the host images are laid out for, unless that is a terminal.
@@ -235,8 +273,7 @@ pub(crate) fn measure_image_constrained(
     max_w: Option<u16>,
     max_h: Option<u16>,
 ) -> (u16, u16) {
-    let source_hash = super::node::source_hash(&image.source);
-    let pixels = source_pixel_size(&image.source, source_hash);
+    let pixels = source_pixel_size(&image.source, source_hash(&image.source));
     let axis = |length: Length, bound: Option<u16>| match length {
         Length::Px(px) => ImageAxis::Fixed(px),
         _ => ImageAxis::Auto(bound),
@@ -294,6 +331,32 @@ mod tests {
             .write_to(&mut out, ImageFormat::Png)
             .expect("png encoding should succeed");
         out.into_inner()
+    }
+
+    #[test]
+    fn replacing_shared_image_bytes_during_layout_updates_dimensions_and_releases_the_buffer() {
+        use std::sync::Arc;
+
+        let mut small = png_bytes(10, 20);
+        let mut large = png_bytes(40, 60);
+        let len = small.len().max(large.len());
+        small.resize(len, 0);
+        large.resize(len, 0);
+        let mut bytes: Arc<[u8]> = small.into();
+
+        {
+            let _layout = super::layout_on_cells(None);
+            assert_eq!(
+                measure_image(&Image::from_bytes(Arc::clone(&bytes))),
+                (1, 1)
+            );
+            Arc::make_mut(&mut bytes).copy_from_slice(&large);
+            assert_eq!(
+                measure_image(&Image::from_bytes(Arc::clone(&bytes))),
+                (4, 3)
+            );
+        }
+        assert!(Arc::get_mut(&mut bytes).is_some());
     }
 
     #[test]

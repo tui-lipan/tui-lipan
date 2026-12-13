@@ -909,7 +909,7 @@ pub(crate) fn handle_textarea_drag(
                         tab_stop: ta.tab_display_width as usize,
                         gutter_col_width: ta.gutter_col_width,
                         gutter_gap: ta.gutter_gap,
-                        logical_lines_count: ta.logical_lines_count,
+                        logical_lines_count: ta.geometry.total_logical_lines,
                     },
                     read_only: ta.read_only,
                     sentinel,

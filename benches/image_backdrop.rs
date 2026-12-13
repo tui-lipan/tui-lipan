@@ -160,6 +160,35 @@ fn backdrops(c: &mut Criterion) {
         }
     }
     group.finish();
+
+    #[cfg(feature = "ui-snapshot-png")]
+    {
+        use tui_lipan::{PngOptions, PngTextRenderer};
+
+        // Hold the captured pixels fixed to measure scaling and PNG encoding
+        // independently of ingestion, terminal painting and font discovery.
+        let frame = pane(page, Layer::Closed).capture_frame();
+        assert!(!frame.images.is_empty());
+        let mut group = c.benchmark_group("image_backdrop/png");
+        group.sample_size(20);
+        for (name, width, height) in [
+            ("smaller", 8, 16),
+            ("native", CELL.width, CELL.height),
+            ("larger", 16, 32),
+        ] {
+            let options = PngOptions {
+                cell_width: width,
+                cell_height: height,
+                scale: 1,
+                text_renderer: PngTextRenderer::Bitmap,
+                ..PngOptions::default()
+            };
+            group.bench_function(name, |b| {
+                b.iter(|| black_box(frame.to_png(&options).expect("encode captured pane")));
+            });
+        }
+        group.finish();
+    }
 }
 
 criterion_group!(benches, backdrops);

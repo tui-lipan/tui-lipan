@@ -61,6 +61,7 @@ pub(crate) struct TextAreaGeometry {
     pub inner_h: u16,
     pub gutter_width: usize,
     pub content_width: usize,
+    pub total_logical_lines: usize,
     pub total_visual_lines: usize,
     pub cursor_visual_line: usize,
     pub max_line_width: usize,
@@ -176,11 +177,28 @@ impl TextAreaVisualCache {
         }
     }
 
+    /// Reuse a hard line end only when the ordinary layout would leave
+    /// room for the caret. Match the prepared widths used by the wrapper,
+    /// since displayed columns can differ for tabs and combined glyphs.
+    fn has_caret_space(&self, entry: &TextAreaVisualCacheEntry, caret: usize) -> bool {
+        let index = entry.lines.partition_point(|row| row.end < caret);
+        let Some(row) = entry.lines.get(index).filter(|row| row.end == caret) else {
+            return false;
+        };
+        let key = entry.key.prepared_key();
+        self.prepared_entries
+            .iter()
+            .find(|p| p.key == key)
+            .is_some_and(|p| {
+                p.prepared.row_width(row.start, row.end) < entry.geometry.content_width
+            })
+    }
+
     /// Find the entry for `key` and make it the latest one.
     fn promote(
         &mut self,
         key: &TextAreaVisualKey,
-        value: &str,
+        area: &TextArea,
     ) -> Option<&TextAreaVisualCacheEntry> {
         if let Some(idx) = self.entries.iter().position(|entry| entry.key == *key) {
             self.entries[idx..].rotate_left(1);
@@ -189,18 +207,18 @@ impl TextAreaVisualCache {
             // already has a following row starting at the same byte. Preserve
             // a previously adjusted wrap just as the full layout path does.
             let caret = key.caret?;
-            if matches!(value.as_bytes().get(caret), None | Some(b'\n' | b'\r')) {
+            let entry = self.get_caret_adjusted_entry(key).or_else(|| {
+                self.entries
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.key.matches_without_caret(key))
+            })?;
+            if matches!(area.value.as_bytes().get(caret), None | Some(b'\n' | b'\r'))
+                && (!area.virtual_texts.is_empty() || !self.has_caret_space(entry, caret))
+            {
                 return None;
             }
-            let mut reused = self
-                .get_caret_adjusted_entry(key)
-                .or_else(|| {
-                    self.entries
-                        .iter()
-                        .rev()
-                        .find(|entry| entry.key.matches_without_caret(key))
-                })?
-                .clone();
+            let mut reused = entry.clone();
             reused.key.caret = Some(caret);
             self.insert(reused);
         }
@@ -259,6 +277,16 @@ impl TextAreaVisualCache {
 }
 
 impl TextAreaVisualKey {
+    fn prepared_key(&self) -> TextAreaPreparedKey {
+        TextAreaPreparedKey {
+            value_hash: self.value_hash,
+            sentinel_ph_width: self.sentinel_ph_width,
+            sentinel_count: self.sentinel_count,
+            custom_sentinel_hash: self.custom_sentinel_hash,
+            tab_stop: self.tab_stop,
+        }
+    }
+
     fn matches_without_caret(&self, other: &Self) -> bool {
         let mut key = self.clone();
         key.caret = None;
@@ -1016,7 +1044,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
     );
 
     if let Some(cache) = cache.as_mut()
-        && let Some(entry) = cache.promote(&cache_key, value)
+        && let Some(entry) = cache.promote(&cache_key, text_area)
     {
         let mut geometry = entry.geometry.clone();
         geometry.cursor_visual_line = if text_area.wrap {
@@ -1064,6 +1092,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
             inner_h: 0,
             gutter_width: 0,
             content_width: 0,
+            total_logical_lines: logical_lines_count,
             total_visual_lines: 1,
             cursor_visual_line: 0,
             max_line_width: 0,
@@ -1120,13 +1149,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
         }
         max_line_width
     } else {
-        let prepared_key = TextAreaPreparedKey {
-            value_hash,
-            sentinel_ph_width,
-            sentinel_count,
-            custom_sentinel_hash: custom_sentinel_widths_hash,
-            tab_stop: text_area.tab_display_width,
-        };
+        let prepared_key = cache_key.prepared_key();
         let (prepared, max_line_width) = if let Some(cache) = cache.as_deref_mut() {
             cache.prepared_text(
                 prepared_key,
@@ -1352,6 +1375,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
         inner_w,
         gutter_width,
         content_width,
+        total_logical_lines: logical_lines_count,
         total_visual_lines: total_visual_lines.max(1),
         cursor_visual_line,
         max_line_width,
@@ -1481,6 +1505,41 @@ mod tests {
             vec![(0, 4), (4, 5)]
         );
         assert_eq!(read_only_total, 1);
+    }
+
+    #[test]
+    fn cursor_at_hard_break_reuses_only_rows_with_caret_space() {
+        for value in [
+            "abc\nx",
+            "abcd\nx",
+            "ab\r\nx",
+            "界界\nx",
+            "a\t\nx",
+            "xyz",
+            "abcd",
+            "a\n",
+            "abcdefg\nx",
+            "abcdefgh\nx",
+        ] {
+            let hash = hash_text(value);
+            let mut cache = TextAreaVisualCache::default();
+            let area = make_textarea(value, true, false).cursor(0);
+            calculate_text_area_visual_metrics(&area, 4, false, hash, Some(&mut cache));
+            let original = cache.entries.last().unwrap().lines.clone();
+            let area = area.cursor(value.find(['\n', '\r']).unwrap_or(value.len()));
+            let got = calculate_text_area_visual_metrics(&area, 4, false, hash, Some(&mut cache));
+            let mut cold = TextAreaVisualCache::default();
+            let expected =
+                calculate_text_area_visual_metrics(&area, 4, false, hash, Some(&mut cold));
+            assert_eq!(
+                got.cursor_visual_line, expected.cursor_visual_line,
+                "{value:?}"
+            );
+            assert_eq!(cache.latest_lines(), cold.latest_lines(), "{value:?}");
+            if value == "abc\nx" {
+                assert!(Arc::ptr_eq(&original, &cache.entries.last().unwrap().lines));
+            }
+        }
     }
 
     #[test]

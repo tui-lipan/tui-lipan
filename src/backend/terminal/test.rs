@@ -100,6 +100,25 @@ impl Backend for TestBackend {
 }
 
 #[test]
+fn cursor_only_draw_clears_both_recycled_grids() {
+    let mut term = Terminal::new(TestBackend::new(8, 2)).unwrap();
+    // Dirty both sides of the swap. A draw can finish without a widget
+    // requesting the buffer that normally materializes the pending reset.
+    for y in 0..2 {
+        term.draw(|frame| {
+            frame
+                .buffer_mut()
+                .set_string(0, y, "旧text", Default::default());
+        })
+        .unwrap();
+    }
+    term.draw(|frame| frame.set_cursor_position(Position::new(3, 1)))
+        .unwrap();
+    assert_eq!(term.backend().buffer(), &Buffer::empty(term.area()));
+    assert_eq!(term.backend().cursor, Position::new(3, 1));
+}
+
+#[test]
 fn inline_history_larger_than_the_screen_keeps_the_tail_above_live_content() {
     // Includes no room for history and just one row, both of which need
     // real line feeds because they cannot form a scroll region.

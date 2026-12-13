@@ -2,22 +2,17 @@
 
 use std::any::TypeId;
 use std::cell::RefCell;
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHasher;
 
 use super::DocumentView;
-use super::format::{ContentFormatter, FormatInput, PlainFormatter};
+use super::format::{
+    DocumentStyles, FormatCacheKey, FormatInput, PlainFormatter, SharedFormatKey, shared_format,
+};
 use super::planner::{auto_height_for_visual_plan, build_document_visual_metrics};
 use crate::style::{Padding, ScrollbarVariant};
-
-thread_local! {
-    static MEASURE_FORMAT_CACHE: RefCell<FxHashMap<u64, Rc<super::format::FormattedDocument>>> =
-        RefCell::new(FxHashMap::default());
-}
-
-const MEASURE_FORMAT_CACHE_MAX_ENTRIES: usize = 128;
 
 /// Cross-instance cache for the expensive wrap-aware measure path.
 ///
@@ -301,7 +296,7 @@ pub(crate) fn measure_document_view_constrained_with(
     // we are converging reconcile/measure geometry behavior.
     dv_node.visual_cache.key = None;
 
-    let doc = format_document_for_measure(dv);
+    let doc = format_document_for_measure(dv, &dv_node.doc_styles);
 
     let (content_w, visual_line_count, max_line_width) =
         build_document_visual_metrics(&dv_node, &doc, inner_w, scrollbar_cols);
@@ -322,45 +317,41 @@ pub(crate) fn measure_document_view_constrained_with(
     size
 }
 
-/// Format `dv` for geometry measurement, reusing the per-widget and
-/// thread-local format caches across width and theme-only changes.
-fn format_document_for_measure(dv: &DocumentView) -> Rc<super::format::FormattedDocument> {
-    let formatter: &dyn ContentFormatter = dv
-        .formatter
-        .as_deref()
-        .unwrap_or(&PlainFormatter as &dyn ContentFormatter);
+/// Built-in formatters can prepare the final styled document during measurement.
+/// Custom formatters may return geometry-only blocks, which must never reach paint.
+fn format_document_for_measure(
+    dv: &DocumentView,
+    styles: &DocumentStyles,
+) -> Rc<super::format::FormattedDocument> {
+    let formatter = dv.formatter.as_deref().unwrap_or(&PlainFormatter);
+    let shareable = FormatCacheKey::shareable(formatter);
+    let format_key = if shareable {
+        SharedFormatKey::Display(FormatCacheKey::new(
+            formatter,
+            &dv.value,
+            dv.content_type.as_deref(),
+            styles,
+        ))
+    } else {
+        SharedFormatKey::Measure(document_measure_format_cache_key(dv))
+    };
 
-    let format_key = document_measure_format_cache_key(dv);
+    let local_key = rustc_hash::FxBuildHasher.hash_one(format_key);
+    if let Some((cached, doc)) = &*dv.measure_format_cache.borrow()
+        && *cached == local_key
     {
-        let cached = dv.measure_format_cache.borrow();
-        cached
-            .as_ref()
-            .filter(|(k, _)| *k == format_key)
-            .map(|(_, doc)| Rc::clone(doc))
+        return Rc::clone(doc);
     }
-    .unwrap_or_else(|| {
-        let doc = MEASURE_FORMAT_CACHE.with(|cache| {
-            if let Some(doc) = cache.borrow().get(&format_key) {
-                return Rc::clone(doc);
-            }
 
-            let doc = Rc::new(formatter.measure_format(FormatInput {
-                value: &dv.value,
-                content_type: dv.content_type.as_deref(),
-                document_styles: None,
-            }));
-            let mut cache = cache.borrow_mut();
-            if cache.len() >= MEASURE_FORMAT_CACHE_MAX_ENTRIES
-                && let Some(k) = cache.keys().next().copied()
-            {
-                cache.remove(&k);
-            }
-            cache.insert(format_key, Rc::clone(&doc));
-            doc
-        });
-        *dv.measure_format_cache.borrow_mut() = Some((format_key, Rc::clone(&doc)));
-        doc
-    })
+    let doc = shared_format(format_key, || {
+        formatter.measure_format(FormatInput {
+            value: &dv.value,
+            content_type: dv.content_type.as_deref(),
+            document_styles: shareable.then_some(styles),
+        })
+    });
+    *dv.measure_format_cache.borrow_mut() = Some((local_key, Rc::clone(&doc)));
+    doc
 }
 
 /// Measure an auto-height formatted `DocumentView` without a width constraint,
@@ -386,7 +377,7 @@ fn measure_formatted_unconstrained(dv: &DocumentView, parent: ParentIntegrated) 
         dv_node.code_block_width = crate::style::Length::Auto;
     }
 
-    let doc = format_document_for_measure(dv);
+    let doc = format_document_for_measure(dv, &dv_node.doc_styles);
     let (_, visual_line_count, max_line_width) =
         build_document_visual_metrics(&dv_node, &doc, u16::MAX, scrollbar_cols);
 
@@ -568,7 +559,9 @@ mod tests {
     use crate::style::{Color, Length, ScrollbarConfig, Style};
     #[cfg(feature = "markdown")]
     use crate::widgets::document_view::node::{DocumentFlattenCtx, flatten_blocks};
-    use crate::widgets::{DocumentView, FormattedBlock, FormattedDocument, FormattedLine};
+    use crate::widgets::{
+        ContentFormatter, DocumentView, FormattedBlock, FormattedDocument, FormattedLine,
+    };
 
     fn integrated_doc(value: &str) -> DocumentView {
         DocumentView::new(value.to_string())
@@ -797,9 +790,10 @@ mod tests {
             .wrap(true)
             .border(false);
 
-        let mut themed = base.clone();
-        themed.doc_styles.heading_styles[0] = Style::new().fg(Color::rgb(10, 20, 30)).bold();
-        themed.doc_styles.list_item_style = Style::new().fg(Color::rgb(200, 100, 50));
+        let mut styles = crate::widgets::DocumentStyles::default();
+        styles.heading_styles[0] = Style::new().fg(Color::rgb(10, 20, 30)).bold();
+        styles.list_item_style = Style::new().fg(Color::rgb(200, 100, 50));
+        let themed = base.clone().doc_styles(styles);
 
         assert_eq!(
             document_measure_format_cache_key(&base),
@@ -814,6 +808,7 @@ mod tests {
     #[derive(Clone)]
     struct CountingMeasureFormatter {
         calls: Rc<Cell<usize>>,
+        text: Arc<str>,
     }
 
     impl ContentFormatter for CountingMeasureFormatter {
@@ -826,10 +821,12 @@ mod tests {
         }
 
         fn measure_format(&self, input: FormatInput<'_>) -> FormattedDocument {
+            assert_eq!(input.value, self.text.as_ref());
+            assert!(input.document_styles.is_none());
             self.calls.set(self.calls.get() + 1);
             FormattedDocument {
                 blocks: vec![FormattedBlock::Lines(vec![FormattedLine {
-                    spans: vec![crate::style::Span::new(input.value)],
+                    spans: vec![crate::style::Span::new(self.text.clone())],
                     source_line: 0,
                     indent: 0,
                     links: Vec::new(),
@@ -851,11 +848,13 @@ mod tests {
     }
 
     #[test]
-    fn global_measure_format_cache_reuses_across_fresh_document_views() {
+    fn measurement_shares_live_documents_and_releases_obsolete_text() {
         let calls = Rc::new(Cell::new(0));
         let formatter = CountingMeasureFormatter {
             calls: calls.clone(),
+            text: Arc::from("shared content"),
         };
+        let text = Arc::downgrade(&formatter.text);
 
         let a = DocumentView::new("shared content")
             .formatter(formatter.clone())
@@ -871,9 +870,14 @@ mod tests {
             .border(false);
 
         let _ = measure_document_view_constrained(&a, Some(20));
-        let _ = measure_document_view_constrained(&b, Some(20));
-
+        let _ = measure_document_view_constrained(&b, Some(15));
         assert_eq!(calls.get(), 1);
+
+        // A stream of revisions must not keep obsolete formatted text alive
+        // after the views using it have gone away.
+        drop(a);
+        drop(b);
+        assert!(text.upgrade().is_none());
     }
 
     #[test]
@@ -935,10 +939,11 @@ mod tests {
         let measured = measure_document_view_constrained(&dv, Some(60));
 
         let formatter = dv.formatter.as_deref().expect("formatter should be set");
+        let styles = dv.doc_styles.clone().into_styles();
         let doc = formatter.format(FormatInput {
             value: &dv.value,
             content_type: dv.content_type.as_deref(),
-            document_styles: Some(&dv.doc_styles),
+            document_styles: Some(&styles),
         });
         let (visual_lines, _) = super::super::node::flatten_blocks(
             &doc,
@@ -956,7 +961,7 @@ mod tests {
                 code_block_padding: dv.code_block_padding,
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
-                doc_styles: &dv.doc_styles,
+                doc_styles: &styles,
                 #[cfg(feature = "syntax-syntect")]
                 code_strategy: None,
             },
@@ -989,10 +994,11 @@ mod tests {
         let measured = measure_document_view_constrained(&dv, Some(36));
 
         let formatter = dv.formatter.as_deref().expect("formatter should be set");
+        let styles = dv.doc_styles.clone().into_styles();
         let doc = formatter.format(FormatInput {
             value: &dv.value,
             content_type: dv.content_type.as_deref(),
-            document_styles: Some(&dv.doc_styles),
+            document_styles: Some(&styles),
         });
         let (visual_lines, _) = flatten_blocks(
             &doc,
@@ -1010,7 +1016,7 @@ mod tests {
                 code_block_padding: dv.code_block_padding,
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
-                doc_styles: &dv.doc_styles,
+                doc_styles: &styles,
                 #[cfg(feature = "syntax-syntect")]
                 code_strategy: None,
             },

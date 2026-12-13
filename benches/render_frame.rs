@@ -55,14 +55,14 @@ impl Component for Screen {
     }
 }
 
-fn present(app: &mut HostedApp<Screen>) {
+fn present<C: Component>(app: &mut HostedApp<C>) {
     assert!(matches!(app.advance().unwrap(), Wait::Now));
     let frame = app.frame().unwrap().expect("frame due");
     let generation = black_box(&frame).generation;
     app.presented(generation, PresentOutcome::Presented);
 }
 
-fn hosted(all: bool) -> impl FnMut() {
+fn hosted(all: bool, background: ScreenBackground) -> impl FnMut() {
     let mut profile = HostProfile::new(
         WIDTH,
         HEIGHT,
@@ -72,7 +72,14 @@ fn hosted(all: bool) -> impl FnMut() {
         },
     );
     profile.clock = ClockMode::Controlled;
-    let mut app = HostedApp::new(App::new(), Screen::new(all), (), profile, ()).unwrap();
+    let mut app = HostedApp::new(
+        App::new().background(background),
+        Screen::new(all),
+        (),
+        profile,
+        (),
+    )
+    .unwrap();
     present(&mut app);
     move || {
         app.advance_clock(Duration::from_millis(16));
@@ -80,6 +87,63 @@ fn hosted(all: bool) -> impl FnMut() {
             KeyCode::Char('x'),
             KeyMods::NONE,
         )));
+        present(&mut app);
+    }
+}
+
+#[cfg(feature = "terminal")]
+fn tiled_terminals(active: usize, marker: &str) -> impl FnMut() {
+    use std::{cell::RefCell, rc::Rc};
+    use tui_lipan::TerminalScreenHandle;
+
+    let lines = ["parse", "paint"].map(|task| {
+        format!("\x1b[32m{marker}\x1b[0m task \x1b[36mtests::hosted::{task}\x1b[0m finished in 23 ms\r\n")
+    });
+    const HISTORY: usize = 5_000;
+    const ROWS: u16 = 32;
+    const COLS: u16 = 120;
+    let seed = lines
+        .concat()
+        .repeat((HISTORY + usize::from(ROWS)).div_ceil(lines.len()));
+    let screens: [_; 4] = std::array::from_fn(|_| {
+        let mut screen = TerminalScreen::new(ROWS, COLS, HISTORY);
+        screen.process_bytes(seed.as_bytes());
+        Rc::new(RefCell::new(screen))
+    });
+    let handles = screens.clone().map(TerminalScreenHandle::new);
+    let tiles = Mockup::new(move || {
+        let pane = |i: usize| {
+            Terminal::new()
+                .screen(handles[i].clone())
+                .cursor_blinking(false)
+                .scrollbar(false)
+        };
+        let row = |i| {
+            HStack::new()
+                .height(Length::Flex(1))
+                .child(pane(i))
+                .child(pane(i + 1))
+        };
+        VStack::new().child(row(0)).child(row(2)).into()
+    });
+    let mut profile = HostProfile::new(
+        COLS * 2,
+        ROWS * 2,
+        PixelSize {
+            width: 9,
+            height: 18,
+        },
+    );
+    profile.clock = ClockMode::Controlled;
+    let mut app = HostedApp::new(App::new(), tiles, (), profile, ()).unwrap();
+    present(&mut app);
+    let mut next = 0;
+    move || {
+        app.advance_clock(Duration::from_millis(32));
+        for screen in &screens[..active] {
+            screen.borrow_mut().process_bytes(lines[next].as_bytes());
+        }
+        next ^= 1;
         present(&mut app);
     }
 }
@@ -97,8 +161,21 @@ fn screen() -> TestBackend<Screen> {
 }
 
 fn bench(c: &mut criterion::Criterion) {
-    for (name, all) in [("hosted/change_row", false), ("hosted/change_all", true)] {
-        let mut step = hosted(all);
+    for (name, all, background) in [
+        ("hosted/change_row", false, ScreenBackground::Transparent),
+        ("hosted/change_all", true, ScreenBackground::Transparent),
+        ("hosted/change_row_themed", false, ScreenBackground::Theme),
+    ] {
+        let mut step = hosted(all, background);
+        c.bench_function(name, |b| b.iter(&mut step));
+    }
+    #[cfg(feature = "terminal")]
+    for (name, active, marker) in [
+        ("hosted/terminal_ascii", 1, "ok"),
+        ("hosted/terminal_one_busy", 1, "✓"),
+        ("hosted/terminal_all_busy", 4, "✓"),
+    ] {
+        let mut step = tiled_terminals(active, marker);
         c.bench_function(name, |b| b.iter(&mut step));
     }
     let mut app = screen();

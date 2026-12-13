@@ -334,6 +334,22 @@ The fastest row to measure is the row the app never builds:
 Do not add app-side list virtualization until measurement shows that
 `ScrollView`'s virtual measurement is insufficient.
 
+### Incremental editor highlighting
+
+With `syntax-syntect`, a `TextArea` using `SyntectStrategy` directly keeps
+parser checkpoints and styled lines on the mounted node. Keep that node's
+identity stable as the value changes. After an edit, highlighting resumes
+before the first changed line and reuses the unchanged tail when parser and
+style state agree, including the language inside a Markdown fence. Changing
+the language, theme or strategy configuration invalidates the checkpoints.
+Opening a multiline comment can require reparsing to the end of the file.
+
+When the value turns into another document, for example on a tab switch, or
+an editor unmounts, its styled lines move to a per-thread store of the 8 most
+recent documents, up to 8 MiB of text. Returning to identical text with the
+same language, theme and configuration restores the lines without parsing.
+Intermediate revisions of an edited document are not kept.
+
 ## Coalesce background and streamed work
 
 Never block `view()` or normal `update()` with filesystem, network, parsing, or
@@ -593,21 +609,37 @@ tui-lipan's Criterion targets are:
 ```bash
 cargo bench --bench document_view_markdown --features markdown
 cargo bench --bench render_frame
+cargo bench --bench render_frame --features terminal -- hosted/terminal
 cargo bench --bench text_area_reconcile
+cargo bench --bench text_area_reconcile --features syntax-syntect -- 'syntax_(edit|switch)'
 cargo bench --bench document_view_wrap --features markdown
 cargo bench --bench scroll_view_rich_children --features markdown
 cargo bench --bench scroll_reorder_reconcile
 cargo bench --bench list_rows
 cargo bench --bench image_backdrop --features terminal-images
 cargo bench --bench terminal_snapshot --features terminal -- terminal_resize
+cargo bench --bench terminal_snapshot --features terminal-ghostty -- terminal_ingest_program
 cargo bench --bench terminal_ingest --features terminal -- program_status_ingest
 ```
+
+The `hosted/terminal` cases stream styled log lines into one or all four 120×32 panes
+of a hosted app. Each pane starts with 5,000 history lines. The one-pane cases use
+either an ASCII status or a Unicode check mark. Each iteration processes the output,
+advances the app and acknowledges a rendered frame.
 
 The `terminal_resize` group measures resize plus snapshot on persistent 253×64 screens with
 5,000 history lines, in primary and alternate buffers. It separates unchanged dimensions from
 alternating width and height changes. Repeating `TerminalScreen::resize` with the same clamped
 dimensions preserves the cached snapshot and pending paint damage; genuine geometry changes
 still resize and reflow normally. Cell-pixel changes use `set_cell_size` independently.
+The `terminal_resize_prompt` group alternates the height of a 120-column screen with 50,000
+history lines and an active OSC 133 prompt, redrawing the prompt after each resize like a
+shell. Height changes keep archived scrollback compact, so they cost about as much as
+without a prompt.
+
+The `terminal_ingest_program` group feeds nine checked-in PTY recordings to fresh 80×24
+screens with 10,000 history lines. Only `process_bytes` is timed. Use the `terminal` feature
+for Alacritty alone or `terminal-ghostty` to compare both engines on the same recordings.
 
 The `program_status_ingest` group compares OSC 7501 enabled, disabled with an empty store,
 and disabled with a retained working record. It ingests 256 KiB of ordinary log output or
@@ -669,6 +701,12 @@ alternate comparison order, and rerun before drawing conclusions.
 
 For `DocumentView`, optimize cache misses first, width-driven reflow second, and
 warm unchanged renders last. The warm path is already expected to be cheap.
+
+The `hosted_streaming_reply` case in `scroll_view_rich_children` measures a key event
+through presentation of a 122×38 frame. It updates the last of 320 Markdown messages
+with a roughly 20 KiB reply and a unique suffix on each frame. Auto-height measurement
+and display can share a live formatted document for the built-in plain and Markdown
+formatters. Custom formatters keep their separate `measure_format` path.
 
 ## Checklist
 
