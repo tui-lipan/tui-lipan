@@ -4049,6 +4049,10 @@ fn renderable_content_lines<E: TerminalEngine>(
     wrapped_rows: &mut [bool],
 ) -> ViewportContent {
     let mut cell_layout_rows = vec![false; lines.len()];
+    // Keep the handle alive while comparing URI addresses. An OSC 8 link
+    // can cover thousands of cells across several rows. Compare the bytes
+    // only when the engine changes allocations, even within a single span.
+    let mut last_link: Option<E::Link> = None;
     let mut hyperlinks: Vec<TerminalHyperlink> = Vec::new();
     let mut underlines: Vec<TerminalUnderline> = Vec::new();
     let mut run_text = String::with_capacity(usize::from(cols));
@@ -4082,15 +4086,20 @@ fn renderable_content_lines<E: TerminalEngine>(
         let mut col = 0;
         while let Some(cell) = cells.get(col) {
             if let Some(link) = cell.hyperlink() {
-                if let Some(previous) = hyperlinks.last_mut()
-                    && previous.row == row
-                    && previous.end_col == col
-                    && previous.uri.as_ref() == link.uri()
-                {
-                    previous.end_col = col + 1;
+                let same = last_link.as_ref().is_some_and(|last| {
+                    std::ptr::eq(last.uri(), link.uri()) || last.uri() == link.uri()
+                });
+                if same && let Some(previous) = hyperlinks.last_mut() {
+                    if previous.row == row && previous.end_col == col {
+                        previous.end_col = col + 1;
+                    } else {
+                        let uri = previous.uri.clone();
+                        hyperlinks.push(TerminalHyperlink::new(uri, row, col..col + 1));
+                    }
                 } else {
                     hyperlinks.push(TerminalHyperlink::new(link.uri(), row, col..col + 1));
                 }
+                last_link = Some(link);
             }
             col += 1;
             let attrs = cell.attrs();
@@ -5433,6 +5442,10 @@ mod tests {
                 TerminalHyperlink::new("https://example.com/docs", 1, 0..2),
             ]
         );
+        assert!(std::sync::Arc::ptr_eq(
+            &snapshot.hyperlinks[0].uri,
+            &snapshot.hyperlinks[1].uri,
+        ));
         assert!(snapshot.hyperlinks[0].contains(0, 5));
         assert!(!snapshot.hyperlinks[0].contains(1, 0));
     }
