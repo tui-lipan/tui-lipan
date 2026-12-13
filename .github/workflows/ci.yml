@@ -8,6 +8,12 @@ on:
         required: true
         type: string
 
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: "false"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
 permissions:
   contents: read
 
@@ -67,3 +73,23 @@ jobs:
           if [[ "$RUNNER_OS" = Windows ]]; then target=session_resurrect_e2e_windows; fi
           cargo test --locked --no-default-features --test "$target" -- --test-threads=1 | tee restart.log
           grep 'subprocess_restart_restores_layout_and_pane_replay ... ok' restart.log
+  windows-graphics:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: lab
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.candidate }}
+          path: fw
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fw
+      - name: Replay real PowerShell graphics with Rozi's pinned ConPTY
+        working-directory: fw
+        run: python -u ../lab/.github/qualification/check.py

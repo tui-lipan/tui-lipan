@@ -1,0 +1,47 @@
+--- a/src/widgets/terminal/pty/native_tests.rs
++++ b/src/widgets/terminal/pty/native_tests.rs
+@@ -21,18 +21,14 @@
+ }
+
+ #[cfg(windows)]
+-fn child(_image: &str) -> TerminalPtyConfig {
++fn child(image: &str) -> TerminalPtyConfig {
+     TerminalPtyConfig::new("powershell.exe")
+         .arg("-NoProfile")
+         .arg("-NonInteractive")
+         .arg("-Command")
+-        .arg(
+-            r#"[Console]::WriteLine('READY')
+-               $line = [Console]::ReadLine()
+-               [Console]::WriteLine("ACK-$line-$([Console]::WindowHeight) $([Console]::WindowWidth)")
+-               $line = [Console]::ReadLine()
+-               [Console]::WriteLine("DONE-$line")"#,
+-        )
++        .arg(std::env::var("TUI_LIPAN_TEST_PROBE").unwrap())
++        .env("TUI_LIPAN_SERVER_PID", std::process::id().to_string())
++        .env("TUI_LIPAN_TEST_IMAGE", image)
+ }
+
+ struct Session {
+@@ -70,6 +66,7 @@
+                 .unwrap_or_else(|e| panic!("waiting for {expected:?}: {e}"));
+             match event {
+                 TerminalPtyEvent::Output(bytes) => {
++                    eprintln!("ConPTY {:?}", String::from_utf8_lossy(&bytes));
+                     self.screen.process_bytes(&bytes);
+                     for response in self.screen.drain_responses() {
+                         self.pty.write(&response).unwrap();
+--- a/src/widgets/terminal/pty/native_tests/reconnect.rs
++++ b/src/widgets/terminal/pty/native_tests/reconnect.rs
+@@ -122,10 +122,7 @@
+     let mut session = Session::start(IMAGE);
+     attach(&listener, &mut session, b"k-paste\r", false);
+     session.wait_for(Some("ACK-k-paste-18 64"), std::io::sink());
+-    // Unix sends the Kitty APC through the PTY. ConPTY can translate the
+-    // shell's output, so exercise replay from the server's VT boundary there.
+-    #[cfg(windows)]
+-    session.screen.process_bytes(IMAGE.as_bytes());
++    // Require the real APC from PowerShell through the staged ConPTY.
+     check_image(&mut session.screen);
+     attach(&listener, &mut session, b"again\r", true);
+     assert!(session.screen.snapshot().contains("DONE-again"));
