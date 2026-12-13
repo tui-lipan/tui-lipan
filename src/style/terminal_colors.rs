@@ -1195,34 +1195,9 @@ fn build_query_batch() -> Vec<u8> {
 #[cfg(unix)]
 #[derive(Default)]
 pub(crate) struct HostColorResponseParser {
-    // This mirrors every incomplete input family in Termina's parser. Protocol state survives
-    // between queries, so `at_input_boundary` cannot start a probe in the middle of a key, mouse,
-    // string, UTF-8 character, or bracketed paste event.
-    state: ResponseScanState,
+    frames: crate::backend::unix_input::Framer,
     parsed: Parsed,
     collecting: bool,
-}
-
-#[cfg(unix)]
-#[derive(Default)]
-enum ResponseScanState {
-    #[default]
-    Ground,
-    Escape,
-    Ss3,
-    Utf8(u8),
-    Osc(Vec<u8>),
-    OscEscape(Vec<u8>),
-    Dcs,
-    DcsEscape,
-    CsiStart,
-    CsiDoubleBracket,
-    CsiNormalMouse(u8),
-    CsiSgrMouse,
-    CsiQuestion(u16),
-    CsiGreater(u8),
-    CsiNumbered(Vec<u8>),
-    Paste(usize),
 }
 
 #[cfg(unix)]
@@ -1234,7 +1209,11 @@ impl HostColorResponseParser {
 
     pub(crate) fn push(&mut self, bytes: &[u8]) {
         for &byte in bytes {
-            self.push_byte(byte);
+            if let Some(crate::backend::unix_input::Frame::Osc(body)) = self.frames.advance(byte)
+                && self.collecting
+            {
+                parse_body(body, &mut self.parsed);
+            }
         }
     }
 
@@ -1252,144 +1231,19 @@ impl HostColorResponseParser {
             && self.parsed.ansi.iter().all(Option::is_some)
     }
 
-    pub(crate) fn at_input_boundary(&self) -> bool {
-        matches!(self.state, ResponseScanState::Ground)
+    #[cfg(test)]
+    fn at_input_boundary(&self) -> bool {
+        self.frames.at_input_boundary()
+    }
+    #[cfg(test)]
+    fn settle_input(&mut self) {
+        self.frames.settle();
     }
 
-    pub(crate) fn settle_input(&mut self) {
-        // This is the only incomplete shape Termina resolves when `maybe_more` becomes false.
-        // All other states remain buffered until their protocol terminator arrives.
-        if matches!(self.state, ResponseScanState::Escape) {
-            self.state = ResponseScanState::Ground;
-        }
-    }
-
-    fn push_byte(&mut self, byte: u8) {
-        const PASTE_END: &[u8] = b"\x1b[201~";
-        let state = std::mem::take(&mut self.state);
-        self.state = match state {
-            ResponseScanState::Ground if byte == 0x1b => ResponseScanState::Escape,
-            ResponseScanState::Ground => utf8_tail(byte)
-                .map(ResponseScanState::Utf8)
-                .unwrap_or(ResponseScanState::Ground),
-            ResponseScanState::Escape if byte == b']' => ResponseScanState::Osc(Vec::new()),
-            ResponseScanState::Escape if byte == b'[' => ResponseScanState::CsiStart,
-            ResponseScanState::Escape if byte == b'P' => ResponseScanState::Dcs,
-            ResponseScanState::Escape if byte == b'O' => ResponseScanState::Ss3,
-            ResponseScanState::Escape if byte == 0x1b => ResponseScanState::Ground,
-            ResponseScanState::Escape => utf8_tail(byte)
-                .map(ResponseScanState::Utf8)
-                .unwrap_or(ResponseScanState::Ground),
-            ResponseScanState::Ss3 => ResponseScanState::Ground,
-            ResponseScanState::Utf8(remaining) if byte & 0b1100_0000 == 0b1000_0000 => {
-                if remaining == 1 {
-                    ResponseScanState::Ground
-                } else {
-                    ResponseScanState::Utf8(remaining - 1)
-                }
-            }
-            ResponseScanState::Utf8(_) => ResponseScanState::Ground,
-            ResponseScanState::Osc(body) if byte == 0x07 => {
-                self.capture_body(&body);
-                ResponseScanState::Ground
-            }
-            ResponseScanState::Osc(body) if byte == 0x1b => ResponseScanState::OscEscape(body),
-            ResponseScanState::Osc(mut body) => {
-                body.push(byte);
-                ResponseScanState::Osc(body)
-            }
-            ResponseScanState::OscEscape(body) if byte == b'\\' => {
-                self.capture_body(&body);
-                ResponseScanState::Ground
-            }
-            ResponseScanState::OscEscape(mut body) if byte == 0x1b => {
-                body.push(0x1b);
-                ResponseScanState::OscEscape(body)
-            }
-            ResponseScanState::OscEscape(mut body) => {
-                body.extend_from_slice(&[0x1b, byte]);
-                ResponseScanState::Osc(body)
-            }
-            ResponseScanState::Dcs if byte == 0x1b => ResponseScanState::DcsEscape,
-            ResponseScanState::Dcs => ResponseScanState::Dcs,
-            ResponseScanState::DcsEscape if byte == b'\\' => ResponseScanState::Ground,
-            ResponseScanState::DcsEscape if byte == 0x1b => ResponseScanState::DcsEscape,
-            ResponseScanState::DcsEscape => ResponseScanState::Dcs,
-            ResponseScanState::CsiStart => match byte {
-                b'[' => ResponseScanState::CsiDoubleBracket,
-                b'M' => ResponseScanState::CsiNormalMouse(3),
-                b'<' => ResponseScanState::CsiSgrMouse,
-                b'?' => ResponseScanState::CsiQuestion(0),
-                b'>' => ResponseScanState::CsiGreater(b'>'),
-                b'0'..=b'9' => ResponseScanState::CsiNumbered(vec![byte]),
-                _ => ResponseScanState::Ground,
-            },
-            ResponseScanState::CsiDoubleBracket => ResponseScanState::Ground,
-            ResponseScanState::CsiNormalMouse(remaining) => {
-                if remaining == 1 {
-                    ResponseScanState::Ground
-                } else {
-                    ResponseScanState::CsiNormalMouse(remaining - 1)
-                }
-            }
-            ResponseScanState::CsiSgrMouse if matches!(byte, b'M' | b'm') => {
-                ResponseScanState::Ground
-            }
-            ResponseScanState::CsiSgrMouse => ResponseScanState::CsiSgrMouse,
-            ResponseScanState::CsiQuestion(_) if matches!(byte, b'c' | b'n' | b'y') => {
-                ResponseScanState::Ground
-            }
-            ResponseScanState::CsiQuestion(seen) if byte == b'u' && seen >= 1 => {
-                ResponseScanState::Ground
-            }
-            ResponseScanState::CsiQuestion(seen) => {
-                ResponseScanState::CsiQuestion(seen.saturating_add(1))
-            }
-            ResponseScanState::CsiGreater(previous) if previous == b' ' && byte == b'q' => {
-                ResponseScanState::Ground
-            }
-            ResponseScanState::CsiGreater(_) => ResponseScanState::CsiGreater(byte),
-            ResponseScanState::CsiNumbered(mut body) => {
-                body.push(byte);
-                if (0x40..=0x7e).contains(&byte) {
-                    if body == b"200~" {
-                        ResponseScanState::Paste(0)
-                    } else {
-                        ResponseScanState::Ground
-                    }
-                } else {
-                    ResponseScanState::CsiNumbered(body)
-                }
-            }
-            ResponseScanState::Paste(mut matched) => {
-                if byte == PASTE_END[matched] {
-                    matched += 1;
-                    if matched == PASTE_END.len() {
-                        ResponseScanState::Ground
-                    } else {
-                        ResponseScanState::Paste(matched)
-                    }
-                } else {
-                    ResponseScanState::Paste(usize::from(byte == PASTE_END[0]))
-                }
-            }
-        };
-    }
-
-    fn capture_body(&mut self, body: &[u8]) {
+    pub(crate) fn capture_body(&mut self, body: &[u8]) {
         if self.collecting {
             parse_body(body, &mut self.parsed);
         }
-    }
-}
-
-#[cfg(unix)]
-fn utf8_tail(byte: u8) -> Option<u8> {
-    match byte {
-        0xc0..=0xdf => Some(1),
-        0xe0..=0xef => Some(2),
-        0xf0..=0xf7 => Some(3),
-        _ => None,
     }
 }
 
@@ -1800,7 +1654,7 @@ mod tests {
     }
 
     #[test]
-    fn input_boundary_tracks_every_incomplete_termina_escape_family() {
+    fn input_boundary_tracks_every_incomplete_escape_family() {
         let mut parser = HostColorResponseParser::default();
 
         for (prefix, suffix) in [
@@ -1819,26 +1673,12 @@ mod tests {
             (b"\xc3".as_slice(), b"\xa9".as_slice()),
             (b"\x1b\xc3".as_slice(), b"\xa9".as_slice()),
         ] {
-            let mut termina = termina::Parser::default();
             parser.push(prefix);
-            termina.parse(prefix, true);
-            assert!(
-                !parser.at_input_boundary(),
-                "{prefix:?} is still incomplete for Termina"
-            );
-            assert!(
-                termina.pop().is_none(),
-                "{prefix:?} unexpectedly completed a Termina event"
-            );
+            assert!(!parser.at_input_boundary(), "{prefix:?} is incomplete");
             parser.push(suffix);
-            termina.parse(suffix, true);
             assert!(
                 parser.at_input_boundary(),
                 "{prefix:?}{suffix:?} completes the input event"
-            );
-            assert!(
-                termina.pop().is_some(),
-                "{prefix:?}{suffix:?} should complete a Termina event"
             );
         }
 
@@ -1846,6 +1686,14 @@ mod tests {
         assert!(!parser.at_input_boundary());
         parser.settle_input();
         assert!(parser.at_input_boundary());
+
+        for shortcut in [b"\x1bX".as_slice(), b"\x1b_", b"\x1b^"] {
+            parser.push(shortcut);
+            assert!(
+                parser.at_input_boundary(),
+                "{shortcut:?} must finish as a legacy Alt key instead of blocking input"
+            );
+        }
     }
 
     #[test]

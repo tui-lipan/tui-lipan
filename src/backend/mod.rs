@@ -16,6 +16,8 @@ pub(crate) mod native_terminal;
 pub mod terminal_handoff;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod terminal_transition;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub(crate) mod unix_input;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native_terminal::{

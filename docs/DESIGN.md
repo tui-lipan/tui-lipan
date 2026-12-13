@@ -147,6 +147,15 @@ Input dispatch is intentionally thin. It should resolve the target and delegate
 behavior to widgets, component scopes, or overlay policy rather than embedding
 large widget-specific behavior in the runner.
 
+On Unix, the fullscreen worker and the synchronous inline reader share an
+incremental decoder in `src/backend/unix_input/`. It keeps partial sequences
+between reads and emits keys, pointer events and host replies in wire order.
+Startup probes use the same frame boundaries. Bracketed paste stays opaque,
+including any bytes that look like terminal replies. The fullscreen worker
+applies a pixel-mode acknowledgement before decoding the next pointer report.
+Inline cursor queries queue any keys that arrive alongside a reply. Windows
+continues to read console events through Crossterm.
+
 Keyboard flow:
 
 - Native and web hosts convert keyboard input to crate-owned `KeyEvent` values.
