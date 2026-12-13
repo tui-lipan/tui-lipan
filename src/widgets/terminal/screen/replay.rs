@@ -99,7 +99,13 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             if modes.is_some()
                 && (!cell.zerowidth().is_empty()
                     || matches!(cell.ch(), '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}')
-                    || (clustered == Some(true) && !cell.ch().is_ascii()))
+                    || (clustered == Some(true)
+                        && !cell.ch().is_ascii()
+                        // Standalone glyphs have the same width in either mode.
+                        // A spacer would hide the actual preceding cluster.
+                        && !cells[..col].last().is_some_and(|prev|
+                            !prev.attrs().intersects(CellAttrs::SPACERS)
+                            && super::engine::simple_grapheme_break(prev, cell.ch()))))
             {
                 let needed = needs_clustering(cell);
                 if Some(needed) != clustered {
@@ -673,6 +679,31 @@ mod tests {
                 original.total_scrollback_rows()
             );
         }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn replay_keeps_cluster_mode_across_independent_glyphs() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 40, 4);
+        let mut original = new();
+        original.process_bytes("\x1b[?2027h👩🏿‍🦯 😀 👨🏽‍🍳".as_bytes());
+        let bytes = original.export_replay_bytes();
+        assert!(!bytes.windows(8).any(|s| s == b"\x1b[?2027l"));
+
+        // A wide cell's spacer must not stand in for its base. Otherwise
+        // the trailing ZWJ joins the next emoji across a scalar-mode edit.
+        original.process_bytes(" 👩🏿‍\x1b[?2027l😀".as_bytes());
+        let mut restored = new();
+        restored.process_bytes(&original.export_replay_bytes());
+        for screen in [&mut original, &mut restored] {
+            screen.process_bytes("!🇯🇵".as_bytes());
+        }
+        let before = original.render_snapshot();
+        let after = restored.render_snapshot();
+        assert_eq!(before.color_lines, after.color_lines);
+        assert_eq!(before.cursor_col, after.cursor_col);
     }
 
     #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
