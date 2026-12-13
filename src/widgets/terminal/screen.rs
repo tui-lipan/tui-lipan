@@ -217,9 +217,12 @@ const DEFAULT_CURSOR_STYLE: EngineCursorStyle = EngineCursorStyle {
     blinking: true,
 };
 
-/// The engine [`TerminalScreen::new`] uses: Alacritty, except that the crate's own tests run
-/// against libghostty-vt with `TUI_LIPAN_TEST_ENGINE=ghostty`.
+/// Only library tests can override the default via `TUI_LIPAN_TEST_ENGINE`.
 fn default_engine() -> TerminalEngineKind {
+    #[cfg(all(test, feature = "terminal-native"))]
+    if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "native") {
+        return TerminalEngineKind::Native;
+    }
     #[cfg(all(test, feature = "terminal-ghostty"))]
     if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "ghostty") {
         return TerminalEngineKind::Ghostty;
@@ -231,7 +234,13 @@ fn default_engine() -> TerminalEngineKind {
 /// calling test pins (Alacritty's); `reason` says how. The caller then stops.
 #[cfg(test)]
 pub(super) fn engine_differs(reason: &str) -> bool {
-    let differs = default_engine() != TerminalEngineKind::Alacritty;
+    let differs = match default_engine() {
+        TerminalEngineKind::Alacritty => false,
+        #[cfg(feature = "terminal-native")]
+        TerminalEngineKind::Native => false,
+        #[cfg(feature = "terminal-ghostty")]
+        TerminalEngineKind::Ghostty => true,
+    };
     if differs {
         eprintln!("skipped on {:?}: {reason}", default_engine());
     }
@@ -1261,9 +1270,9 @@ impl TerminalScreen {
 
     /// Create a screen backed by the given emulator engine.
     ///
-    /// [`Self::new`] uses [`TerminalEngineKind::Alacritty`]. With the `terminal-ghostty`
-    /// feature, `TerminalEngineKind::Ghostty` selects libghostty-vt instead; nothing else
-    /// about the screen's API changes.
+    /// [`Self::new`] uses [`TerminalEngineKind::Alacritty`]. Enable `terminal-ghostty`
+    /// for `TerminalEngineKind::Ghostty` or `terminal-native` for the experimental
+    /// Rust engine, `TerminalEngineKind::Native`.
     pub fn with_engine(kind: TerminalEngineKind, rows: u16, cols: u16, scrollback: usize) -> Self {
         let rows = rows.max(1);
         let cols = cols.max(1);
@@ -1923,6 +1932,20 @@ impl TerminalScreen {
                     unsettled = after;
                 }
             }
+        }
+        // The native parser also drives semantic events. A trailing ESC
+        // ends an OSC immediately, even though the graphics scanner needs
+        // the next byte to distinguish ESC _ from ordinary VT. In vte CAN
+        // closes the current sequence just like ESC but leaves the parser
+        // in ground state. The scanner still owns the actual ESC and all
+        // wire output. Never insert a byte into a held synchronized frame.
+        #[cfg(feature = "terminal-native")]
+        if bytes.last() == Some(&0x1b)
+            && self.graphics_scanner.holds_escape()
+            && matches!(self.engine, Engine::Native(_))
+            && !self.engine.sync_pending()
+        {
+            unsettled += self.advance_vte(b"\x18");
         }
         self.settle_graphics(unsettled);
         evicted + unsettled
@@ -4661,7 +4684,6 @@ fn default_ansi_palette() -> [UiColor; 16] {
 mod tests {
     use super::*;
     // These tests inspect the Alacritty engine's grid directly.
-    use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
 
     /// `RIS` replaces the grid the marks were recorded on, including the live screen, so marks
@@ -6282,6 +6304,8 @@ mod tests {
         // Secondary device attributes identify the emulator.
         let identity = match default_engine() {
             TerminalEngineKind::Alacritty => "\x1b[>0;",
+            #[cfg(feature = "terminal-native")]
+            TerminalEngineKind::Native => "\x1b[>0;",
             #[cfg(feature = "terminal-ghostty")]
             TerminalEngineKind::Ghostty => "\x1b[>1;",
         };
@@ -7316,6 +7340,7 @@ mod tests {
     mod images {
         use super::*;
         use crate::widgets::terminal::graphics::TerminalImageCrop;
+        use alacritty_terminal::grid::Dimensions;
         use base64::Engine as _;
         use base64::engine::general_purpose::STANDARD as BASE64;
 

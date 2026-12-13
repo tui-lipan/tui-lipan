@@ -159,10 +159,10 @@ pub(super) fn advance_until_anchor<O: EngineObserver>(
 }
 
 /// Every callback besides OSC, CSI, and ESC dispatch keeps the trait's no-op default.
-struct SemanticPerform<'o, O>(
-    &'o mut O,
-    Option<&'o mut CursorRequests>,
-    &'o mut ProgramModes,
+pub(super) struct SemanticPerform<'o, O>(
+    pub(super) &'o mut O,
+    pub(super) Option<&'o mut CursorRequests>,
+    pub(super) &'o mut ProgramModes,
 );
 
 impl<O: EngineObserver> SemanticPerform<'_, O> {

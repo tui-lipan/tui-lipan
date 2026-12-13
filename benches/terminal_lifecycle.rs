@@ -9,6 +9,8 @@ use tui_lipan::{TerminalEngineKind, TerminalScreen};
 
 const ENGINES: &[(TerminalEngineKind, &str)] = &[
     (TerminalEngineKind::Alacritty, "alacritty"),
+    #[cfg(feature = "terminal-native")]
+    (TerminalEngineKind::Native, "native"),
     #[cfg(feature = "terminal-ghostty")]
     (TerminalEngineKind::Ghostty, "ghostty"),
 ];

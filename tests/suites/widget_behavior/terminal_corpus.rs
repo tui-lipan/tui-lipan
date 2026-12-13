@@ -519,3 +519,44 @@ fn terminal_corpus_ghostty() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Check every recorded state, including responses and styles, against
+/// the same goldens as the default engine. Splits exercise buffered text.
+#[cfg(feature = "terminal-native")]
+#[test]
+fn terminal_corpus_native() {
+    let native = |rows, cols, scrollback| {
+        TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            rows,
+            cols,
+            scrollback,
+        )
+    };
+    let mut failures = Vec::new();
+    for path in fixtures() {
+        let fixture = load_fixture(&path);
+        let bytes = fs::read(path.with_extension("vt")).unwrap();
+        let mut golden: Value =
+            serde_json::from_slice(&fs::read(path.with_extension("alacritty.json")).unwrap())
+                .unwrap();
+        // Secondary device attributes identify the engine. Pin the
+        // prototype's reply explicitly in each accumulated response list.
+        if path.file_stem().unwrap() == "modes_queries" {
+            for dump in golden["dumps"].as_array_mut().unwrap() {
+                dump["responses"][1] = json!(b"\x1b[>0;1;0c");
+            }
+        }
+        let actual = run(&fixture, &bytes, native, None);
+        if let Err(diff) = check_split(&golden, &actual, None) {
+            failures.push(format!("{} vs alacritty: {diff}", path.display()));
+        }
+        for seed in split_seeds(&fixture, "native") {
+            let split = run(&fixture, &bytes, native, Some(seed));
+            if let Err(diff) = check_split(&actual, &split, None) {
+                failures.push(format!("{} seed {seed}: {diff}", path.display()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
