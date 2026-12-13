@@ -79,7 +79,10 @@ impl Rules {
 
     fn add(&mut self, dir: &Path, path: PathBuf, source: Source) {
         let Some(contents) = read(&path) else { return };
-        let Some(patterns) = Patterns::parse(&contents) else {
+        let Some(patterns) = (match source {
+            Source::Ignore => Patterns::parse_ignore(&contents),
+            Source::Exclude | Source::Gitignore => Patterns::parse(&contents),
+        }) else {
             return;
         };
         let files = Arc::make_mut(&mut self.files);
@@ -229,10 +232,12 @@ mod tests {
         fs::create_dir_all(repo.join(".git")).unwrap();
         fs::create_dir_all(&root).unwrap();
         let global = repo.join("global");
-        fs::write(&global, "/src/hidden\n/visible\n").unwrap();
+        fs::write(&global, "/src/hidden\n/visible\n*.{log,tmp}\n").unwrap();
         let rules = Rules::with_global(&root, Some(global));
         let ignored = |name| rules.ignored(&root.join(name).to_string_lossy(), name, false);
         assert_eq!(ignored("hidden"), Some(true));
         assert_eq!(ignored("visible"), None);
+        assert_eq!(ignored("app.log"), None);
+        assert_eq!(ignored("app.{log,tmp}"), Some(true));
     }
 }

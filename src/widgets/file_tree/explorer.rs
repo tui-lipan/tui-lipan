@@ -500,6 +500,78 @@ mod tests {
     }
 
     #[test]
+    fn search_expands_braces_in_ignore_while_keeping_gitignore_literal() {
+        let temp = tempfile::tempdir().expect("create tree");
+        let root = temp.path();
+        for dir in [".git/info", "dist", "build", "coverage", "src/build"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(
+            root.join(".ignore"),
+            "*.{log,tmp}\n{dist,build,coverage}/\n!keep.{log,tmp}\n",
+        )
+        .unwrap();
+        fs::write(root.join(".gitignore"), "*.{bak,old}\n").unwrap();
+        fs::write(root.join(".git/info/exclude"), "*.{swp,swo}\n").unwrap();
+
+        for path in [
+            "app.log",
+            "cache.tmp",
+            "keep.log",
+            "keep.tmp",
+            "dist/bundle.js",
+            "build/out.o",
+            "coverage/lcov.info",
+            "src/build/gen.js",
+            "dist_file.txt",
+            "src/main.rs",
+            "notes.bak",
+            "notes.old",
+            "literal.{bak,old}",
+            "edit.swp",
+            "literal.{swp,swo}",
+        ] {
+            fs::write(root.join(path), "").unwrap();
+        }
+
+        let entries = collect_entries(root, false, 100);
+        let mut files: Vec<_> = entries
+            .iter()
+            .filter(|entry| !entry.is_dir)
+            .map(|entry| {
+                Path::new(entry.path.as_ref())
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_path_buf()
+            })
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                "dist_file.txt",
+                "edit.swp",
+                "keep.log",
+                "keep.tmp",
+                "notes.bak",
+                "notes.old",
+                "src/main.rs",
+            ]
+            .map(PathBuf::from)
+        );
+
+        let root_str = root.to_string_lossy().to_string();
+        let log_search = search_filesystem(&root_str, "log", false, 100);
+        let keep_log = normalize_path(&root.join("keep.log"));
+        let app_log = normalize_path(&root.join("app.log"));
+        assert!(log_search.visible_paths.contains(keep_log.as_ref()));
+        assert!(!log_search.visible_paths.contains(app_log.as_ref()));
+
+        let bundle_search = search_filesystem(&root_str, "bundle", false, 100);
+        assert_eq!(bundle_search.match_count, 0);
+    }
+
+    #[test]
     fn search_collects_visible_and_expanded_paths_for_matches() {
         let root = unique_test_dir("search_collects_visible_and_expanded_paths_for_matches");
         fs::create_dir_all(root.join("src").join("nested")).expect("create tree");

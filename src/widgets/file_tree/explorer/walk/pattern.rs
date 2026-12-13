@@ -2,6 +2,10 @@
 
 use std::collections::HashMap;
 
+const MAX_BRACE_EXPANSIONS: usize = 256;
+const MAX_BRACE_DEPTH: usize = 32;
+const MAX_BRACE_BYTES: usize = 64 * 1024;
+
 /// Preserve last-match priority across exact names, simple extensions and
 /// general wildcards without checking every "*.ext" rule on every file.
 #[derive(Default)]
@@ -13,31 +17,54 @@ pub(super) struct Patterns {
 
 impl Patterns {
     pub(super) fn parse(text: &str) -> Option<Self> {
+        Self::parse_rules(text, false)
+    }
+
+    pub(super) fn parse_ignore(text: &str) -> Option<Self> {
+        Self::parse_rules(text, true)
+    }
+
+    fn parse_rules(text: &str, expand: bool) -> Option<Self> {
         let mut rules = Self::default();
         for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-            let Some(rule) = Pattern::parse(line) else {
+            let Some((negated, body)) = prepare_line(line) else {
                 continue;
             };
-            let decision = (index, !rule.negated);
-            if !rule.anchored && !rule.directories_only {
-                match &rule.parts[0] {
-                    Part::Literal(name) => {
-                        rules.names.insert(name.clone(), decision);
-                        continue;
+            if expand && body.as_bytes().iter().any(|&b| matches!(b, b'{' | b'}')) {
+                let Some(expanded) = expand_braces(body) else {
+                    continue;
+                };
+                for branch in expanded {
+                    if let Some(rule) = Pattern::parse_body(&branch, negated) {
+                        rules.push(index, rule);
                     }
-                    Part::Suffix(ext) if ext.starts_with(b".") && !ext[1..].contains(&b'.') => {
-                        rules.extensions.insert(ext[1..].into(), decision);
-                        continue;
-                    }
-                    _ => {}
                 }
+            } else if let Some(rule) = Pattern::parse_body(body, negated) {
+                rules.push(index, rule);
             }
-            rules.other.push((index, rule));
         }
         if rules.names.is_empty() && rules.extensions.is_empty() && rules.other.is_empty() {
             return None;
         }
         Some(rules)
+    }
+
+    fn push(&mut self, index: usize, rule: Pattern) {
+        let decision = (index, !rule.negated);
+        if !rule.anchored && !rule.directories_only {
+            match &rule.parts[0] {
+                Part::Literal(name) => {
+                    self.names.insert(name.clone(), decision);
+                    return;
+                }
+                Part::Suffix(ext) if ext.starts_with(b".") && !ext[1..].contains(&b'.') => {
+                    self.extensions.insert(ext[1..].into(), decision);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.other.push((index, rule));
     }
 
     pub(super) fn ignored(&self, path: &[u8], name: &str, is_dir: bool) -> Option<bool> {
@@ -79,20 +106,24 @@ enum Token {
     Class(Box<[bool; 256]>),
 }
 
+fn prepare_line(line: &str) -> Option<(bool, &str)> {
+    if line.starts_with('#') {
+        return None;
+    }
+    let mut line = line;
+    while let Some(trimmed) = line.strip_suffix(' ') {
+        if trimmed.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1 {
+            break;
+        }
+        line = trimmed;
+    }
+    let negated = line.starts_with('!');
+    let body = line.strip_prefix('!').unwrap_or(line);
+    (!body.is_empty()).then_some((negated, body))
+}
+
 impl Pattern {
-    fn parse(line: &str) -> Option<Self> {
-        if line.starts_with('#') {
-            return None;
-        }
-        let mut line = line;
-        while let Some(trimmed) = line.strip_suffix(' ') {
-            if trimmed.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1 {
-                break;
-            }
-            line = trimmed;
-        }
-        let negated = line.starts_with('!');
-        let line = line.strip_prefix('!').unwrap_or(line);
+    fn parse_body(line: &str, negated: bool) -> Option<Self> {
         let directories_only = line.ends_with('/');
         let line = line.strip_suffix('/').unwrap_or(line);
         let anchored = line.contains('/');
@@ -283,6 +314,155 @@ fn class_byte(bytes: &mut &[u8]) -> Option<u8> {
     bytes.split_off_first().copied()
 }
 
+/// Expand `.ignore` brace alternation groups (`{a,b}`) while preserving
+/// character classes and backslash escapes for downstream glob parsing.
+fn expand_braces(input: &str) -> Option<Vec<String>> {
+    let mut pos = 0;
+    let expanded = expand_seq(input, &mut pos, 0)?;
+    (pos == input.len()).then_some(expanded)
+}
+
+fn expand_seq(input: &str, pos: &mut usize, depth: usize) -> Option<Vec<String>> {
+    let bytes = input.as_bytes();
+    let mut results = vec![String::new()];
+    let mut total_bytes = 0usize;
+    let mut text_start = *pos;
+    while *pos < bytes.len() {
+        match bytes[*pos] {
+            b'\\' => {
+                *pos += 1;
+                if let Some(ch) = input[*pos..].chars().next() {
+                    *pos += ch.len_utf8();
+                }
+            }
+            b'[' => *pos = skip_class(input, *pos),
+            b'{' => {
+                flush_text(&mut results, &mut total_bytes, &input[text_start..*pos])?;
+                *pos += 1;
+                let alts = expand_group(input, pos, depth + 1)?;
+                results = combine(results, &alts, &mut total_bytes)?;
+                text_start = *pos;
+            }
+            b',' | b'}' if depth > 0 => break,
+            b'}' => return None,
+            _ => *pos += 1,
+        }
+    }
+    flush_text(&mut results, &mut total_bytes, &input[text_start..*pos])?;
+    Some(results)
+}
+
+fn expand_group(input: &str, pos: &mut usize, depth: usize) -> Option<Vec<String>> {
+    if depth > MAX_BRACE_DEPTH {
+        return None;
+    }
+    let bytes = input.as_bytes();
+    let mut alts = Vec::new();
+    let mut alt_bytes = 0usize;
+    loop {
+        let branch = expand_seq(input, pos, depth)?;
+        if alts.len().checked_add(branch.len())? > MAX_BRACE_EXPANSIONS {
+            return None;
+        }
+        for entry in branch {
+            alt_bytes = alt_bytes.checked_add(entry.len())?;
+            if alt_bytes > MAX_BRACE_BYTES {
+                return None;
+            }
+            alts.push(entry);
+        }
+        match bytes.get(*pos) {
+            Some(b',') => *pos += 1,
+            Some(b'}') => {
+                *pos += 1;
+                return Some(alts);
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn flush_text(results: &mut [String], total_bytes: &mut usize, slice: &str) -> Option<()> {
+    if slice.is_empty() {
+        return Some(());
+    }
+    let added = slice.len().checked_mul(results.len())?;
+    let next = total_bytes.checked_add(added)?;
+    if next > MAX_BRACE_BYTES {
+        return None;
+    }
+    for entry in results {
+        entry.push_str(slice);
+    }
+    *total_bytes = next;
+    Some(())
+}
+
+fn combine(
+    mut prefixes: Vec<String>,
+    alts: &[String],
+    total_bytes: &mut usize,
+) -> Option<Vec<String>> {
+    if let [only] = alts {
+        flush_text(&mut prefixes, total_bytes, only)?;
+        return Some(prefixes);
+    }
+    let count = prefixes.len().checked_mul(alts.len())?;
+    if count > MAX_BRACE_EXPANSIONS {
+        return None;
+    }
+    let alts_bytes = alts
+        .iter()
+        .try_fold(0usize, |acc, alt| acc.checked_add(alt.len()))?;
+    let next_bytes = total_bytes
+        .checked_mul(alts.len())?
+        .checked_add(alts_bytes.checked_mul(prefixes.len())?)?;
+    if next_bytes > MAX_BRACE_BYTES {
+        return None;
+    }
+    let mut combined = Vec::with_capacity(count);
+    for prefix in &prefixes {
+        for alt in alts {
+            let mut entry = String::with_capacity(prefix.len() + alt.len());
+            entry.push_str(prefix);
+            entry.push_str(alt);
+            combined.push(entry);
+        }
+    }
+    *total_bytes = next_bytes;
+    Some(combined)
+}
+
+fn skip_class(input: &str, start: usize) -> usize {
+    let bytes = input.as_bytes();
+    let mut i = start + 1;
+    if matches!(bytes.get(i), Some(b'!' | b'^')) {
+        i += 1;
+    }
+    let mut first = true;
+    while i < bytes.len() {
+        if !first && bytes[i] == b']' {
+            return i + 1;
+        }
+        first = false;
+        if let Some(rest) = bytes[i..].strip_prefix(b"[:")
+            && let Some(end) = rest.windows(2).position(|w| w == b":]")
+        {
+            i += 2 + end + 2;
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            i += 1;
+            if let Some(ch) = input[i..].chars().next() {
+                i += ch.len_utf8();
+            }
+            continue;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::Patterns;
@@ -320,6 +500,119 @@ mod tests {
             let matched =
                 Patterns::parse(rule).and_then(|rules| rules.ignored(path.as_bytes(), name, false));
             assert_eq!(matched == Some(true), ignored, "{rule:?} against {path:?}");
+        }
+    }
+
+    #[test]
+    fn ignore_brace_expansion_handles_alternates_escapes_classes_and_caps() {
+        for (rule, path, is_dir, ignored) in [
+            ("*.{log,tmp}", "app.log", false, true),
+            ("*.{log,tmp}", "nested/app.tmp", false, true),
+            ("*.{log,tmp}", "app.txt", false, false),
+            ("*.{log,tmp}", "app.{log,tmp}", false, false),
+            ("{dist,build,coverage}/", "dist", true, true),
+            ("{dist,build,coverage}/", "sub/build", true, true),
+            ("{dist,build,coverage}/", "coverage", true, true),
+            ("{dist,build,coverage}/", "dist", false, false),
+            ("/{dist,build}/", "dist", true, true),
+            ("/{dist,build}/", "sub/dist", true, false),
+            ("src/{a,b/c}", "src/a", false, true),
+            ("src/{a,b/c}", "src/b/c", false, true),
+            ("src/{a,b/c}", "other/src/a", false, false),
+            ("{a,b}/**", "a/x", false, true),
+            ("{a,b}/**", "a", true, false),
+            ("{a,b}.{c,d}", "a.c", false, true),
+            ("{a,b}.{c,d}", "b.d", false, true),
+            ("{a,b}.{c,d}", "a.e", false, false),
+            ("{a,{b,c}}", "a", false, true),
+            ("{a,{b,c}}", "b", false, true),
+            ("{a,{b,c}}", "c", false, true),
+            ("{a,{b,c}}", "d", false, false),
+            ("foo{,.bak}", "foo", false, true),
+            ("foo{,.bak}", "foo.bak", false, true),
+            ("foo{,.bak}", "foo.txt", false, false),
+            ("{a}", "a", false, true),
+            ("{a}", "{a}", false, false),
+            ("{}", "{}", false, false),
+            ("*\n!*.{rs,md}", "lib.rs", false, false),
+            ("*\n!*.{rs,md}", "README.md", false, false),
+            ("*\n!*.{rs,md}", "notes.txt", false, true),
+            ("*.{log,tmp}\n!keep.log", "keep.log", false, false),
+            ("*.{log,tmp}\n!keep.log", "drop.log", false, true),
+            ("{!a,#b}", "!a", false, true),
+            ("{!a,#b}", "#b", false, true),
+            ("{!a,#b}", "a", false, false),
+            (r"\{a,b\}", "{a,b}", false, true),
+            (r"\{a,b\}", "a", false, false),
+            (r"{a\,b,c}", "a,b", false, true),
+            (r"{a\,b,c}", "c", false, true),
+            (r"{a\,b,c}", "a", false, false),
+            (r"\\{a,b}", r"\a", false, true),
+            (r"\\{a,b}", r"\b", false, true),
+            ("[{,}]", "{", false, true),
+            ("[{,}]", ",", false, true),
+            ("[{,}]", "}", false, true),
+            ("[{,}]", "a", false, false),
+            ("{a[b,c]d,e}", "abd", false, true),
+            ("{a[b,c]d,e}", "a,d", false, true),
+            ("{a[b,c]d,e}", "e", false, true),
+            (r"[\}]{a,b}", "}a", false, true),
+            ("foo,bar.{log,tmp}", "foo,bar.log", false, true),
+            ("ł{a,b}", "ła", false, true),
+            (r"\ł{a,b}", "łb", false, true),
+            ("{a,b", "{a,b", false, false),
+            ("{a,b", "a", false, false),
+            ("a}b", "a}b", false, false),
+            ("{a,b\nvalid.tmp", "valid.tmp", false, true),
+        ] {
+            let name = path.rsplit('/').next().unwrap();
+            let matched = Patterns::parse_ignore(rule)
+                .and_then(|rules| rules.ignored(path.as_bytes(), name, is_dir));
+            assert_eq!(
+                matched == Some(true),
+                ignored,
+                "{rule:?} against {path:?} (is_dir={is_dir})"
+            );
+        }
+
+        // Exact cap (2^8 = 256) expands; exponential blowup, deep nesting, and
+        // huge expanded byte counts are rejected without breaking other rules.
+        let at_cap = "{a,b}".repeat(8);
+        let parsed = Patterns::parse_ignore(&at_cap).expect("256 expansions should succeed");
+        assert_eq!(parsed.ignored(b"aaaaaaaa", "aaaaaaaa", false), Some(true));
+        assert_eq!(parsed.ignored(b"bbbbbbbb", "bbbbbbbb", false), Some(true));
+
+        let fanout_bomb = format!("{}\nkeep.tmp", "{a,b}".repeat(10));
+        let rules = Patterns::parse_ignore(&fanout_bomb).expect("sibling rule survives bomb");
+        assert_eq!(rules.ignored(b"aaaaaaaaaa", "aaaaaaaaaa", false), None);
+        assert_eq!(rules.ignored(b"keep.tmp", "keep.tmp", false), Some(true));
+
+        let depth_bomb = format!("{}a{}", "{".repeat(64), "}".repeat(64));
+        assert!(Patterns::parse_ignore(&depth_bomb).is_none());
+
+        let byte_bomb = format!("{}{{a,b}}{{c,d}}", "x".repeat(20_000));
+        assert!(Patterns::parse_ignore(&byte_bomb).is_none());
+    }
+
+    #[test]
+    fn gitignore_keeps_braces_and_commas_literal() {
+        for (rule, path, is_dir, ignored) in [
+            ("*.{log,tmp}", "app.log", false, false),
+            ("*.{log,tmp}", "app.tmp", false, false),
+            ("*.{log,tmp}", "app.{log,tmp}", false, true),
+            ("{dist,build}/", "dist", true, false),
+            ("{dist,build}/", "{dist,build}", true, true),
+            ("{a,b", "{a,b", false, true),
+            ("a}b", "a}b", false, true),
+        ] {
+            let name = path.rsplit('/').next().unwrap();
+            let matched = Patterns::parse(rule)
+                .and_then(|rules| rules.ignored(path.as_bytes(), name, is_dir));
+            assert_eq!(
+                matched == Some(true),
+                ignored,
+                "{rule:?} against {path:?} (is_dir={is_dir})"
+            );
         }
     }
 }
