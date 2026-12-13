@@ -193,7 +193,9 @@ pub(super) fn extend_replacements(
         let mut found = Vec::new();
         for segment in segments {
             match segment {
-                GraphicsSegment::Text(_) | GraphicsSegment::HeldEscape => {}
+                GraphicsSegment::Text(_)
+                | GraphicsSegment::HeldEscape
+                | GraphicsSegment::ApcStart => {}
                 GraphicsSegment::Command(command) => found.push(*command),
                 GraphicsSegment::Wire(_) => return finish(chain),
             }
