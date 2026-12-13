@@ -863,7 +863,7 @@ fn place(
 // The edits that turn `record` into the row `text` with `runs`, if any.
 // Equal bytes are skipped in chunks, and scalars are decoded only where
 // the bytes differ.
-fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
+pub(super) fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
     if !record.has_runs(runs) {
         return None;
     }
