@@ -199,6 +199,27 @@ fn used_columns(cells: &[Cell]) -> usize {
         .map_or(0, |i| i + 1)
 }
 
+// NUL is a control, never a printable terminal cell. In an archived
+// row it stands for the trailing blank of a two-column glyph. This keeps
+// the scalar-to-column correspondence and leaves style runs independent
+// of width, even in a paragraph mixing single- and double-width text.
+// Keep explicit flags for malformed pairs and spacers modified by HT.
+const CONTINUATION: char = '\0';
+
+fn decode_text(text: &str, cells: &mut [Cell]) {
+    for (x, c) in text.chars().enumerate() {
+        if c == CONTINUATION {
+            if let Some(lead) = cells[..x].last_mut() {
+                lead.flags |= CellAttrs::WIDE_CHAR.bits();
+            }
+            cells[x].flags |= CellAttrs::WIDE_CHAR_SPACER.bits();
+            cells[x].c = ' ';
+        } else {
+            cells[x].c = c;
+        }
+    }
+}
+
 impl Record {
     fn has_runs(&self, runs: &[Run]) -> bool {
         self.runs.len() == runs.len()
@@ -218,27 +239,44 @@ impl Record {
         if used > 0 {
             self.text.reserve(used + 3);
         }
-        let mut start = 0;
-        while start < used {
-            let first = &cells[start];
-            let style = first.style.as_ref().map(Rc::as_ptr);
-            let end = cells[start..used]
-                .iter()
-                .position(|cell| {
-                    cell.flags != first.flags || cell.style.as_ref().map(Rc::as_ptr) != style
-                })
-                .map_or(used, |n| start + n);
-            self.text
-                .extend(cells[start..end].iter().map(|cell| cell.c));
-            if first.flags != 0 || first.style.is_some() {
+        let wide = CellAttrs::WIDE_CHAR.bits();
+        let spacer = CellAttrs::WIDE_CHAR_SPACER.bits();
+        let width = wide | spacer | CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        let mut continuation = false;
+        for (x, cell) in cells.iter().enumerate() {
+            let mut flags = cell.flags;
+            if continuation {
+                self.text.push(CONTINUATION);
+                flags &= !spacer;
+                continuation = false;
+            } else {
+                self.text.push(cell.c);
+                if flags & width == wide
+                    && cells
+                        .get(x + 1)
+                        .is_some_and(|next| next.c == ' ' && next.flags & width == spacer)
+                {
+                    flags &= !wide;
+                    continuation = true;
+                }
+            }
+            if flags == 0 && cell.style.is_none() {
+                continue;
+            }
+            if let Some(last) = self.runs.last_mut()
+                && usize::from(last.end) == x
+                && last.flags == flags
+                && last.style.as_ref().map(Rc::as_ptr) == cell.style.as_ref().map(Rc::as_ptr)
+            {
+                last.end += 1;
+            } else {
                 self.runs.push(Run {
-                    start: start as u16,
-                    end: end as u16,
-                    flags: first.flags,
-                    style: first.style.clone(),
+                    start: x as u16,
+                    end: (x + 1) as u16,
+                    flags,
+                    style: cell.style.clone(),
                 });
             }
-            start = end;
         }
     }
 
@@ -250,9 +288,7 @@ impl Record {
                 cell.flags = run.flags;
             }
         }
-        for (cell, c) in line.cells.iter_mut().zip(self.text.chars()) {
-            cell.c = c;
-        }
+        decode_text(&self.text, &mut line.cells);
         line
     }
 }
@@ -304,6 +340,10 @@ impl Saved {
                 return None;
             }
             if a.c != b.c {
+                // A tab can replace a blank spacer without changing its flags.
+                if a.flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0 {
+                    return None;
+                }
                 *edits.columns.get_mut(n)? = i as u16;
                 edits.chars[n] = b.c;
                 n += 1;
@@ -379,6 +419,7 @@ impl Grid {
         // existing path. In ASCII records column offsets are byte offsets.
         let used = usize::from(row.used);
         if record.text.len() != used
+            || record.text.contains(CONTINUATION)
             || record.runs.iter().any(|run| {
                 run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
                     || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())

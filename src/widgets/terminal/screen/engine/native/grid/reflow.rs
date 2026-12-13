@@ -10,8 +10,8 @@
 use std::rc::Rc;
 
 use super::{
-    Cell, CellAttrs, Content, Edits, Grid, Line, NO_EDITS, PromptAnchor, Record, ResizeOutcome,
-    ResizeRequest, Run, Saved, Style, VecDeque,
+    CONTINUATION, Cell, CellAttrs, Content, Edits, Grid, Line, NO_EDITS, PromptAnchor, Record,
+    ResizeOutcome, ResizeRequest, Run, Saved, Style, VecDeque,
 };
 
 #[derive(Clone, Copy)]
@@ -58,27 +58,16 @@ impl Pending {
         self.cols
     }
 
-    // Append the first `cols` scalars of `text` with `edits` applied. Edit
+    // Append all `cols` scalars of `text` with `edits` applied. Edit
     // columns ascend, as `Saved::patch` and `diff` write them.
     fn append(&mut self, text: &str, cols: usize, edits: Option<&Edits>) {
-        let ascii = text.is_ascii();
-        let count = if ascii {
-            text.len()
-        } else {
-            text.chars().count()
-        };
-        let text = if count <= cols {
-            text
-        } else {
-            &text[..boundary(text, cols)]
-        };
-        let taken = count.min(cols);
-        self.cols += taken;
+        let ascii = cols == text.len();
+        self.cols += cols;
         // `from` is the byte where column `col` of `text` starts.
         let (mut from, mut col) = (0, 0);
         for (&x, &c) in edits.iter().flat_map(|e| e.columns.iter().zip(&e.chars)) {
             let x = usize::from(x);
-            if x >= taken || x < col {
+            if x >= cols || x < col {
                 break;
             }
             let at = if ascii {
@@ -153,16 +142,22 @@ impl Pending {
     }
 
     fn drain_cells(&mut self, out: &mut Vec<Cell>) {
+        let base = out.len();
         let mut spans = self.spans.drain(..).peekable();
-        for (x, c) in self.text.chars().enumerate() {
+        for x in 0..self.cols {
             while spans.next_if(|s| s.end <= x).is_some() {}
             let (flags, style) = match spans.peek() {
                 Some(s) if s.start <= x => (s.flags, s.style.clone()),
                 _ => (0, None),
             };
-            out.push(Cell { c, flags, style });
+            out.push(Cell {
+                c: ' ',
+                flags,
+                style,
+            });
         }
         drop(spans);
+        super::decode_text(&self.text, &mut out[base..]);
         self.clear();
     }
 }
@@ -298,6 +293,9 @@ impl Reflow {
         } else {
             usize::from(row.used)
         };
+        if self.cols == 1 && record.text.contains(CONTINUATION) {
+            return false;
+        }
         let mut spacer = false;
         for run in &record.runs {
             if run.flags & wide == 0 {
@@ -315,8 +313,8 @@ impl Reflow {
             }
         }
         let start = self.pending.len();
-        self.pending.append(&record.text, len, edits);
-        let taken = self.pending.len() - start;
+        let taken = usize::from(row.used);
+        self.pending.append(&record.text, taken, edits);
         let len = len - usize::from(spacer);
         if let Some(trace) = &mut self.trace {
             trace.rows.push((trace.shift + start, taken.min(len)));
@@ -336,12 +334,24 @@ impl Reflow {
         let mut bytes = 0;
         while self.pending.len() - read >= self.cols {
             let last = read + self.cols - 1;
-            if self.cols > 1 && self.pending.flags_at(last) & CellAttrs::WIDE_CHAR.bits() != 0 {
-                bytes = self.emit(bytes, read, last, true, true);
+            let end = last + 1;
+            let byte_end = if end == self.pending.len() {
+                self.pending.text.len()
+            } else {
+                bytes + boundary(&self.pending.text[bytes..], self.cols)
+            };
+            if self.cols > 1
+                && (self.pending.text.as_bytes().get(byte_end) == Some(&(CONTINUATION as u8))
+                    || self.pending.flags_at(last) & CellAttrs::WIDE_CHAR.bits() != 0)
+            {
+                let cut = self.pending.text.floor_char_boundary(byte_end - 1);
+                self.emit(bytes, cut, read, last, true, true);
+                bytes = cut;
                 read = last;
-            } else if self.pending.len() - read > self.cols {
-                bytes = self.emit(bytes, read, read + self.cols, false, true);
-                read += self.cols;
+            } else if end < self.pending.len() {
+                self.emit(bytes, byte_end, read, end, false, true);
+                bytes = byte_end;
+                read = end;
             } else {
                 break;
             }
@@ -352,7 +362,14 @@ impl Reflow {
                 trace.shift += read;
             }
         } else {
-            self.emit(bytes, read, self.pending.len(), false, false);
+            self.emit(
+                bytes,
+                self.pending.text.len(),
+                read,
+                self.pending.len(),
+                false,
+                false,
+            );
             self.pending.clear();
         }
         true
@@ -360,25 +377,17 @@ impl Reflow {
 
     // Emit pending columns `start..end` as one output row, followed by a
     // leading wide spacer when a wide glyph moves to the next row.
-    // Return the byte offset where the next output row starts.
     fn emit(
         &mut self,
         bytes: usize,
+        byte_end: usize,
         start: usize,
         end: usize,
         spacer: bool,
         wrapped: bool,
-    ) -> usize {
+    ) {
         self.text.clear();
-        let tail = &self.pending.text[bytes..];
-        let n = if end == self.pending.len() {
-            tail.len()
-        } else if tail.len() == self.pending.len() - start {
-            end - start
-        } else {
-            boundary(tail, end - start)
-        };
-        self.text.push_str(&tail[..n]);
+        self.text.push_str(&self.pending.text[bytes..byte_end]);
         self.runs.clear();
         let first = self.pending.spans.partition_point(|s| s.end <= start);
         for span in self.pending.spans[first..]
@@ -421,14 +430,13 @@ impl Reflow {
         if let Some(trace) = &mut self.trace {
             trace.cuts.push((trace.shift + start, trace.shift + end));
             trace.made.push(row);
-            return bytes + n;
+            return;
         }
         if matches!(row.data, Content::Full(_)) {
             self.recent.truncate(RECENT - 1);
             self.recent.insert(0, Recent::Row(self.next_row()));
         }
         self.push(row);
-        bytes + n
     }
 
     // Refer to a recent record with the same runs that differs from the
@@ -737,7 +745,7 @@ impl Grid {
         flow.append_line(first, &mut line, old_width, false);
         if !flow.pending.is_empty() {
             let end = flow.pending.len();
-            flow.emit(0, 0, end, false, false);
+            flow.emit(0, flow.pending.text.len(), 0, end, false, false);
         }
         if !flow.current.is_empty() {
             flow.flush(false);
@@ -864,6 +872,17 @@ fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
     if old.len().abs_diff(new.len()) > 3 * NO_EDITS.columns.len() {
         return None;
     }
+    // Sharing is optional. Reject unlikely candidates before decoding
+    // individual scalars. A matching sample still needs a full comparison.
+    let (a, b) = (old.as_bytes(), new.as_bytes());
+    let len = a.len().min(b.len());
+    if len >= 32
+        && a[..8] != b[..8]
+        && a[a.len() - 8..] != b[b.len() - 8..]
+        && a[len / 2..len / 2 + 8] != b[len / 2..len / 2 + 8]
+    {
+        return None;
+    }
     let mut edits = NO_EDITS;
     let mut n = 0;
     let mut x = 0;
@@ -887,6 +906,9 @@ fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
         match (chars.0.next(), chars.1.next()) {
             (None, None) => return Some(edits),
             (Some(a), Some(c)) => {
+                if a == CONTINUATION || c == CONTINUATION {
+                    return None;
+                }
                 *edits.columns.get_mut(n)? = x as u16;
                 edits.chars[n] = c;
                 n += 1;
