@@ -247,7 +247,10 @@ impl Record {
         let mut start = 0;
         while start < used {
             let first = &cells[start];
+            // Only encode pairs with a multibyte lead. Then equal byte
+            // and column counts prove a record contains no markers.
             if first.flags & width == wide
+                && !first.c.is_ascii()
                 && let Some(next) = cells.get(start + 1)
                 && next.c == ' '
                 && next.flags & width == spacer
@@ -355,7 +358,11 @@ impl Saved {
             }
             if a.c != b.c {
                 // A tab can replace a blank spacer without changing its flags.
-                if a.flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0 {
+                // Do not turn a marker pair into an all-ASCII record
+                // when reflow later materializes the edits.
+                if a.flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
+                    || (a.flags & CellAttrs::WIDE_CHAR.bits() != 0 && b.c.is_ascii())
+                {
                     return None;
                 }
                 *edits.columns.get_mut(n)? = i as u16;
@@ -433,7 +440,6 @@ impl Grid {
         // existing path. In ASCII records column offsets are byte offsets.
         let used = usize::from(row.used);
         if record.text.len() != used
-            || record.text.contains(CONTINUATION)
             || record.runs.iter().any(|run| {
                 run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
                     || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())

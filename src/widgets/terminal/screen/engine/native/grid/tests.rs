@@ -407,12 +407,18 @@ fn dense_wide_text_needs_one_style_run_and_round_trips_at_odd_widths() {
 }
 
 #[test]
-fn tabs_written_over_wide_spacers_survive_archival_and_reflow() {
+fn edited_wide_cells_survive_archival_and_reflow() {
     let mut grid = Grid::new(1, 6, 32);
     let mut expected = Vec::new();
-    for spacer in [' ', '\t', ' ', ' ', '\t'] {
+    for (lead, spacer) in [
+        ('京', ' '),
+        ('京', '\t'),
+        ('京', ' '),
+        ('#', ' '),
+        ('京', '\t'),
+    ] {
         let line = grid.line_mut(0);
-        line[0].c = '京';
+        line[0].c = lead;
         line[0].flags = CellAttrs::WIDE_CHAR.bits();
         line[1].c = spacer;
         line[1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
@@ -424,5 +430,7 @@ fn tabs_written_over_wide_spacers_survive_archival_and_reflow() {
     resize(&mut grid, 6, &[]);
     for (y, row) in expected.iter().enumerate() {
         assert_eq!(grid.row(y).as_ref(), row);
+        // Even a wide ASCII base (e.g. a keycap) needs spacer semantics.
+        assert!(!grid.push_saved_text(y, &mut String::new(), true));
     }
 }

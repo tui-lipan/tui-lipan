@@ -872,16 +872,30 @@ fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
     if old.len().abs_diff(new.len()) > 3 * NO_EDITS.columns.len() {
         return None;
     }
-    // Sharing is optional. Reject unlikely candidates before decoding
-    // individual scalars. A matching sample still needs a full comparison.
+    // A common log prefix can hide entirely different payloads. Sample
+    // disjoint words at the end, where even one four-byte scalar may
+    // differ in several bytes. This only rules out optional sharing.
+    // Always compare the full row before accepting a patch.
     let (a, b) = (old.as_bytes(), new.as_bytes());
     let len = a.len().min(b.len());
-    if len >= 32
-        && a[..8] != b[..8]
-        && a[a.len() - 8..] != b[b.len() - 8..]
-        && a[len / 2..len / 2 + 8] != b[len / 2..len / 2 + 8]
-    {
-        return None;
+    if len >= 32 && a[a.len() - 8..] != b[b.len() - 8..] {
+        let unlikely = if a.len() == b.len() {
+            let tail = len - 32;
+            a[tail..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b[tail..].as_chunks::<4>().0)
+                .filter(|(x, y)| x != y)
+                .count()
+                > NO_EDITS.columns.len()
+        } else {
+            // Different byte lengths can shift the entire suffix.
+            a[..8] != b[..8] && a[len / 2..len / 2 + 8] != b[len / 2..len / 2 + 8]
+        };
+        if unlikely {
+            return None;
+        }
     }
     let mut edits = NO_EDITS;
     let mut n = 0;
