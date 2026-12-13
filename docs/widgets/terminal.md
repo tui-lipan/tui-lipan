@@ -1661,8 +1661,12 @@ current mode before repainting both screens. Replay does not track mode
 changes between individual cells.
 
 Keep the default engine for production while evaluating the prototype.
-Support for control sequences is incomplete, including DCS
-queries and character sets beyond ASCII and DEC line drawing. Clearing an
+Native supports soft reset (DECSTR), saving and restoring selected private
+modes, window and cell size queries, and bounded DCS queries terminated by
+ESC followed by a backslash. DECRQSS reports rendition, cursor style and
+scrolling margins. XTGETTCAP answers a fixed set of capabilities. Other
+DCS commands and character sets beyond ASCII and DEC line drawing remain
+unsupported. Clearing an
 already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
 These details can change line counts or cursor positions relative to

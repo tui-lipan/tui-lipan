@@ -116,6 +116,7 @@ use semantic::{ProgramModes, SemanticPerform};
 use vte::{Params, Parser, Perform};
 
 mod control;
+mod dcs;
 mod edit;
 mod grid;
 mod style;
@@ -183,6 +184,9 @@ struct State {
     sync: bool,
     default_grapheme_clustering: bool,
     grapheme_clustering: bool,
+    alternate_scroll: bool,
+    saved_modes: control::SavedModes,
+    dcs: dcs::DcsState,
 }
 
 impl State {
@@ -218,6 +222,9 @@ impl State {
             sync: false,
             default_grapheme_clustering,
             grapheme_clustering: default_grapheme_clustering,
+            alternate_scroll: true,
+            saved_modes: control::SavedModes::default(),
+            dcs: dcs::DcsState::default(),
         }
     }
 
@@ -245,6 +252,14 @@ impl State {
         flags.set(self.program.flags(), true);
         flags.0 |= u32::from(self.screen.keys & 31) << 12;
         flags
+    }
+
+    fn effective_cursor_style(&self) -> EngineCursorStyle {
+        let default = self.config.default_cursor_style;
+        EngineCursorStyle {
+            shape: self.shape.unwrap_or(default.shape),
+            blinking: self.blink.unwrap_or(default.blinking),
+        }
     }
 }
 
@@ -494,6 +509,7 @@ impl TerminalEngine for NativeEngine {
             | (u64::from(s.insert) << 60)
             | (u64::from(s.newline) << 61)
             | (u64::from(s.origin) << 62)
+            | (u64::from(s.alternate_scroll) << 63)
     }
     fn cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;
@@ -514,12 +530,7 @@ impl TerminalEngine for NativeEngine {
         p
     }
     fn cursor_style(&self) -> EngineCursorStyle {
-        let s = &self.state;
-        let default = s.config.default_cursor_style;
-        EngineCursorStyle {
-            shape: s.shape.unwrap_or(default.shape),
-            blinking: s.blink.unwrap_or(default.blinking),
-        }
+        self.state.effective_cursor_style()
     }
     fn cursor_color(&self) -> Option<(u8, u8, u8)> {
         self.state.cursor_color
