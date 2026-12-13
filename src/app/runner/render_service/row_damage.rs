@@ -624,7 +624,7 @@ fn paint_and_send(
         let mut frame = terminal.scratch_frame();
         // A region has no root fill of its own. Erase old glyphs and
         // supply the viewport background in the same pass.
-        frame.fill_blank(
+        frame.begin_region(
             area,
             crate::render::common::current_render_screen_background().unwrap_or_default(),
         );

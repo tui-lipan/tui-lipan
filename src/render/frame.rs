@@ -10,6 +10,7 @@ pub(crate) struct Frame<'a> {
     buffer: &'a mut Buffer,
     cursor: Option<Position>,
     background: Background,
+    current: Rect,
 }
 
 enum Background {
@@ -24,6 +25,7 @@ enum Background {
 impl<'a> Frame<'a> {
     pub(crate) fn new(buffer: &'a mut Buffer) -> Self {
         Self {
+            current: buffer.area,
             buffer,
             cursor: None,
             background: Background::Painted,
@@ -48,6 +50,19 @@ impl<'a> Frame<'a> {
 
     pub(crate) fn area(&self) -> Rect {
         self.buffer.area
+    }
+
+    /// Begin repainting `area` of recycled storage in the viewport style.
+    /// The cells around it keep stale content from earlier paints.
+    pub(crate) fn begin_region(&mut self, area: Rect, style: Style) {
+        self.fill_blank(area, style);
+        self.current = area;
+    }
+
+    /// The cells that hold this pass's content. Painters that inspect
+    /// neighbors must treat everything outside it as blank.
+    pub(crate) fn current_area(&self) -> Rect {
+        self.current
     }
 
     pub(crate) fn buffer_mut(&mut self) -> &mut Buffer {

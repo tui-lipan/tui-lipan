@@ -87,6 +87,8 @@ struct PaneCfg {
     /// the widget's own rectangle: `1` is the terminal's vertical one on the right border, `2` a
     /// document's horizontal one on the bottom border.
     framed_scrollbar_pulse: u8,
+    /// Put a bordered frame directly right of a half-width terminal.
+    frame_beside: bool,
     /// Show a one-row notice in the middle of the screen over the pane: `1` on its own, `2` with a
     /// backdrop dimming everything else, `3` inside an `Animated` wrapper a test can move.
     toast: u8,
@@ -221,6 +223,19 @@ impl Component for Pane {
                 } else {
                     Element::from(self.terminal(&self.screen))
                 })
+                .into();
+        }
+        if self.cfg.frame_beside {
+            body = crate::widgets::HStack::new()
+                .child(
+                    self.terminal(&self.screen)
+                        .width(crate::style::Length::Px(COLS / 2)),
+                )
+                .child(
+                    crate::widgets::Frame::new()
+                        .border(true)
+                        .child(Text::new("framed")),
+                )
                 .into();
         }
         if self.cfg.spinner {
@@ -530,7 +545,11 @@ struct Harness {
 }
 
 fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
-    let columns = if cfg.side_by_side { COLS / 2 } else { COLS };
+    let columns = if cfg.side_by_side || cfg.frame_beside {
+        COLS / 2
+    } else {
+        COLS
+    };
     let screen = Rc::new(RefCell::new(TerminalScreen::new(
         cfg.grid_rows(),
         columns,
@@ -1153,6 +1172,27 @@ fn successive_patches_restore_the_screen_background_after_a_wide_glyph() {
             });
         assert_same(&harness.retained, &clean, "pre-cleared grid");
     }
+}
+
+#[test]
+fn text_against_a_neighbor_frame_keeps_its_border_after_recycled_draws() {
+    let mut harness = build(
+        PaneCfg {
+            frame_beside: true,
+            ..PaneCfg::new()
+        },
+        SETUP,
+    );
+    // Leave the frame's border in both grids that a patch can paint into.
+    let (retained, _) = full_paint(&harness.runner, &mut harness.term);
+    harness.runner.presentation.frame = Some(retained.clone().into());
+    harness.retained = retained;
+    // Text in the terminal's last column sits beside the frame's left border.
+    harness
+        .screen
+        .borrow_mut()
+        .process_bytes(format!("\x1b[2;1H{}", "x".repeat(usize::from(COLS / 2))).as_bytes());
+    assert_harness_patch_matches_full_paint(&mut harness);
 }
 
 #[test]
