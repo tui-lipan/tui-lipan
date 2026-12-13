@@ -29,6 +29,21 @@ make -C examples/web search-palette
 `serve.py` is required - plain `python -m http.server` serves `.mjs` and
 `.wasm` as `text/plain`, which browsers refuse to execute as modules / wasm.
 
+## Measure browser latency
+
+After building and starting the server, open
+[the latency page](http://localhost:8080/search_palette/latency.html) in a visible tab.
+It opens the palette at 116 × 36, alternates typing `a` and pressing Backspace, and
+checks the displayed result count after each edit. Each run discards ten warmups
+and reports 200 samples. The second run varies the delay by 0–16 ms to sample
+different points in the display refresh cycle.
+
+All timings start when a synthetic keydown enters the WASM handle. The page measures
+when the application writes ANSI, when xterm.js finishes parsing it and when its
+`onRender` callback runs. Hardware input, browser key routing and physical display
+latency are outside these measurements. Keep the browser version, display refresh
+rate and build settings fixed across comparisons.
+
 ## Optional size optimization
 
 After `wasm-pack build`, run:

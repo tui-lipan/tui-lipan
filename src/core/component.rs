@@ -951,8 +951,9 @@ impl NodeChainState {
 
 /// Shared focus information for component queries.
 ///
-/// Rebuilt after each render and refreshed before key bubbling, so `view` observes the
-/// previous frame's focus while `on_key` observes the current focus.
+/// Rebuilt before each view pass and refreshed before key bubbling, so `on_key` observes the
+/// current focus. Focus resolved after the views ran bumps the generation, and the runner rebuilds
+/// the views that read it before drawing.
 #[derive(Default)]
 pub(crate) struct FocusContext {
     inner: NodeChainState,

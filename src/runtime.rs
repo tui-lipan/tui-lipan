@@ -216,6 +216,19 @@ where
         }
     }
 
+    /// Whether a view asked where focus is and focus moved since: resolving focus after
+    /// reconciliation (a request from a handler, a removed node, an overlay) left it stale.
+    pub(crate) fn views_read_stale_focus(&self) -> bool {
+        let generation = self.focus.generation();
+        // The root view runs on every full pass, so an unchanged generation since then means
+        // focus did not move under any view of this pass.
+        if self.root_memo_deps.focus_generation == generation {
+            return false;
+        }
+        self.root_memo_deps.read_focus_before(generation)
+            || self.components.any_view_read_focus_before(generation)
+    }
+
     /// Full root component type name for diagnostics and tracing.
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub(crate) fn root_component_name(&self) -> &'static str {
@@ -1232,7 +1245,9 @@ where
             #[cfg(feature = "devtools")]
             let view_start_devtools =
                 crate::core::nested::frame_diagnostics_enabled().then(web_time::Instant::now);
+            self.ctx.begin_memo_dependency_capture();
             let element = self.component.view(&self.ctx);
+            self.root_memo_deps = self.ctx.finish_memo_dependency_capture();
             #[cfg(feature = "devtools")]
             if let Some(start) = view_start_devtools {
                 use crate::core::nested::{record_view_timing, short_type_name};
@@ -2607,6 +2622,74 @@ mod tests {
             &mut texts,
         );
         assert_eq!(texts, vec!["root:1"]);
+    }
+
+    #[test]
+    fn refresh_cached_scopes_records_root_focus_reads() {
+        #[derive(Clone)]
+        enum Msg {
+            Loaded,
+        }
+
+        struct LoadingThenFocus;
+
+        impl Component for LoadingThenFocus {
+            type Message = Msg;
+            type Properties = ();
+            type State = bool;
+
+            fn create_state(&self, _props: &Self::Properties) -> Self::State {
+                false
+            }
+
+            fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+                match msg {
+                    Msg::Loaded => {
+                        ctx.state = true;
+                        Update::render()
+                    }
+                }
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                if !ctx.state {
+                    return Text::new("loading").into();
+                }
+                let marker = if ctx.has_focus_within_key("panel") {
+                    "*"
+                } else {
+                    " "
+                };
+                Text::new(marker).key("panel")
+            }
+        }
+
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 8,
+        };
+        let mut runtime = RuntimeCore::new_test(
+            LoadingThenFocus,
+            (),
+            Rect::default(),
+            Theme::default(),
+            SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(true)),
+        );
+        runtime.init();
+        runtime.render_element(bounds, None, None, None);
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(Msg::Loaded))
+            .expect("root update should succeed");
+        assert!(runtime.refresh_cached_scopes(&[ScopeId(1)], bounds, None));
+
+        let moved = runtime.focus.generation() + 1;
+        assert!(
+            runtime.root_memo_deps.read_focus_before(moved),
+            "a scoped root render must record that it read focus"
+        );
     }
 
     #[test]
