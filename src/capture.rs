@@ -27,7 +27,8 @@ pub use paint_observer::{PaintSubscription, PaintedFrame};
 /// Captured terminal cell data converted to crate-owned style primitives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedCell {
-    /// Rendered symbol at this cell.
+    /// Rendered symbol at this cell. An empty string marks a continuation.
+    /// UI captures also use a space for the second column of fixed-width CJK.
     pub symbol: String,
     /// Foreground color.
     pub fg: Color,
@@ -429,20 +430,17 @@ impl CapturedCell {
         if glyph.len() == 1 {
             return (glyph, 1, true);
         }
-        let cjk = crate::style::ansi::is_cjk_double_width(glyph);
-        // Terminal captures mark a continuation with an empty symbol, even
-        // for regional indicators. UI captures use a space for a wide glyph.
-        if cjk
-            || next.is_some_and(|cell| cell.symbol.is_empty())
-            || UnicodeWidthStr::width(glyph) >= 2
-        {
-            return match next {
-                None => (" ", 1, true),
-                Some(cell) if matches!(cell.symbol.as_str(), "" | " ") => (glyph, 2, cjk),
-                Some(_) => (glyph, 1, false),
-            };
+        // UI captures use a space for fixed-width CJK. PNG underlays
+        // can replace such a lead with anonymous ideographic whitespace.
+        let fixed_wide = crate::style::ansi::is_cjk_double_width(glyph) || glyph == "\u{3000}";
+        match next {
+            Some(cell) if cell.symbol.is_empty() || (fixed_wide && cell.symbol == " ") => {
+                (glyph, 2, fixed_wide)
+            }
+            _ if !fixed_wide && UnicodeWidthStr::width(glyph) < 2 => (glyph, 1, true),
+            None => (" ", 1, true),
+            Some(_) => (glyph, 1, false),
         }
-        (glyph, 1, true)
     }
 
     #[inline]
@@ -600,6 +598,12 @@ impl CapturedFrame {
                 if !last_styled_cell.is_some_and(|old| old.ansi_style_matches(cell)) {
                     cell.write_style_change(&mut out, last_styled_cell);
                     last_styled_cell = Some(cell);
+                }
+                // A narrower receiver may leave the old second cell visible.
+                // ECH clears both columns without moving the cursor or writing
+                // over the continuation after a wide receiver draws the glyph.
+                if !full_repaint && span == 2 && !can_chain {
+                    out.push_str("\x1b[2X");
                 }
                 out.push_str(glyph);
                 contiguous = can_chain;

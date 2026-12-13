@@ -327,14 +327,20 @@ fn captured_frame(
     cells.reserve(len - cells.len());
 
     for (y, row) in rendered.grid().rows().enumerate() {
+        let mut previous = "";
         let mut painted = row.map(|cell| {
             let modifiers = cell.modifiers();
-            // A continuation cell carries no independent text.
-            let text = if cell.is_continuation() || modifiers.hidden {
+            // Preserve the UI's space placeholder for fixed-width CJK. For
+            // variable widths keep CellRef's empty continuation marker so
+            // a real space after a one-column emoji stays distinguishable.
+            let text = if modifiers.hidden
+                || (cell.is_continuation() && crate::style::ansi::is_cjk_double_width(previous))
+            {
                 " "
             } else {
                 cell.symbol()
             };
+            previous = text;
             (cell, text, modifiers)
         });
         // Keep growth out of the reused cells' loop. The caller can edit or

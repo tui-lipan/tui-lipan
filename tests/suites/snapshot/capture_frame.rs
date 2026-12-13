@@ -611,7 +611,7 @@ impl Component for WideCharText {
     }
 
     fn view(&self, _ctx: &Context<Self>) -> Element {
-        Text::new("A中B").into()
+        Text::new("A中♥️B").into()
     }
 }
 
@@ -629,6 +629,7 @@ fn fixed_grid_wide_char_row_matches_viewport_width() {
     let captured = backend.capture_frame();
     assert_eq!(captured.row(0).len(), usize::from(captured.width));
     assert!(captured.to_fixed_grid().contains('中'));
+    assert_eq!(strip_sgr(&captured.to_ansi_text()), "A中♥️B\n");
 }
 
 #[cfg(feature = "ui-snapshot-png")]
@@ -1193,9 +1194,47 @@ fn ansi_and_runs_follow_captured_columns_when_unicode_width_disagrees() {
 
     // The lead stays the same when its neighbour becomes a continuation or is exposed.
     let occupied = symbol_frame(&[&["♥️", "!"]]);
-    let covered = symbol_frame(&[&["♥️", " "]]);
+    let covered = symbol_frame(&[&["♥️", ""]]);
     assert!(occupied.to_ansi_diff(Some(&covered)).contains('!'));
     assert!(covered.to_ansi_diff(Some(&occupied)).contains("♥️"));
+}
+
+#[test]
+fn a_space_after_a_narrow_emoji_keeps_its_own_background() {
+    let old = symbol_frame(&[&["♥️", " ", "!"]]);
+    let mut frame = old.clone();
+    frame.cells[1].bg = Color::Rgb(7, 42, 255);
+    let runs = frame.row_runs(0);
+    assert_eq!(runs[0].width, 1);
+    assert_eq!(
+        (runs[1].x, runs[1].text.as_str(), runs[1].bg),
+        (1, " ", frame.cells[1].bg)
+    );
+    assert!(frame.to_ansi_text().contains("\x1b[48;2;7;42;255m "));
+    #[cfg(feature = "ui-snapshot-png")]
+    assert_eq!(
+        render(&frame, &bitmap_png_options()).get_pixel(24, 16).0,
+        [7, 42, 255]
+    );
+
+    #[cfg(feature = "terminal")]
+    {
+        let mut screen = TerminalScreen::new(1, 3, 0);
+        screen.process_bytes(old.to_ansi().as_bytes());
+        screen.process_bytes(frame.to_ansi_diff(Some(&old)).as_bytes());
+        assert_eq!(screen.capture_frame().row(0), frame.row(0));
+    }
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn a_narrow_receiver_clears_the_previous_character_under_a_wide_indicator() {
+    let old = symbol_frame(&[&["a", "b", "!"]]);
+    let frame = symbol_frame(&[&["🇵", "", "!"]]);
+    let mut screen = TerminalScreen::new(1, 3, 0);
+    screen.process_bytes(old.to_ansi().as_bytes());
+    screen.process_bytes(frame.to_ansi_diff(Some(&old)).as_bytes());
+    assert_eq!(screen.capture_frame().to_fixed_grid(), "🇵 !");
 }
 
 #[test]
