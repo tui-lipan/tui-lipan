@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -102,5 +103,19 @@ if __name__ == "__main__":
     subprocess.run(["git", "rev-parse", "HEAD"], check=True)
     subprocess.run(["rustc", "-Vv"], check=True)
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *map(str, SOURCES)], check=True)
-    with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as tmp:
-        check(Path(tmp).resolve())
+    stage = Path(tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP"))).resolve()
+    try:
+        check(stage)
+    finally:
+        # Windows can still hold the mapped console host for a short time
+        # while it tears down the last pseudo-console after the test exits.
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                shutil.rmtree(stage)
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
+        print("Verified console host cleanup", flush=True)
