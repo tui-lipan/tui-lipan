@@ -414,6 +414,25 @@ impl Grid {
         true
     }
 
+    /// The continuation on row y has moved out of the region. End the
+    /// logical line even when its prefix is already in scrollback.
+    pub(super) fn detach_wrap_before(&mut self, y: usize) -> bool {
+        if y != 0 {
+            let previous = &mut self.live[y - 1];
+            let wrapped = previous.wrapped;
+            previous.detach_wrap();
+            return wrapped;
+        }
+        let Some(row) = self.history.back_mut() else {
+            return false;
+        };
+        let wrapped = std::mem::take(&mut row.wrapped);
+        if wrapped {
+            self.repair_wrap_padding(0);
+        }
+        wrapped
+    }
+
     pub(super) fn set_wrapped(&mut self, y: usize, wrapped: bool) {
         self.live[y].wrapped = wrapped;
     }

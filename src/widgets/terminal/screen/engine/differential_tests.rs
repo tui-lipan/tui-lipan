@@ -1012,6 +1012,35 @@ fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
         let mut s = TerminalScreen::with_engine(kind, 3, 3, 8);
         s.process_bytes("\x1b[4h猫猫".as_bytes());
         assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""], "{kind:?}");
+
+        // IRM shifts the original row, not the row a wide glyph wraps to.
+        let mut s = TerminalScreen::with_engine(kind, 3, 6, 8);
+        s.process_bytes("\x1b[4h\x1b[2;1Hxyz\x1b[1;6H猫".as_bytes());
+        assert_eq!(s.text_lines(0, 3), ["     ", "猫z", ""], "{kind:?}");
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn overwriting_the_margin_detaches_the_old_wrap_before_resize() {
+    for (edit, first) in [
+        ("\x1b[4h\x1b[1;4HX", "abcX"),
+        ("\x1b[4h\x1b[1;3H猫", "ab猫"),
+        ("\x1b[1;2HXYZ", "aXYZ"),
+    ] {
+        for kind in [TerminalEngineKind::Alacritty, TerminalEngineKind::Native] {
+            let mut s = TerminalScreen::with_engine(kind, 3, 4, 8);
+            s.process_bytes(b"abcdefgh");
+            assert!(s.render_snapshot().wrapped_rows[0]);
+            s.process_bytes(edit.as_bytes());
+            assert!(!s.render_snapshot().wrapped_rows[0], "{kind:?}: {edit:?}");
+            s.resize(3, 8);
+            assert_eq!(
+                s.text_lines(0, 3),
+                [first, "efgh", ""],
+                "{kind:?}: {edit:?}"
+            );
+        }
     }
 }
 
@@ -1100,5 +1129,125 @@ fn plain_rows_archive_like_cells_across_small_reads() {
         let chunks: Vec<_> = log.as_bytes().chunks(read).collect();
         let actual = observe(TerminalEngineKind::Native, &chunks, size);
         assert_eq!(actual, reference, "read size {read}");
+    }
+}
+
+#[test]
+fn backtab_from_a_pending_wrap_advances_without_joining_the_lines() {
+    for &kind in ENGINES {
+        for (movement, wrapped) in [
+            ("\x1b[Z", false),
+            ("\x1b[2Z", false),
+            ("\x1b[Z\x1b[I", true),
+        ] {
+            let mut s = TerminalScreen::with_engine(kind, 3, 6, 4);
+            s.process_bytes(b"xyz123");
+            s.process_bytes(movement.as_bytes());
+            s.process_bytes(b"q");
+            assert_eq!(s.text_lines(0, 3), ["xyz123", "q", ""], "{kind:?}");
+            assert_eq!(
+                s.render_snapshot().wrapped_rows[0],
+                wrapped,
+                "{kind:?} {movement:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn saved_and_alternate_cursors_keep_the_deferred_backtab_advance() {
+    for &kind in ENGINES {
+        for transfer in ["\x1b7\x1b[1;3H\x1b8", "\x1b[?1049h"] {
+            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+            s.process_bytes(b"abcd\x1b[Z");
+            s.process_bytes(transfer.as_bytes());
+            s.process_bytes(b"q");
+            let snapshot = s.render_snapshot();
+            assert_eq!(snapshot.cursor_row, 1, "{kind:?} {transfer:?}");
+            assert_eq!(s.text_lines(1, 2), ["q"]);
+        }
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn wide_edits_erase_split_pairs_with_the_active_background() {
+    let kind = TerminalEngineKind::Native;
+    let snapshot = |input: &str| {
+        let mut s = TerminalScreen::with_engine(kind, 2, 6, 8);
+        s.process_bytes(input.as_bytes());
+        s.render_snapshot()
+    };
+    for (input, expected) in [
+        (
+            "猫狗9\x1b[2G\x1b[44m\x1b[2P",
+            "\x1b[44m  \x1b[m9 \x1b[44m  ",
+        ),
+        ("猫狗9\x1b[2G\x1b[44m\x1b[@", "\x1b[44m   \x1b[m狗9"),
+        (
+            "猫狗9\x1b[1G\x1b[44m\x1b[3@",
+            "\x1b[44m   \x1b[m猫\x1b[44m ",
+        ),
+        ("中\r\x1b[44ma", "\x1b[44ma "),
+        ("中\x1b[2G\x1b[44ma", "\x1b[44m a"),
+    ] {
+        let got = snapshot(input);
+        assert_eq!(got.color_lines, snapshot(expected).color_lines, "{input:?}");
+    }
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn oversized_delete_preserves_the_prefix_including_tab_markers() {
+    let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+    s.process_bytes(b"a\tz\x1b[9999P");
+    assert_eq!(s.text_lines(0, 1), ["a"]);
+    s.process_bytes(b"\x1b[6Gb");
+    assert_eq!(s.text_lines(0, 1), ["a\t   b"]);
+}
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
+    let kind = TerminalEngineKind::Native;
+    for (scroll, expected) in [
+        (b'S', ["abcd", "ijkl", "", "mn"]),
+        (b'T', ["abcd", "", "efgh", "mn"]),
+    ] {
+        let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+        s.process_bytes(b"abcdefghijklmn\x1b[2;3r\x1b[");
+        s.process_bytes(&[scroll]);
+        assert_eq!(&*s.render_snapshot().wrapped_rows, &[false; 4]);
+        s.resize(4, 8);
+        assert_eq!(s.text_lines(0, 4), expected);
+    }
+    // A scroll caused by autowrap creates a fresh continuation inside
+    // the same region. Widening must rejoin that pair.
+    let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+    s.process_bytes(b"\x1b[2;3r\x1b[2;1Habcdefghijkl");
+    assert_eq!(
+        &*s.render_snapshot().wrapped_rows,
+        &[false, true, false, false]
+    );
+    s.resize(4, 8);
+    assert_eq!(s.text_lines(1, 2), ["efghijkl"]);
+
+    let mut s = TerminalScreen::with_engine(kind, 3, 4, 8);
+    s.process_bytes(b"abc efghijklm\x1b[T");
+    assert_eq!(s.text_lines(0, 4), ["abc", "", "efgh", "ijkl"]);
+}
+
+#[test]
+fn streaming_at_the_bottom_margin_preserves_the_wrapped_header() {
+    for &kind in ENGINES {
+        for input in [
+            b"\x1b[2;3rabc defghijkl".as_slice(),
+            b"\x1b[2;3rabc defg\r\n\r\n",
+        ] {
+            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+            s.process_bytes(input);
+            assert_eq!(s.text_lines(0, 1), ["abc "], "{kind:?}: {input:?}");
+            assert!(s.render_snapshot().wrapped_rows[0], "{kind:?}: {input:?}");
+        }
     }
 }

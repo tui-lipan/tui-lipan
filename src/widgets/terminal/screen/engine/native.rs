@@ -127,6 +127,7 @@ mod style;
 struct SavedCursor {
     x: usize,
     y: usize,
+    cols: usize,
     wrapped: bool,
     pen: Cell,
     charsets: [bool; 4],
