@@ -632,10 +632,10 @@ fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
 
 // The length of the longest common prefix, found a word at a time.
 fn common_prefix(a: &[u8], b: &[u8]) -> usize {
-    let words = a.chunks_exact(8).zip(b.chunks_exact(8));
-    for (i, (x, y)) in words.enumerate() {
-        let word = |w: &[u8]| <[u8; 8]>::try_from(w).map_or(0, u64::from_le_bytes);
-        let bits = word(x) ^ word(y);
+    let (a_words, _) = a.as_chunks::<8>();
+    let (b_words, _) = b.as_chunks::<8>();
+    for (i, (&x, &y)) in a_words.iter().zip(b_words).enumerate() {
+        let bits = u64::from_le_bytes(x) ^ u64::from_le_bytes(y);
         if bits != 0 {
             return i * 8 + (bits.trailing_zeros() / 8) as usize;
         }
