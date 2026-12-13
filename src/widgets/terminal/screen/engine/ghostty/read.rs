@@ -57,7 +57,8 @@ pub(in super::super::super) struct ReadScratch {
     viewport: Vec<Vec<u64>>,
     /// Whether [`Self::viewport`] still matches the terminal.
     viewport_valid: bool,
-    /// Live rows already decoded from [`Self::viewport`], until their row changes.
+    /// Live rows decoded from [`Self::viewport`]. Empty vectors are invalidated
+    /// rows kept only for their allocation. Live rows always have `cols` cells.
     decoded: Vec<Option<GhosttyRow>>,
 }
 
@@ -162,7 +163,7 @@ impl CellRead for GhosttyCell {
 /// A Ghostty row, decoded into owned cells. Cloning shares them.
 #[derive(Clone, Debug)]
 pub(in super::super::super) struct GhosttyRow {
-    cells: Rc<[GhosttyCell]>,
+    cells: Rc<Vec<GhosttyCell>>,
     wrapped: bool,
 }
 
@@ -296,7 +297,16 @@ fn decode(
     live: Option<usize>,
     scratch: &mut ReadScratch,
 ) -> GhosttyRow {
-    let mut cells = Vec::with_capacity(usize::from(cols));
+    // Keep the vector as the shared backing store. Converting to an Rc
+    // slice would allocate and copy every cell again after decoding.
+    let mut storage = live
+        .and_then(|row| scratch.decoded.get_mut(row)?.take())
+        .filter(|old| old.cells.is_empty())
+        .map_or_else(
+            || Rc::new(Vec::with_capacity(usize::from(cols))),
+            |old| old.cells,
+        );
+    let cells = Rc::make_mut(&mut storage);
     let mut wrapped = false;
     if let Some(grid) = terminal.grid_row(Point::Screen { x: 0, y: screen_y }) {
         wrapped = grid.wraps();
@@ -312,29 +322,15 @@ fn decode(
                     |x| raw[usize::from(x)],
                     decode_packed,
                     scratch,
-                    &mut cells,
+                    cells,
                 );
                 scratch.viewport[row] = raw;
             }
             (None, true) => {
-                decode_row(
-                    &grid,
-                    width,
-                    |x| grid.raw(x),
-                    decode_packed,
-                    scratch,
-                    &mut cells,
-                );
+                decode_row(&grid, width, |x| grid.raw(x), decode_packed, scratch, cells);
             }
             (_, false) => {
-                decode_row(
-                    &grid,
-                    width,
-                    |x| grid.raw(x),
-                    decode_ffi,
-                    scratch,
-                    &mut cells,
-                );
+                decode_row(&grid, width, |x| grid.raw(x), decode_ffi, scratch, cells);
             }
         }
     }
@@ -343,7 +339,7 @@ fn decode(
         last.wrap_tail = true;
     }
     GhosttyRow {
-        cells: cells.into(),
+        cells: storage,
         wrapped,
     }
 }
@@ -468,7 +464,12 @@ pub(in super::super::super) fn take_damage(
             copy.clear();
             copy.extend_from_slice(row.raw_cells());
             if let Some(decoded) = scratch.decoded.get_mut(y) {
-                *decoded = None;
+                // Invalidate immediately and release any links or combining
+                // text. Outstanding readers must keep their original row.
+                match decoded.as_mut().and_then(|row| Rc::get_mut(&mut row.cells)) {
+                    Some(cells) if cells.capacity() == usize::from(cols) => cells.clear(),
+                    _ => *decoded = None,
+                }
             }
         }
     }

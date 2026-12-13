@@ -327,3 +327,39 @@ fn rows_match_alacritty_cell_for_cell() {
     failures.extend(unexpected("synthetic", &differences));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn dirty_rows_keep_existing_readers_and_discard_stale_cells() {
+    let mut term = Terminal::new(8, 2).unwrap();
+    let mut render = RenderState::new().unwrap();
+    let mut scratch = ReadScratch::default();
+    term.write(b"\x1b]8;;https://example.org\x07e\xcc\x81\x1b]8;;\x07");
+    take_damage(&mut render, &mut term, &mut scratch);
+    let held = row(&term, 0, 8, &mut scratch);
+    term.write(b"\r\x1b]8;;https://example.net\x07B\xcc\x80\x1b]8;;\x07");
+    take_damage(&mut render, &mut term, &mut scratch);
+    assert_eq!(held.cells()[0].ch(), 'e');
+    assert_eq!(held.cells()[0].zerowidth(), &['\u{301}']);
+    assert_eq!(
+        held.cells()[0].hyperlink().unwrap().uri(),
+        "https://example.org"
+    );
+    {
+        let changed = row(&term, 0, 8, &mut scratch);
+        assert_eq!(changed.cells()[0].ch(), 'B');
+        assert_eq!(changed.cells()[0].zerowidth(), &['\u{300}']);
+        assert_eq!(
+            changed.cells()[0].hyperlink().unwrap().uri(),
+            "https://example.net"
+        );
+    }
+
+    // With no remaining reader for the new row it is eligible for reuse.
+    term.write(b"\r\x1b[2K C");
+    take_damage(&mut render, &mut term, &mut scratch);
+    let current = row(&term, 0, 8, &mut scratch);
+    assert_eq!(current.cells()[0].ch(), ' ');
+    assert!(current.cells()[0].zerowidth().is_empty());
+    assert!(current.cells()[0].hyperlink().is_none());
+    assert_eq!(current.cells()[1].ch(), 'C');
+}
