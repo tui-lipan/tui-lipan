@@ -229,7 +229,7 @@ impl Grid {
 }
 
 impl Saved {
-    fn base(&self) -> &Record {
+    pub(super) fn base(&self) -> &Record {
         match &self.data {
             Content::Full(record) => record,
             Content::Patch { base, .. } => base,
