@@ -856,14 +856,7 @@ fn place(
 // Equal bytes are skipped in chunks, and scalars are decoded only where
 // the bytes differ.
 fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
-    if record.runs.len() != runs.len()
-        || record.runs.iter().zip(runs).any(|(a, b)| {
-            a.start != b.start
-                || a.end != b.end
-                || a.flags != b.flags
-                || a.style.as_ref().map(Rc::as_ptr) != b.style.as_ref().map(Rc::as_ptr)
-        })
-    {
+    if !record.has_runs(runs) {
         return None;
     }
     let (mut old, mut new) = (record.text.as_str(), text);
