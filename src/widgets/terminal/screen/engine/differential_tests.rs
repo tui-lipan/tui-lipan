@@ -1156,3 +1156,34 @@ fn oversized_delete_preserves_the_prefix_including_tab_markers() {
     s.process_bytes(b"\x1b[6Gb");
     assert_eq!(s.text_lines(0, 1), ["a\t   b"]);
 }
+
+#[cfg(feature = "terminal-native")]
+#[test]
+fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
+    let kind = TerminalEngineKind::Native;
+    for (scroll, expected) in [
+        (b'S', ["abcd", "ijkl", "", "mn"]),
+        (b'T', ["abcd", "", "efgh", "mn"]),
+    ] {
+        let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+        s.process_bytes(b"abcdefghijklmn\x1b[2;3r\x1b[");
+        s.process_bytes(&[scroll]);
+        assert_eq!(&*s.render_snapshot().wrapped_rows, &[false; 4]);
+        s.resize(4, 8);
+        assert_eq!(s.text_lines(0, 4), expected);
+    }
+    // A scroll caused by autowrap creates a fresh continuation inside
+    // the same region. Widening must rejoin that pair.
+    let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+    s.process_bytes(b"\x1b[2;3r\x1b[2;1Habcdefghijkl");
+    assert_eq!(
+        &*s.render_snapshot().wrapped_rows,
+        &[false, true, false, false]
+    );
+    s.resize(4, 8);
+    assert_eq!(s.text_lines(1, 2), ["efghijkl"]);
+
+    let mut s = TerminalScreen::with_engine(kind, 3, 4, 8);
+    s.process_bytes(b"abc efghijklm\x1b[T");
+    assert_eq!(s.text_lines(0, 4), ["abc", "", "efgh", "ijkl"]);
+}
