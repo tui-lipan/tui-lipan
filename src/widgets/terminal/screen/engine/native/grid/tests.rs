@@ -368,3 +368,61 @@ fn wide_rows_sharing_a_base_keep_used_columns_when_edits_reach_a_split_edge() {
         .count();
     assert!(full <= 4, "rejoined rows should share bases, {full} full");
 }
+
+#[test]
+fn dense_wide_text_needs_one_style_run_and_round_trips_at_odd_widths() {
+    let mut grid = Grid::new(1, 128, 128);
+    let style = Rc::new(Style::default());
+    let line = grid.line_mut(0);
+    for (i, pair) in line.chunks_exact_mut(2).enumerate() {
+        pair[0].c = char::from_u32(0x4e00 + i as u32).unwrap();
+        pair[0].flags = CellAttrs::WIDE_CHAR.bits();
+        pair[1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        for cell in pair {
+            cell.style = Some(style.clone());
+        }
+    }
+    let expected = line.to_vec();
+    grid.scroll_up(0, 1, 1, &Cell::default());
+    let Content::Full(record) = &grid.history[0].data else {
+        unreachable!()
+    };
+    assert_eq!(record.runs.len(), 1);
+    for cols in [17, 5, 65, 128] {
+        resize(&mut grid, cols, &[]);
+        let mut actual = Vec::new();
+        for y in 0..grid.history_size() {
+            let row = grid.row(y);
+            let used = usize::from(grid.history[y].used);
+            if grid.wrapped(y) {
+                assert_eq!(
+                    row[used - 1].flags,
+                    CellAttrs::LEADING_WIDE_CHAR_SPACER.bits()
+                );
+            }
+            actual.extend_from_slice(&row[..used - usize::from(grid.wrapped(y))]);
+        }
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn tabs_written_over_wide_spacers_survive_archival_and_reflow() {
+    let mut grid = Grid::new(1, 6, 32);
+    let mut expected = Vec::new();
+    for spacer in [' ', '\t', ' ', ' ', '\t'] {
+        let line = grid.line_mut(0);
+        line[0].c = '京';
+        line[0].flags = CellAttrs::WIDE_CHAR.bits();
+        line[1].c = spacer;
+        line[1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        line[4].c = 'x';
+        expected.push(line.to_vec());
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    resize(&mut grid, 3, &[]);
+    resize(&mut grid, 6, &[]);
+    for (y, row) in expected.iter().enumerate() {
+        assert_eq!(grid.row(y).as_ref(), row);
+    }
+}
