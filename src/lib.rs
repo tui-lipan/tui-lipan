@@ -191,7 +191,7 @@ pub use crate::app::input::key_dispatch::{
 pub use crate::app::input::keymap::{
     FrameworkAction, FrameworkKeymap, UnknownFrameworkAction, UserKeymapPolicy,
 };
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
+#[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
 pub use crate::app::web_runner::{WebTerminal, mount_web};
 pub use crate::app::{
     App, ContrastPolicy, CursorTrail, CursorTrailFill, CursorTrailGlyphs, CursorTrailMotion,

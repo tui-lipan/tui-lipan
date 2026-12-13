@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::render_service::{DrawMode, HostScreen, Screen as _};
+use super::render_service::{DrawMode, HostScreen, RENDER_STABILITY_MAX_PASSES, Screen as _};
 use super::{ActiveDrag, AppRunner, DirtyTracker};
 use crate::Result;
 use crate::app::focus_service;
@@ -30,17 +30,23 @@ impl<C: Component> AppRunner<C> {
         let _ = self.refresh_live_terminals_detailed();
         #[cfg(feature = "devtools")]
         self.install_devtools_overlay();
-        let drag_scope = self.drag_layout_collapse_scope();
-        self.core.render_element(
-            bounds,
-            self.focus.focused,
-            self.focus.focused_key.as_ref(),
-            self.mouse.hovered,
-        );
-        drop(drag_scope);
-        self.core.tree.refresh_live_texts();
-        self.apply_pending_title_request();
-        self.settle_after_reconcile();
+        // Settling can move focus under views that asked where it was; rebuild those.
+        for _ in 0..RENDER_STABILITY_MAX_PASSES {
+            let drag_scope = self.drag_layout_collapse_scope();
+            self.core.render_element(
+                bounds,
+                self.focus.focused,
+                self.focus.focused_key.as_ref(),
+                self.mouse.hovered,
+            );
+            drop(drag_scope);
+            self.core.tree.refresh_live_texts();
+            self.apply_pending_title_request();
+            self.settle_after_reconcile();
+            if !self.core.views_read_stale_focus() {
+                break;
+            }
+        }
     }
 
     /// Run everything that is queued, and what that queues. Returns whether there is something new

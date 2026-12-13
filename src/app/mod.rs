@@ -16,7 +16,7 @@ pub(crate) mod pointer;
 pub(crate) mod presentation;
 pub mod runner;
 pub(crate) mod selection_clear;
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
+#[cfg(all(feature = "web", any(target_arch = "wasm32", test)))]
 pub mod web_runner;
 
 #[cfg(feature = "devtools")]

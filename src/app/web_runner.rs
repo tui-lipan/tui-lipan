@@ -37,6 +37,7 @@
 //! and **skips** calls when `term.cols` / `term.rows` are unchanged after `fit.fit()`.
 #![allow(missing_docs)]
 
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 
@@ -77,6 +78,7 @@ impl<C: Component> WebTerminal<C> {
         cols: u16,
         rows: u16,
     ) -> Result<Self> {
+        #[cfg(target_arch = "wasm32")]
         console_error_panic_hook::set_once();
         let viewport = Rect {
             x: 0,
@@ -134,18 +136,19 @@ impl<C: Component> WebTerminal<C> {
         let Some(key) = keyboard_event_to_key_event(ev) else {
             return Ok(false);
         };
-        let handled = if ev.repeat() {
-            self.backend.send_key_repeat(key)?
-        } else {
-            self.backend.send_key(key)?
-        };
-        if handled {
-            self.backend.render();
-        }
+        self.dispatch_key(key)
+    }
+
+    fn dispatch_key(&mut self, key: KeyEvent) -> Result<bool> {
+        // The converted key already carries its repeat kind. TestBackend drains
+        // messages and lays out dirty input. Consumption only controls the
+        // browser shortcut, so present the resulting frame either way.
+        let handled = self.backend.send_key(key)?;
         self.paint_now()?;
         Ok(handled)
     }
 
+    #[cfg(target_arch = "wasm32")]
     pub fn prime_clipboard_text(&mut self, text: String) {
         self.backend
             .runner
@@ -174,10 +177,7 @@ impl<C: Component> WebTerminal<C> {
     }
 
     pub fn dispatch_mouse_event(&mut self, event: MouseEvent) -> Result<()> {
-        let handled = self.backend.send_mouse(event)?;
-        if handled {
-            self.backend.render();
-        }
+        self.backend.send_mouse(event)?;
         self.paint_now()
     }
 
@@ -209,6 +209,11 @@ impl<C: Component> WebTerminal<C> {
     }
 }
 
+// Native tests inspect the captured frame before the browser boundary.
+#[cfg(not(target_arch = "wasm32"))]
+fn xterm_write(_: &JsValue, _: &str) {}
+
+#[cfg(target_arch = "wasm32")]
 fn xterm_write(term: &JsValue, data: &str) {
     if let Ok(v) = js_sys::Reflect::get(term, &JsValue::from_str("write")) {
         if let Ok(f) = v.dyn_into::<js_sys::Function>() {
@@ -278,4 +283,85 @@ fn keyboard_event_to_key_event(ev: &web_sys::KeyboardEvent) -> Option<KeyEvent> 
                 num_lock: ev.get_modifier_state("NumLock"),
             }),
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::core::event::{MouseButton, MouseKind};
+    use crate::prelude::{Button, Context, Element, IntoElement, KeyUpdate, Update};
+    use std::cell::Cell;
+
+    struct Counter(Cell<u32>);
+
+    impl Component for Counter {
+        type Properties = ();
+        type State = u32;
+        type Message = ();
+
+        fn create_state(&self, _: &()) -> u32 {
+            0
+        }
+
+        fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+            ctx.state += 1;
+            Update::render()
+        }
+
+        fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            if key.code == KeyCode::Char('x') {
+                return KeyUpdate::handled(self.update((), ctx));
+            }
+            KeyUpdate::unhandled(Update::none())
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            self.0.set(self.0.get() + 1);
+            Button::new(format!("count {}", ctx.state))
+                .on_click(ctx.link().callback(|_| ()))
+                .key("counter")
+        }
+    }
+
+    #[test]
+    fn input_presents_the_backend_update_without_a_second_layout() {
+        let mut web = mount_web(Counter(Cell::new(0)), (), JsValue::NULL, 30, 5).unwrap();
+        let views = |web: &WebTerminal<Counter>| web.backend.component().0.get();
+        let text = |web: &WebTerminal<Counter>| web.prev_frame.as_ref().unwrap().plain_text();
+        let start = views(&web);
+        assert!(
+            web.dispatch_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
+                .unwrap()
+        );
+        assert!(text(&web).contains("count 1"));
+        assert_eq!(views(&web), start + 1);
+
+        let button = web.backend.rect_of_key(&"counter".into()).unwrap();
+        for kind in [
+            MouseKind::Moved,
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            let start = views(&web);
+            web.dispatch_mouse_event(MouseEvent {
+                kind,
+                x: button.x as u16 + button.w / 2,
+                y: button.y as u16 + button.h / 2,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+            assert!(views(&web) <= start + 1);
+        }
+        assert!(text(&web).contains("count 2"), "{button:?} {}", text(&web));
+        assert!(web.backend.focused().is_some());
+        assert_eq!(web.backend.hovered(), web.backend.focused());
+
+        // A queued update can change the frame even when the page keeps the key.
+        web.backend.enqueue(());
+        assert!(
+            !web.dispatch_key(KeyEvent::new(KeyCode::Char('z'), KeyMods::NONE))
+                .unwrap()
+        );
+        assert!(text(&web).contains("count 3"));
+    }
 }

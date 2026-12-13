@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="UTF-8" />
+  <title>Search palette latency</title>
+  <link rel="stylesheet" href="./node_modules/@xterm/xterm/css/xterm.css" />
+  <pre id="report">Measuring… Keep this tab visible.</pre>
+  <div id="term"></div>
+  <script type="module">
+    import { Terminal } from "./node_modules/@xterm/xterm/lib/xterm.mjs";
+    import init, { WebSearchPaletteHandle } from "./pkg/tui_lipan_web_search_palette.js";
+
+    const report = document.getElementById("report");
+    const term = new Terminal({ cols: 116, rows: 36, disableStdin: true });
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const clock = () => performance.now();
+    let pending;
+    const sink = {
+      write(data) {
+        const sample = pending;
+        if (sample) sample.write = clock();
+        term.write(data, () => {
+          if (sample) sample.parsed = clock();
+        });
+      },
+    };
+
+    function edit(app, key) {
+      return new Promise((resolve, reject) => {
+        const event = new KeyboardEvent("keydown", { key, cancelable: true });
+        const timer = setTimeout(() => {
+          listener.dispose();
+          reject(new Error("Missing render"));
+        }, 3000);
+        const listener = term.onRender(() => {
+          const end = clock();
+          if (pending.parsed === undefined) return;
+          const { start, write, parsed } = pending;
+          pending = null;
+          clearTimeout(timer);
+          listener.dispose();
+          const buffer = term.buffer.active;
+          const text = Array.from({ length: term.rows }, (_, y) =>
+            buffer.getLine(buffer.viewportY + y).translateToString(true)
+          ).join("\n");
+          const expected = key === "a" ? "8/9" : "9/9";
+          if (!text.includes("Open File") || !text.includes(expected)) {
+            return reject(new Error(`Expected ${expected} results after ${key}`));
+          }
+          resolve([write - start, parsed - start, end - start]);
+        });
+        pending = { start: clock() };
+        app.on_key_down(event);
+      });
+    }
+
+    async function run() {
+      await init();
+      term.open(document.getElementById("term"));
+      const app = new WebSearchPaletteHandle(sink, term.cols, term.rows);
+      await edit(app, "/");
+      const lines = ["Milliseconds from dispatch       p50      p95      p99"];
+      for (const varied of [false, true]) {
+        const samples = [];
+        for (let i = 0; i < 210; i++) {
+          if (document.hidden) throw new Error("Run in a visible tab");
+          // Vary the delay to avoid always sending the key just after a frame.
+          await pause(varied ? (i * 7) % 17 : 0);
+          const times = await edit(app, i % 2 ? "Backspace" : "a");
+          if (i >= 10) samples.push(times);
+        }
+        lines.push(varied ? "0–16 ms between edits" : "No added delay");
+        ["ANSI ready", "xterm parsed", "xterm rendered"].forEach((label, index) => {
+          const times = samples.map((s) => s[index]).sort((a, b) => a - b);
+          const values = [0.5, 0.95, 0.99].map((p) =>
+            times[Math.ceil(p * times.length) - 1].toFixed(2).padStart(9)
+          );
+          lines.push(label.padEnd(26) + values.join(""));
+        });
+      }
+      report.textContent = lines.join("\n");
+    }
+
+    run().catch((error) => {
+      report.textContent = String(error);
+      throw error;
+    });
+  </script>
+</html>

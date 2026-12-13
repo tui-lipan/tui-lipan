@@ -142,6 +142,11 @@ pub(crate) struct MemoDependencySnapshot {
 }
 
 impl MemoDependencySnapshot {
+    /// Whether the view asked where focus is and was answered before focus reached `generation`.
+    pub(crate) fn read_focus_before(&self, generation: u64) -> bool {
+        self.dependencies.focus && self.focus_generation != generation
+    }
+
     pub(crate) fn matches(&self, env: &RuntimeEnv, viewport: Rect) -> bool {
         let context_generations = env.context_generations.borrow();
         (!self.dependencies.theme || self.theme_generation == env.active_theme_generation.get())

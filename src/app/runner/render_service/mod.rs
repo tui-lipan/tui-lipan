@@ -56,7 +56,7 @@ pub(crate) enum DrawMode {
     PaintOnly,
 }
 
-const RENDER_STABILITY_MAX_PASSES: usize = 4;
+pub(super) const RENDER_STABILITY_MAX_PASSES: usize = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ActiveTextAreaDragSnapshot {
@@ -915,6 +915,7 @@ impl<C: Component> AppRunner<C> {
         draw_mode: DrawMode,
     ) -> Result<std::time::Duration> {
         self.settle_after_reconcile();
+        self.rebuild_views_for_settled_focus()?;
         self.core.commit_checked(self.core.ctx.viewport())?;
         let draw_duration = if self.skip_draw {
             std::time::Duration::ZERO
@@ -924,6 +925,24 @@ impl<C: Component> AppRunner<C> {
         screen.sync_mouse_motion(self)?;
         self.core.finish_layout_frame();
         Ok(draw_duration)
+    }
+
+    /// Rebuild the views that asked where focus is when settling moved it, so the frame shows the
+    /// focus that input now goes to. Focus moved by input is resolved before the views run, so
+    /// ordinary frames skip this; a focus request from a handler or a removed focused node does not.
+    fn rebuild_views_for_settled_focus(&mut self) -> Result<()> {
+        for _ in 0..RENDER_STABILITY_MAX_PASSES {
+            if !self.core.views_read_stale_focus() {
+                break;
+            }
+            let bounds = self.core.ctx.viewport();
+            let drag_scope = self.drag_layout_collapse_scope();
+            let reconciled = self.render_element_until_scroll_stable(bounds);
+            drop(drag_scope);
+            reconciled?;
+            self.settle_after_reconcile();
+        }
+        Ok(())
     }
 
     /// Bring focus, hover, drags and the caches that follow the tree up to date with a tree just
@@ -2029,6 +2048,45 @@ mod tests {
             })
             .unwrap();
         assert_eq!(text, format!("state:{}", RENDER_STABILITY_MAX_PASSES + 1));
+    }
+
+    struct FocusMarker;
+    impl Component for FocusMarker {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, ctx: &Context<Self>) -> crate::core::element::Element {
+            let marker = if ctx.has_focus_within_key("b") {
+                "on b"
+            } else {
+                "off b"
+            };
+            VStack::new()
+                .child(Text::new(marker))
+                .child(crate::widgets::Button::new("a").key("a"))
+                .child(crate::widgets::Button::new("b").key("b"))
+                .into()
+        }
+    }
+
+    /// The native frame shows where a handler's focus request moved focus, not where it was.
+    #[test]
+    fn focus_request_restyles_the_native_frame() {
+        let mut runner = AppRunner::new(App::new().mouse(false), FocusMarker, ());
+        runner.core.init();
+        let mut terminal = crate::backend::create_test_terminal(20, 5).expect("test terminal");
+        runner.render(&mut terminal).expect("first frame");
+        runner.core.ctx.request_focus("b");
+        runner.render(&mut terminal).expect("focus frame");
+        let marker = runner.core.tree.iter().find_map(|node| match &node.kind {
+            crate::core::node::NodeKind::Text(text) => Some(text.spans[0].content.clone()),
+            _ => None,
+        });
+        assert_eq!(marker.as_deref(), Some("on b"));
     }
 
     #[test]
