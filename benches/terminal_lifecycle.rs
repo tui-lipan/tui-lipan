@@ -72,6 +72,28 @@ fn corpus(case: &str, random: &mut u32) -> Vec<u8> {
                 }
                 Ok(())
             }
+            "emoji" => {
+                let units = [
+                    "👨‍👨‍👧‍👦",
+                    "👩🏿‍🦯",
+                    "🧑🏻‍💻",
+                    "👩🏽‍🚀",
+                    "👨🏽‍🍳",
+                    "🏳️‍🌈",
+                    "👩‍⚕️",
+                    "🧑🏽‍🔬",
+                    "🇲🇽",
+                    "👨🏻‍🚒",
+                    "😀",
+                    "❤️‍🔥",
+                ];
+                write!(chunk, "job {i:05}").unwrap();
+                for _ in 0..10 {
+                    chunk.push(' ');
+                    chunk.push_str(units[next_random(random) as usize % units.len()]);
+                }
+                Ok(())
+            }
             "clusters" => {
                 let units = ["e\u{301}", "a\u{308}", "👩🏽‍💻", "🧑‍🚀", "🇵🇱", "文", "✓", "→"];
                 for _ in 0..26 {
@@ -112,10 +134,13 @@ fn timed<T>(operation: impl FnOnce() -> T) -> (u128, T) {
 
 fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history: usize) {
     let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, history);
+    if case == "emoji" {
+        screen.process_bytes(b"\x1b[?2027h");
+    }
     let batches = (history + usize::from(ROWS)).div_ceil(BATCH_ROWS);
     // Keep generation outside both timers. Advance the seed between batches
     // of independent rows, preserving the original repeated fixtures.
-    let distinct = matches!(case, "wide-distinct" | "accents" | "clusters");
+    let distinct = matches!(case, "wide-distinct" | "accents" | "clusters" | "emoji");
     let mut random = 0xf231_8947;
     let chunks: Vec<_> = (0..if distinct { batches } else { 1 })
         .map(|_| corpus(case, &mut random))
@@ -217,6 +242,7 @@ fn main() {
         "wide-distinct",
         "accents",
         "clusters",
+        "emoji",
     ] {
         for &(engine, name) in ENGINES {
             for mode in ["active", "idle"] {
