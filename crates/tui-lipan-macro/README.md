@@ -3,8 +3,9 @@
 Procedural macros for [**tui-lipan**](https://crates.io/crates/tui-lipan), the
 opinionated, component-based TUI framework for Rust.
 
-This crate provides the `ui!`, `rsx!`, and `mockup!` macros. You normally do not
-depend on it directly - it is re-exported through `tui-lipan`:
+Import `ui!` and `rsx!` from `tui-lipan`. These macros carry their defining
+crate through re-exports, so a library can expose them to downstream apps
+without requiring a second direct dependency on `tui-lipan`:
 
 ```toml
 [dependencies]
@@ -14,6 +15,11 @@ tui-lipan = "0.55"
 ```rust
 use tui_lipan::prelude::*;
 ```
+
+For direct users of `tui-lipan-macro`, the default `standalone` feature
+looks up a renamed `tui-lipan` dependency. Keep that feature enabled when
+calling the procedural macros directly with a renamed dependency. The
+framework entry points work with any dependency name without this lookup.
 
 See the [tui-lipan documentation](https://docs.rs/tui-lipan) and
 [repository](https://github.com/tui-lipan/tui-lipan) for usage, examples, and the

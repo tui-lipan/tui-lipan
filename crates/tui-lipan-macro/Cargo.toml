@@ -15,7 +15,9 @@ authors = ["Adam Mikołajczyk <adam@tui-lipan.dev>"]
 # Keep both formatter binaries available when building this package directly.
 # Macro consumers only need parsing and expansion.
 [features]
-default = ["formatters"]
+default = ["formatters", "standalone"]
+# Direct callers need package-name lookup. Framework macros pass their defining crate.
+standalone = ["dep:proc-macro-crate"]
 formatters = ["dep:prettyplease", "proc-macro2/span-locations", "syn/visit"]
 
 [lib]
@@ -43,5 +45,5 @@ required-features = ["formatters"]
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
 syn = { version = "3.0.2", features = ["full"] }
-proc-macro-crate = "3"
+proc-macro-crate = { version = "3", optional = true }
 prettyplease = { version = "0.3.0", optional = true }
