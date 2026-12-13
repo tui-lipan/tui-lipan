@@ -28,6 +28,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut style = ReplayStyle::default();
     let mut hyperlink: Option<E::Link> = None;
     let mut pending_wrap = false;
+    let mut used_saved_cursor = false;
 
     for absolute in start..end {
         before_line(writer, absolute - start, pending_wrap)?;
@@ -71,9 +72,15 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             // cell first so it carries the right pen, marks and pending wrap.
             let tab = cell.ch() == '\t';
             write_cell_text(writer, cell, if tab { ' ' } else { cell.ch() })?;
-            if tab && !(wrapline && col + 1 == cells.len()) {
-                // Return to the column after that one cell, independent of
-                // the tab stops. At a wrapped margin preserve the pending wrap.
+            if tab && wrapline && col + 1 == cells.len() {
+                // HT with a pending wrap would advance a row instead of marking
+                // the blank. Save that wrap with DECSC, cancel it with CUF
+                // (clamped at the margin), annotate, then restore it with DECRC.
+                // This must happen before the row can scroll into history.
+                writer.write_all(b"\x1b7\x1b[C\t\x1b8")?;
+                used_saved_cursor = true;
+            } else if tab {
+                // Return to the next column regardless of the tab stops.
                 write!(writer, "\x1b[{}G\t\x1b[{}G", col + 1, col + 2)?;
             }
         }
@@ -89,7 +96,13 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     if hyperlink.is_some() {
         write_replay_hyperlink::<_, E::Link>(writer, None)?;
     }
-    writer.write_all(b"\x1b[0m")
+    writer.write_all(b"\x1b[0m")?;
+    if used_saved_cursor {
+        // Recreate the reset saved cursor before write_cursor installs the
+        // live one. A later DECRC must not revive our temporary pending wrap.
+        writer.write_all(b"\x1b[H\x1b7")?;
+    }
+    Ok(())
 }
 
 /// Restore the cursor position and its pen.
@@ -356,5 +369,53 @@ mod tests {
         }
         assert_eq!(named_color_sgr(NamedColor::Background, true), 49);
         assert_eq!(named_color_sgr(NamedColor::Background, false), 49);
+    }
+
+    #[test]
+    fn replay_keeps_tabs_reflowed_to_the_wrapped_margin() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        // Ghostty stores spaces rather than HT markers.
+        for kind in [
+            TerminalEngineKind::Alacritty,
+            #[cfg(feature = "terminal-native")]
+            TerminalEngineKind::Native,
+        ] {
+            // A tab originally points at a stop further right. Narrowing moves
+            // the marker to the final column, sometimes in the history ring.
+            for (start, input, rows, cols) in [
+                (5, "\x1b[2;3H\t", 2, 3),
+                (9, "ABC\t", 1, 4),
+                (6, "\t", 1, 1),
+                (6, "\x1b[44m\x1b[K\t\x1b[m", 5, 1),
+            ] {
+                let new = |rows, cols| TerminalScreen::with_engine(kind, rows, cols, 20);
+                let mut original = new(4, start);
+                original.process_bytes(input.as_bytes());
+                original.resize(rows, cols);
+                let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+                let expected = text(&original);
+                assert!(
+                    expected.iter().any(|line| line.ends_with('\t')),
+                    "{input:?}: {expected:?}"
+                );
+                let mut restored = new(rows, cols);
+                for byte in original.export_replay_bytes() {
+                    restored.process_bytes(&[byte]);
+                }
+                assert_eq!(text(&restored), expected, "{input:?}");
+                let before = original.render_snapshot();
+                let after = restored.render_snapshot();
+                assert_eq!(after.wrapped_rows, before.wrapped_rows, "{input:?}");
+                assert_eq!(after.color_lines, before.color_lines, "{input:?}");
+                assert_eq!(
+                    (after.cursor_row, after.cursor_col),
+                    (before.cursor_row, before.cursor_col)
+                );
+                // A later DECRC must not revive the temporary pending wrap.
+                restored.process_bytes(b"\x1b8Z");
+                assert_eq!(restored.capture_frame().cell(0, 0).symbol, "Z");
+            }
+        }
     }
 }
