@@ -122,8 +122,8 @@ use crate::widgets::scroll::SmoothScrollState;
 use super::DocumentView;
 use super::format::PlainFormatter;
 use super::layout::{
-    ParentIntegrated, h_scrollbar_visible, measure_document_view_constrained_with,
-    measure_document_view_with, standalone_scrollbar_cols,
+    ParentIntegrated, measure_document_view_constrained_with, measure_document_view_with,
+    standalone_scrollbar_cols,
 };
 #[cfg(feature = "diff-view")]
 use super::node::source_visual_heights;
@@ -436,13 +436,6 @@ pub fn reconcile_document_view(
         content_w
     };
 
-    let h_scrollbar_visible = h_scrollbar_visible(
-        dv_node.h_scrollbar,
-        dv_node.wrap,
-        dv_node.max_line_width as usize,
-        content_w,
-    );
-
     // ── Auto height correction ───────────────────────────────────────────
     // `measure_document_view` returns source-line count; for Length::Auto we
     // need the wrap-aware visual-line count now that rebuild_visual has run.
@@ -578,21 +571,16 @@ pub fn reconcile_document_view(
     };
 
     // ── Horizontal scroll offset ────────────────────────────────────────
-    if h_scrollbar_visible {
-        let max_h_offset = (dv_node.max_line_width as usize).saturating_sub(content_w as usize);
-        // Preserve existing h_scroll from drag override or previous state
-        let h_off = old_h_override.unwrap_or(old_h_offset);
-        let h_off = h_off.min(max_h_offset);
-        dv_node.h_scroll_offset = h_off;
-        dv_node.h_scroll_override = if old_h_override.is_some() {
-            Some(h_off)
-        } else {
-            None
-        };
+    // Wheel panning also works with a hidden horizontal scrollbar.
+    let max_h_offset = if dv_node.wrap || content_w == 0 {
+        0
     } else {
-        dv_node.h_scroll_offset = 0;
-        dv_node.h_scroll_override = None;
-    }
+        dv_node.max_line_width.saturating_sub(content_w) as usize
+    };
+    dv_node.h_scroll_offset = old_h_override.unwrap_or(old_h_offset).min(max_h_offset);
+    dv_node.h_scroll_override = old_h_override
+        .filter(|_| max_h_offset > 0)
+        .map(|offset| offset.min(max_h_offset));
 
     // ── Store in tree ───────────────────────────────────────────────────
     let node = tree.node_mut(id);

@@ -2914,3 +2914,324 @@ fn a_controlled_offset_wins_over_a_target_added_later() {
         }
     }
 }
+
+#[test]
+fn source_lines_keep_coordinates_and_source_text_across_panes() {
+    let patch = concat!(
+        "diff --git a/file b/file\n--- a/file\n+++ b/file\n",
+        "@@ -8,2 +9,3 @@\n context\n--- old\n+++ new\n+\t🌿  \r\n",
+        "@@ -30 +32,0 @@\n-last\n\\ No newline at end of file\n",
+    );
+    let data = DiffData::from_patch(patch);
+    let unified: Vec<crate::DiffSourceLine> = data.source_lines(DiffPane::Unified).collect();
+    let rows = unified
+        .iter()
+        .map(|line| {
+            (
+                line.logical_line,
+                line.anchor.hunk_index,
+                line.anchor.old_line,
+                line.anchor.new_line,
+                line.text.as_ref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            (1, Some(0), Some(8), Some(9), "context"),
+            (2, Some(0), Some(9), None, "-- old"),
+            (3, Some(0), None, Some(10), "++ new"),
+            (4, Some(0), None, Some(11), "\t🌿  "),
+            (6, Some(1), Some(30), None, "last"),
+        ]
+    );
+    assert_eq!(unified[1].anchor.preferred_side, DiffLineSide::Old);
+    let left = data.source_lines(DiffPane::Left).collect::<Vec<_>>();
+    let right = data.source_lines(DiffPane::Right).collect::<Vec<_>>();
+    assert_eq!(left.len(), 3);
+    assert_eq!(right.len(), 3);
+    assert_eq!(left[1].text.as_ref(), "-- old");
+    assert_eq!(right[1].text.as_ref(), "++ new");
+    let pair = DiffLineAnchor::new(Some(9), Some(10)).with_hunk_index(0);
+    assert_eq!(left[1].anchor, pair.with_preferred_side(DiffLineSide::Old));
+    assert_eq!(right[1].anchor, pair);
+    assert!(unified[1].matches_anchor(left[1].anchor));
+    assert!(!unified[2].matches_anchor(left[1].anchor));
+    assert!(unified[2].matches_anchor(right[1].anchor));
+    assert_eq!(left[2].logical_line, 5);
+    assert_eq!(right[2].logical_line, 3);
+}
+
+#[test]
+fn source_lines_do_not_guess_coordinates_outside_patch_ranges() {
+    let patch = concat!(
+        "@@ -broken +1 @@\n+invalid\n",
+        "@@ -2,0 +3 @@\n+valid\n+overrun\n",
+        "@@ -4 +5 @@\n-removed\n[truncated]\n+unknown",
+    );
+    let data = DiffData::from_patch(patch);
+    let lines = data.source_lines(DiffPane::Unified).collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        lines[0].anchor,
+        DiffLineAnchor::new(None, Some(3)).with_hunk_index(1)
+    );
+    assert_eq!(
+        lines[1].anchor,
+        DiffLineAnchor::new(Some(4), None).with_hunk_index(2)
+    );
+}
+
+#[test]
+fn source_lines_respect_precomputed_context_and_exclude_synthetic_rows() {
+    let before = "one\r\ntwo\r\nthree\r\n  old\r\nend\r\n";
+    let after = before.replace("old", "new");
+    let data = DiffData::with_config(
+        before,
+        &after,
+        DiffDataConfig {
+            context_lines: Some(1),
+            ..Default::default()
+        },
+    );
+    let rows: Vec<_> = data.source_lines(DiffPane::Unified).collect();
+    assert_eq!(
+        rows.iter().map(|r| r.text.as_ref()).collect::<Vec<_>>(),
+        ["three", "  old", "  new", "end"]
+    );
+    assert_eq!(rows[0].logical_line, 1);
+    assert_eq!(rows[0].anchor, DiffLineAnchor::new(Some(3), Some(3)));
+    assert_eq!(
+        DiffData::new("", "").source_lines(DiffPane::Left).count(),
+        0
+    );
+}
+
+#[test]
+fn scroll_view_reveals_inline_target_after_wrap_and_block_resize() {
+    use crate::prelude::*;
+    struct Review(DiffViewMode);
+    impl Component for Review {
+        type State = u16;
+        type Properties = ();
+        type Message = ();
+        fn create_state(&self, _: &()) -> u16 {
+            2
+        }
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let code = (1..=16)
+                .map(|i| format!("line {i} has enough content to wrap onto more rows"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let anchor = |line| DiffLineAnchor::new(Some(line), Some(line));
+            DiffView::with_content(code.clone(), code)
+                .mode(self.0)
+                .backend(DiffViewBackend::DocumentView)
+                .panels_border(false)
+                .wrap(true)
+                .inline_block(DiffInlineBlock::after(
+                    anchor(3),
+                    Text::new("earlier").height(Length::Px(ctx.state)),
+                ))
+                .inline_block(DiffInlineBlock::after(
+                    anchor(12),
+                    Text::new("TARGET").key("marker"),
+                ))
+                .into_scroll_view()
+                .reveal_key("marker")
+                .reveal_margin(2)
+                .into()
+        }
+    }
+    for mode in [DiffViewMode::Split, DiffViewMode::Unified] {
+        let mut backend = crate::TestBackend::new(Review(mode));
+        for (w, height) in [(116, 2), (36, 2), (36, 12), (116, 1)] {
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w,
+                h: 8,
+            });
+            *backend.state_mut() = height;
+            for _ in 0..2 {
+                backend.render();
+                let frame = backend.capture_frame().plain_text();
+                assert!(
+                    frame.contains("TARGET"),
+                    "{mode:?} width {w}, preceding block {height}:\n{frame}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scroll_view_keeps_unwrapped_panes_horizontally_scrollable() {
+    use crate::core::event::{MouseButton, MouseKind};
+    use crate::prelude::*;
+
+    struct Review(DiffViewMode, DiffViewBackend, bool);
+    impl Component for Review {
+        type State = ();
+        type Properties = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let code = format!("start {} END", "x".repeat(90));
+            let mut diff = DiffView::with_content(code.clone(), code)
+                .mode(self.0)
+                .backend(self.1)
+                .panels_border(false);
+            if self.2 {
+                diff = diff.inline_block(DiffInlineBlock::after(
+                    DiffLineAnchor::new(Some(1), Some(1)),
+                    Text::new("note\nmore\nlast"),
+                ));
+            }
+            diff.into_scroll_view().into()
+        }
+    }
+
+    for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
+        for kind in [DiffViewBackend::DocumentView, DiffViewBackend::TextArea] {
+            for inline in [false, true] {
+                let viewport = Rect {
+                    x: 0,
+                    y: 0,
+                    w: 60,
+                    h: 4,
+                };
+                let mut backend =
+                    crate::TestBackend::new_with_viewport(Review(mode, kind, inline), viewport);
+                backend.render();
+                let initial = backend.capture_frame().plain_text();
+                assert!(
+                    initial.contains("start")
+                        && !initial.contains("END")
+                        && !initial.contains("last"),
+                    "{initial}"
+                );
+
+                // Hit the rightmost pane just beyond the line number gutter.
+                let start = if mode == DiffViewMode::Split { 38 } else { 8 };
+                let mouse = |backend: &mut crate::TestBackend<Review>, kind, x, y, mods| {
+                    backend.send_mouse(MouseEvent { kind, x, y, mods }).unwrap();
+                    backend.render();
+                };
+                mouse(
+                    &mut backend,
+                    MouseKind::ScrollDown,
+                    start,
+                    0,
+                    KeyMods::SHIFT,
+                );
+                assert_ne!(backend.capture_frame().plain_text(), initial);
+                mouse(&mut backend, MouseKind::ScrollUp, start, 0, KeyMods::SHIFT);
+                assert_eq!(backend.capture_frame().plain_text(), initial);
+                // Drag the thumb on the row immediately beneath the code.
+                for (event, x) in [
+                    (MouseKind::Down(MouseButton::Left), start),
+                    (MouseKind::Drag(MouseButton::Left), 58),
+                    (MouseKind::Up(MouseButton::Left), 58),
+                ] {
+                    mouse(&mut backend, event, x, 1, KeyMods::NONE);
+                }
+                let frame = backend.capture_frame().plain_text();
+                assert!(
+                    frame.contains("END"),
+                    "{mode:?} {kind:?} inline={inline}:\n{frame}"
+                );
+                if mode == DiffViewMode::Split {
+                    assert!(frame.contains("start"), "left pane moved:\n{frame}");
+                }
+                if inline {
+                    assert!(frame.contains("note") && !frame.contains("last"), "{frame}");
+                    mouse(&mut backend, MouseKind::ScrollDown, start, 0, KeyMods::NONE);
+                    let frame = backend.capture_frame().plain_text();
+                    assert!(
+                        frame.contains("last"),
+                        "vertical wheel did not reach parent:\n{frame}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shift_wheel_pans_a_tall_document_diff_without_leaving_the_visible_rows() {
+    use crate::core::event::MouseKind;
+    use crate::prelude::*;
+
+    struct Review(DiffViewMode);
+    impl Component for Review {
+        type State = ();
+        type Properties = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let code = (1..=200)
+                .map(|i| format!("start-{i:03} {} end-{i:03}", "x".repeat(90)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            DiffView::with_content(code.clone(), code)
+                .mode(self.0)
+                .backend(DiffViewBackend::DocumentView)
+                .panels_border(false)
+                .inline_block(DiffInlineBlock::after(
+                    DiffLineAnchor::new(Some(200), Some(200)),
+                    Text::new("note"),
+                ))
+                .into_scroll_view()
+                .into()
+        }
+    }
+
+    for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
+        let mut backend = crate::TestBackend::new_with_app_and_viewport(
+            App::new().scroll_wheel_multiplier(120),
+            Review(mode),
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 60,
+                h: 30,
+            },
+        );
+        backend.render();
+        let initial = backend.capture_frame().plain_text();
+        assert!(initial.contains("start-001") && !initial.contains("end-001"));
+        let mut wheel = |kind, mods| {
+            backend
+                .send_mouse(MouseEvent {
+                    kind,
+                    x: 45,
+                    y: 15,
+                    mods,
+                })
+                .unwrap();
+            backend.render();
+            backend.capture_frame().plain_text()
+        };
+        let right = wheel(MouseKind::ScrollDown, KeyMods::SHIFT);
+        assert!(
+            right.contains("end-001") && right.contains("end-030"),
+            "{mode:?}:\n{right}"
+        );
+        assert_eq!(right.contains("start-001"), mode == DiffViewMode::Split);
+        assert_eq!(wheel(MouseKind::ScrollUp, KeyMods::SHIFT), initial);
+        assert!(wheel(MouseKind::ScrollDown, KeyMods::NONE).contains("start-121"));
+        assert!(wheel(MouseKind::ScrollDown, KeyMods::SHIFT).contains("end-121"));
+    }
+}

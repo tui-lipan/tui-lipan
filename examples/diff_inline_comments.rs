@@ -171,7 +171,7 @@ impl Component for DiffInlineComments {
             ));
         }
 
-        let diff: Element = DiffView::with_content(BEFORE, AFTER)
+        let mut diff = DiffView::with_content(BEFORE, AFTER)
             .mode(DiffViewMode::Split)
             .document_view(
                 DocumentView::new("")
@@ -179,9 +179,6 @@ impl Component for DiffInlineComments {
                     .scrollbar(false)
                     .focusable(false),
             )
-            .height(Length::Auto)
-            .scrollbar(false)
-            .h_scrollbar(false)
             .panels_border(false)
             .vertical_separator(true)
             .highlight_full_width(true)
@@ -189,8 +186,13 @@ impl Component for DiffInlineComments {
             .inline_blocks(blocks)
             .on_line_click(ctx.link().callback(Msg::LineClicked))
             .on_line_range_select(ctx.link().callback(Msg::RangeSelected))
-            .into();
-        let diff = diff.key("review-diff");
+            .into_scroll_view()
+            .border(true)
+            .scrollbar(true)
+            .ambient_page_scroll(true);
+        if ctx.state.active_range.is_some() {
+            diff = diff.reveal_key(COMMENT_EDITOR_KEY).reveal_margin(1);
+        }
 
         VStack::new()
             .padding(1)
@@ -205,14 +207,7 @@ impl Component for DiffInlineComments {
                         "Selected source rows stay highlighted and the editor spans both panes.",
                     )),
             )
-            .child(
-                ScrollView::new()
-                    .border(true)
-                    .height(Length::Flex(1))
-                    .scrollbar(true)
-                    .ambient_page_scroll(true)
-                    .child(diff),
-            )
+            .child(diff.key("review-diff"))
             .child(Text::new(ctx.state.status.clone()).height(Length::Px(1)))
             .into()
     }

@@ -88,7 +88,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Hyperlink` | Clickable text link with keyboard activation |
 | `Input` | Single-line text field |
 | `TextArea` | Multi-line editor; Vim modal editing, syntax highlighting, images, custom inline sentinels (payloads, ids, snapshots) |
-| `DiffView` | Read-only diff viewer (feature: `diff-view`) |
+| `DiffView` | Diff viewer with source line navigation and scrollable inline blocks (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |
 | `Select` | Dropdown that fits up to eight options by default |

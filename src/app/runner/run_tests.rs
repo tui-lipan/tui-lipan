@@ -847,10 +847,11 @@ impl Component for DocumentViewMultiplierSmoke {
     fn view(&self, _ctx: &Context<Self>) -> crate::core::element::Element {
         DocumentView::new(
             (0..10)
-                .map(|i| format!("line-{i}"))
+                .map(|i| format!("line-{i} with horizontal overflow"))
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
+        .wrap(false)
         .border(false)
         .height(Length::Px(1))
         .scroll_wheel_multiplier(2)
@@ -7171,16 +7172,34 @@ fn dispatch_mouse_scroll_uses_document_view_multiplier_override() {
         1,
     ));
 
-    let offset = runner
+    let offsets = |runner: &AppRunner<DocumentViewMultiplierSmoke>| {
+        runner
+            .core
+            .tree
+            .iter()
+            .find_map(|node| match &node.kind {
+                NodeKind::DocumentView(dv) => Some((dv.scroll_offset, dv.h_scroll_offset)),
+                _ => None,
+            })
+            .expect("document view exists")
+    };
+    assert_eq!(offsets(&runner), (2, 0));
+    assert!(runner.dispatch_mouse_scroll(
+        MouseEvent {
+            x: 1,
+            y: 0,
+            kind: MouseKind::ScrollDown,
+            mods: KeyMods::SHIFT,
+        },
+        1,
+    ));
+    // A hidden horizontal track must not reset wheel panning on the next layout.
+    runner.core.render_element(viewport, None, None, None);
+    assert_eq!(offsets(&runner), (2, 2));
+    runner
         .core
-        .tree
-        .iter()
-        .find_map(|node| match &node.kind {
-            NodeKind::DocumentView(document_view) => Some(document_view.scroll_offset),
-            _ => None,
-        })
-        .expect("document view exists");
-    assert_eq!(offset, 2);
+        .render_element(Rect { w: 60, ..viewport }, None, None, None);
+    assert_eq!(offsets(&runner), (2, 0));
 }
 
 #[test]
