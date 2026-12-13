@@ -1,5 +1,6 @@
 //! Pixel images a capture carries beside its cell grid.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::CapturedCell;
@@ -30,6 +31,51 @@ pub(crate) fn fitted_pixel_size(
         ((f64::from(width) * ratio).round() as u32).clamp(1, max_w),
         ((f64::from(height) * ratio).round() as u32).clamp(1, max_h),
     )
+}
+
+/// Map one nonempty drawn interval to the source pixels it covers. Magnification
+/// repeats pixels, so even a fractional interval includes at least one.
+pub(super) fn source_span(start: u32, end: u32, drawn: u32, source: u32) -> Range<u32> {
+    let map = |d: u32| (u64::from(d) * u64::from(source) / u64::from(drawn)) as u32;
+    let first = map(start).min(source - 1);
+    first..map(end).clamp(first + 1, source)
+}
+
+/// Alpha-weighted color of a pair of source spans.
+#[inline]
+pub(super) fn sample_pixels(rgba: &[u8], width: u32, x: Range<u32>, y: Range<u32>) -> [u8; 4] {
+    let count = u64::from(x.end - x.start) * u64::from(y.end - y.start);
+    if count == 1 {
+        let at = (y.start as usize * width as usize + x.start as usize) * 4;
+        let pixel = &rgba[at..at + 4];
+        return if pixel[3] == 0 {
+            [0; 4]
+        } else {
+            [pixel[0], pixel[1], pixel[2], pixel[3]]
+        };
+    }
+    let mut sum = [0u64; 3];
+    let mut alpha_sum = 0u64;
+    for sy in y {
+        let row = sy as usize * width as usize;
+        for sx in x.clone() {
+            let px = &rgba[(row + sx as usize) * 4..][..4];
+            let alpha = u64::from(px[3]);
+            for (total, &channel) in sum.iter_mut().zip(&px[..3]) {
+                *total += u64::from(channel) * alpha;
+            }
+            alpha_sum += alpha;
+        }
+    }
+    if alpha_sum == 0 {
+        return [0; 4];
+    }
+    [
+        (sum[0] / alpha_sum) as u8,
+        (sum[1] / alpha_sum) as u8,
+        (sum[2] / alpha_sum) as u8,
+        (alpha_sum / count) as u8,
+    ]
 }
 
 /// An image drawn over part of a [`CapturedFrame`](super::CapturedFrame), such as one a program in a
@@ -173,41 +219,12 @@ impl CapturedImage {
         (x1, y1): (u32, u32),
     ) -> Option<[u8; 4]> {
         let (fw, fh) = fitted;
-        if fw == 0 || fh == 0 || x1 <= x0 || y1 <= y0 {
+        if fw == 0 || fh == 0 || self.width == 0 || self.height == 0 || x1 <= x0 || y1 <= y0 {
             return None;
         }
-        let map = |d: u32, drawn: u32, source: u32| -> u32 {
-            (u64::from(d) * u64::from(source) / u64::from(drawn)) as u32
-        };
-        let sx0 = map(x0, fw, self.width).min(self.width - 1);
-        let sy0 = map(y0, fh, self.height).min(self.height - 1);
-        // At least one source pixel, so enlarging an image repeats pixels rather than finding none.
-        let sx1 = map(x1, fw, self.width).clamp(sx0 + 1, self.width);
-        let sy1 = map(y1, fh, self.height).clamp(sy0 + 1, self.height);
-
-        let mut sum = [0u64; 3];
-        let mut alpha_sum = 0u64;
-        for sy in sy0..sy1 {
-            let row = sy as usize * self.width as usize;
-            for sx in sx0..sx1 {
-                let px = &self.rgba[(row + sx as usize) * 4..][..4];
-                let alpha = u64::from(px[3]);
-                for (total, &channel) in sum.iter_mut().zip(&px[..3]) {
-                    *total += u64::from(channel) * alpha;
-                }
-                alpha_sum += alpha;
-            }
-        }
-        let count = u64::from(sx1 - sx0) * u64::from(sy1 - sy0);
-        if alpha_sum == 0 {
-            return Some([0, 0, 0, 0]);
-        }
-        Some([
-            (sum[0] / alpha_sum) as u8,
-            (sum[1] / alpha_sum) as u8,
-            (sum[2] / alpha_sum) as u8,
-            (alpha_sum / count) as u8,
-        ])
+        let x = source_span(x0, x1, fw, self.width);
+        let y = source_span(y0, y1, fh, self.height);
+        Some(sample_pixels(&self.rgba, self.width, x, y))
     }
 
     /// Draw visible layers back to front. Save the original cells each image

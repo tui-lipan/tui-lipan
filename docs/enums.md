@@ -282,11 +282,12 @@ the text color.
 
 #### Cost
 
-Font discovery and every glyph a renderer rasterizes are kept for the life of
-the process, per `font_path`/`font_family` pair, so only the first capture pays
-for them. Encoding holds that shared renderer for the whole frame: concurrent
-font-backed encodes run one at a time. Font data is memory-mapped from the
-installed files, not copied.
+The first font-backed capture without a custom font file discovers system
+fonts. Later family choices reuse that catalog for the life of the process.
+Each custom font file gets a private catalog so it takes precedence over
+installed faces. The four most recently created renderers, keyed by
+`font_path` and `font_family`, keep bounded glyph caches. Font-backed
+captures serialize rasterization and can compress PNGs concurrently.
 
 Measured on Linux with 776 installed faces, a 120x36 terminal frame, `scale: 1`,
 release build:
