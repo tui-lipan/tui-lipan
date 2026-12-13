@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
 
+mod bulk;
 mod reflow;
 
 pub(super) struct Grid {
@@ -25,6 +26,9 @@ pub(super) struct Grid {
 }
 
 struct Line {
+    // Bulk output often spends just one PTY read on screen. Keep its
+    // unstyled bytes until the first edit so archiving needs no cell scan.
+    ascii: Option<String>,
     cells: Vec<Cell>,
     wrapped: bool,
 }
@@ -32,6 +36,7 @@ struct Line {
 impl Line {
     fn new(cols: usize) -> Self {
         Self {
+            ascii: None,
             cells: vec![Cell::default(); cols],
             wrapped: false,
         }
@@ -45,7 +50,17 @@ impl Line {
     }
 
     fn erase(&mut self, blank: &Cell) {
-        self.cells.fill(blank.clone());
+        if let Some(text) = &mut self.ascii
+            && *blank == Cell::default()
+        {
+            for cell in &mut self.cells[..text.len()] {
+                cell.c = ' ';
+            }
+            text.clear();
+        } else {
+            self.ascii = None;
+            self.cells.fill(blank.clone());
+        }
         self.wrapped = false;
     }
 }
@@ -217,6 +232,10 @@ impl Saved {
                 n += 1;
             }
         }
+        Some(self.patched(edits, new.wrapped))
+    }
+
+    fn patched(&mut self, edits: Edits, wrapped: bool) -> Self {
         let base = match &mut self.data {
             Content::Full(record) => {
                 let base = Rc::new(std::mem::take(record));
@@ -228,11 +247,11 @@ impl Saved {
             }
             Content::Patch { base, .. } => base.clone(),
         };
-        Some(Self {
-            used: used as u16,
-            wrapped: new.wrapped,
+        Self {
+            used: self.used,
+            wrapped,
             data: Content::Patch { base, edits },
-        })
+        }
     }
 }
 
@@ -318,6 +337,7 @@ impl Grid {
     }
 
     pub(super) fn line_mut(&mut self, y: usize) -> &mut [Cell] {
+        self.live[y].ascii = None;
         &mut self.live[y].cells
     }
     pub(super) fn line(&self, y: usize) -> &[Cell] {
@@ -364,6 +384,25 @@ impl Grid {
         self.live[y].wrapped = wrapped;
     }
 
+    fn history_slot(&mut self) -> Saved {
+        let saved = if self.history.len() == self.limit {
+            self.history.pop_front().unwrap_or_default()
+        } else {
+            Saved::default()
+        };
+        // Cap growth at the configured retention limit even when
+        // the next geometric allocation would overshoot it.
+        if self.history.len() == self.history.capacity() {
+            let additional = self
+                .history
+                .len()
+                .max(16)
+                .min(self.limit - self.history.len());
+            self.history.reserve_exact(additional);
+        }
+        saved
+    }
+
     pub(super) fn scroll_up(
         &mut self,
         top: usize,
@@ -388,27 +427,17 @@ impl Grid {
             let Some(mut row) = self.live.pop_front() else {
                 break;
             };
-            if self.limit > 0 {
+            if self.limit > 0
+                && let Some(text) = row.ascii.as_deref()
+            {
+                self.save_ascii(text, row.wrapped);
+            } else if self.limit > 0 {
                 let used = used_columns(&row.cells);
                 let patch = self
                     .predictor
                     .as_ref()
                     .and_then(|base| self.history.back_mut()?.patch(base, &row, used));
-                let mut saved = if self.history.len() == self.limit {
-                    self.history.pop_front().unwrap_or_default()
-                } else {
-                    Saved::default()
-                };
-                // Cap growth at the configured retention limit even when
-                // the next geometric allocation would overshoot it.
-                if self.history.len() == self.history.capacity() {
-                    let additional = self
-                        .history
-                        .len()
-                        .max(16)
-                        .min(self.limit - self.history.len());
-                    self.history.reserve_exact(additional);
-                }
+                let mut saved = self.history_slot();
                 if let Some(patch) = patch {
                     self.history.push_back(patch);
                 } else {
@@ -512,6 +541,7 @@ impl Grid {
                         // while it is still at the original right margin.
                         row.detach_wrap();
                     }
+                    row.ascii = None;
                     row.cells.resize(cols, Cell::default());
                     if alternate {
                         if cols == 1 {
@@ -561,6 +591,7 @@ impl Grid {
             } else {
                 0
             };
+            row.ascii = None;
             row.cells[col..].fill(Cell::default());
             row.wrapped = false;
         }
