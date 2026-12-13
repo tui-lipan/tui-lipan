@@ -492,6 +492,9 @@ impl TerminalEngine for NativeEngine {
     fn modes(&self) -> ModeFlags {
         self.state.modes()
     }
+    fn replay_needs_alt_clear(&self) -> bool {
+        self.state.alt() && self.state.other.pen.bg() != CellColor::BACKGROUND
+    }
     fn modify_other_keys(&self) -> ModifyOtherKeys {
         self.state.program.modify_other_keys()
     }

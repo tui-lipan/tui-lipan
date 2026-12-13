@@ -497,6 +497,11 @@ pub(super) trait TerminalEngine: Sized {
     fn scroll_display_to(&mut self, offset: usize);
 
     fn modes(&self) -> ModeFlags;
+    /// Whether DECSET 1049 fills the alternate screen with a non-default
+    /// background inherited from the primary cursor during replay.
+    fn replay_needs_alt_clear(&self) -> bool {
+        false
+    }
     /// The `modifyOtherKeys` level the program set.
     fn modify_other_keys(&self) -> crate::widgets::terminal::ModifyOtherKeys;
     /// Changes whenever any mode does, including those [`ModeFlags`] leaves out.

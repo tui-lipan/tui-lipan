@@ -12,9 +12,8 @@ use super::engine::{
 /// screen. `before_line` runs before each row with the row's index in the written range and
 /// whether the previous row ended in a soft wrap.
 ///
-/// No `ED 2` is written: on Alacritty's primary screen it scrolls the cleared viewport into
-/// history, adding a phantom scrollback row. The preceding `RIS` (primary) or `DECSET 1049`
-/// (alternate) already blanks the target grid.
+/// RIS already blanks the primary grid. Avoid ED 2 there because Alacritty
+/// would scroll the cleared viewport into history, adding a phantom row.
 pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     engine: &E,
     writer: &mut W,
@@ -25,6 +24,12 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let start = if include_scrollback { 0 } else { history };
     let end = history + engine.screen_lines();
     writer.write_all(b"\x1b[0m\x1b[H")?;
+    if !include_scrollback && engine.replay_needs_alt_clear() {
+        // DECSET 1049 used the saved primary pen to erase the alternate
+        // grid. Clear it again after SGR 0 so omitted blanks stay default,
+        // including cells added by a resize or retained from mode 47.
+        writer.write_all(b"\x1b[2J")?;
+    }
     let mut style = ReplayStyle::default();
     let mut hyperlink: Option<E::Link> = None;
     let mut pending_wrap = false;
@@ -416,6 +421,41 @@ mod tests {
                 restored.process_bytes(b"\x1b8Z");
                 assert_eq!(restored.capture_frame().cell(0, 0).symbol, "Z");
             }
+        }
+    }
+
+    #[cfg(feature = "terminal-native")]
+    #[test]
+    fn replay_preserves_default_blanks_after_colored_alternate_entry() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+        for mode in [47, 1049] {
+            let new =
+                |rows, cols| TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 8);
+            let mut original = new(2, 4);
+            original.process_bytes(format!("main\x1b[44m\x1b[?{mode}h").as_bytes());
+            original.resize(3, 6);
+            let mut restored = new(3, 6);
+            restored.process_bytes(&original.export_replay_bytes());
+            assert_eq!(
+                restored.text_lines(0, 3),
+                original.text_lines(0, 3),
+                "mode {mode}"
+            );
+            assert_eq!(
+                restored.render_snapshot().color_lines,
+                original.render_snapshot().color_lines
+            );
+            for screen in [&mut original, &mut restored] {
+                screen.process_bytes(format!("\x1b[?{mode}l\x1b[HX").as_bytes());
+            }
+            assert_eq!(
+                restored.render_snapshot().color_lines,
+                original.render_snapshot().color_lines
+            );
+            assert_eq!(
+                restored.total_scrollback_rows(),
+                original.total_scrollback_rows()
+            );
         }
     }
 }
