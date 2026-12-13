@@ -220,7 +220,7 @@ mod tests {
             kind: super::super::render::DiffLineKind::Added,
             old_line: None,
             new_line: Some(1),
-            word_ranges: Vec::new(),
+            words: None,
             context_separator: None,
             hunk: None,
         }]);

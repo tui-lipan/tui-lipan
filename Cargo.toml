@@ -133,7 +133,6 @@ fontdb = { version = "0.24", optional = true }
 ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std"] }
 ab_glyph_rasterizer = { version = "0.1.10", optional = true }
 png = { version = "0.18", optional = true }
-similar = { version = "3.1.1", optional = true }
 qrcode = { version = "0.14.1", optional = true, default-features = false }
 pulldown-cmark = { version = "0.13", optional = true, default-features = false }
 portable-pty = { version = "0.9", optional = true }
@@ -183,7 +182,7 @@ default = ["clipboard"]
 clipboard = ["dep:arboard"]
 devtools = ["dep:chrono"]
 big-text      = ["dep:font8x8"]
-diff-view     = ["dep:similar"]
+diff-view     = []
 qr-code       = ["dep:qrcode"]
 clipboard-images = ["dep:image", "dep:wl-clipboard-rs", "arboard?/image-data"]
 image            = ["clipboard-images", "dep:icy_sixel", "dep:windows-sys"]

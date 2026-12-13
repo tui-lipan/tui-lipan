@@ -1,5 +1,6 @@
 //! Diff view widget.
 
+mod algorithm;
 mod formatter;
 mod render;
 mod strategy;
