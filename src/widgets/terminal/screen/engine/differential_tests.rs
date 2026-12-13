@@ -1014,3 +1014,48 @@ fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
         assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""], "{kind:?}");
     }
 }
+
+/// Large reads may bypass live cells. Small reads force the ordinary parser,
+/// including for the entire history consumed during replay and reflow.
+#[cfg(feature = "terminal-native")]
+#[test]
+fn native_log_batches_preserve_parser_state_history_and_eviction() {
+    let mut log = String::new();
+    for i in 0..180 {
+        log.push_str(&format!("{i:04}   width  \r\n\r\nshort\r\n"));
+    }
+    log.push_str("  \r\n\x1b[3b\x1b[6n\x1b[0m\x1b\\end");
+    for &(rows, cols, limit) in &[(1, 1, 0), (3, 5, 1), (7, 14, 53), (23, 8, 2000)] {
+        for prefix in [
+            "",
+            "中",
+            "\x1b[31m",
+            "\x1b[?7l",
+            "\x1b[4h",
+            "\x1b[2;3r",
+            "\x1b(0",
+            "\x1b[?1049h",
+            "\x1b]2;",
+            "\x1bPq",
+            "\x1b[",
+            "\x1b[?2026",
+        ] {
+            let run = |size| {
+                let mut screen =
+                    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, limit);
+                screen.process_bytes(b"old\r\n".repeat(30).as_slice());
+                screen.set_scrollback(3);
+                screen.process_bytes(prefix.as_bytes());
+                for part in log.as_bytes().chunks(size) {
+                    screen.process_bytes(part);
+                }
+                let replies = screen.drain_responses();
+                let before = observe_screen(&mut screen, replies);
+                let replay = screen.export_replay_bytes();
+                screen.resize(rows, cols + 3);
+                (before, replay, observe_screen(&mut screen, Vec::new()))
+            };
+            assert_eq!(run(log.len()), run(117), "{rows}x{cols} / {prefix:?}");
+        }
+    }
+}

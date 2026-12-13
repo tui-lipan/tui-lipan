@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
 
+mod bulk;
 mod reflow;
 
 pub(super) struct Grid {
@@ -217,6 +218,10 @@ impl Saved {
                 n += 1;
             }
         }
+        Some(self.patched(edits, new.wrapped))
+    }
+
+    fn patched(&mut self, edits: Edits, wrapped: bool) -> Self {
         let base = match &mut self.data {
             Content::Full(record) => {
                 let base = Rc::new(std::mem::take(record));
@@ -228,11 +233,11 @@ impl Saved {
             }
             Content::Patch { base, .. } => base.clone(),
         };
-        Some(Self {
-            used: used as u16,
-            wrapped: new.wrapped,
+        Self {
+            used: self.used,
+            wrapped,
             data: Content::Patch { base, edits },
-        })
+        }
     }
 }
 
@@ -364,6 +369,25 @@ impl Grid {
         self.live[y].wrapped = wrapped;
     }
 
+    fn history_slot(&mut self) -> Saved {
+        let saved = if self.history.len() == self.limit {
+            self.history.pop_front().unwrap_or_default()
+        } else {
+            Saved::default()
+        };
+        // Cap growth at the configured retention limit even when
+        // the next geometric allocation would overshoot it.
+        if self.history.len() == self.history.capacity() {
+            let additional = self
+                .history
+                .len()
+                .max(16)
+                .min(self.limit - self.history.len());
+            self.history.reserve_exact(additional);
+        }
+        saved
+    }
+
     pub(super) fn scroll_up(
         &mut self,
         top: usize,
@@ -394,21 +418,7 @@ impl Grid {
                     .predictor
                     .as_ref()
                     .and_then(|base| self.history.back_mut()?.patch(base, &row, used));
-                let mut saved = if self.history.len() == self.limit {
-                    self.history.pop_front().unwrap_or_default()
-                } else {
-                    Saved::default()
-                };
-                // Cap growth at the configured retention limit even when
-                // the next geometric allocation would overshoot it.
-                if self.history.len() == self.history.capacity() {
-                    let additional = self
-                        .history
-                        .len()
-                        .max(16)
-                        .min(self.limit - self.history.len());
-                    self.history.reserve_exact(additional);
-                }
+                let mut saved = self.history_slot();
                 if let Some(patch) = patch {
                     self.history.push_back(patch);
                 } else {

@@ -306,6 +306,17 @@ impl NativeEngine {
             ascii: [0; 128],
             len: 0,
         };
+        // A printable prefix alone does not establish parser state (we
+        // might be in OSC or DCS). Require an actual print callback first.
+        // Another printable byte cannot then leave Ground.
+        if !d.state.sync && bytes.len() >= 512 && bytes[..8].iter().all(|b| (32..127).contains(b)) {
+            let read = self.parser.advance_until_terminated(&mut d, &bytes[..8]);
+            bytes = &bytes[read..];
+            if d.len > 0 {
+                d.print_pending();
+                bytes = &bytes[d.state.ingest_lines(bytes)..];
+            }
+        }
         while !bytes.is_empty() {
             if !d.state.sync {
                 // vte 0.15 can count a valid byte *after* a partial UTF-8
