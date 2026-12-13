@@ -593,6 +593,7 @@ tui-lipan's Criterion targets are:
 ```bash
 cargo bench --bench document_view_markdown --features markdown
 cargo bench --bench render_frame
+cargo bench --bench render_frame --features terminal -- hosted/terminal
 cargo bench --bench text_area_reconcile
 cargo bench --bench document_view_wrap --features markdown
 cargo bench --bench scroll_view_rich_children --features markdown
@@ -602,6 +603,11 @@ cargo bench --bench image_backdrop --features terminal-images
 cargo bench --bench terminal_snapshot --features terminal -- terminal_resize
 cargo bench --bench terminal_ingest --features terminal -- program_status_ingest
 ```
+
+The `hosted/terminal` cases stream styled log lines into one or all four 120×32 panes
+of a hosted app. Each pane starts with 5,000 history lines. The one-pane cases use
+either an ASCII status or a Unicode check mark. Each iteration processes the output,
+advances the app and acknowledges a rendered frame.
 
 The `terminal_resize` group measures resize plus snapshot on persistent 253×64 screens with
 5,000 history lines, in primary and alternate buffers. It separates unchanged dimensions from
