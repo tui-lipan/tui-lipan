@@ -4,7 +4,9 @@
 //! and a split row that differs from a recent output row in a few columns
 //! shares its base like a scrolled row does. A byte offset advances with
 //! each output row, including when a single source row wraps many times. The queue stays bounded
-//! even when a wide history shrinks to one column.
+//! even when a wide history shrinks to one column. Logical lines whose rows
+//! patch the same base records as an earlier line reuse that line's split and
+//! only move their edits, so wide glyphs and style runs are not walked again.
 use std::rc::Rc;
 
 use super::{
@@ -173,6 +175,45 @@ enum Recent {
 
 const RECENT: usize = 4;
 
+// Logical lines of up to this many rows can reuse a split.
+const LINE: usize = 8;
+// Distinct splits remembered during one reflow.
+const SPLITS: usize = 4;
+
+// The output rows of a logical line built from unedited base records.
+// A later line patching the same bases maps its edits onto these rows.
+struct Split {
+    // Each source row's base, used columns and wrap flag. Holding the
+    // bases keeps their addresses unique while the split is cached.
+    key: Vec<(Rc<Record>, u16, bool)>,
+    // Each source row's first pending column and the columns it keeps.
+    rows: Vec<(usize, usize)>,
+    // None when a row needs the cell path.
+    out: Option<Vec<Segment>>,
+}
+
+struct Segment {
+    base: Rc<Record>,
+    edits: Edits,
+    used: u16,
+    wrapped: bool,
+    // Pending columns of the source line in this row.
+    start: usize,
+    end: usize,
+    // Where the last style run ends. Blanks before it are never trimmed.
+    runs: usize,
+}
+
+// Pending columns recorded while a split is built.
+#[derive(Default)]
+struct Trace {
+    // Columns consumed before the current pending line.
+    shift: usize,
+    rows: Vec<(usize, usize)>,
+    cuts: Vec<(usize, usize)>,
+    made: Vec<Saved>,
+}
+
 struct Reflow {
     cols: usize,
     capacity: usize,
@@ -187,6 +228,11 @@ struct Reflow {
     cursor: (usize, usize),
     prompt: Option<PromptAnchor>,
     images: Option<Vec<Option<(usize, u16)>>>,
+    viewport: usize,
+    top: usize,
+    trace: Option<Trace>,
+    splits: Vec<Split>,
+    edits: Vec<(Edits, usize)>,
 }
 
 impl Reflow {
@@ -270,7 +316,11 @@ impl Reflow {
         }
         let start = self.pending.len();
         self.pending.append(&record.text, len, edits);
+        let taken = self.pending.len() - start;
         let len = len - usize::from(spacer);
+        if let Some(trace) = &mut self.trace {
+            trace.rows.push((trace.shift + start, taken.min(len)));
+        }
         self.pending.resize(start + len);
         for run in &record.runs {
             let end = usize::from(run.end).min(len);
@@ -298,6 +348,9 @@ impl Reflow {
         }
         if row.wrapped {
             self.pending.consume(read, bytes);
+            if let Some(trace) = &mut self.trace {
+                trace.shift += read;
+            }
         } else {
             self.emit(bytes, read, self.pending.len(), false, false);
             self.pending.clear();
@@ -360,15 +413,21 @@ impl Reflow {
                 runs: std::mem::take(&mut self.runs),
             })
         });
-        if matches!(data, Content::Full(_)) {
-            self.recent.truncate(RECENT - 1);
-            self.recent.insert(0, Recent::Row(self.next_row()));
-        }
-        self.push(Saved {
+        let row = Saved {
             data,
             used: used as u16,
             wrapped,
-        });
+        };
+        if let Some(trace) = &mut self.trace {
+            trace.cuts.push((trace.shift + start, trace.shift + end));
+            trace.made.push(row);
+            return bytes + n;
+        }
+        if matches!(row.data, Content::Full(_)) {
+            self.recent.truncate(RECENT - 1);
+            self.recent.insert(0, Recent::Row(self.next_row()));
+        }
+        self.push(row);
         bytes + n
     }
 
@@ -413,7 +472,139 @@ impl Reflow {
         None
     }
 
+    // Append the rows of a logical line, or the first rows of a longer
+    // one. A whole line without anchors may reuse a split.
+    fn append_line(&mut self, first: usize, rows: &mut Vec<Saved>, width: usize, whole: bool) {
+        let end = first + rows.len();
+        if whole
+            && self.pending.is_empty()
+            && self.current.is_empty()
+            && !(rows.len() == 1 && usize::from(rows[0].used) <= self.cols)
+            && !self.marks.last().is_some_and(|m| m.0 < end)
+            && !(first < self.viewport && self.viewport < end)
+        {
+            if first == self.viewport {
+                self.top = self.next_row();
+            }
+            if self.append_split(rows, width) {
+                rows.clear();
+                return;
+            }
+        }
+        for (i, row) in rows.drain(..).enumerate() {
+            self.append(first + i, row, width);
+        }
+    }
+
+    // Emit a line whose rows all patch the bases of a cached split as
+    // that split's rows with the edits moved. Decline when an edit could
+    // change a row's used columns or a row needs more than one patch holds.
+    fn append_split(&mut self, rows: &[Saved], width: usize) -> bool {
+        let found =
+            self.splits.iter().position(|split| {
+                split.key.len() == rows.len()
+                && split.key.iter().zip(rows).all(|((base, used, wrapped), row)| {
+                    matches!(&row.data, Content::Patch { base: b, .. } if Rc::ptr_eq(b, base))
+                        && *used == row.used
+                        && *wrapped == row.wrapped
+                })
+            });
+        let i = match found {
+            Some(i) => i,
+            None => {
+                if !rows.iter().all(|r| matches!(r.data, Content::Patch { .. })) {
+                    return false;
+                }
+                let split = self.split(rows, width);
+                self.splits.truncate(SPLITS - 1);
+                self.splits.insert(0, split);
+                0
+            }
+        };
+        let split = &self.splits[i];
+        let Some(out) = &split.out else {
+            return false;
+        };
+        if !place(out, &split.rows, rows, &mut self.edits) {
+            return false;
+        }
+        for k in 0..self.edits.len() {
+            let Some(segment) = self.splits[i].out.as_ref().and_then(|o| o.get(k)) else {
+                break;
+            };
+            let row = Saved {
+                data: Content::Patch {
+                    base: segment.base.clone(),
+                    edits: self.edits[k].0,
+                },
+                used: segment.used,
+                wrapped: segment.wrapped,
+            };
+            self.push(row);
+        }
+        true
+    }
+
+    // Split the unedited bases of `rows` without emitting them.
+    fn split(&mut self, rows: &[Saved], width: usize) -> Split {
+        let key: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match &row.data {
+                Content::Patch { base, .. } => Some((base.clone(), row.used, row.wrapped)),
+                Content::Full(_) => None,
+            })
+            .collect();
+        self.trace = Some(Trace::default());
+        let mut whole = true;
+        for (base, used, wrapped) in &key {
+            let row = Saved {
+                data: Content::Patch {
+                    base: base.clone(),
+                    edits: NO_EDITS,
+                },
+                used: *used,
+                wrapped: *wrapped,
+            };
+            if !self.append_compact(&row, width) {
+                whole = false;
+                break;
+            }
+        }
+        self.pending.clear();
+        let trace = self.trace.take().unwrap_or_default();
+        let out = whole.then(|| {
+            trace
+                .made
+                .into_iter()
+                .zip(trace.cuts)
+                .map(|(row, (start, end))| {
+                    let (base, edits) = match row.data {
+                        Content::Full(record) => (Rc::new(record), NO_EDITS),
+                        Content::Patch { base, edits } => (base, edits),
+                    };
+                    Segment {
+                        runs: base.runs.last().map_or(0, |r| usize::from(r.end)),
+                        base,
+                        edits,
+                        used: row.used,
+                        wrapped: row.wrapped,
+                        start,
+                        end,
+                    }
+                })
+                .collect()
+        });
+        Split {
+            key,
+            rows: trace.rows,
+            out,
+        }
+    }
+
     fn append(&mut self, index: usize, row: Saved, width: usize) {
+        if index == self.viewport {
+            self.top = self.next_row();
+        }
         let marked = self.marks.last().is_some_and(|p| p.0 == index);
         let used = usize::from(row.used);
         if !marked && self.current.is_empty() {
@@ -519,21 +710,31 @@ impl Grid {
             cursor: (0, 0),
             prompt: None,
             images: request.track.map(|p| vec![None; p.len()]),
+            viewport: self.history.len() - self.offset,
+            top: 0,
+            trace: None,
+            splits: Vec::new(),
+            edits: Vec::new(),
         };
-        let viewport_top = self.history.len() - self.offset;
-        let mut top = 0;
         let old_width = self.cols;
         let visible = self.live.drain(..).map(|row| {
             let mut saved = Saved::default();
             saved.write(&row.cells, row.wrapped);
             saved
         });
+        let mut line = Vec::with_capacity(LINE);
+        let mut first = 0;
         for (index, row) in self.history.drain(..).chain(visible).enumerate() {
-            if index == viewport_top {
-                top = flow.next_row();
+            if line.is_empty() {
+                first = index;
             }
-            flow.append(index, row, old_width);
+            let wrapped = row.wrapped;
+            line.push(row);
+            if !wrapped || line.len() == LINE {
+                flow.append_line(first, &mut line, old_width, !wrapped);
+            }
         }
+        flow.append_line(first, &mut line, old_width, false);
         if !flow.pending.is_empty() {
             let end = flow.pending.len();
             flow.emit(0, 0, end, false, false);
@@ -544,7 +745,7 @@ impl Grid {
         let total = flow.next_row();
         let base = total.saturating_sub(self.rows);
         if self.offset != 0 {
-            self.offset = base.saturating_sub(top.max(flow.evicted));
+            self.offset = base.saturating_sub(flow.top.max(flow.evicted));
         }
         let mut new_history = flow.output;
         let start = new_history.len().saturating_sub(self.rows);
@@ -575,6 +776,80 @@ impl Grid {
             relocated: flow.images,
         }
     }
+}
+
+// Move each row's edits onto the split rows that hold its columns, after
+// the edits those rows already carry. Return false when an edit would
+// change where a row's used columns end or a row needs too many edits.
+fn place(
+    out: &[Segment],
+    starts: &[(usize, usize)],
+    rows: &[Saved],
+    edits: &mut Vec<(Edits, usize)>,
+) -> bool {
+    edits.clear();
+    edits.extend(out.iter().map(|s| {
+        let n = s
+            .edits
+            .columns
+            .iter()
+            .take_while(|&&x| x != u16::MAX)
+            .count();
+        (s.edits, n)
+    }));
+    let mut k = 0;
+    for (row, &(start, kept)) in rows.iter().zip(starts) {
+        let Content::Patch {
+            edits: row_edits, ..
+        } = &row.data
+        else {
+            return false;
+        };
+        let mut next = 0;
+        for (&x, &c) in row_edits.columns.iter().zip(&row_edits.chars) {
+            let x = usize::from(x);
+            // Pending::append stops at the first column out of order.
+            if x >= kept || x < next {
+                break;
+            }
+            next = x + 1;
+            let p = start + x;
+            while out.get(k).is_some_and(|s| s.end <= p) {
+                k += 1;
+            }
+            let Some(segment) = out.get(k) else {
+                return false;
+            };
+            let col = p - segment.start;
+            let used = usize::from(segment.used);
+            if col >= used {
+                // Blanks past the used columns are already blank.
+                if c == ' ' {
+                    continue;
+                }
+                return false;
+            }
+            if c == ' ' && col + 1 == used && col >= segment.runs {
+                return false;
+            }
+            let (merged, n) = &mut edits[k];
+            let col = col as u16;
+            let at = merged.columns[..*n].partition_point(|&x| x < col);
+            if at < *n && merged.columns[at] == col {
+                merged.chars[at] = c;
+                continue;
+            }
+            if *n == merged.columns.len() {
+                return false;
+            }
+            merged.columns.copy_within(at..*n, at + 1);
+            merged.chars.copy_within(at..*n, at + 1);
+            merged.columns[at] = col;
+            merged.chars[at] = c;
+            *n += 1;
+        }
+    }
+    true
 }
 
 // The edits that turn `record` into the row `text` with `runs`, if any.
