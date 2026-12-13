@@ -242,3 +242,61 @@ fn styled_wide_glyph_moves_past_the_split_and_rejoins_without_anchors() {
     assert_eq!(grid.history_size(), 1);
     assert_eq!(grid.row(0).as_ref(), original.as_slice());
 }
+
+#[test]
+fn multibyte_edits_and_splits_round_trip_through_shared_rows() {
+    let mut grid = Grid::new(1, 14, 1000);
+    // One to four UTF-8 bytes, so patch edits change the byte length.
+    let marks = ['a', 'é', '✓', '𝄞'];
+    let mut expected = Vec::new();
+    for i in 0..32 {
+        let text = format!(
+            "{}{} row {i:02} {}k",
+            marks[(i + 3) % 4],
+            marks[(i / 4 + 3) % 4],
+            marks[(i / 2 + 3) % 4]
+        );
+        let line = grid.line_mut(0);
+        for (cell, c) in line.iter_mut().zip(text.chars()) {
+            cell.c = c;
+        }
+        expected.push(line.to_vec());
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let logical = |grid: &Grid| {
+        let mut lines = vec![Vec::new()];
+        for y in 0..grid.history_size() {
+            lines
+                .last_mut()
+                .unwrap()
+                .extend(grid.row(y).iter().cloned());
+            if !grid.wrapped(y) {
+                lines.push(Vec::new());
+            }
+        }
+        lines.pop();
+        for line in &mut lines {
+            line.truncate(used_columns(line));
+        }
+        lines
+    };
+    let trimmed: Vec<_> = expected
+        .iter()
+        .map(|row| row[..used_columns(row)].to_vec())
+        .collect();
+    let full = |grid: &Grid| {
+        grid.history
+            .iter()
+            .filter(|row| matches!(row.data, Content::Full(_)))
+            .count()
+    };
+
+    for cols in [5, 7, 3, 9, 4, 14] {
+        resize(&mut grid, cols, &[]);
+        assert_eq!(logical(&grid), trimmed, "{cols} columns");
+    }
+    for (y, row) in expected.iter().enumerate() {
+        assert_eq!(grid.row(y).as_ref(), row.as_slice());
+    }
+    assert!(full(&grid) <= 4, "joined rows should share bases");
+}
