@@ -644,6 +644,7 @@ The emulator behind a `TerminalScreen` (feature `terminal`). `#[non_exhaustive]`
 | Variant | Description |
 |---------|-------------|
 | `TerminalEngineKind::Alacritty` | `alacritty_terminal` **(default)** |
+| `TerminalEngineKind::Native` | [Experimental Rust engine](widgets/terminal.md#experimental-rust-engine). Needs feature `terminal-native` |
 | `TerminalEngineKind::Ghostty` | libghostty-vt, the VT core of Ghostty. Needs feature `terminal-ghostty` and Zig 0.17.x to build |
 
 See [Ghostty engine](widgets/terminal.md#ghostty-engine) for how the engines differ.

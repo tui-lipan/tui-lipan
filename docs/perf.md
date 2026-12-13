@@ -654,13 +654,13 @@ the empty disabled case from the same revision and run.
 
 `terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
 so one allocator's retained pages cannot affect another measurement. Use `terminal`
-for the default engine or `terminal-ghostty` to include libghostty. The optional
-filter selects a substring of the case ID.
+for the default engine. Add `terminal-ghostty` for libghostty or `terminal-native`
+for the experimental Rust engine. The optional filter selects a substring of the case ID.
 
 ```bash
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
-cargo bench --bench terminal_lifecycle --features terminal-ghostty
+cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native
 ```
 
 Each 120×32 screen receives two passes of 50,048 lines in batches of 128, first

@@ -47,6 +47,8 @@ fn engines() -> Vec<(TerminalEngineKind, &'static str)> {
     let mut engines = vec![(TerminalEngineKind::Alacritty, "")];
     #[cfg(feature = "terminal-ghostty")]
     engines.push((TerminalEngineKind::Ghostty, "ghostty/"));
+    #[cfg(feature = "terminal-native")]
+    engines.push((TerminalEngineKind::Native, "native/"));
     engines
 }
 
