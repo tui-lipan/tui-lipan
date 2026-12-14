@@ -27,8 +27,8 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
 
 /// Length of a prefix that vte consumes from Ground and leaves it in Ground:
 /// a C0 control other than CAN, SUB or ESC, RIS, or a complete CSI with an
-/// optional private marker, numeric parameters and a final byte. Anything
-/// else, including intermediates and incomplete sequences, stays with vte.
+/// optional private marker, numeric parameters and a final byte, or a
+/// bounded OSC ending in BEL or ST. Use the streaming parser otherwise.
 fn ground_step(bytes: &[u8]) -> Option<usize> {
     // DEL reaches vte's print callback, which can buffer it as ASCII.
     // Keep that byte and the text after it together on the scalar path.
@@ -41,6 +41,17 @@ fn ground_step(bytes: &[u8]) -> Option<usize> {
     // sending the rest of a styled history through scalar dispatch.
     if bytes.starts_with(b"\x1bc") {
         return Some(2);
+    }
+    if let Some(body) = bytes.strip_prefix(b"\x1b]") {
+        // Keep batching around hyperlinks. Only BEL and a complete ST
+        // may return us to Ground. Leave cancellations, partial strings
+        // and oversized commands to the bounded streaming path.
+        let n = body.iter().take(MAX_OSC_BYTES + 1).position(|&b| b < 32)?;
+        return match &body[n..] {
+            [7, ..] => Some(n + 3),
+            [0x1b, b'\\', ..] => Some(n + 4),
+            _ => None,
+        };
     }
     let rest = bytes.strip_prefix(b"\x1b[")?;
     let marker = usize::from(rest.first().is_some_and(|b| matches!(b, b'<'..=b'?')));
@@ -133,7 +144,7 @@ impl BoundedParser {
                 line = (bottom && p.state.screen.pen == super::Cell::default()).then_some(rest);
                 bytes = rest;
             } else if let Some(len) = ground_step(bytes) {
-                // Hand one control or complete CSI to vte, which ends in
+                // Hand a complete sequence to vte, which ends in
                 // Ground, then keep batching. Replays toggle mode 2027 around
                 // single glyphs, so stopping here sent the rest of the read
                 // through vte one scalar at a time. Synchronized output must
@@ -412,6 +423,32 @@ mod tests {
         };
         for start in [b"".as_slice(), b"\x1b]2;", b"\x1bP$q", b"\x1b[?2026h"] {
             assert_eq!(run(start, bytes.len()), run(start, 1));
+        }
+    }
+
+    #[test]
+    fn links_preserve_unicode_and_sync_boundaries_across_reads() {
+        let input = concat!(
+            "\x1b]8;;https://one.test/\x07東京\x1b]8;;\x1b\\ ",
+            "\x1b]8;id=a;https://two.test/a;b\x1b\\e\u{301}\x1b]8;;\x07",
+            "\x1b[?2026hheld\x1b[6n",
+        );
+        let run = |split| {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 24, 10);
+            let (a, b) = input.as_bytes().split_at(split);
+            s.process_bytes(a);
+            s.process_bytes(b);
+            let frame = s.render_snapshot();
+            assert_eq!(frame.hyperlinks.len(), 2);
+            assert_eq!(&*frame.hyperlinks[0].uri, "https://one.test/");
+            assert_eq!(&*frame.hyperlinks[1].uri, "https://two.test/a;b");
+            assert!(s.drain_responses().is_empty());
+            s.process_bytes(b"\x1b[?2026l");
+            (s.export_replay_bytes(), s.drain_responses())
+        };
+        let expected = run(0);
+        for split in 1..input.len() {
+            assert_eq!(run(split), expected, "split {split}");
         }
     }
 

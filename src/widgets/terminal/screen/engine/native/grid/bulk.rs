@@ -191,7 +191,13 @@ impl State {
                 break;
             };
             let ascii = line.is_ascii();
-            if ascii && !line.bytes().all(|b| (32..127).contains(&b)) {
+            // Check every byte of a printable row in a reduction so LLVM
+            // can validate several columns at once.
+            if ascii
+                && !line
+                    .bytes()
+                    .fold(true, |valid, b| valid & (32..127).contains(&b))
+            {
                 break;
             }
             // The first line can start anywhere, even on a wide spacer.
@@ -397,13 +403,20 @@ impl Saved {
             return None;
         }
         let mut edits = NO_EDITS;
+        let (old, new) = (base.text.as_bytes(), text.as_bytes());
+        // Long unchanged spans can be compared a word at a time. Here
+        // a byte offset also gives the edit column, even in a styled row.
+        let mut i = 0;
         let mut n = 0;
-        for (i, (a, b)) in base.text.bytes().zip(text.bytes()).enumerate() {
-            if a != b {
-                *edits.columns.get_mut(n)? = i as u16;
-                edits.chars[n] = char::from(b);
-                n += 1;
+        while i < new.len() {
+            i += reflow::common_prefix(&old[i..], &new[i..]);
+            if i == new.len() {
+                break;
             }
+            *edits.columns.get_mut(n)? = i as u16;
+            edits.chars[n] = char::from(new[i]);
+            n += 1;
+            i += 1;
         }
         Some(self.patched(edits, wrapped))
     }
@@ -493,6 +506,19 @@ mod tests {
         for size in [1, 16, 17, 18, 19, 20, 64] {
             assert_eq!(run(size, false), expected, "read {size}");
         }
+    }
+
+    #[test]
+    fn ascii_history_tracks_changes_across_word_and_row_boundaries() {
+        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 35, 40);
+        let mut rows = vec!["a".repeat(35); 32];
+        for (row, changes) in rows.iter_mut().zip((0..=7).cycle()) {
+            for i in [0, 7, 8, 15, 16, 34, 24].into_iter().take(changes) {
+                row.replace_range(i..=i, "z");
+            }
+        }
+        screen.process_bytes(rows.join("\r\n").as_bytes());
+        assert_eq!(screen.text_lines(0, rows.len()), rows);
     }
 
     #[test]

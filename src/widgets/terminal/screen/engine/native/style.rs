@@ -49,18 +49,19 @@ impl State {
         if style == Style::default() {
             return None;
         }
+        // Links and combining text expire with their runs and can
+        // never match an entry in the color palette.
+        if style.link.is_some() || !style.combining.is_empty() {
+            return Some(Rc::new(style));
+        }
         if let Some(old) = self.styles.iter().find(|old| ***old == style) {
             return Some(old.clone());
         }
         let shared = Rc::new(style);
-        // Keep only a short palette of reusable colors. Links and combining
-        // text are owned by their runs and should expire with them.
-        if shared.link.is_none() && shared.combining.is_empty() {
-            if self.styles.len() == 16 {
-                self.styles.remove(0);
-            }
-            self.styles.push(shared.clone());
+        if self.styles.len() == 16 {
+            self.styles.remove(0);
         }
+        self.styles.push(shared.clone());
         Some(shared)
     }
 
