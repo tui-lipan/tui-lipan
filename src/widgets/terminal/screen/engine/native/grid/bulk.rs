@@ -1,7 +1,7 @@
 //! Printable CRLF records that scroll out during one read never need a
 //! live row. Only the visible suffix has to expand into editable cells.
 use super::super::{ModeFlags, State};
-use super::{Content, Grid, NO_EDITS, Saved};
+use super::{Content, Grid, NO_EDITS, Run, Saved};
 
 impl State {
     pub(in super::super) fn ingest_lines(&mut self, bytes: &[u8]) -> usize {
@@ -75,8 +75,8 @@ impl State {
         for (y, &(text, wrapped)) in (self.bottom - 1 - visible..).zip(live) {
             let row = &mut grid.live[y];
             let cached = row.ascii.get_or_insert_default();
-            cached.clear();
-            cached.push_str(text);
+            cached.text.clear();
+            cached.text.push_str(text);
             for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
                 cell.c = char::from(b);
             }
@@ -92,7 +92,7 @@ impl Grid {
         }
         let evicted = (self.history.len() + rows.len()).saturating_sub(self.limit);
         for &(text, wrapped) in rows {
-            self.save_ascii(text, wrapped);
+            self.save_ascii(text, &[], wrapped);
         }
         if self.offset > 0 {
             self.offset = (self.offset + rows.len()).min(self.history.len());
@@ -100,13 +100,15 @@ impl Grid {
         evicted
     }
 
-    pub(super) fn save_ascii(&mut self, text: &str, wrapped: bool) {
+    pub(super) fn save_ascii(&mut self, text: &str, runs: &[Run], wrapped: bool) {
         self.predictor = None;
-        let text = text.trim_end_matches(' ');
+        // Styled spaces must survive archiving.
+        let styled = runs.last().map_or(0, |run| usize::from(run.end));
+        let text = &text[..text.trim_end_matches(' ').len().max(styled)];
         let patch = self
             .history
             .back_mut()
-            .and_then(|prev| prev.patch_ascii(text, wrapped));
+            .and_then(|prev| prev.patch_ascii(text, runs, wrapped));
         let mut slot = self.history_slot();
         if let Some(patch) = patch {
             self.history.push_back(patch);
@@ -119,6 +121,7 @@ impl Grid {
         }
         if let Content::Full(record) = &mut slot.data {
             record.runs.clear();
+            record.runs.extend_from_slice(runs);
             record.text.clear();
             record.text.push_str(text);
         }
@@ -127,7 +130,7 @@ impl Grid {
 }
 
 impl Saved {
-    fn patch_ascii(&mut self, text: &str, wrapped: bool) -> Option<Self> {
+    fn patch_ascii(&mut self, text: &str, runs: &[Run], wrapped: bool) -> Option<Self> {
         let base = match &self.data {
             Content::Full(record) => record,
             Content::Patch { base, .. } => base.as_ref(),
@@ -137,7 +140,7 @@ impl Saved {
         if text.is_empty()
             || text.len() != usize::from(self.used)
             || base.text.len() != text.len()
-            || !base.runs.is_empty()
+            || !base.has_runs(runs)
         {
             return None;
         }

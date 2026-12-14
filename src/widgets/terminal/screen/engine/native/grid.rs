@@ -26,9 +26,9 @@ pub(super) struct Grid {
 }
 
 struct Line {
-    // Bulk output often spends just one PTY read on screen. Keep its
-    // unstyled bytes until the first edit so archiving needs no cell scan.
-    ascii: Option<String>,
+    // Keep an archive-ready copy of ASCII text and style runs while
+    // appending. Other edits invalidate the copy via line_mut.
+    ascii: Option<Record>,
     cells: Vec<Cell>,
     wrapped: bool,
 }
@@ -50,33 +50,39 @@ impl Line {
     }
 
     fn erase(&mut self, blank: &Cell) {
-        if let Some(text) = &mut self.ascii
+        if let Some(record) = &mut self.ascii
             && *blank == Cell::default()
         {
-            for cell in &mut self.cells[..text.len()] {
+            for cell in &mut self.cells[..record.text.len()] {
                 cell.c = ' ';
             }
-            text.clear();
+            for run in record.runs.drain(..) {
+                for cell in &mut self.cells[usize::from(run.start)..usize::from(run.end)] {
+                    cell.flags = 0;
+                    cell.style = None;
+                }
+            }
+            record.text.clear();
         } else {
             self.cells.fill(blank.clone());
-            // A default blank row is the empty plain text. Let unstyled
-            // prints extend it so archiving skips the cell scan.
-            self.ascii = (*blank == Cell::default()).then(String::new);
+            self.ascii = (*blank == Cell::default()).then(Record::default);
         }
         self.wrapped = false;
     }
 
-    /// Writes unstyled ASCII at `x` while keeping the plain text cache.
-    /// Returns false, changing nothing, when the row has no cache.
-    fn print_plain(&mut self, x: usize, bytes: &[u8]) -> bool {
-        let Some(text) = &mut self.ascii else {
+    /// Cached ASCII has no wide cells, and all gaps are default blanks.
+    /// Keep runs append-only. A styled overwrite takes the general path.
+    fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
+        let Some(Record { text, runs }) = &mut self.ascii else {
             return false;
         };
+        let styled = pen.flags != 0 || pen.style.is_some();
+        if x < text.len() && (styled || !runs.is_empty()) {
+            return false;
+        }
         let Ok(new) = str::from_utf8(bytes) else {
             return false;
         };
-        // Every cell is either cached text or a default blank, so no wide
-        // glyph or style can be split by this overwrite. One byte per column.
         let end = x + new.len();
         if x >= text.len() {
             text.extend(std::iter::repeat_n(' ', x - text.len()));
@@ -87,7 +93,28 @@ impl Line {
             }
             text.replace_range(x..end, new);
         }
-        for (cell, &b) in self.cells[x..end].iter_mut().zip(bytes) {
+        let cells = &mut self.cells[x..end];
+        if styled {
+            if let Some(last) = runs.last_mut()
+                && usize::from(last.end) == x
+                && last.flags == pen.flags
+                && last.style.as_ref().map(Rc::as_ptr) == pen.style.as_ref().map(Rc::as_ptr)
+            {
+                last.end = end as u16;
+            } else {
+                runs.push(Run {
+                    start: x as u16,
+                    end: end as u16,
+                    flags: pen.flags,
+                    style: pen.style.clone(),
+                });
+            }
+            for cell in cells.iter_mut() {
+                cell.flags = pen.flags;
+                cell.style.clone_from(&pen.style);
+            }
+        }
+        for (cell, &b) in cells.iter_mut().zip(bytes) {
             cell.c = char::from(b);
         }
         true
@@ -135,6 +162,7 @@ struct Record {
     runs: Vec<Run>,
 }
 
+#[derive(Clone)]
 struct Run {
     style: Option<Rc<Style>>,
     start: u16,
@@ -172,6 +200,16 @@ fn used_columns(cells: &[Cell]) -> usize {
 }
 
 impl Record {
+    fn has_runs(&self, runs: &[Run]) -> bool {
+        self.runs.len() == runs.len()
+            && self.runs.iter().zip(runs).all(|(a, b)| {
+                a.start == b.start
+                    && a.end == b.end
+                    && a.flags == b.flags
+                    && a.style.as_ref().map(Rc::as_ptr) == b.style.as_ref().map(Rc::as_ptr)
+            })
+    }
+
     fn write(&mut self, cells: &[Cell]) {
         let used = cells.len();
         self.text.clear();
@@ -383,10 +421,9 @@ impl Grid {
         &self.live[y].cells
     }
 
-    /// Unstyled printable ASCII on a row that still holds only plain text.
-    pub(super) fn print_plain(&mut self, y: usize, x: usize, bytes: &[u8]) -> bool {
+    pub(super) fn print_cached(&mut self, y: usize, x: usize, bytes: &[u8], pen: &Cell) -> bool {
         debug_assert!(bytes.is_ascii());
-        self.live[y].print_plain(x, bytes)
+        self.live[y].print_cached(x, bytes, pen)
     }
 
     /// Replacing the leading wide glyph turns its previous row's wrap
@@ -492,9 +529,9 @@ impl Grid {
                 break;
             };
             if self.limit > 0
-                && let Some(text) = row.ascii.as_deref()
+                && let Some(record) = &row.ascii
             {
-                self.save_ascii(text, row.wrapped);
+                self.save_ascii(&record.text, &record.runs, row.wrapped);
             } else if self.limit > 0 {
                 let used = used_columns(&row.cells);
                 let patch = self
