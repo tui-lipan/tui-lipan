@@ -255,13 +255,14 @@ impl<'a> super::TextCache<'a> {
         if self.offsets.is_empty() {
             return false;
         }
+        let start = out.len();
         let mut from = 0;
         for (&col, &c) in edits.columns.iter().zip(&edits.chars) {
             if col == u16::MAX {
                 break;
             }
             if !c.is_ascii_graphic() {
-                out.clear();
+                out.truncate(start);
                 return false;
             }
             let col = usize::from(col);

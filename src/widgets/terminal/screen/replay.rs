@@ -257,12 +257,12 @@ pub(super) fn check_clustering<C: CellRead>(
     !cell.zerowidth().is_empty()
         || matches!(cell.ch(), '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}')
         || (clustered == Some(true)
-                        && !cell.ch().is_ascii()
-                        // Standalone glyphs have the same width in either mode.
-                        // A spacer would hide the actual preceding cluster.
-                        && !previous.is_some_and(|prev|
-                            !prev.attrs().intersects(CellAttrs::SPACERS)
-                            && super::engine::simple_grapheme_break(prev, cell.ch())))
+            && !cell.ch().is_ascii()
+            // Standalone glyphs have the same width in either mode.
+            // A spacer would hide the actual preceding cluster.
+            && !previous.is_some_and(|prev|
+                !prev.attrs().intersects(CellAttrs::SPACERS)
+                && super::engine::simple_grapheme_break(prev, cell.ch())))
 }
 
 /// Use scalar mode for separate cells even when a neighboring glyph could
