@@ -437,9 +437,12 @@ impl State {
     #[inline]
     fn advance(&mut self) {
         let grid = &mut self.screen.grid;
-        if grid.x + 1 == grid.cols {
-            grid.pending_wrap = true;
-        } else {
+        // A backtab or a wider alternate screen can leave a deferred
+        // advance away from the margin. With autowrap off, the next print
+        // consumes that advance in place. Subsequent combining characters
+        // must see the glyph we just wrote, not the next blank column.
+        grid.pending_wrap = grid.x + 1 == grid.cols;
+        if !grid.pending_wrap {
             grid.x += 1;
         }
     }

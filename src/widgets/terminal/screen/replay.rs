@@ -37,6 +37,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut style = ReplayStyle::default();
     let mut hyperlink: Option<E::Link> = None;
     let mut pending_wrap = false;
+    let mut finish_cluster = false;
     let mut used_saved_cursor = false;
     // The receiver may reset DEC 2027 to a different value. Establish it
     // explicitly before the first glyph whose width could depend on it.
@@ -46,6 +47,17 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut plain = String::new();
     for absolute in start..end {
         before_line(writer, absolute - start, pending_wrap)?;
+        if finish_cluster {
+            // The first glyph of this row must not extend a joiner or an
+            // unpaired regional indicator still under the pending cursor.
+            // Commit the wrap with an independent blank, then overwrite it.
+            if style != ReplayStyle::default() {
+                ReplayStyle::default().write_sgr(writer)?;
+                style = ReplayStyle::default();
+            }
+            writer.write_all(b" \r")?;
+            finish_cluster = false;
+        }
         // Every hard line break below restores default SGR. A preceding
         // hyperlink or pending wrap still needs the ordinary cell path.
         if absolute < history && !pending_wrap && hyperlink.is_none() {
@@ -59,6 +71,31 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         let row = engine.row(absolute);
         let cells = row.cells();
         let wrapline = row.wrapped();
+        if wrapline && modes.is_some() {
+            if absolute + 1 == end && !pending_wrap && engine.screen_lines() >= 3 {
+                // Below a scrolling region, wrapping on the last row
+                // returns to that same row. Recreate the flag before
+                // repainting the full row. DECSTBM homes the cursor.
+                let y = engine.screen_lines();
+                write!(
+                    writer,
+                    "\x1b[1;{}r\x1b[{y};{}H  \x1b[r\x1b[{y};1H",
+                    y - 1,
+                    cells.len()
+                )?;
+            } else if absolute + 1 < end {
+                // A leading spacer is padding, not the end of a cluster.
+                finish_cluster = cells
+                    .iter()
+                    .rev()
+                    .find(|c| !c.attrs().contains(CellAttrs::WIDE_CHAR_SPACER))
+                    .is_some_and(|c| {
+                        c.zerowidth().last() == Some(&'\u{200d}')
+                            || matches!(c.ch(), '\u{1f1e6}'..='\u{1f1ff}')
+                                && c.zerowidth().is_empty()
+                    });
+            }
+        }
         // Autowrap at the bottom creates a new row using the background of
         // its first glyph. Restore default blanks after a colored continuation.
         let colored_wrap = pending_wrap
@@ -793,6 +830,64 @@ mod tests {
         let after = restored.render_snapshot();
         assert_eq!(before.color_lines, after.color_lines);
         assert_eq!(before.cursor_col, after.cursor_col);
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn regional_indicators_join_after_growing_a_nonwrapping_alternate_screen() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new = |cols| TerminalScreen::with_engine(TerminalEngineKind::Native, 1, cols, 20);
+        let mut original = new(2);
+        original.process_bytes(b"\x1b[?1049h\x1b[?7lab\x1b[?2027h");
+        original.resize(1, 5);
+        original.process_bytes("🇯🇵".as_bytes());
+        let mut restored = new(5);
+        restored.process_bytes(&original.export_replay_bytes());
+        for screen in [&mut original, &mut restored] {
+            assert_eq!(screen.text_lines(0, 1), ["a🇯🇵"]);
+            screen.process_bytes(b"!");
+            assert_eq!(screen.text_lines(0, 1), ["a🇯🇵!"]);
+            assert_eq!(screen.render_snapshot().cursor_col, 4);
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn replay_keeps_separate_clusters_across_a_soft_wrap() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new =
+            |rows, cols| TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20);
+        let mut original = new(4, 8);
+        original.process_bytes("\x1b[?2027h👩\u{200d}ab\x1b[1G".as_bytes());
+        original.resize(1, 2);
+        original.process_bytes("❤️".as_bytes());
+        let mut restored = new(1, 2);
+        restored.process_bytes(&original.export_replay_bytes());
+        assert_eq!(restored.text_lines(0, 2), ["👩\u{200d}", "❤️"]);
+        assert_eq!(original.text_lines(0, 2), restored.text_lines(0, 2));
+        assert_eq!(
+            original.render_snapshot().color_lines,
+            restored.render_snapshot().color_lines
+        );
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn replay_preserves_a_bottom_row_wrapped_below_the_scroll_region() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 3, 5);
+        let mut original = new();
+        original.process_bytes(b"\x1b[2;3r\x1b[4;1Habc ");
+        let mut restored = new();
+        restored.process_bytes(&original.export_replay_bytes());
+        for screen in [&mut original, &mut restored] {
+            assert!(screen.render_snapshot().wrapped_rows[3]);
+            screen.process_bytes(b"X");
+            assert_eq!(screen.text_lines(3, 4), [" Xc"]);
+        }
     }
 
     #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
