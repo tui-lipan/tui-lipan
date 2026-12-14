@@ -576,9 +576,10 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
     }
 
     fn dispatch_command(&mut self, key: KeyEvent) -> bool {
-        // A chord pending before this key was already continued or abandoned, so this key can
-        // run a single-key command or start a chord, including under `WidgetFirst` once the
-        // focused widget and bubbling handlers have declined it.
+        // This key can run a single-key command or start a chord, including under `WidgetFirst`
+        // once the focused widget and bubbling handlers have declined it. A chord pending before
+        // it was continued or abandoned already, or, under `TerminalFirst`, continues here once
+        // the terminal declines the key; a key the terminal takes ends that chord.
         match self
             .key_dispatch_state
             .command_runtime

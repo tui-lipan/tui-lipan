@@ -377,7 +377,7 @@ Terminal-focused key ordering. See [`widgets/terminal.md`](widgets/terminal.md).
 |---------|---------|
 | `FrameworkFirst` **(default)** | Framework shortcuts before terminal passthrough |
 | `AppCommandsThenTerminal` | Mux-style: terminal copy/paste preflight, then app commands, then PTY |
-| `TerminalFirst` | Terminal forwarding before app commands |
+| `TerminalFirst` | Terminal forwarding before app commands; a command chord continues only through keys the terminal declines, and a key it takes ends the chord |
 | `TerminalOnly` | No app command or framework fallback while terminal is focused |
 
 ### `CommandConflictPolicy`

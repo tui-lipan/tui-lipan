@@ -229,6 +229,9 @@ fn dispatch_terminal_focus(
                 | TerminalPreflightDispatch::NotConsumed => {}
             }
             if ops.dispatch_terminal(request.key) {
+                // The terminal took the key before any pending chord saw it, so the chord ends:
+                // a later key must not complete it across what the user typed in between.
+                ops.reset_command_chord();
                 return DispatchOutcome::Terminal;
             }
             if ops.dispatch_command(request.key) {
@@ -288,8 +291,11 @@ fn dispatch_framework_ambient(key: KeyEvent, ops: &mut impl DispatchOps) -> Disp
     }
 }
 
+/// Send the key straight to the terminal. It never reached a pending chord, so the chord ends.
 fn dispatch_terminal_forward(key: KeyEvent, ops: &mut impl DispatchOps) -> DispatchOutcome {
-    if ops.dispatch_terminal(key) {
+    let handled = ops.dispatch_terminal(key);
+    ops.reset_command_chord();
+    if handled {
         DispatchOutcome::Terminal
     } else {
         DispatchOutcome::Unhandled
@@ -778,7 +784,7 @@ mod tests {
                 framework_quit: true,
                 framework_handles: false,
                 ambient_handles: false,
-                expected_calls: &["terminal-preflight", "terminal"],
+                expected_calls: &["terminal-preflight", "terminal", "reset-chord"],
                 expected: DispatchOutcome::Terminal,
             },
             Case {
@@ -798,7 +804,7 @@ mod tests {
                 framework_quit: true,
                 framework_handles: false,
                 ambient_handles: false,
-                expected_calls: &["terminal-preflight", "terminal"],
+                expected_calls: &["terminal-preflight", "terminal", "reset-chord"],
                 expected: DispatchOutcome::Terminal,
             },
             Case {
@@ -818,7 +824,7 @@ mod tests {
                 framework_quit: true,
                 framework_handles: false,
                 ambient_handles: false,
-                expected_calls: &["terminal-preflight", "terminal"],
+                expected_calls: &["terminal-preflight", "terminal", "reset-chord"],
                 expected: DispatchOutcome::Terminal,
             },
             Case {
@@ -938,6 +944,9 @@ mod tests {
             &mut ops,
         );
         assert_eq!(outcome, DispatchOutcome::Unhandled);
-        assert_eq!(ops.calls, &["terminal-preflight", "terminal"]);
+        assert_eq!(
+            ops.calls,
+            &["terminal-preflight", "terminal", "reset-chord"]
+        );
     }
 }
