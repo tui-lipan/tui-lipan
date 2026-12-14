@@ -179,6 +179,17 @@ impl Screen {
     }
 }
 
+// Each of these scalars breaks on both sides within this set. Keep
+// combining Cyrillic marks, kana voicing marks and Hangul jamo out.
+// Precomposed Hangul syllables cannot join one another (GB6–GB8).
+fn independent(c: char) -> bool {
+    standalone(c)
+        || matches!(c, '\u{370}'..='\u{482}' | '\u{48a}'..='\u{52f}'
+            | '\u{2500}'..='\u{257f}' | '\u{3000}'..='\u{3029}'
+            | '\u{3041}'..='\u{3096}' | '\u{309b}'..='\u{30ff}'
+            | '\u{ac00}'..='\u{d7a3}' | '\u{e000}'..='\u{f8ff}')
+}
+
 type Accents = [Option<Rc<Style>>; 8];
 
 struct State {

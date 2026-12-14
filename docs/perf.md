@@ -689,7 +689,11 @@ text and `clusters` for combining marks, emoji sequences, flags and symbols.
 The `emoji` case enables DEC 2027 and mixes standalone glyphs, skin tones,
 variation selectors, flags and joined families. Compare `fill`, `replay`,
 `saved` and `restore` to separate segmentation from replay encoding and parsing.
-These four randomized cases advance a fixed seed across batches and feed
+Use `clustered-latin` for exactly the `accents` bytes with DEC 2027 enabled.
+The `cyrillic` and `simple-emoji` cases also enable clustering and fill 112
+columns with independent letters or two-column emoji. Compare them with
+the joined sequences to isolate the cost of checking grapheme boundaries.
+These randomized cases advance a fixed seed across batches and feed
 the same input on each pass. Generation precedes the timers. The source
 bytes remain resident, so compare RSS growth from `initial` within each case.
 
