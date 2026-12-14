@@ -108,3 +108,35 @@ fn height_resize_with_active_prompt_keeps_history_compact() {
         assert_eq!(screen.text_lines(line, line + 1), ["$ ls -la"]);
     }
 }
+
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn distinct_wide_rows_stay_compact_after_reflow() {
+    // A row of 56 double-width glyphs has just one style. Alternating
+    // styles for the lead and spacer would cost over 9 MiB on 64-bit.
+    const ROWS: usize = 4096;
+    let start = live();
+    let mut screen =
+        TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 24, 120, ROWS * 2);
+    for row in 0..ROWS {
+        let line: String = (0..56)
+            .map(|col| char::from_u32(0x4e00 + (row * 97 + col * 313) as u32 % 0x5000).unwrap())
+            .collect();
+        screen.process_bytes(line.as_bytes());
+        screen.process_bytes(b"\r\n");
+    }
+    let check = || {
+        let retained = live().wrapping_sub(start);
+        assert!(retained < 6 * 1024 * 1024, "retained {retained} bytes");
+    };
+    check();
+    let text = screen.export_text(0, screen.total_text_lines());
+    assert_eq!(text.lines().count(), ROWS);
+    assert!(!text.contains('\0'));
+    // A glyph straddles the right margin on every row.
+    screen.resize(24, 105);
+    screen.resize(24, 120);
+    assert_eq!(screen.export_text(0, screen.total_text_lines()), text);
+    drop(text);
+    check();
+}
