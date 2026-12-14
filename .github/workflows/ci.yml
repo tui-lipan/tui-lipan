@@ -202,6 +202,9 @@ jobs:
         uses: ./.github/actions/libghostty-vt
         timeout-minutes: 25
 
+      - name: Exercise Native on a live pseudo-terminal
+        run: cargo test --all-features --lib widgets::terminal::pty::native_tests::native_pty_roundtrip
+
       # Darwin POSIX shm descriptors cannot be read or sought. Exercise the actual mmap
       # acquisition and cleanup here; Linux cannot detect a regression to descriptor reads.
       - name: Run out-of-band media tests
@@ -247,6 +250,9 @@ jobs:
 
       - name: Run path-spelling tests
         run: cargo test --all-features --lib widgets::file_tree::fs
+
+      - name: Exercise Native on a live pseudo-terminal
+        run: cargo test --all-features --lib widgets::terminal::pty::native_tests::native_pty_roundtrip
 
       - name: Run Windows PTY credit tests
         run: cargo test --all-features --lib widgets::terminal::pty::windows_tests
