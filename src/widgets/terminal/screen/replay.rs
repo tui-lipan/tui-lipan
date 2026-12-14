@@ -166,7 +166,12 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             if narrow_margin {
                 writer.write_all(b"\x1b[?7l")?;
             }
-            write_cell_text(writer, cell, if tab { ' ' } else { cell.ch() })?;
+            write_cell_text(
+                writer,
+                cell,
+                if tab { ' ' } else { cell.ch() },
+                clustered == Some(true) && follows_joiner(&cells[..col]),
+            )?;
             if narrow_margin {
                 writer.write_all(b"\x1b[?7h")?;
             }
@@ -430,7 +435,12 @@ fn write_pending<W: Write>(
         // does not append a duplicate selector onto the repainted cluster.
         writer.write_all(b"\x1b[X\x1b[?7l")?;
     }
-    write_cell_text(writer, cell, cell.ch())?;
+    write_cell_text(
+        writer,
+        cell,
+        cell.ch(),
+        clustered && follows_joiner(&cells[..start]),
+    )?;
     if wrap_off {
         writer.write_all(b"\x1b[?7h")?;
     }
@@ -542,9 +552,34 @@ pub(super) fn write_dec_mode<W: Write>(writer: &mut W, mode: u16, enabled: bool)
     write!(writer, "\x1b[?{mode}{suffix}")
 }
 
-fn write_cell_text<W: Write>(writer: &mut W, cell: &impl CellRead, ch: char) -> io::Result<()> {
+// Reflow can place two independent clusters side by side, even if the
+// first ends in a joiner. Ignore the second column of its wide glyph.
+fn follows_joiner(before: &[impl CellRead]) -> bool {
+    before
+        .iter()
+        .rev()
+        .find(|c| !c.attrs().contains(CellAttrs::WIDE_CHAR_SPACER))
+        .is_some_and(|c| c.zerowidth().last() == Some(&'\u{200d}'))
+}
+
+fn write_cell_text<W: Write>(
+    writer: &mut W,
+    cell: &impl CellRead,
+    ch: char,
+    separate: bool,
+) -> io::Result<()> {
+    // Print the independent base in scalar mode so GB11 cannot steal
+    // it. Enable clustering again before any width-changing suffix.
+    // Regional indicators need mode 2027 for their initial width.
+    let split = separate && !ch.is_ascii() && !matches!(ch, '\u{1f1e6}'..='\u{1f1ff}');
+    if split {
+        write_dec_mode(writer, 2027, false)?;
+    }
     let mut buf = [0; 4];
     writer.write_all(ch.encode_utf8(&mut buf).as_bytes())?;
+    if split {
+        write_dec_mode(writer, 2027, true)?;
+    }
     for ch in cell.zerowidth() {
         writer.write_all(ch.encode_utf8(&mut buf).as_bytes())?;
     }
@@ -870,6 +905,18 @@ mod tests {
         assert_eq!(
             original.render_snapshot().color_lines,
             restored.render_snapshot().color_lines
+        );
+
+        // Widening now places both clusters on the same line. A second
+        // replay must preserve the break even without a physical wrap.
+        original.resize(5, 6);
+        original.process_bytes(b"01234");
+        let mut wider = new(5, 6);
+        wider.process_bytes(&original.export_replay_bytes());
+        assert_eq!(original.text_lines(0, 5), wider.text_lines(0, 5));
+        assert_eq!(
+            original.render_snapshot().color_lines,
+            wider.render_snapshot().color_lines
         );
     }
 
