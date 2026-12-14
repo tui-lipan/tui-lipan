@@ -61,6 +61,59 @@ pub(super) fn extension_width(cell: &Cell, c: char, through: &str) -> Option<usi
     )
 }
 
+// Reuse a short, unstyled suffix already measured in this run or
+// a previous one. Match only after the first mark gives two columns. The
+// previous cell cannot affect a break inside this cluster. A match
+// need not be maximal: the next scalar still goes through the normal
+// extension rules and Rc::make_mut detaches on further edits.
+#[derive(Default)]
+pub(in super::super) struct Cache(Vec<Option<(char, Rc<Style>)>>);
+
+impl Cache {
+    const SLOTS: usize = 64;
+
+    fn slot(base: char, first: char) -> usize {
+        ((base as usize * 17) ^ first as usize) % Self::SLOTS
+    }
+
+    pub(super) fn apply(
+        &self,
+        cell: &mut Cell,
+        first: char,
+        rest: &mut std::str::Chars<'_>,
+    ) -> bool {
+        let Some(Some((base, style))) = self.0.get(Self::slot(cell.c, first)) else {
+            return false;
+        };
+        let mut tail = rest.clone();
+        if *base != cell.c
+            || style.combining[0] != first
+            || !style.combining[1..].iter().all(|&c| tail.next() == Some(c))
+        {
+            return false;
+        }
+        cell.style = Some(style.clone());
+        *rest = tail;
+        true
+    }
+
+    pub(super) fn remember(&mut self, cell: &Cell, rest: &str) {
+        let Some(style) = &cell.style else { return };
+        // Single marks already share storage. Learn only at a likely
+        // boundary, to avoid copying the style after every appended mark.
+        if !(2..=6).contains(&style.combining.len())
+            || rest.as_bytes().first().is_some_and(|b| !b.is_ascii())
+            || !(independent(cell.c) || symbol(cell.c))
+        {
+            return;
+        }
+        if self.0.is_empty() {
+            self.0.resize_with(Self::SLOTS, || None);
+        }
+        self.0[Self::slot(cell.c, style.combining[0])] = Some((cell.c, style.clone()));
+    }
+}
+
 impl State {
     pub(super) fn extend_cluster(&mut self, c: char, previous: Option<char>) -> bool {
         let grid = &self.screen.grid;
@@ -217,6 +270,8 @@ mod tests {
     fn variation_sequences_match_scalar_input_at_wrap_and_overwrite_boundaries() {
         let input = concat!(
             "\x1b[?2027h",
+            "👩🏿‍🦯 👩🏿‍🦯 👩🏿‍🚀 👩🏿‍🚀\u{301} 👩🏿‍🦯 ",
+            "\x1b[34m👩🏿‍🦯\x1b[m 👩🏿‍🦯 👨‍👨‍👧‍👦 👨‍👨‍👧‍👦 ",
             "x❤️‍🔥 🏳️‍🌈 👩‍⚕️ ❤︎ ➡️ 🏳️ ",
             "a♥️\u{200d}⚕️ 🇲🇽 漢字 ",
             "\r\x1b[31m ↔️ a️\u{200d} 🎨\x1b[m\r\n"
