@@ -2,7 +2,9 @@
 //! ASCII bytes are literal. A high byte names an immutable glyph in the
 //! grid's dictionary. Retain the exact cell, including its original width,
 //! even after a change of clustering mode.
+use super::super::{super::super::replay, CellRead};
 use super::{Cell, CellAttrs, Content, Grid, Line, Saved};
+use unicode_width::UnicodeWidthChar;
 
 #[derive(Default)]
 pub(super) struct Dictionary {
@@ -12,6 +14,8 @@ pub(super) struct Dictionary {
 struct Glyph {
     cell: Cell,
     text: String,
+    clustered: bool,
+    simple: bool,
 }
 
 // The inline length and discriminant take one byte each. Use the rest
@@ -39,6 +43,11 @@ impl Dictionary {
                     text.extend(&style.combining);
                 }
                 Glyph {
+                    clustered: replay::needs_clustering(cell),
+                    // A dangling joiner or a width-changing glyph at
+                    // the margin needs cursor-aware replay.
+                    simple: cell.zerowidth().last() != Some(&'\u{200d}')
+                        && (cell.flags != 0 || cell.c.width() != Some(2)),
                     cell: cell.clone(),
                     text,
                 }
@@ -113,6 +122,54 @@ impl Packed {
 }
 
 impl Grid {
+    // A hard-ended packed row has no links, tabs, styling or explicit
+    // spacers. Reuse its UTF-8 but make the exact same DEC 2027 choices
+    // as a cell walk. Commit the mode only after accepting the whole row.
+    pub(in super::super) fn packed_replay(
+        &self,
+        i: usize,
+        out: &mut String,
+        clustered: &mut Option<bool>,
+    ) -> Option<bool> {
+        let saved = self.history.get(i)?;
+        let Content::Packed(row) = &saved.data else {
+            return None;
+        };
+        if saved.wrapped {
+            return Some(false);
+        }
+        let mut mode = *clustered;
+        // For simple_grapheme_break all printable ASCII is equivalent.
+        let ascii = Cell::default();
+        let mut previous = None;
+        for &code in row.codes() {
+            if code < 128 {
+                out.push(char::from(code));
+                previous = Some(&ascii);
+                continue;
+            }
+            let glyph = self.dictionary.glyph(code);
+            if !glyph.simple {
+                return Some(false);
+            }
+            if mode != Some(glyph.clustered)
+                && replay::check_clustering(&glyph.cell, previous, mode)
+            {
+                out.push_str(if glyph.clustered {
+                    "\x1b[?2027h"
+                } else {
+                    "\x1b[?2027l"
+                });
+                mode = Some(glyph.clustered);
+            }
+            out.push_str(&glyph.text);
+            // After a wide glyph the preceding cell is a spacer.
+            previous = (glyph.cell.flags == 0).then_some(&glyph.cell);
+        }
+        *clustered = mode;
+        Some(true)
+    }
+
     pub(super) fn pack(&mut self, saved: &mut Saved, cells: &[Cell]) -> bool {
         let wide = CellAttrs::WIDE_CHAR.bits();
         let spacer = CellAttrs::WIDE_CHAR_SPACER.bits();
