@@ -674,7 +674,10 @@ The `wide` filter runs two 112-column cases. Compare repeated CJK with a
 changing counter (`wide`) against independent ideographs (`wide-distinct`).
 The latter tests reflow when rows share little text. Use `accents` for Latin
 text and `clusters` for combining marks, emoji sequences, flags and symbols.
-These three randomized cases advance a fixed seed across batches and feed
+The `emoji` case enables DEC 2027 and mixes standalone glyphs, skin tones,
+variation selectors, flags and joined families. Compare `fill`, `replay`,
+`saved` and `restore` to separate segmentation from replay encoding and parsing.
+These four randomized cases advance a fixed seed across batches and feed
 the same input on each pass. Generation precedes the timers. The source
 bytes remain resident, so compare RSS growth from `initial` within each case.
 
