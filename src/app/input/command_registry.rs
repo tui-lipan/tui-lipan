@@ -513,6 +513,10 @@ pub(crate) struct CommandShortcutRuntime {
     matcher: ChordMatcher<CommandId>,
     registry_generation: u64,
     conflict_policy: CommandConflictPolicy,
+    /// The keys of the pending chord, replayed into a matcher rebuilt for a changed registry.
+    pending_keys: Vec<KeyEvent>,
+    /// Whether a key started a chord since [`take_started`](Self::take_started) last ran.
+    started: bool,
 }
 
 impl CommandShortcutRuntime {
@@ -521,9 +525,15 @@ impl CommandShortcutRuntime {
             matcher: ChordMatcher::new(registry.shortcut_entries()),
             registry_generation: registry.generation(),
             conflict_policy,
+            pending_keys: Vec::new(),
+            started: false,
         }
     }
 
+    /// Rebuild the matcher when the registry changed. A pending chord survives when the changed
+    /// registry still continues every key typed so far, so an app that enables or disables
+    /// commands between two keys of a chord does not cancel it. The replay never lets a typed key
+    /// start an unrelated chord.
     pub(crate) fn sync_registry(&mut self, registry: &CommandRegistry) {
         let generation = registry.generation();
         if self.registry_generation == generation {
@@ -531,11 +541,24 @@ impl CommandShortcutRuntime {
         }
         self.matcher = ChordMatcher::new(registry.shortcut_entries());
         self.registry_generation = generation;
-        self.matcher.reset();
+        let keys = std::mem::take(&mut self.pending_keys);
+        let Some((first, rest)) = keys.split_first() else {
+            return;
+        };
+        let continued = matches!(self.matcher.feed(first), ChordResult::Pending)
+            && rest
+                .iter()
+                .all(|key| matches!(self.matcher.continue_chord(key), ChordResult::Pending));
+        if continued {
+            self.pending_keys = keys;
+        } else {
+            self.matcher.reset();
+        }
     }
 
     pub(crate) fn reset(&mut self) {
         self.matcher.reset();
+        self.pending_keys.clear();
     }
 
     pub(crate) fn feed(
@@ -544,8 +567,27 @@ impl CommandShortcutRuntime {
         registry: &CommandRegistry,
     ) -> CommandShortcutResult {
         self.sync_registry(registry);
+        let result = self.feed_matcher(key, registry);
+        match &result {
+            CommandShortcutResult::Pending => self.pending_keys.push(key),
+            _ => self.pending_keys.clear(),
+        }
+        result
+    }
+
+    fn feed_matcher(&mut self, key: KeyEvent, registry: &CommandRegistry) -> CommandShortcutResult {
         let was_pending = self.matcher.is_pending();
-        match self.matcher.feed(&key) {
+        // A key that does not continue a pending chord is a mismatch, never the start of another
+        // chord: the dispatcher applies the mismatch policy and offers it to widgets first.
+        let fed = if was_pending {
+            self.matcher.continue_chord(&key)
+        } else {
+            self.matcher.feed(&key)
+        };
+        if !was_pending && matches!(fed, ChordResult::Pending) {
+            self.started = true;
+        }
+        match fed {
             ChordResult::None => {
                 if was_pending {
                     CommandShortcutResult::Mismatch
@@ -579,6 +621,17 @@ impl CommandShortcutRuntime {
 
     pub(crate) fn is_pending(&self) -> bool {
         self.matcher.is_pending()
+    }
+
+    /// Whether a key started a chord, rather than continued one, since the last call. A mismatch
+    /// that ends one chord and starts another in the same dispatch counts as a start, so the new
+    /// chord is timed from its own first key.
+    pub(crate) fn take_started(&mut self) -> bool {
+        std::mem::take(&mut self.started)
+    }
+
+    pub(crate) fn pending_prefix(&self) -> Option<KeyBinding> {
+        self.matcher.pending_prefix()
     }
 }
 

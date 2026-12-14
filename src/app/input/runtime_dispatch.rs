@@ -101,6 +101,17 @@ impl RuntimeKeyDispatchState {
         self.command_runtime.reset();
         self.pending_command_prefix = None;
     }
+
+    /// The swallowed first key of a chord that a mismatch ended, for
+    /// `ChordMismatchPolicy::ForwardPrefixAndCurrent` to replay. `None` while the chord is still
+    /// pending: under `TerminalFirst` the terminal sees a key before the chord does, and the key
+    /// may yet continue it.
+    pub(crate) fn take_mismatched_prefix(&mut self) -> Option<KeyEvent> {
+        if self.command_runtime.is_pending() {
+            return None;
+        }
+        self.pending_command_prefix.take()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -339,7 +350,7 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
         if matches!(
             self.env.config.chord_mismatch_policy,
             ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.env.dispatch_state.pending_command_prefix.take()
+        ) && let Some(prefix) = self.env.dispatch_state.take_mismatched_prefix()
         {
             let prefix_bubble = (self.bubble)(prefix);
             if prefix_bubble.handled || prefix_bubble.dirty {
@@ -350,14 +361,22 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
     }
 
     fn dispatch_command(&mut self, key: KeyEvent) -> bool {
+        // As in the runner: run a single-key command or start a chord.
         let registry = self.env.command_registry.clone();
-        let matches =
-            registry.matching_enabled_shortcuts(key, self.env.config.command_conflict_policy);
-        if let Some(id) = matches.into_iter().next() {
-            registry.execute(id);
-            return true;
+        match self.env.dispatch_state.command_runtime.feed(key, &registry) {
+            CommandShortcutResult::Pending => {
+                self.env.dispatch_state.pending_command_prefix = Some(key);
+                true
+            }
+            CommandShortcutResult::Matched(id) => {
+                registry.execute(id);
+                true
+            }
+            CommandShortcutResult::Mismatch | CommandShortcutResult::None => {
+                self.env.dispatch_state.command_runtime.reset();
+                false
+            }
         }
-        false
     }
 
     fn dispatch_framework(&mut self, key: KeyEvent) -> FrameworkDispatch {
@@ -500,7 +519,7 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
         if matches!(
             self.env.config.chord_mismatch_policy,
             ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.env.dispatch_state.pending_command_prefix.take()
+        ) && let Some(prefix) = self.env.dispatch_state.take_mismatched_prefix()
         {
             self.forward_terminal_key(prefix);
         }

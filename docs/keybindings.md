@@ -249,6 +249,9 @@ Native and web builds parse and match the same shortcuts. Within a step, use `-`
 
 - **`KeyBinding::matches_sequence(&[KeyEvent])`** - true when the slice length equals the binding’s step count and each event matches the corresponding step (same normalization as the keymap: legacy raw ctrl characters, BackTab, etc.).
 - **`KeyBinding::is_chord()`** / **`step_count()`** - inspect parsed chords.
+- **`KeyBinding::prefix(n)`** / **`starts_with(&prefix)`** - the first `n` steps of a chord, and
+  whether a binding begins with another. A which-key panel lists the commands whose shortcuts start
+  with [`Context::command_chord_prefix`](components.md#deferring-chord-chrome).
 - There is **no** `KeyBinding::matches(&KeyEvent)` on a single event; use `matches_sequence(&[key])` for a one-step binding, or **`ChordMatcher`** (below) when several keys must be accumulated.
 
 ### `ChordMatcher` (stateful chords)
@@ -259,7 +262,9 @@ Native and web builds parse and match the same shortcuts. Within a step, use `-`
 - **`ChordResult::Pending`** - prefix of at least one chord; more keys needed.
 - **`ChordResult::None`** - no match (after reset behavior for failed continuations).
 
-If one key is both a full single-step binding and a prefix of a longer chord, the matcher stays **pending** until the next key disambiguates.
+`feed` retries a key that continues no pending chord as the start of a new one. `continue_chord(&KeyEvent)` only continues: a key that continues nothing returns `None` and resets the matcher, so the caller can send it elsewhere, such as to a focused widget. App command chords work this way, so a mismatching key goes through the [`ChordMismatchPolicy`](enums.md#chordmismatchpolicy) and never opens an unrelated chord.
+
+If one key is both a full single-step binding and a prefix of a longer chord, the matcher stays **pending** until the next key disambiguates. `pending_prefix()` returns the keys accepted so far while it is pending.
 
 Re-exported from the crate root (`tui_lipan::{ChordMatcher, ChordResult}`) and `tui_lipan::input`.
 

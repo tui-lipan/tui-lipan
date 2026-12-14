@@ -366,7 +366,7 @@ Non-terminal focus ordering between widgets and app command shortcuts.
 
 | Variant | Behavior |
 |---------|----------|
-| `WidgetFirst` **(default)** | Focused widget and bubble run before app command shortcuts |
+| `WidgetFirst` **(default)** | Focused widget and bubble run before app command shortcuts, which may then start a command chord |
 | `AppCommandsFirst` | App command shortcuts run before focused widget handlers (command chords still first) |
 
 ### `TerminalKeyPolicy`
@@ -377,7 +377,7 @@ Terminal-focused key ordering. See [`widgets/terminal.md`](widgets/terminal.md).
 |---------|---------|
 | `FrameworkFirst` **(default)** | Framework shortcuts before terminal passthrough |
 | `AppCommandsThenTerminal` | Mux-style: terminal copy/paste preflight, then app commands, then PTY |
-| `TerminalFirst` | Terminal forwarding before app commands |
+| `TerminalFirst` | Terminal forwarding before app commands; a command chord sees only keys the terminal declines, under the usual `ChordMismatchPolicy`, and a key the terminal takes ends the chord |
 | `TerminalOnly` | No app command or framework fallback while terminal is focused |
 
 ### `CommandConflictPolicy`
@@ -1437,7 +1437,7 @@ Public shortcut binding types from `tui_lipan::input`. Parsing: **whitespace** =
 |------|-------------|
 | `KeyBinding` | One shortcut or chord (`FromStr`, `Display`, `from_key_event`, `matches_sequence`, `conflicts_with`, `is_chord`, `step_count`, `label`, `to_source`, `canonical`, `canonical_lowercase`) |
 | `KeyBindings` | Comma-separated alternatives (`FromStr`, `Display`, `label`, `to_source`, `canonical_lowercase`, `iter`, `primary`, `is_empty`, `len`) |
-| `ChordMatcher<T>` | Stateful incremental matcher for chords (`feed`, `reset`, `is_pending`) |
+| `ChordMatcher<T>` | Stateful incremental matcher for chords (`feed`, `continue_chord`, `reset`, `is_pending`) |
 | `ChordResult<T>` | `None` / `Pending` / `Matched` from `ChordMatcher::feed` |
 | `KeyBindingParseError` | Parse error type for invalid binding strings |
 

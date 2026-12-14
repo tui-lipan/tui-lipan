@@ -38,12 +38,7 @@ pub(crate) struct LayeredKeyEventResult {
 impl<C: Component> AppRunner<C> {
     pub(crate) fn reset_command_chord(&mut self) -> bool {
         self.key_dispatch_state.reset_command_chord();
-        self.core
-            .ctx
-            .env()
-            .command_chord_pending_since
-            .replace(None)
-            .is_some()
+        self.core.ctx.env().set_command_chord(None, false)
     }
 
     #[cfg(test)]
@@ -471,12 +466,14 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
             result.layout_dirty = matches!(level, DirtyLevel::LayoutOnly | DirtyLevel::Full);
         }
 
-        let command_chord_pending = self.key_dispatch_state.command_runtime.is_pending();
+        let runtime = &mut self.key_dispatch_state.command_runtime;
+        let started = runtime.take_started();
+        let command_chord_prefix = runtime.pending_prefix();
         if self
             .core
             .ctx
             .env()
-            .set_command_chord_pending(command_chord_pending)
+            .set_command_chord(command_chord_prefix, started)
         {
             result.dirty = true;
             // Chord chrome (PREFIX badge) changed. A terminal-forward `DirtyLevel::None` would
@@ -564,7 +561,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
         if matches!(
             self.key_dispatch_config.chord_mismatch_policy,
             ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.key_dispatch_state.pending_command_prefix.take()
+        ) && let Some(prefix) = self.key_dispatch_state.take_mismatched_prefix()
         {
             let prefix_bubble =
                 self.core
@@ -579,16 +576,30 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
     }
 
     fn dispatch_command(&mut self, key: KeyEvent) -> bool {
-        let matches = self
-            .command_registry
-            .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
-        if let Some(id) = matches.into_iter().next() {
-            self.key_dispatch_state.held_shortcut =
-                self.command_registry
-                    .run_shortcut(id, key, key.kind == KeyEventKind::Repeat);
-            return true;
+        // This key can run a single-key command or start a chord, including under `WidgetFirst`
+        // once the focused widget and bubbling handlers have declined it. A chord pending before
+        // it was continued or abandoned already, or, under `TerminalFirst`, continues here once
+        // the terminal declines the key; a key the terminal takes ends that chord.
+        match self
+            .key_dispatch_state
+            .command_runtime
+            .feed(key, &self.command_registry)
+        {
+            CommandShortcutResult::Pending => {
+                self.key_dispatch_state.pending_command_prefix = Some(key);
+                true
+            }
+            CommandShortcutResult::Matched(id) => {
+                self.key_dispatch_state.held_shortcut =
+                    self.command_registry
+                        .run_shortcut(id, key, key.kind == KeyEventKind::Repeat);
+                true
+            }
+            CommandShortcutResult::Mismatch | CommandShortcutResult::None => {
+                self.key_dispatch_state.command_runtime.reset();
+                false
+            }
         }
-        false
     }
 
     fn dispatch_framework(&mut self, key: KeyEvent) -> FrameworkDispatch {
@@ -749,7 +760,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
         if matches!(
             self.key_dispatch_config.chord_mismatch_policy,
             ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.key_dispatch_state.pending_command_prefix.take()
+        ) && let Some(prefix) = self.key_dispatch_state.take_mismatched_prefix()
         {
             self.forward_terminal_key(prefix);
         }

@@ -88,6 +88,21 @@ impl KeyBinding {
         self.steps.iter().map(KeyStep::key_event).collect()
     }
 
+    /// The first `steps` keys of this binding, or `None` when `steps` is zero or longer than it.
+    ///
+    /// `ctrl+x g c` has the prefixes `ctrl+x` and `ctrl+x g`.
+    pub fn prefix(&self, steps: usize) -> Option<KeyBinding> {
+        (1..=self.steps.len())
+            .contains(&steps)
+            .then(|| Self::from_steps(self.steps[..steps].to_vec()))
+    }
+
+    /// Returns true when this binding begins with every step of `prefix`, including when the two
+    /// are equal.
+    pub fn starts_with(&self, prefix: &KeyBinding) -> bool {
+        self.steps.starts_with(&prefix.steps)
+    }
+
     /// Returns true when one binding would fire before the other could finish: the two are equal,
     /// or one's steps are a prefix of the other's (`ctrl+x` and `ctrl+x b`).
     ///
@@ -390,6 +405,12 @@ pub enum ChordResult<T> {
     Pending,
 }
 
+/// How a key advanced the pending chords of a [`ChordMatcher`].
+enum Continued {
+    Pending,
+    Matched(usize),
+}
+
 /// Stateful matcher for key chord sequences.
 ///
 /// Tracks partial matches across multiple key events, allowing multi-key
@@ -439,33 +460,54 @@ impl<T> ChordMatcher<T> {
         if self.pending.is_empty() {
             return self.try_fresh(step);
         }
+        match self.continue_step(step) {
+            Some(Continued::Matched(idx)) => ChordResult::Matched(&self.entries[idx].1),
+            Some(Continued::Pending) => ChordResult::Pending,
+            // Nothing continued: try this key as a fresh start.
+            None => self.try_fresh(step),
+        }
+    }
 
-        // Try to continue pending chords.
+    /// Feeds a key that may only continue the pending chord, never start a new one.
+    ///
+    /// Returns [`ChordResult::None`] and resets the matcher when the key continues no pending
+    /// chord, or when none is pending. Use it when a mismatching key must go elsewhere, such as
+    /// to a focused widget, instead of opening an unrelated chord.
+    pub fn continue_chord(&mut self, key: &KeyEvent) -> ChordResult<&T> {
+        match self.continue_step(KeyStep::from_event(*key)) {
+            Some(Continued::Matched(idx)) => ChordResult::Matched(&self.entries[idx].1),
+            Some(Continued::Pending) => ChordResult::Pending,
+            None => ChordResult::None,
+        }
+    }
+
+    /// Advances the pending chords by one step. Returns `None`, with nothing left pending, when
+    /// the step continues none of them.
+    fn continue_step(&mut self, step: KeyStep) -> Option<Continued> {
         let mut new_pending = Vec::new();
         for &(entry_idx, steps_matched) in &self.pending {
             let (binding, _) = &self.entries[entry_idx];
             if binding.steps.get(steps_matched) == Some(&step) {
                 if steps_matched + 1 == binding.step_count() {
                     self.pending.clear();
-                    return ChordResult::Matched(&self.entries[entry_idx].1);
+                    return Some(Continued::Matched(entry_idx));
                 }
                 new_pending.push((entry_idx, steps_matched + 1));
             }
         }
-
-        if !new_pending.is_empty() {
-            self.pending = new_pending;
-            return ChordResult::Pending;
-        }
-
-        // Nothing continued - reset and try this key as a fresh start.
-        self.pending.clear();
-        self.try_fresh(step)
+        self.pending = new_pending;
+        (!self.pending.is_empty()).then_some(Continued::Pending)
     }
 
     /// Returns true if the matcher is waiting for more keys to complete a chord.
     pub fn is_pending(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    /// The keys accepted so far while a chord is pending, or `None` when none is.
+    pub fn pending_prefix(&self) -> Option<KeyBinding> {
+        let &(entry_idx, steps_matched) = self.pending.first()?;
+        self.entries[entry_idx].0.prefix(steps_matched)
     }
 
     /// Resets the matcher, discarding any partial chord state.
@@ -504,6 +546,24 @@ impl<T> ChordMatcher<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continue_chord_never_starts_another_chord() {
+        let mut matcher = ChordMatcher::new(vec![
+            (KeyBinding::from_str("ctrl+g b").unwrap(), "branch"),
+            (KeyBinding::from_str("a b").unwrap(), "typed"),
+        ]);
+        let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyMods::CTRL);
+        let a = KeyEvent::new(KeyCode::Char('a'), KeyMods::NONE);
+        let b = KeyEvent::new(KeyCode::Char('b'), KeyMods::NONE);
+
+        assert_eq!(matcher.continue_chord(&a), ChordResult::None);
+        assert_eq!(matcher.feed(&ctrl_g), ChordResult::Pending);
+        assert_eq!(matcher.continue_chord(&a), ChordResult::None);
+        assert!(!matcher.is_pending());
+        assert_eq!(matcher.feed(&ctrl_g), ChordResult::Pending);
+        assert_eq!(matcher.continue_chord(&b), ChordResult::Matched(&"branch"));
+    }
 
     #[test]
     fn normalizes_super_aliases() {

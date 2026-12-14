@@ -452,9 +452,13 @@ pub(crate) struct RuntimeEnv {
     /// (a which-key panel, a hint bar) until the chord has been held for a while, instead of
     /// flashing it on every chord the user completes from muscle memory.
     pub command_chord_pending_since: Rc<std::cell::Cell<Option<Instant>>>,
+    /// The keys of the pending command chord accepted so far, or `None` when none is pending.
+    pub command_chord_prefix: Rc<RefCell<Option<crate::input::KeyBinding>>>,
     /// How long a chord must stay pending before [`Context::command_chord_revealed`] reports it.
     /// Zero (the default) reveals immediately.
     pub command_chord_reveal_delay: Rc<std::cell::Cell<Duration>>,
+    /// The app asked to end the pending command chord; the runner does so after the update.
+    pub command_chord_cancel: Rc<std::cell::Cell<bool>>,
     /// When a delayed [`crate::widgets::Tooltip`] last closed in each warm-up group (`None` is the
     /// default group), so the next one in that group can skip its delay.
     pub tooltip_closed_at: Rc<RefCell<FxHashMap<Option<Arc<str>>, Instant>>>,
@@ -493,14 +497,27 @@ pub(crate) struct RuntimeEnv {
 }
 
 impl RuntimeEnv {
-    /// Record whether a command chord is pending, stamping the start instant on the rising edge.
+    /// Record the pending command chord's keys so far, stamping the start instant when a chord
+    /// starts. `None` means no chord is pending; `started` says the chord was started by the
+    /// key just dispatched, even when it replaced another chord in the same dispatch.
     ///
     /// Returns whether the state changed, which is what tells the caller that chord chrome needs a
-    /// redraw. Re-asserting the same state keeps the original instant, so a chord that advances
-    /// through several steps is timed from the first one.
-    pub(crate) fn set_command_chord_pending(&self, pending: bool) -> bool {
-        if self.command_chord_pending_since.get().is_some() == pending {
-            return false;
+    /// redraw: entering, leaving or restarting a chord, or advancing it by a step. Advancing keeps
+    /// the original instant, so a chord that runs through several steps is timed from the first
+    /// one.
+    pub(crate) fn set_command_chord(
+        &self,
+        prefix: Option<crate::input::KeyBinding>,
+        started: bool,
+    ) -> bool {
+        let pending = prefix.is_some();
+        let prefix_changed = *self.command_chord_prefix.borrow() != prefix;
+        if prefix_changed {
+            self.command_chord_prefix.replace(prefix);
+        }
+        let was_pending = self.command_chord_pending_since.get().is_some();
+        if was_pending == pending && !(pending && started) {
+            return prefix_changed;
         }
         self.command_chord_pending_since
             .set(pending.then(|| self.now()));

@@ -382,7 +382,9 @@ Under the default `KeyDispatchPolicy::WidgetFirst`, non-terminal dispatch is:
 2. `TextArea` Tab/Shift+Tab insertion opportunity.
 3. Focused widget.
 4. Bubbling component `on_key` handlers.
-5. App command shortcuts.
+5. App command shortcuts. A key the widget and handlers declined may also start a command chord
+   here, so a leader such as `Ctrl+X` works while an editor has focus as long as the editor does
+   not use the key itself.
 6. Framework actions such as overlay dismissal and focus traversal.
 7. A single opted-in ambient `ScrollView` for PageUp/PageDown.
 

@@ -47,9 +47,20 @@ fn chord_matcher_and_rejected_bindings() {
     assert_eq!(chord.key_events(), Ok(vec![ctrl_x, ctrl_del]));
     assert_eq!(chord.to_source(), "ctrl-x ctrl-delete");
 
+    let ctrl_x_binding = KeyBinding::from_str("ctrl-x").unwrap();
+    assert_eq!(chord.prefix(1), Some(ctrl_x_binding.clone()));
+    assert_eq!(chord.prefix(2), Some(chord.clone()));
+    assert_eq!(chord.prefix(0), None);
+    assert_eq!(chord.prefix(3), None);
+    assert!(chord.starts_with(&ctrl_x_binding) && chord.starts_with(&chord));
+    assert!(!ctrl_x_binding.starts_with(&chord));
+
     let mut matcher = ChordMatcher::new(vec![(chord, "del")]);
+    assert_eq!(matcher.pending_prefix(), None);
     assert_eq!(matcher.feed(&ctrl_x), ChordResult::Pending);
+    assert_eq!(matcher.pending_prefix(), Some(ctrl_x_binding));
     assert_eq!(matcher.feed(&ctrl_del), ChordResult::Matched(&"del"));
+    assert_eq!(matcher.pending_prefix(), None);
 
     let backtab = KeyBinding::from_str("ctrl-shift-tab").unwrap();
     assert!(!backtab.matches_sequence(&[KeyEvent::new(KeyCode::Tab, KeyMods::CTRL)]));
