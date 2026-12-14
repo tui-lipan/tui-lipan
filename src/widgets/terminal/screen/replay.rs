@@ -274,15 +274,16 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
     let history = engine.history_size();
     let modes = engine.replay_grapheme_modes();
     let tabs = state.as_ref().map(|s| s.tabs.as_slice());
-    let mut origin = 0;
+    let mut origin = None;
     let place = |writer: &mut W,
                  point: super::engine::GridPoint,
                  pending: bool,
-                 origin: usize,
+                 origin: Option<usize>,
                  pen: &CursorTemplate<E::Link>| {
         let y = (point.line.max(0) as usize).min(rows as usize - 1);
         let x = point.column.min(cols as usize - 1);
-        let row = y.saturating_sub(origin) + 1;
+        let top = origin.unwrap_or(0);
+        let row = y.saturating_sub(top) + 1;
         let mut placed = false;
         if pending {
             let line = engine.row(history + y);
@@ -302,7 +303,7 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
                     if write_pending(
                         writer,
                         line.cells(),
-                        other - origin + 1,
+                        other - top + 1,
                         x,
                         modes,
                         tabs,
@@ -331,13 +332,24 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
         }
         if !placed {
             write!(writer, "\x1b[{row};{}H", x + 1)?;
+            if pending && modes.is_some() {
+                // A tab or wrap spacer can leave no safe glyph to redraw.
+                // Keep CUP for receivers that ignore DECRSPS. Sflag bit 3
+                // restores the deferred advance, bit 0 preserves DECOM.
+                let flags = if origin.is_some() { 'I' } else { 'H' };
+                write!(
+                    writer,
+                    "\x1bP1$t{row};{};1;@;@;{flags};0;2;@;BBBB\x1b\\",
+                    x + 1
+                )?;
+            }
         }
         ReplayStyle::of_template(pen).write_sgr(writer)?;
         write_replay_hyperlink(writer, pen.hyperlink.as_ref())
     };
 
     if let Some(saved) = state.as_ref().and_then(|s| s.saved.as_ref()) {
-        place(writer, saved.point, saved.pending_wrap, 0, &saved.pen)?;
+        place(writer, saved.point, saved.pending_wrap, None, &saved.pen)?;
         writer.write_all(b"\x1b7")?;
     }
     // Avoid restricting or shifting the alternate grid during its repaint.
@@ -350,7 +362,7 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
         // that case DECOM would clamp CUP onto a different row.
         if s.origin && s.margins.contains(&(engine.cursor().line.max(0) as usize)) {
             write_dec_mode(writer, 6, true)?;
-            origin = s.margins.start;
+            origin = Some(s.margins.start);
         }
     }
     place(
@@ -1144,12 +1156,12 @@ mod tests {
 
     #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
-    fn native_replay_residual_pending_limits_preserve_cells_and_padding() {
+    fn native_replay_restores_pending_advance_without_overwriting_tabs_or_padding() {
         use super::super::{TerminalEngineKind, TerminalScreen};
 
         // 1-row grid ending in HT with pending advance restored via DECRC.
         let mut ht = TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 4, 8);
-        ht.process_bytes(b"abcd\x1b7\x1b[1;1Habc\t\x1b8");
+        ht.process_bytes(b"abc \x1b7\x1b[C\t\x1b8");
         let mut ht_restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 4, 8);
         ht_restored.process_bytes(&ht.export_replay_bytes());
         assert_eq!(ht_restored.text_lines(0, 1), ht.text_lines(0, 1));
@@ -1157,6 +1169,11 @@ mod tests {
             ht_restored.render_snapshot().color_lines,
             ht.render_snapshot().color_lines
         );
+
+        for s in [&mut ht, &mut ht_restored] {
+            s.process_bytes(b"X");
+            assert_eq!(s.text_lines(0, 2), ["abc\t", "X"]);
+        }
 
         // 2-col 1-row grid starting with a widened narrow base after a leading wide spacer.
         let mut spacer = TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 2, 8);
@@ -1167,12 +1184,47 @@ mod tests {
             spacer_restored.text_lines(0, spacer_restored.total_text_lines()),
             spacer.text_lines(0, spacer.total_text_lines())
         );
+        for s in [&mut spacer, &mut spacer_restored] {
+            s.process_bytes(b"X");
+            assert_eq!(s.text_lines(0, 3), ["a", "❤\u{fe0f}", "X"]);
+        }
         spacer.resize(1, 4);
         spacer_restored.resize(1, 4);
         assert_eq!(
             spacer_restored.text_lines(0, spacer_restored.total_text_lines()),
             spacer.text_lines(0, spacer.total_text_lines())
         );
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn cursor_report_restore_requires_a_complete_supported_record() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 4, 8);
+        let valid = b"\x1bP1$t1;4;1;@;@;I;0;2;@;BBBB\x1b\\";
+        for cut in 0..=valid.len() {
+            let mut s = new();
+            s.process_bytes(b"\x1b[2;4r");
+            s.process_bytes(&valid[..cut]);
+            s.process_bytes(&valid[cut..]);
+            s.process_bytes(b"X");
+            assert_eq!(s.text_lines(0, 4), ["", "    ", "X", ""]);
+            assert!(s.drain_responses().is_empty());
+        }
+        for bad in [
+            "1$t1;4;1;@;@;H;0;2;@;BBBB\x18",
+            "1$t2;4;1;@;@;H;0;2;@;BBBB\x1a",
+            "1;2$t1;4;1;@;@;H;0;2;@;BBBB",
+            "1$t1;4;1;@;@;Z;0;2;@;BBBB",
+            "1$t+1;4;1;@;@;H;0;2;@;BBBB",
+            "1$t1;0;1;@;@;H;0;2;@;BBBB",
+            "1$t00000000000001;4;1;@;@;H;0;2;@;BBBB",
+        ] {
+            let mut s = new();
+            s.process_bytes(format!("a\x1bP{bad}\x1b\\X").as_bytes());
+            assert_eq!(s.text_lines(0, 1), ["aX"], "{bad:?}");
+        }
     }
 
     #[test]

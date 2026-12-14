@@ -218,10 +218,10 @@ across producers. Check exact replay bytes when comparing different
 input partitions on the same engine. Native restores custom tab stops,
 pending advances after backtab (using a temporary tab stop when needed),
 and pending advances on rows ending in safe-to-redraw width-changing or
-wide grapheme clusters, including on one-row grids. A row ending in
-`HT` or `LEADING_WIDE_CHAR_SPACER`, a non-VS15 narrowed glyph at the
-right margin, or a two-column row starting with a widened narrow-base
-cluster immediately after a `LEADING_WIDE_CHAR_SPACER` wrap may still
-have no safe glyph to redraw when no safe adjacent row inside the
-scrolling region exists. Preserve the cells and wrap padding in those
-cases and report that pending advance as a remaining limitation.
+wide grapheme clusters, including on one-row grids.
+If no safe row can be redrawn, Native sends a cursor position followed
+by a bounded [DECRSPS cursor restore](https://vt100.net/docs/vt510-rm/DECRSPS.html).
+This preserves a deferred advance without overwriting a tab or clearing
+padding before a width-changing glyph. Test the first subsequent print,
+including on a one-row screen. Receivers that ignore the DEC restore
+retain the position but may lose the deferred advance.
