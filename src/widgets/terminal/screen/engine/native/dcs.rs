@@ -1,4 +1,4 @@
-//! Bounded DCS query dispatch (`DECRQSS` and static allowlisted `XTGETTCAP`).
+//! Bounded DCS queries and DEC cursor restoration.
 //!
 //! `vte` invokes [`Perform::unhook`] for `CAN`, `SUB`, `ESC`, and `0x9C` alike, so a
 //! completed payload waits in [`DcsPhase::PendingSt`] until 7-bit `ST` (`ESC \`) arrives.
@@ -24,6 +24,7 @@ enum DcsKind {
     #[default]
     Ignore,
     Decrqss,
+    Decrsps,
     Xtgettcap,
 }
 
@@ -66,14 +67,15 @@ impl DcsState {
     pub(super) fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {
         self.len = 0;
         self.overflow = false;
-        if ignore || !control::no_params(params) {
+        if ignore {
             self.phase = DcsPhase::Idle;
             self.kind = DcsKind::Ignore;
             return;
         }
         self.kind = match (inter, action) {
-            (b"$", 'q') => DcsKind::Decrqss,
-            (b"+", 'q') => DcsKind::Xtgettcap,
+            (b"$", 'q') if control::no_params(params) => DcsKind::Decrqss,
+            (b"+", 'q') if control::no_params(params) => DcsKind::Xtgettcap,
+            (b"$", 't') if params.iter().eq([&[1][..]]) => DcsKind::Decrsps,
             _ => DcsKind::Ignore,
         };
         self.phase = if self.kind == DcsKind::Ignore {
@@ -89,8 +91,13 @@ impl DcsState {
         }
         match self.kind {
             DcsKind::Ignore => {}
-            DcsKind::Decrqss => {
-                if self.len >= MAX_DECRQSS_LEN {
+            DcsKind::Decrqss | DcsKind::Decrsps => {
+                let limit = if self.kind == DcsKind::Decrsps {
+                    32
+                } else {
+                    MAX_DECRQSS_LEN
+                };
+                if self.len >= limit {
                     self.overflow = true;
                     return;
                 }
@@ -115,6 +122,25 @@ impl DcsState {
     }
 }
 
+// VT510 DECRSPS, cursor information report (DECCIR). Accept page 1,
+// default rendition and protection, ASCII G sets, no single shifts.
+// Reject unsupported reports atomically, including malformed coordinates.
+fn cursor_report(bytes: &[u8]) -> Option<(usize, usize, u8)> {
+    fn index(s: &str) -> Option<usize> {
+        if !s.as_bytes().iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        Some(usize::from(s.parse::<u16>().ok()?.checked_sub(1)?))
+    }
+    let (row, rest) = str::from_utf8(bytes).ok()?.split_once(';')?;
+    let (col, rest) = rest.split_once(';')?;
+    let flags = rest.strip_prefix("1;@;@;")?.strip_suffix(";0;2;@;BBBB")?;
+    let &[flag @ (b'@' | b'A' | b'H' | b'I')] = flags.as_bytes() else {
+        return None;
+    };
+    Some((index(row)?, index(col)?, flag))
+}
+
 impl State {
     pub(super) fn dispatch_dcs_st(&mut self, observer: &mut impl EngineObserver) {
         if self.dcs.phase != DcsPhase::PendingSt {
@@ -132,6 +158,16 @@ impl State {
         }
         match kind {
             DcsKind::Ignore => {}
+            DcsKind::Decrsps => {
+                if let Some((y, x, flags)) = cursor_report(&self.dcs.buf[..len]) {
+                    self.origin = flags & 1 != 0;
+                    self.position(y, x);
+                    self.screen.grid.pending_wrap = flags & 8 != 0;
+                    self.screen.pen.flags = 0;
+                    self.screen.charsets = [false; 4];
+                    self.screen.charset = 0;
+                }
+            }
             DcsKind::Decrqss => {
                 let selector = &self.dcs.buf[..len];
                 let reply = match selector {

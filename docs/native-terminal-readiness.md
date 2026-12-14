@@ -215,8 +215,13 @@ The [DEC saved cursor](https://vt100.net/docs/vt510-rm/DECSC.html) and
 [cursor restore](https://vt100.net/docs/vt510-rm/DECRC.html) can have
 different positions and pens. Compare the state restored by a replay
 across producers. Check exact replay bytes when comparing different
-input partitions on the same engine. Native can restore a pending
-advance by printing a margin glyph again. A custom backtab target or a
-one-row grid ending in a width-changing cluster may have no safe glyph
-to redraw. Preserve the cells and report that pending advance as a
-remaining limitation.
+input partitions on the same engine. Native restores custom tab stops,
+pending advances after backtab (using a temporary tab stop when needed),
+and pending advances on rows ending in safe-to-redraw width-changing or
+wide grapheme clusters, including on one-row grids.
+If no safe row can be redrawn, Native sends a cursor position followed
+by a bounded [DECRSPS cursor restore](https://vt100.net/docs/vt510-rm/DECRSPS.html).
+This preserves a deferred advance without overwriting a tab or clearing
+padding before a width-changing glyph. Test the first subsequent print,
+including on a one-row screen. Receivers that ignore the DEC restore
+retain the position but may lose the deferred advance.

@@ -324,6 +324,7 @@ pub(super) struct ReplayState<L> {
     pub(super) newline: bool,
     pub(super) origin: bool,
     pub(super) margins: std::ops::Range<usize>,
+    pub(super) tabs: Vec<bool>,
 }
 
 pub(super) struct ReplayPosition<L> {
