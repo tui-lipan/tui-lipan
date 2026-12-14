@@ -375,6 +375,7 @@ where
             terminal_presentation_observers: Rc::default(),
             copy_feedback_request,
             command_chord_pending_since,
+            command_chord_prefix: Rc::default(),
             command_chord_reveal_delay,
             tooltip_closed_at: Rc::default(),
             tooltip_fading: Rc::default(),

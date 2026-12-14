@@ -88,6 +88,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             terminal_presentation_observers: Rc::default(),
             copy_feedback_request: Rc::new(RefCell::new(Vec::new())),
             command_chord_pending_since: Rc::new(Cell::new(None)),
+            command_chord_prefix: Rc::default(),
             command_chord_reveal_delay: Rc::new(Cell::new(std::time::Duration::ZERO)),
             tooltip_closed_at: Rc::default(),
             tooltip_fading: Rc::default(),

@@ -180,6 +180,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.is_inline()` | Whether running in inline mode |
 | `ctx.command_chord_pending()` | Whether an app command chord is currently pending completion (e.g., after a leader prefix key). Entering or leaving pending always dirties a frame so chrome like a PREFIX badge updates even when the completing/mismatch key is forwarded to a focused terminal with no paint of its own. |
 | `ctx.command_chord_pending_since()` | When the pending chord started, or `None` when none is pending |
+| `ctx.command_chord_prefix()` | The keys of the pending chord accepted so far (`Ctrl+X g` of `Ctrl+X g c`), or `None`; a frame is dirtied whenever it changes |
 | `ctx.command_chord_revealed()` | Whether the pending chord has been held for at least [`App::command_chord_reveal_delay`](#deferring-chord-chrome); the signal for a which-key panel |
 | `ctx.set_command_chord_reveal_delay(d)` | Retime the reveal delay at runtime (config reload) |
 | `ctx.cursor_trail()` | The [`App::cursor_trail`](quick-start.md#app-configuration) in effect, or `None` |
@@ -288,6 +289,11 @@ fn view(&self, ctx: &Context<Self>) -> Element {
     root.into()
 }
 ```
+
+To list what can follow, read `ctx.command_chord_prefix()` and show the commands whose shortcuts
+[`start_with`](keybindings.md#matching) it, grouping the next step for nested chords. The prefix
+changes with every accepted step and each change redraws, so the panel follows the chord without
+a timer.
 
 The runtime schedules the frame at which the delay elapses, so the view needs no timer: a chord
 completed or cancelled first simply never reveals. Keep using `ctx.command_chord_pending()` for

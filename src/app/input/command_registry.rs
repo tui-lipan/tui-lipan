@@ -580,6 +580,10 @@ impl CommandShortcutRuntime {
     pub(crate) fn is_pending(&self) -> bool {
         self.matcher.is_pending()
     }
+
+    pub(crate) fn pending_prefix(&self) -> Option<KeyBinding> {
+        self.matcher.pending_prefix()
+    }
 }
 
 #[cfg(test)]

@@ -350,14 +350,22 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
     }
 
     fn dispatch_command(&mut self, key: KeyEvent) -> bool {
+        // As in the runner: run a single-key command or start a chord.
         let registry = self.env.command_registry.clone();
-        let matches =
-            registry.matching_enabled_shortcuts(key, self.env.config.command_conflict_policy);
-        if let Some(id) = matches.into_iter().next() {
-            registry.execute(id);
-            return true;
+        match self.env.dispatch_state.command_runtime.feed(key, &registry) {
+            CommandShortcutResult::Pending => {
+                self.env.dispatch_state.pending_command_prefix = Some(key);
+                true
+            }
+            CommandShortcutResult::Matched(id) => {
+                registry.execute(id);
+                true
+            }
+            CommandShortcutResult::Mismatch | CommandShortcutResult::None => {
+                self.env.dispatch_state.command_runtime.reset();
+                false
+            }
         }
-        false
     }
 
     fn dispatch_framework(&mut self, key: KeyEvent) -> FrameworkDispatch {

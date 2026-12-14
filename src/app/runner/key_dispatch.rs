@@ -38,12 +38,7 @@ pub(crate) struct LayeredKeyEventResult {
 impl<C: Component> AppRunner<C> {
     pub(crate) fn reset_command_chord(&mut self) -> bool {
         self.key_dispatch_state.reset_command_chord();
-        self.core
-            .ctx
-            .env()
-            .command_chord_pending_since
-            .replace(None)
-            .is_some()
+        self.core.ctx.env().set_command_chord(None)
     }
 
     #[cfg(test)]
@@ -471,13 +466,8 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
             result.layout_dirty = matches!(level, DirtyLevel::LayoutOnly | DirtyLevel::Full);
         }
 
-        let command_chord_pending = self.key_dispatch_state.command_runtime.is_pending();
-        if self
-            .core
-            .ctx
-            .env()
-            .set_command_chord_pending(command_chord_pending)
-        {
+        let command_chord_prefix = self.key_dispatch_state.command_runtime.pending_prefix();
+        if self.core.ctx.env().set_command_chord(command_chord_prefix) {
             result.dirty = true;
             // Chord chrome (PREFIX badge) changed. A terminal-forward `DirtyLevel::None` would
             // otherwise win in the event loop over `mark_full` and leave the badge painted after
@@ -579,16 +569,29 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
     }
 
     fn dispatch_command(&mut self, key: KeyEvent) -> bool {
-        let matches = self
-            .command_registry
-            .matching_enabled_shortcuts(key, self.key_dispatch_config.command_conflict_policy);
-        if let Some(id) = matches.into_iter().next() {
-            self.key_dispatch_state.held_shortcut =
-                self.command_registry
-                    .run_shortcut(id, key, key.kind == KeyEventKind::Repeat);
-            return true;
+        // A chord pending before this key was already continued or abandoned, so this key can
+        // run a single-key command or start a chord, including under `WidgetFirst` once the
+        // focused widget and bubbling handlers have declined it.
+        match self
+            .key_dispatch_state
+            .command_runtime
+            .feed(key, &self.command_registry)
+        {
+            CommandShortcutResult::Pending => {
+                self.key_dispatch_state.pending_command_prefix = Some(key);
+                true
+            }
+            CommandShortcutResult::Matched(id) => {
+                self.key_dispatch_state.held_shortcut =
+                    self.command_registry
+                        .run_shortcut(id, key, key.kind == KeyEventKind::Repeat);
+                true
+            }
+            CommandShortcutResult::Mismatch | CommandShortcutResult::None => {
+                self.key_dispatch_state.command_runtime.reset();
+                false
+            }
         }
-        false
     }
 
     fn dispatch_framework(&mut self, key: KeyEvent) -> FrameworkDispatch {

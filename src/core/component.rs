@@ -1458,6 +1458,14 @@ impl<C: Component> Context<C> {
         self.env.command_chord_pending_since.get().is_some()
     }
 
+    /// The keys of the pending command chord accepted so far, or `None` when none is pending.
+    ///
+    /// After `ctrl+x g` of `ctrl+x g c` this is `ctrl+x g`. A which-key panel lists the
+    /// commands whose shortcuts [start with](crate::input::KeyBinding::starts_with) it.
+    pub fn command_chord_prefix(&self) -> Option<crate::input::KeyBinding> {
+        self.env.command_chord_prefix.borrow().clone()
+    }
+
     /// When the currently pending command chord started, or `None` when none is pending.
     pub fn command_chord_pending_since(&self) -> Option<Instant> {
         self.env.command_chord_pending_since.get()

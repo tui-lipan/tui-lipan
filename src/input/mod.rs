@@ -88,6 +88,21 @@ impl KeyBinding {
         self.steps.iter().map(KeyStep::key_event).collect()
     }
 
+    /// The first `steps` keys of this binding, or `None` when `steps` is zero or longer than it.
+    ///
+    /// `ctrl+x g c` has the prefixes `ctrl+x` and `ctrl+x g`.
+    pub fn prefix(&self, steps: usize) -> Option<KeyBinding> {
+        (1..=self.steps.len())
+            .contains(&steps)
+            .then(|| Self::from_steps(self.steps[..steps].to_vec()))
+    }
+
+    /// Returns true when this binding begins with every step of `prefix`, including when the two
+    /// are equal.
+    pub fn starts_with(&self, prefix: &KeyBinding) -> bool {
+        self.steps.starts_with(&prefix.steps)
+    }
+
     /// Returns true when one binding would fire before the other could finish: the two are equal,
     /// or one's steps are a prefix of the other's (`ctrl+x` and `ctrl+x b`).
     ///
@@ -466,6 +481,12 @@ impl<T> ChordMatcher<T> {
     /// Returns true if the matcher is waiting for more keys to complete a chord.
     pub fn is_pending(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    /// The keys accepted so far while a chord is pending, or `None` when none is.
+    pub fn pending_prefix(&self) -> Option<KeyBinding> {
+        let &(entry_idx, steps_matched) = self.pending.first()?;
+        self.entries[entry_idx].0.prefix(steps_matched)
     }
 
     /// Resets the matcher, discarding any partial chord state.

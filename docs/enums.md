@@ -366,7 +366,7 @@ Non-terminal focus ordering between widgets and app command shortcuts.
 
 | Variant | Behavior |
 |---------|----------|
-| `WidgetFirst` **(default)** | Focused widget and bubble run before app command shortcuts |
+| `WidgetFirst` **(default)** | Focused widget and bubble run before app command shortcuts, which may then start a command chord |
 | `AppCommandsFirst` | App command shortcuts run before focused widget handlers (command chords still first) |
 
 ### `TerminalKeyPolicy`
