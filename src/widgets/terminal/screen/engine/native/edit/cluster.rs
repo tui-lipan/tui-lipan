@@ -17,6 +17,36 @@ pub(super) fn breaks_after(cell: &Cell, c: char) -> bool {
     standalone(c) && standalone(cell.c) && cell.zerowidth().is_empty()
 }
 
+const CONTEXT: usize = 32;
+
+// GB9 attaches these marks to printable bases. Only skip remeasurement
+// when the width cannot change. VS15, and VS16 after a narrow base,
+// still need the full width and margin handling below.
+fn stable_mark(cell: &Cell, c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}')
+        || matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}')
+            && cell.c >= '\u{1f300}'
+            && cell.attrs().contains(CellAttrs::WIDE_CHAR)
+}
+
+// The base and its suffixes were all written by this same printable run.
+// For a wide pictograph after ZWJ, test GB11 on the original UTF-8.
+// Respect the same context limit as an extension split across reads.
+pub(super) fn joins_in_place(cell: &Cell, c: char, through: &str) -> bool {
+    let marks = cell.zerowidth();
+    if marks.len() > CONTEXT {
+        return false;
+    }
+    if stable_mark(cell, c) {
+        return true;
+    }
+    if marks.last() != Some(&'\u{200d}') || c.width() != Some(2) {
+        return false;
+    }
+    let len = through.len();
+    GraphemeCursor::new(len - c.len_utf8(), len, true).is_boundary(through, 0) == Ok(false)
+}
+
 impl State {
     pub(super) fn extend_cluster(&mut self, c: char, previous: Option<char>) -> bool {
         let grid = &self.screen.grid;
@@ -42,8 +72,18 @@ impl State {
 
         // Bound the lookback and stack space for arbitrarily long runs of
         // combining marks. The retention limit is applied separately in combine.
-        const CONTEXT: usize = 32;
         let marks = cell.zerowidth();
+        // A cell from a previous read may have been edited or reflowed.
+        // Confirm its stored width before applying the same GB9 shortcut.
+        if marks.is_empty()
+            && stable_mark(cell, c)
+            && standalone(cell.c)
+            && cell.c.width() == Some(1 + usize::from(wide))
+        {
+            self.combine(c, x);
+            return true;
+        }
+
         let mut bytes = [0; 4 * (CONTEXT + 2)];
         // A wide base at a non-wrapping margin was suppressed, or replaced
         // on a one-column grid. VS15 can still make it fit. Use the same
