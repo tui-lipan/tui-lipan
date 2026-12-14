@@ -72,10 +72,20 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         let cells = row.cells();
         let wrapline = row.wrapped();
         if wrapline && modes.is_some() {
-            if absolute + 1 == end && !pending_wrap && engine.screen_lines() >= 3 {
+            if absolute + 1 == end && engine.screen_lines() >= 3 {
                 // Below a scrolling region, wrapping on the last row
                 // returns to that same row. Recreate the flag before
                 // repainting the full row. DECSTBM homes the cursor.
+                if pending_wrap {
+                    // Commit the previous line before DECSTBM cancels its
+                    // deferred advance. Only a wide glyph recreates padding
+                    // if the previous line ended one column short.
+                    if prev_row_has_leading_spacer(engine, 0, absolute) {
+                        writer.write_all("界".as_bytes())?;
+                    } else {
+                        writer.write_all(b" ")?;
+                    }
+                }
                 let y = engine.screen_lines();
                 write!(
                     writer,
@@ -934,6 +944,19 @@ mod tests {
             assert!(screen.render_snapshot().wrapped_rows[3]);
             screen.process_bytes(b"X");
             assert_eq!(screen.text_lines(3, 4), [" Xc"]);
+        }
+
+        // Two consecutive soft wraps, the second below the margins.
+        for prefix in ["abcde", "ab中d"] {
+            let mut s = new();
+            s.process_bytes(format!("\x1b[3;1H{prefix}\x1b[2;3r\x1b[4;3Hfg").as_bytes());
+            let mut replay = new();
+            replay.process_bytes(&s.export_replay_bytes());
+            assert_eq!(&s.render_snapshot().wrapped_rows[2..], &[true, true]);
+            assert_eq!(s.capture_frame(), replay.capture_frame());
+            s.resize(4, 6);
+            replay.resize(4, 6);
+            assert_eq!(s.text_lines(0, 4), replay.text_lines(0, 4));
         }
     }
 
