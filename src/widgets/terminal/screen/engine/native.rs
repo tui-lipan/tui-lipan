@@ -664,7 +664,8 @@ impl TerminalEngine for NativeEngine {
     }
     fn plain_replay_row(&self, i: usize, out: &mut String) -> bool {
         self.state.screen.grid.push_saved_text(i, out, true)
-            && out.bytes().all(|b| (b' '..=b'~').contains(&b))
+            // HT carries positioning semantics and vte can print DEL.
+            && memchr::memchr2(b'\t', 0x7f, out.as_bytes()).is_none()
     }
     fn row_wrapped(&self, i: usize) -> bool {
         self.state.screen.grid.wrapped(i)

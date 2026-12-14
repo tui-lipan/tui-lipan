@@ -62,7 +62,11 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         // hyperlink or pending wrap still needs the ordinary cell path.
         if absolute < history && !pending_wrap && hyperlink.is_none() {
             plain.clear();
-            if engine.plain_replay_row(absolute, &mut plain) {
+            // In cluster mode even an unmarked Unicode glyph can
+            // require a mode switch after the preceding cell.
+            if engine.plain_replay_row(absolute, &mut plain)
+                && (clustered != Some(true) || plain.is_ascii())
+            {
                 plain.push_str("\r\n");
                 writer.write_all(plain.as_bytes())?;
                 continue;
@@ -724,6 +728,10 @@ mod tests {
         original
             .process_bytes(b"\x1b]8;;https://example.test/\x1b\\link\r\n\x1b]8;;\x1b\\plain\r\n");
         original.process_bytes(b"x\ty\r\n\r\n\x1b[34mblue\x1b[m\r\nend\r\n");
+        original.process_bytes(
+            "Zażółć\r\n東京 abc 漢字\r\n漢\t木\r\n\x1b[?2027h🇵🇱\r\n漢字\r\n🇺🇸\r\nend\r\n"
+                .as_bytes(),
+        );
         let bytes = original.export_replay_bytes();
         let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 100);
         restored.process_bytes(&bytes);
