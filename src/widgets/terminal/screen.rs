@@ -2652,6 +2652,154 @@ impl TerminalScreen {
         bytes
     }
 
+    /// Whether this screen is backed by the built-in Rust [`TerminalEngineKind::Native`] engine.
+    pub fn is_native_engine(&self) -> bool {
+        #[cfg(feature = "terminal-native")]
+        {
+            matches!(self.engine, Engine::Native(_))
+        }
+        #[cfg(not(feature = "terminal-native"))]
+        {
+            false
+        }
+    }
+
+    /// Write a viewport-only replay stream (omitting primary scrollback history).
+    ///
+    /// Returns `Ok(true)` if the viewport-only replay was written, or `Ok(false)` when scrollback
+    /// contains graphics placements that require a full replay stream.
+    pub fn write_viewport_replay_bytes<W: Write>(&mut self, writer: &mut W) -> io::Result<bool> {
+        #[cfg(feature = "terminal-core-images")]
+        {
+            if self.engine.history_size() > 0 && !self.graphics.placement_anchors().is_empty() {
+                return Ok(false);
+            }
+        }
+        let dirty = self.dirty;
+        let cache = self.cache.clone();
+        let cell_layout_rows = self.cell_layout_rows.clone();
+        let sequence = self.sequence;
+        let scrollback_offset = self.scrollback_offset;
+        let mouse_mode = self.mouse_mode;
+        let responses = self.drain_responses();
+
+        let was_alt = self.engine.alt_screen();
+        let result = self
+            .write_primary_replay_with_scrollback(writer, false)
+            .and_then(|()| {
+                if !was_alt {
+                    return Ok(());
+                }
+                writer.write_all(b"\x1b[?1049h\x1b[?7h")?;
+                self.semantic.pointer.write_stack(writer, true)?;
+                let replay = self.replay_context();
+                with_engine!(&self.engine, engine => {
+                    replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
+                    replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
+                    write_modes(engine, writer)
+                })
+            });
+
+        self.responses = responses;
+        self.dirty = dirty;
+        self.cache = cache;
+        self.cell_layout_rows = cell_layout_rows;
+        self.sequence = sequence;
+        self.scrollback_offset = scrollback_offset;
+        self.mouse_mode = mouse_mode;
+        result.map(|()| true)
+    }
+
+    /// Write the Native engine's retained primary scrollback history in compact binary form
+    /// (`TLNH` v1), preserving `Full`, `Packed`, and `Patch` records without VT re-encoding.
+    ///
+    /// Returns `Ok(false)` when this screen is not using the Native engine.
+    pub fn write_native_history_snapshot<W: Write>(&mut self, writer: &mut W) -> io::Result<bool> {
+        #[cfg(feature = "terminal-native")]
+        {
+            if let Engine::Native(engine) = &mut self.engine {
+                engine.write_history_snapshot(writer)?;
+                return Ok(true);
+            }
+        }
+        let _ = writer;
+        Ok(false)
+    }
+
+    /// Decode a `TLNH` v1 binary scrollback snapshot produced by
+    /// [`Self::write_native_history_snapshot`] and prepend it before any live rows that have
+    /// already scrolled into history. Returns the number of history lines prepended.
+    pub fn prepend_native_history_snapshot(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        #[cfg(feature = "terminal-native")]
+        {
+            if let Engine::Native(engine) = &mut self.engine {
+                let prepended = engine.prepend_history_snapshot(bytes)?;
+                self.scrollback_offset = self.engine.display_offset();
+                self.history_epoch = self.history_epoch.saturating_add(1);
+                self.dirty = true;
+                self.invalidate_presentation();
+                self.snapshot_damage.mark_full();
+                return Ok(prepended);
+            }
+        }
+        let _ = bytes;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "native history snapshot requires native terminal engine",
+        ))
+    }
+
+    /// Export changed live viewport rows, cursor, title, and modes from a Native screen as a
+    /// compact binary diff (`TLVD` v1). Returns `None` on non-Native engines.
+    pub fn export_native_viewport_diff(&mut self, full: bool) -> Option<Vec<u8>> {
+        let damage = self.take_damage();
+        #[cfg(feature = "terminal-native")]
+        {
+            if let Engine::Native(engine) = &mut self.engine {
+                return Some(engine.export_viewport_diff(full, damage));
+            }
+        }
+        let _ = (full, damage);
+        None
+    }
+
+    /// Apply a `TLVD` v1 live viewport diff produced by [`Self::export_native_viewport_diff`]
+    /// directly onto this Native screen without VT parsing.
+    pub fn apply_native_viewport_diff(&mut self, bytes: &[u8]) -> io::Result<TerminalMutation> {
+        #[cfg(feature = "terminal-native")]
+        {
+            if let Engine::Native(engine) = &mut self.engine {
+                let (damage, cursor_changed, title_changed, modes_changed) =
+                    engine.apply_viewport_diff(bytes)?;
+                let alt_screen = self.engine.alt_screen();
+                if self.alt_screen != alt_screen {
+                    self.history_epoch = self.history_epoch.saturating_add(1);
+                    self.alt_screen = alt_screen;
+                }
+                self.scrollback_offset = self.engine.display_offset();
+                self.mouse_mode = mouse_mode_from_modes(self.engine.modes());
+                self.dirty = true;
+                self.invalidate_presentation();
+                self.record_damage(&damage);
+                return Ok(TerminalMutation {
+                    cells: damage,
+                    graphics: super::damage::GraphicsDamage::None,
+                    cursor_changed,
+                    title_changed,
+                    modes_changed,
+                    semantic_changed: false,
+                    clipboard_events: false,
+                    responses: false,
+                });
+            }
+        }
+        let _ = bytes;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "native viewport diff requires native terminal engine",
+        ))
+    }
+
     /// Write the current terminal state as replayable bytes without first collecting the complete
     /// stream in memory.
     ///
@@ -3617,6 +3765,14 @@ impl TerminalScreen {
 
     /// Write the primary screen's replay, reading it even while the alternate screen is active.
     fn write_primary_replay<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.write_primary_replay_with_scrollback(writer, true)
+    }
+
+    fn write_primary_replay_with_scrollback<W: Write>(
+        &mut self,
+        writer: &mut W,
+        include_scrollback: bool,
+    ) -> io::Result<()> {
         let replay = ReplayContext {
             pointer: &self.semantic.pointer,
             #[cfg(feature = "terminal-core-images")]
@@ -3626,7 +3782,9 @@ impl TerminalScreen {
         };
         let visible = !self.engine.alt_screen();
         with_engine!(&mut self.engine, engine => {
-            engine.with_primary_screen(|engine| replay.write_primary_replay(engine, writer, visible))
+            engine.with_primary_screen(|engine| {
+                replay.write_primary_replay(engine, writer, visible, include_scrollback)
+            })
         })
     }
 }
@@ -3646,6 +3804,7 @@ impl ReplayContext<'_> {
         engine: &E,
         writer: &mut W,
         visible: bool,
+        include_scrollback: bool,
     ) -> io::Result<()> {
         writer.write_all(b"\x1bc")?;
         // RIS clears both pointer stacks. Seed the inactive stack before restoring primary
@@ -3655,7 +3814,12 @@ impl ReplayContext<'_> {
         writer.write_all(b"\x1b[?1049l")?;
         #[cfg(feature = "terminal-core-images")]
         self.graphics.write_replay_transmissions(writer)?;
-        self.write_active_grid_repaint(engine, writer, true, Some(false))?;
+        self.write_active_grid_repaint(
+            engine,
+            writer,
+            include_scrollback,
+            include_scrollback.then_some(false),
+        )?;
         replay::write_cursor(engine, writer, self.rows, self.cols, visible)?;
         write_title(engine, writer)?;
         self.pointer.write_stack(writer, false)?;

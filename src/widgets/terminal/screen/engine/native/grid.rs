@@ -9,6 +9,7 @@ use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
 mod bulk;
 mod glyphs;
 mod reflow;
+mod snapshot;
 
 pub(super) struct Grid {
     pub(super) rows: usize,

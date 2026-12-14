@@ -64,6 +64,45 @@ impl Dictionary {
             .as_ref()
             .expect("only assigned codes are stored")
     }
+
+    pub(super) fn iter_slots(&self) -> impl Iterator<Item = (u8, &Cell)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| slot.as_ref().map(|g| (i as u8, &g.cell)))
+    }
+
+    pub(super) fn has_slot(&self, code: u8) -> bool {
+        code >= 128
+            && self
+                .slots
+                .get(usize::from(code - 128))
+                .is_some_and(Option::is_some)
+    }
+
+    pub(super) fn from_slots(entries: Vec<(u8, Cell)>) -> Self {
+        if entries.is_empty() {
+            return Self::default();
+        }
+        let mut slots: Vec<Option<Glyph>> = (0..128).map(|_| None).collect();
+        for (slot, cell) in entries {
+            let idx = usize::from(slot);
+            if idx < 128 {
+                let mut text = String::from(cell.c);
+                if let Some(style) = &cell.style {
+                    text.extend(&style.combining);
+                }
+                slots[idx] = Some(Glyph {
+                    clustered: replay::needs_clustering(&cell),
+                    simple: cell.zerowidth().last() != Some(&'\u{200d}')
+                        && (cell.flags != 0 || cell.c.width() != Some(2)),
+                    cell,
+                    text,
+                });
+            }
+        }
+        Self { slots }
+    }
 }
 
 impl Packed {
@@ -84,10 +123,23 @@ impl Packed {
         }
     }
 
-    fn codes(&self) -> &[u8] {
+    pub(super) fn codes(&self) -> &[u8] {
         match self {
             Self::Inline { codes, len } => &codes[..usize::from(*len)],
             Self::Heap(codes) => codes,
+        }
+    }
+
+    pub(super) fn from_codes(bytes: &[u8]) -> Self {
+        if bytes.len() <= INLINE {
+            let mut codes = [0u8; INLINE];
+            codes[..bytes.len()].copy_from_slice(bytes);
+            Self::Inline {
+                codes,
+                len: bytes.len() as u8,
+            }
+        } else {
+            Self::Heap(bytes.to_vec())
         }
     }
 

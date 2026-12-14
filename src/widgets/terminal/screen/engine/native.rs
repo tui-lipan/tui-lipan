@@ -353,6 +353,206 @@ pub(in super::super) struct NativeEngine {
 }
 
 impl NativeEngine {
+    pub(in super::super) fn write_history_snapshot<W: std::io::Write>(
+        &mut self,
+        writer: &mut W,
+    ) -> std::io::Result<()> {
+        self.with_primary_screen(|engine| engine.state.screen.grid.write_history_snapshot(writer))
+    }
+
+    pub(in super::super) fn prepend_history_snapshot(
+        &mut self,
+        bytes: &[u8],
+    ) -> std::io::Result<usize> {
+        let alt = self.state.alt();
+        if alt {
+            self.state.swap();
+        }
+        let result = self.state.screen.grid.prepend_history_snapshot(bytes);
+        if alt {
+            self.state.swap();
+        }
+        if result.is_ok() {
+            self.state.damage.mark_full();
+        }
+        result
+    }
+
+    pub(in super::super) fn export_viewport_diff(
+        &mut self,
+        full: bool,
+        damage: TerminalDamage,
+    ) -> Vec<u8> {
+        let rows = self.state.screen.grid.rows;
+        let cols = self.state.screen.grid.cols;
+        let dirty_rows: Vec<u16> = match if full { TerminalDamage::Full } else { damage } {
+            TerminalDamage::Full => (0..rows as u16).collect(),
+            TerminalDamage::Rows(list) => list.into_iter().map(|d| d.row).collect(),
+            TerminalDamage::None => Vec::new(),
+        };
+        let alt = self.state.alt();
+        let has_title = self.state.title.is_some();
+        let has_cursor_color = self.state.cursor_color.is_some();
+        let flags = u8::from(full)
+            | (u8::from(alt) << 1)
+            | (u8::from(self.state.grapheme_clustering) << 2)
+            | (u8::from(has_title) << 3)
+            | (u8::from(has_cursor_color) << 4);
+        let shape_byte = match self.state.shape {
+            None => 0,
+            Some(EngineCursorShape::Block) => 1,
+            Some(EngineCursorShape::Underline) => 2,
+            Some(EngineCursorShape::Beam) => 3,
+            Some(EngineCursorShape::HollowBlock) => 4,
+            Some(EngineCursorShape::Hidden) => 5,
+        };
+        let blink_byte = match self.state.blink {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+
+        let mut out = Vec::with_capacity(64 + dirty_rows.len() * 96);
+        out.extend_from_slice(b"TLVD");
+        out.push(1); // version
+        out.push(flags);
+        out.extend_from_slice(&(rows as u16).to_le_bytes());
+        out.extend_from_slice(&(cols as u16).to_le_bytes());
+        out.extend_from_slice(&(self.state.screen.grid.x as u16).to_le_bytes());
+        out.extend_from_slice(&(self.state.screen.grid.y as u16).to_le_bytes());
+        out.push(shape_byte);
+        out.push(blink_byte);
+        out.extend_from_slice(&self.state.flags.0.to_le_bytes());
+        out.extend_from_slice(&self.state.screen.keys.to_le_bytes());
+        out.extend_from_slice(&(self.state.screen.grid.history_size() as u32).to_le_bytes());
+        if let Some(title) = &self.state.title {
+            let tb = title.as_bytes();
+            let tlen = tb.len().min(u16::MAX as usize);
+            out.extend_from_slice(&(tlen as u16).to_le_bytes());
+            out.extend_from_slice(&tb[..tlen]);
+        }
+        if let Some((r, g, b)) = self.state.cursor_color {
+            out.extend_from_slice(&[r, g, b]);
+        }
+        self.state.screen.grid.encode_live_rows(&dirty_rows, &mut out);
+        out
+    }
+
+    pub(in super::super) fn apply_viewport_diff(
+        &mut self,
+        bytes: &[u8],
+    ) -> std::io::Result<(TerminalDamage, bool, bool, bool)> {
+        let invalid = |msg: &'static str| std::io::Error::new(std::io::ErrorKind::InvalidData, msg);
+        if bytes.len() < 26 || &bytes[..4] != b"TLVD" || bytes[4] != 1 {
+            return Err(invalid("invalid viewport diff header"));
+        }
+        let flags = bytes[5];
+        let full = (flags & 1) != 0;
+        let alt = (flags & 2) != 0;
+        let grapheme_clustering = (flags & 4) != 0;
+        let has_title = (flags & 8) != 0;
+        let has_cursor_color = (flags & 16) != 0;
+        let rows = usize::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+        let cols = usize::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+        let cx = usize::from(u16::from_le_bytes([bytes[10], bytes[11]]));
+        let cy = usize::from(u16::from_le_bytes([bytes[12], bytes[13]]));
+        let shape = match bytes[14] {
+            0 => None,
+            1 => Some(EngineCursorShape::Block),
+            2 => Some(EngineCursorShape::Underline),
+            3 => Some(EngineCursorShape::Beam),
+            4 => Some(EngineCursorShape::HollowBlock),
+            5 => Some(EngineCursorShape::Hidden),
+            _ => return Err(invalid("unknown cursor shape")),
+        };
+        let blink = match bytes[15] {
+            0 => None,
+            1 => Some(false),
+            2 => Some(true),
+            _ => return Err(invalid("unknown cursor blink")),
+        };
+        let mode_flags = ModeFlags(u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]));
+        let keys = u16::from_le_bytes([bytes[20], bytes[21]]);
+        let _remote_history = u32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+        let mut pos = 26;
+        let title = if has_title {
+            if pos + 2 > bytes.len() {
+                return Err(invalid("truncated viewport diff title len"));
+            }
+            let tlen = usize::from(u16::from_le_bytes([bytes[pos], bytes[pos + 1]]));
+            pos += 2;
+            if pos + tlen > bytes.len() {
+                return Err(invalid("truncated viewport diff title"));
+            }
+            let s = std::str::from_utf8(&bytes[pos..pos + tlen])
+                .map_err(|_| invalid("invalid utf8 viewport diff title"))?;
+            pos += tlen;
+            Some(s.to_owned())
+        } else {
+            None
+        };
+        let cursor_color = if has_cursor_color {
+            if pos + 3 > bytes.len() {
+                return Err(invalid("truncated viewport diff cursor color"));
+            }
+            let c = (bytes[pos], bytes[pos + 1], bytes[pos + 2]);
+            pos += 3;
+            Some(c)
+        } else {
+            None
+        };
+
+        if rows != self.state.screen.grid.rows || cols != self.state.screen.grid.cols {
+            return Err(invalid("viewport diff geometry mismatch"));
+        }
+
+        let old_alt = self.state.alt();
+        if alt != old_alt {
+            self.state.swap();
+        }
+        let updated_rows = self.state.screen.grid.decode_live_rows(&bytes[pos..])?;
+        let old_cursor = (
+            self.state.screen.grid.x,
+            self.state.screen.grid.y,
+            self.state.shape,
+            self.state.blink,
+            self.state.flags.contains(ModeFlags::SHOW_CURSOR),
+        );
+        self.state.screen.grid.x = cx.min(cols.saturating_sub(1));
+        self.state.screen.grid.y = cy.min(rows.saturating_sub(1));
+        self.state.screen.grid.pending_wrap = false;
+        self.state.shape = shape;
+        self.state.blink = blink;
+        self.state.cursor_color = cursor_color;
+        let old_modes = self.mode_fingerprint();
+        self.state.flags = mode_flags;
+        self.state.screen.keys = keys;
+        self.state.grapheme_clustering = grapheme_clustering;
+        let modes_changed = self.mode_fingerprint() != old_modes;
+        let title_changed = self.state.title != title;
+        self.state.title = title;
+        let new_cursor = (
+            self.state.screen.grid.x,
+            self.state.screen.grid.y,
+            self.state.shape,
+            self.state.blink,
+            self.state.flags.contains(ModeFlags::SHOW_CURSOR),
+        );
+        let cursor_changed = new_cursor != old_cursor;
+
+        if full || alt != old_alt {
+            self.state.damage.mark_full();
+        } else {
+            for y in updated_rows {
+                self.state
+                    .damage
+                    .add_row(usize::from(y), 0, cols.saturating_sub(1), rows);
+            }
+        }
+        let damage = self.take_damage();
+        Ok((damage, cursor_changed, title_changed, modes_changed))
+    }
+
     pub(in super::super) fn set_default_grapheme_clustering(&mut self, enabled: bool) {
         self.state.default_grapheme_clustering = enabled;
         self.state.grapheme_clustering = enabled;
