@@ -236,6 +236,9 @@ struct Reflow {
 }
 
 impl Reflow {
+    // Every output row passes through here. With several callers it is no
+    // longer inlined into emit, which costs distinct rows about 1%.
+    #[inline(always)]
     fn push(&mut self, row: Saved) {
         if self.output.len() == self.capacity {
             self.evicted += 1;
@@ -724,11 +727,23 @@ impl Grid {
         });
         let mut line = Vec::with_capacity(LINE);
         let mut first = 0;
+        let mut direct = false;
         for (index, row) in self.history.drain(..).chain(visible).enumerate() {
+            let wrapped = row.wrapped;
+            // Only lines made entirely of patches can reuse a split. The
+            // rest of any other line skips the buffer and the cache.
+            direct |= !matches!(row.data, Content::Patch { .. });
+            if direct {
+                if !line.is_empty() {
+                    flow.append_line(first, &mut line, old_width, false);
+                }
+                flow.append(index, row, old_width);
+                direct = wrapped;
+                continue;
+            }
             if line.is_empty() {
                 first = index;
             }
-            let wrapped = row.wrapped;
             line.push(row);
             if !wrapped || line.len() == LINE {
                 flow.append_line(first, &mut line, old_width, !wrapped);
