@@ -5,18 +5,6 @@ use super::*;
 use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthStr;
 
-// A pair of standalone Latin letters, Han ideographs or
-// pictographs has no joining rule. Exclude emoji modifiers,
-// regional indicators and cells with any prior suffix (GB11).
-fn standalone(c: char) -> bool {
-    matches!(c, ' '..='\u{2ff}' | '\u{3400}'..='\u{9fff}'
-                | '\u{1f300}'..='\u{1f3fa}' | '\u{1f400}'..='\u{1faff}')
-}
-
-pub(super) fn breaks_after(cell: &Cell, c: char) -> bool {
-    standalone(c) && standalone(cell.c) && cell.zerowidth().is_empty()
-}
-
 const CONTEXT: usize = 32;
 
 // GB9 attaches these marks to printable bases. Only skip remeasurement
@@ -29,22 +17,48 @@ fn stable_mark(cell: &Cell, c: char) -> bool {
             && cell.attrs().contains(CellAttrs::WIDE_CHAR)
 }
 
-// The base and its suffixes were all written by this same printable run.
-// For a wide pictograph after ZWJ, test GB11 on the original UTF-8.
-// Respect the same context limit as an extension split across reads.
-pub(super) fn joins_in_place(cell: &Cell, c: char, through: &str) -> bool {
+// These symbols cannot join an unmarked standalone cell. Their own
+// variation selectors can change width immediately after printing.
+fn symbol(c: char) -> bool {
+    matches!(c, '\u{2190}'..='\u{2bff}')
+}
+
+pub(super) fn starts_after(cell: &Cell, c: char) -> bool {
+    simple_grapheme_break(cell, c) || symbol(c) && standalone(cell.c) && cell.zerowidth().is_empty()
+}
+
+// When all preceding scalars of this cell came from the same run,
+// test the boundary and measure the cluster on the original UTF-8.
+// The scalar path still handles shrinking glyphs and margin repairs.
+pub(super) fn extension_width(cell: &Cell, c: char, through: &str) -> Option<usize> {
     let marks = cell.zerowidth();
     if marks.len() > CONTEXT {
-        return false;
+        return None;
     }
-    if stable_mark(cell, c) {
-        return true;
+    let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
+    let width = 1 + usize::from(wide);
+    if stable_mark(cell, c) || (c == '\u{200d}' && wide && marks == ['\u{fe0f}']) {
+        return Some(width);
     }
-    if marks.last() != Some(&'\u{200d}') || c.width() != Some(2) {
-        return false;
+    let boundary = through.len() - c.len_utf8();
+    if c == '\u{fe0f}' && marks.is_empty() && (standalone(cell.c) || symbol(cell.c)) {
+        // GB9. VS16 can also widen an initially narrow symbol.
+        return Some(through[boundary - cell.c.len_utf8()..].width().clamp(1, 2));
     }
-    let len = through.len();
-    GraphemeCursor::new(len - c.len_utf8(), len, true).is_boundary(through, 0) == Ok(false)
+    if marks.last() != Some(&'\u{200d}')
+        || GraphemeCursor::new(boundary, through.len(), true).is_boundary(through, 0) != Ok(false)
+    {
+        return None;
+    }
+    if c.width() == Some(2) {
+        return Some(2);
+    }
+    let suffix: usize = marks.iter().map(|ch| ch.len_utf8()).sum();
+    Some(
+        through[boundary - cell.c.len_utf8() - suffix..]
+            .width()
+            .clamp(1, 2),
+    )
 }
 
 impl State {
@@ -56,7 +70,7 @@ impl State {
         let x = self.previous_column();
         let y = grid.y;
         let cell = &grid.line(y)[x];
-        if breaks_after(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
+        if simple_grapheme_break(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
             return false;
         }
 
@@ -178,5 +192,49 @@ impl State {
         grid.x = head + 1;
         self.write(' ', CellAttrs::WIDE_CHAR_SPACER);
         self.advance();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{TerminalEngineKind, TerminalScreen};
+    use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn symbols_start_after_an_unmarked_base() {
+        for c in '\u{2190}'..='\u{2bff}' {
+            for base in [' ', 'é', '木', '😀'] {
+                assert_eq!(
+                    format!("{base}{c}").graphemes(true).count(),
+                    2,
+                    "{base:?} {c:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn variation_sequences_match_scalar_input_at_wrap_and_overwrite_boundaries() {
+        let input = concat!(
+            "\x1b[?2027h",
+            "x❤️‍🔥 🏳️‍🌈 👩‍⚕️ ❤︎ ➡️ 🏳️ ",
+            "a♥️\u{200d}⚕️ 🇲🇽 漢字 ",
+            "\r\x1b[31m ↔️ a️\u{200d} 🎨\x1b[m\r\n"
+        )
+        .repeat(6);
+        for cols in [1, 2, 3, 5, 13, 30, 80] {
+            let run = |read| {
+                let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 5, cols, 100);
+                for chunk in input.as_bytes().chunks(read) {
+                    s.process_bytes(chunk);
+                }
+                s.process_bytes(b"\x1b[2bX");
+                (s.capture_frame(), s.export_replay_bytes())
+            };
+            let expected = run(1);
+            for size in [128, 149, 257, input.len()] {
+                assert_eq!(run(size), expected, "width {cols}, read {size}");
+            }
+        }
     }
 }
