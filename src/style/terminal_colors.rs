@@ -789,17 +789,29 @@ pub(crate) fn drain_pending_terminal_responses() {
         return;
     };
 
-    // Probe replies arrive in well under a millisecond; a small grace window
-    // catches a straggler without a noticeable startup stall. Stop at the first
-    // empty poll so nothing is discarded once the queue is clear.
+    // Probe replies arrive in well under a millisecond; when every startup probe already consumed
+    // its ordering sentinel (`!startup_reply_outstanding()`), no probe reply can still be in flight
+    // so a non-blocking poll (`0ms`) drains any queued bytes without stalling startup by 10ms.
+    // Only wait with a grace poll if an earlier probe timed out with an outstanding reply.
+    let force_grace = std::env::var_os("VT11_OLD_DRAIN").is_some_and(|v| v == "1");
+    let poll_ms = if force_grace || startup_reply_outstanding() {
+        10
+    } else {
+        0
+    };
     let deadline = Instant::now() + Duration::from_millis(50);
     let mut chunk = [0u8; 256];
     let mut read = Vec::new();
     while Instant::now() < deadline {
-        let remaining = deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis() as i32;
-        match poll_readable(fd, remaining.min(10)) {
+        let timeout = if poll_ms == 0 {
+            0
+        } else {
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as i32;
+            remaining.min(poll_ms)
+        };
+        match poll_readable(fd, timeout) {
             Some(true) => {}
             _ => break,
         }
@@ -836,6 +848,7 @@ pub(crate) fn ask_host_during_startup(
     let deadline = Instant::now() + budget;
     let mut read = Vec::new();
     let mut chunk = [0u8; 256];
+    let mut got_answer = false;
     while Instant::now() < deadline {
         let remaining = deadline
             .saturating_duration_since(Instant::now())
@@ -850,8 +863,12 @@ pub(crate) fn ask_host_during_startup(
             _ => break,
         }
         if answered(&super::startup_input::split(&read).replies) {
+            got_answer = true;
             break;
         }
+    }
+    if !got_answer {
+        set_startup_reply_outstanding(true);
     }
     let split = super::startup_input::split(&read);
     super::startup_input::keep(&split.input);
