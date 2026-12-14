@@ -26,7 +26,7 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
 }
 
 /// Length of a prefix that vte consumes from Ground and leaves it in Ground:
-/// a C0 control other than CAN, SUB or ESC, or a complete CSI with an
+/// a C0 control other than CAN, SUB or ESC, RIS, or a complete CSI with an
 /// optional private marker, numeric parameters and a final byte. Anything
 /// else, including intermediates and incomplete sequences, stays with vte.
 fn ground_step(bytes: &[u8]) -> Option<usize> {
@@ -36,6 +36,11 @@ fn ground_step(bytes: &[u8]) -> Option<usize> {
         0x00..=0x17 | 0x19 | 0x1c..=0x1f => return Some(1),
         0x1b => {}
         _ => return None,
+    }
+    // A replay starts with RIS. Let vte perform the reset without
+    // sending the rest of a styled history through scalar dispatch.
+    if bytes.starts_with(b"\x1bc") {
+        return Some(2);
     }
     let rest = bytes.strip_prefix(b"\x1b[")?;
     let marker = usize::from(rest.first().is_some_and(|b| matches!(b, b'<'..=b'?')));
@@ -79,6 +84,7 @@ impl BoundedParser {
         mut bytes: &'a [u8],
     ) -> &'a [u8] {
         self.needs_probe = false;
+        let mut line: Option<&[u8]> = None;
         loop {
             let count = bytes
                 .iter()
@@ -112,9 +118,20 @@ impl BoundedParser {
                 bytes = &bytes[count..];
             }
             if let Some(next) = bytes.strip_prefix(b"\r\n") {
+                let mut rest = next;
+                if let Some(start) = line {
+                    let record = &start[..start.len() - next.len()];
+                    if record.len() >= 32 && next.starts_with(record) {
+                        rest = p.state.repeat_styled(record, next);
+                    }
+                }
                 p.state.relative(0, -(p.state.screen.grid.x as isize));
+                let bottom = p.state.screen.grid.y + 1 == p.state.bottom;
                 p.state.index(true);
-                bytes = next;
+                // Only a full scroll with the default pen guarantees a blank
+                // line and a known initial style for the next record.
+                line = (bottom && p.state.screen.pen == super::Cell::default()).then_some(rest);
+                bytes = rest;
             } else if let Some(len) = ground_step(bytes) {
                 // Hand one control or complete CSI to vte, which ends in
                 // Ground, then keep batching. Replays toggle mode 2027 around
@@ -242,6 +259,44 @@ mod tests {
         let expected = run(&reference, 1);
         for size in [1, 128, 257, stream.len()] {
             assert_eq!(run(&stream, size), expected, "read size {size}");
+        }
+    }
+
+    #[test]
+    fn repeated_styled_rows_preserve_replies_scrollback_and_rep() {
+        let line = "\x1b[31mfoo\x1b[0;32mbar\x1b[38;2;127;0;255m!\x1b[m\r\n";
+        for (height, width, limit) in [(1, 7, 0), (1, 7, 3), (3, 7, 5), (4, 6, 8), (2, 20, 50)] {
+            let run = |size| {
+                let mut s =
+                    TerminalScreen::with_engine(TerminalEngineKind::Native, height, width, limit);
+                s.process_bytes(b"old\r\nrow\r\nmore\r\n");
+                s.set_scrollback(1);
+                let mut input = line.repeat(17);
+                input.push_str("\x1b[2b\x1b[6n\r\n");
+                // A query in the middle must still run once per copy.
+                input.push_str(&line.replace("foo", "foo\x1b[6n").repeat(9));
+                for part in input.as_bytes().chunks(size) {
+                    s.process_bytes(part);
+                }
+                let replies = s.drain_responses();
+                assert_eq!(replies.len(), 10);
+                let before = (
+                    s.capture_frame(),
+                    s.export_replay_bytes(),
+                    s.scrollback_offset(),
+                    s.scrollback_lineage(),
+                );
+                s.resize(3, 5);
+                (before, replies, s.export_replay_bytes())
+            };
+            let expected = run(1);
+            for size in [83, 256, 4096] {
+                assert_eq!(
+                    run(size),
+                    expected,
+                    "{height}x{width} with {limit} rows, chunk {size}"
+                );
+            }
         }
     }
 

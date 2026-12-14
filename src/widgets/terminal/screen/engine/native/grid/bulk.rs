@@ -71,7 +71,97 @@ fn encode(line: &str, cols: usize, out: &mut String, clustered: bool) -> Option<
     Some(Row::Encoded(start..out.len(), used as u16))
 }
 
+// No side effects besides painting. The ordinary parser has already
+// interpreted every SGR, including extended colors and unknown parameters.
+fn styled_columns(mut bytes: &[u8]) -> Option<usize> {
+    let mut cols = 0;
+    while let Some((&b, rest)) = bytes.split_first() {
+        match b {
+            b' '..=b'~' => {
+                cols += 1;
+                bytes = rest;
+            }
+            0x1b => {
+                let params = rest.strip_prefix(b"[")?;
+                let end = params
+                    .iter()
+                    .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))?;
+                bytes = params[end..].strip_prefix(b"m")?;
+            }
+            _ => return None,
+        }
+    }
+    Some(cols)
+}
+
 impl State {
+    // At CRLF on a freshly scrolled line. Repeated, self-contained styled
+    // records end with the same cursor, REP operand and pen as the first.
+    pub(in super::super) fn repeat_styled<'a>(
+        &mut self,
+        record: &[u8],
+        rest: &'a [u8],
+    ) -> &'a [u8] {
+        let grid = &self.screen.grid;
+        if self.insert
+            || self.top != 0
+            || self.bottom != grid.rows
+            || self.flags.contains(ModeFlags::ALT_SCREEN)
+            || self.screen.charsets[self.screen.charset]
+            || self.screen.pen != super::Cell::default()
+            || grid
+                .live
+                .back()
+                .and_then(|line| line.cached.as_ref())
+                .is_none_or(|c| c.runs.is_empty())
+            || styled_columns(&record[..record.len() - 2]).is_none_or(|cols| cols > grid.cols)
+        {
+            return rest;
+        }
+        let count = rest
+            .chunks_exact(record.len())
+            .take_while(|&r| r == record)
+            .count();
+        let visible = count.min(grid.rows - 1);
+        self.scroll(0, self.bottom, visible, true);
+        let grid = &mut self.screen.grid;
+        let mut rows = grid.live.iter_mut().skip(grid.rows - visible - 1);
+        let source = rows.next().expect("scroll kept the last painted line");
+        let cached = source.cached.as_ref().expect("checked before scrolling");
+        for row in rows {
+            row.cells.clone_from_slice(&source.cells);
+            let dst = row.cached.get_or_insert_default();
+            dst.used = cached.used;
+            dst.text.clone_from(&cached.text);
+            dst.runs.clone_from(&cached.runs);
+        }
+        // Once the viewport is full, each additional scroll archives
+        // the same line and leaves every visible cell unchanged.
+        let archived = count - visible;
+        if archived > 0 {
+            self.step.evicted += (grid.history.len() + archived).saturating_sub(grid.limit);
+            if grid.limit != 0 {
+                let text = cached.text.clone();
+                let runs = cached.runs.clone();
+                grid.save_ascii(&text, &runs, false);
+                for _ in 1..archived {
+                    let prev = grid.history.back_mut().expect("just saved a row");
+                    let edits = match &prev.data {
+                        Content::Patch { edits, .. } => *edits,
+                        _ => NO_EDITS,
+                    };
+                    let copy = prev.patched(edits, false);
+                    grid.history_slot();
+                    grid.push_history(copy);
+                }
+                if grid.offset > 0 {
+                    grid.offset = (grid.offset + archived).min(grid.history.len());
+                }
+            }
+        }
+        &rest[record.len() * count..]
+    }
+
     pub(in super::super) fn ingest_lines(&mut self, bytes: &[u8]) -> usize {
         if self.insert
             || self.top != 0
