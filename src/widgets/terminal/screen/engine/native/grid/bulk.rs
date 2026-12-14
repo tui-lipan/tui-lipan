@@ -148,9 +148,6 @@ impl Saved {
         let mut n = 0;
         for (i, (a, b)) in base.text.bytes().zip(text.bytes()).enumerate() {
             if a != b {
-                if a == super::CONTINUATION as u8 {
-                    return None;
-                }
                 *edits.columns.get_mut(n)? = i as u16;
                 edits.chars[n] = char::from(b);
                 n += 1;
