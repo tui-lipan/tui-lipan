@@ -232,6 +232,48 @@ fn used_columns(cells: &[Cell]) -> usize {
 // Keep explicit flags for malformed pairs and spacers modified by HT.
 const CONTINUATION: char = '\0';
 
+impl<'a> super::TextCache<'a> {
+    fn push_patch(&mut self, base: &'a str, edits: &Edits, out: &mut String) -> bool {
+        if self.base.is_none_or(|old| !std::ptr::eq(old, base)) {
+            self.base = Some(base);
+            self.text.clear();
+            self.offsets.clear();
+            // Keep mode-sensitive glyphs, image placeholders and trailing
+            // whitespace on the ordinary path. Only implicit spacers vanish.
+            if !base.ends_with([' ', '\t'])
+                && memchr::memchr2(0xf0, 0xf4, base.as_bytes()).is_none()
+            {
+                for c in base.chars() {
+                    self.offsets.push(self.text.len());
+                    if c != CONTINUATION {
+                        self.text.push(c);
+                    }
+                }
+                self.offsets.push(self.text.len());
+            }
+        }
+        if self.offsets.is_empty() {
+            return false;
+        }
+        let mut from = 0;
+        for (&col, &c) in edits.columns.iter().zip(&edits.chars) {
+            if col == u16::MAX {
+                break;
+            }
+            if !c.is_ascii_graphic() {
+                out.clear();
+                return false;
+            }
+            let col = usize::from(col);
+            out.push_str(&self.text[from..self.offsets[col]]);
+            out.push(c);
+            from = self.offsets[col + 1];
+        }
+        out.push_str(&self.text[from..]);
+        true
+    }
+}
+
 fn decode_text(text: &str, cells: &mut [Cell]) {
     for (x, c) in text.chars().enumerate() {
         if c == CONTINUATION {
@@ -476,7 +518,13 @@ impl Grid {
         })
     }
 
-    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String, replay: bool) -> bool {
+    pub(super) fn push_saved_text<'a>(
+        &'a self,
+        absolute: usize,
+        out: &mut String,
+        replay: bool,
+        cache: &mut super::TextCache<'a>,
+    ) -> bool {
         let Some(row) = self.history.get(absolute) else {
             return false;
         };
@@ -499,6 +547,13 @@ impl Grid {
         let used = usize::from(row.used);
         if record.text.len() != used {
             let text = &record.text;
+            if !row.wrapped
+                && record.runs.is_empty()
+                && matches!(row.data, Content::Patch { .. })
+                && cache.push_patch(text, edits, out)
+            {
+                return true;
+            }
             if !replay
                 && (!record.runs.is_empty() || edits.columns[0] != u16::MAX)
                 && !text.contains(CONTINUATION)

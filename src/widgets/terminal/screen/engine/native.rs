@@ -673,16 +673,21 @@ impl TerminalEngine for NativeEngine {
             wrapped: grid.wrapped(i),
         }
     }
-    fn push_line_text(&self, i: usize, out: &mut String) {
-        if !self.state.screen.grid.push_saved_text(i, out, false) {
+    fn push_line_text<'a>(&'a self, i: usize, out: &mut String, cache: &mut TextCache<'a>) {
+        if !self.state.screen.grid.push_saved_text(i, out, false, cache) {
             super::super::push_plain_line_text(&self.row(i), out);
         }
     }
     fn replay_patch(&self, i: usize) -> Option<ReplayPatch<'_>> {
         self.state.screen.grid.replay_patch(i)
     }
-    fn plain_replay_row(&self, i: usize, out: &mut String) -> bool {
-        self.state.screen.grid.push_saved_text(i, out, true)
+    fn plain_replay_row<'a>(
+        &'a self,
+        i: usize,
+        out: &mut String,
+        cache: &mut TextCache<'a>,
+    ) -> bool {
+        self.state.screen.grid.push_saved_text(i, out, true, cache)
             // HT carries positioning semantics and vte can print DEL.
             && memchr::memchr2(b'\t', 0x7f, out.as_bytes()).is_none()
     }
