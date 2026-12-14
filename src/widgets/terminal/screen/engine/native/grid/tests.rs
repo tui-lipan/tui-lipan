@@ -455,11 +455,18 @@ fn edited_wide_cells_survive_archival_and_reflow() {
         ('京', '\t'),
         ('京', ' '),
         ('#', ' '),
+        ('1', ' '),
         ('京', '\t'),
     ] {
         let line = grid.line_mut(0);
         line[0].c = lead;
         line[0].flags = CellAttrs::WIDE_CHAR.bits();
+        if lead == '1' {
+            line[0].style = Some(Rc::new(Style {
+                combining: smallvec::smallvec!['\u{fe0f}', '\u{20e3}'],
+                ..Style::default()
+            }));
+        }
         line[1].c = spacer;
         line[1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
         line[4].c = 'x';

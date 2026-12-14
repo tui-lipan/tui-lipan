@@ -140,6 +140,34 @@ impl Pending {
         });
     }
 
+    // Append a packed glyph directly in column coordinates. Match
+    // Record::write for wide ASCII bases, whose trailing spacer must
+    // remain explicit even when byte and column counts coincide.
+    fn push_glyph(&mut self, cell: &Cell) {
+        let wide = cell.flags == CellAttrs::WIDE_CHAR.bits();
+        let explicit = wide && cell.c.is_ascii();
+        self.text.push(cell.c);
+        if cell.style.is_some() || explicit {
+            let flags = if explicit { cell.flags } else { 0 };
+            self.push_span(self.cols, self.cols + 1, flags, &cell.style);
+        }
+        self.cols += 1;
+        if wide {
+            if explicit {
+                self.text.push(' ');
+                self.push_span(
+                    self.cols,
+                    self.cols + 1,
+                    CellAttrs::WIDE_CHAR_SPACER.bits(),
+                    &None,
+                );
+            } else {
+                self.text.push(CONTINUATION);
+            }
+            self.cols += 1;
+        }
+    }
+
     fn drain_cells(&mut self, out: &mut Vec<Cell>) {
         let base = out.len();
         let mut spans = self.spans.drain(..).peekable();
@@ -280,7 +308,16 @@ impl Reflow<'_> {
     // need narrowing or carry a leading spacer anywhere but the wrap point.
     fn append_compact(&mut self, row: &Saved, width: usize) -> bool {
         let (record, edits) = match &row.data {
-            Content::Packed(_) => return false,
+            Content::Packed(packed) => {
+                if self.cols == 1 {
+                    return false;
+                }
+                // Packed rows are hard lines. The one-column case still
+                // needs narrow() to repair width-changing clusters.
+                packed.visit(self.dictionary, |cell| self.pending.push_glyph(cell));
+                self.emit_pending(false);
+                return true;
+            }
             Content::Full(record) => (record, None),
             Content::Patch { base, edits } => (base.as_ref(), Some(edits)),
         };
@@ -332,6 +369,11 @@ impl Reflow<'_> {
             );
         }
 
+        self.emit_pending(row.wrapped);
+        true
+    }
+
+    fn emit_pending(&mut self, wrapped: bool) {
         let mut read = 0;
         let mut bytes = 0;
         while self.pending.len() - read >= self.cols {
@@ -358,7 +400,7 @@ impl Reflow<'_> {
                 break;
             }
         }
-        if row.wrapped {
+        if wrapped {
             self.pending.consume(read, bytes);
             if let Some(trace) = &mut self.trace {
                 trace.shift += read;
@@ -374,7 +416,6 @@ impl Reflow<'_> {
             );
             self.pending.clear();
         }
-        true
     }
 
     // Emit pending columns `start..end` as one output row, followed by a
@@ -744,6 +785,12 @@ impl Reflow<'_> {
     }
 }
 
+impl Saved {
+    fn has_no_wrap_padding(&self) -> bool {
+        matches!(self.data, Content::Packed(_)) || self.base().is_some_and(|r| r.runs.is_empty())
+    }
+}
+
 impl Grid {
     // Narrowing a full history can throw away much of the result. Count
     // the suffix conservatively, then skip only whole, unmarked lines
@@ -773,7 +820,7 @@ impl Grid {
             let used = usize::from(row.used);
             retained += if used > cols
                 && (i == 0 || !self.history[i - 1].wrapped)
-                && row.base().is_some_and(|r| r.runs.is_empty())
+                && row.has_no_wrap_padding()
             {
                 used.div_ceil(cols)
             } else {
@@ -788,9 +835,7 @@ impl Grid {
                 for line in self.history.iter().take(i.min(first_mark)) {
                     let n = usize::from(line.used).max(1);
                     let count = n.div_ceil(cols);
-                    if line.wrapped
-                        || line.base().is_none_or(|r| !r.runs.is_empty())
-                        || n > count * cols - (count - 1)
+                    if line.wrapped || !line.has_no_wrap_padding() || n > count * cols - (count - 1)
                     {
                         break;
                     }
