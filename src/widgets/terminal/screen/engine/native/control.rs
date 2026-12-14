@@ -347,7 +347,8 @@ impl State {
             'J' => self.clear(first),
             'K' => self.erase_line(first),
             'L' | 'M' if (self.top..self.bottom).contains(&y) => {
-                self.scroll(y, self.bottom, n, action == 'M')
+                self.scroll(y, self.bottom, n, action == 'M');
+                self.relative(0, -(x as isize));
             }
             'S' | 'T' => self.scroll(self.top, self.bottom, n, action == 'S'),
             'P' | '@' => self.shift(n, action == '@'),

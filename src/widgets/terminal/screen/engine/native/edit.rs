@@ -462,24 +462,13 @@ impl State {
     }
 
     pub(super) fn save(&mut self) {
-        let s = &mut self.screen;
-        s.saved = SavedCursor {
-            x: s.grid.x,
-            y: s.grid.y,
-            cols: s.grid.cols,
-            wrapped: s.grid.pending_wrap,
-            pen: s.pen.clone(),
-            charset: s.charset,
-            charsets: s.charsets,
-        };
+        self.screen.save();
     }
     pub(super) fn restore(&mut self) {
         let s = &mut self.screen;
         s.grid.x = s.saved.x.min(s.grid.cols - 1);
         s.grid.y = s.saved.y.min(s.grid.rows - 1);
-        // A backtab can leave the pending advance away from the margin.
-        s.grid.pending_wrap =
-            s.saved.wrapped && (s.saved.cols == s.grid.cols || s.grid.x + 1 == s.grid.cols);
+        s.grid.pending_wrap = s.saved.pending_wrap(s.grid.cols);
         s.pen = s.saved.pen.clone();
         s.charset = s.saved.charset;
         s.charsets = s.saved.charsets;

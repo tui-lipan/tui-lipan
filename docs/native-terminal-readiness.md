@@ -111,3 +111,68 @@ Native answers modifyOtherKeys queries, reports send-receive mode as
 permanently set and ignores malformed Kitty keyboard commands without
 changing valid flags. The two references differ on these probes. Check
 the actual modes and the next key sent to the child alongside the replies.
+
+## Independent checks on line edits and replay
+
+At the next review, keep the same 239 comparisons as a fixed cohort even
+when a parser change alters the set of flagged seeds. Repeat the checks
+on the original stream and its reduction. Compare each restored screen
+against its own source immediately and in three separate trials.
+
+1. Print `!` at the live cursor.
+2. Double the width without changing the height.
+3. Send DECRC (`ESC 8`) and print `!`.
+
+Check visible text, styled rows, physical text including history, cursor
+and wraps in every trial. This exposed four lost trailing tabs on immediate
+restore, 37 differences after typing, 20 after widening and 44 after
+restoring the saved cursor on the original streams. The groups overlap.
+The Native regression tests cover a pending wrap, a saved pen, insert
+mode, alternate buffers, scrolling margins and grapheme widths.
+
+### What the additional probes established
+
+- [ECMA-48 sections 8.3.32 and 8.3.67](https://ecma-international.org/wp-content/uploads/ECMA-48_5th_edition_june_1991.pdf)
+  put the cursor at line home after DL and IL. Both action entries in
+  [VT220 section 4.11](https://vt100.net/docs/vt220-rm/chapter4.html#S4.11)
+  specify the first column and restrict editing to the scrolling region.
+  The section's introduction contradicts those entries. On a four-column
+  row, printing `abcd`, inserting a line and printing `X` should leave
+  `X` at the start of the inserted line. xterm.js 6.0 and Ghostty agree.
+  tmux 3.8 and Alacritty can retain the previous column.
+- Applying that rule resolved six comparisons and exposed 34 others.
+  All 34 reductions contain IL or DL. xterm.js placed the cursor at
+  column one after the first such edit in all 34. Native and Ghostty
+  agreed in all 33 cases reporting a visible cursor. One cursor was hidden.
+  Twenty-three reductions also contain HT. Keep all 137 viewport and
+  130 consensus flags visible, including the 34 new comparisons. An
+  independent check of the edit does not certify every subsequent command.
+- At six columns, `a`, HT, `CSI 9999 P`, `X` leaves `a` and `X` at
+  opposite edges. A private tmux pane also retains the intervening tab
+  on capture. xterm.js exposes spaces. Preserve the marker even if the
+  row currently ends in blanks. A later write makes it copyable again.
+- At five columns, `abcd中`, EL 2, CR LF, `next` leaves an empty row
+  before `next` in both independent probes. The physical result survives
+  Native replay. Dropping the former wide spacer without ending or
+  completing the wrap can collapse that row. The same geometry check
+  applies after a shift, overwrite or scroll of the continuation.
+- ED 2 on the primary buffer can retain the previous viewport in history.
+  tmux does so, while xterm.js drops it. After 1049 entry and 47 exit,
+  check the active buffer before attributing an extra row to a failed erase.
+  ED 3 clears saved lines independently. An HT after printing the last
+  column also varies across hosts. Both independent probes stay on that
+  row. Native currently advances like Alacritty. Test the next cursor
+  motion and recorded applications before revising this choice.
+
+The [DEC saved cursor](https://vt100.net/docs/vt510-rm/DECSC.html) and
+[cursor restore](https://vt100.net/docs/vt510-rm/DECRC.html) can have
+different positions and pens. A replay cannot place a saved cursor
+outside the grid, so Native clamps it on resize as xterm and Alacritty
+do. Modes 47 and 1047 keep the primary saved cursor, so the replay enters
+the alternate buffer with 47. Compare the state restored by a replay
+across producers. Check exact replay bytes when comparing different
+input partitions on the same engine. Native can restore a pending
+advance by printing a margin glyph again. A custom backtab target or a
+one-row grid ending in a width-changing cluster may have no safe glyph
+to redraw. Preserve the cells and report that pending advance as a
+remaining limitation.

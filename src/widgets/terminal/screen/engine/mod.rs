@@ -304,6 +304,25 @@ pub(super) struct CursorTemplate<L> {
     pub(super) hyperlink: Option<L>,
 }
 
+/// VT state needed to resume editing after the last row is repainted.
+pub(super) struct ReplayState<L> {
+    pub(super) saved: Option<ReplayPosition<L>>,
+    /// Mode 47 or 1047 entered the alternate screen without DECSC, so the
+    /// primary saved cursor can differ from the primary cursor.
+    pub(super) alt_keeps_saved: bool,
+    pub(super) pending_wrap: bool,
+    pub(super) insert: bool,
+    pub(super) newline: bool,
+    pub(super) origin: bool,
+    pub(super) margins: std::ops::Range<usize>,
+}
+
+pub(super) struct ReplayPosition<L> {
+    pub(super) point: GridPoint,
+    pub(super) pen: CursorTemplate<L>,
+    pub(super) pending_wrap: bool,
+}
+
 /// Terminal modes tui-lipan reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ModeFlags(u32);
@@ -533,6 +552,10 @@ pub(super) trait TerminalEngine: Sized {
     /// `OSC 12` cursor color.
     fn cursor_color(&self) -> Option<(u8, u8, u8)>;
     fn cursor_template(&self) -> CursorTemplate<Self::Link>;
+    /// The reference engines expose the live cursor only.
+    fn replay_state(&self) -> Option<ReplayState<Self::Link>> {
+        None
+    }
     /// `OSC 0/2` title, `None` when unset or reset.
     fn title(&self) -> Option<String>;
     fn bell_count(&self) -> u64;

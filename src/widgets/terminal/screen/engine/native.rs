@@ -49,6 +49,18 @@ impl LinkRead for Rc<str> {
     }
 }
 
+impl Cell {
+    fn cursor_pen(&self) -> CursorTemplate<Rc<str>> {
+        CursorTemplate {
+            fg: self.fg(),
+            bg: self.bg(),
+            attrs: self.attrs(),
+            underline_color: self.underline_color(),
+            hyperlink: self.hyperlink(),
+        }
+    }
+}
+
 impl CellRead for Cell {
     type Link = Rc<str>;
     fn ch(&self) -> char {
@@ -134,6 +146,25 @@ struct SavedCursor {
     charset: usize,
 }
 
+impl SavedCursor {
+    fn pending_wrap(&self, cols: usize) -> bool {
+        // A backtab can leave the pending advance away from the margin.
+        self.wrapped && (self.cols == cols || self.x + 1 >= cols)
+    }
+
+    /// Clamp to a resized grid as xterm and Alacritty do. Keeping
+    /// coordinates outside the grid would make DECRC depend on resize history.
+    fn fit(&mut self, rows: usize, cols: usize) {
+        if self.cols == 0 {
+            return;
+        }
+        self.wrapped = self.pending_wrap(cols);
+        self.x = self.x.min(cols - 1);
+        self.y = self.y.min(rows - 1);
+        self.cols = cols;
+    }
+}
+
 struct Screen {
     grid: Grid,
     pen: Cell,
@@ -155,6 +186,18 @@ impl Screen {
             charsets: [false; 4],
             charset: 0,
         }
+    }
+
+    fn save(&mut self) {
+        self.saved = SavedCursor {
+            x: self.grid.x,
+            y: self.grid.y,
+            cols: self.grid.cols,
+            wrapped: self.grid.pending_wrap,
+            pen: self.pen.clone(),
+            charset: self.charset,
+            charsets: self.charsets,
+        };
     }
 }
 
@@ -480,9 +523,17 @@ impl TerminalEngine for NativeEngine {
         };
         let out = primary.grid.resize(&request, false);
         alt.grid.resize(&request, true);
-        let width = usize::from(request.cols);
-        s.tabs.truncate(width);
-        s.tabs.extend((s.tabs.len()..width).map(|i| i % 8 == 0));
+        let (rows, cols) = (usize::from(request.rows), usize::from(request.cols));
+        if s.alt_saved_primary {
+            // DECSET 1049 saved the hidden primary cursor, which only a
+            // resize can move. Keep the saved cursor on the reflowed text.
+            primary.save();
+        } else {
+            primary.saved.fit(rows, cols);
+        }
+        alt.saved.fit(rows, cols);
+        s.tabs.truncate(cols);
+        s.tabs.extend((s.tabs.len()..cols).map(|i| i % 8 == 0));
         s.config.rows = request.rows;
         s.config.cols = request.cols;
         s.top = 0;
@@ -555,15 +606,30 @@ impl TerminalEngine for NativeEngine {
         self.state.cursor_color
     }
     fn cursor_template(&self) -> CursorTemplate<Self::Link> {
-        let c = &self.state.screen.pen;
-        CursorTemplate {
-            fg: c.fg(),
-            bg: c.bg(),
-            attrs: c.attrs(),
-            underline_color: c.underline_color(),
-            hyperlink: c.hyperlink(),
-        }
+        self.state.screen.pen.cursor_pen()
     }
+
+    fn replay_state(&self) -> Option<ReplayState<Self::Link>> {
+        let s = &self.state;
+        let saved = &s.screen.saved;
+        Some(ReplayState {
+            saved: (saved.cols != 0).then(|| ReplayPosition {
+                point: GridPoint {
+                    line: saved.y as i32,
+                    column: saved.x,
+                },
+                pen: saved.pen.cursor_pen(),
+                pending_wrap: saved.pending_wrap(s.screen.grid.cols),
+            }),
+            alt_keeps_saved: s.alt() && !s.alt_saved_primary,
+            pending_wrap: s.screen.grid.pending_wrap,
+            insert: s.insert,
+            newline: s.newline,
+            origin: s.origin,
+            margins: s.top..s.bottom,
+        })
+    }
+
     fn title(&self) -> Option<String> {
         self.state.title.clone()
     }
