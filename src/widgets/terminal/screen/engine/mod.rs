@@ -139,6 +139,14 @@ pub(super) enum NamedColor {
     DimForeground,
 }
 
+/// The nonempty base string also identifies the style runs. Its storage
+/// belongs exclusively to this record for the duration of a repaint.
+pub(super) struct ReplayPatch<'a> {
+    pub(super) base: &'a str,
+    pub(super) columns: &'a [u16],
+    pub(super) chars: &'a [char],
+}
+
 /// A cell color as the program set it, before any palette.
 ///
 /// `Named(Red)` (`SGR 31`) and `Indexed(1)` (`SGR 38;5;1`) are kept apart: they render alike but
@@ -584,6 +592,11 @@ pub(super) trait TerminalEngine: Sized {
     /// text can be written verbatim to a VT stream. Other rows need cells.
     fn plain_replay_row(&self, _absolute: usize, _out: &mut String) -> bool {
         false
+    }
+    /// Styled, hard-ended history rows sharing one immutable base during
+    /// replay. Edits replace individual scalars without changing style.
+    fn replay_patch(&self, _absolute: usize) -> Option<ReplayPatch<'_>> {
+        None
     }
     /// Spend one bounded step compressing retained history; call while the terminal is idle.
     /// Returns whether more work remains for this idle period.
