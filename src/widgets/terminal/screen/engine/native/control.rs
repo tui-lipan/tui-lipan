@@ -400,7 +400,10 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         } else {
             // A replacement may precede another incomplete codepoint.
             self.printed_unicode = c != char::REPLACEMENT_CHARACTER;
-            self.state.put(c);
+            // Keep the live row cache when vte completes a split letter.
+            if c.len_utf8() != 2 || !self.state.append_letters(c.encode_utf8(&mut [0; 4])) {
+                self.state.put(c);
+            }
         }
     }
     fn terminated(&self) -> bool {
