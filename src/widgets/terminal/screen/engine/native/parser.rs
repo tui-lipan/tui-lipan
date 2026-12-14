@@ -278,7 +278,7 @@ mod tests {
                     )
                 };
                 let expected = run(1);
-                for size in [128, 257, input.len()] {
+                for size in [15, 16, 63, 64, 128, 257, input.len()] {
                     assert_eq!(
                         run(size),
                         expected,
@@ -331,7 +331,7 @@ mod tests {
                 )
             };
             let expected = run(1);
-            for size in [128, 257, input.len()] {
+            for size in [15, 16, 63, 64, 128, 257, input.len()] {
                 assert_eq!(run(size), expected, "read {size}, width {width}");
             }
         }
