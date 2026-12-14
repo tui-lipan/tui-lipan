@@ -682,6 +682,15 @@ reads of at most N bytes during `fill` and `roll`, including cuts inside UTF-8
 and escape sequences. This keeps the original batch boundaries and leaves
 `restore` unchanged. Compare digests with the same case at `chunk=batch`.
 
+For dense styling, compare `/dense/active` and `/dense-counter/active`.
+The first repeats one identical line. The second replaces its first four
+columns with a changing counter, keeping the remaining 116 color changes.
+Try both with `--chunk=64`. A read containing several identical, complete
+SGR lines can reuse the parsed cells. A partial line or a different counter
+requires fresh work. For a session, time server export, transfer and client
+parsing separately and check the first frame and both endpoints' history.
+Server export alone does not measure reattachment.
+
 Each 120×32 screen receives two passes of 50,048 lines in batches of 128, first
 filling a 50,000-row history and then replacing it. The cases cover styled build
 logs, short ASCII, full-width rows, Unicode with links, pseudorandom printable
