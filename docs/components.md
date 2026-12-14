@@ -181,6 +181,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.command_chord_pending()` | Whether an app command chord is currently pending completion (e.g., after a leader prefix key). Entering or leaving pending always dirties a frame so chrome like a PREFIX badge updates even when the completing/mismatch key is forwarded to a focused terminal with no paint of its own. |
 | `ctx.command_chord_pending_since()` | When the pending chord started, or `None` when none is pending |
 | `ctx.command_chord_prefix()` | The keys of the pending chord accepted so far (`Ctrl+X g` of `Ctrl+X g c`), or `None`; a frame is dirtied whenever it changes |
+| `ctx.cancel_command_chord()` | End the pending chord once the current update returns, as an unmatched key would; pair it with a delayed message to give chords a timeout |
 | `ctx.command_chord_revealed()` | Whether the pending chord has been held for at least [`App::command_chord_reveal_delay`](#deferring-chord-chrome); the signal for a which-key panel |
 | `ctx.set_command_chord_reveal_delay(d)` | Retime the reveal delay at runtime (config reload) |
 | `ctx.cursor_trail()` | The [`App::cursor_trail`](quick-start.md#app-configuration) in effect, or `None` |
@@ -295,6 +296,11 @@ To list what can follow, read `ctx.command_chord_prefix()` and show the commands
 changes with every accepted step and each change redraws, so the panel follows the chord without
 a timer. Commands may be registered, removed, enabled or disabled while a chord is pending: the
 chord continues as long as some command still starts with the keys pressed so far.
+
+Chords wait for their next key indefinitely. To give up after a while, for example when no
+which-key panel shows what can follow, note `ctx.command_chord_pending_since()` when the chord
+starts, send yourself a message with `Link::command_after`, and call `ctx.cancel_command_chord()`
+when it arrives if the same chord is still pending.
 
 The runtime schedules the frame at which the delay elapses, so the view needs no timer: a chord
 completed or cancelled first simply never reveals. Keep using `ctx.command_chord_pending()` for

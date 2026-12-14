@@ -1466,6 +1466,17 @@ impl<C: Component> Context<C> {
         self.env.command_chord_prefix.borrow().clone()
     }
 
+    /// End the pending command chord, as if the user pressed a key that continues no command.
+    ///
+    /// Takes effect once the current update returns, and does nothing when no chord is pending.
+    /// An app that lets a chord wait only so long schedules this with a delayed message, such as
+    /// [`Link::command_after`](crate::Link::command_after), checking
+    /// [`command_chord_pending_since`](Self::command_chord_pending_since) so a later chord is not
+    /// ended by an earlier chord's timer.
+    pub fn cancel_command_chord(&self) {
+        self.env.command_chord_cancel.set(true);
+    }
+
     /// When the currently pending command chord started, or `None` when none is pending.
     pub fn command_chord_pending_since(&self) -> Option<Instant> {
         self.env.command_chord_pending_since.get()

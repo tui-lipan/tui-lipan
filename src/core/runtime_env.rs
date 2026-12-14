@@ -457,6 +457,8 @@ pub(crate) struct RuntimeEnv {
     /// How long a chord must stay pending before [`Context::command_chord_revealed`] reports it.
     /// Zero (the default) reveals immediately.
     pub command_chord_reveal_delay: Rc<std::cell::Cell<Duration>>,
+    /// The app asked to end the pending command chord; the runner does so after the update.
+    pub command_chord_cancel: Rc<std::cell::Cell<bool>>,
     /// When a delayed [`crate::widgets::Tooltip`] last closed in each warm-up group (`None` is the
     /// default group), so the next one in that group can skip its delay.
     pub tooltip_closed_at: Rc<RefCell<FxHashMap<Option<Arc<str>>, Instant>>>,

@@ -12,6 +12,8 @@ enum Msg {
     Edited(tui_lipan::TextAreaEvent),
     /// Disable an unrelated command, as apps do when their state changes.
     DisableTyped,
+    /// End the pending chord, as a timeout does.
+    CancelChord,
 }
 
 #[derive(Default)]
@@ -56,6 +58,7 @@ impl Component for Leader {
             Msg::DisableTyped => {
                 ctx.command_registry().set_enabled("typed.ab", false);
             }
+            Msg::CancelChord => ctx.cancel_command_chord(),
         }
         Update::full()
     }
@@ -151,5 +154,27 @@ fn a_pending_chord_survives_commands_changing_between_its_keys() {
         backend.state().editor.text(),
         "",
         "chord keys reached the editor"
+    );
+}
+
+#[test]
+fn the_app_can_end_a_pending_chord() {
+    let mut backend = backend();
+
+    press(&mut backend, KeyCode::Char('g'), KeyMods::CTRL);
+    assert!(backend.state().ran.is_empty());
+    backend.dispatch(Msg::CancelChord).expect("message");
+    backend.render();
+    press(&mut backend, KeyCode::Char('g'), KeyMods::NONE);
+    press(&mut backend, KeyCode::Char('c'), KeyMods::NONE);
+
+    assert!(
+        backend.state().ran.is_empty(),
+        "the ended chord still ran a command"
+    );
+    assert_eq!(
+        backend.state().editor.text(),
+        "gc",
+        "keys after the chord type as usual"
     );
 }

@@ -125,10 +125,19 @@ impl<C: Component> AppRunner<C> {
             } else {
                 self.apply_component_update(dirty, scope, update_level);
             }
+            self.take_command_chord_cancel(dirty);
         }
         self.apply_lifecycle_updates(dirty);
+        self.take_command_chord_cancel(dirty);
         self.sync_runtime_keymap_config();
         Ok(())
+    }
+
+    /// End the pending command chord when an update asked to.
+    fn take_command_chord_cancel(&mut self, dirty: &mut DirtyTracker) {
+        if self.core.ctx.env().command_chord_cancel.replace(false) && self.reset_command_chord() {
+            dirty.mark_full();
+        }
     }
 
     pub(super) fn apply_lifecycle_updates(&mut self, dirty: &mut DirtyTracker) {

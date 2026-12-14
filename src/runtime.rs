@@ -377,6 +377,7 @@ where
             command_chord_pending_since,
             command_chord_prefix: Rc::default(),
             command_chord_reveal_delay,
+            command_chord_cancel: Rc::new(Cell::new(false)),
             tooltip_closed_at: Rc::default(),
             tooltip_fading: Rc::default(),
             tooltip_opened_at: Rc::default(),

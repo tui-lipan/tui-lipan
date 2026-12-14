@@ -90,6 +90,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             command_chord_pending_since: Rc::new(Cell::new(None)),
             command_chord_prefix: Rc::default(),
             command_chord_reveal_delay: Rc::new(Cell::new(std::time::Duration::ZERO)),
+            command_chord_cancel: Rc::new(Cell::new(false)),
             tooltip_closed_at: Rc::default(),
             tooltip_fading: Rc::default(),
             tooltip_opened_at: Rc::default(),
