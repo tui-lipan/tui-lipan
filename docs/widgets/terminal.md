@@ -979,9 +979,10 @@ let _ = screen.drain_responses(); // the source already answered device queries
 
 The stream captures scrollback, primary/alternate screen contents, OSC 8 hyperlinks, the cursor
 position and pen template, the title, and common terminal modes, including the effective Kitty
-keyboard flags. It is a replay stream, not a stable data format: tab stops, custom scrolling
-regions, cursor style, exact Kitty keyboard stack depth, and the display offset are intentional
-non-goals — the receiver lands on the live view. This is the seeding mechanism a terminal host uses
+keyboard flags. It is a replay stream, not a stable data format: cursor style, exact Kitty
+keyboard stack depth, and the display offset are intentional non-goals, and cross-engine
+restoration need not preserve tab stops or custom scrolling regions (Native restores both) — the
+receiver lands on the live view. This is the seeding mechanism a terminal host uses
 to bring a newly attached client up to date with a live terminal it does not own directly.
 
 ### Serializable terminal snapshot leaf types
@@ -1700,7 +1701,12 @@ Keep the default engine for production while evaluating the prototype.
 Native supports soft reset (DECSTR), saving and restoring selected private
 modes, window and cell size queries, and bounded DCS queries terminated by
 ESC followed by a backslash. DECRQSS reports rendition, cursor style and
-scrolling margins. XTGETTCAP answers a fixed set of capabilities. Other
+scrolling margins. XTGETTCAP answers a fixed set of capabilities.
+Native accepts a limited [DEC cursor restore](https://vt100.net/docs/vt510-rm/DECRSPS.html)
+for session replay. It supports the page-one [cursor report](https://vt100.net/docs/vt510-rm/DECCIR.html)
+with default rendition and protection, ASCII G sets, GL 0, GR 2 and no
+single shifts. It restores position, origin mode and pending autowrap.
+Other
 DCS commands and character sets beyond ASCII and DEC line drawing remain
 unsupported. Clearing an
 already blank primary screen with ED 2 adds no history row. When a wide

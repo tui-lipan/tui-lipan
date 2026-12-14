@@ -257,6 +257,18 @@ pub(super) trait CellRead {
     fn is_empty(&self) -> bool;
 }
 
+// A pair of standalone Latin letters, Han ideographs or
+// pictographs has no joining rule. Exclude emoji modifiers,
+// regional indicators and cells with any prior suffix (GB11).
+fn standalone(c: char) -> bool {
+    matches!(c, ' '..='\u{2ff}' | '\u{3400}'..='\u{9fff}'
+                | '\u{1f300}'..='\u{1f3fa}' | '\u{1f400}'..='\u{1faff}')
+}
+
+pub(super) fn simple_grapheme_break(cell: &impl CellRead, c: char) -> bool {
+    standalone(c) && standalone(cell.ch()) && cell.zerowidth().is_empty()
+}
+
 /// One grid row.
 pub(super) trait RowRead {
     type Cell: CellRead;
@@ -312,6 +324,7 @@ pub(super) struct ReplayState<L> {
     pub(super) newline: bool,
     pub(super) origin: bool,
     pub(super) margins: std::ops::Range<usize>,
+    pub(super) tabs: Vec<bool>,
 }
 
 pub(super) struct ReplayPosition<L> {

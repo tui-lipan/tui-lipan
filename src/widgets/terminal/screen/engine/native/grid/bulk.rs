@@ -2,35 +2,46 @@
 //! live row. Only the visible suffix has to expand into editable cells.
 use super::super::{ModeFlags, State};
 use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, decode_text, reflow};
+use std::ops::Range;
+
 use unicode_width::UnicodeWidthChar;
 
+// Encoded rows are byte ranges of one scratch buffer shared by the batch.
+// Archiving copies them into the evicted slot's storage, as scrolling
+// does. Rows stay in history order in memory after rollover and a batch
+// allocates nothing per row.
 enum Row<'a> {
     Ascii(&'a str, bool),
-    Encoded(String, u16),
+    Encoded(Range<usize>, u16),
 }
 
 // Encode hard lines directly in the history format. Width-changing
 // marks, controls, and wraps needing padding stay on the editing path.
-fn encode(line: &str, cols: usize) -> Option<Row<'_>> {
+fn encode(line: &str, cols: usize, out: &mut String) -> Option<Row<'static>> {
     if line.len() > cols * 4 {
         return None;
     }
     let trimmed = line.trim_end_matches(' ');
-    let mut text = String::with_capacity(trimmed.len() + trimmed.len() / 3);
+    let start = out.len();
     let mut used = 0;
     for c in trimmed.chars() {
-        let width = c.width()?.min(2);
+        let width = c.width().unwrap_or(0).min(2);
         if width == 0 {
+            out.truncate(start);
             return None;
         }
         used += width;
-        text.push(c);
+        out.push(c);
         if width == 2 {
-            text.push(CONTINUATION);
+            out.push(CONTINUATION);
         }
     }
     // Trimmed blanks still count towards soft wrap.
-    (used + (line.len() - trimmed.len()) <= cols).then_some(Row::Encoded(text, used as u16))
+    if used + (line.len() - trimmed.len()) > cols {
+        out.truncate(start);
+        return None;
+    }
+    Some(Row::Encoded(start..out.len(), used as u16))
 }
 
 impl State {
@@ -50,6 +61,7 @@ impl State {
         let mut consumed = 0;
         let mut blank_bottom = false;
         let mut batch = Vec::new();
+        let mut scratch = String::new();
         let cols = self.screen.grid.cols;
         // Bound temporary storage even for very wide windows. Each
         // encoded column needs at most four UTF-8 bytes.
@@ -91,8 +103,9 @@ impl State {
                         break;
                     }
                     if batch.len() == batch_size {
-                        self.append_lines(&mut batch);
+                        self.append_lines(&batch, &scratch);
                         batch.clear();
+                        scratch.clear();
                     }
                     line = rest;
                 }
@@ -100,39 +113,40 @@ impl State {
                 if self.grapheme_clustering {
                     break;
                 }
-                let Some(row) = encode(line, cols) else {
+                let Some(row) = encode(line, cols, &mut scratch) else {
                     break;
                 };
                 batch.push(row);
             }
             if batch.len() == batch_size {
-                self.append_lines(&mut batch);
+                self.append_lines(&batch, &scratch);
                 batch.clear();
+                scratch.clear();
             }
             self.last = last.or(self.last);
             consumed = end + 1;
         }
         if !batch.is_empty() {
-            self.append_lines(&mut batch);
+            self.append_lines(&batch, &scratch);
         }
         consumed
     }
 
-    fn append_lines(&mut self, batch: &mut [Row<'_>]) {
+    fn append_lines(&mut self, batch: &[Row<'_>], scratch: &str) {
         // The bottom line is blank both before and after the batch. The
         // priming scroll has already marked the entire screen damaged.
         let visible = batch.len().min(self.bottom - 1);
-        let (history, live) = batch.split_at_mut(batch.len() - visible);
+        let (history, live) = batch.split_at(batch.len() - visible);
         self.scroll(0, self.bottom, visible, true);
         let grid = &mut self.screen.grid;
-        self.step.evicted += grid.archive(history);
+        self.step.evicted += grid.archive(history, scratch);
         for (y, saved) in (self.bottom - 1 - visible..).zip(live) {
             let row = &mut grid.live[y];
             let (text, wrapped) = match saved {
                 Row::Ascii(text, wrapped) => (*text, *wrapped),
-                Row::Encoded(text, _) => {
+                Row::Encoded(range, _) => {
                     row.ascii = None;
-                    decode_text(text, &mut row.cells);
+                    decode_text(&scratch[range.clone()], &mut row.cells);
                     continue;
                 }
             };
@@ -148,17 +162,15 @@ impl State {
 }
 
 impl Grid {
-    fn archive(&mut self, rows: &mut [Row<'_>]) -> usize {
+    fn archive(&mut self, rows: &[Row<'_>], scratch: &str) -> usize {
         if rows.is_empty() || self.limit == 0 {
             return rows.len();
         }
         let evicted = (self.history.len() + rows.len()).saturating_sub(self.limit);
-        for saved in &mut *rows {
+        for saved in rows {
             match saved {
                 Row::Ascii(text, wrapped) => self.save_ascii(text, &[], *wrapped),
-                Row::Encoded(text, used) => {
-                    self.save_encoded(std::mem::take(text), *used);
-                }
+                Row::Encoded(range, used) => self.save_encoded(&scratch[range.clone()], *used),
             }
         }
         if self.offset > 0 {
@@ -167,24 +179,22 @@ impl Grid {
         evicted
     }
 
-    fn save_encoded(&mut self, text: String, used: u16) {
+    fn save_encoded(&mut self, text: &str, used: u16) {
         self.predictor = None;
         let patch = self.history.back_mut().and_then(|prev| {
             if prev.used != used {
                 return None;
             }
-            let edits = reflow::diff(prev.base(), &text, &[])?;
+            let edits = reflow::diff(prev.base(), text, &[])?;
             Some(prev.patched(edits, false))
         });
-        self.history_slot();
-        self.history.push_back(patch.unwrap_or_else(|| Saved {
-            used,
-            wrapped: false,
-            data: Content::Full(Record {
-                text,
-                runs: Vec::new(),
-            }),
-        }));
+        let mut slot = self.history_slot();
+        if let Some(patch) = patch {
+            self.history.push_back(patch);
+            return;
+        }
+        slot.fill(text, &[], used, false);
+        self.history.push_back(slot);
     }
 
     pub(super) fn save_ascii(&mut self, text: &str, runs: &[Run], wrapped: bool) {
@@ -201,23 +211,31 @@ impl Grid {
             self.history.push_back(patch);
             return;
         }
-        slot.used = text.len() as u16;
-        slot.wrapped = wrapped;
-        if !matches!(slot.data, Content::Full(_)) {
-            slot.data = Content::default();
-        }
-        if let Content::Full(record) = &mut slot.data {
-            record.runs.clear();
-            record.runs.extend_from_slice(runs);
-            record.text.clear();
-            record.text.push_str(text);
-        }
+        slot.fill(text, runs, text.len() as u16, wrapped);
         self.history.push_back(slot);
     }
 }
 
 impl Saved {
-    fn base(&self) -> &Record {
+    // Overwrite a recycled slot in place. Its buffers keep their position
+    // in memory, which follows history order once the limit is reached.
+    fn fill(&mut self, text: &str, runs: &[Run], used: u16, wrapped: bool) {
+        self.used = used;
+        self.wrapped = wrapped;
+        if !matches!(self.data, Content::Full(_)) {
+            self.data = Content::default();
+        }
+        if let Content::Full(record) = &mut self.data {
+            record.runs.clear();
+            record.runs.extend_from_slice(runs);
+            record.text.clear();
+            // Rows of varying byte length must not double a recycled buffer.
+            record.text.reserve_exact(text.len());
+            record.text.push_str(text);
+        }
+    }
+
+    pub(super) fn base(&self) -> &Record {
         match &self.data {
             Content::Full(record) => record,
             Content::Patch { base, .. } => base,
@@ -250,7 +268,31 @@ impl Saved {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Content, Grid};
+    use super::encode;
     use crate::{TerminalEngineKind, TerminalScreen};
+
+    #[test]
+    fn rolled_over_batches_reuse_evicted_storage_without_growth() {
+        // Each row after the limit lands in a slot one scalar too small.
+        // Amortized growth would double that slot on every rollover.
+        let chars = [20, 30, 25, 22, 21, 31, 26, 23];
+        let mut scratch = String::new();
+        let rows: Vec<_> = chars
+            .iter()
+            .map(|&n| encode(&"ü".repeat(n), 40, &mut scratch).unwrap())
+            .collect();
+        let mut grid = Grid::new(2, 40, 4);
+        assert_eq!(grid.archive(&rows, &scratch), 4);
+        assert_eq!(grid.history.len(), 4);
+        for (saved, &n) in grid.history.iter().zip(&chars[4..]) {
+            let Content::Full(record) = &saved.data else {
+                panic!("distinct widths cannot share a record");
+            };
+            assert_eq!(record.text, "ü".repeat(n));
+            assert_eq!(record.text.capacity(), record.text.len());
+        }
+    }
 
     #[test]
     fn unicode_history_matches_fragmented_edits_through_restore_and_resize() {
