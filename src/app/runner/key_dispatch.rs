@@ -561,7 +561,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
         if matches!(
             self.key_dispatch_config.chord_mismatch_policy,
             ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.key_dispatch_state.pending_command_prefix.take()
+        ) && let Some(prefix) = self.key_dispatch_state.take_mismatched_prefix()
         {
             let prefix_bubble =
                 self.core
@@ -760,7 +760,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
         if matches!(
             self.key_dispatch_config.chord_mismatch_policy,
             ChordMismatchPolicy::ForwardPrefixAndCurrent
-        ) && let Some(prefix) = self.key_dispatch_state.pending_command_prefix.take()
+        ) && let Some(prefix) = self.key_dispatch_state.take_mismatched_prefix()
         {
             self.forward_terminal_key(prefix);
         }

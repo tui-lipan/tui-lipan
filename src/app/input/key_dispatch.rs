@@ -234,6 +234,11 @@ fn dispatch_terminal_focus(
                 ops.reset_command_chord();
                 return DispatchOutcome::Terminal;
             }
+            // The terminal declined the key, so a pending chord sees it next, under the same
+            // mismatch policy as every other dispatch order.
+            if let Some(outcome) = handle_command_chord(request, ops) {
+                return outcome;
+            }
             if ops.dispatch_command(request.key) {
                 return DispatchOutcome::Command;
             }

@@ -8639,6 +8639,169 @@ fn chord_mismatch_policy_affects_real_dispatch() {
     );
 }
 
+/// A terminal that declines function keys and takes everything else, recording all it sees,
+/// inside a component that records the keys bubbling past it.
+#[cfg(feature = "terminal")]
+struct FunctionKeyDecliningTerminal {
+    keys: Rc<RefCell<Vec<KeyEvent>>>,
+    bubbled: Rc<RefCell<Vec<KeyEvent>>>,
+}
+
+#[cfg(feature = "terminal")]
+impl Component for FunctionKeyDecliningTerminal {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+    fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, _ctx: &mut Context<Self>) -> crate::KeyUpdate {
+        self.bubbled.borrow_mut().push(key);
+        crate::KeyUpdate::unhandled(Update::none())
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        let keys = self.keys.clone();
+        Terminal::new()
+            .focusable(true)
+            .on_key(crate::callback::KeyHandler::new(move |key: KeyEvent| {
+                keys.borrow_mut().push(key);
+                !matches!(key.code, KeyCode::F(_))
+            }))
+            .into()
+    }
+}
+
+/// A `TerminalFirst` app with `F1 F2` and `F3` registered: the keys the terminal saw, the keys
+/// that bubbled, and how often each command ran.
+#[cfg(feature = "terminal")]
+struct TerminalFirstChord {
+    backend: crate::TestBackend<FunctionKeyDecliningTerminal>,
+    keys: Rc<RefCell<Vec<KeyEvent>>>,
+    bubbled: Rc<RefCell<Vec<KeyEvent>>>,
+    chord: Rc<Cell<u32>>,
+    single: Rc<Cell<u32>>,
+}
+
+#[cfg(feature = "terminal")]
+fn terminal_first_chord(policy: crate::ChordMismatchPolicy) -> TerminalFirstChord {
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let bubbled = Rc::new(RefCell::new(Vec::new()));
+    let app = App::new()
+        .mouse(false)
+        .terminal_key_policy(crate::TerminalKeyPolicy::TerminalFirst)
+        .chord_mismatch_policy(policy);
+    let mut backend = crate::TestBackend::new_with_app(
+        app,
+        FunctionKeyDecliningTerminal {
+            keys: keys.clone(),
+            bubbled: bubbled.clone(),
+        },
+        (),
+    );
+    let chord = Rc::new(Cell::new(0));
+    let single = Rc::new(Cell::new(0));
+    for (id, binding, count) in [
+        ("test.chord", "f1 f2", &chord),
+        ("test.single", "f3", &single),
+    ] {
+        let count = count.clone();
+        backend.runner.core.ctx.command_registry().register(
+            crate::CommandEntry::builder(id)
+                .shortcut(crate::KeyBinding::from_str(binding).expect("binding"))
+                .handler(Callback::new(move |_| count.set(count.get() + 1)))
+                .build(),
+        );
+    }
+    let terminal_id = backend
+        .runner
+        .core
+        .tree
+        .iter()
+        .find_map(|node| matches!(node.kind, NodeKind::Terminal(_)).then_some(node.id))
+        .expect("terminal widget");
+    backend.set_focused(terminal_id);
+    TerminalFirstChord {
+        backend,
+        keys,
+        bubbled,
+        chord,
+        single,
+    }
+}
+
+#[cfg(feature = "terminal")]
+fn function_key(n: u8) -> KeyEvent {
+    KeyEvent::new(KeyCode::F(n), KeyMods::default())
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn terminal_first_replays_a_key_that_breaks_a_chord_as_a_fresh_command() {
+    let TerminalFirstChord {
+        mut backend,
+        chord,
+        single,
+        ..
+    } = terminal_first_chord(crate::ChordMismatchPolicy::SwallowPrefixReplayCurrent);
+
+    backend.send_key(function_key(1)).expect("prefix");
+    backend.send_key(function_key(3)).expect("mismatch");
+
+    assert_eq!(chord.get(), 0);
+    assert_eq!(single.get(), 1, "the mismatching key was not replayed");
+    assert!(!backend.runner.core.ctx.command_chord_pending());
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn terminal_first_cancel_only_drops_the_key_that_breaks_a_chord() {
+    let TerminalFirstChord {
+        mut backend,
+        bubbled,
+        chord,
+        single,
+        ..
+    } = terminal_first_chord(crate::ChordMismatchPolicy::CancelOnly);
+
+    backend.send_key(function_key(1)).expect("prefix");
+    backend.send_key(function_key(3)).expect("mismatch");
+
+    assert_eq!(chord.get(), 0);
+    assert_eq!(single.get(), 0, "CancelOnly still ran the mismatching key");
+    assert!(
+        bubbled.borrow().is_empty(),
+        "CancelOnly let the mismatching key bubble: {:?}",
+        bubbled.borrow()
+    );
+    assert!(!backend.runner.core.ctx.command_chord_pending());
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn terminal_first_forwards_each_chord_key_to_the_terminal_once() {
+    let TerminalFirstChord {
+        mut backend,
+        keys,
+        chord,
+        ..
+    } = terminal_first_chord(crate::ChordMismatchPolicy::ForwardPrefixAndCurrent);
+
+    backend.send_key(function_key(1)).expect("prefix");
+    backend.send_key(function_key(2)).expect("suffix");
+
+    assert_eq!(chord.get(), 1);
+    assert_eq!(
+        keys.borrow().as_slice(),
+        &[function_key(1), function_key(2)],
+        "the prefix reached the terminal again before the chord resolved"
+    );
+}
+
 #[cfg(feature = "terminal")]
 #[test]
 fn focused_terminal_receives_ctrl_c_without_quitting() {
