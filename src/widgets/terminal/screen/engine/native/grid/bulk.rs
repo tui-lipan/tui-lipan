@@ -214,11 +214,11 @@ impl Grid {
         });
         let mut slot = self.history_slot();
         if let Some(patch) = patch {
-            self.history.push_back(patch);
+            self.push_history(patch);
             return;
         }
         slot.fill(text, &[], used, false);
-        self.history.push_back(slot);
+        self.push_history(slot);
     }
 
     pub(super) fn save_ascii(&mut self, text: &str, runs: &[Run], wrapped: bool) {
@@ -232,11 +232,11 @@ impl Grid {
             .and_then(|prev| prev.patch_ascii(text, runs, wrapped));
         let mut slot = self.history_slot();
         if let Some(patch) = patch {
-            self.history.push_back(patch);
+            self.push_history(patch);
             return;
         }
         slot.fill(text, runs, text.len() as u16, wrapped);
-        self.history.push_back(slot);
+        self.push_history(slot);
     }
 }
 
