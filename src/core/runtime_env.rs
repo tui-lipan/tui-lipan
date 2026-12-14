@@ -497,19 +497,26 @@ pub(crate) struct RuntimeEnv {
 }
 
 impl RuntimeEnv {
-    /// Record the pending command chord's keys so far, stamping the start instant on the rising
-    /// edge. `None` means no chord is pending.
+    /// Record the pending command chord's keys so far, stamping the start instant when a chord
+    /// starts. `None` means no chord is pending; `started` says the chord was started by the
+    /// key just dispatched, even when it replaced another chord in the same dispatch.
     ///
     /// Returns whether the state changed, which is what tells the caller that chord chrome needs a
-    /// redraw: entering or leaving a chord, or advancing it by a step. Advancing keeps the
-    /// original instant, so a chord that runs through several steps is timed from the first one.
-    pub(crate) fn set_command_chord(&self, prefix: Option<crate::input::KeyBinding>) -> bool {
+    /// redraw: entering, leaving or restarting a chord, or advancing it by a step. Advancing keeps
+    /// the original instant, so a chord that runs through several steps is timed from the first
+    /// one.
+    pub(crate) fn set_command_chord(
+        &self,
+        prefix: Option<crate::input::KeyBinding>,
+        started: bool,
+    ) -> bool {
         let pending = prefix.is_some();
         let prefix_changed = *self.command_chord_prefix.borrow() != prefix;
         if prefix_changed {
             self.command_chord_prefix.replace(prefix);
         }
-        if self.command_chord_pending_since.get().is_some() == pending {
+        let was_pending = self.command_chord_pending_since.get().is_some();
+        if was_pending == pending && !(pending && started) {
             return prefix_changed;
         }
         self.command_chord_pending_since

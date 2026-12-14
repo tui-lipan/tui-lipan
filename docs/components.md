@@ -179,7 +179,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.clear_program_resume()` | Withdraw that command when the user ends the program; never on `SIGHUP` or `SIGTERM` |
 | `ctx.is_inline()` | Whether running in inline mode |
 | `ctx.command_chord_pending()` | Whether an app command chord is currently pending completion (e.g., after a leader prefix key). Entering or leaving pending always dirties a frame so chrome like a PREFIX badge updates even when the completing/mismatch key is forwarded to a focused terminal with no paint of its own. |
-| `ctx.command_chord_pending_since()` | When the pending chord started, or `None` when none is pending |
+| `ctx.command_chord_pending_since()` | When the pending chord started, or `None` when none is pending. Further steps keep it; a key that ends one chord and starts another, even with the same prefix, restarts it |
 | `ctx.command_chord_prefix()` | The keys of the pending chord accepted so far (`Ctrl+X g` of `Ctrl+X g c`), or `None`; a frame is dirtied whenever it changes |
 | `ctx.cancel_command_chord()` | End the pending chord once the current update returns, as an unmatched key would; pair it with a delayed message to give chords a timeout |
 | `ctx.command_chord_revealed()` | Whether the pending chord has been held for at least [`App::command_chord_reveal_delay`](#deferring-chord-chrome); the signal for a which-key panel |

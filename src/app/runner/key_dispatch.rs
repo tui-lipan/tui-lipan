@@ -38,7 +38,7 @@ pub(crate) struct LayeredKeyEventResult {
 impl<C: Component> AppRunner<C> {
     pub(crate) fn reset_command_chord(&mut self) -> bool {
         self.key_dispatch_state.reset_command_chord();
-        self.core.ctx.env().set_command_chord(None)
+        self.core.ctx.env().set_command_chord(None, false)
     }
 
     #[cfg(test)]
@@ -466,8 +466,15 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
             result.layout_dirty = matches!(level, DirtyLevel::LayoutOnly | DirtyLevel::Full);
         }
 
-        let command_chord_prefix = self.key_dispatch_state.command_runtime.pending_prefix();
-        if self.core.ctx.env().set_command_chord(command_chord_prefix) {
+        let runtime = &mut self.key_dispatch_state.command_runtime;
+        let started = runtime.take_started();
+        let command_chord_prefix = runtime.pending_prefix();
+        if self
+            .core
+            .ctx
+            .env()
+            .set_command_chord(command_chord_prefix, started)
+        {
             result.dirty = true;
             // Chord chrome (PREFIX badge) changed. A terminal-forward `DirtyLevel::None` would
             // otherwise win in the event loop over `mark_full` and leave the badge painted after

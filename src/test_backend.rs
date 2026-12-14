@@ -3670,6 +3670,49 @@ mod tests {
     }
 
     #[test]
+    fn a_chord_started_by_a_mismatching_key_is_timed_from_that_key() {
+        let delay = std::time::Duration::from_millis(40);
+        let mut backend = chord_reveal_backend(delay);
+        backend.runner.core.ctx.command_registry().register(
+            crate::CommandEntry::builder("test.other")
+                .shortcut(crate::KeyBinding::from_str("ctrl-g b").expect("binding"))
+                .handler(Callback::new(|_| {}))
+                .build(),
+        );
+        let since = |backend: &TestBackend<CommandChordIndicatorRoot>| {
+            backend
+                .runner
+                .core
+                .ctx
+                .command_chord_pending_since()
+                .expect("a chord is pending")
+        };
+
+        assert!(backend.send_key(ctrl_key('x')).expect("prefix succeeds"));
+        let first = since(&backend);
+        backend.advance(delay * 2);
+        assert!(backend.runner.core.ctx.command_chord_revealed());
+
+        // `Ctrl+G` ends the `Ctrl+X` chord and starts its own in the same dispatch.
+        assert!(backend.send_key(ctrl_key('g')).expect("prefix succeeds"));
+        let second = since(&backend);
+        assert!(second > first, "the new chord kept the old start");
+        assert!(
+            !backend.runner.core.ctx.command_chord_revealed(),
+            "the new chord revealed on the old chord's clock"
+        );
+
+        // Restarting with the same prefix also starts the clock again.
+        backend.advance(delay * 2);
+        assert!(backend.send_key(ctrl_key('g')).expect("prefix succeeds"));
+        assert!(
+            since(&backend) > second,
+            "the restarted chord kept the old start"
+        );
+        assert!(!backend.runner.core.ctx.command_chord_revealed());
+    }
+
+    #[test]
     fn a_cancelled_chord_never_reveals() {
         let delay = std::time::Duration::from_millis(40);
         let mut backend = chord_reveal_backend(delay);
