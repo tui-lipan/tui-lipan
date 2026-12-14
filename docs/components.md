@@ -293,7 +293,8 @@ fn view(&self, ctx: &Context<Self>) -> Element {
 To list what can follow, read `ctx.command_chord_prefix()` and show the commands whose shortcuts
 [`start_with`](keybindings.md#matching) it, grouping the next step for nested chords. The prefix
 changes with every accepted step and each change redraws, so the panel follows the chord without
-a timer.
+a timer. Commands may be registered, removed, enabled or disabled while a chord is pending: the
+chord continues as long as some command still starts with the keys pressed so far.
 
 The runtime schedules the frame at which the delay elapses, so the view needs no timer: a chord
 completed or cancelled first simply never reveals. Keep using `ctx.command_chord_pending()` for
