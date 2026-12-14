@@ -244,15 +244,29 @@ impl State {
                     let width = if c.is_ascii() {
                         1
                     } else {
-                        if clustered && !cluster::breaks_after(&cells[head], c) {
+                        if clustered && !cluster::starts_after(&cells[head], c) {
                             // Only a base just written in this run has its
                             // full context available in the input slice.
                             let consumed = text.len() - chars.as_str().len();
                             if end > x
-                                && cluster::joins_in_place(&cells[head], c, &text[..consumed])
+                                && let Some(width) =
+                                    cluster::extension_width(&cells[head], c, &text[..consumed])
                             {
-                                Self::append_mark(&mut self.accents, &mut cells[head], c);
-                                continue;
+                                if width == end - head {
+                                    Self::append_mark(&mut self.accents, &mut cells[head], c);
+                                    continue;
+                                }
+                                if width == 2 && end < cells.len() && cells[end].flags & WIDE == 0 {
+                                    cells[head].flags |= CellAttrs::WIDE_CHAR.bits();
+                                    Self::append_mark(&mut self.accents, &mut cells[head], c);
+                                    cells[end] = Cell {
+                                        c: ' ',
+                                        flags: pen.flags | CellAttrs::WIDE_CHAR_SPACER.bits(),
+                                        style: pen.style.clone(),
+                                    };
+                                    end += 1;
+                                    continue;
+                                }
                             }
                             fallback = Some(c);
                             break;

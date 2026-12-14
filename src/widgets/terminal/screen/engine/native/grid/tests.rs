@@ -119,7 +119,26 @@ fn shrinking_full_history_retains_the_newest_wrapped_text() {
         grid.scroll_up(0, 1, 1, &Cell::default());
     }
     let text = |grid: &Grid, y| grid.row(y).iter().map(|c| c.c).collect::<String>();
-    assert_eq!(resize(&mut grid, 5, &[]).evicted, 4);
+    grid.offset = 4;
+    let point = TrackedPoint {
+        absolute_line: 1,
+        column: 7,
+        alt_screen: false,
+    };
+    let result = resize(
+        &mut grid,
+        5,
+        &[
+            point,
+            TrackedPoint {
+                absolute_line: 2,
+                ..point
+            },
+        ],
+    );
+    assert_eq!(result.evicted, 4);
+    assert_eq!(result.relocated, Some(vec![None, Some((1, 2))]));
+    assert_eq!(grid.offset, 4);
     assert_eq!(grid.history_size(), 4);
     assert_eq!(text(&grid, 0), "job6 ");
     assert_eq!(text(&grid, 1), " end ");
@@ -129,6 +148,27 @@ fn shrinking_full_history_retains_the_newest_wrapped_text() {
     assert_eq!(grid.history_size(), 2);
     assert_eq!(text(&grid, 0), "job6  end ");
     assert_eq!(text(&grid, 1), "job7  end ");
+}
+
+#[test]
+fn eviction_counts_include_wide_padding_above_the_retained_window() {
+    // At width five the second half of 京 crosses the split. Although
+    // the line has ten columns, it takes three rows, not two.
+    let mut grid = Grid::new(1, 10, 8);
+    for i in 0..8 {
+        let line = grid.line_mut(0);
+        for (cell, ch) in line.iter_mut().zip("abcd京 efgh".chars()) {
+            cell.c = ch;
+        }
+        line[0].c = char::from(b'A' + i);
+        line[4].flags = CellAttrs::WIDE_CHAR.bits();
+        line[5].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let result = resize(&mut grid, 5, &[]);
+    assert_eq!(result.evicted, 16);
+    assert_eq!(grid.row(0)[0].c, '京');
+    assert_eq!(grid.row(2)[0].c, 'G');
 }
 
 #[test]
