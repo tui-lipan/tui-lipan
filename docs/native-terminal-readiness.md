@@ -82,6 +82,8 @@ TUI_LIPAN_TEST_ENGINE=native cargo test --all-features --lib
 TUI_LIPAN_TEST_ENGINE=ghostty cargo test --all-features --lib
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --features terminal-native --lib malformed_native_streams
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --all-features --lib malformed_native_streams
+cargo test --release --features terminal-native --lib --test widget_behavior_suite -- --ignored --nocapture native_edit_byte_cuts native_structured_unicode_reads terminal_corpus_native_byte_cuts
+cargo test --release --all-features --lib --test widget_behavior_suite -- --ignored --nocapture native_edit_byte_cuts native_structured_unicode_reads terminal_corpus_native_byte_cuts
 ```
 
 The malformed-input test mixes random bytes with partial CSI, OSC, DCS,
@@ -90,6 +92,16 @@ compares whole and fragmented delivery through the public screen API,
 including replies and clipboard events, then reflows to one column and
 compares replay bytes. A printed seed and chunk size reproduce a failure.
 Keep minimized failing seeds in the ordinary test suite.
+
+The ignored release tests replay each recorded program with a split at
+every byte offset, preserving intermediate dumps, scrolls and resizes.
+They also use the [#663](https://github.com/tui-lipan/tui-lipan/pull/663)
+generators for 50,000 structured Unicode streams and 100,000 edit streams.
+Check every cut of every edit stream, including seeds where the reference
+engines disagree with Native. Each partition must match Native's own
+whole delivery, including replay bytes before and after resizing. A
+partition pass does not resolve a cross-engine disagreement. The older
+36,330-cut cohort reported in #650 and #658 used a different corpus.
 
 ## How to interpret a disagreement
 

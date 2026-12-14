@@ -230,17 +230,23 @@ fn dump(
         "clipboard": clipboard, "bells": screen.bell_count()})
 }
 
+enum Delivery {
+    Whole,
+    Seeded(u64),
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    Cut(usize),
+}
+
 fn run(
     fixture: &Fixture,
     bytes: &[u8],
     factory: impl Fn(u16, u16, usize) -> TerminalScreen,
-    seed: Option<u64>,
+    mut delivery: Delivery,
 ) -> Value {
     let mut screen = factory(fixture.rows, fixture.cols, fixture.scrollback);
     screen.set_program_status_enabled(true);
     screen.set_xtversion_enabled(true);
     screen.set_terminal_identity("terminal-corpus");
-    let mut rng = seed.unwrap_or(0);
     let mut responses = Vec::new();
     let mut clipboard = Vec::new();
     let mut dumps = Vec::new();
@@ -269,7 +275,17 @@ fn run(
                     start <= end && end <= bytes.len(),
                     "invalid write range {start}..{end}"
                 );
-                feed_pieces(&mut screen, &bytes[start..end], seed, &mut rng);
+                match &mut delivery {
+                    Delivery::Seeded(rng) => feed_pieces(&mut screen, &bytes[start..end], rng),
+                    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+                    Delivery::Cut(at) if (start..=end).contains(at) => {
+                        screen.process_bytes(&bytes[start..*at]);
+                        screen.process_bytes(&bytes[*at..end]);
+                    }
+                    _ => {
+                        screen.process_bytes(&bytes[start..end]);
+                    }
+                }
             }
             Operation::Resize { rows, cols } => screen.resize(rows, cols),
             Operation::Scroll { delta } => screen.set_scrollback(
@@ -284,17 +300,13 @@ fn run(
     json!({"dumps": dumps})
 }
 
-fn feed_pieces(screen: &mut TerminalScreen, bytes: &[u8], seed: Option<u64>, rng: &mut u64) {
+fn feed_pieces(screen: &mut TerminalScreen, bytes: &[u8], rng: &mut u64) {
     let mut pos = 0;
     while pos < bytes.len() {
-        let n = if seed.is_some() {
-            *rng ^= *rng << 13;
-            *rng ^= *rng >> 7;
-            *rng ^= *rng << 17;
-            1 + (*rng as usize % 17)
-        } else {
-            bytes.len() - pos
-        };
+        *rng ^= *rng << 13;
+        *rng ^= *rng >> 7;
+        *rng ^= *rng << 17;
+        let n = 1 + (*rng as usize % 17);
         let next = bytes.len().min(pos.saturating_add(n));
         screen.process_bytes(&bytes[pos..next]);
         pos = next;
@@ -399,13 +411,18 @@ fn check_golden(path: &Path, expected: &Value) -> Result<(), String> {
 fn check_fixture(path: &Path, failures: &mut Vec<String>) {
     let fixture = load_fixture(path);
     let bytes = fs::read(path.with_extension("vt")).unwrap();
-    let expected = run(&fixture, &bytes, TerminalScreen::new, None);
+    let expected = run(&fixture, &bytes, TerminalScreen::new, Delivery::Whole);
     if let Err(failure) = check_golden(path, &expected) {
         failures.push(failure);
     }
     for seed in split_seeds(&fixture, "alacritty") {
         let defect = defect_for_seed(&fixture, "alacritty", seed);
-        let actual = run(&fixture, &bytes, TerminalScreen::new, Some(seed));
+        let actual = run(
+            &fixture,
+            &bytes,
+            TerminalScreen::new,
+            Delivery::Seeded(seed),
+        );
         if let Err(diff) = check_split(&expected, &actual, defect) {
             failures.push(format!("{} seed {seed}: {diff}", path.display()));
         }
@@ -499,7 +516,7 @@ fn terminal_corpus_ghostty() {
             &fs::read_to_string(path.with_extension("alacritty.json")).unwrap(),
         )
         .unwrap();
-        let actual = run(&fixture, &bytes, ghostty, None);
+        let actual = run(&fixture, &bytes, ghostty, Delivery::Whole);
         let mut compared = actual.clone();
         if let Err(failure) = without_differences(&mut golden, &mut compared, &fixture.differences)
         {
@@ -515,7 +532,7 @@ fn terminal_corpus_ghostty() {
         }
         for seed in split_seeds(&fixture, engine) {
             let defect = defect_for_seed(&fixture, engine, seed);
-            let split = run(&fixture, &bytes, ghostty, Some(seed));
+            let split = run(&fixture, &bytes, ghostty, Delivery::Seeded(seed));
             if let Err(diff) = check_split(&actual, &split, defect) {
                 failures.push(format!("{} seed {seed}: {diff}", path.display()));
             }
@@ -524,19 +541,44 @@ fn terminal_corpus_ghostty() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+fn native(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen {
+    TerminalScreen::with_engine(
+        tui_lipan::TerminalEngineKind::Native,
+        rows,
+        cols,
+        scrollback,
+    )
+}
+
+/// Keep intermediate dumps and host operations at their recorded offsets
+/// while varying the read boundary across the original PTY bytes.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+#[ignore = "release qualification replays every recording at every byte offset"]
+fn terminal_corpus_native_byte_cuts() {
+    let mut cuts = 0;
+    for path in fixtures() {
+        let fixture = load_fixture(&path);
+        let bytes = fs::read(path.with_extension("vt")).unwrap();
+        let whole = run(&fixture, &bytes, native, Delivery::Whole);
+        for at in 0..=bytes.len() {
+            let split = run(&fixture, &bytes, native, Delivery::Cut(at));
+            if split != whole {
+                let diff = first_difference(&whole, &split, "").unwrap();
+                panic!("{} cut at {at}: {diff}", path.display());
+            }
+            cuts += 1;
+        }
+    }
+    eprintln!("checked {cuts} byte cuts");
+}
+
 /// Check every recorded state, including responses and styles, against
 /// the same goldens as the default engine. Splits exercise buffered text.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn terminal_corpus_native() {
-    let native = |rows, cols, scrollback| {
-        TerminalScreen::with_engine(
-            tui_lipan::TerminalEngineKind::Native,
-            rows,
-            cols,
-            scrollback,
-        )
-    };
     let mut failures = Vec::new();
     for path in fixtures() {
         let fixture = load_fixture(&path);
@@ -564,12 +606,12 @@ fn terminal_corpus_native() {
                 json!(b"\x1bP1+r4D73=5C455D35323B25703125733B25703225735C303037\x1b\\".as_slice()),
             );
         }
-        let actual = run(&fixture, &bytes, native, None);
+        let actual = run(&fixture, &bytes, native, Delivery::Whole);
         if let Err(diff) = check_split(&golden, &actual, None) {
             failures.push(format!("{} vs alacritty: {diff}", path.display()));
         }
         for seed in split_seeds(&fixture, "native") {
-            let split = run(&fixture, &bytes, native, Some(seed));
+            let split = run(&fixture, &bytes, native, Delivery::Seeded(seed));
             if let Err(diff) = check_split(&actual, &split, None) {
                 failures.push(format!("{} seed {seed}: {diff}", path.display()));
             }

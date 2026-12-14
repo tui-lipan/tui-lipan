@@ -949,6 +949,150 @@ fn reverse_scroll_discards_the_last_rows_dangling_wrap() {
     }
 }
 
+/// Keep the generator and operation order from the #663 edit sweep. Test
+/// every seed, including edits that still disagree with both references.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+#[ignore = "release qualification splits 100,000 edit streams at every byte"]
+fn native_edit_byte_cuts() {
+    const OPS: &[&str] = &[
+        "ab",
+        "中",
+        "\t",
+        "\r\n",
+        "\x1b[2P",
+        "\x1b[@",
+        "\x1b[K",
+        "\x1b[2D",
+        "\x1b[M",
+        "\x1b[L",
+        "\x1b[2;1H",
+        "\x1b[6n",
+        "\x1b[?6l",
+        "\x1b[2;3r",
+    ];
+    let mut cuts = 0;
+    for seed in 1..=100_000_u64 {
+        let mut pick = choices(seed);
+        let cols = 2 + (seed % 8) as u16;
+        let input = (0..24).map(|_| OPS[pick() % OPS.len()]).collect::<String>();
+        let steps = [
+            Step::Write(input.as_bytes()),
+            Step::ReadPrimary,
+            Step::Resize(5, cols / 2),
+            Step::Resize(4, cols + 3),
+            Step::ReadPrimary,
+        ];
+        let run = |split| run_steps(TerminalEngineKind::Native, (4, cols, 20), &steps, split);
+        let whole = run(Split::Whole);
+        for at in 0..=input.len() {
+            assert_eq!(
+                whole,
+                run(Split::At { step: 0, at }),
+                "seed={seed} cut={at} {input:?}"
+            );
+            cuts += 1;
+        }
+    }
+    eprintln!("checked {cuts} byte cuts");
+}
+
+/// The #663 Unicode streams mix repeated rows with unrelated glyphs,
+/// edits and mode changes. Keep the end probe in a separate write.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+#[ignore = "release qualification replays 50,000 Unicode streams"]
+fn native_structured_unicode_reads() {
+    const OPS: &[&str] = &[
+        "ab",
+        "中",
+        "\t",
+        "\r\n",
+        "\x1b[2P",
+        "\x1b[@",
+        "\x1b[K",
+        "\x1b[2D",
+        "\x1b[?2027l",
+        "\x1b[?2027h",
+        "\x1b[31m",
+        "\x1b[m",
+        "👩🏿‍🦯",
+        "👩🏿‍🚀",
+        "👩‍⚕️",
+        "👩‍⚕️\u{301}",
+        "🇵🇱",
+        "🏳️‍🌈",
+        "❤️‍🔥",
+        "👨‍👨‍👧‍👦",
+        "한글",
+        "あいう",
+        "Привет",
+        "Ω",
+        "╌",
+        "\u{483}",
+        "\u{3099}",
+        "e\u{301}",
+        "가\u{11a8}",
+        "✈️",
+        "❤︎",
+    ];
+    const ROWS: &[&str] = &[
+        "Привет カナ",
+        "Żółć",
+        "한글",
+        "ΩΣΞЯ",
+        "╌─│",
+        "abc 😀",
+        "👨‍👨‍👧‍👦 👩🏿‍🦯 👨‍👨‍👧‍👦 👩🏿‍🦯 ",
+        "漢字",
+        "👩‍⚕️ 👩‍⚕️ ",
+        "a❤️‍🔥 🏳️‍🌈 ",
+        "😀🦀🐘🐱",
+        "a\u{ad}",
+    ];
+    for seed in 1..=50_000_u64 {
+        let mut pick = choices(seed);
+        let cols = 1 + (seed % 60) as u16;
+        let mut input = String::from("\x1b[?2027h");
+        let repeated = ROWS[pick() % ROWS.len()];
+        for i in 0..44 {
+            input.push_str(if i < 36 {
+                repeated
+            } else {
+                ROWS[pick() % ROWS.len()]
+            });
+            input.push_str("\r\n");
+        }
+        for _ in 0..32 {
+            input.push_str(OPS[pick() % OPS.len()]);
+        }
+        let steps = [
+            Step::Write(input.as_bytes()),
+            Step::Write(b"\x1b[2b\x1b[6n!"),
+            Step::ReadPrimary,
+            Step::Resize(4, (cols / 2).max(1)),
+            Step::Resize(5, cols + 3),
+            Step::ReadPrimary,
+        ];
+        let run = |split| run_steps(TerminalEngineKind::Native, (5, cols, 34), &steps, split);
+        let chunk = 1 + pick() % 18;
+        assert_eq!(
+            run(Split::Whole),
+            run(Split::Pattern(&[chunk])),
+            "seed={seed} chunk={chunk}"
+        );
+    }
+}
+
+fn choices(mut state: u64) -> impl FnMut() -> usize {
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 32) as usize
+    }
+}
+
 /// Chunk sizes depend on PTY scheduling. Exercise interactions between edits,
 /// UTF-8, resizes and the host inspecting the primary grid partway through.
 #[test]
@@ -980,17 +1124,8 @@ fn generated_edits_survive_bytewise_ingestion() {
         "\x1b]8;;\x1b\\",
     ];
     for seed in 1..=48_u64 {
-        let mut state = seed;
-        let mut block = || {
-            (0..16)
-                .map(|_| {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
-                    OPS[(state >> 32) as usize % OPS.len()]
-                })
-                .collect::<String>()
-        };
+        let mut pick = choices(seed);
+        let mut block = || (0..16).map(|_| OPS[pick() % OPS.len()]).collect::<String>();
         let (first, last) = (block(), block());
         let size = (4, 2 + (seed % 11) as u16, 8);
         let steps = [
