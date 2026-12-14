@@ -14,6 +14,8 @@ enum Msg {
     DisableTyped,
     /// End the pending chord, as a timeout does.
     CancelChord,
+    /// Disable commands that continue the `Ctrl+G` chord.
+    Disable(&'static [&'static str]),
 }
 
 #[derive(Default)]
@@ -38,6 +40,7 @@ impl Component for Leader {
             ("leader.branch", "ctrl-g b", "branch"),
             ("leader.git.commit", "ctrl-g g c", "commit"),
             ("typed.ab", "a b", "typed"),
+            ("typed.gh", "g h", "typed-gh"),
         ] {
             let link = ctx.link().clone();
             ctx.command_registry().register(
@@ -59,6 +62,11 @@ impl Component for Leader {
                 ctx.command_registry().set_enabled("typed.ab", false);
             }
             Msg::CancelChord => ctx.cancel_command_chord(),
+            Msg::Disable(ids) => {
+                for id in ids {
+                    ctx.command_registry().set_enabled(*id, false);
+                }
+            }
         }
         Update::full()
     }
@@ -176,5 +184,58 @@ fn the_app_can_end_a_pending_chord() {
         backend.state().editor.text(),
         "gc",
         "keys after the chord type as usual"
+    );
+}
+
+#[test]
+fn a_key_that_breaks_a_chord_goes_to_the_editor_instead_of_starting_another() {
+    let mut backend = backend();
+
+    press(&mut backend, KeyCode::Char('g'), KeyMods::CTRL);
+    press(&mut backend, KeyCode::Char('a'), KeyMods::NONE);
+    press(&mut backend, KeyCode::Char('b'), KeyMods::NONE);
+
+    assert!(
+        backend.state().ran.is_empty(),
+        "the mismatch started another chord"
+    );
+    assert_eq!(backend.state().editor.text(), "ab");
+    assert!(screen(&backend).contains("prefix: none"));
+}
+
+#[test]
+fn a_registry_change_never_turns_a_pending_chord_into_another() {
+    let mut backend = backend();
+
+    press(&mut backend, KeyCode::Char('g'), KeyMods::CTRL);
+    press(&mut backend, KeyCode::Char('g'), KeyMods::NONE);
+    backend
+        .dispatch(Msg::Disable(&["leader.git.commit"]))
+        .expect("message");
+    backend.render();
+    press(&mut backend, KeyCode::Char('h'), KeyMods::NONE);
+
+    assert!(
+        backend.state().ran.is_empty(),
+        "the replayed prefix started another chord"
+    );
+    assert_eq!(backend.state().editor.text(), "h");
+}
+
+#[test]
+fn a_chord_nothing_continues_ends_as_soon_as_the_commands_change() {
+    let mut backend = backend();
+
+    press(&mut backend, KeyCode::Char('g'), KeyMods::CTRL);
+    assert!(screen(&backend).contains("prefix: Ctrl+G"));
+    backend
+        .dispatch(Msg::Disable(&["leader.branch", "leader.git.commit"]))
+        .expect("message");
+    backend.render();
+
+    assert!(
+        screen(&backend).contains("prefix: none"),
+        "{}",
+        screen(&backend)
     );
 }

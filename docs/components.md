@@ -295,7 +295,8 @@ To list what can follow, read `ctx.command_chord_prefix()` and show the commands
 [`start_with`](keybindings.md#matching) it, grouping the next step for nested chords. The prefix
 changes with every accepted step and each change redraws, so the panel follows the chord without
 a timer. Commands may be registered, removed, enabled or disabled while a chord is pending: the
-chord continues as long as some command still starts with the keys pressed so far.
+chord continues as long as some command still starts with the keys pressed so far, and ends as
+soon as the update that removed the last such command returns.
 
 Chords wait for their next key indefinitely. To give up after a while, for example when no
 which-key panel shows what can follow, note `ctx.command_chord_pending_since()` when the chord

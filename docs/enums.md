@@ -1437,7 +1437,7 @@ Public shortcut binding types from `tui_lipan::input`. Parsing: **whitespace** =
 |------|-------------|
 | `KeyBinding` | One shortcut or chord (`FromStr`, `Display`, `from_key_event`, `matches_sequence`, `conflicts_with`, `is_chord`, `step_count`, `label`, `to_source`, `canonical`, `canonical_lowercase`) |
 | `KeyBindings` | Comma-separated alternatives (`FromStr`, `Display`, `label`, `to_source`, `canonical_lowercase`, `iter`, `primary`, `is_empty`, `len`) |
-| `ChordMatcher<T>` | Stateful incremental matcher for chords (`feed`, `reset`, `is_pending`) |
+| `ChordMatcher<T>` | Stateful incremental matcher for chords (`feed`, `continue_chord`, `reset`, `is_pending`) |
 | `ChordResult<T>` | `None` / `Pending` / `Matched` from `ChordMatcher::feed` |
 | `KeyBindingParseError` | Parse error type for invalid binding strings |
 

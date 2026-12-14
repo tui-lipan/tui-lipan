@@ -125,17 +125,23 @@ impl<C: Component> AppRunner<C> {
             } else {
                 self.apply_component_update(dirty, scope, update_level);
             }
-            self.take_command_chord_cancel(dirty);
+            self.refresh_command_chord(dirty);
         }
         self.apply_lifecycle_updates(dirty);
-        self.take_command_chord_cancel(dirty);
+        self.refresh_command_chord(dirty);
         self.sync_runtime_keymap_config();
         Ok(())
     }
 
-    /// End the pending command chord when an update asked to.
-    fn take_command_chord_cancel(&mut self, dirty: &mut DirtyTracker) {
-        if self.core.ctx.env().command_chord_cancel.replace(false) && self.reset_command_chord() {
+    /// End the pending command chord when an update asked to, or when it changed the commands so
+    /// that nothing continues the chord any more. Either way the prefix and which-key chrome
+    /// clear now, not at the next key.
+    fn refresh_command_chord(&mut self, dirty: &mut DirtyTracker) {
+        let canceled = self.core.ctx.env().command_chord_cancel.replace(false);
+        let registry = self.core.ctx.command_registry();
+        let runtime = &mut self.key_dispatch_state.command_runtime;
+        runtime.sync_registry(&registry);
+        if (canceled || !runtime.is_pending()) && self.reset_command_chord() {
             dirty.mark_full();
         }
     }
