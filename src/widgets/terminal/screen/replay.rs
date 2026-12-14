@@ -533,43 +533,50 @@ impl ReplayStyle {
     }
 
     fn write_sgr<W: Write>(self, writer: &mut W) -> io::Result<()> {
-        let mut params = vec!["0".to_string()];
+        // A reset, up to 16 attribute bytes, three truecolor parameters
+        // (each at most ";38;2;255;255;255") and the final 'm'. Keep one
+        // write per change even for an unbuffered replay destination.
+        let mut bytes = [0; 80];
+        let mut params = io::Cursor::new(&mut bytes[..]);
+        params.write_all(b"\x1b[0")?;
         let attrs = self.attrs;
         if attrs.contains(CellAttrs::BOLD) {
-            params.push("1".to_string());
+            params.write_all(b";1")?;
         }
         if attrs.contains(CellAttrs::DIM) {
-            params.push("2".to_string());
+            params.write_all(b";2")?;
         }
         if attrs.contains(CellAttrs::ITALIC) {
-            params.push("3".to_string());
+            params.write_all(b";3")?;
         }
         if attrs.contains(CellAttrs::DOUBLE_UNDERLINE) {
-            params.push("4:2".to_string());
+            params.write_all(b";4:2")?;
         } else if attrs.contains(CellAttrs::UNDERCURL) {
-            params.push("4:3".to_string());
+            params.write_all(b";4:3")?;
         } else if attrs.contains(CellAttrs::DOTTED_UNDERLINE) {
-            params.push("4:4".to_string());
+            params.write_all(b";4:4")?;
         } else if attrs.contains(CellAttrs::DASHED_UNDERLINE) {
-            params.push("4:5".to_string());
+            params.write_all(b";4:5")?;
         } else if attrs.contains(CellAttrs::UNDERLINE) {
-            params.push("4".to_string());
+            params.write_all(b";4")?;
         }
         if attrs.contains(CellAttrs::INVERSE) {
-            params.push("7".to_string());
+            params.write_all(b";7")?;
         }
         if attrs.contains(CellAttrs::HIDDEN) {
-            params.push("8".to_string());
+            params.write_all(b";8")?;
         }
         if attrs.contains(CellAttrs::STRIKEOUT) {
-            params.push("9".to_string());
+            params.write_all(b";9")?;
         }
-        push_color_sgr(&mut params, self.fg, true);
-        push_color_sgr(&mut params, self.bg, false);
+        write_color_sgr(&mut params, self.fg, 38)?;
+        write_color_sgr(&mut params, self.bg, 48)?;
         if let Some(color) = self.underline_color {
-            push_underline_color_sgr(&mut params, color);
+            write_color_sgr(&mut params, color, 58)?;
         }
-        write!(writer, "\x1b[{}m", params.join(";"))
+        params.write_all(b"m")?;
+        let len = params.position() as usize;
+        writer.write_all(&bytes[..len])
     }
 }
 
@@ -623,48 +630,17 @@ fn write_replay_hyperlink<W: Write, L: LinkRead>(
     writer.write_all(b"\x1b\\")
 }
 
-fn push_color_sgr(params: &mut Vec<String>, color: CellColor, foreground: bool) {
+fn write_color_sgr(writer: &mut impl Write, color: CellColor, code: u8) -> io::Result<()> {
     match color {
-        CellColor::Named(named) => {
-            let value = named_color_sgr(named, foreground);
-            params.push(value.to_string());
-        }
-        CellColor::Indexed(index) => {
-            params.push(if foreground { "38" } else { "48" }.to_string());
-            params.push("5".to_string());
-            params.push(index.to_string());
-        }
-        CellColor::Rgb(r, g, b) => {
-            params.push(if foreground { "38" } else { "48" }.to_string());
-            params.push("2".to_string());
-            params.push(r.to_string());
-            params.push(g.to_string());
-            params.push(b.to_string());
-        }
-    }
-}
-
-fn push_underline_color_sgr(params: &mut Vec<String>, color: CellColor) {
-    match color {
-        CellColor::Named(named) => {
+        CellColor::Named(named) if code == 58 => {
             if let Some(index) = named_color_index(named) {
-                params.push("58".to_string());
-                params.push("5".to_string());
-                params.push(index.to_string());
+                write!(writer, ";58;5;{index}")?;
             }
+            Ok(())
         }
-        CellColor::Indexed(index) => {
-            params.push("58".to_string());
-            params.push("5".to_string());
-            params.push(index.to_string());
-        }
-        CellColor::Rgb(r, g, b) => {
-            params.push("58".to_string());
-            params.push("2".to_string());
-            params.push(r.to_string());
-            params.push(g.to_string());
-            params.push(b.to_string());
-        }
+        CellColor::Named(named) => write!(writer, ";{}", named_color_sgr(named, code == 38)),
+        CellColor::Indexed(index) => write!(writer, ";{code};5;{index}"),
+        CellColor::Rgb(r, g, b) => write!(writer, ";{code};2;{r};{g};{b}"),
     }
 }
 
@@ -740,6 +716,23 @@ mod tests {
             original.text_lines(0, original.total_text_lines())
         );
         assert_eq!(restored.export_replay_bytes(), bytes);
+    }
+
+    #[test]
+    fn replay_keeps_maximum_length_truecolor_and_underline_parameters() {
+        let color = CellColor::Rgb(255, 254, 253);
+        let style = ReplayStyle {
+            fg: color,
+            bg: color,
+            attrs: REPLAY_ATTRS,
+            underline_color: Some(color),
+        };
+        let mut bytes = Vec::new();
+        style.write_sgr(&mut bytes).unwrap();
+        assert_eq!(
+            bytes,
+            b"\x1b[0;1;2;3;4:2;7;8;9;38;2;255;254;253;48;2;255;254;253;58;2;255;254;253m"
+        );
     }
 
     /// The compact SGR table must match the one it replaced, entry by entry.
