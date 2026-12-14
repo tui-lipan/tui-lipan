@@ -76,20 +76,23 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 // Below a scrolling region, wrapping on the last row
                 // returns to that same row. Recreate the flag before
                 // repainting the full row. DECSTBM homes the cursor.
+                // Only a wide glyph recreates padding if the previous line
+                // ended one column short. Both glyphs written at column 0
+                // must keep it, or the narrow one would drop the padding.
+                let lead = if prev_row_has_leading_spacer(engine, 0, absolute) {
+                    "界"
+                } else {
+                    " "
+                };
                 if pending_wrap {
                     // Commit the previous line before DECSTBM cancels its
-                    // deferred advance. Only a wide glyph recreates padding
-                    // if the previous line ended one column short.
-                    if prev_row_has_leading_spacer(engine, 0, absolute) {
-                        writer.write_all("界".as_bytes())?;
-                    } else {
-                        writer.write_all(b" ")?;
-                    }
+                    // deferred advance.
+                    writer.write_all(lead.as_bytes())?;
                 }
                 let y = engine.screen_lines();
                 write!(
                     writer,
-                    "\x1b[1;{}r\x1b[{y};{}H  \x1b[r\x1b[{y};1H",
+                    "\x1b[1;{}r\x1b[{y};{}H {lead}\x1b[r\x1b[{y};1H",
                     y - 1,
                     cells.len()
                 )?;
@@ -934,9 +937,9 @@ mod tests {
         }
 
         // Two consecutive soft wraps, the second below the margins.
-        for prefix in ["abcde", "ab中d"] {
+        for (prefix, last) in [("abcde", "fg"), ("ab中d", "fg"), ("ab中d", "f界")] {
             let mut s = new();
-            s.process_bytes(format!("\x1b[3;1H{prefix}\x1b[2;3r\x1b[4;3Hfg").as_bytes());
+            s.process_bytes(format!("\x1b[3;1H{prefix}\x1b[2;3r\x1b[4;3H{last}").as_bytes());
             let mut replay = new();
             replay.process_bytes(&s.export_replay_bytes());
             assert_eq!(&s.render_snapshot().wrapped_rows[2..], &[true, true]);
