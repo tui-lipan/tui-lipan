@@ -1,9 +1,6 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-
-//! Compile once per keystroke. ASCII fields stay borrowed and Unicode scratch
-//! space is shared across rows. Hit positions index the original text's chars.
-
+#![doc = include_str!("../README.md")]
 mod fuzzy;
 mod index;
 mod typo;

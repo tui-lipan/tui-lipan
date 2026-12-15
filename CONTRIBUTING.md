@@ -79,7 +79,7 @@ crate uses language features and std APIs stabilized up to 1.96, such as
 `cfg_select!`, `std::assert_matches!`, `str::floor_char_boundary`/
 `ceil_char_boundary`, and the infallible atomic `update`. Raise it only when a
 newer API is worth the cost to downstream users, not for minor convenience.
-When bumping it, change `rust-version` in both `Cargo.toml` and
+When bumping it, change `rust-version` in `Cargo.toml`, `crates/lipan-match/Cargo.toml` and
 `crates/tui-lipan-macro/Cargo.toml`, the toolchain pinned by both MSRV jobs in
 `.github/workflows/ci.yml`, the README MSRV badge, and this section in the
 same PR, and run CI-strength clippy on the new toolchain so newly MSRV-gated
@@ -182,6 +182,11 @@ After implementation:
 
 ## Releasing (maintainers)
 
+`lipan-match` has its own version. Keep `crates/lipan-match/Cargo.toml` and
+the exact version in the root manifest in sync. Run `cargo test -p lipan-match`
+and `cargo publish -p lipan-match --dry-run`. Publish the matcher with
+`cargo publish -p lipan-match` before tagging a dependent framework release.
+
 `lipan-vt` has its own version. When the engine changes, update
 `crates/lipan-vt/Cargo.toml` and the exact dependency in the root manifest
 together. Verify the package with `cargo test -p lipan-vt` and
@@ -237,15 +242,14 @@ Feature requests - please include:
 tui-lipan is licensed under **MPL-2.0** (see [LICENSE](LICENSE)). Commercial
 support and services are also available - see [COMMERCIAL.md](COMMERCIAL.md).
 
-Contributions follow **inbound = outbound**: unless you state otherwise, any
-contribution you intentionally submit for inclusion is licensed under the same
-**MPL-2.0** as the project, with no additional terms. You retain the copyright
-in your contributions - tui-lipan does **not** ask you to assign copyright or
-sign a CLA.
+Contributions follow **inbound = outbound**. Unless you state otherwise,
+contributions to the framework use **MPL-2.0**. Contributions to the standalone
+[`lipan-match`](crates/lipan-match) crate use **MIT OR Apache-2.0**.
+You retain copyright in your contributions.
 
-Instead, we use the [Developer Certificate of Origin](https://developercertificate.org/)
-(DCO): a lightweight, one-line attestation that you wrote the change (or
-otherwise have the right to submit it) and agree to license it under MPL-2.0.
+We use the [Developer Certificate of Origin](https://developercertificate.org/)
+(DCO) to record that you have the right to submit each change under the
+applicable license.
 Sign off each commit by adding a `Signed-off-by` trailer:
 
 ```bash
@@ -261,8 +265,5 @@ Signed-off-by: Your Name <you@example.com>
 The name and email must be real and match your Git identity. If you forget,
 `git commit --amend -s` (or `git rebase --signoff` for a series) adds it.
 
-> **Why DCO over a CLA?** A CLA would let the project relicense your code under
-> proprietary terms later. We deliberately don't want that power: keeping
-> everything under MPL-2.0 (inbound = outbound) is a promise that the framework
-> stays open and cannot be quietly closed. The DCO gives us a clean provenance
-> record without taking any extra rights from you.
+> **Why DCO over a CLA?** The DCO records the provenance of each contribution.
+> Contributors retain their rights and grant no additional relicensing rights.
