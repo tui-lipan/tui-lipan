@@ -5,7 +5,7 @@ use super::*;
 use std::borrow::Cow;
 use std::rc::Rc;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct Style {
     fg: CellColor,
     bg: CellColor,
@@ -126,6 +126,7 @@ impl RowRead for Row<'_> {
 }
 use crate::widgets::terminal::{ModifyOtherKeys, damage::DamageAccumulator};
 use grid::Grid;
+pub(in crate::widgets::terminal::screen) use grid::snapshot::DecodedHistorySnapshot;
 use parser::BoundedParser;
 use semantic::{ProgramModes, SemanticPerform};
 use vte::{Params, Perform};
@@ -230,6 +231,9 @@ struct State {
     alt_saved_primary: bool,
     saved_modes: control::SavedModes,
     dcs: dcs::DcsState,
+    /// Monotonic counter bumped on primary `CSI 3 J` (`ED3`, even when scrollback is already
+    /// empty) and on full resets (`RIS` / `TerminalScreen::reset`).
+    history_clear_epoch: u64,
 }
 
 impl State {
@@ -273,6 +277,7 @@ impl State {
             alt_saved_primary: false,
             saved_modes: control::SavedModes::default(),
             dcs: dcs::DcsState::default(),
+            history_clear_epoch: 0,
         }
     }
 
@@ -515,6 +520,105 @@ impl NativeEngine {
         d.flush();
         d.total
     }
+
+    fn primary_grid(&self) -> &Grid {
+        if self.state.alt() {
+            &self.state.other.grid
+        } else {
+            &self.state.screen.grid
+        }
+    }
+
+    fn primary_grid_mut(&mut self) -> &mut Grid {
+        if self.state.alt() {
+            &mut self.state.other.grid
+        } else {
+            &mut self.state.screen.grid
+        }
+    }
+
+    pub(in crate::widgets::terminal::screen) fn history_clear_epoch(&self) -> u64 {
+        self.state.history_clear_epoch
+    }
+
+    pub(in crate::widgets::terminal::screen) fn write_history_snapshot<W: std::io::Write>(
+        &self,
+        writer: &mut W,
+    ) -> std::io::Result<bool> {
+        let grid = self.primary_grid();
+        let source = PrimaryHistoryView {
+            grid,
+            tabs: &self.state.tabs,
+        };
+        grid.write_history_snapshot_with_vt(
+            |out| super::super::replay::write_history_repaint(&source, out),
+            writer,
+        )
+    }
+
+    fn into_primary_grid(self) -> Grid {
+        if self.state.alt() {
+            self.state.other.grid
+        } else {
+            self.state.screen.grid
+        }
+    }
+
+    pub(in crate::widgets::terminal::screen) fn prepend_history_snapshot_step(
+        &mut self,
+        snapshot: &mut DecodedHistorySnapshot,
+        max_work: Option<usize>,
+    ) -> std::io::Result<usize> {
+        self.primary_grid_mut()
+            .prepend_history_snapshot_step(snapshot, max_work)
+    }
+}
+
+struct PrimaryHistoryView<'a> {
+    grid: &'a Grid,
+    tabs: &'a [bool],
+}
+
+impl super::super::replay::HistoryReplaySource for PrimaryHistoryView<'_> {
+    type Cell = Cell;
+    type Row<'a>
+        = Row<'a>
+    where
+        Self: 'a;
+
+    fn history_size(&self) -> usize {
+        self.grid.history_size()
+    }
+
+    fn row(&self, i: usize) -> Self::Row<'_> {
+        Row {
+            cells: self.grid.row(i),
+            wrapped: self.grid.wrapped(i),
+        }
+    }
+
+    fn replay_patch(&self, i: usize) -> Option<ReplayPatch<'_>> {
+        self.grid.replay_patch(i)
+    }
+
+    fn plain_replay_row<'a>(
+        &'a self,
+        i: usize,
+        out: &mut String,
+        cache: &mut TextCache<'a>,
+        clustered: &mut Option<bool>,
+    ) -> bool {
+        if let Some(ok) = self.grid.packed_replay(i, out, clustered) {
+            return ok;
+        }
+        self.grid.push_saved_text(i, out, true, cache)
+            && (*clustered != Some(true) || out.is_ascii())
+            && memchr::memchr2(b'\t', 0x7f, out.as_bytes()).is_none()
+    }
+
+    fn tabs(&self) -> &[bool] {
+        self.tabs
+    }
 }
 
 impl TerminalEngine for NativeEngine {
@@ -532,9 +636,11 @@ impl TerminalEngine for NativeEngine {
     fn reset(&mut self) {
         let geometry = self.state.geometry;
         let default = self.state.default_grapheme_clustering;
+        let history_clear_epoch = self.state.history_clear_epoch.wrapping_add(1);
         *self = Self::new(self.state.config);
         self.set_default_grapheme_clustering(default);
         self.state.geometry = geometry;
+        self.state.history_clear_epoch = history_clear_epoch;
     }
     fn set_default_cursor_style(&mut self, style: EngineCursorStyle) -> bool {
         std::mem::replace(&mut self.state.config.default_cursor_style, style) != style

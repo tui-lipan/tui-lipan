@@ -40,6 +40,8 @@ mod differential_tests;
 
 #[cfg(feature = "terminal")]
 pub(super) use alacritty::AlacrittyEngine;
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+pub(super) use native::DecodedHistorySnapshot;
 #[cfg(test)]
 pub(in crate::widgets::terminal) use semantic::SemanticTestDriver;
 

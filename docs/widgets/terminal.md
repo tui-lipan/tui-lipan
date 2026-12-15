@@ -622,6 +622,10 @@ let replay = screen.export_replay_bytes();
 
 // Or stream it to any std::io::Write sink without retaining the complete replay
 screen.write_replay_bytes(&mut destination)?;
+
+// For Native screens with large scrollback, see "Viewport-first replay and binary history
+// snapshots" below for `write_viewport_replay_bytes`, `write_history_snapshot`, and
+// `TerminalHistorySnapshot`.
 ```
 
 Call `screen.set_prompt_redraw_on_resize(false)` when the child does not repaint its OSC 133
@@ -984,6 +988,75 @@ keyboard stack depth, and the display offset are intentional non-goals, and cros
 restoration need not preserve tab stops or custom scrolling regions (Native restores both) — the
 receiver lands on the live view. This is the seeding mechanism a terminal host uses
 to bring a newly attached client up to date with a live terminal it does not own directly.
+
+### Viewport-first replay and binary history snapshots
+
+For large scrollback buffers, a host can paint the visible viewport immediately and hydrate
+scrollback history asynchronously using two-phase seeding:
+
+- `TerminalScreen::write_viewport_replay_bytes(&mut writer)` writes a VT replay of the visible
+  primary/alternate screen state without emitting scrollback history. It returns `Ok(false)` (writing
+  no bytes) when the screen retains Kitty graphics — even if scrollback is empty — so callers fall
+  back to `write_replay_bytes()` to preserve image transmissions and placements.
+- `TerminalScreen::write_history_snapshot(&mut writer)` exports the scrollback history of a
+  `TerminalEngineKind::Native` screen in an opaque, versioned snapshot format, automatically
+  choosing binary `TLNH` v1 when it is more than 10% smaller than plain VT history (dense SGR,
+  repetitive wide, emoji) and compact VT history `TLVH` v1 otherwise (avoiding wire bloat on
+  non-repetitive Latin/CJK). It returns `Ok(false)` (writing no bytes) on non-Native engines, when
+  Kitty graphics are retained, or when a safety cap is exceeded; callers fall back to
+  `write_replay_bytes()`. Screens with empty scrollback can skip the history snapshot altogether.
+- `TerminalHistorySnapshot::decode(bytes)` validates the entire binary payload atomically and
+  returns an opaque `Send` value suitable for decoding off the UI thread. Builds compiled without
+  the native engine still expose `TerminalHistorySnapshot`, and `decode` returns
+  `io::ErrorKind::Unsupported`.
+- `TerminalScreen::prepend_history_snapshot(&mut snapshot, max_work)` prepends validated rows
+  (newest first) onto a Native screen's primary scrollback ring, shifting existing primary
+  `semantic_marks`, `active_prompt_mark`, and retained graphics placement anchors down by the
+  prepended row count and bumping `ScrollbackLineage::history_epoch`. Pass `None` to apply the
+  whole snapshot in one call, or `Some(budget)` to hydrate in bounded slices across event-loop
+  ticks; each packed or patch row counts as `1` work unit and a full styled row counts as
+  `1 + runs / 8` work units (at least one row is applied per call while space remains). Query
+  progress with `snapshot.remaining_rows()` and `snapshot.is_empty()`.
+- Column width must match: if the destination screen is resized to a different column width before
+  or during sliced hydration, `prepend_history_snapshot` returns `io::ErrorKind::InvalidData`
+  without mutating the screen, and the caller should drop the snapshot.
+- Use `TerminalScreen::history_clear_epoch()` to guard against in-flight `CSI 3 J` (`clear`) or
+  `RIS` between Phase 1 and Phase 2: it bumps on every primary `CSI 3 J` (even when scrollback is
+  still empty) and every full reset, so callers can drop stale snapshots instead of resurrecting
+  cleared history.
+
+```rust
+use tui_lipan::{TerminalEngineKind, TerminalHistorySnapshot, TerminalScreen};
+
+// Phase 1 (source): emit viewport-only VT replay and binary history snapshot.
+let mut viewport = Vec::new();
+let mut history = Vec::new();
+if source.write_viewport_replay_bytes(&mut viewport)?
+    && source.write_history_snapshot(&mut history)?
+{
+    // Phase 1 (receiver): paint the live viewport immediately.
+    let mut receiver = TerminalScreen::with_engine(
+        TerminalEngineKind::Native,
+        source.rows,
+        source.cols,
+        scrollback_lines,
+    );
+    receiver.process_bytes(&viewport);
+
+    // Phase 2 (worker thread): decode and validate off the UI thread.
+    let mut decoded = TerminalHistorySnapshot::decode(&history)?;
+
+    // Phase 2 (UI thread): hydrate in bounded work-unit slices between frames.
+    while !decoded.is_empty() {
+        receiver.prepend_history_snapshot(&mut decoded, Some(1_024))?;
+    }
+} else {
+    // Fallback for non-Native engines, Kitty graphics, or safety caps.
+    let mut replay = Vec::new();
+    source.write_replay_bytes(&mut replay)?;
+    receiver.process_bytes(&replay);
+}
+```
 
 ### Serializable terminal snapshot leaf types
 

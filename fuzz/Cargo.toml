@@ -1,0 +1,23 @@
+[package]
+name = "tui-lipan-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+unicode-width = "0.2.3"
+
+[dependencies.tui-lipan]
+path = ".."
+features = ["terminal-native"]
+
+[[bin]]
+name = "native_history_snapshot"
+path = "fuzz_targets/native_history_snapshot.rs"
+test = false
+doc = false
+bench = false

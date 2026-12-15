@@ -23,6 +23,7 @@ exclude = [
     "scripts/",
     "benches/",
     "tests/",
+    "fuzz/",
     "docs/.vitepress/",
     "docs/node_modules/",
     "docs/package.json",
@@ -40,7 +41,7 @@ all-features = true
 [workspace]
 members = ["crates/tui-lipan-macro", "crates/ghostty-vt-sys"]
 # Generated and published on its own; see scripts/package-ghostty-src.sh.
-exclude = ["crates/ghostty-vt-src"]
+exclude = ["crates/ghostty-vt-src", "fuzz"]
 
 [profile.dev]
 debug = 0

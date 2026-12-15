@@ -96,8 +96,9 @@ pub use read_gate::{TerminalReadGate, TerminalReadGateStats};
 pub use screen::{
     SemanticMark, SemanticMarkKind, TerminalCellSize, TerminalClipboardEvent,
     TerminalClipboardTarget, TerminalColorPalette, TerminalDecoration, TerminalEngineKind,
-    TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot, TerminalScreen,
-    TerminalScreenHandle, TerminalTextPosition, TerminalUnderline, TerminalViewport,
+    TerminalHistorySnapshot, TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot,
+    TerminalScreen, TerminalScreenHandle, TerminalTextPosition, TerminalUnderline,
+    TerminalViewport,
 };
 #[cfg(feature = "terminal-core")]
 pub use selection::{

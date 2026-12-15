@@ -228,12 +228,195 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     Ok(())
 }
 
+/// Minimal read-only view of a primary scrollback ring needed by [`write_history_repaint`].
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+pub(super) trait HistoryReplaySource {
+    type Cell: CellRead;
+    type Row<'a>: RowRead<Cell = Self::Cell>
+    where
+        Self: 'a;
+
+    fn history_size(&self) -> usize;
+    fn row(&self, i: usize) -> Self::Row<'_>;
+    fn replay_patch(&self, i: usize) -> Option<super::engine::ReplayPatch<'_>>;
+    fn plain_replay_row<'a>(
+        &'a self,
+        i: usize,
+        out: &mut String,
+        cache: &mut super::engine::TextCache<'a>,
+        clustered: &mut Option<bool>,
+    ) -> bool;
+    fn tabs(&self) -> &[bool];
+}
+
+/// Write only the primary scrollback rows `0..history` as a VT stream suitable for replaying into
+/// a fresh 1-row `NativeEngine` (`TLVH` v1 history snapshot).
+///
+/// Every emitted row is terminated so it scrolls off the 1-row scratch viewport into its
+/// scrollback ring (non-wrapped rows end with `\r\n`, and a soft-wrapped final history row is
+/// committed with a single trailing space or wide glyph when ending in a leading wide spacer).
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
+    source: &S,
+    writer: &mut W,
+) -> io::Result<()> {
+    let history = source.history_size();
+    if history == 0 {
+        return Ok(());
+    }
+    write_tabs_slice(source.tabs(), writer)?;
+
+    let mut style = ReplayStyle::default();
+    let mut hyperlink: Option<<S::Cell as CellRead>::Link> = None;
+    let mut pending_wrap = false;
+    let mut finish_cluster = false;
+    let mut clustered = None;
+    let mut template = StyledLine::default();
+    let mut cache = super::engine::TextCache::default();
+    let mut plain = String::new();
+
+    for absolute in 0..history {
+        if finish_cluster {
+            if style != ReplayStyle::default() {
+                ReplayStyle::default().write_sgr(writer)?;
+                style = ReplayStyle::default();
+            }
+            writer.write_all(b" \r")?;
+            finish_cluster = false;
+        }
+        if !pending_wrap && hyperlink.is_none() {
+            if clustered != Some(true)
+                && let Some(patch) = source.replay_patch(absolute)
+                && template.write(writer, patch, || source.row(absolute))?
+            {
+                continue;
+            }
+            plain.clear();
+            if source.plain_replay_row(absolute, &mut plain, &mut cache, &mut clustered) {
+                plain.push_str("\r\n");
+                writer.write_all(plain.as_bytes())?;
+                continue;
+            }
+        }
+        let row = source.row(absolute);
+        let cells = row.cells();
+        let wrapline = row.wrapped();
+        if wrapline {
+            finish_cluster = cells
+                .iter()
+                .rev()
+                .find(|c| !c.attrs().contains(CellAttrs::WIDE_CHAR_SPACER))
+                .is_some_and(|c| {
+                    c.zerowidth().last() == Some(&'\u{200d}')
+                        || matches!(c.ch(), '\u{1f1e6}'..='\u{1f1ff}') && c.zerowidth().is_empty()
+                });
+        }
+        // On a 1-row scratch receiver every row after row 0 wraps at the bottom row, creating a
+        // new row filled with its first glyph's background color.
+        let colored_wrap = pending_wrap
+            && absolute >= 1
+            && cells
+                .first()
+                .is_some_and(|cell| cell.bg() != CellColor::BACKGROUND);
+        let end_col = if wrapline || colored_wrap {
+            cells.len()
+        } else {
+            cells
+                .iter()
+                .rposition(|cell| {
+                    !cell.is_empty()
+                        || cell.ch() == '\t'
+                        || cell.hyperlink().is_some()
+                        || ReplayStyle::of_cell(cell) != ReplayStyle::default()
+                })
+                .map_or(usize::from(pending_wrap && !cells.is_empty()), |col| {
+                    col + 1
+                })
+        };
+        for (col, cell) in cells[..end_col].iter().enumerate() {
+            if cell.attrs().intersects(CellAttrs::SPACERS) {
+                continue;
+            }
+            let next_hyperlink = cell.hyperlink();
+            if next_hyperlink != hyperlink {
+                write_replay_hyperlink(writer, next_hyperlink.as_ref())?;
+                hyperlink = next_hyperlink;
+            }
+            let next_style = ReplayStyle::of_cell(cell);
+            if next_style != style {
+                next_style.write_sgr(writer)?;
+                style = next_style;
+            }
+            if check_clustering(cell, cells[..col].last(), clustered) {
+                let needed = needs_clustering(cell);
+                if Some(needed) != clustered {
+                    write_dec_mode(writer, 2027, needed)?;
+                    clustered = Some(needed);
+                }
+            }
+            let tab = cell.ch() == '\t';
+            let narrow_margin = clustered == Some(true)
+                && col > 0
+                && col + 1 == cells.len()
+                && !cell.attrs().contains(CellAttrs::WIDE_CHAR)
+                && cell.ch().width() == Some(2);
+            if narrow_margin {
+                writer.write_all(b"\x1b[?7l")?;
+            }
+            write_cell_text(
+                writer,
+                cell,
+                if tab { ' ' } else { cell.ch() },
+                clustered == Some(true) && follows_joiner(&cells[..col]),
+            )?;
+            if narrow_margin {
+                writer.write_all(b"\x1b[?7h")?;
+            }
+            if tab && wrapline && col + 1 == cells.len() {
+                writer.write_all(b"\x1b7\x1b[C\t\x1b8")?;
+            } else if tab {
+                write!(writer, "\x1b[{}G\t\x1b[{}G", col + 1, col + 2)?;
+            }
+        }
+        pending_wrap = wrapline;
+        if !wrapline {
+            if style != ReplayStyle::default() {
+                ReplayStyle::default().write_sgr(writer)?;
+                style = ReplayStyle::default();
+            }
+            writer.write_all(b"\r\n")?;
+        }
+    }
+    if hyperlink.is_some() {
+        write_replay_hyperlink::<_, <S::Cell as CellRead>::Link>(writer, None)?;
+    }
+    if style != ReplayStyle::default() {
+        ReplayStyle::default().write_sgr(writer)?;
+    }
+    if pending_wrap {
+        let last_leading_spacer = source
+            .row(history - 1)
+            .cells()
+            .last()
+            .is_some_and(|cell| cell.attrs().contains(CellAttrs::LEADING_WIDE_CHAR_SPACER));
+        if last_leading_spacer {
+            writer.write_all("界".as_bytes())?;
+        } else {
+            writer.write_all(b" ")?;
+        }
+    }
+    Ok(())
+}
+
 fn write_tabs<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::Result<()> {
     let Some(state) = engine.replay_state() else {
         return Ok(());
     };
-    if !state
-        .tabs
+    write_tabs_slice(&state.tabs, writer)
+}
+
+fn write_tabs_slice<W: Write>(tabs: &[bool], writer: &mut W) -> io::Result<()> {
+    if !tabs
         .iter()
         .enumerate()
         .any(|(col, &stop)| stop != col.is_multiple_of(8))
@@ -241,7 +424,7 @@ fn write_tabs<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::Re
         return Ok(());
     }
     writer.write_all(b"\x1b[3g")?;
-    for (col, &stop) in state.tabs.iter().enumerate() {
+    for (col, &stop) in tabs.iter().enumerate() {
         if stop {
             write!(writer, "\x1b[{}G\x1bH", col + 1)?;
         }
