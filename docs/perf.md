@@ -665,6 +665,41 @@ measurement loop. An empty disabled store skips the status scanner, while a disa
 with records still observes prompt and reset lifecycle events. Report enabled overhead against
 the empty disabled case from the same revision and run.
 
+### Fuzzy palette ranking
+
+These timings compare `rank_search_palette_indices` on the same fixtures
+before and after replacing `nucleo-matcher` 0.3.1. The baseline uses
+`43638959` with the `search_palette` benchmark added. Both optimized builds
+ran on one pinned Intel Core Ultra 5 338H core on x86-64 Linux with Rust
+1.96.1 and default features. Criterion used 24 samples after a 500 ms
+warmup and a two-second measurement window per case.
+
+| Input and query | Matches / rows | Previous (µs) | Built-in (µs) | Speedup |
+|---|---:|---:|---:|---:|
+| Commands, `git` | 24 / 64 | 11.59 | 1.83 | 6.31× |
+| Paths, `xyz` | 0 / 8192 | 293.06 | 72.98 | 4.02× |
+| Paths, `094spl` | 11 / 8192 | 317.93 | 77.18 | 4.12× |
+| Paths, `spl` | 2048 / 8192 | 668.09 | 138.39 | 4.83× |
+| Paths, `rs` | 8192 / 8192 | 2,534.55 | 250.52 | 10.12× |
+| Paths, `src render` | 2048 / 8192 | 1,503.93 | 317.91 | 4.73× |
+| Commands, `git` | 3072 / 8192 | 1,592.97 | 226.20 | 7.04× |
+| Cities, `cafe` | 1024 / 8192 | 2,193.74 | 302.12 | 7.26× |
+
+The helper borrows item data, skips highlight storage for single ASCII
+terms on ASCII labels and sorts once. These numbers include those savings
+and exclude rendering. In the dense case a separate counting allocator
+recorded 16,403 allocation and reallocation calls before and 17 after.
+All eight cases returned the same sets of source indices. Scores and the
+relative order of close matches can differ.
+
+A separate probe measured just matching and collecting highlight indices
+for the six path and city queries. It compiled each query once and reused
+the hit buffer. Across 21 interleaved rounds of 12 passes, the ratio of
+median times ranged from 1.86× to 6.92× against the previous per-row
+UTF-32 conversion path. When the old matcher received preconverted input,
+the range was 1.07× to 5.69×. The 10.12× result above applies to the full
+ranking helper on a query where every row matched.
+
 ### Unix PTY reads
 
 Run `cargo bench --bench terminal_pty --features terminal-rust` on Unix.
