@@ -385,6 +385,10 @@ name = "list_rows"
 harness = false
 
 [[bench]]
+name = "search_palette"
+harness = false
+
+[[bench]]
 name = "terminal_ingest"
 harness = false
 required-features = ["terminal-core"]

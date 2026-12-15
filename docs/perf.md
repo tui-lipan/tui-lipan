@@ -623,11 +623,19 @@ cargo bench --bench document_view_wrap --features markdown
 cargo bench --bench scroll_view_rich_children --features markdown
 cargo bench --bench scroll_reorder_reconcile
 cargo bench --bench list_rows
+cargo bench --bench search_palette
 cargo bench --bench image_backdrop --features terminal-images
 cargo bench --bench terminal_snapshot --features terminal -- terminal_resize
 cargo bench --bench terminal_snapshot --features terminal-ghostty -- terminal_ingest_program
 cargo bench --bench terminal_ingest --features terminal -- program_status_ingest
 ```
+
+The `search_palette` benchmark times one call to `rank_search_palette_indices`,
+including query preparation, fuzzy matching and sorting. It builds the items
+outside the timed loop. Cases cover a 64-command palette and 8,192-row
+collections of file paths, commands with aliases and descriptions, and Unicode
+labels. Each benchmark ID includes the result count and input size so a change
+in match coverage is visible when comparing runs.
 
 The `hosted/terminal` cases stream styled log lines into one or all four 120×32 panes
 of a hosted app. Each pane starts with 5,000 history lines. The one-pane cases use
