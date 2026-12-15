@@ -296,6 +296,9 @@ struct CursorModes {
 
 pub(crate) struct HostBackend<W: io::Write> {
     writer: W,
+    /// Reuse the controlling terminal for size checks, never the size itself.
+    #[cfg(unix)]
+    size_tty: std::cell::OnceCell<Option<std::fs::File>>,
     frame_state: std::rc::Rc<OutputState>,
     frame_flush_time: std::rc::Rc<std::cell::Cell<Duration>>,
     title: Option<std::sync::Arc<str>>,
@@ -344,6 +347,8 @@ impl<W: io::Write> HostBackend<W> {
     pub(crate) fn new(writer: W) -> Self {
         Self {
             writer,
+            #[cfg(unix)]
+            size_tty: Default::default(),
             frame_state: Default::default(),
             frame_flush_time: Default::default(),
             title: None,
@@ -466,6 +471,7 @@ impl<W: io::Write> HostBackend<W> {
         #[cfg(unix)]
         {
             self.cursor_modes = CursorModes::default();
+            self.size_tty.take();
         }
         self.title = None;
         self.pending_title = None;
@@ -866,6 +872,14 @@ impl<W: io::Write> Backend for HostBackend<W> {
         #[cfg(test)]
         if let Some(size) = self.test_size {
             return Ok(size);
+        }
+        #[cfg(unix)]
+        if let Some(tty) = self
+            .size_tty
+            .get_or_init(|| std::fs::File::open("/dev/tty").ok())
+            && let Ok(size) = crate::backend::unix_input::tty::window_size(tty)
+        {
+            return Ok(crate::render::layout::Size::new(size.columns, size.rows));
         }
         let (width, height) = control::size()?;
         Ok(crate::render::layout::Size::new(width, height))
@@ -1339,10 +1353,42 @@ mod tests {
     use super::*;
     use crate::backend::host_input::{
         HostRead, InlineHostReader,
-        pty_test::{child_report, run_with_text},
+        pty_test::{child_report, run_on_pty, run_with_text},
     };
     use crate::core::event::KeyCode;
     use crate::host::HostEvent;
+
+    #[test]
+    fn size_checks_follow_the_terminal_across_resizes_and_handoff() {
+        if let Some(report) = child_report() {
+            report.line("ready", 1);
+            let mut backend = HostBackend::new(io::sink());
+            for (step, columns) in [("initial", 80), ("resize", 97), ("resume", 65)] {
+                if step == "resume" {
+                    backend.invalidate_host_state();
+                }
+                let size = libc::winsize {
+                    ws_col: columns,
+                    ws_row: 24,
+                    ws_xpixel: 0,
+                    ws_ypixel: 0,
+                };
+                // SAFETY: stdin is the child PTY and size lives through the call.
+                #[allow(unsafe_code)]
+                let result = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::TIOCSWINSZ, &size) };
+                assert_eq!(result, 0);
+                report.line(step, backend.size().unwrap().width);
+            }
+            return;
+        }
+
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::size_checks_follow_the_terminal_across_resizes_and_handoff");
+        let report = run_on_pty(&name, |master| master);
+        assert_eq!(report["initial"], "80");
+        assert_eq!(report["resize"], "97");
+        assert_eq!(report["resume"], "65");
+    }
 
     #[test]
     fn inline_modifier_request_preserves_shifted_and_composed_text() {
