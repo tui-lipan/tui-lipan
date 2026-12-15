@@ -414,7 +414,39 @@ impl Record {
         }
     }
 
-    fn decode(&self, cols: usize) -> Line {
+    fn decode(&self, cols: usize, used: u16) -> Line {
+        // With one byte per column there are no implicit wide pairs.
+        // Build cells in one pass over the runs instead of filling the
+        // whole line with blanks, overlaying styles and decoding text.
+        if self.text.len() == usize::from(used) {
+            let bytes = self.text.as_bytes();
+            let mut cells = Vec::with_capacity(cols);
+            let mut pos = 0;
+            for run in &self.runs {
+                let start = usize::from(run.start);
+                let end = usize::from(run.end);
+                cells.extend(bytes[pos..start].iter().map(|&c| Cell {
+                    c: char::from(c),
+                    ..Cell::default()
+                }));
+                cells.extend(bytes[start..end].iter().map(|&c| Cell {
+                    c: char::from(c),
+                    flags: run.flags,
+                    style: run.style.clone(),
+                }));
+                pos = end;
+            }
+            cells.extend(bytes[pos..].iter().map(|&c| Cell {
+                c: char::from(c),
+                ..Cell::default()
+            }));
+            cells.resize(cols, Cell::default());
+            return Line {
+                cells,
+                wrapped: false,
+                cached: None,
+            };
+        }
         let mut line = Line::new(cols);
         for run in &self.runs {
             for cell in &mut line.cells[usize::from(run.start)..usize::from(run.end)] {
@@ -454,9 +486,9 @@ impl Saved {
     fn decode(&self, cols: usize, dictionary: &glyphs::Dictionary) -> Line {
         let mut line = match &self.data {
             Content::Packed(row) => row.decode(cols, dictionary),
-            Content::Full(data) => data.decode(cols),
+            Content::Full(data) => data.decode(cols, self.used),
             Content::Patch { base, edits } => {
-                let mut line = base.decode(cols);
+                let mut line = base.decode(cols, self.used);
                 for (col, c) in edits.columns.into_iter().zip(edits.chars) {
                     if col == u16::MAX {
                         break;
