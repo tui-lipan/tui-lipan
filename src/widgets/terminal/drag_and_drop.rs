@@ -24,6 +24,10 @@ pub(super) struct DragAndDropCapture {
 }
 
 impl DragAndDropCapture {
+    pub(super) fn idle(&self) -> bool {
+        !self.after_escape && self.scanner.at_ground()
+    }
+
     pub(super) fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
@@ -194,7 +198,11 @@ mod tests {
     #[test]
     fn the_query_is_answered_before_a_later_device_attributes_request() {
         let mut screen = screen();
-        screen.process_bytes(b"\x1b]72;t=q:i=5\x1b\\\x1b[c");
+        screen.set_program_status_enabled(true);
+        screen.process_bytes(b"\x1b[38;5;");
+        screen.process_bytes(b"3mhello\x1b[0m\x1b");
+        screen.process_bytes(b"]72;t=q:i=5");
+        screen.process_bytes(b"\x1b\\\x1b[c");
         let responses = screen.drain_responses();
         let joined: Vec<u8> = responses.concat();
         let query = joined

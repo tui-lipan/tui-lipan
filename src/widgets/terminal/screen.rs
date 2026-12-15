@@ -1457,7 +1457,7 @@ impl TerminalScreen {
             return self.feed_native_text(bytes);
         }
         let before = self.mutation_baseline();
-        let mut stops = self.chunk_stops(bytes);
+        let mut stops = self.chunk_stops(bytes, last_escape);
         // Native reports anchors in-band. When no host reply splits
         // the input, skip constructing and sorting a second stop list.
         #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
@@ -1493,10 +1493,17 @@ impl TerminalScreen {
         let cursor = self.engine.cursor();
         let revision = self.program_status.revision;
         let responses = self.responses.len();
-        let mut stops = self.chunk_stops(bytes);
+        let mut stops = self.chunk_stops(bytes, None);
         let evicted = if stops.is_empty() {
+            // No ESC can start a synchronized frame in this read. A frame
+            // already in progress still needs its incremental classifier.
             #[cfg(feature = "terminal-core-images")]
-            let n = self.feed_text(bytes);
+            let n = if self.output_frame.is_some() {
+                self.feed_text(bytes)
+            } else {
+                self.record_output(bytes, super::output::TerminalOutputClass::Ordered);
+                self.advance_vte(bytes)
+            };
             #[cfg(not(feature = "terminal-core-images"))]
             let n = self.advance_vte(bytes);
             self.settle_graphics(n);
@@ -1680,9 +1687,11 @@ impl TerminalScreen {
                 continue;
             }
             let start = match self.output_transactions {
-                Some(_) => bytes
-                    .windows(BEGIN_SYNC.len())
-                    .position(|window| window == BEGIN_SYNC),
+                Some(_) => {
+                    static START: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+                        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(BEGIN_SYNC));
+                    START.find(bytes)
+                }
                 None => None,
             };
             let Some(start) = start else {
@@ -1916,12 +1925,21 @@ impl TerminalScreen {
 
     /// Byte offsets in `bytes` after which a reply this screen produces itself must be queued, so
     /// it keeps its place among the replies the engine produces for the bytes before it.
-    fn chunk_stops(&mut self, bytes: &[u8]) -> Vec<(usize, ChunkStop)> {
+    fn chunk_stops(&mut self, bytes: &[u8], last_escape: Option<usize>) -> Vec<(usize, ChunkStop)> {
         let mut targets = super::osc_tap::OscTargets {
             status: &mut self.program_status,
             resume: &mut self.program_resume,
         };
-        if !self.drag_and_drop.enabled && !targets.active() {
+        let active = targets.active();
+        if !self.drag_and_drop.enabled && !active {
+            return Vec::new();
+        }
+        // Both observers ignore ordinary CSI commands. Only skip the
+        // shared prefix after ruling out a pending string in either one.
+        if self.drag_and_drop.idle()
+            && ((!active && last_escape.is_none())
+                || (active && self.osc_tap.skip_csi(bytes, last_escape)))
+        {
             return Vec::new();
         }
         let mut stops: Vec<_> = self

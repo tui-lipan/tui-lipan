@@ -49,6 +49,34 @@ enum WireMode {
 }
 
 impl OscTap {
+    // When both observers are clear of string controls, a sequence of
+    // ordinary CSI commands cannot contain a report or reset. Each new
+    // ESC supersedes even an incomplete CSI. Only the last one matters
+    // for the next chunk.
+    pub(super) fn skip_csi(&mut self, bytes: &[u8], last_escape: Option<usize>) -> bool {
+        if !matches!(self.mode, WireMode::Ground | WireMode::Csi) {
+            return false;
+        }
+        let tail = match last_escape {
+            Some(last) => {
+                if bytes.get(last + 1) != Some(&b'[')
+                    || memchr::memchr_iter(0x1b, &bytes[..last]).any(|i| bytes[i + 1] != b'[')
+                {
+                    return false;
+                }
+                &bytes[last + 2..]
+            }
+            None if matches!(self.mode, WireMode::Csi) => bytes,
+            None => return true,
+        };
+        self.mode = if tail.iter().any(|b| (0x40..=0x7e).contains(b)) {
+            WireMode::Ground
+        } else {
+            WireMode::Csi
+        };
+        true
+    }
+
     pub fn scan(&mut self, bytes: &[u8], to: &mut OscTargets<'_>) -> Vec<usize> {
         let mut replies = Vec::new();
         if !to.active() {
@@ -272,6 +300,9 @@ mod tests {
         let (resume, bytes) = report(&token);
         let mut screen = resume_screen(&token);
         screen.set_program_status_enabled(true);
+        screen.set_drag_and_drop_enabled(true);
+        screen.process_bytes(b"\x1b[31mhello\x1b[");
+        screen.process_bytes(b"0m");
         for chunk in bytes.chunks(7) {
             screen.process_bytes(chunk);
         }
