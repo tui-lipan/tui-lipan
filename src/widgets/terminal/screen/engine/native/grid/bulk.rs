@@ -357,6 +357,17 @@ impl State {
                 continue;
             }
 
+            // The styled batcher can retain a run of identical records
+            // as a single span. Reuse it for plain output when a new
+            // batch starts with copies, including the CRLF boundary.
+            if batch.is_empty()
+                && ascii
+                && !line.is_empty()
+                && line.len() <= cols
+                && bytes[end + 1..].starts_with(&bytes[consumed..=end])
+            {
+                return consumed + self.ingest_styled(&bytes[consumed..]);
+            }
             let last = line.chars().next_back();
             if ascii {
                 loop {
