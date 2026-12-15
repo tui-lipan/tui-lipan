@@ -14,29 +14,51 @@ pub fn match_logs(
     case_matching: CaseMatching,
     normalization: Normalization,
 ) -> Vec<LogSearchResult> {
-    let query = query.trim();
-    if query.is_empty() {
-        return entries
-            .iter()
-            .enumerate()
-            .map(|(index, _)| LogSearchResult {
-                source_index: index,
-                hits: Vec::new(),
-            })
-            .collect();
-    }
+    let mut matcher = Matcher::new(query.trim(), mode, case_matching, normalization);
+    filter_entries(entries, &mut matcher, None)
+}
 
-    let mut matcher = Matcher::new(query, mode, case_matching, normalization);
+/// Candidate indices always refer to the unfiltered entries, even after
+/// several rounds of narrowing. Keep chronological order throughout.
+pub(super) fn filter_entries(
+    entries: &[LogEntry],
+    matcher: &mut Matcher,
+    previous: Option<&[LogSearchResult]>,
+) -> Vec<LogSearchResult> {
     let mut hits = Vec::new();
-    entries
-        .iter()
-        .enumerate()
-        .filter_map(|(source_index, entry)| {
-            matcher.indices(&entry.message, &mut hits)?;
-            Some(LogSearchResult {
+    let mut results = Vec::new();
+    let mut visit = |source_index: usize| {
+        if matcher
+            .indices(&entries[source_index].message, &mut hits)
+            .is_some()
+        {
+            results.push(LogSearchResult {
                 source_index,
                 hits: std::mem::take(&mut hits),
-            })
-        })
-        .collect()
+            });
+        }
+    };
+    if let Some(previous) = previous {
+        for row in previous {
+            visit(row.source_index);
+        }
+    } else {
+        (0..entries.len()).for_each(visit);
+    }
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrowing_preserves_source_indices_and_recomputes_highlights() {
+        let entries = ["first", "open", "noise", "options"].map(LogEntry::info);
+        let prior = filter_entries(&entries, &mut Matcher::fuzzy("op"), None);
+        let narrow = filter_entries(&entries, &mut Matcher::fuzzy("ops"), Some(&prior));
+        assert_eq!(narrow.len(), 1);
+        assert_eq!(narrow[0].source_index, 3);
+        assert_eq!(narrow[0].hits, [0, 1, 6]);
+    }
 }

@@ -1,16 +1,19 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::matching::{LogSearchResult, match_logs};
+use super::matching::{LogSearchResult, filter_entries, match_logs};
 use super::{LogViewEvent, LogViewProps};
 use crate::core::component::{Component, Context, Update};
 use crate::core::element::Element;
 use crate::style::{Span, Style, StyleSlot};
-use crate::utils::matcher::{CaseMatching, Normalization};
+use crate::utils::matcher::{CaseMatching, Matcher, Normalization};
 use crate::widgets::{List, ListEvent, ListItem};
 
 pub struct LogViewState {
-    results: Vec<LogSearchResult>,
+    results: Arc<[LogSearchResult]>,
+    // False while a newer query is in flight. Its predecessor's hits may
+    // still be visible but cannot safely narrow the next query.
+    current: bool,
     query_id: u64,
     last_query: String,
     last_mode: super::LogFilterMode,
@@ -24,7 +27,8 @@ pub struct LogViewState {
 impl Default for LogViewState {
     fn default() -> Self {
         Self {
-            results: Vec::new(),
+            results: Arc::from([]),
+            current: false,
             query_id: 0,
             last_query: String::new(),
             last_mode: super::LogFilterMode::Fuzzy,
@@ -70,7 +74,7 @@ impl Component for LogViewComponent {
         ctx.state.last_mode = ctx.props.filter_mode;
         ctx.state.last_case_sensitive = ctx.props.case_sensitive;
         ctx.state.query_id += 1;
-        Update::command_only(spawn_filter(ctx.state.query_id, ctx))
+        Update::command_only(spawn_filter(ctx.state.query_id, ctx, None))
     }
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
@@ -79,7 +83,8 @@ impl Component for LogViewComponent {
                 if query_id != ctx.state.query_id {
                     return Update::none();
                 }
-                ctx.state.results = results;
+                ctx.state.results = results.into();
+                ctx.state.current = true;
                 // Rebuild cache since results changed
                 rebuild_cache(ctx);
                 Update::full()
@@ -142,11 +147,18 @@ impl Component for LogViewComponent {
         if filter_changed {
             // Filter parameters changed - run async so large entry sets don't
             // block the UI thread while the user is typing.
+            let previous = (ctx.state.current
+                && !entries_changed
+                && ctx.props.filter_mode == ctx.state.last_mode
+                && ctx.props.case_sensitive == ctx.state.last_case_sensitive
+                && !ctx.state.last_query.trim().is_empty())
+            .then(|| (ctx.state.last_query.clone(), Arc::clone(&ctx.state.results)));
+            ctx.state.current = false;
             ctx.state.last_query = query;
             ctx.state.last_mode = ctx.props.filter_mode;
             ctx.state.last_case_sensitive = ctx.props.case_sensitive;
             ctx.state.query_id += 1;
-            return Update::full_with_command(spawn_filter(ctx.state.query_id, ctx));
+            return Update::full_with_command(spawn_filter(ctx.state.query_id, ctx, previous));
         }
         if entries_changed {
             // Only entries changed (append) - refilter inline to avoid a
@@ -230,7 +242,7 @@ impl Component for LogViewComponent {
 fn rebuild_cache(ctx: &mut Context<LogViewComponent>) {
     let mut items = Vec::with_capacity(ctx.state.results.len());
 
-    for result in &ctx.state.results {
+    for result in ctx.state.results.iter() {
         if let Some(entry) = ctx.props.entries.get(result.source_index) {
             let mut spans = Vec::new();
             if ctx.props.show_level {
@@ -280,11 +292,17 @@ fn refilter_inline(ctx: &mut Context<LogViewComponent>) {
         ctx.props.filter_mode,
         case_matching,
         Normalization::Smart,
-    );
+    )
+    .into();
+    ctx.state.current = true;
     ctx.state.query_id += 1;
 }
 
-fn spawn_filter(query_id: u64, ctx: &Context<LogViewComponent>) -> crate::core::component::Command {
+fn spawn_filter(
+    query_id: u64,
+    ctx: &Context<LogViewComponent>,
+    previous: Option<(String, Arc<[LogSearchResult]>)>,
+) -> crate::core::component::Command {
     let query = ctx.props.filter.as_deref().unwrap_or("").to_string();
     let entries = ctx.props.entries.clone();
     let mode = ctx.props.filter_mode;
@@ -296,7 +314,13 @@ fn spawn_filter(query_id: u64, ctx: &Context<LogViewComponent>) -> crate::core::
     let link = ctx.link().clone();
 
     link.command(move |link| {
-        let results = match_logs(&entries, &query, mode, case_matching, Normalization::Smart);
+        let compile =
+            |text: &str| Matcher::new(text.trim(), mode, case_matching, Normalization::Smart);
+        let mut matcher = compile(&query);
+        let candidates = previous
+            .as_ref()
+            .and_then(|(old, rows)| matcher.can_refine(&compile(old)).then_some(rows.as_ref()));
+        let results = filter_entries(&entries, &mut matcher, candidates);
         link.send(LogViewMsg::ResultsReady { query_id, results });
     })
 }
