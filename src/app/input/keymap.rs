@@ -4,7 +4,9 @@ use crate::input::{
     ChordMatcher, ChordResult, KeyBinding, KeyBindingParseError, KeyBindings, KeyStep,
     is_none_binding,
 };
-use std::collections::{HashMap as StdHashMap, HashSet};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -424,7 +426,7 @@ pub struct Keymap {
     user_keymap: ParsedKeymapConfig,
     bindings: Vec<Binding>,
     /// Single-step bindings in dispatch order. Chords go through `KeymapMatcher`.
-    index: StdHashMap<KeyStep, Vec<usize>>,
+    index: FxHashMap<KeyStep, SmallVec<[usize; 2]>>,
 }
 
 pub(crate) struct KeymapMatcher {
@@ -441,17 +443,16 @@ impl KeymapMatcher {
             .filter(|binding| binding.mode != BindingMode::Fallback)
             .map(|binding| {
                 (
-                    binding.combination.clone(),
+                    &binding.combination,
                     KeymapRuntimeMatch {
                         action: binding.action,
                         mode: binding.mode,
                         is_chord: binding.combination.is_chord(),
                     },
                 )
-            })
-            .collect();
+            });
         Self {
-            matcher: ChordMatcher::new(entries),
+            matcher: ChordMatcher::from_bindings(entries),
         }
     }
 
@@ -847,8 +848,8 @@ fn default_bindings(config: &KeymapConfig) -> Vec<Binding> {
     bindings
 }
 
-fn build_binding_index(bindings: &[Binding]) -> StdHashMap<KeyStep, Vec<usize>> {
-    let mut index: StdHashMap<KeyStep, Vec<usize>> = StdHashMap::new();
+fn build_binding_index(bindings: &[Binding]) -> FxHashMap<KeyStep, SmallVec<[usize; 2]>> {
+    let mut index: FxHashMap<KeyStep, SmallVec<[usize; 2]>> = FxHashMap::default();
     for (i, binding) in bindings.iter().enumerate() {
         if let Some(step) = binding.combination.single_step() {
             index.entry(step).or_default().push(i);

@@ -3,8 +3,11 @@
 mod step;
 
 use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+use rustc_hash::FxHashMap;
+use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
 use std::str::FromStr;
 use std::sync::Arc;
 pub(crate) use step::KeyStep;
@@ -405,10 +408,29 @@ pub enum ChordResult<T> {
     Pending,
 }
 
-/// How a key advanced the pending chords of a [`ChordMatcher`].
-enum Continued {
-    Pending,
-    Matched(usize),
+// Prefix zero is the root. An edge can both complete a binding and start a longer chord.
+#[derive(Clone, Copy, Default)]
+struct ChordEdge {
+    child: usize,
+    value: Option<NonZeroUsize>,
+}
+
+type ChordKey = (usize, KeyStep);
+
+enum ChordIndex {
+    // At a handful of edges a contiguous scan costs less than hashing the step.
+    Small(Vec<(ChordKey, ChordEdge)>),
+    Large(FxHashMap<ChordKey, ChordEdge>),
+}
+
+impl ChordIndex {
+    fn lookup(&self, prefix: usize, step: KeyStep) -> Option<ChordEdge> {
+        let key = (prefix, step);
+        match self {
+            Self::Small(edges) => edges.iter().find(|(k, _)| *k == key).map(|(_, edge)| *edge),
+            Self::Large(edges) => edges.get(&key).copied(),
+        }
+    }
 }
 
 /// Stateful matcher for key chord sequences.
@@ -436,16 +458,55 @@ enum Continued {
 /// assert_eq!(matcher.feed(&b), ChordResult::Matched(&"sidebar"));
 /// ```
 pub struct ChordMatcher<T> {
-    entries: Vec<(KeyBinding, T)>,
-    /// Indices of entries with partial matches and how many steps have been matched.
-    pending: Vec<(usize, usize)>,
+    index: ChordIndex,
+    values: Vec<T>,
+    prefix: usize,
+    pending: Vec<KeyStep>,
 }
 
 impl<T> ChordMatcher<T> {
     /// Creates a new chord matcher from a list of (binding, value) pairs.
     pub fn new(entries: Vec<(KeyBinding, T)>) -> Self {
+        Self::from_bindings(entries)
+    }
+
+    pub(crate) fn from_bindings<B: Borrow<KeyBinding>>(
+        entries: impl IntoIterator<Item = (B, T)>,
+    ) -> Self {
+        let entries = entries.into_iter();
+        let capacity = entries.size_hint().0;
+        let mut edges =
+            FxHashMap::<_, ChordEdge>::with_capacity_and_hasher(capacity, Default::default());
+        let mut values = Vec::with_capacity(capacity);
+        let mut next_prefix = 0;
+        for (binding, value) in entries {
+            values.push(value);
+            let Some((&last, steps)) = binding.borrow().steps.split_last() else {
+                continue;
+            };
+            let mut prefix = 0;
+            for &step in steps {
+                let edge = edges.entry((prefix, step)).or_default();
+                if edge.child == 0 {
+                    next_prefix += 1;
+                    edge.child = next_prefix;
+                }
+                prefix = edge.child;
+            }
+            // The first complete binding wins, even if later ones share its prefix.
+            let edge = edges.entry((prefix, last)).or_default();
+            if edge.value.is_none() {
+                edge.value = NonZeroUsize::new(values.len());
+            }
+        }
         Self {
-            entries,
+            index: if edges.len() <= 8 {
+                ChordIndex::Small(edges.into_iter().collect())
+            } else {
+                ChordIndex::Large(edges)
+            },
+            values,
+            prefix: 0,
             pending: Vec::new(),
         }
     }
@@ -456,16 +517,10 @@ impl<T> ChordMatcher<T> {
     /// [`ChordResult::Pending`] when waiting for more keys, or
     /// [`ChordResult::None`] when nothing matches.
     pub fn feed(&mut self, key: &KeyEvent) -> ChordResult<&T> {
-        let step = KeyStep::from_event(*key);
-        if self.pending.is_empty() {
-            return self.try_fresh(step);
+        if self.values.is_empty() {
+            return ChordResult::None;
         }
-        match self.continue_step(step) {
-            Some(Continued::Matched(idx)) => ChordResult::Matched(&self.entries[idx].1),
-            Some(Continued::Pending) => ChordResult::Pending,
-            // Nothing continued: try this key as a fresh start.
-            None => self.try_fresh(step),
-        }
+        self.advance(KeyStep::from_event(*key), true)
     }
 
     /// Feeds a key that may only continue the pending chord, never start a new one.
@@ -474,72 +529,49 @@ impl<T> ChordMatcher<T> {
     /// chord, or when none is pending. Use it when a mismatching key must go elsewhere, such as
     /// to a focused widget, instead of opening an unrelated chord.
     pub fn continue_chord(&mut self, key: &KeyEvent) -> ChordResult<&T> {
-        match self.continue_step(KeyStep::from_event(*key)) {
-            Some(Continued::Matched(idx)) => ChordResult::Matched(&self.entries[idx].1),
-            Some(Continued::Pending) => ChordResult::Pending,
-            None => ChordResult::None,
+        if !self.is_pending() {
+            return ChordResult::None;
         }
+        self.advance(KeyStep::from_event(*key), false)
     }
 
-    /// Advances the pending chords by one step. Returns `None`, with nothing left pending, when
-    /// the step continues none of them.
-    fn continue_step(&mut self, step: KeyStep) -> Option<Continued> {
-        let mut new_pending = Vec::new();
-        for &(entry_idx, steps_matched) in &self.pending {
-            let (binding, _) = &self.entries[entry_idx];
-            if binding.steps.get(steps_matched) == Some(&step) {
-                if steps_matched + 1 == binding.step_count() {
-                    self.pending.clear();
-                    return Some(Continued::Matched(entry_idx));
-                }
-                new_pending.push((entry_idx, steps_matched + 1));
-            }
+    fn advance(&mut self, step: KeyStep, restart: bool) -> ChordResult<&T> {
+        let mut edge = self.index.lookup(self.prefix, step);
+        if edge.is_none() && restart && self.is_pending() {
+            self.reset();
+            edge = self.index.lookup(0, step);
         }
-        self.pending = new_pending;
-        (!self.pending.is_empty()).then_some(Continued::Pending)
+        let Some(edge) = edge else {
+            self.reset();
+            return ChordResult::None;
+        };
+        // A fresh chord defers a competing single key. On continuation, completion wins.
+        if let Some(value) = edge.value
+            && (self.is_pending() || edge.child == 0)
+        {
+            self.reset();
+            return ChordResult::Matched(&self.values[value.get() - 1]);
+        }
+        self.prefix = edge.child;
+        self.pending.push(step);
+        ChordResult::Pending
     }
 
     /// Returns true if the matcher is waiting for more keys to complete a chord.
     pub fn is_pending(&self) -> bool {
-        !self.pending.is_empty()
+        self.prefix != 0
     }
 
     /// The keys accepted so far while a chord is pending, or `None` when none is.
     pub fn pending_prefix(&self) -> Option<KeyBinding> {
-        let &(entry_idx, steps_matched) = self.pending.first()?;
-        self.entries[entry_idx].0.prefix(steps_matched)
+        self.is_pending()
+            .then(|| KeyBinding::from_steps(self.pending.clone()))
     }
 
     /// Resets the matcher, discarding any partial chord state.
     pub fn reset(&mut self) {
+        self.prefix = 0;
         self.pending.clear();
-    }
-
-    fn try_fresh(&mut self, step: KeyStep) -> ChordResult<&T> {
-        let mut first_single_match = None;
-
-        for (idx, (binding, _)) in self.entries.iter().enumerate() {
-            if binding.steps.first() == Some(&step) {
-                if binding.step_count() == 1 {
-                    if first_single_match.is_none() {
-                        first_single_match = Some(idx);
-                    }
-                } else {
-                    self.pending.push((idx, 1));
-                }
-            }
-        }
-
-        // If there are pending chords, defer single-step matches.
-        if !self.pending.is_empty() {
-            return ChordResult::Pending;
-        }
-
-        if let Some(idx) = first_single_match {
-            return ChordResult::Matched(&self.entries[idx].1);
-        }
-
-        ChordResult::None
     }
 }
 
@@ -1112,6 +1144,27 @@ mod tests {
 
     fn plain_key(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyMods::default())
+    }
+
+    #[test]
+    fn chord_completion_beats_longer_continuations_in_binding_order() {
+        let mut matcher = ChordMatcher::new(vec![
+            ("g h i".parse().unwrap(), "longer"),
+            ("g h".parse().unwrap(), "first"),
+            ("g h".parse().unwrap(), "duplicate"),
+            ("g j k".parse().unwrap(), "other"),
+        ]);
+
+        assert_eq!(matcher.feed(&plain_key('g')), ChordResult::Pending);
+        assert_eq!(matcher.feed(&plain_key('j')), ChordResult::Pending);
+        assert_eq!(matcher.pending_prefix(), Some("g j".parse().unwrap()));
+        // A mismatch can restart at the root on the same event.
+        assert_eq!(matcher.feed(&plain_key('g')), ChordResult::Pending);
+        assert_eq!(
+            matcher.continue_chord(&plain_key('h')),
+            ChordResult::Matched(&"first")
+        );
+        assert!(!matcher.is_pending());
     }
 
     #[test]
