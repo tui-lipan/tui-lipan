@@ -26,16 +26,27 @@ const CASES: &[(&str, &str)] = &[
 ];
 
 fn cells(screen: &mut TerminalScreen) -> Vec<(usize, usize, String, usize)> {
-    let mut result = Vec::new();
+    let mut result: Vec<(usize, usize, String, usize)> = Vec::new();
     let _ = screen.try_for_each_logical_text_line(0, screen.total_text_lines(), |line| {
-        for cell in line.cells {
-            let start = line.start_position(cell.byte_start).unwrap();
-            result.push((
-                start.absolute_line,
-                cell.column_start,
-                line.text()[cell.byte_start..cell.byte_end].to_owned(),
-                cell.column_end - cell.column_start,
-            ));
+        // Several scalars can resolve to the same cell. Read positions
+        // through the public mapping, including rows stored without cells.
+        for (byte, ch) in line.text().char_indices() {
+            let start = line.start_position(byte).unwrap();
+            let end = line.end_position(byte + ch.len_utf8()).unwrap();
+            assert_eq!(start.absolute_line, end.absolute_line);
+            if let Some((row, col, text, width)) = result.last_mut()
+                && (*row, *col) == (start.absolute_line, start.column)
+            {
+                assert_eq!(*width, end.column - start.column);
+                text.push(ch);
+            } else {
+                result.push((
+                    start.absolute_line,
+                    start.column,
+                    ch.to_string(),
+                    end.column - start.column,
+                ));
+            }
         }
         ControlFlow::Continue(())
     });
