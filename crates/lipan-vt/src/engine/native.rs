@@ -755,6 +755,22 @@ impl TerminalEngine for NativeEngine {
         GridStep::default()
     }
     fn feed<O: EngineObserver>(&mut self, bytes: &[u8], observer: &mut O) -> GridStep {
+        // A short text read needs no escape dispatcher or ASCII staging
+        // buffer. Report its grid step exactly as Dispatch::flush would.
+        if self.in_ground()
+            && let Some((head, next)) = parser::short_ascii(bytes)
+        {
+            let s = &mut self.state;
+            s.print_ascii(head);
+            if let Some(rest) = next {
+                s.relative(0, -(s.screen.grid.x as isize));
+                s.index(true);
+                s.print_ascii(rest);
+            }
+            let step = std::mem::take(&mut s.step);
+            observer.grid_step(step);
+            return step;
+        }
         self.drive(bytes, observer)
     }
     #[inline]
@@ -898,10 +914,7 @@ impl TerminalEngine for NativeEngine {
     fn display_cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;
         let mut p = self.cursor();
-        if g.line(g.y)[g.x]
-            .attrs()
-            .contains(CellAttrs::WIDE_CHAR_SPACER)
-        {
+        if g.cursor_on_spacer() {
             p.column = p.column.saturating_sub(1);
         }
         p

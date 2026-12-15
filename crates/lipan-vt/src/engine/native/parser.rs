@@ -56,6 +56,22 @@ fn ascii_prefix(bytes: &[u8]) -> usize {
         .count()
 }
 
+/// Recognize a short printable read with at most one CRLF before
+/// dispatch. A fragmented control or scalar must stay on the normal
+/// path, including any printable bytes that precede it.
+#[inline]
+pub(super) fn short_ascii(bytes: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
+    if !(16..MIN_BATCH_BYTES).contains(&bytes.len()) {
+        return None;
+    }
+    let (head, tail) = bytes.split_at(ascii_prefix(bytes));
+    if tail.is_empty() {
+        return Some((head, None));
+    }
+    let next = tail.strip_prefix(b"\r\n")?;
+    (ascii_prefix(next) == next.len()).then_some((head, Some(next)))
+}
+
 /// A proper prefix of a sequence that `ground_step` accepts, other than OSC.
 pub(super) fn partial(bytes: &[u8]) -> bool {
     match bytes {

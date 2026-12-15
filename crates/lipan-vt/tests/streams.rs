@@ -57,3 +57,26 @@ fn clipboard_is_a_request_to_the_host() {
     assert_eq!(requests[0].text, "hello");
     assert!(term.drain_clipboard_events().is_empty());
 }
+
+#[test]
+fn short_reads_preserve_wrap_and_resume_split_controls() {
+    let mut term = Terminal::new(2, 16, 1);
+    term.feed(b"0123456789abcdef\r\n0123456789abcdef");
+    term.feed(b"\r\nabcdefghijklmnop");
+    assert_eq!(term.history_size(), 1);
+    assert!(!term.row(1).unwrap().wrapped());
+    term.feed(b"\x1b[");
+    term.feed(b"31m\rABCDEFGHIJKLM");
+    term.feed(b"NOP\r\n0123456789abcdef\x1b[6");
+    let mut response = Vec::new();
+    term.feed_with(b"n", |b| response.extend_from_slice(b));
+    assert_eq!(response, b"\x1b[2;16R");
+    assert_eq!(
+        term.text(),
+        "0123456789abcdef\nABCDEFGHIJKLMNOP\n0123456789abcdef"
+    );
+    assert_eq!(
+        term.row(1).unwrap().cells()[15].foreground(),
+        CellColor::Named(lipan_vt::NamedColor::Red)
+    );
+}

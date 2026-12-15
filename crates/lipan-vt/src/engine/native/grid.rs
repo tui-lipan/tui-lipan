@@ -987,6 +987,13 @@ impl Grid {
         self.live[y].cells[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
     }
 
+    #[inline]
+    pub(super) fn cursor_on_spacer(&self) -> bool {
+        // Deferred rows are ASCII. Reading cursor damage should not
+        // materialize their cells on every PTY read.
+        self.live[self.y].cells[self.x].flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
+    }
+
     pub(super) fn line_has_content(&self, y: usize) -> bool {
         use super::CellRead;
         let row = &self.live[y];
