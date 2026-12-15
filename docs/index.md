@@ -16,6 +16,8 @@ This site follows the latest published release. For unreleased changes, see the
   structure and diagnostics for multi-pane, root-routed apps.
 - **App feels slow?** See [Performance](./perf.md) for update granularity,
   scrolling, memoization, tracing, and repeatable benchmarks.
+- **How fast is the renderer?** Compare [frameworks and grid engines](rendering/comparison.md)
+  or follow the [rendering experiments](rendering/README.md).
 - **Reference?** Jump straight into [Components](./components.md),
   [Testing](./testing.md), [UI Macros](./macros.md), or the
   [widget reference](./widgets/index.md).

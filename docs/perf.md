@@ -1,6 +1,7 @@
 # Performance
 
-See [Rendering benchmarks](design/rendering-benchmarks.md) for measurements and
+See the [rendering experiments](rendering/README.md) for the decisions behind the
+native renderer, [comparisons](rendering/comparison.md) for the Linux measurements and
 [renderer verification](design/native-renderer.md#verification) for the quick comparison command.
 See the [framework experiments](design/framework-experiments.md) for dependency and caching
 decisions and the [terminal notes](terminal/README.md) for emulator and Rozi measurements.

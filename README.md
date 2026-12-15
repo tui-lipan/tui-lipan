@@ -58,6 +58,24 @@ does not have to be a fight.
 
 ---
 
+## Rendering performance
+
+Moving the selection in a 20-item terminal list took **9.79 µs** per rapid key
+on the native renderer, down from **38.38 µs** on v0.55.0. The same app sent
+**68% fewer bytes**. That comparison includes all framework changes since v0.55.0.
+
+In a separate eight-framework run, tui-lipan had the lowest median for rapid
+keys (9.87 µs). With 41–77 ms between keys, Vercel TUI led (56.18 µs vs
+84.55 µs). We timed the key write through the terminal output that completed
+the visible text. Screen refresh is outside the measurement.
+
+See the [framework and renderer comparisons](docs/rendering/comparison.md)
+for all eight apps, twelve grid renderers and the measurements behind the
+tables. We tested the development build on Linux with a Ryzen 7 9700X on
+15 December 2026.
+
+---
+
 ## Quick start
 
 ```toml
@@ -295,6 +313,7 @@ reference on [docs.rs](https://docs.rs/tui-lipan). Good starting points:
 - [Patterns](docs/patterns.md): common patterns and anti-patterns
 - [Hosting](docs/hosting.md): show an app somewhere other than a terminal
 - [Design](docs/DESIGN.md): runtime architecture and internals
+- [Rendering experiments](docs/rendering/README.md) cover the native renderer and its tradeoffs
 
 The same Markdown ships in [`docs/`](docs/).
 
