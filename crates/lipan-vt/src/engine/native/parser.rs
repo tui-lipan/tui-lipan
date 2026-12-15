@@ -251,7 +251,7 @@ impl BoundedParser {
         // next one most likely does too, so skip the styled batch then.
         let mut unicode = false;
         let batch = bytes.len() >= MIN_BATCH_BYTES;
-        loop {
+        while !bytes.is_empty() {
             if bytes.first() != Some(&0x1b) {
                 let count = ascii_prefix(bytes);
                 if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
@@ -282,6 +282,9 @@ impl BoundedParser {
                     p.state.print_ascii(&bytes[..count]);
                     bytes = &bytes[count..];
                 }
+            }
+            if bytes.is_empty() {
+                break;
             }
             if let Some(next) = bytes.strip_prefix(b"\r\n") {
                 let mut rest = next;
@@ -360,6 +363,7 @@ impl BoundedParser {
                 return bytes;
             }
         }
+        bytes
     }
 
     fn feed(
