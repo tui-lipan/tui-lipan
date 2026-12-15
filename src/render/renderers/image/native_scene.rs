@@ -44,6 +44,10 @@ pub(crate) struct DesiredScene {
 pub(crate) type CommittedPlans = HashMap<NodeId, native_patches::TerminalGraphicsPlan>;
 
 impl DesiredScene {
+    pub(crate) fn has_placements(&self) -> bool {
+        !self.placements.is_empty()
+    }
+
     pub(super) fn new(full: bool, alive_owners: Option<HashSet<NodeId>>) -> Self {
         Self {
             full,
@@ -185,6 +189,10 @@ impl SceneTransition {
 }
 
 impl HostGraphicsScene {
+    pub(crate) fn has_placements(&self) -> bool {
+        !self.placements.is_empty()
+    }
+
     pub(crate) fn graphics_update<'a>(
         &self,
         updates: impl Iterator<Item = (NodeId, &'a [TerminalImagePlacement])>,

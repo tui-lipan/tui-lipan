@@ -278,7 +278,13 @@ fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
 
     let area = Rect::new(3, 7, 49, 1);
     let mut previous = Buffer::empty(area);
-    previous.set_stringn(3, 7, "a".repeat(49), 49, Style::default());
+    Frame::fresh(&mut previous).buffer_mut().set_stringn(
+        3,
+        7,
+        "a".repeat(49),
+        49,
+        Style::default(),
+    );
     let mut next = previous.clone();
     let changed = |old: &Buffer, new: &Buffer| {
         changes(Some(old), new)
@@ -300,9 +306,46 @@ fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
     );
 
     let mut dense = Buffer::empty(area);
-    dense.set_stringn(3, 7, "c".repeat(49), 49, Style::default());
-    assert_eq!(
-        changed(&Buffer::empty(area), &dense),
-        (3..52).collect::<Vec<_>>()
-    );
+    Frame::fresh(&mut dense)
+        .buffer_mut()
+        .set_stringn(3, 7, "c".repeat(49), 49, Style::default());
+    let mut old = Buffer::empty(area);
+    Frame::fresh(&mut old).buffer_mut();
+    assert_eq!(changed(&old, &dense), (3..52).collect::<Vec<_>>());
+    for (before, after) in [
+        (Some(&old), &dense),
+        (None, &next),
+        (Some(&previous), &next),
+    ] {
+        let mut reference = Vec::new();
+        let mut actual = Vec::new();
+        draw_cells(&mut reference, changes(before, after), None).unwrap();
+        draw_changes(&mut actual, changes(before, after), None).unwrap();
+        assert_eq!(actual, reference);
+    }
+}
+
+/// A middle-row match must never scroll unrelated content with it.
+#[test]
+fn scrolling_text_respects_fixed_rows_and_nonmoving_edits() {
+    use crate::render::style::{Color, Style};
+    let mut term = Terminal::new(TestBackend::new(32, 12)).unwrap();
+    for (offset, edit) in [(0, false), (1, false), (0, false), (1, true), (2, false)] {
+        term.draw(|frame| {
+            let buffer = frame.buffer_mut();
+            for y in 0..12 {
+                let key = if y == 0 || y == 11 { 0 } else { y + offset };
+                let content = char::from(b'A' + key as u8).to_string().repeat(32);
+                // The text alone would permit a scroll, but the ink no longer matches.
+                let ink = if edit && y == 2 {
+                    Style::default().fg(Color::Red)
+                } else {
+                    Style::default()
+                };
+                buffer.set_stringn(0, y, content, 32, ink);
+            }
+        })
+        .unwrap();
+        assert_eq!(term.backend().buffer(), term.previous().as_ref());
+    }
 }

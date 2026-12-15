@@ -11,7 +11,7 @@ use super::terminal_transition::{
     modifier_key_reporting_plan,
 };
 use crate::app::context::SurfaceMode;
-use crate::backend::terminal::{Backend, draw_cells};
+use crate::backend::terminal::{Backend, Changes, draw_cells, draw_changes};
 use crate::host::PresentOutcome;
 use crate::render::image_target::ImageTarget;
 use crate::style::{
@@ -284,8 +284,21 @@ impl Drop for HostFrame {
     }
 }
 
+// Cursor modes persist across frames. A dropped or failed transaction advances
+// the output epoch, so no mode staged by that transaction can suppress a retry.
+#[cfg(unix)]
+#[derive(Default)]
+struct CursorModes {
+    epoch: usize,
+    visible: Option<bool>,
+    style: Option<control::CursorStyle>,
+}
+
 pub(crate) struct HostBackend<W: io::Write> {
     writer: W,
+    /// Reuse the controlling terminal for size checks, never the size itself.
+    #[cfg(unix)]
+    size_tty: std::cell::OnceCell<Option<std::fs::File>>,
     frame_state: std::rc::Rc<OutputState>,
     frame_flush_time: std::rc::Rc<std::cell::Cell<Duration>>,
     title: Option<std::sync::Arc<str>>,
@@ -293,6 +306,8 @@ pub(crate) struct HostBackend<W: io::Write> {
     /// Where the caret was last shown, once [`Self::parking_hidden_caret`] asked for it.
     parked_caret: Option<crate::render::layout::Position>,
     parks_hidden_caret: bool,
+    #[cfg(unix)]
+    cursor_modes: CursorModes,
     /// Cells with this background are written with the host's default background instead.
     default_background: Option<crate::render::style::Color>,
     #[cfg(test)]
@@ -332,12 +347,16 @@ impl<W: io::Write> HostBackend<W> {
     pub(crate) fn new(writer: W) -> Self {
         Self {
             writer,
+            #[cfg(unix)]
+            size_tty: Default::default(),
             frame_state: Default::default(),
             frame_flush_time: Default::default(),
             title: None,
             pending_title: None,
             parked_caret: None,
             parks_hidden_caret: false,
+            #[cfg(unix)]
+            cursor_modes: CursorModes::default(),
             default_background: None,
             #[cfg(test)]
             test_flush_action: 0,
@@ -394,6 +413,49 @@ impl<W: io::Write> HostBackend<W> {
         self.default_background != color.map(crate::render::common::to_cell_color)
     }
 
+    #[cfg(unix)]
+    fn cursor_modes(&mut self) -> &mut CursorModes {
+        let epoch = self.output_epoch();
+        if self.cursor_modes.epoch != epoch {
+            self.cursor_modes = CursorModes {
+                epoch,
+                ..Default::default()
+            };
+        }
+        &mut self.cursor_modes
+    }
+
+    fn set_cursor_visible(&mut self, visible: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            // Unmanaged writes (including terminal teardown) always restore
+            // the requested state and leave no assumptions for the next frame.
+            let active = self.frame_state.active.get();
+            let last = &mut self.cursor_modes().visible;
+            if active && *last == Some(visible) {
+                return Ok(());
+            }
+            *last = active.then_some(visible);
+        }
+        if visible {
+            control::queue(&mut self.writer, control::SHOW)
+        } else {
+            control::queue(&mut self.writer, control::HIDE)
+        }
+    }
+
+    pub(crate) fn set_cursor_style(&mut self, style: control::CursorStyle) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            let last = &mut self.cursor_modes().style;
+            if *last == Some(style) {
+                return Ok(());
+            }
+            *last = Some(style);
+        }
+        control::set_cursor_style(self, style)
+    }
+
     pub(crate) fn set_title(&mut self, title: &str) -> io::Result<()> {
         if self.title.as_deref() == Some(title) {
             return Ok(());
@@ -406,6 +468,11 @@ impl<W: io::Write> HostBackend<W> {
     pub(crate) fn invalidate_host_state(&mut self) {
         // Whatever ran in our place may have reported its own resume command.
         crate::program_resume::reporter::host_forgot();
+        #[cfg(unix)]
+        {
+            self.cursor_modes = CursorModes::default();
+            self.size_tty.take();
+        }
         self.title = None;
         self.pending_title = None;
         #[cfg(feature = "terminal-core-images")]
@@ -703,10 +770,12 @@ impl<W: io::Write> io::Write for HostBackend<W> {
     }
 }
 
-/// Cursor queries go through the runner's input reader to avoid racing it
-/// for replies and to handle hangups while waiting for an inline anchor.
-impl<W: io::Write> Backend for HostBackend<W> {
-    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+impl<W: io::Write> HostBackend<W> {
+    fn draw_with<'a, I>(
+        &mut self,
+        content: I,
+        encode: impl FnOnce(&mut W, I, Option<crate::render::style::Color>) -> io::Result<()>,
+    ) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
     {
@@ -751,7 +820,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 self.uploads
                     .extend(prepared.uploads.into_iter().map(|upload| (upload, epoch)));
             } else {
-                draw_cells(&mut self.writer, content, self.default_background)?;
+                encode(&mut self.writer, content, self.default_background)?;
             }
             if let Some((_, _, ready)) = self.pending_scene.as_mut() {
                 *ready = true;
@@ -760,8 +829,31 @@ impl<W: io::Write> Backend for HostBackend<W> {
         }
         #[cfg(not(feature = "terminal-core-images"))]
         {
-            draw_cells(&mut self.writer, content, self.default_background)
+            encode(&mut self.writer, content, self.default_background)
         }
+    }
+}
+
+/// Cursor queries go through the runner's input reader to avoid racing it
+/// for replies and to handle hangups while waiting for an inline anchor.
+impl<W: io::Write> Backend for HostBackend<W> {
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
+    {
+        self.draw_with(content, draw_cells)
+    }
+
+    fn draw_changes(&mut self, changes: Changes<'_>) -> io::Result<()> {
+        self.draw_with(changes, draw_changes)
+    }
+
+    #[cfg(feature = "terminal-core-images")]
+    fn can_scroll_text(&self) -> bool {
+        self.pending_scene.is_none()
+            && !self.graphics_scene.has_placements()
+            && !self.images.has_placements()
+            && !self.composed_scene.needs_preparation()
     }
 
     #[cfg(feature = "terminal-core-images")]
@@ -777,7 +869,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        control::queue(&mut self.writer, control::HIDE)?;
+        self.set_cursor_visible(false)?;
         if !self.parks_hidden_caret {
             return Ok(());
         }
@@ -788,7 +880,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        control::queue(&mut self.writer, control::SHOW)
+        self.set_cursor_visible(true)
     }
 
     fn get_cursor_position(&mut self) -> io::Result<crate::render::layout::Position> {
@@ -816,11 +908,24 @@ impl<W: io::Write> Backend for HostBackend<W> {
         if let Some(size) = self.test_size {
             return Ok(size);
         }
+        #[cfg(unix)]
+        if let Some(tty) = self
+            .size_tty
+            .get_or_init(|| std::fs::File::open("/dev/tty").ok())
+            && let Ok(size) = crate::backend::unix_input::tty::window_size(tty)
+        {
+            return Ok(crate::render::layout::Size::new(size.columns, size.rows));
+        }
         let (width, height) = control::size()?;
         Ok(crate::render::layout::Size::new(width, height))
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        // The runner flushes the closing sync marker even on draw failure.
+        // Keep a small frame in one write instead of waking the host mid-update.
+        if cfg!(unix) && self.frame_state.active.get() {
+            return Ok(());
+        }
         self.flush_frame()
     }
 
@@ -1283,10 +1388,42 @@ mod tests {
     use super::*;
     use crate::backend::host_input::{
         HostRead, InlineHostReader,
-        pty_test::{child_report, run_with_text},
+        pty_test::{child_report, run_on_pty, run_with_text},
     };
     use crate::core::event::KeyCode;
     use crate::host::HostEvent;
+
+    #[test]
+    fn size_checks_follow_the_terminal_across_resizes_and_handoff() {
+        if let Some(report) = child_report() {
+            report.line("ready", 1);
+            let mut backend = HostBackend::new(io::sink());
+            for (step, columns) in [("initial", 80), ("resize", 97), ("resume", 65)] {
+                if step == "resume" {
+                    backend.invalidate_host_state();
+                }
+                let size = libc::winsize {
+                    ws_col: columns,
+                    ws_row: 24,
+                    ws_xpixel: 0,
+                    ws_ypixel: 0,
+                };
+                // SAFETY: stdin is the child PTY and size lives through the call.
+                #[allow(unsafe_code)]
+                let result = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::TIOCSWINSZ, &size) };
+                assert_eq!(result, 0);
+                report.line(step, backend.size().unwrap().width);
+            }
+            return;
+        }
+
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::size_checks_follow_the_terminal_across_resizes_and_handoff");
+        let report = run_on_pty(&name, |master| master);
+        assert_eq!(report["initial"], "80");
+        assert_eq!(report["resize"], "97");
+        assert_eq!(report["resume"], "65");
+    }
 
     #[test]
     fn inline_modifier_request_preserves_shifted_and_composed_text() {

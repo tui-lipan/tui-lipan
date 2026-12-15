@@ -49,10 +49,43 @@ fn same_inks(first: &Cell, cell: &Cell, underline: Color) -> bool {
         && cell.terminal_underline_color() == underline
 }
 
+#[inline]
+fn write_ascii(out: &mut impl Write, run: &[u8], prefix: usize) -> io::Result<()> {
+    #[cfg(unix)]
+    if run.len() >= prefix + 8 && run[prefix] == run[prefix + 1] {
+        return ansi::repeat(out, run, prefix);
+    }
+    #[cfg(not(unix))]
+    let _ = prefix;
+    out.write_all(run)
+}
+
 pub(crate) fn draw_cells<'a>(
     out: &mut impl Write,
-    mut cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
+    cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
     default_background: Option<Color>,
+) -> io::Result<()> {
+    draw_runs(out, cells, default_background, |_| None)
+}
+
+pub(crate) fn draw_changes(
+    out: &mut impl Write,
+    changes: super::Changes<'_>,
+    default_background: Option<Color>,
+) -> io::Result<()> {
+    draw_runs(
+        out,
+        changes,
+        default_background,
+        super::Changes::take_ascii_row,
+    )
+}
+
+fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
+    out: &mut impl Write,
+    mut cells: I,
+    default_background: Option<Color>,
+    take_run: impl Fn(&mut I) -> Option<&'a [u8]>,
 ) -> io::Result<()> {
     let mut painted = false;
     let mut next = None;
@@ -105,6 +138,21 @@ pub(crate) fn draw_cells<'a>(
             underline = cell.terminal_underline_color();
             set_underline(out, underline)?;
         }
+        if ascii.is_some()
+            && let Some(run) = take_run(&mut cells)
+        {
+            if prefix != 0 {
+                out.write_all(&bytes[..prefix])?;
+            }
+            // Keep each repeat count within the encoder's three-digit limit.
+            for part in run.chunks(bytes.len()) {
+                write_ascii(out, part, 0)?;
+            }
+            next = Some((x.saturating_add(run.len() as u16), y));
+            after_wide = false;
+            current = cells.next();
+            continue;
+        }
         current = cells.next();
         if let Some(byte) = ascii {
             bytes[prefix] = byte;
@@ -130,15 +178,7 @@ pub(crate) fn draw_cells<'a>(
                 n += 1;
                 current = cells.next();
             }
-            let run = &bytes[..prefix + n];
-            #[cfg(unix)]
-            if n >= 8 && run[prefix] == run[prefix + 1] {
-                ansi::repeat(out, run, prefix)?;
-            } else {
-                out.write_all(run)?;
-            }
-            #[cfg(not(unix))]
-            out.write_all(run)?;
+            write_ascii(out, &bytes[..prefix + n], prefix)?;
             next = Some((x.saturating_add(n as u16), y));
             after_wide = false;
             continue;
