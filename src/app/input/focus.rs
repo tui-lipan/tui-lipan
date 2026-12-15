@@ -1,24 +1,8 @@
 use crate::app::context::FocusPolicy;
-use crate::callback::ScopeId;
 use crate::core::element::Key;
-use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::core::node::{NodeId, NodeTree};
 use crate::layout::tag::{Tag, tag_of_node};
 use crate::widgets::FocusScope;
-
-pub(crate) fn scope_for_node(tree: &NodeTree, id: NodeId) -> Option<ScopeId> {
-    let mut current = Some(id);
-    while let Some(id) = current {
-        if !tree.is_valid(id) {
-            break;
-        }
-        let node = tree.node(id);
-        if let NodeKind::Group(group) = &node.kind {
-            return Some(group.scope);
-        }
-        current = node.parent;
-    }
-    None
-}
 
 pub(crate) fn in_excluded_scope(tree: &NodeTree, id: NodeId) -> bool {
     let mut current = Some(id);
@@ -385,6 +369,7 @@ fn first_focusable(tree: &NodeTree) -> Option<NodeId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::node::NodeKind;
     use crate::widgets::Button;
     use crate::widgets::internal::FrameNode;
 
