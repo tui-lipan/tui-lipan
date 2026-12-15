@@ -252,7 +252,10 @@ impl State {
                         saved
                     })
                     .collect();
-                for _ in 0..archived / height {
+                // Only the last history window survives. Keep whole
+                // periods so a partial first row stays aligned.
+                let periods = (archived / height).min(grid.limit.div_ceil(height));
+                for _ in 0..periods {
                     for row in &mut period {
                         let copy = row.patched(NO_EDITS, row.wrapped);
                         grid.history_slot();
@@ -771,7 +774,10 @@ impl Grid {
                 // As in repeat_record: the previous row already holds this
                 // record, so share its base and edits.
                 Row::Again(span, n) => {
-                    for _ in 0..*n {
+                    // Evictions and display offsets use the full count.
+                    // Identical rows beyond the retention limit can never
+                    // be observed between records in the same read.
+                    for _ in 0..(*n as usize).min(self.limit) {
                         let prev = self.history.back_mut();
                         match prev.map(|prev| match &prev.data {
                             Content::Patch { edits, .. } => Some(prev.patched(*edits, false)),
@@ -935,10 +941,12 @@ mod tests {
         }
         // Repeat the first message after changing the prefix. Include
         // controls and a same-length non-ASCII prefix between matches.
-        for prefix in ["00", "01", "00", "é", "12", "\x07X", "ZZ"] {
-            input.push_str(&format!("{prefix}世界  \r\n"));
+        for _ in 0..16 {
+            for prefix in ["00", "01", "00", "é", "12", "ZZ"] {
+                input.push_str(&format!("{prefix}世界  \r\n"));
+            }
         }
-        input.push_str("\x1b[2bX");
+        input.push_str("\x07X世界  \r\n\x1b[2bX");
         let run = |read| {
             let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 1000);
             for chunk in input.as_bytes().chunks(read) {
