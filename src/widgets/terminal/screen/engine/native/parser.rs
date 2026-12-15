@@ -542,6 +542,27 @@ mod tests {
     }
 
     #[test]
+    fn synchronized_frames_consume_only_through_the_first_terminator() {
+        let start = b"\x1b[?2026h";
+        let end = b"\x1b[?2026l";
+        for cut in 0..=end.len() {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 20);
+            s.process_bytes(b"\x1b[?2026hone\x1b[6n");
+            s.process_bytes(&end[..cut]);
+            if cut < end.len() {
+                assert!(s.snapshot().trim().is_empty());
+                assert!(s.drain_responses().is_empty());
+            }
+            let tail = [&end[cut..], start, b"two", end, start, b"three"].concat();
+            s.process_bytes(&tail);
+            assert_eq!(s.snapshot().trim(), "onetwo");
+            assert_eq!(s.drain_responses(), [b"\x1b[1;4R"]);
+            s.process_bytes(end);
+            assert_eq!(s.snapshot().trim(), "onetwothree");
+        }
+    }
+
+    #[test]
     fn links_preserve_unicode_and_sync_boundaries_across_reads() {
         let input = concat!(
             "\x1b]8;;https://one.test/\x07東京\x1b]8;;\x1b\\ ",

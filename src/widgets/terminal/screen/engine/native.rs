@@ -515,20 +515,34 @@ impl NativeEngine {
                     }
                     continue;
                 }
-                let start = self.held.len().saturating_sub(END.len() - 1);
-                let take = bytes.len().min(LIMIT - self.held.len());
-                self.held.extend_from_slice(&bytes[..take]);
-                let found = memchr::memmem::find(&self.held[start..], END);
-                if found.is_none() && self.held.len() < LIMIT {
+                // Search before copying. A replay can contain hundreds of
+                // short frames in one read. Copying the whole unread suffix
+                // on each iteration used to make these reads quadratic.
+                let input = &bytes[..bytes.len().min(LIMIT - self.held.len())];
+                // END has a single ESC, so only the last ESC in the retained
+                // tail can begin a terminator split across the read boundary.
+                let tail = &self.held[self.held.len().saturating_sub(END.len() - 1)..];
+                let split = memchr::memrchr(0x1b, tail)
+                    .and_then(|i| END.strip_prefix(&tail[i..]))
+                    .filter(|remaining| input.starts_with(remaining))
+                    .map(<[u8]>::len);
+                let end = split.or_else(|| memchr::memmem::find(input, END).map(|i| i + END.len()));
+                let take = end.unwrap_or(input.len());
+                if end.is_none() && self.held.len() + take < LIMIT {
+                    self.held.extend_from_slice(input);
                     break;
                 }
-                let end = found.map_or(self.held.len(), |i| start + i + END.len());
-                bytes = &bytes[take - (self.held.len() - end)..];
+                let (frame, remaining) = bytes.split_at(take);
+                bytes = remaining;
                 d.state.sync = false;
-                // The frame starts right after vte dispatched the opening
-                // mode set, in Ground. Batch it like an ordinary read.
-                let frame = std::mem::take(&mut self.held);
-                let mut rest = &frame[..end];
+                // Borrow a complete frame directly. Only a fragmented frame
+                // needs contiguous storage for the run parser.
+                let mut rest = if self.held.is_empty() {
+                    frame
+                } else {
+                    self.held.extend_from_slice(frame);
+                    &self.held[..]
+                };
                 if std::mem::take(&mut self.held_ground) {
                     rest = self.parser.ingest_runs(&mut d, rest);
                 }
@@ -536,7 +550,6 @@ impl NativeEngine {
                 if !rest.is_empty() {
                     self.parser.advance(&mut d, rest);
                 }
-                self.held = frame;
                 self.held.clear();
             }
             break;
