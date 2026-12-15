@@ -722,22 +722,22 @@ impl<C: Component> AppRunner<C> {
                 // activity has been quiet briefly, then pause whichever input
                 // reader owns the terminal and perform one complete OSC 4/10/11
                 // probe.
-                let host_color_refresh = if input.peek()?.is_some()
-                    || host_color_refresh_wait_remaining(
-                        host_color_refresh_quiet_until,
-                        Instant::now(),
-                    )
-                    .is_some()
-                {
-                    false
-                } else {
-                    host_color_refresh_quiet_until = None;
-                    if self.take_host_terminal_color_refresh_request() {
-                        self.refresh_host_terminal_colors(&platform_input)
-                    } else {
+                // A lookahead can poll the tty. Leave it to keyboard batching
+                // unless a probe actually depends on the input queue being empty.
+                let host_color_refresh =
+                    if host_color_refresh_quiet_until.is_some_and(|until| Instant::now() < until) {
                         false
-                    }
-                };
+                    } else {
+                        host_color_refresh_quiet_until = None;
+                        self.core
+                            .ctx
+                            .env()
+                            .host_terminal_color_refresh_requested
+                            .get()
+                            && input.peek()?.is_none()
+                            && self.take_host_terminal_color_refresh_request()
+                            && self.refresh_host_terminal_colors(&platform_input)
+                    };
 
                 // Suspend between frames, before anything is drawn. The resume
                 // arms the handoff repaint, so the next iteration redraws over

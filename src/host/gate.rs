@@ -126,6 +126,10 @@ impl HostGate {
 
     /// Hand out the answers that have come.
     pub(crate) fn deliver(&self) {
+        // Each reply owns an entry until this thread consumes it.
+        if self.asked.borrow().is_empty() {
+            return;
+        }
         while let Ok((id, arrived)) = self.answered.try_recv() {
             let then = self.asked.borrow_mut().remove(&id);
             if let Some(then) = then {
