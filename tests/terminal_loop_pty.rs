@@ -383,6 +383,19 @@ fn an_idle_inline_app_hears_of_all_background_work() {
     pty.wait_for(0, "########");
 }
 
+#[test]
+fn an_idle_fullscreen_app_hears_of_all_background_work() {
+    if is_app() {
+        let _ = App::new().mount(Counts).run();
+        return;
+    }
+    let pty = Pty::run(
+        "an_idle_fullscreen_app_hears_of_all_background_work",
+        "waiting",
+    );
+    pty.wait_for(0, "########");
+}
+
 /// A stop that nobody is there to continue from, as in a process group of its own, comes to nothing.
 /// The app does not run on the thread signals go to first.
 #[test]

@@ -198,7 +198,7 @@ impl Drop for ControlGuard {
     }
 }
 
-/// Start listening, forwarding each command to `events`.
+/// Start listening, waking the runner for each command.
 ///
 /// The socket is created user-only: anything that can reach it can type into the
 /// application, so it must not be world-writable.
@@ -206,7 +206,7 @@ impl Drop for ControlGuard {
 pub(crate) fn spawn(
     path: std::path::PathBuf,
     queue: ControlQueue,
-    events: Sender<super::RunnerEvent>,
+    wake: impl Fn() -> bool + Clone + Send + 'static,
 ) -> crate::Result<ControlGuard> {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
@@ -227,11 +227,11 @@ pub(crate) fn spawn(
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
                 let queue = queue.clone();
-                let events = events.clone();
+                let wake = wake.clone();
                 let _ = std::thread::Builder::new()
                     .name("tui-lipan-control-client".into())
                     .spawn(move || {
-                        let _ = serve(stream, &queue, &events);
+                        let _ = serve(stream, &queue, &wake);
                     });
             }
         })?;
@@ -252,7 +252,7 @@ pub(crate) fn unsupported() -> std::io::Error {
 fn serve(
     stream: std::os::unix::net::UnixStream,
     queue: &ControlQueue,
-    events: &Sender<super::RunnerEvent>,
+    wake: &impl Fn() -> bool,
 ) -> Result<(), ()> {
     let mut writer = match stream.try_clone() {
         Ok(stream) => stream,
@@ -292,7 +292,7 @@ fn serve(
             }
         };
 
-        let reply = match exchange(id.clone(), timeout, command, queue, events) {
+        let reply = match exchange(id.clone(), timeout, command, queue, wake) {
             Ok(reply) => reply,
             // The UI thread is gone; stop listening rather than hanging clients.
             Err(()) => return Err(()),
@@ -310,7 +310,7 @@ fn exchange(
     timeout: std::time::Duration,
     command: String,
     queue: &ControlQueue,
-    events: &Sender<super::RunnerEvent>,
+    wake: &impl Fn() -> bool,
 ) -> Result<ControlReply, ()> {
     if let Some(target_id) = command.strip_prefix("cancel ").map(str::trim) {
         return Ok(if queue.cancel(target_id) {
@@ -347,7 +347,7 @@ fn exchange(
         return Err(());
     }
     // The event only wakes the loop; the payload travels in the queue.
-    if events.send(super::RunnerEvent::Control).is_err() {
+    if !wake() {
         queue.unregister(&id);
         return Err(());
     }

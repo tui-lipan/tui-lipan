@@ -147,11 +147,14 @@ Input dispatch is intentionally thin. It should resolve the target and delegate
 behavior to widgets, component scopes, or overlay policy rather than embedding
 large widget-specific behavior in the runner.
 
-On Unix, the fullscreen worker and the synchronous inline reader share an
-incremental decoder in `src/backend/unix_input/`. It keeps partial sequences
-between reads and emits keys, pointer events and host replies in wire order.
+On Unix, the UI thread waits for terminal input, resize signals and background
+work together. The fullscreen reader checks its event queue before sleeping.
+Background producers queue their events before writing to the wake pipe.
+The inline and fullscreen readers share an incremental decoder in
+`src/backend/unix_input/`. It keeps partial sequences between reads and
+emits keys, pointer events and host replies in wire order.
 Startup probes use the same frame boundaries. Bracketed paste stays opaque,
-including any bytes that look like terminal replies. The fullscreen worker
+including any bytes that look like terminal replies. The fullscreen reader
 applies a pixel-mode acknowledgement before decoding the next pointer report.
 Inline cursor queries queue any keys that arrive alongside a reply. Windows
 continues to read console events through Crossterm.
