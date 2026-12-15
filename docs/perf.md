@@ -26,7 +26,7 @@ An update's refresh level determines how much of the UI pipeline runs:
 | Return | Use when |
 |--------|----------|
 | `Update::none()` | Only non-visual metadata changed, or a widget already updated its runtime-owned visual state |
-| `Update::terminal_paint()` | A live `Terminal` screen is the only thing that looks different |
+| `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal-core`) |
 | `Update::paint()` | The realized tree only needs repainting; no `view()` output or layout changed |
 | `Update::paint_with_command(cmd)` | Repaint the existing tree and start work without rebuilding view or layout |
 | `Update::render()` | The emitting component's subtree changed |
