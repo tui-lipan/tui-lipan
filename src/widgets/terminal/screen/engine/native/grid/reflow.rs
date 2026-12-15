@@ -1009,22 +1009,33 @@ impl Grid {
             }
         }
         marks.sort_unstable_by_key(|&(y, x, _)| std::cmp::Reverse((y, x)));
-        let (skip, evicted) = self.evicted_prefix(cols, marks.last().map_or(cursor, |mark| mark.0));
+        let first_mark = marks.last().map_or(cursor, |mark| mark.0);
         let history = self.history.len();
-        // A wider grid consumes at least the old width per soft break,
-        // so each line frees enough slots for its own output. Reuse the
-        // old allocation when it already holds history plus live rows.
+        // Keep the larger part of the ring in place. The prefix ends
+        // before any mark or wrapped row, so its physical positions are
+        // unchanged until the suffix starts evicting rows.
+        let prefix = self.prefix.len.min(first_mark);
         let slots = history + self.rows;
-        let output = if cols > self.cols && self.history.capacity() >= slots {
-            std::mem::take(&mut self.history)
+        let (skip, evicted, output, unread) = if prefix > history / 2 {
+            let suffix = self.history.split_off(prefix);
+            let mut output = std::mem::replace(&mut self.history, suffix);
+            output.reserve_exact(slots - prefix);
+            (prefix, 0, output, 0)
+        } else if cols > self.cols && self.history.capacity() >= slots {
+            // A wider grid consumes at least the old width per soft
+            // break, freeing enough slots for its own output. Read
+            // the old rows from the front and append at the back.
+            (0, 0, std::mem::take(&mut self.history), history)
         } else {
-            VecDeque::with_capacity(slots)
+            let (skip, evicted) = self.evicted_prefix(cols, first_mark);
+            self.history.drain(..skip);
+            (skip, evicted, VecDeque::with_capacity(slots), 0)
         };
         let mut flow = Reflow {
             dictionary: &self.dictionary,
             cols,
             capacity: self.limit.saturating_add(self.rows),
-            unread: output.len(),
+            unread,
             output,
             current: Vec::new(),
             pending: Pending::default(),
@@ -1037,7 +1048,8 @@ impl Grid {
             prompt: None,
             images: request.track.map(|p| vec![None; p.len()]),
             viewport: history - self.offset,
-            top: 0,
+            // A viewport in the preserved prefix never goes through append.
+            top: history - self.offset,
             trace: None,
             splits: Vec::new(),
             edits: Vec::new(),
@@ -1048,11 +1060,7 @@ impl Grid {
             saved.write(&row.cells, row.wrapped);
             saved
         });
-        flow.append_rows(
-            skip,
-            old_width,
-            self.history.drain(..).chain(visible).skip(skip),
-        );
+        flow.append_rows(skip, old_width, self.history.drain(..).chain(visible));
         if !flow.pending.is_empty() {
             let end = flow.pending.len();
             flow.emit(0, flow.pending.text.len(), 0, end, false, false);
@@ -1079,7 +1087,7 @@ impl Grid {
             new_history.shrink_to(new_history.len() + self.rows);
         }
         self.history = new_history;
-        self.history_width = usize::MAX;
+        self.prefix.len = prefix.saturating_sub(flow.evicted).min(self.history.len());
         if let Some(mark) = &mut flow.prompt {
             self.y = (mark.absolute_line + distance)
                 .saturating_sub(base)

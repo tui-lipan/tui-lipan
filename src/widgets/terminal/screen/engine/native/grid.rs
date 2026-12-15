@@ -22,15 +22,20 @@ pub(super) struct Grid {
     limit: usize,
     live: VecDeque<Line>,
     history: VecDeque<Saved>,
-    // Upper bound on the columns needed without reflow. A wrapped row
-    // forces the exact check. Eviction can only make the bound looser.
-    history_width: usize,
+    // Initial hard lines known to fit in a given width.
+    prefix: Prefix,
     dictionary: glyphs::Dictionary,
     // The full line that the newest record (or its patch) refers to.
     // A miss swaps out the predictor and reuses its buffer for the next
     // blank live row. Invalidate it on any other change to the back.
     predictor: Option<Line>,
     hydration_cache: Option<snapshot::HydrationCache>,
+}
+
+#[derive(Default)]
+struct Prefix {
+    len: usize,
+    width: usize,
 }
 
 struct Line {
@@ -558,14 +563,6 @@ impl Record {
 }
 
 impl Saved {
-    fn required_width(&self) -> usize {
-        if self.wrapped {
-            usize::MAX
-        } else {
-            usize::from(self.used)
-        }
-    }
-
     fn write(&mut self, cells: &[Cell], wrapped: bool) {
         self.write_trimmed(&cells[..used_columns(cells)], wrapped);
     }
@@ -664,7 +661,7 @@ impl Grid {
             limit,
             live: (0..rows).map(|_| Line::new(cols)).collect(),
             history: VecDeque::new(),
-            history_width: 0,
+            prefix: Prefix::default(),
             dictionary: glyphs::Dictionary::default(),
             predictor: None,
             hydration_cache: None,
@@ -1038,27 +1035,33 @@ impl Grid {
     }
 
     fn push_history(&mut self, row: Saved) {
-        self.history_width = self.history_width.max(row.required_width());
+        if self.prefix.len == self.history.len() && !row.wrapped {
+            self.prefix.len += 1;
+            self.prefix.width = self.prefix.width.max(usize::from(row.used));
+        }
         self.history.push_back(row);
     }
 
+    // Only the first too-wide or wrapped row and its successors may
+    // change. Eviction can leave the width bound loose, so rescan on
+    // demand when the new width is below it.
     fn history_needs_reflow(&mut self, cols: usize) -> bool {
-        if self.history_width <= cols {
-            return false;
+        if self.prefix.width > cols {
+            self.prefix = Prefix::default();
         }
-        let mut width = 0;
-        for row in &self.history {
-            width = width.max(row.required_width());
-            if width > cols {
+        for row in self.history.range(self.prefix.len..) {
+            if row.wrapped || usize::from(row.used) > cols {
                 return true;
             }
+            self.prefix.len += 1;
+            self.prefix.width = self.prefix.width.max(usize::from(row.used));
         }
-        self.history_width = width;
         false
     }
 
     fn history_slot(&mut self) -> Saved {
         let saved = if self.history.len() == self.limit {
+            self.prefix.len = self.prefix.len.saturating_sub(1);
             self.history.pop_front().unwrap_or_default()
         } else {
             Saved::default()
@@ -1163,7 +1166,7 @@ impl Grid {
         self.offset = 0;
         let old = self.history.len();
         self.history = VecDeque::new();
-        self.history_width = 0;
+        self.prefix = Prefix::default();
         self.dictionary = glyphs::Dictionary::default();
         self.predictor = None;
         self.hydration_cache = None;
@@ -1191,6 +1194,7 @@ impl Grid {
                 self.live
                     .push_front(old.decode(self.cols, &self.dictionary));
             }
+            self.prefix.len = self.prefix.len.min(self.history.len());
             self.y += pull;
             self.offset = self.offset.saturating_sub(pull);
             self.live.resize_with(rows, || Line::new(self.cols));
@@ -1210,12 +1214,12 @@ impl Grid {
                 line.edit();
             }
             let reflow = !alternate
-                && (prompt.map_or(self.x + usize::from(self.pending_wrap), |p| p.column) > cols
+                && (self.history_needs_reflow(cols)
+                    || prompt.map_or(self.x + usize::from(self.pending_wrap), |p| p.column) > cols
                     || self
                         .live
                         .iter()
-                        .any(|r| r.wrapped || used_columns(&r.cells) > cols)
-                    || self.history_needs_reflow(cols));
+                        .any(|r| r.wrapped || used_columns(&r.cells) > cols));
             if reflow {
                 let result = self.reflow(request, prompt, distance, evicted);
                 evicted += result.evicted;

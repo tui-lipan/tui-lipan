@@ -1812,8 +1812,8 @@ impl Grid {
             self.history.reserve_exact(extra);
         }
         let prepended = converted.len();
+        self.prefix = super::Prefix::default();
         for saved in converted.into_iter().rev() {
-            self.history_width = self.history_width.max(saved.required_width());
             self.history.push_front(saved);
         }
 

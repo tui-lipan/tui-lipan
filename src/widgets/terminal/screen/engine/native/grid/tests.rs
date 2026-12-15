@@ -151,6 +151,38 @@ fn shrinking_full_history_retains_the_newest_wrapped_text() {
 }
 
 #[test]
+fn reflowing_a_long_tail_keeps_scrollback_anchored_through_evictions() {
+    let mut grid = Grid::new(1, 10, 8);
+    for text in ["a", "b", "c", "d", "e", "f", "g", "0123456789"] {
+        grid.save_ascii(text, &[], false);
+    }
+    // The top of the viewport is on d. Only the last line needs to
+    // wrap, but its extra rows displace a and b from the front.
+    grid.offset = 5;
+    let point = TrackedPoint {
+        absolute_line: 6,
+        column: 0,
+        alt_screen: false,
+    };
+    let result = resize(&mut grid, 4, &[point]);
+    assert_eq!(result.evicted, 2);
+    assert_eq!(result.relocated, Some(vec![Some((4, 0))]));
+    assert_eq!(grid.offset, 7);
+    assert_eq!(grid.row(1)[0].c, 'd');
+    assert_eq!(grid.row(7)[0].c, '8');
+
+    // A second narrowing must still see the wrapped rows after the
+    // unchanged prefix has moved, and clamp to d when c falls off.
+    assert_eq!(resize(&mut grid, 3, &[]).evicted, 1);
+    assert_eq!(grid.offset, 8);
+    assert_eq!(grid.row(0)[0].c, 'd');
+    assert_eq!(grid.row(7)[0].c, '9');
+    assert_eq!(resize(&mut grid, 10, &[]).evicted, 0);
+    assert_eq!(grid.offset, 5);
+    assert_eq!(grid.row(4)[9].c, '9');
+}
+
+#[test]
 fn eviction_counts_include_wide_padding_above_the_retained_window() {
     // At width five the second half of 京 crosses the split. Although
     // the line has ten columns, it takes three rows, not two.
