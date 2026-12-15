@@ -182,6 +182,12 @@ After implementation:
 
 ## Releasing (maintainers)
 
+The framework carries a source snapshot of the standalone `lipan-match`
+repository so a fresh checkout builds without any sibling repositories.
+When importing a matcher release, sync its `src/`, `Cargo.toml`, `README.md`
+and both license files into `crates/lipan-match/`. Check the snapshot against
+the standalone checkout with `git diff --no-index crates/lipan-match/src ../lipan-match/src`.
+
 `lipan-match` has its own version. Keep `crates/lipan-match/Cargo.toml` and
 the exact version in the root manifest in sync. Run `cargo test -p lipan-match`
 and `cargo publish -p lipan-match --dry-run`. Publish the matcher with

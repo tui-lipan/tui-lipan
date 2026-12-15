@@ -1268,7 +1268,7 @@ How a `DragPreview::Element` tracks the pointer. The enum is exhaustive.
 | `CaseMatching::Smart` | Respect case for terms containing uppercase letters **(default)** |
 | `CaseMatching::Ignore` | Ignore case |
 | `CaseMatching::Respect` | Require matching case |
-| `Normalization::Smart` | Fold common Latin accents when the fuzzy search term has none **(default)** |
+| `Normalization::Smart` | Fold common Latin and Greek accents when the fuzzy search term has none **(default)** |
 | `Normalization::Never` | Preserve accents |
 
 ### `SearchMatchMode` *(SearchPalette)*

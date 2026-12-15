@@ -893,6 +893,7 @@ a match that respects word boundaries: `tabs` lists `Sidebar tabs` above
 | `match_mode` | `SearchMatchMode` | Matching strategy (`Fuzzy` by default, `Hybrid` or `External`) |
 | `case_matching` | `CaseMatching` | Case sensitivity (default: `Smart`) |
 | `normalization` | `Normalization` | Unicode normalization (default: `Smart`) |
+| `typo_tolerance` | `bool` | Allow one edit per fuzzy term of 4–64 folded characters (default: `false`) |
 
 > Matching uses synchronous updates for lists up to `sync_match_limit`
 > items and background searches for larger lists; items do not need
@@ -916,12 +917,25 @@ match within one field, in any order. Escape a space with `\ ` to include it
 in a term. `CaseMatching::Smart` respects case for terms containing uppercase
 letters. `Normalization::Smart` lets `cafe` find `Café` while keeping the
 accent in a query like `café` significant. Set `Normalization::Never` to
-disable Latin accent folding.
+disable accent folding. The matcher handles common Latin and Greek accents,
+decomposed marks and case expansions such as `ß` to `ss`. It supports a subset
+of Unicode normalization. Highlight indices refer to the original characters.
 
-Native and web builds use the same matcher. It favors contiguous runs, then
-rewards nearby letters and word starts. Raw scores and the order of close
-matches may change between versions. Review any fixed thresholds in custom
-scoring callbacks when upgrading.
+With `.typo_tolerance(true)`, typing `serach` can find `Search`. For each positive
+fuzzy term of 4–64 folded characters, a contiguous span can match after a
+substitution, adjacent swap or extra query character. Ordinary subsequences
+already allow omitted letters and receive higher scores. Hybrid and external
+matching ignore this option.
+
+Native and web builds use the same [matcher](../../crates/lipan-match).
+It rewards contiguous runs, whole words, initials and filename hits. Large
+palettes prepare labels once and share them between searches. Extending a
+fuzzy query rechecks only previous matches when that set is complete and the
+edit can only narrow it. Deleting a character, changing the data or enabling
+new typo matches can bring rows back. These changes trigger a full scan.
+
+Raw scores and the order of close matches may change between versions.
+Review any fixed thresholds in custom scoring callbacks when upgrading.
 
 #### `SearchMatchMode`
 

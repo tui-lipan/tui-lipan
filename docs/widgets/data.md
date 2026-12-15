@@ -874,6 +874,10 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
   statistics. `git_status_padding_right(1)` reserves a blank cell after the final marker for Nerd
   Font glyphs that need room to render at full size. The default is 0, and rows with only diff
   statistics receive no trailing padding.
+- Explorer search prepares filenames and relative paths once per index.
+  When a query narrows, all prior matches remain eligible, including matches
+  beyond `explorer_max_matches`. Backspacing or relaxing exclusions can
+  restore rows hidden by a previous query.
 - Filesystem fuzzy matching reads ignore rules without invoking Git. In descending priority,
   it checks `.ignore`, `.gitignore`, Git's `info/exclude` and global excludes. Within each
   source the nearest file wins, with later matching rules overriding earlier ones. Parent
@@ -1039,7 +1043,9 @@ High-throughput log list with level highlighting. Filtering keeps messages in
 source order. Separate terms with spaces or use `\ ` to search for a space
 within a term. For example, `LogFilterMode::Exact` with `r"build\ failed"`
 matches the whole message `build failed` after trimming outer whitespace.
-Explorer operators like `!` and `^` are literal here.
+Explorer operators like `!` and `^` are literal here. Extending a filter can
+reuse the previous completed search over the same entries. A replacement
+snapshot, mode change or broader query starts a fresh search.
 
 | Prop | Type | Description |
 |------|------|-------------|
