@@ -731,6 +731,46 @@ bytes remain resident, so compare RSS growth from `initial` within each case.
   exported screen (`output`), restored screen (`restored`) and resized screen
   (`reflow`). `wire` hashes the replay bytes. Distinct streams can restore the same text.
 
+### Reduce resident code pages on Linux
+
+If the executable mapping dominates memory in `/proc/PID/smaps`, try
+placing the functions a session uses next to each other. Linux may then
+need fewer resident pages to run the same code. Check the mapping with
+execute permission and compare its PSS (proportional set size) between
+builds. Heap allocation and on-disk binary size can stay almost unchanged.
+
+This optional experiment uses GNU nm, Valgrind Callgrind and the ELF LLD
+linker on x86-64 Linux. Run a representative session of your app and quit
+normally. Include startup, navigation and common updates. Use disposable
+app state if the session can change user data. The example assumes Cargo's
+default target directory and a compiler driver that invokes LLD.
+
+```bash
+set -euo pipefail
+app=my-app
+dir=$(mktemp -d)
+export CARGO_PROFILE_RELEASE_STRIP=none
+cargo rustc --release --bin "$app"
+bin="target/release/$app"
+cp "$bin" "$dir/baseline"
+valgrind --tool=callgrind --demangle=no --compress-strings=no \
+  --callgrind-out-file="$dir/calls" --log-file="$dir/log" "$bin"
+
+awk -F= '/^fn=/{print $2}' "$dir/calls" | LC_ALL=C sort -u > "$dir/used"
+nm -n --defined-only "$bin" |
+  awk 'NR==FNR{used[$1]=1;next} $2 ~ /^[tT]$/ && $3 in used {print $3}' \
+  "$dir/used" - > "$dir/order"
+test -s "$dir/order"
+cargo rustc --release --bin "$app" -- \
+  -C "link-arg=-Wl,--symbol-ordering-file=$dir/order"
+```
+
+LLD moves the selected functions to the front in their original relative
+order. Compare `$dir/baseline` and `$bin` outside Valgrind, including paths
+you didn't exercise while recording. Measure latency as well as PSS.
+Regenerate the order file when the source, compiler or build flags change.
+A profile from one application is unlikely to fit another.
+
 ### Criterion baselines
 
 Save and compare a baseline with Criterion's standard flags:
