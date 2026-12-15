@@ -10,6 +10,10 @@ units and no LTO. Both processes read `terminal_engine = "native"` from the
 The selector and checkpoint APIs require a framework release before the Rozi
 registry build can use them.
 
+The [next experiment](scrolling-and-unicode-replay.md) measures redraws with
+snapshots included, revisits scrolling and checks how Unicode text wraps
+when a terminal receives a variation selector in a later read.
+
 ## What the client receives
 
 In the [previous experiment](native-replay-and-throughput.md), a snapshot taken
