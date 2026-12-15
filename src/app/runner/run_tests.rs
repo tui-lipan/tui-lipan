@@ -15089,6 +15089,19 @@ fn rainbow_wave() -> crate::style::VisualEffect {
     }
 }
 
+// Production selects a controlled clock when TUI_LIPAN_RECORD is set.
+// A realtime clock also counts setup time before the first synthetic tick.
+fn recording_runner<C: Component<Properties = ()>>(component: C) -> AppRunner<C> {
+    AppRunner::with_clock(
+        App::new(),
+        component,
+        (),
+        crate::automation::ClockMode::Controlled,
+        #[cfg(feature = "devtools")]
+        None,
+    )
+}
+
 /// Record `total` of `effect` in headless frames of `step`, returning the runner and the first
 /// captured frame.
 fn record_effect_scope(
@@ -15102,7 +15115,7 @@ fn record_effect_scope(
         w: 20,
         h: 2,
     };
-    let mut runner = AppRunner::new(App::new(), RunnerEffectScope(effect), ());
+    let mut runner = recording_runner(RunnerEffectScope(effect));
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
@@ -15191,7 +15204,7 @@ fn headless_recording_steps_a_newly_due_effect_before_advancing() {
         h: 2,
     };
     let show = Rc::new(Cell::new(false));
-    let mut runner = AppRunner::new(App::new(), RunnerLateEffectScope { show: show.clone() }, ());
+    let mut runner = recording_runner(RunnerLateEffectScope { show: show.clone() });
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();

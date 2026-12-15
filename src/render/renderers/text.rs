@@ -55,15 +55,20 @@ pub(crate) fn render_text(
         return;
     }
 
+    let visible_start = (i32::from(effective_rrect.y) - i32::from(ctx.rect.y)).max(0) as usize;
+    let max_lines = usize::from(effective_rrect.height);
+    // An ellipsis needs one more logical line to detect hidden content.
+    let limit = visible_start + max_lines + usize::from(overflow == Overflow::Ellipsis);
+
     if text_needs_cell_aware_render(spans, style) {
         render_text_cell_aware(
             f.buffer_for_rows(effective_rrect),
             spans,
             style,
             overflow,
-            ctx.rect,
+            &ctx,
             effective_rrect,
-            ctx.terminal_bg,
+            limit,
         );
         return;
     }
@@ -89,13 +94,37 @@ pub(crate) fn render_text(
         return;
     }
 
+    // A logical line maps directly to a screen row until the first wrap.
+    // Validate the skipped rows too, before painting anything. Rows below
+    // the clip cannot affect this frame.
+    if let [span] = spans
+        && matches!(overflow, Overflow::Wrap | Overflow::Clip)
+        && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
+        && effective_rrect.width == ctx.rect.w
+        && effective_rrect.intersection(f.area()) == effective_rrect
+    {
+        let rows = span.content.split('\n').take(limit);
+        if rows
+            .clone()
+            .all(|row| row.len() <= usize::from(ctx.rect.w) && spans::is_printable_ascii(row))
+        {
+            let ink = to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg);
+            for (y, row) in
+                (effective_rrect.y..effective_rrect.bottom()).zip(rows.skip(visible_start))
+            {
+                if !row.is_empty() {
+                    f.write_ascii(effective_rrect.x, y, row, ink);
+                }
+            }
+            return;
+        }
+    }
+
     let buf = f.buffer_for_rows(effective_rrect);
     match overflow {
         Overflow::Clip => {
-            let lines = split_styled_lines(spans, style, ctx.terminal_bg);
-            let dy = (effective_rrect.y as i32)
-                .saturating_sub(ctx.rect.y as i32)
-                .max(0) as u16;
+            let lines = split_styled_lines(spans, style, ctx.terminal_bg, limit);
+            let dy = visible_start as u16;
             let dx = (effective_rrect.x as i32)
                 .saturating_sub(ctx.rect.x as i32)
                 .max(0) as u16;
@@ -104,11 +133,7 @@ pub(crate) fn render_text(
             p.render(effective_rrect, buf);
         }
         Overflow::ClipStart => {
-            let lines = split_styled_lines(spans, style, ctx.terminal_bg);
-            let visible_start = (effective_rrect.y as i32)
-                .saturating_sub(ctx.rect.y as i32)
-                .max(0) as usize;
-            let max_lines = effective_rrect.height as usize;
+            let lines = split_styled_lines(spans, style, ctx.terminal_bg, limit);
             let output_lines: Vec<Line> = lines
                 .into_iter()
                 .skip(visible_start)
@@ -123,10 +148,8 @@ pub(crate) fn render_text(
             p.render(effective_rrect, buf);
         }
         Overflow::Wrap => {
-            let wrapped = wrap_text_spans(spans, style, ctx.rect.w, ctx.terminal_bg);
-            let dy = (effective_rrect.y as i32)
-                .saturating_sub(ctx.rect.y as i32)
-                .max(0) as u16;
+            let wrapped = wrap_text_spans(spans, style, ctx.rect.w, ctx.terminal_bg, limit);
+            let dy = visible_start as u16;
             let dx = (effective_rrect.x as i32)
                 .saturating_sub(ctx.rect.x as i32)
                 .max(0) as u16;
@@ -146,13 +169,9 @@ pub(crate) fn render_text(
             }
         }
         Overflow::Ellipsis => {
-            let lines = split_styled_lines(spans, style, ctx.terminal_bg);
+            let lines = split_styled_lines(spans, style, ctx.terminal_bg, limit);
 
             // Truncate and render
-            let visible_start = (effective_rrect.y as i32)
-                .saturating_sub(ctx.rect.y as i32)
-                .max(0) as usize;
-            let max_lines = effective_rrect.height as usize;
             let total_lines = lines.len();
             let mut output_lines = Vec::new();
 
@@ -211,10 +230,12 @@ fn render_text_cell_aware(
     spans: &[LipanSpan],
     style: Style,
     overflow: Overflow,
-    rect: Rect,
+    ctx: &TextRenderCtx,
     effective_rrect: crate::render::layout::Rect,
-    terminal_bg: Option<Color>,
+    limit: usize,
 ) {
+    let rect = ctx.rect;
+    let terminal_bg = ctx.terminal_bg;
     let clip_rect = rect_from_buffer(effective_rrect);
     let clip = ClipBounds::from_rect(clip_rect);
     let buf_bounds = ClipBounds::from_rrect(buf.area);
@@ -227,7 +248,7 @@ fn render_text_cell_aware(
 
     match overflow {
         Overflow::Clip => {
-            let lines = split_styled_lipan_lines(spans, style);
+            let lines = split_styled_lipan_lines(spans, style, limit);
             render_lipan_lines(buf, &lines, rect, line_ctx(None));
         }
         Overflow::ClipStart => {
@@ -235,7 +256,7 @@ fn render_text_cell_aware(
                 .saturating_sub(rect.y as i32)
                 .max(0) as usize;
             let max_lines = effective_rrect.height as usize;
-            let lines: Vec<Vec<LipanSpan>> = split_styled_lipan_lines(spans, style)
+            let lines: Vec<Vec<LipanSpan>> = split_styled_lipan_lines(spans, style, limit)
                 .into_iter()
                 .skip(visible_start)
                 .take(max_lines)
@@ -252,11 +273,11 @@ fn render_text_cell_aware(
             );
         }
         Overflow::Wrap => {
-            let lines = wrap_text_spans_lipan(spans, style, rect.w);
+            let lines = wrap_text_spans_lipan(spans, style, rect.w, limit);
             render_lipan_lines(buf, &lines, rect, line_ctx(None));
         }
         Overflow::Ellipsis => {
-            let lines = split_styled_lipan_lines(spans, style);
+            let lines = split_styled_lipan_lines(spans, style, limit);
             let visible_start = (effective_rrect.y as i32)
                 .saturating_sub(rect.y as i32)
                 .max(0) as usize;
@@ -431,8 +452,12 @@ fn lipan_line_width(line: &[LipanSpan]) -> usize {
         .sum()
 }
 
-fn split_styled_lipan_lines(spans: &[LipanSpan], base_style: Style) -> Vec<Vec<LipanSpan>> {
-    spans::split_spans_on_newlines(spans)
+fn split_styled_lipan_lines(
+    spans: &[LipanSpan],
+    base_style: Style,
+    limit: usize,
+) -> Vec<Vec<LipanSpan>> {
+    spans::split_span_lines_up_to(spans, limit)
         .into_iter()
         .map(|line| {
             line.into_iter()
@@ -449,8 +474,9 @@ fn wrap_text_spans_lipan(
     spans: &[LipanSpan],
     base_style: Style,
     wrap_width: u16,
+    limit: usize,
 ) -> Vec<Vec<LipanSpan>> {
-    let logical_lines = split_styled_lipan_lines(spans, base_style);
+    let logical_lines = split_styled_lipan_lines(spans, base_style, limit);
 
     if wrap_width == 0 {
         return vec![Vec::new(); logical_lines.len().max(1)];
@@ -459,6 +485,9 @@ fn wrap_text_spans_lipan(
     let mut result = Vec::new();
 
     for logical_line in logical_lines {
+        if result.len() >= limit {
+            break;
+        }
         let visual_lines =
             crate::utils::text::wrap_spans_for_budgets(&logical_line, wrap_width, wrap_width);
         result.extend(visual_lines);
@@ -488,10 +517,9 @@ fn wrap_text_spans(
     base_style: crate::style::Style,
     wrap_width: u16,
     terminal_bg: Option<Color>,
+    limit: usize,
 ) -> Vec<Line<'static>> {
-    use crate::widgets::internal::split_spans_on_newlines;
-
-    let logical_lines = split_spans_on_newlines(spans);
+    let logical_lines = spans::split_span_lines_up_to(spans, limit);
 
     if wrap_width == 0 {
         return vec![Line::default(); logical_lines.len().max(1)];
@@ -500,6 +528,9 @@ fn wrap_text_spans(
     let mut result = Vec::new();
 
     for logical_line in logical_lines {
+        if result.len() >= limit {
+            break;
+        }
         let visual_lines =
             crate::utils::text::wrap_spans_for_budgets(&logical_line, wrap_width, wrap_width);
         for vline in visual_lines {
@@ -577,6 +608,7 @@ fn split_styled_lines<'a>(
     spans: &'a [crate::style::Span],
     style: crate::style::Style,
     terminal_bg: Option<Color>,
+    limit: usize,
 ) -> Vec<Vec<crate::render::text::Span<'a>>> {
     let mut lines = Vec::new();
     let mut current_line = Vec::new();
@@ -586,6 +618,9 @@ fn split_styled_lines<'a>(
         for (i, part) in s_content.split('\n').enumerate() {
             if i > 0 {
                 lines.push(current_line);
+                if lines.len() == limit {
+                    return lines;
+                }
                 current_line = Vec::new();
             }
             if !part.is_empty() {
@@ -630,7 +665,7 @@ mod tests {
     #[test]
     fn split_styled_lines_preserves_newline_boundaries() {
         let spans = [Span::from("first\nsecond"), Span::from("\nthird")];
-        let lines = split_styled_lines(&spans, Style::default(), None);
+        let lines = split_styled_lines(&spans, Style::default(), None, usize::MAX);
 
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].len(), 1);
@@ -639,12 +674,15 @@ mod tests {
         assert_eq!(lines[1][0].content.as_ref(), "second");
         assert_eq!(lines[2].len(), 1);
         assert_eq!(lines[2][0].content.as_ref(), "third");
+        let visible = split_styled_lines(&spans, Style::default(), None, 2);
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[1][0].content.as_ref(), "second");
     }
 
     #[test]
     fn split_styled_lines_keeps_empty_middle_lines() {
         let spans = [Span::from("a\n\nb")];
-        let lines = split_styled_lines(&spans, Style::default(), None);
+        let lines = split_styled_lines(&spans, Style::default(), None, usize::MAX);
 
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0][0].content.as_ref(), "a");
@@ -695,7 +733,7 @@ mod tests {
             h: 2,
         };
         let visible = Rect { w: 5, ..full };
-        let render = |content: &str| {
+        let render = |full: Rect, content: &str| {
             let backend = TestBackend::new(visible.w, visible.h);
             let mut terminal = Terminal::new(backend).expect("terminal should init");
             terminal
@@ -724,8 +762,18 @@ mod tests {
             })
         };
 
-        assert_eq!(render("x"), ["x────", "─────"]);
-        assert_eq!(render(""), ["─────", "─────"]);
+        assert_eq!(render(full, "x"), ["x────", "─────"]);
+        assert_eq!(render(full, ""), ["─────", "─────"]);
+
+        // The clipped top row still contributes to the wrap offset. Blank
+        // lines and the space after a short line must preserve the backdrop.
+        let above = Rect {
+            y: -1,
+            h: 3,
+            ..visible
+        };
+        assert_eq!(render(above, "top\n\nx\nunused"), ["─────", "x────"]);
+        assert_eq!(render(above, "abcdef\nx"), ["f────", "x────"]);
     }
 
     #[test]
