@@ -32,6 +32,30 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
+// Scan complete words of ASCII in long runs. For each low seven-bit
+// byte, adding 1 detects DEL, adding 96 detects the printable range.
+// The high bit of the original byte excludes non-ASCII and any carry
+// across lanes can only occur in a word we already have to reject.
+#[inline]
+fn ascii_prefix(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    if bytes.len() >= 16 && (32..127).contains(&bytes[0]) {
+        for &chunk in bytes.as_chunks::<8>().0 {
+            let b = u64::from_ne_bytes(chunk);
+            let invalid =
+                b | b.wrapping_add(0x0101010101010101) | !b.wrapping_add(0x6060606060606060);
+            if invalid & 0x8080808080808080 != 0 {
+                break;
+            }
+            i += 8;
+        }
+    }
+    i + bytes[i..]
+        .iter()
+        .take_while(|&&b| (32..127).contains(&b))
+        .count()
+}
+
 /// A proper prefix of a sequence that `ground_step` accepts, other than OSC.
 pub(super) fn partial(bytes: &[u8]) -> bool {
     match bytes {
@@ -150,9 +174,7 @@ impl BoundedParser {
 
     /// Complete an escape sequence that the previous read cut short and
     /// return the rest of `bytes`. vte never saw the stash, so it is still
-    /// in Ground. Rare, so kept out of the hot read path.
-    #[cold]
-    #[inline(never)]
+    /// in Ground. Reuse its capacity across fragmented escape sequences.
     pub(super) fn join_stash<'b, O: EngineObserver>(
         &mut self,
         d: &mut Dispatch<'_, O>,
@@ -161,22 +183,28 @@ impl BoundedParser {
         let mut joined = std::mem::take(&mut self.stash);
         let old = joined.len();
         joined.extend_from_slice(&bytes[..bytes.len().min(STASH)]);
-        let complete = (!d.state.sync).then(|| ground_step(&joined)).flatten();
-        if let Some((len, _)) = complete {
-            let rest = self.ingest_runs(d, &joined[..len]);
-            debug_assert!(rest.is_empty());
-            return &bytes[len - old..];
-        }
-        if !d.state.sync && joined.len() <= STASH && partial(&joined) {
-            // Still incomplete: the whole read extends the stash.
+        let rest = if !d.state.sync
+            && let Some((len, sgr)) = ground_step(&joined)
+        {
+            if sgr {
+                d.state.apply_sgr(&joined[2..len - 1]);
+            } else {
+                let tail = self.ingest_runs(d, &joined[..len]);
+                debug_assert!(tail.is_empty());
+            }
+            &bytes[len - old..]
+        } else if !d.state.sync && joined.len() <= STASH && partial(&joined) {
             self.stash = joined;
             return &[];
-        }
-        // Not a sequence the run parser completes. Hand the original bytes
-        // to vte in order, as before stashing.
-        let read = self.advance_until_terminated(d, &joined[..old]);
-        debug_assert_eq!(read, old);
-        bytes
+        } else {
+            // Hand the original bytes to vte in order, as before stashing.
+            let read = self.advance_until_terminated(d, &joined[..old]);
+            debug_assert_eq!(read, old);
+            bytes
+        };
+        joined.clear();
+        self.stash = joined;
+        rest
     }
 
     // Start and finish in Ground. Deliver printable runs directly instead
@@ -188,16 +216,15 @@ impl BoundedParser {
         mut bytes: &'a [u8],
     ) -> &'a [u8] {
         self.needs_probe = false;
-        let mut line: Option<&[u8]> = None;
+        // Bytes and logical row number at the start of a printable
+        // record on a freshly scrolled bottom row.
+        let mut line: Option<(&[u8], usize)> = None;
         // Whether the record before the next CRLF printed Unicode. The
         // next one most likely does too, so skip the styled batch then.
         let mut unicode = false;
         let batch = bytes.len() >= MIN_BATCH_BYTES;
         loop {
-            let count = bytes
-                .iter()
-                .position(|&b| !(32..127).contains(&b))
-                .unwrap_or(bytes.len());
+            let count = ascii_prefix(bytes);
             if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
                 let end = bytes[count..]
                     .iter()
@@ -228,10 +255,10 @@ impl BoundedParser {
             }
             if let Some(next) = bytes.strip_prefix(b"\r\n") {
                 let mut rest = next;
-                if let Some(start) = line {
+                if let Some((start, row)) = line {
                     let record = &start[..start.len() - next.len()];
                     if record.len() >= 32 && next.starts_with(record) {
-                        rest = p.state.repeat_styled(record, next);
+                        rest = p.state.repeat_record(record, next, row);
                     }
                 }
                 p.state.relative(0, -(p.state.screen.grid.x as isize));
@@ -239,7 +266,12 @@ impl BoundedParser {
                 p.state.index(true);
                 // Only a full scroll with the default pen guarantees a blank
                 // line and a known initial style for the next record.
-                line = (bottom && p.state.screen.pen == super::Cell::default()).then_some(rest);
+                line = (bottom && p.state.screen.pen == super::Cell::default()).then(|| {
+                    (
+                        rest,
+                        p.state.screen.grid.history_size() + p.state.step.evicted,
+                    )
+                });
                 bytes = rest;
                 if !std::mem::take(&mut unicode) && batch && bottom {
                     let n = p.state.ingest_styled(rest);
@@ -255,6 +287,8 @@ impl BoundedParser {
                     bytes = &bytes[len..];
                     continue;
                 }
+                // Only print and SGR are side-effect free on repetition.
+                line = None;
                 // vte consumes all other complete sequences and returns to
                 // Ground. Synchronized output must return to the hold buffer.
                 if !p.edit_csi(&bytes[..len]) {
@@ -383,7 +417,17 @@ mod tests {
     #[test]
     fn repeated_styled_rows_preserve_replies_scrollback_and_rep() {
         let line = "\x1b[31mfoo\x1b[0;32mbar\x1b[38;2;127;0;255m!\x1b[m\r\n";
-        for (height, width, limit) in [(1, 7, 0), (1, 7, 3), (3, 7, 5), (4, 6, 8), (2, 20, 50)] {
+        for (height, width, limit) in [
+            (1, 7, 0),
+            (1, 7, 3),
+            (3, 7, 5),
+            (4, 6, 8),
+            (2, 20, 50),
+            (7, 3, 29),
+            (7, 6, 80),
+            (5, 6, 0),
+            (5, 6, 1),
+        ] {
             let run = |size| {
                 let mut s =
                     TerminalScreen::with_engine(TerminalEngineKind::Native, height, width, limit);
@@ -391,13 +435,19 @@ mod tests {
                 s.set_scrollback(1);
                 let mut input = line.repeat(17);
                 input.push_str("\x1b[2b\x1b[6n\r\n");
+                // The record includes wide wrap padding, an emoji cluster
+                // and a colored wrap. Preserve its initial and trailing rows
+                // when the viewport holds a partial record at its top.
+                input.push_str("\x1b[?2027h");
+                input.push_str(&"fooxx終\x1b[44m👩🏽‍💻abcde\x1b[m\r\n".repeat(17));
+                input.push_str("\x1b[2b\x1b[6n\r\n");
                 // A query in the middle must still run once per copy.
                 input.push_str(&line.replace("foo", "foo\x1b[6n").repeat(9));
                 for part in input.as_bytes().chunks(size) {
                     s.process_bytes(part);
                 }
                 let replies = s.drain_responses();
-                assert_eq!(replies.len(), 10);
+                assert_eq!(replies.len(), 11);
                 let before = (
                     s.capture_frame(),
                     s.export_replay_bytes(),

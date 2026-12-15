@@ -177,6 +177,18 @@ impl State {
     #[inline]
     pub(super) fn apply_sgr(&mut self, params: &[u8]) {
         self.dcs.cancel_pending();
+        if matches!(params, [] | [b'0'])
+            && self
+                .screen
+                .pen
+                .style
+                .as_ref()
+                .is_none_or(|s| s.link.is_none())
+        {
+            self.screen.pen.flags &= CellAttrs::PROTECTED.bits();
+            self.screen.pen.style = None;
+            return;
+        }
         if params.len() > SGR_KEY {
             self.sgr_bytes(params);
             return;

@@ -391,7 +391,7 @@ struct MutationBaseline {
     mode_fingerprint: u64,
     title: Option<String>,
     semantic: TerminalSemanticState,
-    status: super::ProgramStatusSnapshot,
+    status_revision: u64,
     clipboard_count: usize,
     response_count: usize,
 }
@@ -410,7 +410,7 @@ impl MutationBaseline {
             modes_changed: self.mode_fingerprint != screen.engine.mode_fingerprint()
                 || self.pointer_shape != screen.pointer_shape(),
             semantic_changed: self.semantic != screen.semantic_state()
-                || self.status != screen.program_status_snapshot(),
+                || self.status_revision != screen.program_status.revision,
             clipboard_events: self.clipboard_count != screen.engine.clipboard_event_count(),
             responses: self.response_count != screen.responses.len(),
             ..TerminalMutation::default()
@@ -1497,7 +1497,9 @@ impl TerminalScreen {
             mode_fingerprint: self.engine.mode_fingerprint(),
             title: self.title(),
             semantic: self.semantic_state(),
-            status: self.program_status_snapshot(),
+            // Every effective change, including a repeated report, advances
+            // this revision. Avoid cloning the records twice per read.
+            status_revision: self.program_status.revision,
             clipboard_count: self.engine.clipboard_event_count(),
             response_count: self.responses.len(),
         }

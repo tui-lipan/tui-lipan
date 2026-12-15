@@ -145,7 +145,7 @@ pub struct ProgramStatusEvent {
 pub(super) struct ProgramStatusStore {
     pub enabled: bool,
     pub(super) records: BTreeMap<Arc<str>, ProgramStatusRecord>,
-    revision: u64,
+    pub(super) revision: u64,
     order: u64,
     events: Vec<ProgramStatusEvent>,
 }
@@ -535,6 +535,12 @@ mod tests {
                 ),
                 (String::new(), codex, Some(Working), Some(Done), Report),
             ]
+        );
+        assert!(!s.process_bytes(b"ordinary output").semantic_changed);
+        // Even a duplicate report refreshes its position in eviction order.
+        assert!(
+            s.process_bytes(b"\x1b]7501;state=done:app=codex\x07")
+                .semantic_changed
         );
     }
 

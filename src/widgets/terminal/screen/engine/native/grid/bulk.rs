@@ -123,11 +123,16 @@ fn encode(line: &str, cols: usize, out: &mut String, clustered: bool) -> Option<
     }
     let mut used = 0;
     for c in trimmed.chars() {
-        if clustered && !independent(c) {
-            out.truncate(start);
-            return None;
-        }
-        let width = c.width().unwrap_or(0).min(2);
+        // Unified Han ideographs are independent double-width scalars.
+        let width = if matches!(c, '\u{4e00}'..='\u{9fff}') {
+            2
+        } else {
+            if clustered && !independent(c) {
+                out.truncate(start);
+                return None;
+            }
+            c.width().unwrap_or(0).min(2)
+        };
         if width == 0 {
             out.truncate(start);
             return None;
@@ -144,29 +149,6 @@ fn encode(line: &str, cols: usize, out: &mut String, clustered: bool) -> Option<
         return None;
     }
     Some(Row::Encoded(start..out.len(), used as u16))
-}
-
-// No side effects besides painting. The ordinary parser has already
-// interpreted every SGR, including extended colors and unknown parameters.
-fn styled_columns(mut bytes: &[u8]) -> Option<usize> {
-    let mut cols = 0;
-    while let Some((&b, rest)) = bytes.split_first() {
-        match b {
-            b' '..=b'~' => {
-                cols += 1;
-                bytes = rest;
-            }
-            0x1b => {
-                let params = rest.strip_prefix(b"[")?;
-                let end = params
-                    .iter()
-                    .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))?;
-                bytes = params[end..].strip_prefix(b"m")?;
-            }
-            _ => return None,
-        }
-    }
-    Some(cols)
 }
 
 // The number of whole copies of a nonempty record at the start of rest.
@@ -192,12 +174,14 @@ fn copies(record: &[u8], rest: &[u8]) -> usize {
 }
 
 impl State {
-    // At CRLF on a freshly scrolled line. Repeated, self-contained styled
-    // records end with the same cursor, REP operand and pen as the first.
-    pub(in super::super) fn repeat_styled<'a>(
+    // Reuse a printable CRLF record only if it starts and ends with
+    // the default pen. Copy the exact cells from its first occurrence, including
+    // cluster widths, wrap padding and the background left by autowrap.
+    pub(in super::super) fn repeat_record<'a>(
         &mut self,
         record: &[u8],
         rest: &'a [u8],
+        first: usize,
     ) -> &'a [u8] {
         let grid = &self.screen.grid;
         if self.insert
@@ -206,47 +190,48 @@ impl State {
             || self.flags.contains(ModeFlags::ALT_SCREEN)
             || self.screen.charsets[self.screen.charset]
             || self.screen.pen != super::Cell::default()
-            || grid
-                .live
-                .back()
-                .and_then(|line| line.cached.as_ref())
-                .is_none_or(|c| c.runs.is_empty())
-            || styled_columns(&record[..record.len() - 2]).is_none_or(|cols| cols > grid.cols)
         {
             return rest;
         }
-        let count = copies(record, rest);
-        let visible = count.min(grid.rows - 1);
-        self.scroll(0, self.bottom, visible, true);
-        let grid = &mut self.screen.grid;
-        let mut rows = grid.live.iter_mut().skip(grid.rows - visible - 1);
-        let source = rows.next().expect("scroll kept the last painted line");
-        let cached = source.cached.as_ref().expect("checked before scrolling");
-        for row in rows {
-            row.cells.clone_from_slice(&source.cells);
-            let dst = row.cached.get_or_insert_default();
-            dst.used = cached.used;
-            dst.text.clone_from(&cached.text);
-            dst.runs.clone_from(&cached.runs);
+        // Every soft wrap since the preceding CRLF added or evicted one
+        // row. Keep the entire source visible while scrolling in copies.
+        let height = grid.history.len() + self.step.evicted - first + 1;
+        if height > grid.rows / 2 {
+            return rest;
         }
-        // Once the viewport is full, each additional scroll archives
-        // the same line and leaves every visible cell unchanged.
-        let archived = count - visible;
+        let count = copies(record, rest);
+        let total = count * height;
+        let visible = total.min(grid.rows - height);
+        self.copy_rows(height, visible);
+
+        // Align the bottom of the viewport when the record height does
+        // not divide it. Whole cycles now leave every visible cell intact.
+        let partial = (total - visible) % height;
+        if partial != 0 {
+            self.copy_rows(height, partial);
+        }
+        let archived = total - visible - partial;
         if archived > 0 {
+            let grid = &mut self.screen.grid;
             self.step.evicted += (grid.history.len() + archived).saturating_sub(grid.limit);
             if grid.limit != 0 {
-                let text = cached.text.clone();
-                let runs = cached.runs.clone();
-                grid.save_ascii(&text, &runs, false);
-                for _ in 1..archived {
-                    let prev = grid.history.back_mut().expect("just saved a row");
-                    let edits = match &prev.data {
-                        Content::Patch { edits, .. } => *edits,
-                        _ => NO_EDITS,
-                    };
-                    let copy = prev.patched(edits, false);
-                    grid.history_slot();
-                    grid.push_history(copy);
+                grid.predictor = None;
+                let mut period: Vec<_> = grid
+                    .live
+                    .iter()
+                    .take(height)
+                    .map(|row| {
+                        let mut saved = Saved::default();
+                        saved.write(&row.cells, row.wrapped);
+                        saved
+                    })
+                    .collect();
+                for _ in 0..archived / height {
+                    for row in &mut period {
+                        let copy = row.patched(NO_EDITS, row.wrapped);
+                        grid.history_slot();
+                        grid.push_history(copy);
+                    }
                 }
                 if grid.offset > 0 {
                     grid.offset = (grid.offset + archived).min(grid.history.len());
@@ -254,6 +239,18 @@ impl State {
             }
         }
         &rest[record.len() * count..]
+    }
+
+    fn copy_rows(&mut self, height: usize, n: usize) {
+        self.scroll(0, self.bottom, n, true);
+        let grid = &mut self.screen.grid;
+        let (prefix, dest) = grid.live.make_contiguous().split_at_mut(grid.rows - n);
+        let source = &prefix[prefix.len() - height..];
+        for (row, src) in dest.iter_mut().zip(source.iter().cycle()) {
+            row.cells.clone_from_slice(&src.cells);
+            row.wrapped = src.wrapped;
+            row.cached = None;
+        }
     }
 
     pub(in super::super) fn ingest_lines(&mut self, bytes: &[u8]) -> usize {
@@ -424,7 +421,7 @@ impl State {
                 && raw == line
                 && from == pen
             {
-                // Count the whole run of copies at once, as repeat_styled does.
+                // Count the whole run of copies at once, as repeat_record does.
                 let record = &bytes[consumed..=end];
                 let mut more = if from == to {
                     copies(record, &bytes[end + 1..]).min(u32::MAX as usize - 1)
@@ -657,9 +654,15 @@ impl State {
                     row.wrapped = false;
                     continue;
                 }
-                Row::Encoded(range, _) => {
-                    row.cached = None;
-                    decode_text(&scratch[range.clone()], &mut row.cells);
+                Row::Encoded(range, used) => {
+                    // The live suffix often scrolls out on the very next read.
+                    // Keep the encoding so scrolling can skip cell comparisons.
+                    let text = &scratch[range.clone()];
+                    let cached = row.cached.get_or_insert_default();
+                    cached.used = usize::from(*used);
+                    cached.text.clear();
+                    cached.text.push_str(text);
+                    decode_text(text, &mut row.cells);
                     continue;
                 }
             };
@@ -676,9 +679,7 @@ impl State {
 }
 
 impl Grid {
-    // At the end of a cached unstyled row, every preceding cell is a
-    // single-column letter or ASCII. The next such run cannot join one
-    // of them even in mode 2027. Leave overstrikes and wraps to editing.
+    // Leave overstrikes, wraps and uncertain cluster boundaries to editing.
     pub(in super::super) fn append_letters(&mut self, text: &str) -> Option<usize> {
         let line = &mut self.live[self.y];
         let cached = line.cached.as_mut()?;
@@ -688,6 +689,11 @@ impl Grid {
             || text.is_empty()
             || text.len() > (self.cols - self.x) * 2
             || !narrow_letters(text)
+            || cached
+                .text
+                .chars()
+                .next_back()
+                .is_some_and(|c| !independent(c))
         {
             return None;
         }
@@ -715,7 +721,7 @@ impl Grid {
                     runs.fill(span.runs(), &mut styles);
                     self.save_ascii(&scratch[span.text()], &styles, false);
                 }
-                // As in repeat_styled: the previous row already holds this
+                // As in repeat_record: the previous row already holds this
                 // record, so share its base and edits.
                 Row::Again(span, n) => {
                     for _ in 0..*n {

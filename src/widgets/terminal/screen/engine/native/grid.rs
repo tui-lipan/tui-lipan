@@ -40,8 +40,8 @@ struct Line {
     wrapped: bool,
 }
 
-// One column per scalar. Only ASCII rows can contain styles, so their
-// run boundaries are also byte offsets.
+// One scalar per column, including CONTINUATION for a wide spacer.
+// Only ASCII rows can contain styles, so run boundaries are byte offsets.
 #[derive(Default)]
 struct Cached {
     text: String,
@@ -69,8 +69,15 @@ impl Line {
         if let Some(record) = &mut self.cached
             && *blank == Cell::default()
         {
-            for cell in &mut self.cells[..record.used] {
-                cell.c = ' ';
+            if record.text.len() == record.used {
+                for cell in &mut self.cells[..record.used] {
+                    cell.c = ' ';
+                }
+            } else {
+                for cell in &mut self.cells[..record.used] {
+                    cell.c = ' ';
+                    cell.flags = 0;
+                }
             }
             for run in record.runs.drain(..) {
                 for cell in &mut self.cells[usize::from(run.start)..usize::from(run.end)] {
@@ -87,8 +94,8 @@ impl Line {
         self.wrapped = false;
     }
 
-    /// Cached text has no wide cells, and all gaps are default blanks.
-    /// Keep runs append-only. A styled overwrite takes the general path.
+    /// Only overwrite an unstyled ASCII row in place. On a multibyte
+    /// row a column index need not be a byte offset.
     fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
         let Some(Cached { text, runs, used }) = &mut self.cached else {
             return false;

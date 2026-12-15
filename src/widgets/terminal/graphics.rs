@@ -612,7 +612,7 @@ impl GraphicsScanner {
         while idx < bytes.len() {
             let byte = bytes[idx];
             match self.state {
-                ScanState::Ground => self.scan_ground(byte, &mut idx, &mut text_start, &mut out),
+                ScanState::Ground => self.scan_ground(bytes, &mut idx, &mut text_start, &mut out),
                 ScanState::Escape => self.scan_escape(byte, &mut idx, &mut text_start, &mut out),
                 ScanState::Apc => {
                     // A transmission body is megabytes of base64 with no byte the state machine
@@ -644,13 +644,14 @@ impl GraphicsScanner {
 
     fn scan_ground(
         &mut self,
-        byte: u8,
+        bytes: &[u8],
         idx: &mut usize,
         text_start: &mut usize,
         out: &mut Vec<GraphicsSegment>,
     ) {
-        if byte == 0x1b {
-            // Hold ESC until the next byte distinguishes ordinary VT from APC.
+        // Preserve contiguous VT runs. Only APC or an unresolved
+        // trailing escape needs to split a text segment.
+        if bytes[*idx] == 0x1b && bytes.get(*idx + 1).is_none_or(|&b| b == b'_') {
             if *text_start < *idx {
                 out.push(GraphicsSegment::Text(*text_start..*idx));
             }
