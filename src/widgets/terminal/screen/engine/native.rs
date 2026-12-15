@@ -349,6 +349,8 @@ pub(in super::super) struct NativeEngine {
     parser: BoundedParser,
     state: State,
     held: Vec<u8>,
+    // The held frame began in vte's Ground state.
+    held_ground: bool,
     painted_cursor: Option<GridPoint>,
 }
 
@@ -379,6 +381,8 @@ impl NativeEngine {
         };
         if !self.parser.stash.is_empty() {
             bytes = self.parser.join_stash(&mut d, bytes);
+            // A completed sequence can open a synchronized update.
+            self.held_ground = d.state.sync && self.held.is_empty();
         }
         // A reset or other control prefix can precede a large block of
         // text (e.g. session replay). Let vte handle the first record,
@@ -445,6 +449,7 @@ impl NativeEngine {
                         self.parser.stash.extend_from_slice(bytes);
                         bytes = &[];
                     }
+                    self.held_ground = d.state.sync && self.held.is_empty();
                 } else {
                     // The read began inside or right after a sequence vte
                     // owns. Probe again after the next escape.
@@ -466,6 +471,9 @@ impl NativeEngine {
                     };
                     let read = self.parser.advance_until_terminated(&mut d, &bytes[..cut]);
                     bytes = &bytes[read..];
+                    // Stopped by a synchronized update: vte has just dispatched
+                    // the mode set and is in Ground.
+                    self.held_ground = d.state.sync && self.held.is_empty();
                     if bail && !d.state.sync && read == cut && bytes.len() >= 16 {
                         d.print_pending();
                         d.printed_unicode = false;
@@ -483,7 +491,18 @@ impl NativeEngine {
                 let end = found.map_or(self.held.len(), |i| start + i + END.len());
                 bytes = &bytes[take - (self.held.len() - end)..];
                 d.state.sync = false;
-                self.parser.advance(&mut d, &self.held[..end]);
+                // The frame starts right after vte dispatched the opening
+                // mode set, in Ground. Batch it like an ordinary read.
+                let frame = std::mem::take(&mut self.held);
+                let mut rest = &frame[..end];
+                if std::mem::take(&mut self.held_ground) {
+                    rest = self.parser.ingest_runs(&mut d, rest);
+                }
+                // A frame the run parser took whole leaves it in Ground.
+                if !rest.is_empty() {
+                    self.parser.advance(&mut d, rest);
+                }
+                self.held = frame;
                 self.held.clear();
             }
             break;
@@ -501,6 +520,7 @@ impl TerminalEngine for NativeEngine {
             parser: BoundedParser::default(),
             state: State::new(config, false),
             held: Vec::new(),
+            held_ground: false,
             painted_cursor: Some(GridPoint { line: 0, column: 0 }),
         }
     }
@@ -547,6 +567,7 @@ impl TerminalEngine for NativeEngine {
         };
         self.parser.advance(&mut d, &self.held);
         self.held.clear();
+        self.held_ground = false;
         d.state.sync = false;
         d.flush();
         d.total
@@ -567,6 +588,7 @@ impl TerminalEngine for NativeEngine {
             };
             self.parser.advance(&mut d, &stash);
         }
+        self.held_ground = false;
         self.state.sync = true;
         GridStep::default()
     }
