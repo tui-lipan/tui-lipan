@@ -2,7 +2,7 @@
 
 These experiments compare the Native, Alacritty and Ghostty engines behind the `Terminal`
 widget. Rozi is the client and server we used to test live sessions. Start with a topic
-below or [read the five logs in order](#experiment-logs).
+below or [read the logs in order](#experiment-logs).
 
 For a decision about making Native the default, use the [release criteria](../native-terminal-readiness.md).
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
@@ -11,6 +11,10 @@ show which behaviors changed on `main`. Repeat the relevant probe on the release
 before citing a shipping behavior.
 
 ## Parsing and ingestion
+
+For the standalone crate and the three integrated engines, start with the
+[standalone ingestion comparison](experiments/standalone-ingestion.md).
+It separates parser and grid throughput from the work done by the host.
 
 Why did an editor run slowly when a colorful build log was fast? In the original recordings,
 96–98% of Neovim's bytes went through the parser one byte at a time.
@@ -125,6 +129,10 @@ original measurements, discarded ideas and reasons for each decision.
 | [Unicode, scrollback and replay](experiments/unicode-and-scrollback.md) | vt8–vt10 | What can we share or skip when storing and replaying history? |
 | [Native parsing and Rozi session transport](experiments/parser-and-session-transport.md) | vt11 | How quickly can a reattached user see output and type? |
 | [Reconnecting mid-character and speeding up Native](experiments/native-replay-and-throughput.md) | Audit follow-up | What happens when the next byte arrives, and how much does repeated input matter? |
+| [Reattachment and redraw](experiments/reattach-and-redraw.md) | Reconnect | What survives when a session reconnects mid-update? |
+| [Scrolling and Unicode replay](experiments/scrolling-and-unicode-replay.md) | Scrolling | What limits throughput and loaded key latency? |
+| [History search and resize](experiments/history-search-and-resize.md) | Long sessions | How do search results and wrapped rows survive resizing? |
+| [Standalone ingestion](experiments/standalone-ingestion.md) | Standalone crate | Where does lipan-vt gain or lose against rio-vt? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the

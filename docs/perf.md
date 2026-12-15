@@ -669,6 +669,13 @@ Compare throughput, output events, parent process CPU and voluntary context
 switches alongside latency. A context switch may reflect other waits in the
 process. Repeat runs on the same cores before drawing conclusions.
 
+### Standalone terminal throughput
+
+The [standalone ingestion comparison](terminal/experiments/standalone-ingestion.md)
+includes per-trial measurements for lipan-vt, rio-vt and the tui-lipan adapters.
+Use the same input bytes, chunk sizes, viewport and history limit for each engine.
+Time the feed loop separately from snapshots, input latency and display.
+
 ### Terminal history and replay
 
 See [Native replay and throughput](terminal/experiments/native-replay-and-throughput.md) for
