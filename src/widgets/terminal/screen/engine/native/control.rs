@@ -479,6 +479,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                 fresh.title = s.title.take();
                 fresh.bells = s.bells;
                 fresh.clipboard = std::mem::take(&mut s.clipboard);
+                fresh.history_clear_epoch = s.history_clear_epoch.wrapping_add(1);
                 fresh.step.reset = true;
                 fresh.step.grid_mutated = true;
                 fresh.damage.mark_full();

@@ -64,9 +64,56 @@ impl Dictionary {
             .as_ref()
             .expect("only assigned codes are stored")
     }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.slots.iter().all(Option::is_none)
+    }
+
+    pub(super) fn entries(&self) -> impl Iterator<Item = (u8, &Cell)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| slot.as_ref().map(|g| (i as u8, &g.cell)))
+    }
+
+    pub(super) fn insert_slot(&mut self, slot: u8, cell: Cell) {
+        if self.slots.is_empty() {
+            self.slots.resize_with(128, || None);
+        }
+        let mut text = String::from(cell.c);
+        if let Some(style) = &cell.style {
+            text.extend(&style.combining);
+        }
+        self.slots[usize::from(slot)] = Some(Glyph {
+            clustered: replay::needs_clustering(&cell),
+            simple: cell.zerowidth().last() != Some(&'\u{200d}')
+                && (cell.flags != 0 || cell.c.width() != Some(2)),
+            cell,
+            text,
+        });
+    }
+
+    pub(super) fn intern_cell(&mut self, cell: &Cell) -> Option<u8> {
+        if self.slots.is_empty() {
+            self.slots.resize_with(128, || None);
+        }
+        self.intern(cell)
+    }
 }
 
 impl Packed {
+    pub(super) fn from_codes(codes: Vec<u8>) -> Self {
+        if codes.len() <= INLINE {
+            let mut inline = [0u8; INLINE];
+            inline[..codes.len()].copy_from_slice(&codes);
+            Self::Inline {
+                codes: inline,
+                len: codes.len() as u8,
+            }
+        } else {
+            Self::Heap(codes)
+        }
+    }
     fn push(&mut self, code: u8, cols: usize) {
         match self {
             Self::Inline { codes, len } => {
@@ -84,7 +131,7 @@ impl Packed {
         }
     }
 
-    fn codes(&self) -> &[u8] {
+    pub(super) fn codes(&self) -> &[u8] {
         match self {
             Self::Inline { codes, len } => &codes[..usize::from(*len)],
             Self::Heap(codes) => codes,

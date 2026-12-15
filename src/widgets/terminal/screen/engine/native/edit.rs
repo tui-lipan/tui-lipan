@@ -611,6 +611,9 @@ impl State {
             }
             3 => {
                 self.step.evicted += grid.clear_history();
+                if !self.flags.contains(ModeFlags::ALT_SCREEN) {
+                    self.history_clear_epoch = self.history_clear_epoch.wrapping_add(1);
+                }
                 self.step.grid_mutated = true;
                 self.damage.mark_full();
             }

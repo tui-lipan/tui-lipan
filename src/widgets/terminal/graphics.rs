@@ -2316,6 +2316,41 @@ impl TerminalGraphics {
         true
     }
 
+    /// Shift primary-screen placements down by `prepended` lines inserted ahead of existing
+    /// scrollback history (mirroring [`Self::drop_evicted`] in reverse).
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    pub(super) fn shift_prepended(&mut self, prepended: usize) {
+        if prepended == 0 {
+            return;
+        }
+        let mut shifted = false;
+        for placement in self.placements.iter_mut() {
+            if !placement.alt_screen {
+                placement.line = placement.line.saturating_add(prepended);
+                shifted = true;
+            }
+        }
+        {
+            let mut lifetimes = self.placeholder_lifetimes.borrow_mut();
+            if !lifetimes.rows.is_empty() {
+                let delta = i64::try_from(prepended).unwrap_or(i64::MAX);
+                let old = std::mem::take(&mut lifetimes.rows);
+                for ((alternate, line), entries) in old {
+                    let next_line = if alternate {
+                        line
+                    } else {
+                        line.saturating_add(delta)
+                    };
+                    lifetimes.rows.insert((alternate, next_line), entries);
+                }
+            }
+        }
+        if shifted {
+            self.damage.merge(super::damage::GraphicsDamage::Placements);
+            self.clear_composed_tiles();
+        }
+    }
+
     /// Placements overlapping a viewport of `rows` rows, back to front.
     ///
     /// `history_lines` is the number of lines above the live viewport (the grid's history size),

@@ -9,6 +9,7 @@ use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
 mod bulk;
 mod glyphs;
 mod reflow;
+pub(super) mod snapshot;
 
 pub(super) struct Grid {
     pub(super) rows: usize,
@@ -28,6 +29,7 @@ pub(super) struct Grid {
     // A miss swaps out the predictor and reuses its buffer for the next
     // blank live row. Invalidate it on any other change to the back.
     predictor: Option<Line>,
+    hydration_cache: Option<snapshot::HydrationCache>,
 }
 
 struct Line {
@@ -165,7 +167,7 @@ impl Default for Content {
 
 // Six column/value pairs fit beside the base pointer without making
 // a patch larger than a full record. Column u16::MAX is never addressable.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Edits {
     columns: [u16; 6],
     chars: [char; 6],
@@ -502,6 +504,7 @@ impl Grid {
             history_width: 0,
             dictionary: glyphs::Dictionary::default(),
             predictor: None,
+            hydration_cache: None,
         }
     }
 
@@ -850,6 +853,7 @@ impl Grid {
         self.history_width = 0;
         self.dictionary = glyphs::Dictionary::default();
         self.predictor = None;
+        self.hydration_cache = None;
         old
     }
 
@@ -886,6 +890,7 @@ impl Grid {
         }
         self.rows = rows;
         self.predictor = None;
+        self.hydration_cache = None;
         let mut relocated = None;
         if cols != self.cols {
             let reflow = !alternate

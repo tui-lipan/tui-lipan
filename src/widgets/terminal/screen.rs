@@ -2660,6 +2660,125 @@ impl TerminalScreen {
     /// Returning an I/O error stops the export; any temporary alternate-screen mutation is still
     /// repaired before the error is returned.
     pub fn write_replay_bytes<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.write_replay_bytes_inner(writer, true)
+    }
+
+    /// Write a viewport-only VT replay (primary active viewport, alternate screen if active,
+    /// cursor, title, pointer stack, and modes) without emitting scrollback history.
+    ///
+    /// Returns `Ok(true)` when the viewport replay was written. Returns `Ok(false)` (writing no
+    /// bytes) when the screen retains Kitty graphics, even with empty scrollback, so callers fall
+    /// back to [`Self::write_replay_bytes`] to preserve image transmissions and placements.
+    pub fn write_viewport_replay_bytes<W: Write>(&mut self, writer: &mut W) -> io::Result<bool> {
+        if self.screen_has_images() {
+            return Ok(false);
+        }
+        self.write_replay_bytes_inner(writer, false)?;
+        Ok(true)
+    }
+
+    /// Monotonic counter bumped whenever primary scrollback history is explicitly cleared
+    /// (`CSI 3 J` on the primary screen, even when scrollback is currently empty) or the terminal
+    /// is reset (`RIS` or [`Self::reset`]).
+    ///
+    /// Callers using [`Self::write_viewport_replay_bytes`] + [`Self::prepend_history_snapshot`]
+    /// should capture this counter after the viewport reset and drop any in-flight or partially
+    /// hydrated history snapshot if it advances before hydration completes, so a live `clear`
+    /// (`CSI 3 J`) or `RIS` never has old history resurrected underneath it.
+    pub fn history_clear_epoch(&self) -> u64 {
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &self.engine {
+            return native.history_clear_epoch();
+        }
+        self.history_epoch
+    }
+
+    /// Export this screen's scrollback history in an opaque, versioned snapshot format suitable
+    /// for [`TerminalHistorySnapshot::decode`] and [`Self::prepend_history_snapshot`].
+    ///
+    /// Automatically chooses between binary `TLNH` v1 (when it is more than 10% smaller than plain
+    /// VT history, e.g. dense SGR, wide, or emoji scrollback) and compact VT history `TLVH` v1
+    /// (for non-repetitive Latin/CJK where plain UTF-8 is smaller). Returns `Ok(false)` (writing
+    /// no bytes) when the screen is not backed by [`TerminalEngineKind::Native`], retains Kitty
+    /// graphics, or exceeds the snapshot's safety caps (callers should fall back to
+    /// [`Self::write_replay_bytes`]).
+    pub fn write_history_snapshot<W: Write>(&self, writer: &mut W) -> io::Result<bool> {
+        if self.screen_has_images() {
+            return Ok(false);
+        }
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &self.engine {
+            return native.write_history_snapshot(writer);
+        }
+        let _ = writer;
+        Ok(false)
+    }
+
+    /// Prepend validated scrollback history from a decoded [`TerminalHistorySnapshot`] onto this
+    /// screen's primary scrollback ring.
+    ///
+    /// Pass `None` for `max_work` to apply the entire snapshot atomically in one call, or
+    /// `Some(work_budget)` to hydrate in bounded slices (newest rows first) across event-loop
+    /// ticks without stalling interactive input. Each packed or patch row counts as `1` work unit,
+    /// and a full styled row counts as `1 + runs / 8` work units; at least one row is prepended
+    /// per call while space remains. Returns the number of history rows prepended in this call.
+    ///
+    /// Fails with [`io::ErrorKind::InvalidData`] if the snapshot's column width does not match
+    /// this screen, or [`io::ErrorKind::Unsupported`] if this screen is not backed by
+    /// [`TerminalEngineKind::Native`]. On error the screen's history is left untouched. If the
+    /// screen is resized to a different column width while a snapshot is partially hydrated,
+    /// subsequent calls fail with [`io::ErrorKind::InvalidData`] and the caller should drop the
+    /// remaining snapshot.
+    pub fn prepend_history_snapshot(
+        &mut self,
+        snapshot: &mut TerminalHistorySnapshot,
+        max_work: Option<usize>,
+    ) -> io::Result<usize> {
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &mut self.engine {
+            let prepended = native.prepend_history_snapshot_step(&mut snapshot.inner, max_work)?;
+            if prepended > 0 {
+                for mark in &mut self.semantic_marks {
+                    mark.absolute_line = mark.absolute_line.saturating_add(prepended);
+                }
+                if let Some(prompt) = &mut self.active_prompt_mark {
+                    prompt.absolute_line = prompt.absolute_line.saturating_add(prepended);
+                }
+                #[cfg(feature = "terminal-core-images")]
+                self.graphics.shift_prepended(prepended);
+                self.history_epoch = self.history_epoch.saturating_add(1);
+                self.dirty = true;
+                self.damage.mark_full();
+                self.invalidate_presentation();
+            }
+            return Ok(prepended);
+        }
+        let _ = (snapshot, max_work);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "binary history snapshots require the native terminal engine",
+        ))
+    }
+
+    fn screen_has_images(&self) -> bool {
+        #[cfg(feature = "terminal-core-images")]
+        {
+            self.graphics.has_images()
+        }
+        #[cfg(not(feature = "terminal-core-images"))]
+        {
+            false
+        }
+    }
+
+    fn write_replay_bytes_inner<W: Write>(
+        &mut self,
+        writer: &mut W,
+        include_scrollback: bool,
+    ) -> io::Result<()> {
         let dirty = self.dirty;
         let cache = self.cache.clone();
         let cell_layout_rows = self.cell_layout_rows.clone();
@@ -2669,21 +2788,23 @@ impl TerminalScreen {
         let responses = self.drain_responses();
 
         let was_alt = self.engine.alt_screen();
-        let result = self.write_primary_replay(writer).and_then(|()| {
-            if !was_alt {
-                return Ok(());
-            }
-            // The primary replay just restored the application's modes.
-            // Repainting soft wraps needs DECAWM until write_modes below.
-            writer.write_all(b"\x1b[?1049h\x1b[?7h")?;
-            self.semantic.pointer.write_stack(writer, true)?;
-            let replay = self.replay_context();
-            with_engine!(&self.engine, engine => {
-                replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
-                replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
-                write_modes(engine, writer)
-            })
-        });
+        let result = self
+            .write_primary_replay(writer, include_scrollback)
+            .and_then(|()| {
+                if !was_alt {
+                    return Ok(());
+                }
+                // The primary replay just restored the application's modes.
+                // Repainting soft wraps needs DECAWM until write_modes below.
+                writer.write_all(b"\x1b[?1049h\x1b[?7h")?;
+                self.semantic.pointer.write_stack(writer, true)?;
+                let replay = self.replay_context();
+                with_engine!(&self.engine, engine => {
+                    replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
+                    replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
+                    write_modes(engine, writer)
+                })
+            });
 
         self.responses = responses;
         self.dirty = dirty;
@@ -3616,7 +3737,11 @@ impl TerminalScreen {
     }
 
     /// Write the primary screen's replay, reading it even while the alternate screen is active.
-    fn write_primary_replay<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
+    fn write_primary_replay<W: Write>(
+        &mut self,
+        writer: &mut W,
+        include_scrollback: bool,
+    ) -> io::Result<()> {
         let replay = ReplayContext {
             pointer: &self.semantic.pointer,
             #[cfg(feature = "terminal-core-images")]
@@ -3626,8 +3751,70 @@ impl TerminalScreen {
         };
         let visible = !self.engine.alt_screen();
         with_engine!(&mut self.engine, engine => {
-            engine.with_primary_screen(|engine| replay.write_primary_replay(engine, writer, visible))
+            engine.with_primary_screen(|engine| {
+                replay.write_primary_replay(engine, writer, visible, include_scrollback)
+            })
         })
+    }
+}
+
+/// An opaque, versioned, `Send`-safe decoded scrollback history snapshot produced by
+/// [`TerminalScreen::write_history_snapshot`].
+///
+/// Decoding validates the entire payload atomically off the UI thread via [`Self::decode`]
+/// (returning [`io::ErrorKind::Unsupported`] in builds without the native terminal engine), after
+/// which [`TerminalScreen::prepend_history_snapshot`] can apply it in one shot or in bounded
+/// slices without stalling interactive input.
+#[derive(Debug)]
+pub struct TerminalHistorySnapshot {
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    inner: engine::DecodedHistorySnapshot,
+    #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
+    _unsupported: (),
+}
+
+impl TerminalHistorySnapshot {
+    /// Decode and validate a binary history snapshot produced by
+    /// [`TerminalScreen::write_history_snapshot`].
+    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        {
+            Ok(Self {
+                inner: engine::DecodedHistorySnapshot::decode(bytes)?,
+            })
+        }
+        #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
+        {
+            let _ = bytes;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "binary history snapshots require the native terminal engine",
+            ))
+        }
+    }
+
+    /// Number of decoded history rows not yet prepended to a screen.
+    pub fn remaining_rows(&self) -> usize {
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        {
+            self.inner.remaining_rows()
+        }
+        #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
+        {
+            0
+        }
+    }
+
+    /// Whether all decoded history rows have been applied.
+    pub fn is_empty(&self) -> bool {
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        {
+            self.inner.is_empty()
+        }
+        #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
+        {
+            true
+        }
     }
 }
 
@@ -3646,6 +3833,7 @@ impl ReplayContext<'_> {
         engine: &E,
         writer: &mut W,
         visible: bool,
+        include_scrollback: bool,
     ) -> io::Result<()> {
         writer.write_all(b"\x1bc")?;
         // RIS clears both pointer stacks. Seed the inactive stack before restoring primary
@@ -3655,7 +3843,7 @@ impl ReplayContext<'_> {
         writer.write_all(b"\x1b[?1049l")?;
         #[cfg(feature = "terminal-core-images")]
         self.graphics.write_replay_transmissions(writer)?;
-        self.write_active_grid_repaint(engine, writer, true, Some(false))?;
+        self.write_active_grid_repaint(engine, writer, include_scrollback, Some(false))?;
         replay::write_cursor(engine, writer, self.rows, self.cols, visible)?;
         write_title(engine, writer)?;
         self.pointer.write_stack(writer, false)?;
