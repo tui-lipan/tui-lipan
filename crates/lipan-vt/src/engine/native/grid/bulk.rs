@@ -185,7 +185,14 @@ fn copies(record: &[u8], rest: &[u8]) -> usize {
     if !rest.starts_with(record) {
         return 0;
     }
-    1 + reflow::common_prefix(rest, &rest[n..]) / n
+    let tail = &rest[n..];
+    // For long runs the entire remaining read often repeats, including
+    // a final partial record. Let slice equality compare wide blocks and
+    // only search for the first differing byte when a record changes.
+    if tail.len() >= 512 && rest[..tail.len()] == *tail {
+        return rest.len() / n;
+    }
+    1 + reflow::common_prefix(rest, tail) / n
 }
 
 impl State {
