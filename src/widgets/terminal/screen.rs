@@ -1463,9 +1463,22 @@ impl TerminalScreen {
         }
         self.grid_mutated = false;
         let before = self.mutation_baseline();
-        self.replay_tail.observe(bytes);
+        let last_escape = memchr::memrchr(0x1b, bytes);
+        self.replay_tail.observe(bytes, last_escape);
         let mut stops = self.chunk_stops(bytes);
         let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
+        if anchors.is_empty() && stops.is_empty() {
+            #[cfg(feature = "terminal-core-images")]
+            if last_escape.is_none() && !self.graphics_scanner.output_pending() {
+                // No ESC in this read and no introducer left from the previous
+                // one. Avoid another whole-buffer scan for graphics.
+                let evicted = self.feed_text(bytes);
+                self.settle_graphics(evicted);
+                return self.finish_feed(before, evicted);
+            }
+            let evicted = self.feed_grid(bytes);
+            return self.finish_feed(before, evicted);
+        }
         stops.extend(
             anchors
                 .into_iter()

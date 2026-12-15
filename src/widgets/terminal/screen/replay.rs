@@ -30,10 +30,16 @@ enum Control {
 }
 
 impl ReplayTail {
-    pub(super) fn observe(&mut self, bytes: &[u8]) {
+    pub(super) fn observe(&mut self, bytes: &[u8], last_escape: Option<usize>) {
         use Control::*;
         self.utf8.observe(bytes);
-        let suffix = if let Some(i) = memchr::memrchr(0x1b, bytes) {
+        let suffix = if let Some(i) = last_escape {
+            // The common case is a complete CSI followed by printable
+            // output. A final byte anywhere in its body closes the CSI.
+            if let [b'[', .., 0x40..=0x7e] = bytes[i + 1..] {
+                self.control = Ground;
+                return;
+            }
             self.control = Escape;
             self.len = 1;
             self.prefix[0] = 0x1b;
