@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Instant;
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::{GraphicsDamage, TerminalDamage, TerminalMutation};
 
 /// Cumulative counters for parsers and host backends on the calling thread.
@@ -12,7 +12,7 @@ use crate::widgets::{GraphicsDamage, TerminalDamage, TerminalMutation};
 /// counted separately; inspect an outgoing-wire trace when measuring partially written failures.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct TerminalGraphicsMetrics {
@@ -123,7 +123,7 @@ pub(crate) fn update(change: impl FnOnce(&mut TerminalGraphicsMetrics)) {
     METRICS.with(|metrics| change(&mut metrics.borrow_mut().counters));
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn mutation(mutation: &TerminalMutation) {
     update(|metrics| {
         let count = match &mutation.cells {
@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(terminal_graphics_metrics().frames_written, 1100);
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn metadata_and_incomplete_input_do_not_count_as_visual_mutations() {
         METRICS.with(|metrics| *metrics.borrow_mut() = Measurements::default());

@@ -4,6 +4,12 @@ use unicode_width::UnicodeWidthChar;
 
 mod cluster;
 
+enum RowMotion {
+    Advance,
+    ScrollUp,
+    ScrollDown,
+}
+
 impl State {
     fn damage(&mut self, y: usize, left: usize, right: usize) {
         let grid = &self.screen.grid;
@@ -25,13 +31,27 @@ impl State {
     }
 
     pub(super) fn scroll(&mut self, top: usize, bottom: usize, n: usize, up: bool) {
+        let motion = if up {
+            RowMotion::ScrollUp
+        } else {
+            RowMotion::ScrollDown
+        };
+        self.move_rows(top, bottom, n, motion);
+    }
+
+    fn move_rows(&mut self, top: usize, bottom: usize, n: usize, motion: RowMotion) {
         if top >= bottom || n == 0 {
             return;
         }
         let blank = self.blank();
         let grid = &mut self.screen.grid;
         let n = n.min(bottom - top);
-        if up {
+        // An explicit upward edit moves the bottom row away from the
+        // continuation below the region. Autowrap creates a new one.
+        if matches!(motion, RowMotion::ScrollUp) && bottom < grid.rows {
+            grid.detach_wrap_before(bottom);
+        }
+        if !matches!(motion, RowMotion::ScrollDown) {
             let lost = grid.scroll_up(top, bottom, n, &blank);
             if !self.flags.contains(ModeFlags::ALT_SCREEN) {
                 self.step.evicted += lost;
@@ -39,9 +59,14 @@ impl State {
         } else {
             grid.scroll_down(top, bottom, n, &blank);
         }
-        // A full upward scroll keeps adjacent rows together in history.
-        // Other scrolls detach the region from the row immediately above.
-        let detached = (top != 0 || !up) && grid.repair_wrap_padding(top);
+        // Line feeds and autowrap leave the header above the margin
+        // intact, including its trailing spaces. A displaced wide glyph
+        // can still leave padding behind that needs to become a space.
+        let detached = match motion {
+            RowMotion::Advance => top != 0 && grid.repair_wrap_padding(top),
+            RowMotion::ScrollUp => top != 0 && grid.detach_wrap_before(top),
+            RowMotion::ScrollDown => grid.detach_wrap_before(top),
+        };
         self.step.grid_mutated = true;
         if top == 0 || grid.offset != 0 {
             self.damage.mark_full();
@@ -58,8 +83,10 @@ impl State {
 
     pub(super) fn index(&mut self, down: bool) {
         let grid = &mut self.screen.grid;
-        if down && grid.y + 1 == self.bottom || !down && grid.y == self.top {
-            self.scroll(self.top, self.bottom, 1, down);
+        if down && grid.y + 1 == self.bottom {
+            self.move_rows(self.top, self.bottom, 1, RowMotion::Advance);
+        } else if !down && grid.y == self.top {
+            self.move_rows(self.top, self.bottom, 1, RowMotion::ScrollDown);
         } else if down {
             grid.y = (grid.y + 1).min(grid.rows - 1);
         } else {
@@ -94,11 +121,18 @@ impl State {
     fn wrap(&mut self) {
         if self.flags.contains(ModeFlags::LINE_WRAP) {
             let g = &mut self.screen.grid;
-            g.set_wrapped(g.y, true);
+            // CBT can move left without cancelling the pending line advance.
+            // Only a cursor still at the margin joins the rows for reflow.
+            let (y, x) = (g.y, g.x);
+            let at_margin = x + 1 == g.cols;
+            if at_margin {
+                g.set_wrapped(y, true);
+            }
             g.x = 0;
             g.pending_wrap = false;
-            let (y, x) = (g.y, g.cols - 1);
-            self.damage(y, x, x);
+            if at_margin {
+                self.damage(y, x, x);
+            }
             self.index(true);
         }
     }
@@ -157,21 +191,141 @@ impl State {
         let g = &mut self.screen.grid;
         let y = g.y;
         let cell = &mut g.line_mut(y)[x];
-        // An unstyled run often repeats the same accent. Share one
-        // immutable suffix, detaching if another mark is appended.
+        Self::append_mark(&mut self.accents, cell, c);
+        let right = x + usize::from(cell.attrs().contains(CellAttrs::WIDE_CHAR));
+        self.damage(y, x, right);
+    }
+
+    fn append_mark(accents: &mut Accents, cell: &mut Cell, c: char) {
+        // Keep a bounded set of unstyled suffixes. Sharing the same Rc
+        // also lets history compare otherwise identical styles cheaply.
         if cell.style.is_none() {
-            if self.accent.as_ref().is_none_or(|s| s.combining != [c]) {
-                self.accent = Some(Rc::new(Style {
-                    combining: vec![c],
+            let accent = &mut accents[c as usize % accents.len()];
+            if accent
+                .as_ref()
+                .is_none_or(|s| s.combining.as_slice() != [c])
+            {
+                *accent = Some(Rc::new(Style {
+                    combining: smallvec::smallvec![c],
                     ..Style::default()
                 }));
             }
-            cell.style.clone_from(&self.accent);
+            cell.style.clone_from(accent);
         } else if let Some(style) = &mut cell.style {
+            if style.combining.len() >= 1024 {
+                return;
+            }
             Rc::make_mut(style).combining.push(c);
         }
-        let right = x + usize::from(cell.attrs().contains(CellAttrs::WIDE_CHAR));
-        self.damage(y, x, right);
+    }
+
+    // Write a mixed run with one row lookup and damage span. A wrap,
+    // a wide cell being overwritten or a mark on a previous glyph needs
+    // the same handling as a single character read.
+    pub(super) fn print_unicode(&mut self, text: &str) {
+        if self.insert || self.screen.charsets[self.screen.charset] {
+            for c in text.chars() {
+                self.put(c);
+            }
+            return;
+        }
+        let clustered = self.grapheme_clustering;
+        let mut chars = text.chars();
+        while !chars.as_str().is_empty() {
+            let mut head = if clustered { self.previous_column() } else { 0 };
+            let grid = &mut self.screen.grid;
+            let (x, y) = (grid.x, grid.y);
+            let pen = &self.screen.pen;
+            let mut end = x;
+            let mut fallback = None;
+            if !grid.pending_wrap {
+                let cells = grid.line_mut(y);
+                while let Some(c) = chars.next() {
+                    let width = if c.is_ascii() {
+                        1
+                    } else {
+                        if clustered && !cluster::starts_after(&cells[head], c) {
+                            // Only a base just written in this run has its
+                            // full context available in the input slice.
+                            let consumed = text.len() - chars.as_str().len();
+                            if end > x
+                                && let Some(width) =
+                                    cluster::extension_width(&cells[head], c, &text[..consumed])
+                            {
+                                if width == end - head {
+                                    Self::append_mark(&mut self.accents, &mut cells[head], c);
+                                    continue;
+                                }
+                                if width == 2 && end < cells.len() && cells[end].flags & WIDE == 0 {
+                                    cells[head].flags |= CellAttrs::WIDE_CHAR.bits();
+                                    Self::append_mark(&mut self.accents, &mut cells[head], c);
+                                    cells[end] = Cell {
+                                        c: ' ',
+                                        flags: pen.flags | CellAttrs::WIDE_CHAR_SPACER.bits(),
+                                        style: pen.style.clone(),
+                                    };
+                                    end += 1;
+                                    continue;
+                                }
+                            }
+                            fallback = Some(c);
+                            break;
+                        }
+                        let Some(w) = c.width() else {
+                            fallback = Some(c);
+                            break;
+                        };
+                        w.min(2)
+                    };
+                    if width == 0 && end > x && !clustered {
+                        Self::append_mark(&mut self.accents, &mut cells[head], c);
+                        continue;
+                    }
+                    const WIDE: u16 =
+                        CellAttrs::WIDE_CHAR.bits() | CellAttrs::WIDE_CHAR_SPACER.bits();
+                    if width == 0
+                        || end + width > cells.len()
+                        || cells[end].flags & WIDE != 0
+                        || width == 2 && cells[end + 1].flags & WIDE != 0
+                    {
+                        fallback = Some(c);
+                        break;
+                    }
+                    head = end;
+                    cells[end] = Cell {
+                        c,
+                        flags: pen.flags,
+                        style: pen.style.clone(),
+                    };
+                    if width == 2 {
+                        cells[end].flags |= CellAttrs::WIDE_CHAR.bits();
+                        cells[end + 1] = Cell {
+                            c: ' ',
+                            flags: pen.flags | CellAttrs::WIDE_CHAR_SPACER.bits(),
+                            style: pen.style.clone(),
+                        };
+                    }
+                    end += width;
+                }
+                if clustered && end > x {
+                    // A following VS15 may need the preceding scalar
+                    // when the last cell has no combining suffix.
+                    self.last = Some(cells[head].c);
+                }
+            } else {
+                fallback = chars.next();
+            }
+            if end > x {
+                grid.pending_wrap = end == grid.cols;
+                grid.x = end - usize::from(grid.pending_wrap);
+                self.damage(y, x, end - 1);
+            }
+            if let Some(c) = fallback {
+                self.put(c);
+            } else {
+                self.last = text.chars().next_back();
+            }
+        }
     }
 
     // A contiguous overwrite needs only one row lookup and one damage
@@ -192,38 +346,42 @@ impl State {
             }
             let (x, y) = (g.x, g.y);
             let len = bytes.len().min(g.cols - x);
-            let dest = &mut g.line_mut(y)[x..x + len];
-            if dest[0].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
-                || dest[len - 1].attrs().contains(CellAttrs::WIDE_CHAR)
-            {
-                for &b in &bytes[..len] {
-                    self.put(char::from(b));
+            let pen = &self.screen.pen;
+            if !g.print_cached(y, x, &bytes[..len], pen) {
+                let dest = &mut g.line_mut(y)[x..x + len];
+                if dest[0].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
+                    || dest[len - 1].attrs().contains(CellAttrs::WIDE_CHAR)
+                {
+                    for &b in &bytes[..len] {
+                        self.put(char::from(b));
+                    }
+                    bytes = &bytes[len..];
+                    continue;
                 }
-            } else {
-                let pen = &self.screen.pen;
                 for (cell, &b) in dest.iter_mut().zip(bytes) {
                     cell.c = char::from(b);
                     cell.flags = pen.flags;
                     cell.style.clone_from(&pen.style);
                 }
-                self.last = Some(char::from(bytes[len - 1]));
-                g.pending_wrap = x + len == g.cols;
-                g.x = x + len - usize::from(g.pending_wrap);
-                self.damage(y, x, x + len - 1);
             }
+            self.last = Some(char::from(bytes[len - 1]));
+            let g = &mut self.screen.grid;
+            g.pending_wrap = x + len == g.cols;
+            g.x = x + len - usize::from(g.pending_wrap);
+            self.damage(y, x, x + len - 1);
             bytes = &bytes[len..];
         }
     }
 
     #[inline]
     pub(super) fn put(&mut self, mut c: char) {
-        self.last = Some(c);
+        let previous = self.last.replace(c);
         let mut width = if c.is_ascii() {
             1
         } else {
             let Some(mut w) = c.width() else { return };
             if self.grapheme_clustering {
-                if self.extend_cluster(c) || w == 0 {
+                if self.extend_cluster(c, previous) || w == 0 {
                     return;
                 }
                 // A regional indicator begins a two-column flag, even
@@ -243,6 +401,17 @@ impl State {
         if self.screen.charsets[self.screen.charset] {
             c = vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing.map(c);
         }
+        // Insert mode shifts the input row only. A wide glyph forced to
+        // the next row must not shift a second row of application text.
+        if self.insert && self.screen.grid.x + width < self.screen.grid.cols {
+            if width == 2 && self.screen.grid.x == 0 {
+                // Inserting a wide glyph at the left margin must preserve
+                // its wrap padding through the shift's temporary blank.
+                self.shift_cells(width, true);
+            } else {
+                self.shift(width, true);
+            }
+        }
         if width == 2 && self.screen.grid.x + 1 == self.screen.grid.cols {
             if self.screen.grid.cols == 1 {
                 width = 1;
@@ -253,15 +422,6 @@ impl State {
             } else {
                 self.screen.grid.pending_wrap = true;
                 return;
-            }
-        }
-        if self.insert {
-            if width == 2 && self.screen.grid.x == 0 {
-                // Inserting a wide glyph at the left margin must preserve
-                // its wrap padding through the shift's temporary blank.
-                self.shift_cells(width, true);
-            } else {
-                self.shift(width, true);
             }
         }
         if width == 2 {
@@ -277,9 +437,12 @@ impl State {
     #[inline]
     fn advance(&mut self) {
         let grid = &mut self.screen.grid;
-        if grid.x + 1 == grid.cols {
-            grid.pending_wrap = true;
-        } else {
+        // A backtab or a wider alternate screen can leave a deferred
+        // advance away from the margin. With autowrap off, the next print
+        // consumes that advance in place. Subsequent combining characters
+        // must see the glyph we just wrote, not the next blank column.
+        grid.pending_wrap = grid.x + 1 == grid.cols;
+        if !grid.pending_wrap {
             grid.x += 1;
         }
     }
@@ -290,26 +453,31 @@ impl State {
         let (x, y) = (grid.x, grid.y);
         let row = grid.line_mut(y);
         let old = row[x].flags;
-        let mut left = x;
-        let mut right = x;
-        if old & CellAttrs::WIDE_CHAR.bits() != 0 && x + 1 < row.len() {
-            row[x + 1] = Cell::default();
-            right += 1;
-        }
-        if old & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
+        let orphan = if old & CellAttrs::WIDE_CHAR.bits() != 0 && x + 1 < row.len() {
+            Some(x + 1)
+        } else if old & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
             && x > 0
             && extra != CellAttrs::WIDE_CHAR_SPACER
         {
-            row[x - 1] = Cell::default();
-            left -= 1;
-        }
+            Some(x - 1)
+        } else {
+            None
+        };
         let pen = &self.screen.pen;
         row[x] = Cell {
             c,
             flags: pen.flags | extra.bits(),
             style: pen.style.clone(),
         };
-        self.damage(y, left, right);
+        if let Some(other) = orphan {
+            // The partner outside the overwritten cell is an erase, so it
+            // keeps the active background but no glyph or hyperlink.
+            let blank = self.blank();
+            self.screen.grid.line_mut(y)[other] = blank;
+            self.damage(y, x.min(other), x.max(other));
+        } else {
+            self.damage(y, x, x);
+        }
     }
 
     pub(super) fn shift(&mut self, n: usize, right: bool) {
@@ -324,6 +492,20 @@ impl State {
         let (x, y, end) = (grid.x, grid.y, grid.cols);
         let n = n.min(end - x);
         let row = grid.line_mut(y);
+        // Break both cuts before rotating. Once the two surviving halves
+        // of *different* glyphs meet they look like a valid wide pair.
+        let cut = if right { end - n } else { x + n };
+        for col in [x, cut] {
+            if col > 0 && col < end && row[col].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
+                row[col - 1..=col].fill(blank.clone());
+            }
+        }
+        if row[end - 1]
+            .attrs()
+            .contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
+        {
+            row[end - 1] = blank.clone();
+        }
         if right {
             row[x..].rotate_right(n);
             row[x..x + n].fill(blank);
@@ -331,8 +513,6 @@ impl State {
             row[x..].rotate_left(n);
             row[end - n..].fill(blank);
         }
-        // A shift can split a wide glyph at either boundary.
-        repair_wide(row);
         grid.set_wrapped(y, false);
         self.step.grid_mutated = true;
         self.damage
@@ -406,6 +586,7 @@ impl State {
         s.saved = SavedCursor {
             x: s.grid.x,
             y: s.grid.y,
+            cols: s.grid.cols,
             wrapped: s.grid.pending_wrap,
             pen: s.pen.clone(),
             charset: s.charset,
@@ -416,24 +597,9 @@ impl State {
         let s = &mut self.screen;
         s.grid.x = s.saved.x.min(s.grid.cols - 1);
         s.grid.y = s.saved.y.min(s.grid.rows - 1);
-        s.grid.pending_wrap = s.saved.wrapped && s.grid.x + 1 == s.grid.cols;
+        s.grid.pending_wrap = s.saved.pending_wrap(s.grid.cols);
         s.pen = s.saved.pen.clone();
         s.charset = s.saved.charset;
         s.charsets = s.saved.charsets;
-    }
-}
-
-fn repair_wide(row: &mut [Cell]) {
-    for i in 0..row.len() {
-        let flags = row[i].attrs();
-        if flags.contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
-            || (flags.contains(CellAttrs::WIDE_CHAR)
-                && (i + 1 == row.len()
-                    || !row[i + 1].attrs().contains(CellAttrs::WIDE_CHAR_SPACER)))
-            || (flags.contains(CellAttrs::WIDE_CHAR_SPACER)
-                && (i == 0 || !row[i - 1].attrs().contains(CellAttrs::WIDE_CHAR)))
-        {
-            row[i] = Cell::default();
-        }
     }
 }

@@ -1,6 +1,6 @@
 //! An app driven by a host that has its own event loop.
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -40,7 +40,7 @@ pub struct HostedApp<C: Component> {
     /// A frame is ready to be drawn, or drawn and not yet shown.
     ready: bool,
     redraw: Option<Redraw>,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     terminals_changed: Rc<Cell<bool>>,
     modifier_reporting: bool,
     reads: Rc<ClipboardReads>,
@@ -124,11 +124,11 @@ impl<C: Component> HostedApp<C> {
 
         let wake = Wake::install(&runner.core.command_wake);
         runner.core.wake_on_dispatch.set(true);
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let terminals_changed = Rc::new(Cell::new(false));
-        #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
+        #[cfg_attr(not(feature = "terminal-core"), allow(unused_mut))]
         let mut turn = Turn::new(runner.frame_interval);
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             let (changed, wake) = (terminals_changed.clone(), wake.clone());
             turn.terminal_waker = Some(Rc::new(move || {
@@ -186,7 +186,7 @@ impl<C: Component> HostedApp<C> {
             _no_terminal: no_terminal,
             ready: true,
             redraw: Some(Redraw::App),
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             terminals_changed,
             modifier_reporting: false,
             wake,
@@ -256,7 +256,7 @@ impl<C: Component> HostedApp<C> {
             let mut pass = self.runner.start_pass();
             self.sync_modifier_reporting(&mut pass);
             self.runner.advance_pass(&mut pass, &mut self.turn);
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             if self.terminals_changed.replace(false) {
                 pass.dirty.mark_terminal_graphics();
             }
@@ -380,14 +380,14 @@ impl<C: Component> HostedApp<C> {
             PresentOutcome::NotPresented => {}
             PresentOutcome::Lost => self.ready = true,
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         self.runner
             .core
             .ctx
             .env()
             .terminal_presentation_observers
             .deliver(released.tokens);
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         let _ = released;
     }
 
@@ -1829,7 +1829,7 @@ mod tests {
         assert!(next.is_some() && next != first);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn a_pane_s_new_picture_wakes_the_host_and_paints_nothing() {
         use crate::{TerminalCellSize, TerminalScreen, TerminalScreenHandle};
@@ -1895,7 +1895,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn an_animated_image_s_next_frame_wakes_the_host_and_paints_nothing() {
         let frame = |shade: u8| {

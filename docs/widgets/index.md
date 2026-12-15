@@ -139,7 +139,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Tabs` | Simple tab bar |
 | `DraggableTabBar` | Editor-style tabs with drag, close, file icons, shrink-then-scroll overflow, and configurable label presentation |
 
-## Terminal → [terminal.md](terminal.md) *(feature: `terminal`)*
+## Terminal → [terminal.md](terminal.md) *(`terminal` or `terminal-rust`)*
 
 | Widget | Description |
 |--------|-------------|

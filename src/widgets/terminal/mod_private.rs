@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::events::{
     MouseModeState, TerminalInputEvent, TerminalLinkEvent, TerminalPasteShortcutBehavior,
 };
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use super::graphics::TerminalImagePlacement;
 use super::keys::TerminalKeyModes;
 use super::screen::{
@@ -48,7 +48,7 @@ pub struct Terminal {
     pub(crate) key_modes: TerminalKeyModes,
     /// Images from a handed-in snapshot. The live-screen path refreshes these per draw
     /// instead, so this stays empty there.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) images: Arc<[TerminalImagePlacement]>,
     pub(crate) paste_shortcut_behavior: TerminalPasteShortcutBehavior,
     pub(crate) selection: Option<TerminalSelection>,

@@ -17,7 +17,7 @@ pub enum UiWidgetKind {
     Image,
     TextArea,
     HexArea,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     Terminal,
     Popover,
     List,
@@ -84,7 +84,7 @@ impl UiWidgetKind {
             Self::Image => "Image",
             Self::TextArea => "TextArea",
             Self::HexArea => "HexArea",
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             Self::Terminal => "Terminal",
             Self::Popover => "Popover",
             Self::List => "List",
@@ -144,7 +144,7 @@ impl UiWidgetKind {
             NodeKind::Image(_) => Self::Image,
             NodeKind::TextArea(_) => Self::TextArea,
             NodeKind::HexArea(_) => Self::HexArea,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             NodeKind::Terminal(_) => Self::Terminal,
             NodeKind::Popover(_) => Self::Popover,
             NodeKind::List(_) => Self::List,

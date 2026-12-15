@@ -24,7 +24,7 @@ use engine::{
 };
 
 use super::events::{MouseEncoding, MouseMode, MouseModeState, terminal_selection_text_with};
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use super::graphics::{
     GraphicsCommand, GraphicsContext, GraphicsScanner, GraphicsSegment, PLACEHOLDER,
     PlaceholderCell, TerminalGraphics, TerminalImagePlacement,
@@ -219,7 +219,7 @@ const DEFAULT_CURSOR_STYLE: EngineCursorStyle = EngineCursorStyle {
 
 /// Only library tests can override the default via `TUI_LIPAN_TEST_ENGINE`.
 fn default_engine() -> TerminalEngineKind {
-    #[cfg(all(test, feature = "terminal-native"))]
+    #[cfg(all(test, any(feature = "terminal-rust", not(feature = "terminal"))))]
     if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "native") {
         return TerminalEngineKind::Native;
     }
@@ -227,7 +227,7 @@ fn default_engine() -> TerminalEngineKind {
     if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "ghostty") {
         return TerminalEngineKind::Ghostty;
     }
-    TerminalEngineKind::Alacritty
+    TerminalEngineKind::default()
 }
 
 /// Whether the tests run against an engine whose documented behavior differs from what the
@@ -235,8 +235,9 @@ fn default_engine() -> TerminalEngineKind {
 #[cfg(test)]
 pub(super) fn engine_differs(reason: &str) -> bool {
     let differs = match default_engine() {
+        #[cfg(feature = "terminal")]
         TerminalEngineKind::Alacritty => false,
-        #[cfg(feature = "terminal-native")]
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         TerminalEngineKind::Native => false,
         #[cfg(feature = "terminal-ghostty")]
         TerminalEngineKind::Ghostty => true,
@@ -289,7 +290,7 @@ impl Default for TerminalCellSize {
     /// 10x20, the same guess the image encoder falls back to when the host answers no size query.
     ///
     /// Apps that can measure the host should install
-    /// [`host_cell_size`](crate::host_cell_size) instead of relying on this.
+    /// `host_cell_size` (with `terminal-images`) instead of relying on this.
     fn default() -> Self {
         Self::new(10, 20)
     }
@@ -338,9 +339,9 @@ pub struct TerminalScreen {
     damage: DamageAccumulator,
     mutation: TerminalMutation,
     stable_terminal_id: u64,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     input_revision: u64,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     prepared_media_commands: VecDeque<GraphicsCommand>,
     presentation_token: Option<u64>,
     mutation_generation: u64,
@@ -348,12 +349,12 @@ pub struct TerminalScreen {
     graphics_generation: u64,
     grid_mutated: bool,
     mutation_waker: Option<std::rc::Weak<dyn Fn()>>,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     output_transactions: Option<Vec<super::output::TerminalOutputTransaction>>,
     /// A synchronized update held until its end shows whether it is one replacement.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     output_frame: Option<super::output::OpenFrame>,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     replacement_run: super::output::ReplacementRun,
     /// Independent from paint damage: a snapshot reader must not consume the renderer's damage.
     snapshot_damage: DamageAccumulator,
@@ -366,11 +367,11 @@ pub struct TerminalScreen {
     active_prompt_mark: Option<ActivePromptMark>,
     prompt_redraw_on_resize: bool,
     /// Splits `APC _G` graphics commands out of the byte stream before the grid parser sees it.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     graphics_scanner: GraphicsScanner,
     key_encoder: super::keys::TerminalKeyEncoder,
     /// Decoded images and their placements, anchored to the same absolute lines as the marks.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     graphics: TerminalGraphics,
     /// Cumulative scrollback lines evicted since creation.
     evicted_lines: u64,
@@ -525,7 +526,7 @@ impl TerminalScreenHandle {
         self.0.borrow().snapshot_overscan_row(display_offset, row)
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn visible_images_overscan(
         &self,
         display_offset: usize,
@@ -562,7 +563,7 @@ impl TerminalScreenHandle {
 
     /// Whether the screen currently retains any Kitty graphics (see
     /// [`TerminalScreen::has_images`]).
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn has_images(&self) -> bool {
         self.0.borrow().has_images()
     }
@@ -654,7 +655,7 @@ pub struct TerminalRenderSnapshot {
     ///
     /// Positions are viewport-relative and may start above or left of it, so a partly scrolled
     /// image reports the rect it would occupy in full and the renderer crops the pixels.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub images: Arc<[TerminalImagePlacement]>,
     /// Whether each visible row soft-wraps into the row below it.
     ///
@@ -827,7 +828,7 @@ impl Default for TerminalRenderSnapshot {
             history_epoch: 0,
             mouse_mode: MouseModeState::default(),
             key_modes: TerminalKeyModes::default(),
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             images: Arc::from([]),
             wrapped_rows: Arc::from([]),
             hyperlinks: Arc::from([]),
@@ -944,7 +945,7 @@ impl TerminalRenderSnapshot {
             history_epoch,
             mouse_mode,
             key_modes,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             images: Arc::from([]),
             wrapped_rows: Arc::from([]),
             hyperlinks: Arc::from([]),
@@ -1248,7 +1249,7 @@ impl TerminalColorPalette {
 }
 
 impl TerminalScreen {
-    /// Create an Alacritty terminal-backed screen with bounded scrollback.
+    /// Create a screen with the default engine and bounded scrollback.
     /// At one column, wide characters become `�`, including on resize.
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
         Self::with_engine(default_engine(), rows, cols, scrollback)
@@ -1259,13 +1260,17 @@ impl TerminalScreen {
     /// Disabled by default for compatibility with legacy application cursor arithmetic.
     /// Ignored by the Alacritty engine. Child programs can still use DECSET/DECRST 2027.
     /// Apply before feeding output; existing cells are not reflowed.
-    #[cfg(any(feature = "terminal-ghostty", feature = "terminal-native"))]
+    #[cfg(any(
+        feature = "terminal-ghostty",
+        any(feature = "terminal-rust", not(feature = "terminal"))
+    ))]
     pub fn with_grapheme_clustering(mut self, enabled: bool) -> Self {
         match &mut self.engine {
+            #[cfg(feature = "terminal")]
             Engine::Alacritty(_) => return self,
             #[cfg(feature = "terminal-ghostty")]
             Engine::Ghostty(engine) => engine.set_default_grapheme_clustering(enabled),
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             Engine::Native(engine) => engine.set_default_grapheme_clustering(enabled),
         }
         self.dirty = true;
@@ -1274,7 +1279,7 @@ impl TerminalScreen {
 
     /// Create a screen backed by the given emulator engine.
     ///
-    /// [`Self::new`] uses [`TerminalEngineKind::Alacritty`]. Enable `terminal-ghostty`
+    /// [`Self::new`] uses Alacritty with `terminal` and Native with `terminal-rust` alone. Enable `terminal-ghostty`
     /// for `TerminalEngineKind::Ghostty` or `terminal-native` for the experimental
     /// Rust engine, `TerminalEngineKind::Native`.
     pub fn with_engine(kind: TerminalEngineKind, rows: u16, cols: u16, scrollback: usize) -> Self {
@@ -1303,11 +1308,11 @@ impl TerminalScreen {
             graphics_generation: 0,
             grid_mutated: false,
             mutation_waker: None,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             output_transactions: None,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             output_frame: None,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             replacement_run: super::output::ReplacementRun::default(),
             snapshot_damage: DamageAccumulator::default(),
             engine,
@@ -1333,14 +1338,14 @@ impl TerminalScreen {
             semantic_events_seen: 0,
             active_prompt_mark: None,
             prompt_redraw_on_resize: true,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             graphics_scanner: GraphicsScanner::default(),
             key_encoder: Default::default(),
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             input_revision: 0,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             prepared_media_commands: VecDeque::new(),
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             graphics: TerminalGraphics::default(),
             evicted_lines: 0,
             history_epoch: 0,
@@ -1450,7 +1455,7 @@ impl TerminalScreen {
     /// Feed terminal bytes.
     ///
     pub fn process_bytes(&mut self, bytes: &[u8]) -> TerminalMutation {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             self.input_revision = self.input_revision.wrapping_add(1);
         }
@@ -1510,7 +1515,7 @@ impl TerminalScreen {
             mutation.cells = cells;
             self.record_damage(&mutation.cells);
         }
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             mutation.graphics = self.graphics.take_damage();
         }
@@ -1551,7 +1556,7 @@ impl TerminalScreen {
     /// Record lossless output transactions using the existing graphics protocol parser.
     /// Configure this before feeding producer output. Recording is disabled by default, so
     /// ordinary terminal views pay no additional byte-buffering cost.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn set_output_transaction_recording(&mut self, enabled: bool) {
         self.output_transactions = enabled.then(Vec::new);
         self.output_frame = None;
@@ -1562,7 +1567,7 @@ impl TerminalScreen {
     /// Take completed transactions in exact producer order. A split APC remains pending until
     /// complete; APCs exceeding the additional 1 MiB buffering bound stream as ordered fragments.
     /// A synchronized update that may be one replacement is held until its end marker.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn take_output_transactions(&mut self) -> Vec<super::output::TerminalOutputTransaction> {
         self.output_transactions
             .as_mut()
@@ -1571,7 +1576,7 @@ impl TerminalScreen {
 
     /// Whether output contains an unfinished escape or chunked image transmission. A producer
     /// pacer can use this to grant continuation reads when no completed frame awaits presentation.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn output_transaction_pending(&self) -> bool {
         self.graphics_scanner.output_pending()
             || self.graphics.has_pending_transmission()
@@ -1580,7 +1585,7 @@ impl TerminalScreen {
 
     /// Make pending original bytes ordered before an external resize, reset or exit boundary.
     /// Subsequent continuation bytes remain ordered; the parser itself is not reset.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn flush_output_transaction_boundary(&mut self) {
         self.release_output_frame();
         let bytes = self.graphics_scanner.flush_pending_wire();
@@ -1592,7 +1597,7 @@ impl TerminalScreen {
     }
 
     /// Feed text to the grid, holding a synchronized update that may prove to be one replacement.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn feed_text(&mut self, mut bytes: &[u8]) -> usize {
         use super::output::{BEGIN_SYNC, FrameText, OpenFrame, TerminalOutputClass};
         let mut evicted = 0;
@@ -1639,7 +1644,7 @@ impl TerminalScreen {
     }
 
     /// End a held update: one replaceable transaction if proven, otherwise exactly as recorded.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn close_output_frame(&mut self) {
         use super::output::{GraphicsDependency, TerminalOutputClass};
         let Some(frame) = self.output_frame.take() else {
@@ -1666,7 +1671,7 @@ impl TerminalScreen {
     }
 
     /// Stream a held update's transactions unchanged, as if it had never been held.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn release_output_frame(&mut self) {
         let Some(frame) = self.output_frame.take() else {
             return;
@@ -1681,7 +1686,7 @@ impl TerminalScreen {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn record_output(&mut self, bytes: &[u8], class: super::output::TerminalOutputClass) {
         if self.output_transactions.is_some() && !bytes.is_empty() {
             for chunk in bytes.chunks(1024 * 1024) {
@@ -1690,12 +1695,12 @@ impl TerminalScreen {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn record_owned_output(&mut self, bytes: Vec<u8>, class: super::output::TerminalOutputClass) {
         self.record_graphics_output(bytes, class, None, Vec::new());
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn record_graphics_output(
         &mut self,
         bytes: Vec<u8>,
@@ -1732,7 +1737,7 @@ impl TerminalScreen {
 
     /// Append to the recorded list. A replaceable transaction that would share state with a
     /// different source in the current run is downgraded, which also ends the run.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn push_output(
         &mut self,
         bytes: Vec<u8>,
@@ -1905,7 +1910,7 @@ impl TerminalScreen {
     /// chunk. A placement anchors to the grid as it stands when the command runs, so lines the
     /// chunk evicted earlier - `clear` erasing history ahead of an image, in one relayed write -
     /// are already behind it, and applying them afterwards would push the new image off the top.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn feed_grid(&mut self, bytes: &[u8]) -> usize {
         if self.graphics_scanner.is_plain(bytes) {
             let evicted = self.feed_text(bytes);
@@ -1918,6 +1923,7 @@ impl TerminalScreen {
         for segment in self.graphics_scanner.scan(bytes) {
             match segment {
                 GraphicsSegment::Text(range) => unsettled += self.feed_text(&bytes[range]),
+                GraphicsSegment::ApcStart => unsettled += self.finish_graphics_osc(),
                 GraphicsSegment::HeldEscape => unsettled += self.feed_text(&[0x1b]),
                 GraphicsSegment::Wire(bytes) => {
                     // Ignored or oversized APC bytes have effects no frame can account for.
@@ -1937,29 +1943,32 @@ impl TerminalScreen {
                 }
             }
         }
-        // The native parser also drives semantic events. A trailing ESC
-        // ends an OSC immediately, even though the graphics scanner needs
-        // the next byte to distinguish ESC _ from ordinary VT. In vte CAN
-        // closes the current sequence just like ESC but leaves the parser
-        // in ground state. The scanner still owns the actual ESC and all
-        // wire output. Never insert a byte into a held synchronized frame.
-        // CAN aborts a DCS query, whereas ESC followed by a backslash
-        // completes it. Let the scanner return the held ESC on the next
-        // read before deciding whether a DCS request deserves a reply.
-        #[cfg(feature = "terminal-native")]
-        if bytes.last() == Some(&0x1b)
-            && self.graphics_scanner.holds_escape()
-            && let Engine::Native(engine) = &self.engine
-            && !engine.in_dcs_query()
-            && !self.engine.sync_pending()
-        {
-            unsettled += self.advance_vte(b"\x18");
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        if bytes.last() == Some(&0x1b) && self.graphics_scanner.holds_escape() {
+            unsettled += self.finish_graphics_osc();
         }
         self.settle_graphics(unsettled);
         evicted + unsettled
     }
 
-    #[cfg(not(feature = "terminal-images"))]
+    #[cfg(feature = "terminal-core-images")]
+    fn finish_graphics_osc(&mut self) -> usize {
+        // A held ESC terminates an open OSC now. Complete it before
+        // returning so replies and semantic events keep their order. CAN
+        // then clears only the resulting escape state. The scanner still
+        // owns the real ESC and may consume it as part of a graphics APC.
+        // Leave every other parser state (including DCS and UTF-8) alone.
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        if let Engine::Native(engine) = &self.engine
+            && engine.in_osc()
+            && !self.engine.sync_pending()
+        {
+            return self.advance_vte(b"\x1b\x18");
+        }
+        0
+    }
+
+    #[cfg(not(feature = "terminal-core-images"))]
     fn feed_grid(&mut self, bytes: &[u8]) -> usize {
         self.advance_vte(bytes)
     }
@@ -2000,7 +2009,7 @@ impl TerminalScreen {
         self.observed(|engine, observer| engine.feed(bytes, observer))
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn apply_graphics_with_output(
         &mut self,
         mut command: GraphicsCommand,
@@ -2091,7 +2100,7 @@ impl TerminalScreen {
     /// can only have had placements made before it: they all go with that screen, even when the
     /// same operation opened a fresh one.
     fn apply_grid_step(&mut self, step: GridStep) {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             // The child hard-reset the terminal (`RIS`), replacing both grids, and images with
             // the grid they were drawn on.
@@ -2102,7 +2111,7 @@ impl TerminalScreen {
                 self.graphics.clear_alt_screen();
             }
         }
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let _ = step;
     }
 
@@ -2111,7 +2120,7 @@ impl TerminalScreen {
     /// `unsettled` is what the chunk evicted since placements were last shifted. Returns the lines
     /// evicted before the command, now settled, and those evicted after it, which the caller still
     /// owes the placements - this one included.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn apply_graphics(&mut self, command: GraphicsCommand, unsettled: usize) -> (usize, usize) {
         // VTE buffers all grid and cursor changes between BSU/ESU synchronized-update markers.
         // A graphics command is intercepted before VTE sees it, so reading the committed grid here
@@ -2130,7 +2139,7 @@ impl TerminalScreen {
         (before, after)
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn apply_graphics_at_cursor(&mut self, command: GraphicsCommand) -> usize {
         let ctx = GraphicsContext {
             cursor_line: self.engine.cursor_absolute_line(),
@@ -2164,7 +2173,7 @@ impl TerminalScreen {
     /// Both kinds are wanted at once - a session can have `icat` output scrolled up the pane while
     /// a TUI below it draws with placeholders - so the two lists are simply concatenated and left
     /// in back-to-front order.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn visible_images(
         &self,
         display_offset: usize,
@@ -2201,7 +2210,7 @@ impl TerminalScreen {
     /// Walks the grid directly rather than the render iterator: the marks that carry a cell's
     /// position inside its image are zero-width characters, which the styled-span path folds into
     /// text and cannot be recovered from.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn placeholder_cells(&self, display_offset: usize) -> Vec<PlaceholderCell> {
         let mut cells = Vec::new();
         // Nothing can name an image that was never transmitted, so a session that has seen no
@@ -2221,12 +2230,12 @@ impl TerminalScreen {
     ///
     /// An alternate screen that was left needs no settling: [`Self::apply_ledger_events`] drops
     /// its placements as the exit happens.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn settle_graphics(&mut self, evicted: usize) {
         self.graphics.drop_evicted(evicted);
     }
 
-    #[cfg(not(feature = "terminal-images"))]
+    #[cfg(not(feature = "terminal-core-images"))]
     fn settle_graphics(&mut self, _evicted: usize) {}
 
     /// Set the host's cell size in pixels.
@@ -2286,7 +2295,7 @@ impl TerminalScreen {
             .set_report_geometry(self.rows, self.cols, self.cell_size);
     }
 
-    #[cfg(all(test, feature = "terminal-images"))]
+    #[cfg(all(test, feature = "terminal-core-images"))]
     pub(super) fn has_stored_image(&self, id: u32) -> bool {
         self.graphics.replacement_observation(id).is_some()
     }
@@ -2295,7 +2304,7 @@ impl TerminalScreen {
     ///
     /// Images past the cap are dropped least-recently-used, placements included. The default is
     /// 96 MiB, which is roughly sixteen 1080p frames.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn set_image_budget(&mut self, bytes: usize) {
         self.graphics.set_budget(bytes);
         self.dirty = true;
@@ -2308,7 +2317,7 @@ impl TerminalScreen {
     /// Disabling storage keeps graphics protocol replies and cursor movement correct while
     /// retaining only image dimensions. It is intended for server-side semantic mirrors that
     /// forward the original byte stream to a separate rendering client.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn set_image_storage_enabled(&mut self, enabled: bool) {
         self.graphics_scanner.set_decode_payload(enabled);
         self.graphics.set_storage_enabled(enabled);
@@ -2326,7 +2335,7 @@ impl TerminalScreen {
     /// bounded independently as well as by the screen image budget. Retired storage is reused only
     /// after its last reader releases it and only if it was never handed to a host. Disabling
     /// file storage or resetting/dropping the screen releases its bounded spare allocations.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn set_image_file_storage_enabled(&mut self, enabled: bool) {
         self.graphics.set_file_storage_enabled(enabled);
     }
@@ -2340,7 +2349,7 @@ impl TerminalScreen {
     /// [`super::GraphicsRelayPolicy::Consuming`] before fanout. Readers of an
     /// unrelayed stream use [`GraphicsMediaPolicy::SHARED`](crate::widgets::GraphicsMediaPolicy::SHARED),
     /// accepting only re-readable `t=f`.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn set_image_media_policy(&mut self, media: super::graphics_media::GraphicsMediaPolicy) {
         self.graphics.set_media_policy(media);
     }
@@ -2356,7 +2365,7 @@ impl TerminalScreen {
     /// Recording must be enabled. The default is `None`. With `NamedAsFiles`, retain the owning
     /// media handles returned by [`Self::take_output_transactions`] until all readers acquire or
     /// discard them. Raw bytes alone have no lifetime guarantee for rewritten file names.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn set_image_relay_policy(&mut self, policy: super::GraphicsRelayPolicy) {
         self.graphics.set_relay_policy(policy);
     }
@@ -2366,7 +2375,7 @@ impl TerminalScreen {
     /// Returns `None` when ordinary synchronous processing is sufficient. A returned work item
     /// must run and be applied before later input or stream barriers. The scanner clone performs
     /// no I/O and never claims a source. The owner retains ingress/backpressure responsibility.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn prepare_media_input(&self, bytes: Arc<[u8]>) -> Option<super::TerminalMediaWork> {
         if self.graphics_scanner.is_plain(&bytes) {
             return None;
@@ -2412,7 +2421,7 @@ impl TerminalScreen {
     /// Bind already acquired immutable resources to exact complete commands in `bytes`.
     /// Only trusted transport metadata may authorize imports. Unbound input follows ordinary
     /// parsing and copying. The result uses the same screen/revision fence as worker preparation.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn prepare_immutable_media_input(
         &self,
         bytes: Arc<[u8]>,
@@ -2452,7 +2461,7 @@ impl TerminalScreen {
         })
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn recorded_media_commands(&self, bytes: &[u8]) -> Vec<GraphicsCommand> {
         let mut scanner = self.graphics_scanner.clone();
         scanner.set_record_output(true);
@@ -2466,7 +2475,7 @@ impl TerminalScreen {
             .collect()
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn immutable_command_prefix(
         &self,
         bytes: &[u8],
@@ -2490,7 +2499,7 @@ impl TerminalScreen {
     ///
     /// Returns the unapplied result if it belongs to another screen or later bytes were fed first.
     /// The embedder must serialize resize/reset/policy barriers with this operation as well.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn process_prepared_media_input(
         &mut self,
         input: super::TerminalPreparedInput,
@@ -2512,7 +2521,7 @@ impl TerminalScreen {
     /// flag stays set while those pixels are still in the store, including when they have
     /// scrolled out of the viewport. That is the class of panes whose host-side image layer
     /// does not follow a widget shrink or fade.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn has_images(&self) -> bool {
         self.graphics.has_images()
     }
@@ -2629,9 +2638,10 @@ impl TerminalScreen {
     /// is intentionally a replay stream rather than a stable data format: replaying it goes through
     /// the normal VTE parser and future parser fixes naturally apply to exported state.
     ///
-    /// Non-goals: tab stops, custom scrolling regions, cursor style, exact Kitty
-    /// keyboard stack depth (the effective flags are preserved), and the current
-    /// display offset. The receiver lands on the live view.
+    /// Non-goals: cursor style, exact Kitty keyboard stack depth (the effective
+    /// flags are preserved), and the current display offset; cross-engine
+    /// restoration also need not preserve tab stops or custom scrolling regions
+    /// (Native restores both). The receiver lands on the live view.
     pub fn export_replay_bytes(&mut self) -> Vec<u8> {
         let mut bytes = Vec::new();
         let result = self.write_replay_bytes(&mut bytes);
@@ -2670,7 +2680,7 @@ impl TerminalScreen {
             let replay = self.replay_context();
             with_engine!(&self.engine, engine => {
                 replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
-                replay::write_cursor(engine, writer, replay.rows, replay.cols)?;
+                replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
                 write_modes(engine, writer)
             })
         });
@@ -2696,7 +2706,7 @@ impl TerminalScreen {
     /// Resize screen dimensions.
     ///
     pub fn resize(&mut self, rows: u16, cols: u16) {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             self.input_revision = self.input_revision.wrapping_add(1);
         }
@@ -2709,7 +2719,7 @@ impl TerminalScreen {
         self.rows = rows;
         self.cols = cols;
         // Placements follow the text through a rewrap: each anchor cell is tracked by the engine.
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         let track: Option<Vec<TrackedPoint>> = Some(
             self.graphics
                 .placement_anchors()
@@ -2721,7 +2731,7 @@ impl TerminalScreen {
                 })
                 .collect(),
         );
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let track: Option<Vec<TrackedPoint>> = None;
         let outcome = self.engine.resize(ResizeRequest {
             rows,
@@ -2747,7 +2757,7 @@ impl TerminalScreen {
             // Images follow the text instead: the engine tracked each anchor cell through the
             // rewrap, and the placement moves to wherever that cell landed. Only when the rewrap
             // actually happened - with nothing moved, the lines they are anchored to still hold.
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             if let Some(relocated) = outcome.relocated {
                 self.graphics.relocate_placements(&relocated);
             }
@@ -2780,7 +2790,7 @@ impl TerminalScreen {
                 && self.cache.sequence != 0
                 && self.cache.cell_generation == self.cell_generation
             {
-                #[cfg(feature = "terminal-images")]
+                #[cfg(feature = "terminal-core-images")]
                 {
                     self.cache.images = self
                         .visible_images(self.engine.display_offset(), self.engine.alt_screen())
@@ -2898,7 +2908,7 @@ impl TerminalScreen {
                 visible.push(vec![Span::new("")]);
             }
 
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             let images = self.visible_images(display_offset, mode.contains(ModeFlags::ALT_SCREEN));
 
             let mut text = String::with_capacity(visible.len() * (usize::from(cols) + 1));
@@ -2930,7 +2940,7 @@ impl TerminalScreen {
                 history_epoch: self.history_epoch,
                 mouse_mode: self.mouse_mode,
                 key_modes: key_modes_from_modes(mode, self.engine.modify_other_keys()),
-                #[cfg(feature = "terminal-images")]
+                #[cfg(feature = "terminal-core-images")]
                 images: images.into(),
                 wrapped_rows: wrapped_rows.into(),
                 hyperlinks: hyperlinks.into(),
@@ -2982,7 +2992,7 @@ impl TerminalScreen {
 
     /// Visible images covering `rows + extra_top + extra_bottom` starting `extra_top` rows above
     /// `display_offset`, with row coordinates relative to the top of the overscanned buffer.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn visible_images_overscan(
         &self,
         display_offset: usize,
@@ -3098,13 +3108,13 @@ impl TerminalScreen {
                     .blinking(style.blinking)
             });
 
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         let images = self.capture_images(
             display_offset,
             modes.contains(ModeFlags::ALT_SCREEN),
             &mut cells,
         );
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let images = Vec::new();
 
         CapturedFrame {
@@ -3128,7 +3138,7 @@ impl TerminalScreen {
     /// Each placement is cropped to the viewport the way the renderer crops it, so an image scrolled
     /// half out of view keeps its scale. Where a later image overlaps an earlier one, the earlier one
     /// is marked hidden in those cells.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     fn capture_images(
         &self,
         display_offset: usize,
@@ -3530,7 +3540,7 @@ impl TerminalScreen {
 
     /// Clear parser state and screen.
     pub fn reset(&mut self) {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             self.input_revision = self.input_revision.wrapping_add(1);
         }
@@ -3558,7 +3568,7 @@ impl TerminalScreen {
         self.alt_screen = false;
         // Images, unlike semantic state, are screen contents: a hard reset clears them with the
         // grid they were drawn on.
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             self.release_output_frame();
             self.replacement_run.clear();
@@ -3598,7 +3608,7 @@ impl TerminalScreen {
     fn replay_context(&self) -> ReplayContext<'_> {
         ReplayContext {
             pointer: &self.semantic.pointer,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             graphics: &self.graphics,
             rows: self.rows,
             cols: self.cols,
@@ -3609,13 +3619,14 @@ impl TerminalScreen {
     fn write_primary_replay<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
         let replay = ReplayContext {
             pointer: &self.semantic.pointer,
-            #[cfg(feature = "terminal-images")]
+            #[cfg(feature = "terminal-core-images")]
             graphics: &self.graphics,
             rows: self.rows,
             cols: self.cols,
         };
+        let visible = !self.engine.alt_screen();
         with_engine!(&mut self.engine, engine => {
-            engine.with_primary_screen(|engine| replay.write_primary_replay(engine, writer))
+            engine.with_primary_screen(|engine| replay.write_primary_replay(engine, writer, visible))
         })
     }
 }
@@ -3623,7 +3634,7 @@ impl TerminalScreen {
 /// What a replay needs from the screen besides the engine.
 struct ReplayContext<'a> {
     pointer: &'a super::pointer::PointerState,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     graphics: &'a TerminalGraphics,
     rows: u16,
     cols: u16,
@@ -3634,6 +3645,7 @@ impl ReplayContext<'_> {
         &self,
         engine: &E,
         writer: &mut W,
+        visible: bool,
     ) -> io::Result<()> {
         writer.write_all(b"\x1bc")?;
         // RIS clears both pointer stacks. Seed the inactive stack before restoring primary
@@ -3641,17 +3653,10 @@ impl ReplayContext<'_> {
         writer.write_all(b"\x1b[?1049h")?;
         self.pointer.write_stack(writer, true)?;
         writer.write_all(b"\x1b[?1049l")?;
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         self.graphics.write_replay_transmissions(writer)?;
-        // RIS restored the configured default. Apply the child's mode before either
-        // grid is painted, since it determines how many columns each glyph occupies.
-        if let Some((reset, active)) = engine.replay_grapheme_modes()
-            && reset != active
-        {
-            replay::write_dec_mode(writer, 2027, active)?;
-        }
         self.write_active_grid_repaint(engine, writer, true, Some(false))?;
-        replay::write_cursor(engine, writer, self.rows, self.cols)?;
+        replay::write_cursor(engine, writer, self.rows, self.cols, visible)?;
         write_title(engine, writer)?;
         self.pointer.write_stack(writer, false)?;
         write_modes(engine, writer)
@@ -3666,7 +3671,7 @@ impl ReplayContext<'_> {
         include_scrollback: bool,
         graphics_screen: Option<bool>,
     ) -> io::Result<()> {
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         let before_line = |writer: &mut W, absolute_line: usize, pending_wrap: bool| {
             let Some(alt_screen) = graphics_screen else {
                 return Ok(());
@@ -3684,7 +3689,7 @@ impl ReplayContext<'_> {
             self.graphics
                 .write_replay_placements(writer, absolute_line, alt_screen)
         };
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let before_line = {
             let _ = graphics_screen;
             |_: &mut W, _: usize, _: bool| Ok(())
@@ -4045,6 +4050,10 @@ fn renderable_content_lines<E: TerminalEngine>(
     wrapped_rows: &mut [bool],
 ) -> ViewportContent {
     let mut cell_layout_rows = vec![false; lines.len()];
+    // Keep the handle alive while comparing URI addresses. An OSC 8 link
+    // can cover thousands of cells across several rows. Compare the bytes
+    // only when the engine changes allocations, even within a single span.
+    let mut last_link: Option<E::Link> = None;
     let mut hyperlinks: Vec<TerminalHyperlink> = Vec::new();
     let mut underlines: Vec<TerminalUnderline> = Vec::new();
     let mut run_text = String::with_capacity(usize::from(cols));
@@ -4078,15 +4087,20 @@ fn renderable_content_lines<E: TerminalEngine>(
         let mut col = 0;
         while let Some(cell) = cells.get(col) {
             if let Some(link) = cell.hyperlink() {
-                if let Some(previous) = hyperlinks.last_mut()
-                    && previous.row == row
-                    && previous.end_col == col
-                    && previous.uri.as_ref() == link.uri()
-                {
-                    previous.end_col = col + 1;
+                let same = last_link.as_ref().is_some_and(|last| {
+                    std::ptr::eq(last.uri(), link.uri()) || last.uri() == link.uri()
+                });
+                if same && let Some(previous) = hyperlinks.last_mut() {
+                    if previous.row == row && previous.end_col == col {
+                        previous.end_col = col + 1;
+                    } else {
+                        let uri = previous.uri.clone();
+                        hyperlinks.push(TerminalHyperlink::new(uri, row, col..col + 1));
+                    }
                 } else {
                     hyperlinks.push(TerminalHyperlink::new(link.uri(), row, col..col + 1));
                 }
+                last_link = Some(link);
             }
             col += 1;
             let attrs = cell.attrs();
@@ -4160,7 +4174,7 @@ fn collect_underlines<'a, C: CellRead + 'a>(
     for (col, cell) in cells.enumerate() {
         let attrs = cell.attrs();
         // An image placeholder's underline color names a placement.
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         if cell.ch() == PLACEHOLDER {
             continue;
         }
@@ -4202,7 +4216,7 @@ fn push_cell_text(out: &mut String, cell: &impl CellRead, attrs: CellAttrs) {
     // An image placeholder is not text: it names a picture the renderer paints over these cells.
     // Passing it through would put a tofu box under every image, and would put the character into
     // anything that reads the snapshot - a search, a copy, an exported log.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     if ch == PLACEHOLDER {
         out.push(' ');
         return;
@@ -4309,7 +4323,7 @@ fn display_columns_text(row: &impl RowRead, start_col: usize, end_col: usize) ->
 ///
 /// The protocol puts the id in the colour so a row of placeholders needs one escape sequence
 /// rather than one per cell. A cell with no explicit foreground names no image.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn placeholder_id(cell: &impl CellRead) -> Option<u32> {
     match cell.fg() {
         CellColor::Rgb(r, g, b) => Some((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)),
@@ -4319,7 +4333,7 @@ fn placeholder_id(cell: &impl CellRead) -> Option<u32> {
 }
 
 /// Push the viewport's placeholder cells, left to right and top to bottom.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn push_placeholder_cells<E: TerminalEngine>(
     engine: &E,
     display_offset: usize,
@@ -4559,7 +4573,7 @@ fn capture_underline(attrs: CellAttrs) -> Option<UnderlineStyle> {
     .find_map(|(attr, style)| attrs.contains(attr).then_some(style))
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn mask_capture_image(
     image: &mut crate::capture::CapturedImage,
     cells: &[CapturedCell],
@@ -4583,7 +4597,7 @@ fn mask_capture_image(
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn hide_covered_capture_cells(
     earlier: &mut [crate::capture::CapturedImage],
     image: &crate::capture::CapturedImage,
@@ -4701,6 +4715,7 @@ fn default_ansi_palette() -> [UiColor; 16] {
 mod tests {
     use super::*;
     // These tests inspect the Alacritty engine's grid directly.
+    #[cfg(feature = "terminal")]
     use alacritty_terminal::index::{Column, Line};
 
     /// `RIS` replaces the grid the marks were recorded on, including the live screen, so marks
@@ -5230,6 +5245,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "terminal")]
     fn single_column_handles_wide_input_and_reflows_the_hidden_primary_screen() {
         let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 4, 1, 10);
         // U+17D8 has width three, while 中 has width two.
@@ -5427,6 +5443,10 @@ mod tests {
                 TerminalHyperlink::new("https://example.com/docs", 1, 0..2),
             ]
         );
+        assert!(std::sync::Arc::ptr_eq(
+            &snapshot.hyperlinks[0].uri,
+            &snapshot.hyperlinks[1].uri,
+        ));
         assert!(snapshot.hyperlinks[0].contains(0, 5));
         assert!(!snapshot.hyperlinks[0].contains(1, 0));
     }
@@ -6320,8 +6340,9 @@ mod tests {
         let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
         // Secondary device attributes identify the emulator.
         let identity = match default_engine() {
+            #[cfg(feature = "terminal")]
             TerminalEngineKind::Alacritty => "\x1b[>0;",
-            #[cfg(feature = "terminal-native")]
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
             TerminalEngineKind::Native => "\x1b[>0;",
             #[cfg(feature = "terminal-ghostty")]
             TerminalEngineKind::Ghostty => "\x1b[>1;",
@@ -6633,23 +6654,27 @@ mod tests {
         screen.process_bytes(b"\x1b[?1049halt \x1b[32mscreen\x1b[2;4H");
         let _ = screen.take_damage();
         // Alacritty keeps a selection in the emulator that the swap must preserve too.
-        let alacritty = matches!(screen.engine, Engine::Alacritty(_));
-        let mut selection = alacritty_terminal::selection::Selection::new(
-            alacritty_terminal::selection::SelectionType::Simple,
-            alacritty_terminal::index::Point::new(Line(0), Column(0)),
-            alacritty_terminal::index::Side::Left,
-        );
-        selection.update(
-            alacritty_terminal::index::Point::new(Line(0), Column(2)),
-            alacritty_terminal::index::Side::Right,
-        );
-        if alacritty {
-            screen.engine.alacritty_mut().term.selection = Some(selection.clone());
-        }
-        let expected = screen.export_replay_bytes();
-        let selection_kept = |screen: &TerminalScreen| {
-            !alacritty || screen.engine.alacritty().term.selection == Some(selection.clone())
+        #[cfg(feature = "terminal")]
+        let selection_kept = {
+            let alacritty = matches!(screen.engine, Engine::Alacritty(_));
+            let mut selection = alacritty_terminal::selection::Selection::new(
+                alacritty_terminal::selection::SelectionType::Simple,
+                alacritty_terminal::index::Point::new(Line(0), Column(0)),
+                alacritty_terminal::index::Side::Left,
+            );
+            selection.update(
+                alacritty_terminal::index::Point::new(Line(0), Column(2)),
+                alacritty_terminal::index::Side::Right,
+            );
+            if alacritty {
+                screen.engine.alacritty_mut().term.selection = Some(selection.clone());
+            }
+            move |screen: &TerminalScreen| {
+                !alacritty || screen.engine.alacritty().term.selection == Some(selection.clone())
+            }
         };
+        let expected = screen.export_replay_bytes();
+        #[cfg(feature = "terminal")]
         assert!(selection_kept(&screen));
         std::assert_matches!(screen.take_damage(), TerminalDamage::None);
         let before = screen.render_snapshot();
@@ -6665,9 +6690,11 @@ mod tests {
             assert_eq!(after.color_lines, before.color_lines);
             assert_eq!(after.cursor_row, before.cursor_row);
             assert_eq!(after.cursor_col, before.cursor_col);
+            #[cfg(feature = "terminal")]
             assert!(selection_kept(&screen));
             std::assert_matches!(screen.take_damage(), TerminalDamage::None);
             assert_eq!(screen.export_replay_bytes(), expected);
+            #[cfg(feature = "terminal")]
             assert!(selection_kept(&screen));
             std::assert_matches!(screen.take_damage(), TerminalDamage::None);
         }
@@ -7096,7 +7123,7 @@ mod tests {
         assert_eq!(screen.export_text(0, total), "\nwide 漢e\u{301}\n\n X\n");
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn streaming_text_lines_match_owned_exports_for_image_placeholders() {
         let mut screen = TerminalScreen::new(1, 8, 0);
@@ -7353,11 +7380,10 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     mod images {
         use super::*;
         use crate::widgets::terminal::graphics::TerminalImageCrop;
-        use alacritty_terminal::grid::Dimensions;
         use base64::Engine as _;
         use base64::engine::general_purpose::STANDARD as BASE64;
 
@@ -7992,28 +8018,25 @@ mod tests {
             }
         }
 
-        #[cfg(feature = "terminal-native")]
-        #[test]
-        fn native_primary_reflow_keeps_surviving_alternate_images() {
-            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 6, 8, 10);
-            screen.set_cell_size(TerminalCellSize::new(10, 20));
-            screen.process_bytes(b"XXXXXXXXXXXXXX\r\nab");
-            screen.process_bytes(&place(10, 20, "i=1,C=1"));
-            screen.process_bytes(b"\x1b[?1049h\x1b[3;4H");
-            screen.process_bytes(&place(10, 20, "i=2,C=1"));
-            screen.process_bytes(b"\x1b[4;7H");
-            screen.process_bytes(&place(10, 20, "i=3,C=1"));
-
-            // The alternate grid scrolls one row to keep the cursor visible and
-            // clips column 7. The hidden primary line rewraps to three rows.
-            screen.resize(3, 5);
-            assert_eq!(image_cells(&mut screen), vec![(1, 3)]);
-            screen.resize(6, 8);
-            assert_eq!(image_cells(&mut screen), vec![(1, 3)]);
-
-            screen.process_bytes(b"\x1b[?1049l");
-            let row = row_of(&mut screen, "ab");
-            assert_eq!(image_cells(&mut screen), vec![(row, 2)]);
+        fn assert_no_anchor_marks(screen: &mut TerminalScreen) {
+            assert!(!screen.snapshot().contains('\u{FDD0}'));
+            #[cfg(feature = "terminal")]
+            #[allow(irrefutable_let_patterns)]
+            // Alacritty may be the only compiled engine.
+            if let Engine::Alacritty(engine) = &screen.engine {
+                use alacritty_terminal::grid::Dimensions;
+                let grid = engine.term.grid();
+                for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+                    for column in 0..grid.columns() {
+                        assert!(
+                            grid[Line(line)][Column(column)]
+                                .zerowidth()
+                                .is_none_or(<[char]>::is_empty),
+                            "a mark survived at {line},{column}"
+                        );
+                    }
+                }
+            }
         }
 
         /// The marks that carry anchors through a rewrap are bookkeeping, never content.
@@ -8023,22 +8046,7 @@ mod tests {
             screen.resize(8, 40);
             screen.resize(8, 20);
 
-            // The marks are Alacritty's reflow mechanism; Ghostty tracks grid references.
-            if !matches!(screen.engine, Engine::Alacritty(_)) {
-                return;
-            }
-            let grid = screen.engine.alacritty().term.grid();
-            for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-                for column in 0..grid.columns() {
-                    assert!(
-                        grid[Line(line)][Column(column)]
-                            .zerowidth()
-                            .is_none_or(<[char]>::is_empty),
-                        "a mark survived at {line},{column}"
-                    );
-                }
-            }
-            assert!(!screen.snapshot().contains('\u{FDD0}'));
+            assert_no_anchor_marks(&mut screen);
         }
 
         /// A height-only resize rewraps nothing, so it must not mark anything either: a mark left
@@ -8052,21 +8060,7 @@ mod tests {
             screen.resize(12, 40);
             screen.resize(12, 20);
 
-            // The marks are Alacritty's reflow mechanism; Ghostty tracks grid references.
-            if !matches!(screen.engine, Engine::Alacritty(_)) {
-                return;
-            }
-            let grid = screen.engine.alacritty().term.grid();
-            for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-                for column in 0..grid.columns() {
-                    assert!(
-                        grid[Line(line)][Column(column)]
-                            .zerowidth()
-                            .is_none_or(<[char]>::is_empty),
-                        "a mark survived at {line},{column}"
-                    );
-                }
-            }
+            assert_no_anchor_marks(&mut screen);
             let row = row_of(&mut screen, "ab");
             assert_eq!(image_cells(&mut screen), vec![(row, 2)]);
         }
@@ -8227,5 +8221,11 @@ mod tests {
     }
 }
 
-#[cfg(all(test, any(feature = "terminal-ghostty", feature = "terminal-native")))]
+#[cfg(all(
+    test,
+    any(
+        feature = "terminal-ghostty",
+        any(feature = "terminal-rust", not(feature = "terminal"))
+    )
+))]
 mod graphemes;

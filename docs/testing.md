@@ -991,6 +991,19 @@ Use `scripts/capture-terminal-corpus --check` for stream size and privacy checks
 also run by `./scripts/check-format`. Recording new program streams requires the
 programs named by the capture script and must be reviewed before blessing.
 
+See [Native terminal readiness](native-terminal-readiness.md) for the malformed-input
+sweep, comparison rules and proposed criteria for a change of default.
+
+Run `cargo test --lib --features terminal-rust,terminal-core-images widgets::terminal::pty::native_tests`
+to exercise a real shell, key input, paste, resize and exit. The reconnect case
+keeps the PTY server running between two separate client processes on a private
+loopback port. A fresh client restores detached output from replay, verifies
+Kitty image pixels and placement, and continues typing into the same shell.
+On Unix the image travels through the shell's PTY. On Windows the test feeds
+the graphics command directly to the server's VT parser because ConPTY can
+translate the shell's output. This covers Windows image replay across the
+connection without assuming transparent graphics passthrough from PowerShell.
+
 With `terminal-native`, `terminal_corpus_native` compares the Rust engine with the
 Alacritty goldens and checks seeded splits. Use
 `TUI_LIPAN_TEST_ENGINE=native cargo test --all-features --lib` to run the library

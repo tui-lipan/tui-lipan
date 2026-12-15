@@ -1936,7 +1936,7 @@ fn planning_the_same_refresh_twice_agrees() {
     );
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn an_unchanged_image_pane_survives_an_unrelated_terminal_update() {
     let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
@@ -1993,7 +1993,7 @@ fn an_unchanged_image_pane_survives_an_unrelated_terminal_update() {
     );
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn incremental_host_scroll_with_terminal_images_requires_a_full_paint() {
     let mut harness = build(PaneCfg::new(), SETUP);
@@ -2038,7 +2038,7 @@ fn incremental_host_scroll_with_terminal_images_requires_a_full_paint() {
 /// The scroll fast path ends a cursorless frame with the hidden cursor on a fixed cell, not after
 /// the last cell it sent. Kitty's cursor trail follows even a hidden cursor, so a cursor left
 /// where each scroll's writes ended would trail across the screen on every scroll.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
     // The child hides its cursor, so no caret is requested and none was ever shown.
@@ -2088,7 +2088,7 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
     );
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn composed_terminal_images_reach_the_host_in_partial_frames() {
     use base64::Engine as _;
@@ -2162,7 +2162,7 @@ fn composed_terminal_images_reach_the_host_in_partial_frames() {
     );
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn per_cell_crops_of_one_source_share_a_single_upload() {
     use base64::Engine as _;
@@ -2251,7 +2251,7 @@ fn per_cell_crops_of_one_source_share_a_single_upload() {
     );
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_lone_crop_uploads_its_whole_source_only_when_the_source_is_small() {
     use base64::Engine as _;
@@ -2297,7 +2297,7 @@ fn a_lone_crop_uploads_its_whole_source_only_when_the_source_is_small() {
     assert_eq!(upload_size((28, 32), (14, 32)), (28, 32));
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn ordinary_overlays_cover_image_pixels_without_covering_the_anchor() {
     for mode in (0..=14).chain([23]) {
@@ -2307,7 +2307,7 @@ fn ordinary_overlays_cover_image_pixels_without_covering_the_anchor() {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn crossfading_borders_match_visible_cells_at_zero_low_and_high_opacity() {
     for mode in [15, 16, 17, 18, 21] {
@@ -2317,7 +2317,7 @@ fn crossfading_borders_match_visible_cells_at_zero_low_and_high_opacity() {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn portal_border_declared_before_main_terminal_still_clips_its_native_picture() {
     for stacked in [false, true] {
@@ -2325,7 +2325,7 @@ fn portal_border_declared_before_main_terminal_still_clips_its_native_picture() 
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn main_frame_declared_after_portal_terminal_does_not_clip_its_native_picture() {
     for stacked in [false, true] {
@@ -2333,7 +2333,7 @@ fn main_frame_declared_after_portal_terminal_does_not_clip_its_native_picture() 
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
     use base64::Engine as _;
     let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
@@ -2466,7 +2466,7 @@ fn assert_ordinary_overlay_image_coverage(image_overlay: u8, stacked: bool) {
 }
 
 /// Native placements of a picture at the origin on 10x20 cells must leave `cells` uncovered.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn assert_native_regions_miss(output: &str, cells: crate::render::layout::Rect) {
     let covered = crate::render::layout::Rect::new(
         cells.x * 10,
@@ -2495,7 +2495,7 @@ fn assert_native_regions_miss(output: &str, cells: crate::render::layout::Rect) 
 
 /// A modal's rows, list and input all paint inside the cells its surface already hides, so a video
 /// under one keeps its native placements.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn an_opaque_modal_leaves_the_picture_around_it_native() {
     use base64::Engine as _;
@@ -2535,7 +2535,7 @@ fn an_opaque_modal_leaves_the_picture_around_it_native() {
 
 /// A move carries its inherited clip along, so text can paint outside the stack holding it. A row
 /// batched across those cells would lose its picture or cover the text.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn moved_overlay_text_is_uncertain_where_it_paints() {
     let mut harness = build(
@@ -2579,19 +2579,19 @@ fn moved_overlay_text_is_uncertain_where_it_paints() {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn transparent_modal_text_reaches_the_host_above_positive_z_images() {
     assert_transparent_modal_text_above_positive_z_images(false);
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn transparent_modal_ignores_translation_above_its_portal_root() {
     assert_transparent_modal_text_above_positive_z_images(true);
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn assert_transparent_modal_text_above_positive_z_images(translated: bool) {
     use base64::Engine as _;
     // Measured cells allow native forwarding; unmeasured cells force the composed reference.
@@ -2669,7 +2669,7 @@ fn assert_transparent_modal_text_above_positive_z_images(translated: bool) {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn terminal_inside_declarative_portal_emits_native_placements() {
     use base64::Engine as _;
@@ -2710,7 +2710,7 @@ fn terminal_inside_declarative_portal_emits_native_placements() {
     );
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn parser_queries_do_not_write_a_terminal_paint_frame() {
     let mut harness = build(PaneCfg::new(), b"stable");
@@ -2731,7 +2731,7 @@ fn parser_queries_do_not_write_a_terminal_paint_frame() {
     assert_eq!(terminal.backend().test_output().len(), initial);
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn graphics_only_updates_use_committed_plan_without_repainting_cells() {
     let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
@@ -2767,7 +2767,7 @@ fn graphics_only_updates_use_committed_plan_without_repainting_cells() {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn graphics_plan_rejects_changed_host_geometry_and_layout() {
     let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
@@ -2801,7 +2801,7 @@ fn graphics_plan_rejects_changed_host_geometry_and_layout() {
     );
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn presentation_tokens_follow_successful_host_frames_and_ignore_failed_updates() {
     let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
@@ -2883,7 +2883,7 @@ fn a_lost_output_frame_resends_unchanged_cells() {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn metadata_modes_and_unchanged_graphics_do_not_write_or_present_frames() {
     let _host = crate::backend::image_support::test_kitty_host((10, 20), true);
@@ -2920,13 +2920,13 @@ fn metadata_modes_and_unchanged_graphics_do_not_write_or_present_frames() {
     assert_eq!(terminal.backend().test_output().len(), start);
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone, Debug)]
 struct ImageMaskProbe {
     columns: std::sync::Arc<std::sync::atomic::AtomicU16>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl crate::style::CellEffect for ImageMaskProbe {
     fn apply(&self, cell: &mut crate::style::EffectCell, ctx: &crate::style::EffectContext) {
         if ctx.x - ctx.bounds.x >= self.columns.load(std::sync::atomic::Ordering::Relaxed) as i16 {
@@ -2953,13 +2953,13 @@ impl crate::style::CellEffect for ImageMaskProbe {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone)]
 struct DimmedImagePane {
     screen: Rc<RefCell<TerminalScreen>>,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl Component for DimmedImagePane {
     type Properties = ();
     type State = ();
@@ -2981,7 +2981,7 @@ impl Component for DimmedImagePane {
 }
 
 /// Dims a terminal showing `setup`, returning what it paints and what the host receives.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn paint_dimmed_terminal(setup: String) -> (Buffer, String) {
     let bounds = Rect {
         x: 0,
@@ -3017,7 +3017,7 @@ fn paint_dimmed_terminal(setup: String) -> (Buffer, String) {
     (rendered, String::from_utf8_lossy(&output).into_owned())
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn assert_text_survives_as_a_placement(
     rendered: &Buffer,
     output: &str,
@@ -3045,7 +3045,7 @@ fn assert_text_survives_as_a_placement(
 /// A picture that is not a whole number of cells is composed into fixed tiles, which reach well
 /// past it. Drawn as Unicode placeholders, every tile replaced its cells and erased the text around
 /// the picture, wherever the tile was transparent.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_dimmed_unaligned_image_leaves_the_text_around_it() {
     use base64::Engine as _;
@@ -3062,7 +3062,7 @@ fn a_dimmed_unaligned_image_leaves_the_text_around_it() {
 
 /// A picture exactly on the cell grid skips the tiles, but a placeholder would still replace the
 /// text inside its rectangle, where its transparent pixels should leave that text showing.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_dimmed_cell_aligned_image_leaves_the_text_under_its_transparent_pixels() {
     use base64::Engine as _;
@@ -3074,14 +3074,14 @@ fn a_dimmed_cell_aligned_image_leaves_the_text_under_its_transparent_pixels() {
     assert_text_survives_as_a_placement(&rendered, &output, "inside", (1, 6));
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone)]
 struct MaskedImagePane {
     screen: Rc<RefCell<TerminalScreen>>,
     effect: ImageMaskProbe,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl Component for MaskedImagePane {
     type Properties = ();
     type State = ();
@@ -3102,7 +3102,7 @@ impl Component for MaskedImagePane {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_cell_effect_removes_native_picture_fragments_on_paint_only_frames() {
     use base64::Engine as _;
@@ -3198,14 +3198,14 @@ fn a_cell_effect_removes_native_picture_fragments_on_paint_only_frames() {
 }
 
 /// A masked picture above a status row that lies outside the effect.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone)]
 struct MaskedImageWithStatus {
     screen: Rc<RefCell<TerminalScreen>>,
     effect: ImageMaskProbe,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl Component for MaskedImageWithStatus {
     type Properties = ();
     type State = ();
@@ -3249,7 +3249,7 @@ impl Component for MaskedImageWithStatus {
 /// ticking beside a closing pane, still lays out the whole committed native scene of the terminal
 /// inside it. Cutting the effect's mask to the damaged region left the rest of that picture without
 /// holes, so every such paint put it back on the host for one frame while the effect hid it.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
     use base64::Engine as _;
@@ -3331,7 +3331,7 @@ fn a_partial_paint_elsewhere_keeps_an_effect_hiding_native_picture_fragments() {
 /// it, full draws paint it frame by frame as it moves, terminal output during it takes the full
 /// draw instead of a row patch, a capture shows what the host shows, a solid smear hides the host
 /// caret while it draws its own, and the frame after it settles puts every cell and the caret back.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
     use crate::app::interaction_state::{DirtyLevel, DirtyTracker};
@@ -3559,7 +3559,7 @@ fn a_skipped_cursor_trail_draws_nothing_for_the_next_move_only() {
 /// Video streamed as anonymous frames, the way mpv's `--vo=kitty` sends it, stacks every frame
 /// over the last at the same cell. Only the newest can show, so it reaches a Kitty host natively,
 /// as one placement, instead of the whole stack being composed into tiles for every frame.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn stacked_video_frames_reach_the_host_natively() {
     use base64::Engine as _;
@@ -3604,7 +3604,7 @@ fn stacked_video_frames_reach_the_host_natively() {
 
 /// After the first paint, each new video frame is a graphics-only update. It stacks on the frames
 /// before it, and still reaches the host as one native placement without repainting cells.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_new_video_frame_presents_natively_without_a_repaint() {
     use base64::Engine as _;
@@ -3910,7 +3910,7 @@ fn partial_paints_keep_what_a_terminal_is_not_sent() {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn an_incremental_scroll_moves_what_a_terminal_is_not_sent() {
     let mut harness = build(
@@ -4010,7 +4010,7 @@ fn a_frame_waits_for_the_host_to_show_it() {
 
 /// A partial paint for a host that draws images leaves the scene a complete one would, or asks for
 /// one when it cannot.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[test]
 fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
     use crate::host::PixelSize;

@@ -15,6 +15,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+#[cfg(all(test, feature = "terminal-rust", any(unix, windows)))]
+mod native_tests;
 #[cfg(all(windows, test))]
 mod windows_tests;
 
@@ -31,7 +33,7 @@ const INITIAL_READ_BUFFER_SIZE: usize = PTY_READ_BUFFER_SIZE;
 #[cfg(not(unix))]
 const INITIAL_READ_BUFFER_SIZE: usize = super::read_gate::MAXIMUM_CREDIT;
 
-/// Reads closer together than this mean the child is flooding the PTY.
+/// Consecutive short reads this close together suggest a flood unless input intervened.
 #[cfg(unix)]
 const FLOOD_WINDOW: Duration = Duration::from_millis(1);
 /// A read shorter than this in a flood means output is trickling in a few lines at a time. Output
@@ -44,6 +46,63 @@ const FLOOD_SHORT_READ: usize = 1024;
 /// takes to fill the PTY's buffer, so the writer never stalls on it.
 #[cfg(unix)]
 const FLOOD_PAUSE: Duration = Duration::from_micros(250);
+
+/// A raw write may combine several keys. Limit the hint to a small input burst
+/// so a large paste or an escape-prefixed terminal reply won't suppress batching.
+#[cfg(unix)]
+const KEY_BURST: usize = 16;
+/// Allow up to one four-byte Unicode scalar in reply to each input byte.
+#[cfg(unix)]
+const MAX_ECHO: usize = KEY_BURST * 4;
+
+#[cfg(unix)]
+#[derive(Default)]
+struct PendingInput(AtomicUsize);
+
+#[cfg(unix)]
+impl PendingInput {
+    fn before_write(&self, bytes: &[u8]) {
+        if bytes.len() == 1 || (2..=KEY_BURST).contains(&bytes.len()) && bytes[0] != 0x1b {
+            // Publish before writing since the line discipline can echo immediately.
+            self.0
+                .update(Ordering::Relaxed, Ordering::Relaxed, |pending| {
+                    (pending + bytes.len() * 4).min(MAX_ECHO)
+                });
+        }
+    }
+}
+
+/// Several key writes can precede one read, and their echoes can span several
+/// reads. Allow a small response across those reads, bounded even if the child
+/// sends unrelated output instead. A quiet spell ends the burst.
+#[cfg(unix)]
+#[derive(Default)]
+struct ReadBatching {
+    last_short_read: Option<std::time::Instant>,
+    echo_remaining: usize,
+}
+
+#[cfg(unix)]
+impl ReadBatching {
+    fn should_batch(&mut self, input: &PendingInput, now: std::time::Instant) -> bool {
+        let rapid = self
+            .last_short_read
+            .is_some_and(|at| now.duration_since(at) < FLOOD_WINDOW);
+        if !rapid {
+            self.echo_remaining = 0;
+        }
+        let pending = input.0.swap(0, Ordering::Relaxed);
+        self.echo_remaining = (self.echo_remaining + pending).min(MAX_ECHO);
+        rapid && self.echo_remaining == 0
+    }
+
+    fn observe(&mut self, short_read: Option<std::time::Instant>, delivered: usize) {
+        // The first read detects a flood. Further reads drained under the same
+        // credit also count against the echo allowance.
+        self.last_short_read = short_read;
+        self.echo_remaining = self.echo_remaining.saturating_sub(delivered);
+    }
+}
 
 /// PTY launch error.
 #[derive(thiserror::Error, Debug)]
@@ -169,7 +228,7 @@ impl TerminalPtyConfig {
     /// Report `cell` as the host's cell size in the PTY's `TIOCGWINSZ` pixel fields.
     ///
     /// A program that draws pictures reads those fields to learn how many pixels a cell is worth.
-    /// Pass [`host_cell_size`](crate::host_cell_size), and give the same value to
+    /// Pass `host_cell_size` (with `terminal-images`), and give the same value to
     /// [`TerminalScreen::set_cell_size`](super::TerminalScreen::set_cell_size) so both ends agree.
     pub fn cell_size(mut self, cell: TerminalCellSize) -> Self {
         self.cell = cell;
@@ -443,6 +502,8 @@ struct TerminalPtyInner {
     /// Orders `Exited` behind the child's final output; see [`ExitSync`].
     exit: ExitSync,
     read_gate: TerminalReadGate,
+    #[cfg(unix)]
+    pending_input: PendingInput,
     active: AtomicBool,
     /// Interrupts the reader's wait for output when it has something else to do.
     reader_wake: ReaderWake,
@@ -573,6 +634,8 @@ impl TerminalPty {
             reader_thread: Mutex::new(None),
             exit: ExitSync::default(),
             read_gate: TerminalReadGate::default(),
+            #[cfg(unix)]
+            pending_input: PendingInput::default(),
             active: AtomicBool::new(true),
             reader_wake: ReaderWake::new(),
             kill_on_drop: AtomicBool::new(true),
@@ -593,10 +656,8 @@ impl TerminalPty {
                 // Whether the loop ended because the stream itself ended, as opposed to the PTY
                 // being deactivated under it. Only the former proves there is nothing left to read.
                 let mut stream_ended = false;
-                // When the last read returned output, and whether it was short, to tell a flood
-                // of trickling lines from occasional output or output in large reads.
                 #[cfg(unix)]
-                let mut last_output: Option<(std::time::Instant, bool)> = None;
+                let mut batching = ReadBatching::default();
                 loop {
                     if !thread_inner.active.load(Ordering::Acquire) {
                         break;
@@ -620,8 +681,8 @@ impl TerminalPty {
                         PtyReadiness::Stop => break,
                     }
                     #[cfg(unix)]
-                    let flooding =
-                        last_output.is_some_and(|(at, short)| short && at.elapsed() < FLOOD_WINDOW);
+                    let flooding = batching
+                        .should_batch(&thread_inner.pending_input, std::time::Instant::now());
                     #[cfg(unix)]
                     if flooding {
                         std::thread::sleep(FLOOD_PAUSE);
@@ -646,14 +707,14 @@ impl TerminalPty {
                                 break;
                             }
                             #[cfg(unix)]
-                            {
-                                last_output =
-                                    Some((std::time::Instant::now(), read < FLOOD_SHORT_READ));
-                            }
+                            let short_read =
+                                (read < FLOOD_SHORT_READ).then(std::time::Instant::now);
                             let mut output = buffer[..read].to_vec();
                             if budget.drain {
                                 drain_pending(&mut reader, &mut buffer, &mut output, budget.bytes);
                             }
+                            #[cfg(unix)]
+                            batching.observe(short_read, output.len());
                             thread_inner.exit.deliver(output.len(), || {
                                 on_event(TerminalPtyEvent::Output(output.into()));
                             });
@@ -792,6 +853,8 @@ impl TerminalPty {
         let writer = writer
             .as_mut()
             .ok_or_else(|| std::io::Error::other("pty writer unavailable"))?;
+        #[cfg(unix)]
+        self.inner.pending_input.before_write(bytes);
         writer.write_all(bytes)?;
         writer.flush()
     }
@@ -1501,6 +1564,57 @@ mod tests {
         assert_eq!(receiver.recv_timeout(EXIT_DRAIN_GRACE / 2), Ok(7));
     }
 
+    #[test]
+    fn an_interactive_burst_can_echo_across_several_reads() {
+        let input = PendingInput::default();
+        let mut reader = ReadBatching::default();
+        let now = std::time::Instant::now();
+        reader.observe(Some(now), 1);
+        for bytes in [
+            b"".as_slice(),
+            b"\x1b[0n",
+            b"\x1b[6;18;9t",
+            b"large paste payload",
+        ] {
+            input.before_write(bytes);
+            assert!(reader.should_batch(&input, now));
+        }
+        for bytes in [b"x".as_slice(), "界".as_bytes(), "🙂".as_bytes(), b"\r"] {
+            input.before_write(bytes);
+            assert!(!reader.should_batch(&input, now));
+            reader.observe(Some(now), bytes.len() * 4);
+            assert!(reader.should_batch(&input, now));
+        }
+        for writes in [1, 8] {
+            for _ in 0..writes {
+                input.before_write(if writes == 1 { b"abcdefgh" } else { b"x" });
+            }
+            // One three-byte echo per key can arrive in any partition.
+            for read in [3, 6, 3, 3, 9] {
+                assert!(!reader.should_batch(&input, now));
+                reader.observe(Some(now), read);
+            }
+            assert!(!reader.should_batch(&input, now));
+            reader.observe(Some(now), 8);
+            assert!(reader.should_batch(&input, now));
+        }
+        // The input hint cannot exempt a sustained flood from batching.
+        for _ in 0..100 {
+            input.before_write(b"x");
+        }
+        assert!(!reader.should_batch(&input, now));
+        reader.observe(Some(now), MAX_ECHO);
+        assert!(reader.should_batch(&input, now));
+
+        input.before_write(b"x");
+        assert!(!reader.should_batch(&input, now));
+        reader.observe(Some(now), 1);
+        let later = now + FLOOD_WINDOW;
+        assert!(!reader.should_batch(&input, later));
+        reader.observe(Some(later), 1);
+        assert!(reader.should_batch(&input, later));
+    }
+
     /// The line discipline hands output to the master a line at a time, so a reader that never
     /// waits sees a few lines per read. A flood must still arrive in large reads.
     #[test]
@@ -1608,9 +1722,10 @@ mod read_gate_tests {
         if !cfg!(target_vendor = "apple") {
             gate.test_hold_limit(Duration::from_secs(30));
         }
-        pty.write(b"first\n").unwrap();
+        // Even writes short enough to signal interactive input must respect the hold.
+        pty.write(b"a\n").unwrap();
         assert!(gate.wait_for_hold(), "reader must hold the pending output");
-        pty.write(b"last\n").unwrap();
+        pty.write(b"b\n").unwrap();
         loop {
             match receiver
                 .recv_timeout(EXIT_DRAIN_GRACE + Duration::from_secs(1))

@@ -3,27 +3,27 @@
 //! Replaces the thread-local occlusion, backdrop, pending-effect, and capture-recording
 //! guards so every paint pass owns its own state and nested renders cannot interfere.
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use std::borrow::Cow;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use std::rc::Rc;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use std::sync::Arc;
 
 use crate::core::node::NodeId;
 use crate::host::PixelSize;
 use crate::render::image_target::ImageTarget;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use crate::render::image_target::TerminalTarget;
 use crate::render::renderers::image_effects::{PendingImageEffect, PendingImageLayer};
 use crate::style::Rect;
 use crate::widgets::ImageProtocol;
 
 use super::host_scene::{HostImage, Recolor, SceneRecorder};
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use super::native_patches::{NativeRegion, TerminalGraphicsPlan};
 use super::{BackdropMask, BackdropMaskLayer, ImageBackdrop, MAX_BACKDROP_LAYERS};
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use super::{CaptureImageDraw, CommittedPlans, DesiredScene, uncovered_x_spans};
 
 /// Image-related state accumulated and scoped while painting a single frame.
@@ -32,24 +32,24 @@ pub(crate) struct ImagePaintState {
     backdrops: Vec<ImageBackdrop>,
     pending_effects: Vec<PendingImageEffect>,
     pending_occlusions: Vec<(NodeId, crate::render::layout::Rect)>,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     occlusions: Vec<crate::render::layout::Rect>,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     painted_occlusions: Vec<crate::render::layout::Rect>,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     uncertain_layers: Vec<crate::render::layout::Rect>,
     placeholders_painted: bool,
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     capture_images: Option<Vec<CaptureImageDraw>>,
     /// The images of a paint for a host that draws them.
     host: Option<SceneRecorder>,
     /// The native graphics scene of a paint for a terminal.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     native: NativePaint,
 }
 
 /// Native graphics while they are painted. See [`TerminalTarget`].
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 struct NativePaint {
     scene: DesiredScene,
     committed: Option<Rc<CommittedPlans>>,
@@ -60,7 +60,7 @@ struct NativePaint {
     deferred: bool,
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 impl Default for NativePaint {
     fn default() -> Self {
         Self {
@@ -87,7 +87,7 @@ impl ImagePaintState {
                 ..Self::default()
             };
         }
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         {
             if target.captures() {
                 return Self {
@@ -113,7 +113,7 @@ impl ImagePaintState {
                 ..Self::default()
             }
         }
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         {
             let _ = (target, partial);
             Self::default()
@@ -128,7 +128,7 @@ impl ImagePaintState {
             return;
         }
         buffer.finish_graphics();
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         match self.capture_images {
             Some(drawn) => target.finish_capture(drawn),
             None => {
@@ -137,7 +137,7 @@ impl ImagePaintState {
                 }
             }
         }
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let _ = target;
     }
 
@@ -168,9 +168,9 @@ impl ImagePaintState {
                 i32::from(cells.y) * cell.height as i32,
             ),
         });
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         let holes = self.combined_occlusions();
-        #[cfg(not(feature = "terminal-images"))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let holes: [crate::render::layout::Rect; 0] = [];
         host.begin_owner(owner);
         host.record(buffer, owner, image, recolor, clip, &holes, keeps_text);
@@ -178,7 +178,7 @@ impl ImagePaintState {
     }
 
     /// Paint the images of terminal pane `owner` next.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn begin_owner(&mut self, owner: NodeId, layers: bool) {
         self.native.owner = owner;
         self.native.layers = layers;
@@ -190,7 +190,7 @@ impl ImagePaintState {
     }
 
     /// Leave the terminal pane [`Self::begin_owner`] named.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn end_owner(&mut self) {
         self.native.owner = NodeId::INVALID;
         self.native.layers = true;
@@ -198,23 +198,23 @@ impl ImagePaintState {
     }
 
     /// Whether images may be placed on the host's own layers rather than as cells.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn native_layers(&self) -> bool {
         self.native.supported && self.native.layers
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn set_uncertain_layers(&mut self, layers: Vec<crate::render::layout::Rect>) {
         self.uncertain_layers = layers;
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn uncertain_layers(&self) -> &[crate::render::layout::Rect] {
         &self.uncertain_layers
     }
 
     /// Whether this paints part of a frame in which the host shows the owner natively.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn keeps_committed_owner(&self) -> bool {
         !self.capturing_images()
             && self.partial()
@@ -225,13 +225,13 @@ impl ImagePaintState {
                 .is_some_and(|plans| plans.contains_key(&self.native.owner))
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn partial(&self) -> bool {
         !self.capturing_images() && !self.native.scene.is_full()
     }
 
     /// The plan the host shows the owner by.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn committed_plan(&self) -> Option<TerminalGraphicsPlan> {
         let plans = self.native.committed.as_ref()?;
         plans.get(&self.native.owner).cloned()
@@ -239,23 +239,23 @@ impl ImagePaintState {
 
     /// A partial paint may only replace an owner's scene when it can describe all visible regions.
     /// Otherwise leave the committed scene and its source revision intact until a complete paint.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn defer_owner(&mut self) {
         self.native.scene.remove_owner(self.native.owner);
     }
 
     /// Ask for a complete paint, which presents what this one deferred.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn request_complete_paint(&mut self) {
         self.native.deferred = true;
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn stage_plan(&mut self, plan: TerminalGraphicsPlan) {
         self.native.scene.stage_plan(self.native.owner, plan);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn stage(
         &mut self,
         source: &crate::widgets::TerminalImagePlacement,
@@ -296,7 +296,7 @@ impl ImagePaintState {
     }
 
     /// Rects that `Local` modals still to draw in this layer will cover.
-    #[cfg(all(test, feature = "terminal-images"))]
+    #[cfg(all(test, feature = "terminal-core-images"))]
     pub(crate) fn pending_occlusions(&self) -> Vec<crate::render::layout::Rect> {
         self.pending_occlusions
             .iter()
@@ -401,7 +401,7 @@ impl ImagePaintState {
     }
 
     /// Install the frame's initial occlusion list and reset painted-placeholder tracking.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn set_occlusions(&mut self, rects: Vec<crate::render::layout::Rect>) {
         self.occlusions = rects;
         self.painted_occlusions.clear();
@@ -409,13 +409,13 @@ impl ImagePaintState {
     }
 
     /// Replace active occlusions mid-frame while preserving painted-placeholder bookkeeping.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn replace_occlusions(&mut self, rects: Vec<crate::render::layout::Rect>) {
         self.occlusions = rects;
     }
 
     /// Append scoped occlusions and return the previous length for [`Self::truncate_occlusions`].
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn push_occlusions(
         &mut self,
         rects: impl IntoIterator<Item = crate::render::layout::Rect>,
@@ -426,13 +426,13 @@ impl ImagePaintState {
     }
 
     /// Restore the occlusion list to a mark returned by [`Self::push_occlusions`].
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn truncate_occlusions(&mut self, original_len: usize) {
         self.occlusions.truncate(original_len);
     }
 
     /// Active occlusions combined with any `Local` modals still to draw in this layer.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn combined_occlusions(&self) -> Cow<'_, [crate::render::layout::Rect]> {
         if self.pending_occlusions.is_empty() {
             return Cow::Borrowed(&self.occlusions);
@@ -444,7 +444,7 @@ impl ImagePaintState {
     }
 
     /// Whether every cell of `area` is covered by active or pending occlusions.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn area_fully_occluded(&self, area: crate::render::layout::Rect) -> bool {
         if area.width == 0 || area.height == 0 {
             return false;
@@ -466,7 +466,7 @@ impl ImagePaintState {
         self.placeholders_painted
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn record_painted_holes(
         &mut self,
         area: crate::render::layout::Rect,
@@ -483,17 +483,17 @@ impl ImagePaintState {
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn painted_occlusions(&self) -> &[crate::render::layout::Rect] {
         &self.painted_occlusions
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn capturing_images(&self) -> bool {
         self.capture_images.is_some()
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn push_capture_draw(
         &mut self,
         area: crate::render::layout::Rect,
@@ -513,12 +513,12 @@ impl ImagePaintState {
         })
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn capture_draw(&self, index: usize) -> Option<&CaptureImageDraw> {
         self.capture_images.as_ref()?.get(index)
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(super) fn capture_draw_mut(&mut self, index: usize) -> Option<&mut CaptureImageDraw> {
         self.capture_images.as_mut()?.get_mut(index)
     }

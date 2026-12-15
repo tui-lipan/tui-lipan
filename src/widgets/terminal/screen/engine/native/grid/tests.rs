@@ -18,7 +18,7 @@ fn archived_rows_preserve_sparse_edits_and_styles_after_the_base_is_evicted() {
     let mut grid = Grid::new(1, 20, 7);
     let mut expected = VecDeque::new();
     let first = Rc::new(Style {
-        combining: vec!['\u{301}'],
+        combining: smallvec::smallvec!['\u{301}'],
         ..Style::default()
     });
     let second = Rc::new(Style {
@@ -119,7 +119,26 @@ fn shrinking_full_history_retains_the_newest_wrapped_text() {
         grid.scroll_up(0, 1, 1, &Cell::default());
     }
     let text = |grid: &Grid, y| grid.row(y).iter().map(|c| c.c).collect::<String>();
-    assert_eq!(resize(&mut grid, 5, &[]).evicted, 4);
+    grid.offset = 4;
+    let point = TrackedPoint {
+        absolute_line: 1,
+        column: 7,
+        alt_screen: false,
+    };
+    let result = resize(
+        &mut grid,
+        5,
+        &[
+            point,
+            TrackedPoint {
+                absolute_line: 2,
+                ..point
+            },
+        ],
+    );
+    assert_eq!(result.evicted, 4);
+    assert_eq!(result.relocated, Some(vec![None, Some((1, 2))]));
+    assert_eq!(grid.offset, 4);
     assert_eq!(grid.history_size(), 4);
     assert_eq!(text(&grid, 0), "job6 ");
     assert_eq!(text(&grid, 1), " end ");
@@ -129,6 +148,27 @@ fn shrinking_full_history_retains_the_newest_wrapped_text() {
     assert_eq!(grid.history_size(), 2);
     assert_eq!(text(&grid, 0), "job6  end ");
     assert_eq!(text(&grid, 1), "job7  end ");
+}
+
+#[test]
+fn eviction_counts_include_wide_padding_above_the_retained_window() {
+    // At width five the second half of 京 crosses the split. Although
+    // the line has ten columns, it takes three rows, not two.
+    let mut grid = Grid::new(1, 10, 8);
+    for i in 0..8 {
+        let line = grid.line_mut(0);
+        for (cell, ch) in line.iter_mut().zip("abcd京 efgh".chars()) {
+            cell.c = ch;
+        }
+        line[0].c = char::from(b'A' + i);
+        line[4].flags = CellAttrs::WIDE_CHAR.bits();
+        line[5].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let result = resize(&mut grid, 5, &[]);
+    assert_eq!(result.evicted, 16);
+    assert_eq!(grid.row(0)[0].c, '京');
+    assert_eq!(grid.row(2)[0].c, 'G');
 }
 
 #[test]
@@ -167,7 +207,7 @@ fn styled_log_round_trip_keeps_spans_and_shares_split_rows() {
     let mut grid = Grid::new(1, 30, 100);
     let green = Rc::new(Style::default());
     let cyan = Rc::new(Style {
-        combining: vec!['\u{301}'],
+        combining: smallvec::smallvec!['\u{301}'],
         ..Style::default()
     });
     let mut expected = Vec::new();
@@ -241,4 +281,196 @@ fn styled_wide_glyph_moves_past_the_split_and_rejoins_without_anchors() {
     resize(&mut grid, 6, &[]);
     assert_eq!(grid.history_size(), 1);
     assert_eq!(grid.row(0).as_ref(), original.as_slice());
+}
+
+#[test]
+fn multibyte_edits_and_splits_round_trip_through_shared_rows() {
+    let mut grid = Grid::new(1, 14, 1000);
+    // One to four UTF-8 bytes, so patch edits change the byte length.
+    let marks = ['a', 'é', '✓', '𝄞'];
+    let mut expected = Vec::new();
+    for i in 0..32 {
+        let text = format!(
+            "{}{} row {i:02} {}k",
+            marks[(i + 3) % 4],
+            marks[(i / 4 + 3) % 4],
+            marks[(i / 2 + 3) % 4]
+        );
+        let line = grid.line_mut(0);
+        for (cell, c) in line.iter_mut().zip(text.chars()) {
+            cell.c = c;
+        }
+        expected.push(line.to_vec());
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let logical = |grid: &Grid| {
+        let mut lines = vec![Vec::new()];
+        for y in 0..grid.history_size() {
+            lines
+                .last_mut()
+                .unwrap()
+                .extend(grid.row(y).iter().cloned());
+            if !grid.wrapped(y) {
+                lines.push(Vec::new());
+            }
+        }
+        lines.pop();
+        for line in &mut lines {
+            line.truncate(used_columns(line));
+        }
+        lines
+    };
+    let trimmed: Vec<_> = expected
+        .iter()
+        .map(|row| row[..used_columns(row)].to_vec())
+        .collect();
+    let full = |grid: &Grid| {
+        grid.history
+            .iter()
+            .filter(|row| matches!(row.data, Content::Full(_)))
+            .count()
+    };
+
+    for cols in [5, 7, 3, 9, 4, 14] {
+        resize(&mut grid, cols, &[]);
+        assert_eq!(logical(&grid), trimmed, "{cols} columns");
+    }
+    for (y, row) in expected.iter().enumerate() {
+        assert_eq!(grid.row(y).as_ref(), row.as_slice());
+    }
+    assert!(full(&grid) <= 4, "joined rows should share bases");
+}
+
+#[test]
+fn wide_rows_sharing_a_base_keep_used_columns_when_edits_reach_a_split_edge() {
+    let mut grid = Grid::new(1, 7, 1000);
+    let mut expected = Vec::new();
+    for i in 0..30 {
+        // A blank or a letter after the glyphs ends the first narrow row.
+        let gap = if i % 3 == 1 { ' ' } else { 'x' };
+        let line = grid.line_mut(0);
+        for (cell, c) in line.iter_mut().zip(format!("京 都 {gap}{i:>2}").chars()) {
+            cell.c = c;
+        }
+        for x in [0, 2] {
+            line[x].flags = CellAttrs::WIDE_CHAR.bits();
+            line[x + 1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        }
+        expected.push(line.to_vec());
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let check = |grid: &Grid, cols: usize| {
+        let mut lines = vec![Vec::new()];
+        for y in 0..grid.history_size() {
+            let row = grid.row(y);
+            assert_eq!(
+                usize::from(grid.history[y].used),
+                used_columns(&row),
+                "{cols} columns, row {y}"
+            );
+            let keep = if grid.wrapped(y)
+                && row[cols - 1].flags == CellAttrs::LEADING_WIDE_CHAR_SPACER.bits()
+            {
+                cols - 1
+            } else {
+                cols
+            };
+            lines
+                .last_mut()
+                .unwrap()
+                .extend(row[..keep].iter().cloned());
+            if !grid.wrapped(y) {
+                lines.push(Vec::new());
+            }
+        }
+        lines.pop();
+        for line in &mut lines {
+            line.truncate(used_columns(line));
+        }
+        let trimmed: Vec<_> = expected
+            .iter()
+            .map(|row| row[..used_columns(row)].to_vec())
+            .collect();
+        assert_eq!(lines, trimmed, "{cols} columns");
+    };
+
+    for cols in [5, 3, 4, 6, 7] {
+        resize(&mut grid, cols as u16, &[]);
+        check(&grid, cols);
+    }
+    for (y, row) in expected.iter().enumerate() {
+        assert_eq!(grid.row(y).as_ref(), row.as_slice());
+    }
+    let full = grid
+        .history
+        .iter()
+        .filter(|row| matches!(row.data, Content::Full(_)))
+        .count();
+    assert!(full <= 4, "rejoined rows should share bases, {full} full");
+}
+
+#[test]
+fn dense_wide_text_needs_one_style_run_and_round_trips_at_odd_widths() {
+    let mut grid = Grid::new(1, 128, 128);
+    let style = Rc::new(Style::default());
+    let line = grid.line_mut(0);
+    for (i, pair) in line.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        pair[0].c = char::from_u32(0x4e00 + i as u32).unwrap();
+        pair[0].flags = CellAttrs::WIDE_CHAR.bits();
+        pair[1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        for cell in pair {
+            cell.style = Some(style.clone());
+        }
+    }
+    let expected = line.to_vec();
+    grid.scroll_up(0, 1, 1, &Cell::default());
+    let Content::Full(record) = &grid.history[0].data else {
+        unreachable!()
+    };
+    assert_eq!(record.runs.len(), 1);
+    for cols in [17, 5, 65, 128] {
+        resize(&mut grid, cols, &[]);
+        let mut actual = Vec::new();
+        for y in 0..grid.history_size() {
+            let row = grid.row(y);
+            let used = usize::from(grid.history[y].used);
+            if grid.wrapped(y) {
+                assert_eq!(
+                    row[used - 1].flags,
+                    CellAttrs::LEADING_WIDE_CHAR_SPACER.bits()
+                );
+            }
+            actual.extend_from_slice(&row[..used - usize::from(grid.wrapped(y))]);
+        }
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn edited_wide_cells_survive_archival_and_reflow() {
+    let mut grid = Grid::new(1, 6, 32);
+    let mut expected = Vec::new();
+    for (lead, spacer) in [
+        ('京', ' '),
+        ('京', '\t'),
+        ('京', ' '),
+        ('#', ' '),
+        ('京', '\t'),
+    ] {
+        let line = grid.line_mut(0);
+        line[0].c = lead;
+        line[0].flags = CellAttrs::WIDE_CHAR.bits();
+        line[1].c = spacer;
+        line[1].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+        line[4].c = 'x';
+        expected.push(line.to_vec());
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    resize(&mut grid, 3, &[]);
+    resize(&mut grid, 6, &[]);
+    for (y, row) in expected.iter().enumerate() {
+        assert_eq!(grid.row(y).as_ref(), row);
+        // Even a wide ASCII base (e.g. a keycap) needs spacer semantics.
+        assert!(!grid.push_saved_text(y, &mut String::new(), true));
+    }
 }

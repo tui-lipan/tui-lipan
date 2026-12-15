@@ -7,7 +7,7 @@ use super::MachineId;
 /// What the program in a terminal has registered: whether it accepts drops and offers drags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct ChildRegistration {
@@ -27,7 +27,7 @@ impl ChildRegistration {
 /// A program's registration for drops.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct DropRegistration {
@@ -49,7 +49,7 @@ impl DropRegistration {
 /// A program's registration to offer drags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct DragRegistration {

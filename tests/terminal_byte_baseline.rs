@@ -22,7 +22,7 @@
 //! TUI_LIPAN_BYTE_BASELINE_DIR=target/byte-base-a \
 //!     cargo test --features terminal-images --test terminal_byte_baseline
 //! ```
-#![cfg(all(target_os = "linux", feature = "terminal-images"))]
+#![cfg(all(target_os = "linux", feature = "terminal-core-images"))]
 
 use std::ffi::CStr;
 use std::fs::{self, File, OpenOptions};

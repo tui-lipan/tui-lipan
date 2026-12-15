@@ -9,7 +9,7 @@ use super::{
     ClipboardCommand, ClipboardContent, ClipboardError, ClipboardOperation, ClipboardProvider,
     ImageContent, PasteSource,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use super::{ClipboardPasteContent, PasteOrigin};
 use crate::core::event::KeyEvent;
 use crate::host::{ClipboardFormat, ClipboardSelection, HostGate, ServiceError, ServiceResult};
@@ -26,10 +26,10 @@ pub(crate) enum Wanted {
     /// A key that Vim puts with.
     Vim(KeyEvent),
     /// A key a pane pastes with.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     Pane(KeyEvent),
     /// What is on the clipboard, for a pane.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     Content(PasteOrigin),
     /// A pointer's paste.
     Source(PasteSource),
@@ -163,7 +163,7 @@ impl ClipboardProvider for AskingClipboard {
         )
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn read_terminal_paste(&mut self) -> Result<ClipboardPasteContent, ClipboardError> {
         let operation = ClipboardOperation::ReadClipboard;
         let format = ClipboardFormat::Text;

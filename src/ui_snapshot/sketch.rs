@@ -277,7 +277,7 @@ where
     /// Render every requested viewport and write the artifacts.
     ///
     /// Returns the written paths in capture order. When a baseline directory is
-    /// configured, use [`Self::check`] instead to receive the comparison results.
+    /// configured, use `check` with `ui-snapshot-png` to receive the comparison results.
     pub fn write(self) -> Result<Vec<PathBuf>> {
         Ok(self.run()?.written)
     }

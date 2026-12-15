@@ -5,12 +5,15 @@ use crate::widgets::terminal::screen::TerminalClipboardTarget;
 #[cfg(test)]
 mod tests;
 
+const MAX_TITLE_LEN: usize = 1024;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 enum ModeStatus {
     NotRecognized = 0,
     Set = 1,
     Reset = 2,
+    PermanentlySet = 3,
     PermanentlyReset = 4,
 }
 
@@ -25,6 +28,7 @@ impl ModeStatus {
 pub(super) struct SavedModes {
     flags: ModeFlags,
     origin: bool,
+    alternate_scroll: bool,
     blink: Option<bool>,
 }
 
@@ -35,6 +39,7 @@ impl Default for SavedModes {
         Self {
             flags,
             origin: false,
+            alternate_scroll: true,
             blink: None,
         }
     }
@@ -55,6 +60,19 @@ fn single_param(params: &Params) -> Option<u16> {
         return None;
     };
     iter.next().is_none().then_some(value)
+}
+
+fn one_or_two_params(params: &Params) -> Option<(u16, Option<u16>)> {
+    let mut iter = params.iter();
+    let &[first] = iter.next()? else {
+        return None;
+    };
+    let second = match iter.next() {
+        None => None,
+        Some(&[value]) => Some(value),
+        Some(_) => return None,
+    };
+    iter.next().is_none().then_some((first, second))
 }
 
 fn private_flag(code: u16) -> Option<ModeFlags> {
@@ -89,13 +107,11 @@ impl State {
                 self.position(0, 0);
             }
             12 => self.blink = Some(on),
+            1007 => self.alternate_scroll = on,
             47 | 1047 | 1049 => self.switch_alt_screen(code, on),
             1048 => {
-                if on {
-                    self.save()
-                } else {
-                    self.restore()
-                }
+                self.save_cursor_mode = on;
+                if on { self.save() } else { self.restore() }
             }
             2026 => self.sync = on,
             2027 => self.grapheme_clustering = on,
@@ -118,6 +134,10 @@ impl State {
             self.other = Screen::new(self.config, 0);
             self.copy_cursor_to_other();
             self.swap();
+            self.alt_saved_primary = true;
+            if self.screen.pen.bg() != CellColor::BACKGROUND {
+                self.clear(2);
+            }
             self.step.grid_mutated = true;
             self.damage.mark_full();
             return;
@@ -129,6 +149,7 @@ impl State {
             // Modes 47 and 1047 enter the alternate screen without clearing it or clobbering
             // the primary screen's DECSC saved cursor.
             self.copy_cursor_to_other();
+            self.alt_saved_primary = false;
         } else {
             if code == 1047 {
                 // Mode 1047 clears the alternate screen on exit.
@@ -140,6 +161,14 @@ impl State {
             self.step.left_alt_screen = true;
         }
         self.swap();
+        if !on {
+            // When entered via 1049h, primary's grid cursor already tracks any resize/reflow
+            // that occurred while hidden; only restore from DECSC when another mode entered alt.
+            if code == 1049 && !self.alt_saved_primary {
+                self.restore();
+            }
+            self.alt_saved_primary = false;
+        }
         self.step.grid_mutated = true;
         self.damage.mark_full();
     }
@@ -147,8 +176,9 @@ impl State {
     fn copy_cursor_to_other(&mut self) {
         self.other.grid.x = self.screen.grid.x.min(self.other.grid.cols - 1);
         self.other.grid.y = self.screen.grid.y.min(self.other.grid.rows - 1);
-        self.other.grid.pending_wrap =
-            self.screen.grid.pending_wrap && self.other.grid.x + 1 == self.other.grid.cols;
+        self.other.grid.pending_wrap = self.screen.grid.pending_wrap
+            && (self.screen.grid.cols == self.other.grid.cols
+                || self.other.grid.x + 1 == self.other.grid.cols);
         self.other.pen = self.screen.pen.clone();
         self.other.charsets = self.screen.charsets;
         self.other.charset = self.screen.charset;
@@ -162,6 +192,7 @@ impl State {
         match code {
             6 => self.saved_modes.origin = self.origin,
             12 => self.saved_modes.blink = self.blink,
+            1007 => self.saved_modes.alternate_scroll = self.alternate_scroll,
             _ => {}
         }
     }
@@ -175,6 +206,7 @@ impl State {
         match code {
             6 => self.private(6, self.saved_modes.origin),
             12 => self.blink = self.saved_modes.blink,
+            1007 => self.alternate_scroll = self.saved_modes.alternate_scroll,
             _ => {}
         }
     }
@@ -182,7 +214,11 @@ impl State {
     fn query(&self, code: u16, private: bool) -> ModeStatus {
         if !private {
             return match code {
+                // Standard unimplemented ECMA-48 modes are permanently reset (matching xterm/Ghostty).
+                1 | 5 | 7 | 10 | 11 | 13..=19 => ModeStatus::PermanentlyReset,
                 4 => ModeStatus::from_bool(self.insert),
+                // SRM (Send/Receive Mode): local echo is unsupported, so SRM is permanently set.
+                12 => ModeStatus::PermanentlySet,
                 20 => ModeStatus::from_bool(self.newline),
                 _ => ModeStatus::NotRecognized,
             };
@@ -196,6 +232,8 @@ impl State {
             47 | 1047 | 1049 => ModeStatus::from_bool(self.alt()),
             // DECECM: erasing always fills with the active background color (permanently reset).
             117 => ModeStatus::PermanentlyReset,
+            1007 => ModeStatus::from_bool(self.alternate_scroll),
+            1048 => ModeStatus::from_bool(self.save_cursor_mode),
             2026 => ModeStatus::from_bool(self.sync),
             2027 => ModeStatus::from_bool(self.grapheme_clustering),
             _ => private_flag(code).map_or(ModeStatus::NotRecognized, |flag| {
@@ -262,27 +300,28 @@ impl State {
         };
     }
 
-    fn keyboard(&mut self, prefix: &[u8], bits: u16, operation: u16) {
+    fn keyboard_push(&mut self, bits: u16) {
         let s = &mut self.screen;
-        match prefix {
-            b">" => {
-                if s.keyboard.len() == 16 {
-                    s.keyboard.remove(0);
-                }
-                s.keyboard.push(s.keys);
-                s.keys = bits & 31;
-            }
-            b"<" => {
-                let len = s.keyboard.len().saturating_sub(usize::from(bits.max(1)));
-                s.keys = s.keyboard.get(len).copied().unwrap_or_default();
-                s.keyboard.truncate(len);
-            }
-            b"=" => match operation {
-                0 | 1 => s.keys = bits & 31,
-                2 => s.keys |= bits & 31,
-                3 => s.keys &= !bits,
-                _ => {}
-            },
+        if s.keyboard.len() == 16 {
+            s.keyboard.remove(0);
+        }
+        s.keyboard.push(s.keys);
+        s.keys = bits & 31;
+    }
+
+    fn keyboard_pop(&mut self, count: u16) {
+        let s = &mut self.screen;
+        let len = s.keyboard.len().saturating_sub(usize::from(count.max(1)));
+        s.keys = s.keyboard.get(len).copied().unwrap_or_default();
+        s.keyboard.truncate(len);
+    }
+
+    fn keyboard_set(&mut self, bits: u16, operation: u16) {
+        let s = &mut self.screen;
+        match operation {
+            1 => s.keys = bits & 31,
+            2 => s.keys |= bits & 31,
+            3 => s.keys &= !bits,
             _ => {}
         }
     }
@@ -308,7 +347,8 @@ impl State {
             'J' => self.clear(first),
             'K' => self.erase_line(first),
             'L' | 'M' if (self.top..self.bottom).contains(&y) => {
-                self.scroll(y, self.bottom, n, action == 'M')
+                self.scroll(y, self.bottom, n, action == 'M');
+                self.relative(0, -(x as isize));
             }
             'S' | 'T' => self.scroll(self.top, self.bottom, n, action == 'S'),
             'P' | '@' => self.shift(n, action == '@'),
@@ -341,6 +381,11 @@ impl State {
 impl<O: EngineObserver> Perform for Dispatch<'_, O> {
     #[inline]
     fn print(&mut self, c: char) {
+        // vte calls print instead of execute for a C1 scalar split across reads.
+        if matches!(c, '\u{80}'..='\u{9f}') {
+            self.execute(c as u8);
+            return;
+        }
         if self.state.dcs.has_pending() {
             self.state.dcs.cancel_pending();
         }
@@ -353,11 +398,13 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             self.ascii[self.len] = c as u8;
             self.len += 1;
         } else {
+            // A replacement may precede another incomplete codepoint.
+            self.printed_unicode = c != char::REPLACEMENT_CHARACTER;
             self.state.put(c);
         }
     }
     fn terminated(&self) -> bool {
-        self.state.sync
+        (self.stop_at_sync && self.state.sync) || self.state.dcs.has_pending()
     }
 
     fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {
@@ -435,6 +482,10 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                 *s = fresh;
             }
             (b"#", b'8') => {
+                s.top = 0;
+                s.bottom = s.screen.grid.rows;
+                s.origin = false;
+                s.position(0, 0);
                 let g = &mut s.screen.grid;
                 for y in 0..g.rows {
                     g.line_mut(y).fill(Cell {
@@ -502,16 +553,40 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                     }
                 }
             }
-            (b"!", 'p') if no_params(params) => s.soft_reset(),
+            (b"!", 'p') if no_params(params) => {
+                s.soft_reset();
+                // DECSTR resets modifyOtherKeys in xterm and Ghostty; reset ProgramModes too.
+                self.semantic()
+                    .csi_dispatch(&Params::default(), b">", false, 'm');
+            }
+            (b">", 'n') if no_params(params) => {
+                // `CSI > n` disables all xterm key-modifier options, including modifyOtherKeys.
+                self.semantic()
+                    .csi_dispatch(&Params::default(), b">", false, 'm');
+            }
             (b" ", 'q') => {
                 if let Some(style) = single_param(params) {
                     s.cursor_style(style);
                 }
             }
-            (b"?", 'u') => self
+            (b"?", 'u') if no_params(params) => self
                 .observer
                 .respond(format!("\x1b[?{}u", s.screen.keys).into_bytes()),
-            (b">" | b"<" | b"=", 'u') => s.keyboard(inter, a, b),
+            (b">", 'u') => {
+                if let Some(bits) = single_param(params) {
+                    s.keyboard_push(bits);
+                }
+            }
+            (b"<", 'u') => {
+                if let Some(count) = single_param(params) {
+                    s.keyboard_pop(count);
+                }
+            }
+            (b"=", 'u') => {
+                if let Some((bits, mode)) = one_or_two_params(params) {
+                    s.keyboard_set(bits, mode.unwrap_or(1));
+                }
+            }
             (b"", 'c') if single_param(params) == Some(0) => {
                 self.observer.respond(PRIMARY_DEVICE_ATTRIBUTES.to_vec())
             }
@@ -548,13 +623,19 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                 self.observer
                     .respond(format!("\x1b[{prefix}{mode};{status}$y").into_bytes());
             }
+            (b"", 'W') => match single_param(params) {
+                Some(0) => s.tabs[s.screen.grid.x] = true,
+                Some(2) => s.tabs[s.screen.grid.x] = false,
+                Some(5) => s.tabs.fill(false),
+                _ => {}
+            },
             (b"?", 'W') if single_param(params) == Some(5) => s.reset_tabs(),
             (b"?", 'J') if single_param(params).is_some_and(|m| m <= 2) => s.clear(a),
             (b"?", 'K') if single_param(params).is_some_and(|m| m <= 2) => s.erase_line(a),
             (b"", 't') => {
                 let (rows, cols, cell) = s.geometry;
-                match a {
-                    14 if params.len() == 1 => self.observer.respond(
+                match single_param(params) {
+                    Some(14) => self.observer.respond(
                         format!(
                             "\x1b[4;{};{}t",
                             u32::from(rows) * u32::from(cell.height),
@@ -562,26 +643,29 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                         )
                         .into_bytes(),
                     ),
-                    16 if params.len() == 1 => self
+                    Some(16) => self
                         .observer
                         .respond(format!("\x1b[6;{};{}t", cell.height, cell.width).into_bytes()),
-                    18 if params.len() == 1 => self
+                    Some(18) => self
                         .observer
                         .respond(format!("\x1b[8;{rows};{cols}t").into_bytes()),
-                    19 if params.len() == 1 => self
+                    Some(19) => self
                         .observer
                         .respond(format!("\x1b[9;{rows};{cols}t").into_bytes()),
-                    22 if matches!(b, 0 | 2) => {
-                        if s.titles.len() == 64 {
-                            s.titles.remove(0);
+                    _ if params.len() <= 3 && params.iter().all(|p| p.len() == 1) => match a {
+                        22 if matches!(b, 0 | 2) => {
+                            if s.titles.len() == 64 {
+                                s.titles.remove(0);
+                            }
+                            s.titles.push(s.title.clone());
                         }
-                        s.titles.push(s.title.clone());
-                    }
-                    23 if matches!(b, 0 | 2) => {
-                        if let Some(title) = s.titles.pop() {
-                            s.title = title;
+                        23 if matches!(b, 0 | 2) => {
+                            if let Some(title) = s.titles.pop() {
+                                s.title = title;
+                            }
                         }
-                    }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
@@ -602,9 +686,8 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         };
         let term = if bell { "\x07" } else { "\x1b\\" };
         match (cmd, rest) {
-            (b"0" | b"2", _) => {
-                let value = rest.join(&b';');
-                s.title = Some(String::from_utf8_lossy(&value).trim().to_owned());
+            (b"0" | b"2", [_, ..]) => {
+                s.title = Some(bounded_title(rest));
             }
             (b"8", [_, uri @ ..]) => s.link(&String::from_utf8_lossy(&uri.join(&b';'))),
             (b"52", [target, text, ..]) => {
@@ -641,12 +724,13 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                         break;
                     }
                     if *value == b"?" {
-                        reply_color(
-                            self.observer,
-                            ["10", "11", "12"][slot],
-                            query_color(&s.palette, 256 + slot),
-                            term,
-                        );
+                        let rgb = if slot == 2 {
+                            s.cursor_color
+                                .unwrap_or_else(|| query_color(&s.palette, 256 + slot))
+                        } else {
+                            query_color(&s.palette, 256 + slot)
+                        };
+                        reply_color(self.observer, ["10", "11", "12"][slot], rgb, term);
                     } else if slot == 2
                         && let Some(rgb) = color(value)
                     {
@@ -668,6 +752,35 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             _ => {}
         }
     }
+}
+
+fn bounded_title(parts: &[&[u8]]) -> String {
+    let mut raw = Vec::with_capacity(
+        parts
+            .iter()
+            .map(|p| p.len())
+            .sum::<usize>()
+            .saturating_add(parts.len().saturating_sub(1))
+            .min(MAX_TITLE_LEN),
+    );
+    for (i, part) in parts.iter().enumerate() {
+        if i != 0 {
+            if raw.len() == MAX_TITLE_LEN {
+                break;
+            }
+            raw.push(b';');
+        }
+        let take = (MAX_TITLE_LEN - raw.len()).min(part.len());
+        raw.extend_from_slice(&part[..take]);
+        if raw.len() == MAX_TITLE_LEN {
+            break;
+        }
+    }
+    let mut title = String::from_utf8_lossy(&raw).trim().to_owned();
+    if title.len() > MAX_TITLE_LEN {
+        title.truncate(title.floor_char_boundary(MAX_TITLE_LEN));
+    }
+    title
 }
 
 fn number(bytes: &[u8]) -> Option<u8> {

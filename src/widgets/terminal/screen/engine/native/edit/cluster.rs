@@ -2,11 +2,67 @@
 //! The live cell is the context, so reads, byte splits and cursor edits need
 //! no pending-text buffer or separate invalidation protocol.
 use super::*;
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthStr;
 
+const CONTEXT: usize = 32;
+
+// GB9 attaches these marks to printable bases. Only skip remeasurement
+// when the width cannot change. VS15, and VS16 after a narrow base,
+// still need the full width and margin handling below.
+fn stable_mark(cell: &Cell, c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}')
+        || matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}')
+            && cell.c >= '\u{1f300}'
+            && cell.attrs().contains(CellAttrs::WIDE_CHAR)
+}
+
+// These symbols cannot join an unmarked standalone cell. Their own
+// variation selectors can change width immediately after printing.
+fn symbol(c: char) -> bool {
+    matches!(c, '\u{2190}'..='\u{2bff}')
+}
+
+pub(super) fn starts_after(cell: &Cell, c: char) -> bool {
+    simple_grapheme_break(cell, c) || symbol(c) && standalone(cell.c) && cell.zerowidth().is_empty()
+}
+
+// When all preceding scalars of this cell came from the same run,
+// test the boundary and measure the cluster on the original UTF-8.
+// The scalar path still handles shrinking glyphs and margin repairs.
+pub(super) fn extension_width(cell: &Cell, c: char, through: &str) -> Option<usize> {
+    let marks = cell.zerowidth();
+    if marks.len() > CONTEXT {
+        return None;
+    }
+    let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
+    let width = 1 + usize::from(wide);
+    if stable_mark(cell, c) || (c == '\u{200d}' && wide && marks == ['\u{fe0f}']) {
+        return Some(width);
+    }
+    let boundary = through.len() - c.len_utf8();
+    if c == '\u{fe0f}' && marks.is_empty() && (standalone(cell.c) || symbol(cell.c)) {
+        // GB9. VS16 can also widen an initially narrow symbol.
+        return Some(through[boundary - cell.c.len_utf8()..].width().clamp(1, 2));
+    }
+    if marks.last() != Some(&'\u{200d}')
+        || GraphemeCursor::new(boundary, through.len(), true).is_boundary(through, 0) != Ok(false)
+    {
+        return None;
+    }
+    if c.width() == Some(2) {
+        return Some(2);
+    }
+    let suffix: usize = marks.iter().map(|ch| ch.len_utf8()).sum();
+    Some(
+        through[boundary - cell.c.len_utf8() - suffix..]
+            .width()
+            .clamp(1, 2),
+    )
+}
+
 impl State {
-    pub(super) fn extend_cluster(&mut self, c: char) -> bool {
+    pub(super) fn extend_cluster(&mut self, c: char, previous: Option<char>) -> bool {
         let grid = &self.screen.grid;
         if grid.x == 0 && !grid.pending_wrap {
             return false;
@@ -14,32 +70,65 @@ impl State {
         let x = self.previous_column();
         let y = grid.y;
         let cell = &grid.line(y)[x];
-        if cell.attrs().intersects(CellAttrs::SPACERS) {
-            return false;
-        }
-
-        // Bound the lookback and stack space for arbitrarily long runs of
-        // combining marks. Keep the entire suffix in the cell for rendering.
-        const CONTEXT: usize = 32;
-        let marks = cell.zerowidth();
-        let mut bytes = [0; 4 * (CONTEXT + 2)];
-        let mut len = cell.c.encode_utf8(&mut bytes).len();
-        for ch in &marks[marks.len().saturating_sub(CONTEXT)..] {
-            len += ch.encode_utf8(&mut bytes[len..]).len();
-        }
-        len += c.encode_utf8(&mut bytes[len..]).len();
-        let Ok(text) = str::from_utf8(&bytes[..len]) else {
-            return false;
-        };
-        if text
-            .graphemes(true)
-            .next_back()
-            .is_none_or(|tail| tail.len() == c.len_utf8())
-        {
+        if simple_grapheme_break(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
             return false;
         }
 
         let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
+        // A one-column indicator was written in scalar mode. Enabling
+        // clustering between flags must not steal its second half.
+        if !wide
+            && matches!(cell.c, '\u{1f1e6}'..='\u{1f1ff}')
+            && matches!(c, '\u{1f1e6}'..='\u{1f1ff}')
+        {
+            return false;
+        }
+
+        // Bound the lookback and stack space for arbitrarily long runs of
+        // combining marks. The retention limit is applied separately in combine.
+        let marks = cell.zerowidth();
+        // A cell from a previous read may have been edited or reflowed.
+        // Confirm its stored width before applying the same GB9 shortcut.
+        if marks.is_empty()
+            && stable_mark(cell, c)
+            && standalone(cell.c)
+            && cell.c.width() == Some(1 + usize::from(wide))
+        {
+            self.combine(c, x);
+            return true;
+        }
+
+        let mut bytes = [0; 4 * (CONTEXT + 2)];
+        // A wide base at a non-wrapping margin was suppressed, or replaced
+        // on a one-column grid. VS15 can still make it fit. Use the same
+        // preceding scalar as REP, including across reads split before VS15.
+        let base = if c == '\u{fe0e}'
+            && grid.pending_wrap
+            && !wide
+            && marks.is_empty()
+            && (grid.cols == 1 || !self.flags.contains(ModeFlags::LINE_WRAP))
+        {
+            previous
+                .filter(|ch| ch.width() == Some(2))
+                .unwrap_or(cell.c)
+        } else {
+            cell.c
+        };
+        let mut len = base.encode_utf8(&mut bytes).len();
+        for ch in &marks[marks.len().saturating_sub(CONTEXT)..] {
+            len += ch.encode_utf8(&mut bytes[len..]).len();
+        }
+        let boundary = len;
+        len += c.encode_utf8(&mut bytes[len..]).len();
+        let Ok(text) = str::from_utf8(&bytes[..len]) else {
+            return false;
+        };
+        // Only the break before the final scalar matters. Avoid a
+        // second pass looking for the start of the entire grapheme.
+        if GraphemeCursor::new(boundary, len, true).is_boundary(text, 0) != Ok(false) {
+            return false;
+        }
+
         let wants_wide = if marks.len() > CONTEXT {
             wide
         } else {
@@ -55,6 +144,13 @@ impl State {
             }
         }
 
+        if base != cell.c {
+            if grid.cols == 1 {
+                self.screen.grid.line_mut(y)[x].c = base;
+            } else {
+                self.write(base, CellAttrs::empty());
+            }
+        }
         self.combine(c, x);
         match (wide, wants_wide) {
             (false, true) => self.widen(x, y),
@@ -79,9 +175,6 @@ impl State {
             let glyph = std::mem::take(&mut grid.line_mut(y)[x]);
             self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
             self.wrap();
-            if self.insert {
-                self.shift(2, true);
-            }
             self.write(glyph.c, CellAttrs::WIDE_CHAR);
             let grid = &mut self.screen.grid;
             let y = grid.y;
@@ -99,5 +192,49 @@ impl State {
         grid.x = head + 1;
         self.write(' ', CellAttrs::WIDE_CHAR_SPACER);
         self.advance();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{TerminalEngineKind, TerminalScreen};
+    use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn symbols_start_after_an_unmarked_base() {
+        for c in '\u{2190}'..='\u{2bff}' {
+            for base in [' ', 'é', '木', '😀'] {
+                assert_eq!(
+                    format!("{base}{c}").graphemes(true).count(),
+                    2,
+                    "{base:?} {c:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn variation_sequences_match_scalar_input_at_wrap_and_overwrite_boundaries() {
+        let input = concat!(
+            "\x1b[?2027h",
+            "x❤️‍🔥 🏳️‍🌈 👩‍⚕️ ❤︎ ➡️ 🏳️ ",
+            "a♥️\u{200d}⚕️ 🇲🇽 漢字 ",
+            "\r\x1b[31m ↔️ a️\u{200d} 🎨\x1b[m\r\n"
+        )
+        .repeat(6);
+        for cols in [1, 2, 3, 5, 13, 30, 80] {
+            let run = |read| {
+                let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 5, cols, 100);
+                for chunk in input.as_bytes().chunks(read) {
+                    s.process_bytes(chunk);
+                }
+                s.process_bytes(b"\x1b[2bX");
+                (s.capture_frame(), s.export_replay_bytes())
+            };
+            let expected = run(1);
+            for size in [128, 149, 257, input.len()] {
+                assert_eq!(run(size), expected, "width {cols}, read {size}");
+            }
+        }
     }
 }

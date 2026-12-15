@@ -8,7 +8,7 @@ use crate::core::node::NodeKind;
 mod click;
 mod dispatch_drag;
 mod scroll;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) mod terminal_right;
 
 pub(crate) use click::*;
@@ -46,7 +46,7 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
     fn reset_command_chord(&mut self) -> bool;
 
     fn dispatch_mouse_move(&mut self, mouse: MouseEvent) -> bool;
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn sync_terminal_link_hover(&mut self, mouse: MouseEvent) -> bool {
         self.mouse_state().last_pointer_mods = mouse.mods;
         false
@@ -125,7 +125,7 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
         false
     }
     fn copy_selection_on_release(&mut self, _id: crate::core::node::NodeId) {}
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn copy_terminal_selection_on_release(
         &mut self,
         _id: crate::core::node::NodeId,
@@ -249,9 +249,9 @@ fn dispatch_mouse_shared<C: Component, T: MouseDispatchCtx<C>>(
     ctx.mouse_state()
         .last_mouse
         .set(Some((adjusted_mouse.x, adjusted_mouse.y)));
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     let link_hover_dirty = ctx.sync_terminal_link_hover(adjusted_mouse);
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     let link_hover_dirty = false;
     handled || command_chord_dirty || link_hover_dirty
 }
@@ -292,7 +292,7 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
     {
         return true;
     }
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     if terminal_right::consume_terminal_right_gesture(ctx, mouse) {
         return true;
     }
@@ -645,7 +645,7 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         AppRunner::<C>::dispatch_mouse_move(self, mouse)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn sync_terminal_link_hover(&mut self, mouse: MouseEvent) -> bool {
         self.mouse.last_pointer_mods = mouse.mods;
         if matches!(mouse.kind, MouseKind::Drag(_)) && self.mouse.terminal_link_hover.is_none() {
@@ -708,11 +708,11 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
     }
 
     fn forward_terminal_mouse(&mut self, mouse: MouseEvent) -> bool {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             self.forward_terminal_mouse(mouse)
         }
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         {
             let _ = mouse;
             false
@@ -724,11 +724,11 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         hit: crate::core::node::NodeId,
         mouse: MouseEvent,
     ) -> bool {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             self.forward_terminal_mouse_at(hit, mouse)
         }
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         {
             let _ = (hit, mouse);
             false
@@ -772,7 +772,7 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         self.copy_active_selection(target, intent, scope)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn copy_terminal_selection_on_release(
         &mut self,
         id: crate::core::node::NodeId,
@@ -902,11 +902,11 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         y: u16,
         hover_dirty: bool,
     ) -> bool {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             AppRunner::<C>::handle_terminal_click(self, hit, mouse, x, y, hover_dirty)
         }
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         {
             let _ = (hit, mouse, x, y, hover_dirty);
             false

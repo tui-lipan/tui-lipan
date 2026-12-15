@@ -1,4 +1,4 @@
-# Terminal Widgets *(require feature `terminal`)*
+# Terminal Widgets *(`terminal` or `terminal-rust`)*
 
 ```toml
 tui-lipan = { version = "*", features = ["terminal"] }
@@ -979,9 +979,10 @@ let _ = screen.drain_responses(); // the source already answered device queries
 
 The stream captures scrollback, primary/alternate screen contents, OSC 8 hyperlinks, the cursor
 position and pen template, the title, and common terminal modes, including the effective Kitty
-keyboard flags. It is a replay stream, not a stable data format: tab stops, custom scrolling
-regions, cursor style, exact Kitty keyboard stack depth, and the display offset are intentional
-non-goals — the receiver lands on the live view. This is the seeding mechanism a terminal host uses
+keyboard flags. It is a replay stream, not a stable data format: cursor style, exact Kitty
+keyboard stack depth, and the display offset are intentional non-goals, and cross-engine
+restoration need not preserve tab stops or custom scrolling regions (Native restores both) — the
+receiver lands on the live view. This is the seeding mechanism a terminal host uses
 to bring a newly attached client up to date with a live terminal it does not own directly.
 
 ### Serializable terminal snapshot leaf types
@@ -1625,7 +1626,31 @@ export. The reader enforces traversal and restoration deadlines and bounds retai
 
 ## Experimental Rust engine
 
-Enable `terminal-native` and select the engine when creating the screen.
+To build only the Rust engine, use `features = ["terminal-rust"]` in place of
+`["terminal"]`. In this configuration `TerminalEngineKind::default()`,
+`TerminalScreen::new` and `ManagedTerminal` use Native. The Alacritty variant and
+its dependency are absent. This is an opt-in experimental configuration.
+
+To use Kitty images and serialize terminal data in a Native-only application,
+enable the shared capabilities directly. Each is optional.
+
+```toml
+tui-lipan = { version = "0.55", features = ["terminal-rust", "terminal-core-images", "terminal-core-serde"] }
+```
+
+These capabilities expose the same graphics and serialization APIs as
+`terminal-images` and `terminal-serde`. The latter two keep their original
+engine selection. Use `cargo tree -e features -i alacritty_terminal` to
+identify any dependency that still enables Alacritty.
+
+Cargo combines features across the dependency graph. Any request for
+`terminal` (including through `terminal-images`, `terminal-serde`,
+`terminal-ghostty` or `terminal-native`) restores Alacritty as the default.
+`terminal-rust` keeps Native available in that case. Use the engine features
+in applications. Their shared `terminal-core` dependency alone falls back
+to Native but does not request a particular engine in a combined build.
+
+To keep Alacritty and select Native explicitly, enable `terminal-native`.
 Existing screens, including those created with `TerminalScreen::new`, keep their engine.
 
 ```rust
@@ -1649,28 +1674,42 @@ record. A read expands only the requested rows. `compress_idle()` returns
 still fit without decoding them. Reflow runs synchronously and can still be
 expensive on heavily styled wrapped lines.
 
+Native drops OSC payloads above 4 MiB. On CAN or SUB it keeps the shared
+prompt lifecycle but drops partial title, clipboard and query actions across
+multiple reads. Each cell retains at most 1,024 suffix characters. These
+limits bound memory when a child never terminates a command or keeps adding
+combining marks without advancing the cursor.
+
 Native uses scalar widths by default. Enable grapheme clustering with
 `TerminalScreen::with_grapheme_clustering(true)` or let a child program
 set DEC mode 2027. Flags, emoji ZWJ sequences and keycaps then share one
 cell of up to two columns. A variation selector can change its width even
 in a later write. Native retains combining marks in the cell and examines
 the base and up to 32 recent suffix characters to bound the work per input
-character. For longer clusters the column width stays fixed. Replay into
-a screen with the same clustering default. Native restores the child's
-current mode before repainting both screens. Replay does not track mode
-changes between individual cells.
+character. For longer clusters the column width stays fixed.
+
+When an application switches between scalar and grapheme widths, Native
+replay uses DEC mode 2027 to reconstruct cell widths and restores the
+active mode for subsequent input. The stream describes the saved cells
+and current mode, so it need not reproduce each historical mode change.
+For compatibility across engines, sessions using the default scalar mode
+omit mode 2027 when no cell needs an explicit width choice. Use the same
+clustering default on both screens for these streams and for consistent
+behavior after resets.
 
 Keep the default engine for production while evaluating the prototype.
 Native supports soft reset (DECSTR), saving and restoring selected private
 modes, window and cell size queries, and bounded DCS queries terminated by
 ESC followed by a backslash. DECRQSS reports rendition, cursor style and
-scrolling margins. XTGETTCAP answers a fixed set of capabilities. Other
+scrolling margins. XTGETTCAP answers a fixed set of capabilities.
+Native accepts a limited [DEC cursor restore](https://vt100.net/docs/vt510-rm/DECRSPS.html)
+for session replay. It supports the page-one [cursor report](https://vt100.net/docs/vt510-rm/DECCIR.html)
+with default rendition and protection, ASCII G sets, GL 0, GR 2 and no
+single shifts. It restores position, origin mode and pending autowrap.
+Other
 DCS commands and character sets beyond ASCII and DEC line drawing remain
-unsupported. Native reports alternate scroll (DEC mode 1007) as unsupported
-because it does not translate wheel events into arrow keys on the alternate
-screen.
-
-Clearing an already blank primary screen with ED 2 adds no history row. When a wide
+unsupported. Clearing an
+already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
 These details can change line counts or cursor positions relative to
 Alacritty. Use the same engine throughout a session when exact replay matters.

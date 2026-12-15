@@ -14,7 +14,7 @@ use crate::core::event::{
 ///
 /// [Kitty keyboard protocol]: https://sw.kovidgoyal.net/kitty/keyboard-protocol/
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl KittyKeyboardFlags {
 
 /// xterm's `modifyOtherKeys` level, set by a child with `CSI > 4 ; <level> m`.
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,7 +89,7 @@ pub enum ModifyOtherKeys {
 /// [`MouseModeState`](crate::widgets::MouseModeState). Pass [`TerminalKeyModes::default()`] when no
 /// child has spoken yet.
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

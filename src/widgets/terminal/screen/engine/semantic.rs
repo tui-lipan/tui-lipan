@@ -5,7 +5,9 @@
 //! to the [`EngineObserver`], and stops right after any sequence the observer wants an anchor for,
 //! so the grid can be fed exactly up to that byte first. It never touches cell or caret state.
 
-use vte::{Params, Parser, Perform};
+#[cfg(any(test, feature = "terminal"))]
+use vte::Parser;
+use vte::{Params, Perform};
 
 use super::{EngineObserver, ModeFlags};
 use crate::widgets::terminal::ModifyOtherKeys;
@@ -148,6 +150,7 @@ impl ProgramModes {
 }
 
 /// Parse `bytes` until the observer wants an anchor. Returns how many bytes were consumed.
+#[cfg(feature = "terminal")]
 pub(super) fn advance_until_anchor<O: EngineObserver>(
     parser: &mut Parser,
     observer: &mut O,

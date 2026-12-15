@@ -46,7 +46,7 @@ thread_local! {
     static TEST_HOST: std::cell::RefCell<Option<(ImageCapabilities, bool)>> = const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(all(test, feature = "terminal-images"))]
+#[cfg(all(test, feature = "terminal-core-images"))]
 pub(crate) fn test_kitty_host(cell: (u16, u16), measured: bool) -> impl Drop {
     struct Scope(Option<(ImageCapabilities, bool)>);
     impl Drop for Scope {
@@ -63,7 +63,7 @@ pub(crate) fn test_kitty_host(cell: (u16, u16), measured: bool) -> impl Drop {
 }
 
 /// Whether output reaches the terminal through tmux, which does not forward Kitty placements.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn host_is_behind_tmux() -> bool {
     #[cfg(test)]
     if TEST_HOST.with(|host| host.borrow().is_some()) {
@@ -139,7 +139,7 @@ pub(crate) fn forget_queried_cell_size() {
 ///
 /// Unlike [`host_cell_size`] this never falls back to the image encoder's guess, so it can be
 /// divided into a pixel coordinate without putting the pointer in the wrong cell.
-#[cfg(any(unix, feature = "terminal-images"))]
+#[cfg(any(unix, feature = "terminal-core-images"))]
 pub(crate) fn queried_host_cell_size() -> Option<(u16, u16)> {
     if !CELL_SIZE_QUERIED.load(std::sync::atomic::Ordering::Acquire) {
         return None;
@@ -149,7 +149,7 @@ pub(crate) fn queried_host_cell_size() -> Option<(u16, u16)> {
 }
 
 /// Exact dimensions required by unscaled native Kitty placements.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn measured_host_cell_size() -> Option<(u16, u16)> {
     #[cfg(test)]
     if let Some(cell) = TEST_HOST.with(|host| {
@@ -179,7 +179,7 @@ pub(crate) fn measured_host_cell_size() -> Option<(u16, u16)> {
 /// sized by a guess tells the program inside it that its window is a resolution the host will never
 /// display, so every frame it draws has to be resampled to fit - which costs more per frame than
 /// drawing it did.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn host_cell_size() -> crate::widgets::TerminalCellSize {
     #[cfg(unix)]
     if let Some((width, height)) = crate::app::input::pixel_mouse::cell_size() {

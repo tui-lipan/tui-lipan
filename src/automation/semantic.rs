@@ -1315,7 +1315,7 @@ fn role_for_node(node: &Node) -> SemanticRole {
         NodeKind::AsciiCanvas(_) => SemanticRole::Image,
         #[cfg(feature = "image")]
         NodeKind::Image(_) => SemanticRole::Image,
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => SemanticRole::Terminal,
         NodeKind::Canvas(_)
         | NodeKind::Group(_)
@@ -1361,7 +1361,7 @@ fn name_for_node(node: &Node) -> Option<String> {
             .left
             .as_ref()
             .map(|label| label.content.plain_content().into_owned()),
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(terminal) => terminal
             .screen
             .as_ref()
@@ -1383,7 +1383,7 @@ fn is_read_only_node(node: &Node) -> bool {
         NodeKind::Input(input) => input.read_only,
         NodeKind::TextArea(text_area) => text_area.read_only,
         NodeKind::DocumentView(_) => true,
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => true,
         _ => false,
     }
@@ -1535,7 +1535,7 @@ fn text_for_node(node: &Node) -> Option<SemanticText> {
             })
         }
         NodeKind::DocumentView(dv) => Some(document_view_semantic_text(node.rect, dv)),
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(terminal) => Some(terminal_semantic_text(node.rect, terminal)),
         _ => None,
     }
@@ -1651,7 +1651,7 @@ fn document_view_semantic_text(
     }
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn terminal_col_to_char_index(line: &str, target_col: usize) -> usize {
     use unicode_width::UnicodeWidthChar;
 
@@ -1665,7 +1665,7 @@ fn terminal_col_to_char_index(line: &str, target_col: usize) -> usize {
     line.chars().count()
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn terminal_trim_row(raw: &str, min_cols: usize) -> String {
     use unicode_width::UnicodeWidthChar;
 
@@ -1682,7 +1682,7 @@ fn terminal_trim_row(raw: &str, min_cols: usize) -> String {
     raw[..keep_bytes].to_owned()
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn terminal_semantic_text(
     rect: Rect,
     terminal: &crate::widgets::internal::TerminalNode,
@@ -1869,7 +1869,7 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
         | NodeKind::DocumentView(_)
         | NodeKind::List(_)
         | NodeKind::Table(_) => actions.push(SemanticAction::Scroll),
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(terminal) => {
             actions.push(SemanticAction::SetTextSelection);
             if terminal.total_scrollback_rows > 0
@@ -2246,7 +2246,7 @@ mod tests {
         assert_eq!(live_text.live, SemanticLive::Polite);
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn terminal_semantic_text_exposes_lines_cursor_and_selection() {
         struct TermApp {

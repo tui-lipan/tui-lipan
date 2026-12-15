@@ -24,7 +24,7 @@ const DEFAULT_VIEWPORT: Rect = Rect {
 };
 
 /// A layer that may cover a terminal's images, from [`TestBackend::terminal_graphics_blockers`].
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TerminalGraphicsBlocker {
@@ -265,7 +265,7 @@ where
     ///
     /// Empty when every terminal's images can reach the host directly. Call [`Self::render`]
     /// first so the node tree and layout reflect the latest state.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub fn terminal_graphics_blockers(&self) -> Vec<TerminalGraphicsBlocker> {
         use crate::render::common::to_buffer_rect;
         use crate::render::tree as render;
@@ -762,7 +762,7 @@ where
     /// Call this before [`capture_frame`](Self::capture_frame) to model a paint-only frame: no
     /// `view()`, no layout, just the child program's new output reaching the buffer. Returns whether
     /// any live screen had moved.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub fn refresh_live_terminals(&mut self) -> bool {
         self.runner.refresh_live_terminals_detailed().changed
     }
