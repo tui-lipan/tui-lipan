@@ -155,7 +155,10 @@ pub(crate) fn normalize_config_for_primary_support(
 
 pub type ClipboardReporter = Rc<dyn Fn(ClipboardError) + 'static>;
 
+pub(super) type MouseCopyHandler = crate::Callback<ServiceResult<ClipboardSelection>>;
+
 pub struct ClipboardService {
+    pub(super) mouse_copy: RefCell<Option<MouseCopyHandler>>,
     provider: RefCell<Box<dyn ClipboardProvider>>,
     reporter: RefCell<ClipboardReporter>,
     /// The app runs in a terminal, which takes text to copy through OSC 52.
@@ -167,6 +170,7 @@ pub struct ClipboardService {
 impl ClipboardService {
     pub fn new(provider: Box<dyn ClipboardProvider>, reporter: ClipboardReporter) -> Self {
         Self {
+            mouse_copy: RefCell::default(),
             provider: RefCell::new(provider),
             reporter: RefCell::new(reporter),
             in_terminal: Cell::new(true),
@@ -253,6 +257,34 @@ impl ClipboardService {
 
     pub fn supports_file_clipboard(&self) -> bool {
         self.provider.borrow().supports_file_clipboard()
+    }
+
+    /// The main destination of a mouse copy. A second write to PRIMARY is best effort.
+    pub(crate) fn write_mouse_text(
+        &self,
+        selection: ClipboardSelection,
+        text: &str,
+    ) -> Result<(), ClipboardError> {
+        let done = self.mouse_copy.borrow().clone();
+        let std::task::Poll::Ready(result) =
+            self.provider
+                .borrow_mut()
+                .write_mouse_text(selection, text, done.clone())
+        else {
+            return Ok(());
+        };
+        if let Some(done) = done {
+            done.emit(
+                result
+                    .as_ref()
+                    .map(|()| selection)
+                    .map_err(|error| match error {
+                        ClipboardError::Unsupported { .. } => ServiceError::Unsupported,
+                        error => ServiceError::Failed(error.to_string()),
+                    }),
+            );
+        }
+        result
     }
 
     /// Reads are answered later, through `reads`.

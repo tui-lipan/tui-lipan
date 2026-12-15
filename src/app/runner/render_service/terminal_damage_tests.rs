@@ -2889,6 +2889,12 @@ fn a_lost_output_frame_resends_unchanged_cells() {
             );
         }
         assert!(String::from_utf8_lossy(&recovered[before..]).contains("stable"));
+        let stream = String::from_utf8_lossy(&recovered);
+        assert_eq!(
+            stream.matches("\x1b[?2026h").count(),
+            stream.matches("\x1b[?2026l").count(),
+            "a failed draw must not leave an unmatched synchronized update on recovery",
+        );
         harness.runner.render_paint_only(&mut terminal).unwrap();
         let stable = terminal.backend().test_output();
         assert!(!String::from_utf8_lossy(&stable[recovered.len()..]).contains("stable"));

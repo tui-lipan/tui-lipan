@@ -353,7 +353,7 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
         ) && let Some(prefix) = self.env.dispatch_state.take_mismatched_prefix()
         {
             let prefix_bubble = (self.bubble)(prefix);
-            if prefix_bubble.handled || prefix_bubble.dirty {
+            if prefix_bubble.handled || !prefix_bubble.updates.is_empty() {
                 self.env.key_ctx.dirty_override = Some(DirtyLevel::Full);
             }
         }
