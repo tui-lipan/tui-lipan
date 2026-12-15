@@ -215,6 +215,18 @@ impl BoundedParser {
                 line = (bottom && p.state.screen.pen == super::Cell::default()).then_some(rest);
                 bytes = rest;
             } else if let Some(len) = ground_step(bytes) {
+                // Plain SGR only: a private marker is an intermediate in vte
+                // (modifyOtherKeys queries and settings).
+                let plain_sgr = bytes[len - 1] == b'm'
+                    && bytes[1] == b'['
+                    && !matches!(bytes[2], b'<'..=b'?')
+                    && !matches!(bytes[len - 2], b' '..=b'/');
+                if plain_sgr {
+                    p.print_pending();
+                    p.state.apply_sgr(&bytes[2..len - 1]);
+                    bytes = &bytes[len..];
+                    continue;
+                }
                 // Hand a complete sequence to vte, which ends in
                 // Ground, then keep batching. Replays toggle mode 2027 around
                 // single glyphs, so stopping here sent the rest of the read
