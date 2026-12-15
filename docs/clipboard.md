@@ -253,6 +253,13 @@ terminal, no OSC 52 is written and the [host's](hosting.md) clipboard takes its 
 `accept_osc52_store()` applies a parsed child request only when `enable_osc52` is enabled, returning
 `Ok(false)` without touching the native clipboard otherwise. `ManagedTerminal` uses this policy.
 
+### Confirming a mouse copy
+
+Use `ctx.clipboard().on_mouse_copy(Some(ctx.link().callback(Msg::MouseCopy)))` to receive
+`ServiceResult<ClipboardSelection>` for mouse selection writes. With both destinations enabled,
+only the regular clipboard reports a result. The host must answer before a hosted copy is confirmed.
+An OSC 52 relay has no acknowledgement. Use `on_mouse_copy(None)` to remove the callback.
+
 ### Showing framework clipboard failures
 
 Copies and pastes the framework performs itself, such as the keymap's paste action,

@@ -151,7 +151,7 @@ impl AskingClipboard {
     }
 
     fn write(&self, selection: ClipboardSelection, content: ClipboardContent) {
-        self.gate.write_clipboard(selection, content);
+        self.gate.write_clipboard(selection, content, None);
     }
 }
 

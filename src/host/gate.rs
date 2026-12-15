@@ -165,7 +165,12 @@ impl HostGate {
             .read_clipboard(selection, format, reply);
     }
 
-    pub(crate) fn write_clipboard(&self, selection: ClipboardSelection, content: ClipboardContent) {
+    pub(crate) fn write_clipboard(
+        &self,
+        selection: ClipboardSelection,
+        content: ClipboardContent,
+        done: Option<Callback<ServiceResult<ClipboardSelection>>>,
+    ) {
         use crate::clipboard::ClipboardOperation;
 
         let operation = match (selection, ClipboardFormat::of(&content)) {
@@ -174,10 +179,13 @@ impl HostGate {
             (_, ClipboardFormat::Image) => ClipboardOperation::WriteImageClipboard,
             (_, ClipboardFormat::Files) => ClipboardOperation::WriteFileClipboard,
         };
-        // Nobody asks for the primary selection: it follows what is copied or selected.
+        // Only regular clipboard errors go to the general clipboard reporter.
         let report = self.report.borrow().clone();
         let report = report.filter(|_| selection == ClipboardSelection::Clipboard);
-        let reply = self.reply(move |result| {
+        let reply = self.reply(move |result: ServiceResult| {
+            if let Some(done) = done {
+                done.emit(result.clone().map(|()| selection));
+            }
             if let (Err(error), Some(report)) = (result, report) {
                 report(match error {
                     ServiceError::Unsupported => crate::ClipboardError::unsupported(operation),
@@ -693,7 +701,7 @@ mod tests {
 
         let gate = Rc::new(HostGate::default());
         let provider = crate::clipboard::test_clipboard();
-        provider.set_reads(Rc::new(Default::default()));
+        provider.set_host(gate.clone(), Rc::new(Default::default()));
         let clipboard =
             ClipboardHandle::new(provider, Rc::new(RefCell::new(ClipboardConfig::default())));
         let host = HostHandle::new(gate.clone(), clipboard, Rc::default());
@@ -717,6 +725,68 @@ mod tests {
             *pasted.borrow(),
             Some(Ok(Some(ClipboardContent::Text("pasted".into()))))
         );
+    }
+
+    #[test]
+    fn a_mouse_copy_waits_for_the_requested_clipboard_and_reports_only_once() {
+        use crate::CopyOnSelect;
+        use crate::clipboard::asking::AskingClipboard;
+
+        type PendingWrites = Vec<(ClipboardSelection, Reply)>;
+        #[derive(Default, Clone)]
+        struct Delayed(Rc<RefCell<PendingWrites>>);
+        impl HostServices for Delayed {
+            fn write_clipboard(
+                &mut self,
+                selection: ClipboardSelection,
+                _: ClipboardContent,
+                reply: Reply,
+            ) {
+                self.0.borrow_mut().push((selection, reply));
+            }
+        }
+
+        let host = Delayed::default();
+        let gate = Rc::new(HostGate::default());
+        gate.set_services(Box::new(host.clone()));
+        let service = crate::clipboard::test_clipboard();
+        let reads = Rc::default();
+        service.set_host(gate.clone(), Rc::clone(&reads));
+        service.replace_provider(Box::new(AskingClipboard::new(gate.clone(), reads, true)));
+        service.leave_terminal();
+        let config = ClipboardConfig {
+            enable_primary_selection: true,
+            ..Default::default()
+        };
+        let handle = ClipboardHandle::new(service.clone(), Rc::new(RefCell::new(config.clone())));
+        let results = Rc::new(RefCell::new(Vec::new()));
+        let answers = results.clone();
+        handle.on_mouse_copy(Some(Callback::new(move |result| {
+            answers.borrow_mut().push(result)
+        })));
+        let copy =
+            |target| crate::ui::router::write_mouse_selection("text", target, &service, &config);
+        assert!(!copy(CopyOnSelect::Disabled));
+        assert!(copy(CopyOnSelect::Both));
+        let mut writes = host.0.take();
+        assert_eq!(writes.len(), 2);
+        let (target, primary) = writes.pop().unwrap();
+        assert_eq!(target, ClipboardSelection::Primary);
+        primary.answer(Ok(()));
+        gate.deliver();
+        assert!(results.borrow().is_empty());
+        writes
+            .pop()
+            .unwrap()
+            .1
+            .answer(Err(ServiceError::Unsupported));
+        gate.deliver();
+        assert_eq!(results.take(), [Err(ServiceError::Unsupported)]);
+
+        assert!(copy(CopyOnSelect::PrimarySelection));
+        host.0.take().pop().unwrap().1.answer(Ok(()));
+        gate.deliver();
+        assert_eq!(results.take(), [Ok(ClipboardSelection::Primary)]);
     }
 
     #[test]

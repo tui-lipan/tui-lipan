@@ -155,7 +155,11 @@ pub(crate) fn normalize_config_for_primary_support(
 
 pub type ClipboardReporter = Rc<dyn Fn(ClipboardError) + 'static>;
 
+pub(super) type MouseCopyHandler = crate::Callback<ServiceResult<ClipboardSelection>>;
+
 pub struct ClipboardService {
+    pub(super) mouse_copy: RefCell<Option<MouseCopyHandler>>,
+    host: RefCell<Option<Rc<crate::host::HostGate>>>,
     provider: RefCell<Box<dyn ClipboardProvider>>,
     reporter: RefCell<ClipboardReporter>,
     /// The app runs in a terminal, which takes text to copy through OSC 52.
@@ -167,6 +171,8 @@ pub struct ClipboardService {
 impl ClipboardService {
     pub fn new(provider: Box<dyn ClipboardProvider>, reporter: ClipboardReporter) -> Self {
         Self {
+            mouse_copy: RefCell::default(),
+            host: RefCell::default(),
             provider: RefCell::new(provider),
             reporter: RefCell::new(reporter),
             in_terminal: Cell::new(true),
@@ -255,8 +261,38 @@ impl ClipboardService {
         self.provider.borrow().supports_file_clipboard()
     }
 
+    /// The main destination of a mouse copy. A second write to PRIMARY is best effort.
+    pub(crate) fn write_mouse_text(
+        &self,
+        selection: ClipboardSelection,
+        text: &str,
+    ) -> Result<(), ClipboardError> {
+        let done = self.mouse_copy.borrow().clone();
+        if let Some(host) = self.host.borrow().as_ref() {
+            host.write_clipboard(selection, ClipboardContent::Text(text.to_owned()), done);
+            return Ok(());
+        }
+        let result = match selection {
+            ClipboardSelection::Clipboard => self.write_clipboard_text(text),
+            ClipboardSelection::Primary => self.write_primary_selection_text(text),
+        };
+        if let Some(done) = done {
+            done.emit(
+                result
+                    .as_ref()
+                    .map(|()| selection)
+                    .map_err(|error| match error {
+                        ClipboardError::Unsupported { .. } => ServiceError::Unsupported,
+                        error => ServiceError::Failed(error.to_string()),
+                    }),
+            );
+        }
+        result
+    }
+
     /// Reads are answered later, through `reads`.
-    pub(crate) fn set_reads(&self, reads: Rc<ClipboardReads>) {
+    pub(crate) fn set_host(&self, host: Rc<crate::host::HostGate>, reads: Rc<ClipboardReads>) {
+        self.host.replace(Some(host));
         self.reads.replace(Some(reads));
     }
 
