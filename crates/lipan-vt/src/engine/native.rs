@@ -464,6 +464,9 @@ impl NativeEngine {
         {
             let read = self.parser.advance_until_terminated(&mut d, &bytes[..=n]);
             bytes = &bytes[read..];
+            // The prefix may have stopped at a synchronized update.
+            // Dispatching the mode set leaves vte in Ground.
+            self.held_ground = d.state.sync && self.held.is_empty();
             d.print_pending();
             d.printed_unicode = false;
         }
@@ -486,6 +489,7 @@ impl NativeEngine {
                         .advance_until_terminated(&mut d, &bytes[..prefix]);
                     bytes = &bytes[read..];
                     ground = d.len > 0;
+                    self.held_ground = d.state.sync && self.held.is_empty();
                     d.print_pending();
                 } else if !ground {
                     // A stream of wide scalars can span many reads without

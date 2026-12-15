@@ -123,7 +123,7 @@ pub(super) struct SgrEntry {
 }
 
 // Allocated by the first SGR that misses, so plain screens stay small.
-pub(super) type SgrCache = Option<Box<[SgrEntry; SGR_SLOTS]>>;
+pub(super) type SgrCache = Option<Box<[SgrEntry]>>;
 
 #[inline]
 fn sgr_key(params: &[u8]) -> [u64; 3] {
@@ -331,10 +331,13 @@ impl State {
         {
             return;
         }
-        // Two-way set: the previous occupant moves to the other way.
-        let cache = self
-            .sgr_cache
-            .get_or_insert_with(|| Box::new(std::array::from_fn(|_| SgrEntry::default())));
+        // Initialize on the heap to avoid a 14 KiB temporary array on
+        // the first miss. The previous occupant moves to the other way.
+        let cache = self.sgr_cache.get_or_insert_with(|| {
+            std::iter::repeat_with(SgrEntry::default)
+                .take(SGR_SLOTS)
+                .collect()
+        });
         cache.swap(slot, slot ^ 1);
         let entry = &mut cache[slot];
         entry.key = key;

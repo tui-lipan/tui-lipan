@@ -713,7 +713,13 @@ impl Grid {
             pending_wrap: false,
             offset: 0,
             limit,
-            live: (0..rows).map(|_| Line::new(cols)).collect(),
+            // Fresh live rows have the same empty text as erased rows.
+            live: (0..rows)
+                .map(|_| Line {
+                    cached: Some(Cached::default()),
+                    ..Line::new(cols)
+                })
+                .collect(),
             history: VecDeque::new(),
             prefix: Prefix::default(),
             dictionary: glyphs::Dictionary::default(),
