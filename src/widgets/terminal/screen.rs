@@ -1828,6 +1828,13 @@ impl TerminalScreen {
                         usize::from(row.right),
                         usize::from(self.rows),
                     );
+                    // Native reports the old and new cursor positions for
+                    // painting even if no cells changed. The cursor is
+                    // separate from the text and styles in a snapshot.
+                    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+                    if !self.grid_mutated && matches!(self.engine, Engine::Native(_)) {
+                        continue;
+                    }
                     self.snapshot_damage.add_row(
                         usize::from(row.row),
                         usize::from(row.left),
@@ -2917,25 +2924,6 @@ impl TerminalScreen {
         if self.dirty {
             self.sequence = self.sequence.saturating_add(1);
             let damage = self.snapshot_damage.take();
-            if damage == TerminalDamage::None
-                && self.cache.sequence != 0
-                && self.cache.cell_generation == self.cell_generation
-            {
-                #[cfg(feature = "terminal-core-images")]
-                {
-                    self.cache.images = self
-                        .visible_images(self.engine.display_offset(), self.engine.alt_screen())
-                        .into();
-                }
-                self.cache.mouse_mode = self.mouse_mode;
-                self.cache.pointer_shape = self.pointer_shape();
-                self.cache.key_modes = self.key_modes();
-                self.cache.presentation = self.presentation();
-                self.cache.sequence = self.sequence;
-                self.cache.graphics_generation = self.graphics_generation;
-                self.dirty = false;
-                return self.cache.clone();
-            }
             let display_offset = self.engine.display_offset();
             let mode = self.engine.modes();
             self.scrollback_offset = display_offset;
@@ -2952,28 +2940,45 @@ impl TerminalScreen {
             let cursor_shape = caret_shape_from_engine(cursor_style.shape);
             let cursor_blinking = cursor_style.blinking;
 
-            let partial = match &damage {
-                TerminalDamage::None
-                    if self.cache.color_lines.len() == usize::from(self.rows)
-                        && self.cache.scrollback_offset == display_offset =>
+            let same_view = self.cache.sequence != 0
+                && self.cache.color_lines.len() == usize::from(self.rows)
+                && self.cache.scrollback_offset == display_offset;
+            if damage == TerminalDamage::None && same_view {
+                // Metadata-only updates can share even an outstanding
+                // snapshot's text, styles, wraps and decorations.
+                let cache = &mut self.cache;
+                cache.cursor_row = cursor_row;
+                cache.cursor_col = cursor_col;
+                cache.cursor_visible = cursor_visible;
+                cache.cursor_shape = cursor_shape;
+                cache.cursor_blinking = cursor_blinking;
+                cache.cell_generation = self.cell_generation;
+                cache.total_scrollback_rows = self.engine.history_size();
+                cache.evicted_lines = self.evicted_lines;
+                cache.history_epoch = self.history_epoch;
+                #[cfg(feature = "terminal-core-images")]
                 {
-                    Some(&[][..])
+                    self.cache.images = self
+                        .visible_images(display_offset, mode.contains(ModeFlags::ALT_SCREEN))
+                        .into();
                 }
-                TerminalDamage::Rows(rows)
-                    if self.cache.color_lines.len() == usize::from(self.rows)
-                        && self.cache.scrollback_offset == display_offset =>
-                {
-                    Some(rows.as_slice())
-                }
-                _ => None,
-            };
+                self.cache.mouse_mode = self.mouse_mode;
+                self.cache.pointer_shape = self.pointer_shape();
+                self.cache.key_modes = self.key_modes();
+                self.cache.presentation = self.presentation();
+                self.cache.sequence = self.sequence;
+                self.cache.graphics_generation = self.graphics_generation;
+                self.dirty = false;
+                return self.cache.clone();
+            }
             let (rows, cols, palette) = (self.rows, self.cols, self.palette);
             self.cell_layout_rows.resize(usize::from(rows), false);
-            let (content, wrapped_rows) = if let Some(damaged) = partial {
-                let mut lines = self.cache.color_lines.to_vec();
-                for row in damaged {
-                    lines[usize::from(row.row)].clear();
-                }
+            let (visible, content, wrapped_rows) = if let TerminalDamage::Rows(damaged) = &damage
+                && same_view
+            {
+                // Reuse clean rows in place when the caller has released the
+                // previous frame. Outstanding frames keep their own copy.
+                let mut lines = std::mem::take(&mut self.cache.color_lines);
                 let mut content = with_engine!(&self.engine, engine => {
                     renderable_content_lines(
                         engine,
@@ -2984,8 +2989,8 @@ impl TerminalScreen {
                         ),
                         cols,
                         palette,
-                        lines,
-                        &self.cache.color_lines,
+                        Arc::make_mut(&mut lines),
+                        &[],
                         &mut [],
                     )
                 });
@@ -3010,8 +3015,9 @@ impl TerminalScreen {
                 content
                     .underlines
                     .sort_by_key(|underline| (underline.row, underline.start_col));
-                (content, wrapped_rows)
+                (lines, content, wrapped_rows)
             } else {
+                let mut lines = vec![Vec::new(); usize::from(rows)];
                 let mut wraps = vec![false; usize::from(rows)];
                 let mut content = with_engine!(&self.engine, engine => {
                     renderable_content_lines(
@@ -3019,7 +3025,7 @@ impl TerminalScreen {
                         viewport_rows(engine, display_offset, 0..usize::from(rows)),
                         cols,
                         palette,
-                        vec![Vec::new(); usize::from(rows)],
+                        &mut lines,
                         // Output often scrolls by one row. This is only a hint
                         // for sharing identical strings, never proof of a scroll.
                         self.cache.color_lines.get(1..).unwrap_or_default(),
@@ -3027,17 +3033,13 @@ impl TerminalScreen {
                     )
                 });
                 self.cell_layout_rows = std::mem::take(&mut content.cell_layout_rows);
-                (content, wraps)
+                (lines.into(), content, wraps)
             };
             let ViewportContent {
-                lines: mut visible,
                 hyperlinks,
                 underlines,
                 ..
             } = content;
-            if visible.is_empty() {
-                visible.push(vec![Span::new("")]);
-            }
 
             #[cfg(feature = "terminal-core-images")]
             let images = self.visible_images(display_offset, mode.contains(ModeFlags::ALT_SCREEN));
@@ -3054,7 +3056,7 @@ impl TerminalScreen {
 
             self.cache = TerminalRenderSnapshot {
                 text: Arc::from(text),
-                color_lines: visible.into(),
+                color_lines: visible,
                 cursor_row,
                 cursor_col,
                 cursor_visible,
@@ -3094,14 +3096,15 @@ impl TerminalScreen {
         }
         // The extra row is painted separately. Use row zero for
         // its spans and decorations, even when reading the bottom edge.
-        let mut content = with_engine!(&self.engine, engine => {
+        let mut line = Vec::new();
+        let content = with_engine!(&self.engine, engine => {
             let absolute = viewport_row_line(engine, display_offset, row)?;
             renderable_content_lines(
                 engine,
                 std::iter::once((0, absolute)),
                 self.cols,
                 self.palette,
-                vec![Vec::new()],
+                std::slice::from_mut(&mut line),
                 &[],
                 &mut [],
             )
@@ -3114,7 +3117,7 @@ impl TerminalScreen {
             None
         };
         Some(TerminalOverscanRow {
-            spans: content.lines.pop()?,
+            spans: line,
             hyperlinks: content.hyperlinks,
             underlines: content.underlines,
             cell_layout,
@@ -4236,7 +4239,6 @@ fn export_text<E: TerminalEngine>(engine: &E, start: usize, end: usize) -> Strin
 
 /// What one snapshot read from the engine's cells.
 struct ViewportContent {
-    lines: Vec<Vec<Span>>,
     hyperlinks: Vec<TerminalHyperlink>,
     underlines: Vec<TerminalUnderline>,
     /// Rows that cannot be painted as joined text (see [`cells`]).
@@ -4249,7 +4251,7 @@ fn renderable_content_lines<E: TerminalEngine>(
     rows: impl Iterator<Item = (usize, usize)>,
     cols: u16,
     palette: TerminalColorPalette,
-    mut lines: Vec<Vec<Span>>,
+    lines: &mut [Vec<Span>],
     previous: &[Vec<Span>],
     wrapped_rows: &mut [bool],
 ) -> ViewportContent {
@@ -4266,7 +4268,8 @@ fn renderable_content_lines<E: TerminalEngine>(
         let Some(line) = lines.get_mut(row) else {
             continue;
         };
-        let old = previous.get(row).map_or(&[][..], Vec::as_slice);
+        let replaced = std::mem::take(line);
+        let old = previous.get(row).unwrap_or(&replaced);
         line.reserve_exact(old.len().min(usize::from(cols)));
         let mut run_key = None;
         let mut flush_run = |key: StyleRunKey, text: &mut String| {
@@ -4353,14 +4356,13 @@ fn renderable_content_lines<E: TerminalEngine>(
         }
     }
 
-    for line in &mut lines {
+    for line in lines {
         if line.is_empty() {
             line.push(Span::new(""));
         }
     }
 
     ViewportContent {
-        lines,
         hyperlinks,
         underlines,
         cell_layout_rows,
@@ -8418,6 +8420,27 @@ mod tests {
         assert_incremental_snapshot_matches_full(&mut screen);
         screen.reset();
         assert_incremental_snapshot_matches_full(&mut screen);
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_cursor_motion_reuses_snapshot_but_still_damages_the_paint() {
+        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 20, 10);
+        screen.process_bytes(b"\x1b[31mred\x1b[0m\r\nstatus");
+        let before = screen.render_snapshot();
+        screen.take_damage();
+        screen.process_bytes(b"\x1b[1;2H");
+        let moved = screen.render_snapshot();
+        assert_eq!((moved.cursor_row, moved.cursor_col), (0, 1));
+        assert!(Arc::ptr_eq(&before.color_lines, &moved.color_lines));
+        assert!(Arc::ptr_eq(&before.text, &moved.text));
+        assert!(matches!(screen.take_damage(), TerminalDamage::Rows(rows) if rows.len() == 2));
+        // A cursor-only read must not discard an earlier pending text update.
+        screen.process_bytes(b"X");
+        screen.process_bytes(b"\x1b[3;4H");
+        assert_incremental_snapshot_matches_full(&mut screen);
+        assert!(screen.snapshot().starts_with("rXd"));
+        assert!(before.text.starts_with("red"));
     }
 
     #[test]
