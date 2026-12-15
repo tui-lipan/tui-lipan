@@ -112,7 +112,7 @@ const POP_KEYBOARD_ENHANCEMENT: &[u8] = b"\x1b[<1u";
 
 /// Leaves the alternate screen, after [`BACKGROUND_RELEASE`] on a fullscreen surface.
 #[cfg_attr(not(all(unix, not(target_arch = "wasm32"))), allow(dead_code))]
-const LEAVE_ALTERNATE_SCREEN: &[u8] = b"\x1b[?1049l";
+const LEAVE_ALTERNATE_SCREEN: &[u8] = b"\x1b[0m\x1b[?1049l";
 
 /// Ask the runner to suspend at the next frame boundary.
 ///

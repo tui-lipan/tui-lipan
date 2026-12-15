@@ -2083,7 +2083,11 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
         "the scroll repainted its exposed row: {sent:?}"
     );
     assert!(
-        output.ends_with(b"\x1b[?25l\x1b[1;1H"),
+        output.ends_with(if cfg!(unix) {
+            b"\x1b[?25l\x1b[H"
+        } else {
+            b"\x1b[?25l\x1b[1;1H"
+        }),
         "the hidden cursor parks on the origin: {sent:?}"
     );
 }
@@ -2879,6 +2883,12 @@ fn a_lost_output_frame_resends_unchanged_cells() {
         #[cfg(unix)]
         {
             let retry = String::from_utf8_lossy(&recovered[before..]);
+            assert!(
+                retry
+                    .split_once("stable")
+                    .is_some_and(|(before, _)| before.contains("\x1b[0m")),
+                "restore default rendition before retrying text: {retry:?}"
+            );
             assert!(
                 retry.contains("\x1b[?25l"),
                 "restore visibility on retry: {retry:?}"

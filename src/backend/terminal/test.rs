@@ -169,7 +169,7 @@ fn wide_runs_reanchor_at_width_changes_and_preserve_dim() {
             (7, 3, &wide),
         ]
         .into_iter(),
-        None,
+        &mut DrawStyle::default(),
     )
     .unwrap();
     let output = String::from_utf8(bytes).unwrap();
@@ -190,7 +190,7 @@ fn combining_marks_do_not_shift_the_next_windows_column() {
     draw_cells(
         &mut bytes,
         [(0, 0, &accent), (1, 0, &uncomposable), (2, 0, &edge)].into_iter(),
-        None,
+        &mut DrawStyle::default(),
     )
     .unwrap();
     let output = String::from_utf8(bytes).unwrap();
@@ -241,7 +241,7 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
     }
     expected.extend_from_slice(b"\x1b[0m");
     let mut bytes = Vec::new();
-    draw_cells(&mut bytes, changes(None, &next), None).unwrap();
+    draw_cells(&mut bytes, changes(None, &next), &mut DrawStyle::default()).unwrap();
     assert_eq!(bytes, expected);
 }
 
@@ -319,8 +319,18 @@ fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
     ] {
         let mut reference = Vec::new();
         let mut actual = Vec::new();
-        draw_cells(&mut reference, changes(before, after), None).unwrap();
-        draw_changes(&mut actual, changes(before, after), None).unwrap();
+        draw_cells(
+            &mut reference,
+            changes(before, after),
+            &mut DrawStyle::default(),
+        )
+        .unwrap();
+        draw_changes(
+            &mut actual,
+            changes(before, after),
+            &mut DrawStyle::default(),
+        )
+        .unwrap();
         assert_eq!(actual, reference);
     }
 }

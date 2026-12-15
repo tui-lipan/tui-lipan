@@ -9,7 +9,7 @@ use crate::render::layout::{Position, Rect, Size};
 
 pub(crate) mod control;
 mod output;
-pub(crate) use output::{draw_cells, draw_changes, reset_style, write_exit_cell};
+pub(crate) use output::{DrawStyle, draw_cells, draw_changes, reset_style, write_exit_cell};
 #[cfg(test)]
 mod test;
 #[cfg(test)]

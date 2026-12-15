@@ -284,7 +284,12 @@ impl<W: Write> TerminalTransitionExecutor for TransitionWriter<W> {
             TerminalOp::EnableRawMode => return modes::enable_raw_mode(),
             TerminalOp::DisableRawMode => return modes::disable_raw_mode(),
             TerminalOp::EnterAlternateScreen => modes::queue(out, modes::ENTER)?,
-            TerminalOp::LeaveAlternateScreen => modes::queue(out, modes::LEAVE)?,
+            TerminalOp::LeaveAlternateScreen => {
+                // Fullscreen frames may have left their foreground active.
+                #[cfg(unix)]
+                out.write_all(b"\x1b[0m")?;
+                modes::queue(out, modes::LEAVE)?;
+            }
             TerminalOp::EnableMouseCapture => return set_mouse_capture_enabled(out, true),
             TerminalOp::DisableMouseCapture => return set_mouse_capture_enabled(out, false),
             TerminalOp::EnableBracketedPaste => modes::queue(out, modes::PASTE_ON)?,
@@ -416,6 +421,12 @@ mod tests {
         // Whatever runs next - a shell prompt, a pager - gets the terminal with
         // no visible cursor unless the plan shows it here.
         let plan = suspend_plan(fullscreen_policy(), false);
+        #[cfg(unix)]
+        {
+            let mut writer = TransitionWriter::new(Vec::new());
+            writer.execute_op(TerminalOp::LeaveAlternateScreen).unwrap();
+            assert_eq!(writer.into_inner(), b"\x1b[0m\x1b[?1049l");
+        }
         assert_eq!(
             plan.ops(),
             &[

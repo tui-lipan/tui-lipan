@@ -31,7 +31,7 @@ pub(super) fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) 
     Ok(())
 }
 
-static NO_COLOR: LazyLock<bool> =
+pub(super) static NO_COLOR: LazyLock<bool> =
     LazyLock::new(|| std::env::var("NO_COLOR").is_ok_and(|s| !s.is_empty()));
 
 // The first digit selects foreground, background or underline. Keep named
