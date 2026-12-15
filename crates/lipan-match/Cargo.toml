@@ -1,0 +1,10 @@
+[package]
+name = "lipan-match"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MPL-2.0"
+description = "Fuzzy text matching with character highlights, smart case and accent folding"
+repository = "https://github.com/tui-lipan/tui-lipan"
+keywords = ["search", "fuzzy", "matcher", "unicode"]
+categories = ["text-processing", "algorithms"]

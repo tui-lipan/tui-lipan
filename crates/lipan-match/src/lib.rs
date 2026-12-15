@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 //! Compile once per keystroke. ASCII fields stay borrowed and Unicode scratch
 //! space is shared across rows. Hit positions index the original text's chars.
 
@@ -28,7 +31,7 @@ pub enum Normalization {
     Never,
 }
 
-/// Filtering mode for log messages.
+/// How a query term matches a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum MatchMode {
     /// Fuzzy matching (default).
@@ -254,22 +257,20 @@ impl Scratch {
     }
 }
 
-pub(crate) struct Matcher {
+/// A compiled query with reusable scratch space for scoring many fields.
+pub struct Matcher {
     terms: Vec<Term>,
     scratch: Scratch,
 }
 
 impl Matcher {
-    pub(crate) fn new(
-        query: &str,
-        mode: MatchMode,
-        case: CaseMatching,
-        norm: Normalization,
-    ) -> Self {
+    /// Compile space-separated terms using the same mode for every term.
+    pub fn new(query: &str, mode: MatchMode, case: CaseMatching, norm: Normalization) -> Self {
         Self::compile(query, Some(mode), case, norm)
     }
 
-    pub(crate) fn explorer(query: &str) -> Self {
+    /// Parse explorer operators for prefix, suffix, literal and excluded terms.
+    pub fn explorer(query: &str) -> Self {
         Self::compile(query, None, CaseMatching::Smart, Normalization::Smart)
     }
 
@@ -303,7 +304,7 @@ impl Matcher {
     /// Score and detect contiguous runs. For a single ASCII term the
     /// scorer already knows the span and can omit the highlight buffer.
     #[inline]
-    pub(crate) fn score(&mut self, field: &str, hits: &mut Vec<u32>) -> Option<(u32, bool)> {
+    pub fn score(&mut self, field: &str, hits: &mut Vec<u32>) -> Option<(u32, bool)> {
         if let [term] = self.terms.as_slice()
             && term.kind == Kind::Fuzzy
             && !term.negative
@@ -325,7 +326,7 @@ impl Matcher {
 
     /// Replace the previous field's highlights. Failed conjunctions must not
     /// leave partial highlights on rows that match through another field.
-    pub(crate) fn indices(&mut self, field: &str, hits: &mut Vec<u32>) -> Option<u32> {
+    pub fn indices(&mut self, field: &str, hits: &mut Vec<u32>) -> Option<u32> {
         hits.clear();
         let mut total = 0u32;
         for term in &self.terms {
@@ -346,7 +347,8 @@ impl Matcher {
     }
 }
 
-pub(crate) fn contiguous(hits: &[u32]) -> bool {
+/// Whether sorted unique hits form a run of at least two characters.
+pub fn contiguous(hits: &[u32]) -> bool {
     hits.len() >= 2 && hits[hits.len() - 1] - hits[0] == hits.len() as u32 - 1
 }
 

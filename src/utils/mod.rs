@@ -12,7 +12,7 @@ pub(crate) mod gen_cache;
 pub mod gradient;
 /// Generic terminal hint discovery helpers.
 pub mod hints;
-pub(crate) mod matcher;
+pub(crate) use lipan_match as matcher;
 pub(crate) mod math;
 /// Compatibility path for the log filter mode. Prefer [`crate::LogFilterMode`].
 #[doc(hidden)]
