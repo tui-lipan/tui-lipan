@@ -866,7 +866,7 @@ where
         self.ctx
             .env()
             .host_drag_and_drop
-            .sync_runtime_offering(self.tree.offers_host_drag());
+            .sync_runtime_offering(|| self.tree.offers_host_drag());
     }
 
     fn run_root_update(&self, update: Update) -> UpdateLevel {

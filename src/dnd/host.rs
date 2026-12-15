@@ -9,7 +9,7 @@
 //! when the app exits or hands the terminal to another program, and registers again on return, so
 //! a program run in the meantime never receives the app's drags.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -115,7 +115,7 @@ pub(crate) struct HostChannel {
     supported: Cell<bool>,
     outbox: RefCell<Vec<u8>>,
     /// Escape codes from a background thread (a drag's file contents), drained with the outbox.
-    background: Arc<Mutex<Vec<u8>>>,
+    background: OnceCell<Arc<Mutex<Vec<u8>>>>,
     /// Wakes the runner when the background adds something.
     wake: RefCell<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// The app itself offers drags, through [`HostDragAndDrop::send`].
@@ -144,7 +144,9 @@ impl HostChannel {
     /// Everything queued since the last call, the background's after the UI thread's.
     pub(crate) fn take_output(&self) -> Vec<u8> {
         let mut out = std::mem::take(&mut *self.outbox.borrow_mut());
-        if let Ok(mut background) = self.background.lock() {
+        if let Some(queue) = self.background.get()
+            && let Ok(mut background) = queue.lock()
+        {
             out.append(&mut background);
         }
         out
@@ -154,8 +156,9 @@ impl HostChannel {
         !self.outbox.borrow().is_empty()
             || self
                 .background
-                .lock()
-                .is_ok_and(|background| !background.is_empty())
+                .get()
+                .and_then(|queue| queue.lock().ok())
+                .is_some_and(|background| !background.is_empty())
     }
 
     /// Queue escape codes the runtime itself wrote, while the host speaks the protocol.
@@ -167,16 +170,17 @@ impl HostChannel {
 
     pub(crate) fn background_sink(&self) -> super::drag_out::BackgroundSink {
         super::drag_out::BackgroundSink {
-            outbox: Arc::clone(&self.background),
+            outbox: Arc::clone(self.background.get_or_init(Default::default)),
             wake: self.wake.borrow().clone(),
         }
     }
 
     /// Offer drags while some widget on screen offers one, unless the app already does.
-    pub(crate) fn sync_runtime_offering(&self, wanted: bool) {
+    pub(crate) fn sync_runtime_offering(&self, wanted: impl FnOnce() -> bool) {
         if !self.supported.get() || self.app_offering.get() {
             return;
         }
+        let wanted = wanted();
         if wanted && !self.runtime_offering.get() {
             ProgramCommand::OfferDrags {
                 machine_id: MachineId::local().map(|id| Arc::from(id.as_str())),

@@ -1047,11 +1047,11 @@ fn drain_through_da_reply(fd: i32, budget: Duration) {
 ///
 /// A capability probe's DA1 reply (`CSI ? … c`) can arrive after the startup
 /// [`drain_pending_terminal_responses`] window closed and then sit unread in the
-/// input queue. The fullscreen reader thread normally consumes it mid-session
+/// input queue. The fullscreen reader normally consumes it mid-session
 /// (crossterm parses it as an internal, non-public event and drops it), which is
 /// why the leak is intermittent — but on slower terminals or multiplexers the
 /// reply can still be pending at teardown. Mode-2031 reports can likewise race
-/// notification disablement. Callers use this only while the input worker is
+/// notification disablement. Callers use this only while the input reader is
 /// paused or joined and before restoring cooked mode or handing the TTY to an
 /// external child, so a kernel flush cannot compete with a runtime decoder.
 ///
@@ -1096,7 +1096,7 @@ pub(crate) fn flush_pending_terminal_responses_on_exit() {
     }
     drain_through_da_reply(fd, plan.budget);
     // SAFETY: `tcflush(TCIFLUSH)` on the controlling TTY drops unread response
-    // fragments after the ordering sentinel; callers have paused the input worker.
+    // fragments after the ordering sentinel; callers have paused the input reader.
     unsafe {
         libc::tcflush(fd, libc::TCIFLUSH);
     }
