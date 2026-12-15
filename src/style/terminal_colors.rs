@@ -197,13 +197,34 @@ pub fn query_host_colors() -> Option<HostTerminalColors> {
     let _fd_guard = FdGuard(fd);
     let _raw_guard = RawModeGuard::new(fd)?;
 
-    tty_write_all(fd, &build_query_batch())?;
+    if tty_write_all(fd, &build_query_batch()).is_none() {
+        record_startup_probe_settled(false);
+        return None;
+    }
 
+    let (ordered_response, colors, settled) =
+        read_host_colors_from_fd(fd, Duration::from_millis(200));
+    record_startup_probe_settled(settled);
+    super::startup_input::keep(&super::startup_input::split(&ordered_response).input);
+
+    colors
+}
+
+/// Read host color replies from `fd` until the DA1 ordering sentinel arrives or `budget` elapses.
+///
+/// Returns the raw bytes read, the parsed palette (if any), and whether the ordering sentinel was
+/// consumed.
+#[cfg(unix)]
+fn read_host_colors_from_fd(
+    fd: i32,
+    budget: Duration,
+) -> (Vec<u8>, Option<HostTerminalColors>, bool) {
     let mut ordered_response = Vec::with_capacity(4096);
     let mut parser = HostColorResponseParser::default();
     parser.start_query();
+    let mut settled = false;
 
-    let deadline = Instant::now() + Duration::from_millis(200);
+    let deadline = Instant::now() + budget;
     while Instant::now() < deadline {
         let timeout = deadline
             .saturating_duration_since(Instant::now())
@@ -222,12 +243,12 @@ pub fn query_host_colors() -> Option<HostTerminalColors> {
         ordered_response.extend_from_slice(&chunk[..n]);
         parser.push(&chunk[..n]);
         if host_color_query_settled(&ordered_response) {
+            settled = true;
             break;
         }
     }
-    super::startup_input::keep(&super::startup_input::split(&ordered_response).input);
 
-    parser.finish_query(None)
+    (ordered_response, parser.finish_query(None), settled)
 }
 
 /// Whether the DA1 ordering sentinel at the end of a host-color query has come back.
@@ -280,6 +301,16 @@ static PROBE_ROUND_TRIP: AtomicU64 = AtomicU64::new(ROUND_TRIP_UNKNOWN);
 #[cfg(unix)]
 static STARTUP_REPLY_OUTSTANDING: AtomicBool = AtomicBool::new(false);
 
+/// Whether a secondary startup probe (host colors or image capabilities) failed to consume its
+/// ordering sentinel before returning.
+///
+/// Kept separate from [`STARTUP_REPLY_OUTSTANDING`] so a color or image probe timeout preserves
+/// the startup drain's grace window without arming [`exit_flush_plan`]'s 500 ms teardown ceiling
+/// on hosts that never answer DSR or on runtime color refreshes. Reset at the start of every
+/// terminal entry in [`query_host_capabilities_with`].
+#[cfg(unix)]
+static STARTUP_PROBE_UNSETTLED: AtomicBool = AtomicBool::new(false);
+
 /// Every other value is a real measurement, so the marker takes the top of the range where one
 /// cannot reach.
 #[cfg(unix)]
@@ -311,6 +342,23 @@ fn set_startup_reply_outstanding(outstanding: bool) {
 #[cfg(unix)]
 fn startup_reply_outstanding() -> bool {
     STARTUP_REPLY_OUTSTANDING.load(Ordering::Relaxed)
+}
+
+#[cfg(unix)]
+fn reset_startup_probe_unsettled() {
+    STARTUP_PROBE_UNSETTLED.store(false, Ordering::Relaxed);
+}
+
+#[cfg(unix)]
+fn record_startup_probe_settled(settled: bool) {
+    if !settled {
+        STARTUP_PROBE_UNSETTLED.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(unix)]
+fn startup_probe_unsettled() -> bool {
+    STARTUP_PROBE_UNSETTLED.load(Ordering::Relaxed)
 }
 
 /// Clear the flag, but only for a caller that actually observed it set and has since drained and
@@ -534,6 +582,7 @@ pub(crate) fn query_host_capabilities_with(
     // the strength of it. Nothing is owed yet either: nothing has been asked.
     record_round_trip(None);
     set_startup_reply_outstanding(false);
+    reset_startup_probe_unsettled();
 
     let fd = tty_open()?;
     let _fd_guard = FdGuard(fd);
@@ -762,20 +811,37 @@ pub(crate) fn query_host_capabilities_with(
     None
 }
 
+/// Per-poll grace window in milliseconds for [`drain_pending_terminal_responses`] when a startup
+/// probe timed out without consuming its ordering sentinel.
+#[cfg(unix)]
+const STARTUP_DRAIN_GRACE_MS: i32 = 10;
+
+/// Per-poll timeout in milliseconds for [`drain_pending_terminal_responses`].
+///
+/// When every startup probe already consumed its ordering sentinel, no probe reply can still be in
+/// flight, so a non-blocking poll (`0ms`) drains any already-queued bytes without stalling startup.
+/// When an earlier probe timed out with a reply still owed, keep the grace window so a straggler
+/// is caught before the event loop starts.
+#[cfg(unix)]
+fn startup_drain_poll_ms(reply_outstanding: bool) -> i32 {
+    if reply_outstanding {
+        STARTUP_DRAIN_GRACE_MS
+    } else {
+        0
+    }
+}
+
 /// Discard any capability-probe responses still sitting in the TTY input queue.
 ///
-/// The startup probes each send a Primary Device Attributes request (`CSI c`)
-/// as a sentinel: the keyboard-enhancement probe above, and (with the `image`
-/// feature) the graphics capability query. Terminals answer with a DA1 reply
-/// such as `CSI ? 62 ; 22 ; 52 c`. The keyboard probe normally consumes its
-/// sentinel, but a reply delayed past its timeout or left by the image probe can
-/// remain unread. Those bytes stay invisible while the app holds raw mode, then
-/// get echoed to the shell prompt as a stray `^[[?…c` when the terminal is
-/// restored to cooked mode on exit.
-///
-/// Draining them here, right after the probes and before the event loop starts,
-/// prevents that. The window is short and bounded; a fast, already-drained TTY
-/// returns at the first empty poll.
+/// The startup probes each send an ordering sentinel: the capability probe and
+/// host-color query end with Primary Device Attributes (`CSI c`), and (with the
+/// `image` feature) the graphics capability query ends with `CSI 5 n` (plus
+/// `CSI c` when probing graphics or colors). Terminals normally answer before
+/// those probes return and every sentinel is consumed, so a non-blocking poll
+/// drains any already-queued bytes without stalling startup. If any startup
+/// probe timed out before seeing its sentinel, a short grace poll catches a
+/// straggler before the event loop starts so it does not stay unread and leak
+/// onto the shell prompt when cooked mode returns.
 ///
 /// Only replies are discarded. Whatever the user typed or clicked meanwhile is kept for the input
 /// reader; see [`super::startup_input`].
@@ -789,17 +855,27 @@ pub(crate) fn drain_pending_terminal_responses() {
         return;
     };
 
-    // Probe replies arrive in well under a millisecond; a small grace window
-    // catches a straggler without a noticeable startup stall. Stop at the first
-    // empty poll so nothing is discarded once the queue is clear.
+    let reply_outstanding = startup_reply_outstanding() || startup_probe_unsettled();
+    let read = drain_pending_terminal_responses_from_fd(fd, reply_outstanding);
+    super::startup_input::keep(&super::startup_input::split(&read).input);
+}
+
+#[cfg(unix)]
+fn drain_pending_terminal_responses_from_fd(fd: i32, reply_outstanding: bool) -> Vec<u8> {
+    let poll_ms = startup_drain_poll_ms(reply_outstanding);
     let deadline = Instant::now() + Duration::from_millis(50);
     let mut chunk = [0u8; 256];
     let mut read = Vec::new();
     while Instant::now() < deadline {
-        let remaining = deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis() as i32;
-        match poll_readable(fd, remaining.min(10)) {
+        let timeout = if poll_ms == 0 {
+            0
+        } else {
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as i32;
+            remaining.min(poll_ms)
+        };
+        match poll_readable(fd, timeout) {
             Some(true) => {}
             _ => break,
         }
@@ -808,7 +884,7 @@ pub(crate) fn drain_pending_terminal_responses() {
             _ => break,
         }
     }
-    super::startup_input::keep(&super::startup_input::split(&read).input);
+    read
 }
 
 /// Put a question to the host during startup and return its replies, once `answered` says they are
@@ -821,7 +897,7 @@ pub(crate) fn drain_pending_terminal_responses() {
 pub(crate) fn ask_host_during_startup(
     question: &[u8],
     budget: Duration,
-    mut answered: impl FnMut(&[u8]) -> bool,
+    answered: impl FnMut(&[u8]) -> bool,
 ) -> Vec<u8> {
     let Some(fd) = tty_open() else {
         return Vec::new();
@@ -831,11 +907,26 @@ pub(crate) fn ask_host_during_startup(
         return Vec::new();
     };
     if tty_write_all(fd, question).is_none() {
+        record_startup_probe_settled(false);
         return Vec::new();
     }
+    let (read, got_answer) = read_startup_answer_from_fd(fd, budget, answered);
+    record_startup_probe_settled(got_answer);
+    let split = super::startup_input::split(&read);
+    super::startup_input::keep(&split.input);
+    split.replies
+}
+
+#[cfg(all(unix, feature = "image"))]
+fn read_startup_answer_from_fd(
+    fd: i32,
+    budget: Duration,
+    mut answered: impl FnMut(&[u8]) -> bool,
+) -> (Vec<u8>, bool) {
     let deadline = Instant::now() + budget;
     let mut read = Vec::new();
     let mut chunk = [0u8; 256];
+    let mut got_answer = false;
     while Instant::now() < deadline {
         let remaining = deadline
             .saturating_duration_since(Instant::now())
@@ -850,12 +941,11 @@ pub(crate) fn ask_host_during_startup(
             _ => break,
         }
         if answered(&super::startup_input::split(&read).replies) {
+            got_answer = true;
             break;
         }
     }
-    let split = super::startup_input::split(&read);
-    super::startup_input::keep(&split.input);
-    split.replies
+    (read, got_answer)
 }
 
 /// Drain stub for non-Unix hosts. Windows terminals do not exhibit the leaked
@@ -1495,12 +1585,18 @@ mod tests {
 
     use super::{
         EXIT_FLUSH_CEILING, EXIT_FLUSH_FLOOR, ExitFlush, HostCapabilities, HostColorResponseParser,
-        Parsed, ProbeCleanup, UTF8_SAMPLE, build_query_batch, cursor_reports, exit_flush_plan,
-        host_color_query_settled, probe_cleanup, probe_round_trip, record_round_trip,
+        Parsed, ProbeCleanup, STARTUP_DRAIN_GRACE_MS, UTF8_SAMPLE, build_query_batch,
+        cursor_reports, drain_pending_terminal_responses_from_fd, exit_flush_plan,
+        host_color_query_settled, probe_cleanup, probe_round_trip, read_host_colors_from_fd,
+        record_round_trip, record_startup_probe_settled, reset_startup_probe_unsettled,
         resolve_host_colors, scan_host_capabilities, set_startup_reply_outstanding,
-        settle_startup_reply, startup_reply_outstanding, utf8_from_reports,
+        settle_startup_reply, startup_drain_poll_ms, startup_probe_unsettled,
+        startup_reply_outstanding, utf8_from_reports,
     };
     use crate::style::{Color, HostTerminalColors};
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
 
     #[test]
     fn host_cursor_style_reports_are_bounded_by_the_startup_sentinel() {
@@ -2162,5 +2258,133 @@ mod tests {
             probe_cleanup(response, 3),
             Some(ProbeCleanup::EraseLine { from: 1 })
         );
+    }
+
+    /// Owns `STARTUP_PROBE_UNSETTLED` for the whole suite, just as the test above owns
+    /// `STARTUP_REPLY_OUTSTANDING`.
+    #[test]
+    fn secondary_probe_unsettled_flag_is_sticky_until_next_entry_and_independent_of_exit_flush() {
+        reset_startup_probe_unsettled();
+        assert!(!startup_probe_unsettled());
+
+        record_startup_probe_settled(true);
+        assert!(!startup_probe_unsettled());
+
+        record_startup_probe_settled(false);
+        assert!(
+            startup_probe_unsettled(),
+            "an unsettled color or image probe must keep the startup drain grace poll active"
+        );
+
+        // A later probe settling must not clear an earlier probe's unsettled flag.
+        record_startup_probe_settled(true);
+        assert!(startup_probe_unsettled());
+
+        // Starting a fresh terminal entry resets the flag.
+        reset_startup_probe_unsettled();
+        assert!(!startup_probe_unsettled());
+    }
+
+    #[test]
+    fn settled_startup_drain_flushes_queued_bytes_without_waiting_on_an_idle_peer() {
+        assert_eq!(startup_drain_poll_ms(false), 0);
+        assert_eq!(startup_drain_poll_ms(true), STARTUP_DRAIN_GRACE_MS);
+
+        let (reader, mut writer) = UnixStream::pair().expect("unix stream pair");
+        let queued = b"\x1b[?62;1;6c";
+        writer.write_all(queued).expect("write queued reply");
+
+        // Keep `writer` open so a blocking poll would wait for EOF or its grace window.
+        let drained = drain_pending_terminal_responses_from_fd(reader.as_raw_fd(), false);
+        assert_eq!(drained, queued);
+
+        let empty = drain_pending_terminal_responses_from_fd(reader.as_raw_fd(), false);
+        assert!(empty.is_empty());
+
+        // When a reply is outstanding, the drain still captures bytes queued on the peer and
+        // terminates cleanly once the grace poll observes an idle stream.
+        writer.write_all(queued).expect("write queued reply");
+        let drained_grace = drain_pending_terminal_responses_from_fd(reader.as_raw_fd(), true);
+        assert_eq!(drained_grace, queued);
+        drop(writer);
+    }
+
+    #[test]
+    fn host_color_query_marks_missing_sentinel_unsettled_and_complete_reply_settled() {
+        // Partial OSC replies without the trailing DA1 sentinel must be reported as unsettled so
+        // callers mark a reply outstanding and preserve the startup drain grace poll (including
+        // builds without the `image` feature).
+        let (reader, mut writer) = UnixStream::pair().expect("unix stream pair");
+        writer
+            .write_all(b"\x1b]10;rgb:eeee/eeee/eeee\x1b\\\x1b]11;rgb:1111/1111/1111\x1b\\")
+            .expect("write partial color reply");
+        drop(writer);
+        let (_, _, settled) =
+            read_host_colors_from_fd(reader.as_raw_fd(), Duration::from_millis(50));
+        assert!(
+            !settled,
+            "partial reply without DA1 must not count as settled"
+        );
+
+        // A silent host that times out without answering is also unsettled.
+        let (reader, _writer) = UnixStream::pair().expect("unix stream pair");
+        let (_, colors, settled) =
+            read_host_colors_from_fd(reader.as_raw_fd(), Duration::from_millis(2));
+        assert!(!settled, "timeout without DA1 must not count as settled");
+        assert!(colors.is_none());
+
+        // When the trailing DA1 sentinel arrives, the query settles immediately while the peer is
+        // still open and returns the parsed palette.
+        let (reader, mut writer) = UnixStream::pair().expect("unix stream pair");
+        writer
+            .write_all(
+                b"\x1b]10;rgb:eeee/eeee/eeee\x1b\\\x1b]11;rgb:1111/1111/1111\x1b\\\x1b[?62;1;6c",
+            )
+            .expect("write complete color reply");
+        let (_, colors, settled) =
+            read_host_colors_from_fd(reader.as_raw_fd(), Duration::from_millis(200));
+        assert!(settled, "DA1 sentinel must settle the color query");
+        assert!(colors.is_some());
+        drop(writer);
+    }
+
+    #[cfg(feature = "image")]
+    #[test]
+    fn startup_image_query_marks_missing_status_sentinel_unanswered() {
+        use super::read_startup_answer_from_fd;
+
+        let status = b"\x1b[0n";
+        let has_status = |replies: &[u8]| replies.windows(status.len()).any(|seq| seq == status);
+
+        // Partial graphics reply without the trailing DSR status sentinel must report unanswered
+        // so `ask_host_during_startup` marks a reply outstanding.
+        let (reader, mut writer) = UnixStream::pair().expect("unix stream pair");
+        writer
+            .write_all(b"\x1b_Gi=31;OK\x1b\\")
+            .expect("write partial graphics reply");
+        drop(writer);
+        let (_, got_answer) =
+            read_startup_answer_from_fd(reader.as_raw_fd(), Duration::from_millis(50), has_status);
+        assert!(
+            !got_answer,
+            "missing status sentinel must keep the drain grace poll active"
+        );
+
+        // Silent timeout also reports unanswered.
+        let (reader, _writer) = UnixStream::pair().expect("unix stream pair");
+        let (_, got_answer) =
+            read_startup_answer_from_fd(reader.as_raw_fd(), Duration::from_millis(2), has_status);
+        assert!(!got_answer);
+
+        // Complete reply with status sentinel reports answered immediately while peer stays open.
+        let (reader, mut writer) = UnixStream::pair().expect("unix stream pair");
+        writer
+            .write_all(b"\x1b_Gi=31;OK\x1b\\\x1b[0n")
+            .expect("write complete graphics reply");
+        let (bytes, got_answer) =
+            read_startup_answer_from_fd(reader.as_raw_fd(), Duration::from_millis(200), has_status);
+        assert!(got_answer);
+        assert_eq!(bytes, b"\x1b_Gi=31;OK\x1b\\\x1b[0n");
+        drop(writer);
     }
 }
