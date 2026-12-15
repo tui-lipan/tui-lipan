@@ -2,6 +2,8 @@
 
 See [Rendering benchmarks](design/rendering-benchmarks.md) for measurements and
 [renderer verification](design/native-renderer.md#verification) for the quick comparison command.
+See the [framework experiments](design/framework-experiments.md) for dependency and caching
+decisions and the [terminal notes](terminal/README.md) for emulator and Rozi measurements.
 
 Performance work on [opencode-tui](https://github.com/tui-lipan/opencode-tui) found
 several hot paths caused by doing valid work at the wrong scope or frequency.
