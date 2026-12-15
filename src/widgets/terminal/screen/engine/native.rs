@@ -970,6 +970,17 @@ impl TerminalEngine for NativeEngine {
             super::super::push_plain_line_text(&self.row(i), out);
         }
     }
+    fn visit_packed_row(&self, absolute: usize, visit: impl FnMut(&str, usize)) -> bool {
+        self.state.screen.grid.visit_packed_row(absolute, visit)
+    }
+    fn push_scalar_row<'a>(
+        &'a self,
+        i: usize,
+        out: &mut String,
+        cache: &mut TextCache<'a>,
+    ) -> Option<(&'a str, bool)> {
+        self.state.screen.grid.push_scalar_row(i, out, cache)
+    }
     fn replay_patch(&self, i: usize) -> Option<ReplayPatch<'_>> {
         self.state.screen.grid.replay_patch(i)
     }

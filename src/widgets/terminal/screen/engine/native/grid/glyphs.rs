@@ -177,6 +177,33 @@ impl Packed {
 }
 
 impl Grid {
+    pub(in super::super) fn visit_packed_row(
+        &self,
+        i: usize,
+        mut visit: impl FnMut(&str, usize),
+    ) -> bool {
+        let Some(Saved {
+            data: Content::Packed(row),
+            wrapped: false,
+            ..
+        }) = self.history.get(i)
+        else {
+            return false;
+        };
+        for &code in row.codes() {
+            if code < 128 {
+                visit(char::from(code).encode_utf8(&mut [0; 4]), 1);
+            } else {
+                let glyph = self.dictionary.glyph(code);
+                visit(
+                    &glyph.text,
+                    1 + usize::from(glyph.cell.flags == CellAttrs::WIDE_CHAR.bits()),
+                );
+            }
+        }
+        true
+    }
+
     // A hard-ended packed row has no links, tabs, styling or explicit
     // spacers. Reuse its UTF-8 but make the exact same DEC 2027 choices
     // as a cell walk. Commit the mode only after accepting the whole row.

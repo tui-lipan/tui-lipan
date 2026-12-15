@@ -649,6 +649,23 @@ pub(super) trait TerminalEngine: Sized {
     fn push_line_text<'a>(&'a self, absolute: usize, out: &mut String, _cache: &mut TextCache<'a>) {
         super::push_plain_line_text(&self.row(absolute), out);
     }
+    /// Visit each glyph and its stored width on a hard-ended row of
+    /// packed graphemes. Decline without visiting on all other rows.
+    fn visit_packed_row(&self, _absolute: usize, _visit: impl FnMut(&str, usize)) -> bool {
+        false
+    }
+    /// Append an entire row when the same text serves both search and
+    /// display selection. Return its scalar layout and soft wrap flag.
+    /// Each scalar occupies a column, with NUL marking a wide continuation.
+    /// A declined row leaves the output untouched.
+    fn push_scalar_row<'a>(
+        &'a self,
+        _absolute: usize,
+        _out: &mut String,
+        _cache: &mut TextCache<'a>,
+    ) -> Option<(&'a str, bool)> {
+        None
+    }
     /// Fill an empty buffer with a hard-ended history row ready for VT
     /// replay. Start and end with default SGR and no open hyperlink.
     /// Update the clustering mode only on success. Other rows need cells.

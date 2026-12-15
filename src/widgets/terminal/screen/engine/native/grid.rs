@@ -799,6 +799,32 @@ impl Grid {
         })
     }
 
+    pub(super) fn push_scalar_row<'a>(
+        &'a self,
+        absolute: usize,
+        out: &mut String,
+        cache: &mut super::TextCache<'a>,
+    ) -> Option<(&'a str, bool)> {
+        let row = self.history.get(absolute)?;
+        let record = match &row.data {
+            Content::Full(record) => record,
+            Content::Patch { base, .. } => base.as_ref(),
+            Content::Packed(_) => return None,
+        };
+        // Explicit widths and multi-scalar cells need individual positions.
+        // Ordinary wide pairs are already represented in the text itself.
+        if !cache.plain_runs(&record.text, &record.runs)
+            || record
+                .runs
+                .iter()
+                .any(|r| r.flags & CellAttrs::WIDE_CHAR.bits() != 0)
+        {
+            return None;
+        }
+        self.push_saved_text(absolute, out, false, cache)
+            .then_some((&record.text, row.wrapped))
+    }
+
     pub(super) fn push_saved_text<'a>(
         &'a self,
         absolute: usize,

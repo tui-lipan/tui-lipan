@@ -93,12 +93,29 @@ pub struct TerminalTextPosition {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LogicalTextRow {
+struct LogicalTextRow<'a> {
     absolute_line: usize,
     byte_start: usize,
     byte_end: usize,
-    cell_start: usize,
-    cell_end: usize,
+    columns: LogicalColumns<'a>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogicalColumns<'a> {
+    Cells { start: usize, end: usize },
+    // One scalar per column. A zero in the stored row marks the second
+    // column of a wide scalar, omitted from the exported UTF-8.
+    Scalars(&'a str),
+}
+
+impl std::fmt::Debug for LogicalColumns<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cells { start, end } => (start..end).fmt(f),
+            // The stored layout can contain text replaced by a later edit.
+            Self::Scalars(_) => f.write_str("Scalars"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +133,7 @@ struct LogicalTextCell {
 #[derive(Clone, Copy, Debug)]
 pub struct TerminalLogicalLine<'a> {
     text: &'a str,
-    rows: &'a [LogicalTextRow],
+    rows: &'a [LogicalTextRow<'a>],
     cells: &'a [LogicalTextCell],
 }
 
@@ -160,27 +177,50 @@ impl<'a> TerminalLogicalLine<'a> {
         if byte_index > self.text.len() || !self.text.is_char_boundary(byte_index) {
             return None;
         }
-        let row = if prefer_preceding_at_boundary {
-            self.rows.iter().find(|row| byte_index <= row.byte_end)
+        let index = if prefer_preceding_at_boundary {
+            self.rows.partition_point(|row| row.byte_end < byte_index)
         } else {
-            self.rows.iter().rfind(|row| byte_index >= row.byte_start)
-        }?;
-        let cells = &self.cells[row.cell_start..row.cell_end];
+            self.rows
+                .partition_point(|row| row.byte_start <= byte_index)
+                .checked_sub(1)?
+        };
+        let row = self.rows.get(index)?;
+        let cells = match row.columns {
+            LogicalColumns::Cells { start, end } => &self.cells[start..end],
+            LogicalColumns::Scalars(layout) => {
+                // Patches can change the number of bytes, but never the
+                // stored width. Count from the actual text of this match.
+                let n = self.text[row.byte_start..byte_index].chars().count();
+                let mut column = n;
+                if layout.as_bytes().contains(&0) {
+                    let mut remaining = n;
+                    for c in layout.chars() {
+                        if c == '\0' {
+                            column += 1;
+                        } else if remaining == 0 {
+                            break;
+                        } else {
+                            remaining -= 1;
+                        }
+                    }
+                }
+                return Some(TerminalTextPosition {
+                    absolute_line: row.absolute_line,
+                    column,
+                });
+            }
+        };
         let column = if byte_index == row.byte_start {
             0
         } else if prefer_preceding_at_boundary {
-            cells
-                .iter()
-                .find(|cell| byte_index <= cell.byte_end)
-                .map_or(0, |cell| cell.column_end)
+            let index = cells.partition_point(|cell| cell.byte_end < byte_index);
+            cells.get(index).map_or(0, |cell| cell.column_end)
         } else {
-            cells
-                .iter()
-                .find(|cell| byte_index < cell.byte_end)
-                .map_or_else(
-                    || cells.last().map_or(0, |cell| cell.column_end),
-                    |cell| cell.column_start,
-                )
+            let index = cells.partition_point(|cell| cell.byte_end <= byte_index);
+            cells.get(index).map_or_else(
+                || cells.last().map_or(0, |cell| cell.column_end),
+                |cell| cell.column_start,
+            )
         };
         Some(TerminalTextPosition {
             absolute_line: row.absolute_line,
@@ -2659,7 +2699,19 @@ impl TerminalScreen {
 
         let mut result = String::new();
         with_engine!(&self.engine, engine => {
+            let mut cache = engine::TextCache::default();
             for absolute in row_start..=row_end {
+                let start_byte = result.len();
+                if absolute > row_start && absolute < row_end
+                    && (engine.push_scalar_row(absolute, &mut result, &mut cache).is_some()
+                        || engine.visit_packed_row(absolute, |text, _| result.push_str(text)))
+                {
+                    if trim_row_end {
+                        result.truncate(start_byte + result[start_byte..].trim_end().len());
+                    }
+                    result.push('\n');
+                    continue;
+                }
                 let row = engine.row(absolute);
                 let col_start = if absolute == start.line { start.col } else { 0 };
                 let col_end = if absolute == end.line {
@@ -3599,25 +3651,46 @@ impl TerminalScreen {
             }
 
             let mut text = String::with_capacity(engine.columns());
-            let mut rows = Vec::new();
-            let mut cells = Vec::with_capacity(engine.columns());
+            let mut rows = smallvec::SmallVec::<[LogicalTextRow; 1]>::new();
+            let mut cells = Vec::new();
+            let mut cache = engine::TextCache::default();
             while absolute < end {
                 text.clear();
                 rows.clear();
                 cells.clear();
                 loop {
                     let byte_start = text.len();
-                    let cell_start = cells.len();
-                    let row = engine.row(absolute);
-                    push_plain_line_text_with_cells(&row, &mut text, &mut cells);
+                    let (columns, wrapped) = if let Some((layout, wrapped)) =
+                        engine.push_scalar_row(absolute, &mut text, &mut cache)
+                    {
+                        (LogicalColumns::Scalars(layout), wrapped)
+                    } else {
+                        let start = cells.len();
+                        let mut column = 0;
+                        let packed = engine.visit_packed_row(absolute, |glyph, width| {
+                            let byte_start = text.len();
+                            text.push_str(glyph);
+                            cells.push(LogicalTextCell {
+                                byte_start,
+                                byte_end: text.len(),
+                                column_start: column,
+                                column_end: column + width,
+                            });
+                            column += width;
+                        });
+                        let wrapped = !packed && {
+                            let row = engine.row(absolute);
+                            push_plain_line_text_with_cells(&row, &mut text, &mut cells);
+                            row.wrapped()
+                        };
+                        (LogicalColumns::Cells { start, end: cells.len() }, wrapped)
+                    };
                     rows.push(LogicalTextRow {
                         absolute_line: absolute,
                         byte_start,
                         byte_end: text.len(),
-                        cell_start,
-                        cell_end: cells.len(),
+                        columns,
                     });
-                    let wrapped = row.wrapped();
                     absolute += 1;
                     if !wrapped || absolute >= total {
                         break;
@@ -7396,6 +7469,49 @@ mod tests {
         });
         assert_eq!(first_range, ["abcdefgh"]);
         assert!(continuation_range.is_empty());
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn archived_search_preserves_columns_after_wraps_wide_glyphs_and_accents() {
+        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 8, 24);
+        screen.process_bytes(
+            "abcdefghijk\r\n01漢字X\r\n02漢字X\r\ne\u{301}Y\r\n\x1b[8mhide\x1b[mZ\r\n\r\n"
+                .as_bytes(),
+        );
+        let mut lines = Vec::new();
+        let _ = screen.try_for_each_logical_text_line(0, 6, |line| {
+            let last = line.text().len() - 1;
+            let pos = line.start_position(last).unwrap();
+            lines.push((line.text().to_owned(), pos.absolute_line, pos.column));
+            if line.text() == "abcdefghijk" {
+                assert_eq!(line.start_position(8).unwrap().column, 0);
+                assert_eq!(line.end_position(8).unwrap().column, 8);
+            }
+            if line.text() == "e\u{301}Y" {
+                assert_eq!(line.start_position(1).unwrap().column, 0);
+                assert_eq!(line.end_position(1).unwrap().column, 1);
+            }
+            ControlFlow::Continue(())
+        });
+        assert_eq!(
+            lines,
+            [
+                ("abcdefghijk".into(), 1, 2),
+                ("01漢字X".into(), 2, 6),
+                ("02漢字X".into(), 3, 6),
+                ("e\u{301}Y".into(), 4, 1),
+                ("    Z".into(), 5, 4),
+            ]
+        );
+        let selection = TerminalSelection {
+            anchor: crate::TerminalPos { line: 0, col: 6 },
+            cursor: crate::TerminalPos { line: 5, col: 5 },
+        };
+        assert_eq!(
+            screen.selection_display_text(&selection, SelectionEnd::Exclusive, true),
+            "gh\nijk\n01漢字X\n02漢字X\ne\u{301}Y\n    Z"
+        );
     }
 
     #[test]
