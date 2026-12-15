@@ -829,7 +829,7 @@ impl ElementKind {
 /// A deferred theme application wrapper, consumed during component expansion.
 #[derive(Clone)]
 pub(crate) struct ThemeProviderElement {
-    pub theme: Theme,
+    pub theme: std::rc::Rc<Theme>,
     pub child: Element,
 }
 

@@ -332,7 +332,7 @@ struct ComponentEntry {
     initialized: bool,
     /// Theme override from the nearest ancestor `ThemeProvider`, if any.
     /// `None` means this component inherits the current app-wide theme (`self.env.active_theme`).
-    provider_theme: Option<crate::style::Theme>,
+    provider_theme: Option<std::rc::Rc<crate::style::Theme>>,
     /// Typed context values visible to this component from ancestor
     /// `ContextProvider` wrappers.
     active_contexts: FxHashMap<TypeId, Arc<dyn Any>>,
@@ -345,6 +345,17 @@ struct ComponentEntry {
 }
 
 impl ComponentEntry {
+    // All descendants of a provider share its immutable theme. The component
+    // environment copies it only when the effective theme has changed.
+    fn sync_theme(&mut self, env: &RuntimeEnv) {
+        match &self.provider_theme {
+            Some(theme) => self.component.set_scoped_theme(theme, true),
+            None => self
+                .component
+                .set_scoped_theme(&env.active_theme.borrow(), false),
+        }
+    }
+
     fn empty(id: ComponentId) -> Self {
         Self {
             id,
@@ -438,7 +449,7 @@ pub(crate) struct ComponentRegistry {
     /// Theme stack used during expansion. When a `ThemeProvider` is being
     /// expanded, its theme is pushed here so that child `Component` entries
     /// can record it for later use in `refresh_scope_in_place`.
-    theme_stack: Vec<crate::style::Theme>,
+    theme_stack: Vec<std::rc::Rc<crate::style::Theme>>,
     /// Typed context stack used during expansion.
     context_stack: Vec<crate::core::element::ContextProviderElement>,
     context_generation: u64,
@@ -653,10 +664,8 @@ impl ComponentRegistry {
         if !self.is_valid(id) {
             return Ok(Update::none());
         }
-        let (theme, has_provider) =
-            self.resolve_entry_theme(self.arena.get(id).provider_theme.as_ref());
         let entry = self.arena.get_mut(id);
-        entry.component.set_scoped_theme(&theme, has_provider);
+        entry.sync_theme(&self.env);
         entry.component.set_contexts(
             entry.active_contexts.clone(),
             entry.active_context_generations.clone(),
@@ -675,10 +684,8 @@ impl ComponentRegistry {
         if !self.is_valid(id) {
             return KeyUpdate::unhandled(Update::none());
         }
-        let (theme, has_provider) =
-            self.resolve_entry_theme(self.arena.get(id).provider_theme.as_ref());
         let entry = self.arena.get_mut(id);
-        entry.component.set_scoped_theme(&theme, has_provider);
+        entry.sync_theme(&self.env);
         entry.component.set_contexts(
             entry.active_contexts.clone(),
             entry.active_context_generations.clone(),
@@ -702,10 +709,8 @@ impl ComponentRegistry {
         if !self.is_valid(id) {
             return KeyUpdate::unhandled(Update::none());
         }
-        let (theme, has_provider) =
-            self.resolve_entry_theme(self.arena.get(id).provider_theme.as_ref());
         let entry = self.arena.get_mut(id);
-        entry.component.set_scoped_theme(&theme, has_provider);
+        entry.sync_theme(&self.env);
         entry.component.set_contexts(
             entry.active_contexts.clone(),
             entry.active_context_generations.clone(),
@@ -747,10 +752,8 @@ impl ComponentRegistry {
         if !self.is_valid(id) || !self.arena.get(id).initialized {
             return;
         }
-        let (theme, has_provider) =
-            self.resolve_entry_theme(self.arena.get(id).provider_theme.as_ref());
         let entry = self.arena.get_mut(id);
-        entry.component.set_scoped_theme(&theme, has_provider);
+        entry.sync_theme(&self.env);
         entry.component.set_contexts(
             entry.active_contexts.clone(),
             entry.active_context_generations.clone(),
@@ -815,7 +818,6 @@ impl ComponentRegistry {
         epoch: u32,
     ) -> ComponentId {
         let provider_theme = self.theme_stack.last().cloned();
-        let (current_theme, has_provider) = self.resolve_entry_theme(provider_theme.as_ref());
         let (current_contexts, current_context_generations) = self.current_contexts();
 
         if let Some(id) = reuse
@@ -843,9 +845,7 @@ impl ComponentRegistry {
                 entry.provider_theme = provider_theme;
                 entry.active_contexts = current_contexts.clone();
                 entry.active_context_generations = current_context_generations.clone();
-                entry
-                    .component
-                    .set_scoped_theme(&current_theme, has_provider);
+                entry.sync_theme(&self.env);
                 entry
                     .component
                     .set_contexts(current_contexts, current_context_generations);
@@ -861,6 +861,7 @@ impl ComponentRegistry {
         let scope = ScopeId(self.next_scope);
         self.next_scope = self.next_scope.wrapping_add(1).max(2);
 
+        let (current_theme, has_provider) = self.resolve_entry_theme(provider_theme.as_deref());
         let mut env = self.env.clone();
         env.active_theme = std::rc::Rc::new(std::cell::RefCell::new(current_theme));
         env.active_theme_generation = std::rc::Rc::new(std::cell::Cell::new(1));
@@ -1019,12 +1020,8 @@ impl ComponentRegistry {
         let mut dep_mismatch = None;
 
         let can_retain = {
-            let (active_theme, has_provider) =
-                self.resolve_entry_theme(self.arena.get(id).provider_theme.as_ref());
             let entry = self.arena.get_mut(id);
-            entry
-                .component
-                .set_scoped_theme(&active_theme, has_provider);
+            entry.sync_theme(&self.env);
             entry.component.set_contexts(
                 entry.active_contexts.clone(),
                 entry.active_context_generations.clone(),
@@ -1137,7 +1134,7 @@ impl ComponentRegistry {
             return None;
         }
 
-        let (theme, _) = self.resolve_entry_theme(self.arena.get(id).provider_theme.as_ref());
+        let (theme, _) = self.resolve_entry_theme(self.arena.get(id).provider_theme.as_deref());
         #[cfg(feature = "profiling-tracing")]
         let _refresh_span = {
             let full_name = self.arena.get(id).full_name;
@@ -1454,19 +1451,13 @@ impl ComponentRegistry {
                     // Record any ancestor ThemeProvider override so scoped refreshes and
                     // updates resolve `provider_theme.unwrap_or(app_theme)`.
                     let provider_theme = self.theme_stack.last().cloned();
-                    let (active_theme, has_provider) =
-                        self.resolve_entry_theme(provider_theme.as_ref());
                     let (active_contexts, active_context_generations) = self.current_contexts();
-                    self.arena.get_mut(id).provider_theme = provider_theme;
-                    self.arena.get_mut(id).active_contexts = active_contexts.clone();
-                    self.arena.get_mut(id).active_context_generations =
-                        active_context_generations.clone();
-                    self.arena
-                        .get_mut(id)
-                        .component
-                        .set_scoped_theme(&active_theme, has_provider);
-                    self.arena
-                        .get_mut(id)
+                    let entry = self.arena.get_mut(id);
+                    entry.provider_theme = provider_theme;
+                    entry.active_contexts = active_contexts.clone();
+                    entry.active_context_generations = active_context_generations.clone();
+                    entry.sync_theme(&self.env);
+                    entry
                         .component
                         .set_contexts(active_contexts, active_context_generations);
 

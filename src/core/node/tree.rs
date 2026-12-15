@@ -1037,8 +1037,8 @@ impl NodeTree {
             .unwrap_or_else(default_active_theme)
     }
 
-    pub(crate) fn push_active_theme(&mut self, theme: Theme) {
-        self.active_theme_stack.push(Rc::new(theme));
+    pub(crate) fn push_active_theme(&mut self, theme: Rc<Theme>) {
+        self.active_theme_stack.push(theme);
     }
 
     pub(crate) fn set_base_active_theme(&mut self, theme: Theme) {

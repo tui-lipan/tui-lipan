@@ -30,7 +30,7 @@ impl From<ThemeProvider> for Element {
     fn from(provider: ThemeProvider) -> Self {
         use crate::core::element::ThemeProviderElement;
         Element::new(ElementKind::ThemeProvider(Box::new(ThemeProviderElement {
-            theme: provider.theme,
+            theme: std::rc::Rc::new(provider.theme),
             child: provider.child,
         })))
     }
