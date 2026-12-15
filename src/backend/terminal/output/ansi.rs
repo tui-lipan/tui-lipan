@@ -140,7 +140,12 @@ fn number(dst: &mut [u8], mut n: u32) -> usize {
 }
 
 #[inline(never)]
-pub(super) fn move_to(out: &mut impl Write, x: u16, y: u16, from: Option<(u16, u16)>) -> io::Result<()> {
+pub(super) fn move_to(
+    out: &mut impl Write,
+    x: u16,
+    y: u16,
+    from: Option<(u16, u16)>,
+) -> io::Result<()> {
     let mut seq = *b"\x1b[65536;65536H";
     let mut i = seq.len() - 1;
     if let Some((col, row)) = from {
@@ -189,10 +194,17 @@ pub(super) fn repeat(out: &mut impl Write, bytes: &[u8], prefix: usize) -> io::R
 
 // Emit a foreground gradient with its text when no underline change intervenes.
 #[inline]
-pub(super) fn rgb_prefix(bytes: &mut [u8], old: (Color, Color), new: (Color, Color)) -> Option<usize> {
-    if old.1 == new.1 && let Color::Rgb(r,g,b) = new.0 && !*NO_COLOR {
+pub(super) fn rgb_prefix(
+    bytes: &mut [u8],
+    old: (Color, Color),
+    new: (Color, Color),
+) -> Option<usize> {
+    if old.1 == new.1
+        && let Color::Rgb(r, g, b) = new.0
+        && !*NO_COLOR
+    {
         bytes[..6].copy_from_slice(b"\x1b[38;2");
-        let end = 6 + append_components(&mut bytes[6..], [r,g,b]);
+        let end = 6 + append_components(&mut bytes[6..], [r, g, b]);
         bytes[end] = b'm';
         Some(end + 1)
     } else {

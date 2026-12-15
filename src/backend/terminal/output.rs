@@ -4,10 +4,10 @@ use std::io::{self, Write};
 
 #[cfg(not(unix))]
 use super::control::move_to;
-#[cfg(unix)]
-use ansi::move_to;
 use crate::render::buffer::Cell;
 use crate::render::style::{Color, Modifier};
+#[cfg(unix)]
+use ansi::move_to;
 
 #[cfg(unix)]
 mod ansi;

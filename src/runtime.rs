@@ -1261,7 +1261,6 @@ where
             self.ctx.set_viewport(viewport);
             self.restore_app_theme();
 
-            self.scroll.begin_view(ScopeId(1));
             self.ctx.env().animations.note_view(ScopeId(1));
             #[cfg(feature = "devtools")]
             let view_start_devtools =
