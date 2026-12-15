@@ -435,16 +435,35 @@ impl Grid {
         if replay && (row.wrapped || !record.runs.is_empty()) {
             return false;
         }
-        // Redaction, spacers, combining glyphs and styled trailing blanks
-        // all use the same cell semantics as snapshots. Keep those on the
-        // existing path. In ASCII records column offsets are byte offsets.
         let used = usize::from(row.used);
-        if record.text.len() != used
-            || record.runs.iter().any(|run| {
-                run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
-                    || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())
-            })
-        {
+        if record.text.len() != used {
+            // A full, unstyled row already contains the output UTF-8.
+            // Remove only implicit wide spacers. Explicit spacers, marks,
+            // redaction and edits in column coordinates still need cells.
+            let text = &record.text;
+            if !record.runs.is_empty()
+                || edits.columns[0] != u16::MAX
+                || row.wrapped
+                || text.ends_with([' ', '\t'])
+                // UTF-8 leading byte F0 includes
+                // regional indicators and skin tones (mode 2027), F4
+                // includes image placeholders (redacted on text export).
+                || memchr::memchr2(0xf0, 0xf4, text.as_bytes()).is_some()
+            {
+                return false;
+            }
+            if text.contains(CONTINUATION) {
+                out.extend(text.chars().filter(|&ch| ch != CONTINUATION));
+            } else {
+                out.push_str(text);
+            }
+            return true;
+        }
+        // In ASCII records column offsets are byte offsets.
+        if record.runs.iter().any(|run| {
+            run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
+                || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())
+        }) {
             return false;
         }
         let start = out.len();

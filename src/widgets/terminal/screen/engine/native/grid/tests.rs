@@ -470,7 +470,15 @@ fn edited_wide_cells_survive_archival_and_reflow() {
     resize(&mut grid, 6, &[]);
     for (y, row) in expected.iter().enumerate() {
         assert_eq!(grid.row(y).as_ref(), row);
-        // Even a wide ASCII base (e.g. a keycap) needs spacer semantics.
-        assert!(!grid.push_saved_text(y, &mut String::new(), true));
+        let mut text = String::new();
+        let plain = grid.push_saved_text(y, &mut text, true);
+        if row[0].c == '京' && row[1].c == ' ' {
+            assert!(plain);
+            assert_eq!(text, "京  x");
+        } else {
+            // A wide ASCII base (e.g. a keycap) or a tab over the
+            // spacer still needs the cell path.
+            assert!(!plain);
+        }
     }
 }
