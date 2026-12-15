@@ -1462,17 +1462,24 @@ impl TerminalScreen {
             self.input_revision = self.input_revision.wrapping_add(1);
         }
         self.grid_mutated = false;
-        let before = self.mutation_baseline();
         let last_escape = memchr::memrchr(0x1b, bytes);
         self.replay_tail.observe(bytes, last_escape);
+        #[cfg(feature = "terminal-core-images")]
+        let plain = last_escape.is_none() && !self.graphics_scanner.output_pending();
+        #[cfg(all(
+            not(feature = "terminal-core-images"),
+            any(feature = "terminal-rust", not(feature = "terminal"))
+        ))]
+        let plain = last_escape.is_none();
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        if plain && matches!(&self.engine, Engine::Native(engine) if engine.in_ground()) {
+            return self.feed_native_text(bytes);
+        }
+        let before = self.mutation_baseline();
         let mut stops = self.chunk_stops(bytes);
         let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
         #[cfg(feature = "terminal-core-images")]
-        if last_escape.is_none()
-            && anchors.is_empty()
-            && stops.is_empty()
-            && !self.graphics_scanner.output_pending()
-        {
+        if plain && anchors.is_empty() && stops.is_empty() {
             // No ESC in this read and no introducer left from the previous
             // one. Avoid another whole-buffer scan for graphics.
             let evicted = self.feed_text(bytes);
@@ -1488,6 +1495,40 @@ impl TerminalScreen {
         stops.sort_by_key(|(end, _)| *end);
         let evicted = self.feed_grid_with_stops(bytes, stops);
         self.finish_feed(before, evicted)
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    fn feed_native_text(&mut self, bytes: &[u8]) -> TerminalMutation {
+        // In Ground, C0 and print can move the cursor and evict
+        // history but cannot change modes, title or semantic state.
+        // Wire observers can still complete their own split OSC.
+        let cursor = self.engine.cursor();
+        let revision = self.program_status.revision;
+        let responses = self.responses.len();
+        let mut stops = self.chunk_stops(bytes);
+        let evicted = if stops.is_empty() {
+            #[cfg(feature = "terminal-core-images")]
+            let n = self.feed_text(bytes);
+            #[cfg(not(feature = "terminal-core-images"))]
+            let n = self.advance_vte(bytes);
+            self.settle_graphics(n);
+            n
+        } else {
+            stops.sort_by_key(|(end, _)| *end);
+            self.feed_grid_with_stops(bytes, stops)
+        };
+        self.evicted_lines = self.evicted_lines.saturating_add(evicted as u64);
+        if self.alt_screen {
+            self.active_prompt_mark = None;
+        }
+        self.scrollback_offset = self.engine.display_offset();
+        let mutation = TerminalMutation {
+            cursor_changed: cursor != self.engine.cursor(),
+            semantic_changed: revision != self.program_status.revision,
+            responses: responses != self.responses.len(),
+            ..Default::default()
+        };
+        self.commit_mutation(mutation, false)
     }
 
     fn finish_feed(&mut self, before: MutationBaseline, evicted: usize) -> TerminalMutation {
@@ -1528,11 +1569,21 @@ impl TerminalScreen {
     fn finish_mutation(&mut self, before: MutationBaseline) -> TerminalMutation {
         let mut mutation = before.metadata(self);
         mutation.cursor_changed = before.cursor_changed(self);
+        self.commit_mutation(
+            mutation,
+            before.mode_fingerprint != self.engine.mode_fingerprint(),
+        )
+    }
+
+    fn commit_mutation(
+        &mut self,
+        mut mutation: TerminalMutation,
+        mode_changed: bool,
+    ) -> TerminalMutation {
         let cells = self.engine.take_damage();
         // Alacritty unconditionally damages the cursor on damage(). Require a completed
         // grid operation or a cursor/mode change before treating it as visual damage.
-        let visual_mode = before.mode_fingerprint != self.engine.mode_fingerprint()
-            && matches!(cells, TerminalDamage::Full);
+        let visual_mode = mode_changed && matches!(cells, TerminalDamage::Full);
         if self.grid_mutated || mutation.cursor_changed || visual_mode {
             mutation.cells = cells;
             self.record_damage(&mutation.cells);

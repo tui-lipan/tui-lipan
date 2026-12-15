@@ -354,6 +354,33 @@ mod mutation_tests {
         assert_ne!(pending.cells, TerminalDamage::None);
     }
 
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_text_after_split_controls_reports_metadata_and_damage() {
+        use crate::TerminalEngineKind;
+        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 24, 10);
+        screen.process_bytes(b"\x1b]2;partial");
+        assert!(screen.process_bytes(b" title\x07").title_changed);
+        screen.process_bytes(b"\x1b[?25");
+        assert!(screen.process_bytes(b"l").modes_changed);
+        screen.process_bytes(b"\x1b[6");
+        assert!(screen.process_bytes(b"n").responses);
+        screen.process_bytes(b"\x1b[?2026h\x1b]2;held\x07");
+        assert!(screen.process_bytes(b"buffered").is_empty());
+        assert!(screen.process_bytes(b"\x1b[?2026l").title_changed);
+        screen.take_mutation();
+        screen.take_damage();
+        let text = screen.process_bytes(b"abc");
+        assert!(text.cursor_changed);
+        assert!(!text.title_changed && !text.modes_changed && !text.responses);
+        screen.process_bytes(b"\r\nxyz");
+        let TerminalDamage::Rows(rows) = screen.take_damage() else {
+            panic!("expected two dirty rows");
+        };
+        assert_eq!(rows.iter().map(|r| r.row).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(screen.take_mutation().cells, TerminalDamage::Rows(rows));
+    }
+
     #[test]
     fn retransmission_removes_all_old_placements_and_displays_only_the_requested_one() {
         for action in ['t', 'T'] {

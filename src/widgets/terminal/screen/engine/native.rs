@@ -401,6 +401,13 @@ impl NativeEngine {
         self.state.config.scrollback
     }
 
+    // With no ESC in the next read, only text and C0 actions can run.
+    // A held synchronization, escape prefix or partial character instead
+    // needs the complete mutation baseline.
+    pub(in crate::widgets::terminal::screen) fn in_ground(&self) -> bool {
+        !self.state.sync && self.parser.stash.is_empty() && self.parser.in_ground()
+    }
+
     fn drive<O: EngineObserver>(&mut self, mut bytes: &[u8], observer: &mut O) -> GridStep {
         // Keep a partial synchronized frame out of snapshots. Bound the
         // buffer even for a child that never closes the update.
