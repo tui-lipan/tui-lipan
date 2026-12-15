@@ -317,6 +317,10 @@ not need `Arc` merely for consistency.
 The fastest row to measure is the row the app never builds:
 
 - Cap long histories and search results to the amount the UI can use.
+  When a multiline `Text` overflows its wrap width and has enough logical
+  lines to fill its allocated height, reconciliation can skip counting the
+  wrapped rows. Intrinsic layout can still need the full count, and a line
+  below the clip can still determine the label's width.
 - Collapse large tool output by default; only build the full document when the
   user expands it.
 - Give immediate `ScrollView` children stable semantic keys. Set
