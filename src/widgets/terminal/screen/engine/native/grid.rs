@@ -626,6 +626,7 @@ impl Saved {
         Some(self.patched(edits, new.wrapped))
     }
 
+    #[inline]
     fn patched(&mut self, edits: Edits, wrapped: bool) -> Self {
         let base = match &mut self.data {
             Content::Full(record) => {
@@ -1059,6 +1060,7 @@ impl Grid {
         false
     }
 
+    #[inline]
     fn history_slot(&mut self) -> Saved {
         let saved = if self.history.len() == self.limit {
             self.prefix.len = self.prefix.len.saturating_sub(1);

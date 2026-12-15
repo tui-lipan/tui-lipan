@@ -185,18 +185,7 @@ fn copies(record: &[u8], rest: &[u8]) -> usize {
     if !rest.starts_with(record) {
         return 0;
     }
-    let (mut good, mut block) = (n, n);
-    while good < rest.len() {
-        let end = (good + block).min(rest.len());
-        let (new, old) = (&rest[good..end], &rest[good - n..end - n]);
-        if new != old {
-            good += new.iter().zip(old).take_while(|(a, b)| a == b).count();
-            break;
-        }
-        good = end;
-        block = (block * 2).min(1 << 16);
-    }
-    good / n
+    1 + reflow::common_prefix(rest, &rest[n..]) / n
 }
 
 impl State {
@@ -788,22 +777,11 @@ impl Grid {
                     // Evictions and display offsets use the full count.
                     // Identical rows beyond the retention limit can never
                     // be observed between records in the same read.
-                    for _ in 0..(*n as usize).min(self.limit) {
-                        let prev = self.history.back_mut();
-                        match prev.map(|prev| match &prev.data {
-                            Content::Patch { edits, .. } => Some(prev.patched(*edits, false)),
-                            Content::Full(_) => Some(prev.patched(NO_EDITS, false)),
-                            Content::Packed(_) => None,
-                        }) {
-                            Some(Some(copy)) => {
-                                self.predictor = None;
-                                self.history_slot();
-                                self.push_history(copy);
-                            }
-                            _ => {
-                                runs.fill(span.runs(), &mut styles);
-                                self.save_ascii(&scratch[span.text()], &styles, false);
-                            }
+                    let count = (*n as usize).min(self.limit);
+                    if !self.repeat_previous(count) {
+                        runs.fill(span.runs(), &mut styles);
+                        for _ in 0..count {
+                            self.save_ascii(&scratch[span.text()], &styles, false);
                         }
                     }
                 }
@@ -816,6 +794,42 @@ impl Grid {
             self.offset = (self.offset + total).min(self.history.len());
         }
         evicted
+    }
+
+    /// Reuse a single base and edit list for an entire run. Evict once
+    /// before appending, including when the base itself leaves history.
+    fn repeat_previous(&mut self, count: usize) -> bool {
+        let Some(prev) = self.history.back_mut() else {
+            return false;
+        };
+        let edits = match &prev.data {
+            Content::Full(_) => NO_EDITS,
+            Content::Patch { edits, .. } => *edits,
+            Content::Packed(_) => return false,
+        };
+        let saved = prev.patched(edits, false);
+        let Content::Patch { base, .. } = saved.data else {
+            unreachable!("patched rows share a record");
+        };
+        self.predictor = None;
+        let evict = (self.history.len() + count).saturating_sub(self.limit);
+        self.history.drain(..evict);
+        if self.history.len() + count > self.history.capacity() {
+            let additional = count
+                .max(self.history.len())
+                .min(self.limit - self.history.len());
+            self.history.reserve_exact(additional);
+        }
+        // The preceding row already accounted for this width.
+        self.history.extend((0..count).map(|_| Saved {
+            data: Content::Patch {
+                base: base.clone(),
+                edits,
+            },
+            used: saved.used,
+            wrapped: false,
+        }));
+        true
     }
 
     pub(super) fn save_encoded(&mut self, text: &str, used: u16, wrapped: bool) {
@@ -1022,6 +1036,34 @@ mod tests {
         }
         screen.process_bytes(rows.join("\r\n").as_bytes());
         assert_eq!(screen.text_lines(0, rows.len()), rows);
+    }
+
+    #[test]
+    fn repeated_log_lines_keep_their_edits_when_the_base_leaves_history() {
+        let mut bytes = String::new();
+        for (job, copies) in [(0, 7), (1, 25), (2, 1024), (3, 5)] {
+            bytes.push_str(&format!("\x1b[32mworker {job} finished\x1b[m\r\n").repeat(copies));
+        }
+        let run = |read| {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 40, 23);
+            s.process_bytes(b"old\r\nlines\r\nhere\r\n");
+            s.set_scrollback(1);
+            for part in bytes.as_bytes().chunks(read) {
+                s.process_bytes(part);
+            }
+            (
+                s.export_replay_bytes(),
+                s.scrollback_lineage(),
+                s.scrollback_offset(),
+                s.text_lines(0, 23),
+            )
+        };
+        let single = run(1);
+        assert!(single.3[0].starts_with("worker 2"));
+        assert!(single.3[22].starts_with("worker 3"));
+        for chunk in [512, 4096, bytes.len()] {
+            assert_eq!(single, run(chunk), "read size {chunk}");
+        }
     }
 
     #[test]
