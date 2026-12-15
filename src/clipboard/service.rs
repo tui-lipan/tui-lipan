@@ -159,7 +159,6 @@ pub(super) type MouseCopyHandler = crate::Callback<ServiceResult<ClipboardSelect
 
 pub struct ClipboardService {
     pub(super) mouse_copy: RefCell<Option<MouseCopyHandler>>,
-    host: RefCell<Option<Rc<crate::host::HostGate>>>,
     provider: RefCell<Box<dyn ClipboardProvider>>,
     reporter: RefCell<ClipboardReporter>,
     /// The app runs in a terminal, which takes text to copy through OSC 52.
@@ -172,7 +171,6 @@ impl ClipboardService {
     pub fn new(provider: Box<dyn ClipboardProvider>, reporter: ClipboardReporter) -> Self {
         Self {
             mouse_copy: RefCell::default(),
-            host: RefCell::default(),
             provider: RefCell::new(provider),
             reporter: RefCell::new(reporter),
             in_terminal: Cell::new(true),
@@ -268,13 +266,12 @@ impl ClipboardService {
         text: &str,
     ) -> Result<(), ClipboardError> {
         let done = self.mouse_copy.borrow().clone();
-        if let Some(host) = self.host.borrow().as_ref() {
-            host.write_clipboard(selection, ClipboardContent::Text(text.to_owned()), done);
+        let std::task::Poll::Ready(result) =
+            self.provider
+                .borrow_mut()
+                .write_mouse_text(selection, text, done.clone())
+        else {
             return Ok(());
-        }
-        let result = match selection {
-            ClipboardSelection::Clipboard => self.write_clipboard_text(text),
-            ClipboardSelection::Primary => self.write_primary_selection_text(text),
         };
         if let Some(done) = done {
             done.emit(
@@ -291,8 +288,7 @@ impl ClipboardService {
     }
 
     /// Reads are answered later, through `reads`.
-    pub(crate) fn set_host(&self, host: Rc<crate::host::HostGate>, reads: Rc<ClipboardReads>) {
-        self.host.replace(Some(host));
+    pub(crate) fn set_reads(&self, reads: Rc<ClipboardReads>) {
         self.reads.replace(Some(reads));
     }
 

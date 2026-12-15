@@ -186,6 +186,17 @@ impl ClipboardProvider for AskingClipboard {
         )
     }
 
+    fn write_mouse_text(
+        &mut self,
+        selection: ClipboardSelection,
+        text: &str,
+        done: Option<super::service::MouseCopyHandler>,
+    ) -> std::task::Poll<Result<(), ClipboardError>> {
+        self.gate
+            .write_clipboard(selection, ClipboardContent::Text(text.to_owned()), done);
+        std::task::Poll::Pending
+    }
+
     fn write_primary_selection_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         let content = ClipboardContent::Text(text.to_owned());
         self.write(ClipboardSelection::Primary, content);

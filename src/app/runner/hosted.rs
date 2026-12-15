@@ -150,7 +150,7 @@ impl<C: Component> HostedApp<C> {
                 env.host.has_primary_selection(),
             );
             runner.clipboard.replace_provider(Box::new(provider));
-            runner.clipboard.set_host(env.host.clone(), reads.clone());
+            runner.clipboard.set_reads(reads.clone());
             let clipboard = Rc::downgrade(&runner.clipboard);
             env.host.set_clipboard_reporter(Rc::new(move |error| {
                 if let Some(clipboard) = clipboard.upgrade() {

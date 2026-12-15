@@ -320,6 +320,13 @@ A paint is told where its images go (`image_target.rs`), and leaves them there w
 In tests, every partial paint is compared with a full one, and every frame's damage is applied to
 what the previous frame showed.
 
+### Mouse copy results
+
+The clipboard provider decides when a write completes. The service reports an immediate result
+after releasing the provider borrow. For a deferred write the provider keeps the callback for
+that request until the host replies or the browser promise settles. A secondary PRIMARY write
+has no callback when the same selection also goes to the regular clipboard.
+
 ### Hosted runtime state
 
 Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,

@@ -297,6 +297,19 @@ make -C examples/web hello
 make -C examples/web search-palette
 ```
 
+## Mouse copy confirmation
+
+The [mouse copy callback](clipboard.md#confirming-a-mouse-copy) waits for the browser to accept
+or reject the write. A rejection reports `ServiceError::Failed` and leaves the cached text alone.
+
+The browser test uses a controlled clipboard promise. With `wasm-bindgen-test-runner` and
+`chromedriver` on your path, run it from the repository root.
+
+```bash
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test --target wasm32-unknown-unknown --manifest-path tests/web_clipboard/Cargo.toml
+```
+
 ## Known limitations
 
 | Limitation | Notes |

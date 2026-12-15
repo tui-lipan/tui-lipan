@@ -28,7 +28,7 @@ impl ClipboardHandle {
 
     /// Set the app-wide callback for a mouse selection copy, or remove it with `None`.
     ///
-    /// Reports the provider's result, after the host replies for a hosted clipboard. When writing
+    /// Waits for the host's reply or the browser's clipboard promise to settle. When writing
     /// both destinations only the regular clipboard counts. An OSC 52 relay cannot confirm a write.
     /// No selected text is passed to the callback.
     pub fn on_mouse_copy(

@@ -257,8 +257,13 @@ terminal, no OSC 52 is written and the [host's](hosting.md) clipboard takes its 
 
 Use `ctx.clipboard().on_mouse_copy(Some(ctx.link().callback(Msg::MouseCopy)))` to receive
 `ServiceResult<ClipboardSelection>` for mouse selection writes. With both destinations enabled,
-only the regular clipboard reports a result. The host must answer before a hosted copy is confirmed.
-An OSC 52 relay has no acknowledgement. Use `on_mouse_copy(None)` to remove the callback.
+only the regular clipboard reports a result. Hosted copies wait for the host's reply. On the web,
+the callback waits for `navigator.clipboard.writeText()` to settle and reports `ServiceError::Failed`
+on rejection. An OSC 52 relay has no acknowledgement. Use `on_mouse_copy(None)` to remove the callback.
+
+Custom clipboard providers that complete writes asynchronously can override
+`ClipboardProvider::write_mouse_text`, return `Poll::Pending` and call the supplied callback once
+when the write finishes. The default implementation reports synchronous writes immediately.
 
 ### Showing framework clipboard failures
 

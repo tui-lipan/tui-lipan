@@ -701,7 +701,7 @@ mod tests {
 
         let gate = Rc::new(HostGate::default());
         let provider = crate::clipboard::test_clipboard();
-        provider.set_host(gate.clone(), Rc::new(Default::default()));
+        provider.set_reads(Rc::new(Default::default()));
         let clipboard =
             ClipboardHandle::new(provider, Rc::new(RefCell::new(ClipboardConfig::default())));
         let host = HostHandle::new(gate.clone(), clipboard, Rc::default());
@@ -751,7 +751,7 @@ mod tests {
         gate.set_services(Box::new(host.clone()));
         let service = crate::clipboard::test_clipboard();
         let reads = Rc::default();
-        service.set_host(gate.clone(), Rc::clone(&reads));
+        service.set_reads(Rc::clone(&reads));
         service.replace_provider(Box::new(AskingClipboard::new(gate.clone(), reads, true)));
         service.leave_terminal();
         let config = ClipboardConfig {
