@@ -1078,7 +1078,7 @@ pub(super) fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
 }
 
 // The length of the longest common prefix, found a word at a time.
-fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+pub(super) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     let (a_words, _) = a.as_chunks::<8>();
     let (b_words, _) = b.as_chunks::<8>();
     for (i, (&x, &y)) in a_words.iter().zip(b_words).enumerate() {

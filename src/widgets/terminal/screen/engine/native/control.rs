@@ -692,6 +692,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             (b"0" | b"2", [_, ..]) => {
                 s.title = Some(bounded_title(rest));
             }
+            (b"8", [_, uri]) => s.link(&String::from_utf8_lossy(uri)),
             (b"8", [_, uri @ ..]) => s.link(&String::from_utf8_lossy(&uri.join(&b';'))),
             (b"52", [target, text, ..]) => {
                 use base64::Engine as _;
