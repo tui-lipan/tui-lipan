@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::graphics::FrameOp;
+use super::graphics::{FrameOp, GraphicsScanner, GraphicsSegment};
 use super::{ImageSourceKey, ImageSourceRevision};
 
 /// An owning handle to immutable raw pixels. Exporting permanently prevents inode reuse.
@@ -60,15 +60,17 @@ impl TerminalOutputMedia {
         let command_bytes = bytes
             .get(self.command_range.clone())
             .ok_or_else(|| std::io::Error::other("invalid immutable command range"))?;
-        let mut scanner = super::graphics::GraphicsScanner::default();
+        let mut scanner = GraphicsScanner::default();
         scanner.set_record_output(true);
-        let mut commands = scanner.scan(command_bytes).into_iter();
-        let Some(super::graphics::GraphicsSegment::Command(mut command)) = commands.next() else {
+        let mut segments = scanner.scan(command_bytes);
+        let [GraphicsSegment::ApcStart, GraphicsSegment::Command(command)] =
+            segments.as_mut_slice()
+        else {
             return Err(std::io::Error::other(
                 "immutable binding is not a complete command",
             ));
         };
-        if commands.next().is_some() || command.take_wire().as_deref() != Some(command_bytes) {
+        if command.wire_bytes() != Some(command_bytes) {
             return Err(std::io::Error::other(
                 "immutable binding is not an exact command",
             ));

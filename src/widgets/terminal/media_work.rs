@@ -1090,6 +1090,11 @@ mod immutable_tests {
         assert!(transaction.bytes.starts_with(b"\x1b[?2026h\x1b[1;1H"));
         assert_eq!(transaction.media.len(), 1);
         let binding = &transaction.media[0];
+        binding.validate_command(&transaction.bytes).unwrap();
+        let mut overlong = binding.clone();
+        overlong.command_range.end += 1;
+        assert!(overlong.validate_command(&transaction.bytes).is_err());
+        drop(overlong);
         assert_eq!(
             &transaction.bytes[binding.command_range.start..binding.command_range.start + 3],
             b"\x1b_G"
@@ -1126,6 +1131,7 @@ mod immutable_tests {
             command_range: source.command_range.clone(),
             file: imported,
         };
+        binding.validate_command(&transaction.bytes).unwrap();
         let prepared = client
             .prepare_immutable_media_input(bytes, vec![binding])
             .unwrap();
@@ -1214,6 +1220,7 @@ mod immutable_tests {
         let client = TerminalScreen::new(5, 20, 100);
         let mut invalid = binding.clone();
         invalid.command_range.start += 1;
+        assert!(invalid.validate_command(&transaction.bytes).is_err());
         assert!(
             client
                 .prepare_immutable_media_input(
