@@ -377,6 +377,9 @@ impl NativeEngine {
             stop_at_sync: true,
             len: 0,
         };
+        if !self.parser.stash.is_empty() {
+            bytes = self.parser.join_stash(&mut d, bytes);
+        }
         // A reset or other control prefix can precede a large block of
         // text (e.g. session replay). Let vte handle the first record,
         // then probe for Ground again before batching the following rows.
@@ -393,74 +396,97 @@ impl NativeEngine {
             d.print_pending();
             d.printed_unicode = false;
         }
-        // Even a small PTY read can contain many complete graphemes.
-        // Leave single-key echoes on the scalar path. The probe below
-        // inspects up to 16 bytes before handing off to the run parser.
-        if !d.state.sync && bytes.len() >= 16 {
-            let mut ground = self.parser.in_ground();
-            if !ground && bytes[0].is_ascii() {
-                // A buffered ASCII print after the first byte proves we
-                // have left a control string or a fragmented codepoint.
-                let prefix = 1 + bytes[1..16]
-                    .iter()
-                    .take_while(|&&b| (32..127).contains(&b))
-                    .count();
-                let read = self
-                    .parser
-                    .advance_until_terminated(&mut d, &bytes[..prefix]);
-                bytes = &bytes[read..];
-                ground = d.len > 0;
-                d.print_pending();
-            } else if !ground {
-                // A stream of wide scalars can span many reads without
-                // any ASCII. Probe at most one scalar, one byte at a time
-                // to avoid consuming the start of the next character.
-                for _ in 0..4 {
-                    if bytes[0].is_ascii() {
-                        break;
-                    }
-                    let n = self.parser.advance_until_terminated(&mut d, &bytes[..1]);
-                    bytes = &bytes[n..];
-                    if d.printed_unicode {
-                        ground = true;
-                        break;
+        let mut bail = false;
+        'runs: loop {
+            // Even a small PTY read can contain many complete graphemes.
+            // Leave single-key echoes on the scalar path. The probe below
+            // inspects up to 16 bytes before handing off to the run parser.
+            if !d.state.sync && bytes.len() >= 16 {
+                let mut ground = self.parser.in_ground();
+                if !ground && bytes[0].is_ascii() {
+                    // A buffered ASCII print after the first byte proves we
+                    // have left a control string or a fragmented codepoint.
+                    let prefix = 1 + bytes[1..16]
+                        .iter()
+                        .take_while(|&&b| (32..127).contains(&b))
+                        .count();
+                    let read = self
+                        .parser
+                        .advance_until_terminated(&mut d, &bytes[..prefix]);
+                    bytes = &bytes[read..];
+                    ground = d.len > 0;
+                    d.print_pending();
+                } else if !ground {
+                    // A stream of wide scalars can span many reads without
+                    // any ASCII. Probe at most one scalar, one byte at a time
+                    // to avoid consuming the start of the next character.
+                    for _ in 0..4 {
+                        if bytes[0].is_ascii() {
+                            break;
+                        }
+                        let n = self.parser.advance_until_terminated(&mut d, &bytes[..1]);
+                        bytes = &bytes[n..];
+                        if d.printed_unicode {
+                            ground = true;
+                            break;
+                        }
                     }
                 }
-            }
-            if ground {
-                if bytes.len() >= 512 && !bytes[..64].contains(&0x1b) {
-                    bytes = &bytes[d.state.ingest_lines(bytes)..];
-                }
-                bytes = self.parser.ingest_runs(&mut d, bytes);
-            }
-        }
-        while !bytes.is_empty() {
-            if !d.state.sync {
-                // vte 0.15 can count a valid byte *after* a partial UTF-8
-                // character as consumed if a second scalar is cut short
-                // (e.g. "é" split before its continuation, then " 😀").
-                // Complete a leading continuation one byte at a time.
-                let input = if matches!(bytes[0], 0x80..=0xbf) {
-                    &bytes[..1]
+                if ground {
+                    if bytes.len() >= 512 && !bytes[..64].contains(&0x1b) {
+                        bytes = &bytes[d.state.ingest_lines(bytes)..];
+                    }
+                    bytes = self.parser.ingest_runs(&mut d, bytes);
+                    // A sequence the run parser leaves to vte. Return to
+                    // runs once vte has passed it instead of feeding vte
+                    // the rest of a large read.
+                    bail = !bytes.is_empty();
+                    if !d.state.sync && bytes.len() <= parser::STASH && parser::partial(bytes) {
+                        self.parser.stash.extend_from_slice(bytes);
+                        bytes = &[];
+                    }
                 } else {
-                    bytes
-                };
-                let read = self.parser.advance_until_terminated(&mut d, input);
-                bytes = &bytes[read..];
-                continue;
+                    // The read began inside or right after a sequence vte
+                    // owns. Probe again after the next escape.
+                    bail = true;
+                }
             }
-            let start = self.held.len().saturating_sub(END.len() - 1);
-            let take = bytes.len().min(LIMIT - self.held.len());
-            self.held.extend_from_slice(&bytes[..take]);
-            let found = memchr::memmem::find(&self.held[start..], END);
-            if found.is_none() && self.held.len() < LIMIT {
-                break;
+            while !bytes.is_empty() {
+                if !d.state.sync {
+                    // vte 0.15 can count a valid byte *after* a partial UTF-8
+                    // character as consumed if a second scalar is cut short
+                    // (e.g. "é" split before its continuation, then " 😀").
+                    // Complete a leading continuation one byte at a time.
+                    let cut = if matches!(bytes[0], 0x80..=0xbf) {
+                        1
+                    } else if bail {
+                        memchr::memchr(0x1b, &bytes[1..]).map_or(bytes.len(), |i| i + 1)
+                    } else {
+                        bytes.len()
+                    };
+                    let read = self.parser.advance_until_terminated(&mut d, &bytes[..cut]);
+                    bytes = &bytes[read..];
+                    if bail && !d.state.sync && read == cut && bytes.len() >= 16 {
+                        d.print_pending();
+                        d.printed_unicode = false;
+                        continue 'runs;
+                    }
+                    continue;
+                }
+                let start = self.held.len().saturating_sub(END.len() - 1);
+                let take = bytes.len().min(LIMIT - self.held.len());
+                self.held.extend_from_slice(&bytes[..take]);
+                let found = memchr::memmem::find(&self.held[start..], END);
+                if found.is_none() && self.held.len() < LIMIT {
+                    break;
+                }
+                let end = found.map_or(self.held.len(), |i| start + i + END.len());
+                bytes = &bytes[take - (self.held.len() - end)..];
+                d.state.sync = false;
+                self.parser.advance(&mut d, &self.held[..end]);
+                self.held.clear();
             }
-            let end = found.map_or(self.held.len(), |i| start + i + END.len());
-            bytes = &bytes[take - (self.held.len() - end)..];
-            d.state.sync = false;
-            self.parser.advance(&mut d, &self.held[..end]);
-            self.held.clear();
+            break;
         }
         d.flush();
         d.total
@@ -525,7 +551,22 @@ impl TerminalEngine for NativeEngine {
         d.flush();
         d.total
     }
-    fn resume_sync<O: EngineObserver>(&mut self, _: &mut O) -> GridStep {
+    fn resume_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep {
+        if !self.parser.stash.is_empty() {
+            // Keep byte order: vte sees the cut sequence before held bytes.
+            // An incomplete sequence dispatches nothing.
+            let stash = std::mem::take(&mut self.parser.stash);
+            let mut d = Dispatch {
+                state: &mut self.state,
+                observer,
+                total: GridStep::default(),
+                ascii: [0; 128],
+                printed_unicode: false,
+                stop_at_sync: true,
+                len: 0,
+            };
+            self.parser.advance(&mut d, &stash);
+        }
         self.state.sync = true;
         GridStep::default()
     }

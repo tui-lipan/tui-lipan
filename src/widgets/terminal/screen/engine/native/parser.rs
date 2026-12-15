@@ -4,6 +4,8 @@ use super::{Dispatch, EngineObserver};
 use vte::Parser;
 
 const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
+/// Longest escape sequence carried over to the next read.
+pub(super) const STASH: usize = 64;
 
 #[derive(Default)]
 pub(super) struct BoundedParser {
@@ -13,6 +15,8 @@ pub(super) struct BoundedParser {
     needs_probe: bool,
     escape: bool,
     osc: Option<usize>,
+    // An escape sequence cut by the end of a read, never shown to vte.
+    pub(super) stash: Vec<u8>,
 }
 
 // vte stays in Escape across C0 controls (except CAN/SUB), DEL and high bytes.
@@ -25,11 +29,31 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
+/// A proper prefix of a sequence that `ground_step` accepts, other than OSC.
+pub(super) fn partial(bytes: &[u8]) -> bool {
+    match bytes {
+        [0x1b] => true,
+        [0x1b, b' '..=b'/'] => true,
+        [0x1b, b'[', rest @ ..] => {
+            let rest = match rest {
+                [b'<'..=b'?', tail @ ..] => tail,
+                _ => rest,
+            };
+            let params = rest
+                .iter()
+                .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))
+                .unwrap_or(rest.len());
+            rest[params..].len() <= 2 && rest[params..].iter().all(|b| matches!(b, b' '..=b'/'))
+        }
+        _ => false,
+    }
+}
+
 /// Length of a prefix that vte consumes from Ground and leaves it in Ground:
 /// a C0 control other than CAN, SUB or ESC, RIS, or a complete CSI with an
 /// optional private marker, numeric parameters and a final byte, or a
 /// bounded OSC ending in BEL or ST. Use the streaming parser otherwise.
-fn ground_step(bytes: &[u8]) -> Option<usize> {
+pub(super) fn ground_step(bytes: &[u8]) -> Option<usize> {
     // DEL reaches vte's print callback, which can buffer it as ASCII.
     // Keep that byte and the text after it together on the scalar path.
     match *bytes.first()? {
@@ -41,6 +65,14 @@ fn ground_step(bytes: &[u8]) -> Option<usize> {
     // sending the rest of a styled history through scalar dispatch.
     if bytes.starts_with(b"\x1bc") {
         return Some(2);
+    }
+    // A complete two- or three-byte escape (charset designation, DECSC,
+    // DECRC, keypad modes, IND, NEL, RI) also ends in Ground. Strings
+    // (DCS, SOS, PM, APC), ST, CSI and OSC introducers stay out.
+    match bytes.get(1..) {
+        Some([b'0'..=b'O' | b'Q'..=b'W' | b'Y' | b'Z' | b'`'..=b'~', ..]) => return Some(2),
+        Some([b' '..=b'/', b'0'..=b'~', ..]) => return Some(3),
+        _ => {}
     }
     if let Some(body) = bytes.strip_prefix(b"\x1b]") {
         // Keep batching around hyperlinks. Only BEL and a complete ST
@@ -55,10 +87,18 @@ fn ground_step(bytes: &[u8]) -> Option<usize> {
     }
     let rest = bytes.strip_prefix(b"\x1b[")?;
     let marker = usize::from(rest.first().is_some_and(|b| matches!(b, b'<'..=b'?')));
-    let n = marker
+    let mut n = marker
         + rest[marker..]
             .iter()
             .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))?;
+    // Up to two intermediates (vte's limit), as in DECSCUSR `CSI 2 SP q`.
+    for _ in 0..2 {
+        if !matches!(rest[n], b' '..=b'/') {
+            break;
+        }
+        n += 1;
+        rest.get(n)?;
+    }
     (0x40..=0x7e).contains(&rest[n]).then_some(n + 3)
 }
 
@@ -84,6 +124,37 @@ impl BoundedParser {
 
     pub(super) fn advance(&mut self, p: &mut Dispatch<'_, impl EngineObserver>, input: &[u8]) {
         self.feed(p, input, false);
+    }
+
+    /// Complete an escape sequence that the previous read cut short and
+    /// return the rest of `bytes`. vte never saw the stash, so it is still
+    /// in Ground. Rare, so kept out of the hot read path.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn join_stash<'b, O: EngineObserver>(
+        &mut self,
+        d: &mut Dispatch<'_, O>,
+        bytes: &'b [u8],
+    ) -> &'b [u8] {
+        let mut joined = std::mem::take(&mut self.stash);
+        let old = joined.len();
+        joined.extend_from_slice(&bytes[..bytes.len().min(STASH)]);
+        let complete = (!d.state.sync).then(|| ground_step(&joined)).flatten();
+        if let Some(len) = complete {
+            let rest = self.ingest_runs(d, &joined[..len]);
+            debug_assert!(rest.is_empty());
+            return &bytes[len - old..];
+        }
+        if !d.state.sync && joined.len() <= STASH && partial(&joined) {
+            // Still incomplete: the whole read extends the stash.
+            self.stash = joined;
+            return &[];
+        }
+        // Not a sequence the run parser completes. Hand the original bytes
+        // to vte in order, as before stashing.
+        let read = self.advance_until_terminated(d, &joined[..old]);
+        debug_assert_eq!(read, old);
+        bytes
     }
 
     // Start and finish in Ground. Deliver printable runs directly instead
