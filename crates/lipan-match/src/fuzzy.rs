@@ -146,8 +146,12 @@ fn long_substring<T: Unit>(
     None
 }
 
-fn word_start<T: Unit>(hay: &[T], i: usize) -> bool {
-    if i == 0 {
+fn word_start<T: Unit>(hay: &[T], i: usize, initials: &[u64]) -> bool {
+    if i == 0
+        || initials
+            .get(i / 64)
+            .is_some_and(|word| word & (1 << (i % 64)) != 0)
+    {
         return true;
     }
     let prev = hay[i - 1];
@@ -156,12 +160,8 @@ fn word_start<T: Unit>(hay: &[T], i: usize) -> bool {
 
 /// Append sorted character offsets for a single term. Reject misses before
 /// touching the output buffer, even for partial matches.
-pub(super) fn fuzzy<T: Unit>(
-    hay: &[T],
-    needle: &[T],
-    ignore_case: bool,
-    hits: &mut Vec<u32>,
-) -> Option<u32> {
+#[cfg(test)]
+fn fuzzy<T: Unit>(hay: &[T], needle: &[T], ignore_case: bool, hits: &mut Vec<u32>) -> Option<u32> {
     scan(hay, needle, ignore_case, Some(hits)).map(|(score, _)| score)
 }
 
@@ -195,7 +195,7 @@ pub(super) fn scan<T: Unit>(
     ignore_case: bool,
     hits: Option<&mut Vec<u32>>,
 ) -> Option<(u32, bool)> {
-    scan_prepared(hay, needle, ignore_case, hits, None)
+    scan_prepared(hay, needle, ignore_case, hits, None, &[])
 }
 
 /// The basename offset is one past the last slash, or zero without a slash.
@@ -207,6 +207,7 @@ pub(super) fn scan_prepared<T: Unit>(
     ignore_case: bool,
     mut hits: Option<&mut Vec<u32>>,
     basename: Option<usize>,
+    initials: &[u64],
 ) -> Option<(u32, bool)> {
     let (&first, rest) = needle.split_first()?;
     let slack = hay.len().checked_sub(needle.len())?;
@@ -228,7 +229,7 @@ pub(super) fn scan_prepared<T: Unit>(
     let run = if start == offset {
         Some(start)
     } else if hay[slack].folded(ignore_case) == first
-        && word_start(hay, slack)
+        && word_start(hay, slack, initials)
         && hay[slack + 1..]
             .iter()
             .zip(rest)
@@ -243,11 +244,18 @@ pub(super) fn scan_prepared<T: Unit>(
     if let Some(i) = run {
         let (i, bonus) = if i == slack {
             // A suffix reaches the filename by definition.
-            (i, run_quality(hay, i, hay.len(), 0))
+            (i, run_quality(hay, i, hay.len(), 0, initials))
         } else {
             // All later runs end after this one, so only subsequent
             // separators can distinguish them from this occurrence.
-            best_run(hay, needle, ignore_case, i, basename(i + needle.len()))
+            best_run(
+                hay,
+                needle,
+                ignore_case,
+                i,
+                basename(i + needle.len()),
+                initials,
+            )
         };
         let last = u32::try_from(i + needle.len()).ok()?;
         if let Some(hits) = hits {
@@ -285,12 +293,12 @@ pub(super) fn scan_prepared<T: Unit>(
         let mut i = cursor;
         // Bound alternate placements to a small neighbourhood even for
         // repeated letters and arbitrarily long log lines.
-        if next > i + 1 && !word_start(hay, i) {
+        if next > i + 1 && !word_start(hay, i, initials) {
             let limit = next.min(i + 24);
             let mut j = i + 1;
             while let Some(step) = n.find(&hay[j..limit], ignore_case) {
                 j += step;
-                if word_start(hay, j) {
+                if word_start(hay, j, initials) {
                     i = j;
                     break;
                 }
@@ -300,7 +308,7 @@ pub(super) fn scan_prepared<T: Unit>(
         let gap = if next == hay.len() { 0 } else { next - i - 1 };
         let bonus = if next != hay.len() && gap == 0 {
             12
-        } else if word_start(hay, i) {
+        } else if word_start(hay, i, initials) {
             8
         } else {
             0
@@ -324,13 +332,13 @@ pub(super) fn scan_prepared<T: Unit>(
 
 // Prefer whole words to prefixes and prefixes to interior substrings.
 // A run reaching the filename beats one confined to a parent directory.
-fn run_quality<T: Unit>(hay: &[T], i: usize, end: usize, basename: usize) -> u32 {
+fn run_quality<T: Unit>(hay: &[T], i: usize, end: usize, basename: usize, initials: &[u64]) -> u32 {
     let path = 14 * u32::from(end >= basename);
-    if !word_start(hay, i) {
+    if !word_start(hay, i, initials) {
         return path;
     }
     let prefix = i == 0 || matches!(hay[i - 1].into(), '/' | '\\');
-    let whole = end == hay.len() || !hay[end].alphanumeric() || word_start(hay, end);
+    let whole = end == hay.len() || !hay[end].alphanumeric() || word_start(hay, end, initials);
     path + 7 + 4 * u32::from(whole) + 2 * u32::from(prefix)
 }
 
@@ -340,8 +348,9 @@ fn best_run<T: Unit>(
     ignore_case: bool,
     first: usize,
     basename: usize,
+    initials: &[u64],
 ) -> (usize, u32) {
-    let quality = |i: usize| run_quality(hay, i, i + needle.len(), basename);
+    let quality = |i: usize| run_quality(hay, i, i + needle.len(), basename, initials);
     let mut best = (first, quality(first));
     // A whole word in the filename is the highest remaining tier.
     const WHOLE_WORD: u32 = 14 + 7 + 4;
@@ -460,7 +469,7 @@ mod tests {
             assert_eq!(super::scan(text, query, true, None), expected);
             let base = <u8 as super::Unit>::basename(text);
             assert_eq!(
-                super::scan_prepared(text, query, true, None, Some(base)),
+                super::scan_prepared(text, query, true, None, Some(base), &[]),
                 expected
             );
         }

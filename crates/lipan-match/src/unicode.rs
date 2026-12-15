@@ -6,6 +6,8 @@ use super::Term;
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     pub(super) chars: Vec<char>,
+    // Folding loses case transitions. Allocate only for labels that have one.
+    pub(super) initials: Vec<u64>,
     pub(super) positions: Vec<u32>,
 }
 
@@ -17,7 +19,17 @@ impl Scratch {
     pub(super) fn fold(&mut self, field: &str, ignore_case: bool, normalize: bool) {
         self.chars.clear();
         self.positions.clear();
+        self.initials.clear();
+        let mut previous = ' ';
         for (i, mut c) in field.chars().enumerate() {
+            if ignore_case && c.is_uppercase() && previous.is_lowercase() {
+                let pos = self.chars.len();
+                self.initials.resize(pos / 64 + 1, 0);
+                self.initials[pos / 64] |= 1 << (pos % 64);
+            }
+            if !is_accent(c) {
+                previous = c;
+            }
             if !c.is_ascii() {
                 if is_accent(c)
                     && let Some(base) = self.chars.last_mut()

@@ -118,10 +118,11 @@ impl Matcher {
                         true,
                         Some(hits),
                         Some(field.basename),
+                        &folded.initials,
                     )?
                     .0
                 } else {
-                    term.measure(&folded.chars, &term.chars, hits)?
+                    term.measure(&folded.chars, &term.chars, hits, &folded.initials)?
                 };
                 folded.remap(hits);
                 hits.dedup();
@@ -138,6 +139,7 @@ impl Matcher {
                     term.ignore_case,
                     Some(hits),
                     Some(field.basename),
+                    &[],
                 )
                 .map(|pair| pair.0);
             }
@@ -164,11 +166,12 @@ impl Matcher {
                     term.ignore_case,
                     None,
                     Some(field.basename),
+                    &[],
                 );
             }
         }
         let score = self.indices_prepared(field, scratch)?;
-        Some((score, contiguous(scratch)))
+        Some((score, contiguous(field.as_str(), scratch)))
     }
 }
 
@@ -308,7 +311,7 @@ mod tests {
                     assert_eq!(actual, expected, "{query} in {field}");
                     assert_eq!(
                         matcher.score_prepared(&prepared, &mut actual),
-                        score.map(|s| (s, contiguous(&expected))),
+                        score.map(|s| (s, contiguous(field, &expected))),
                         "{query} in {field}"
                     );
                 }

@@ -176,10 +176,10 @@ impl Term {
             if !self.ascii() {
                 return None;
             }
-            self.measure(field.as_bytes(), self.text.as_bytes(), hits)?
+            self.measure(field.as_bytes(), self.text.as_bytes(), hits, &[])?
         } else {
             scratch.prepare(field, self);
-            let score = self.measure(&scratch.chars, &self.chars, hits)?;
+            let score = self.measure(&scratch.chars, &self.chars, hits, &scratch.initials)?;
             scratch.remap(&mut hits[old_len..]);
             score
         };
@@ -191,10 +191,19 @@ impl Term {
         Some(score)
     }
 
-    fn measure<T: fuzzy::Unit>(&self, hay: &[T], needle: &[T], hits: &mut Vec<u32>) -> Option<u32> {
+    fn measure<T: fuzzy::Unit>(
+        &self,
+        hay: &[T],
+        needle: &[T],
+        hits: &mut Vec<u32>,
+        initials: &[u64],
+    ) -> Option<u32> {
         let start = match self.kind {
             Kind::Fuzzy => {
-                if let Some(score) = fuzzy::fuzzy(hay, needle, self.ignore_case, hits) {
+                if let Some(score) =
+                    fuzzy::scan_prepared(hay, needle, self.ignore_case, Some(hits), None, initials)
+                        .map(|pair| pair.0)
+                {
                     return Some(score);
                 }
                 return if self.typo {
@@ -324,7 +333,7 @@ impl Matcher {
             );
         }
         let score = self.indices(field, hits)?;
-        Some((score, contiguous(hits)))
+        Some((score, contiguous(field, hits)))
     }
 
     /// Replace the previous field's highlights. Failed conjunctions must not
@@ -353,13 +362,52 @@ impl Matcher {
     }
 }
 
-/// Whether sorted unique hits form a run of at least two characters.
-pub fn contiguous(hits: &[u32]) -> bool {
-    hits.len() >= 2 && hits[hits.len() - 1].checked_sub(hits[0]) == Some(hits.len() as u32 - 1)
+/// Whether sorted, unique source positions form a run of at least two
+/// characters. Combining accents between adjacent hits do not break a run.
+pub fn contiguous(field: &str, hits: &[u32]) -> bool {
+    if hits.len() < 2 {
+        return false;
+    }
+    if hits[hits.len() - 1].checked_sub(hits[0]) == Some(hits.len() as u32 - 1) {
+        return true;
+    }
+    if field.is_ascii() {
+        return false;
+    }
+    let mut chars = field.chars().skip(hits[0] as usize);
+    for pair in hits.windows(2) {
+        if pair[1] <= pair[0] || chars.next().is_none() {
+            return false;
+        }
+        for _ in pair[0] + 1..pair[1] {
+            if !chars.next().is_some_and(unicode::is_accent) {
+                return false;
+            }
+        }
+    }
+    chars.next().is_some()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unicode_labels_keep_initials_and_combining_marks_do_not_break_runs() {
+        let mut matcher = super::Matcher::fuzzy("bar");
+        let mut hits = vec![];
+        for prefix in ["", &"猫".repeat(70)] {
+            let initial = format!("{prefix}FooBar猫");
+            let inside = format!("{prefix}Foobar猫");
+            let score = matcher.score(&initial, &mut hits).unwrap();
+            assert!(score.0 > matcher.score(&inside, &mut hits).unwrap().0);
+            let field = super::PreparedText::new(initial);
+            assert_eq!(matcher.score_prepared(&field, &mut hits), Some(score));
+        }
+        let mut matcher = super::Matcher::fuzzy("cafet");
+        let composed = matcher.score("Cafétéria", &mut hits).unwrap();
+        assert!(composed.1);
+        assert_eq!(matcher.score("Cafe\u{301}téria", &mut hits), Some(composed));
+        assert!(!matcher.score("Cafe t", &mut hits).unwrap().1);
+    }
     use super::{CaseMatching, MatchMode, Matcher, Normalization};
 
     #[test]

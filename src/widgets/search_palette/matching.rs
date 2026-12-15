@@ -127,7 +127,7 @@ impl Fields<'_> {
                     Some(label) => matcher.indices_prepared(label, hits)?,
                     None => matcher.indices(field, hits)?,
                 };
-                (score, contiguous(hits))
+                (score, contiguous(field, hits))
             } else {
                 matcher.score(field, hits)?
             };
