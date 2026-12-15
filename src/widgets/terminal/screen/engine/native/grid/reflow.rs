@@ -599,17 +599,27 @@ impl Reflow {
         let Some(out) = &split.out else {
             return false;
         };
-        if !place(out, &split.rows, rows, &mut self.edits) {
+        // An identical logical line can copy the cached segments directly.
+        // Keep any edits on the segments themselves (their own bases may
+        // be shared with another line).
+        let unchanged = rows.iter().all(
+            |row| matches!(&row.data, Content::Patch { edits, .. } if edits.columns[0] == u16::MAX),
+        );
+        if !unchanged && !place(out, &split.rows, rows, &mut self.edits) {
             return false;
         }
-        for k in 0..self.edits.len() {
+        for k in 0..out.len() {
             let Some(segment) = self.splits[i].out.as_ref().and_then(|o| o.get(k)) else {
                 break;
             };
             let row = Saved {
                 data: Content::Patch {
                     base: segment.base.clone(),
-                    edits: self.edits[k].0,
+                    edits: if unchanged {
+                        segment.edits
+                    } else {
+                        self.edits[k].0
+                    },
                 },
                 used: segment.used,
                 wrapped: segment.wrapped,
