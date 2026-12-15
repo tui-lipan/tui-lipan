@@ -187,15 +187,16 @@ impl RenderState<'_, '_, '_> {
 }
 
 fn build_focus_chain(tree: &NodeTree, focused: Option<NodeId>) -> Vec<NodeId> {
-    let mut focus_chain: Vec<NodeId> = Vec::with_capacity(16);
-    if let Some(mut id) = focused {
-        while tree.is_valid(id) {
-            focus_chain.push(id);
-            let Some(parent) = tree.node(id).parent else {
-                break;
-            };
-            id = parent;
-        }
+    let Some(mut id) = focused else {
+        return Vec::new();
+    };
+    let mut focus_chain = Vec::with_capacity(16);
+    while tree.is_valid(id) {
+        focus_chain.push(id);
+        let Some(parent) = tree.node(id).parent else {
+            break;
+        };
+        id = parent;
     }
     focus_chain
 }
