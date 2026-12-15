@@ -1,0 +1,507 @@
+//! Bound vte's growable OSC buffer even when a child never ends the string.
+//! Route only known printable runs around vte. Keep fragmented sequences in vte.
+use super::{Dispatch, EngineObserver};
+use vte::Parser;
+
+const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct BoundedParser {
+    vt: Parser,
+    // At initialization and after complete runs we know the parser is
+    // in Ground. Once vte consumes arbitrary bytes, require proof again.
+    needs_probe: bool,
+    escape: bool,
+    osc: Option<usize>,
+}
+
+// vte stays in Escape across C0 controls (except CAN/SUB), DEL and high bytes.
+fn escaped(bytes: &[u8], previous: bool) -> bool {
+    bytes
+        .iter()
+        .rev()
+        .copied()
+        .find(|b| matches!(b, 0x18 | 0x1a | 0x1b | 0x20..=0x7e))
+        .map_or(previous, |b| b == 0x1b)
+}
+
+/// Length of a prefix that vte consumes from Ground and leaves it in Ground:
+/// a C0 control other than CAN, SUB or ESC, or a complete CSI with an
+/// optional private marker, numeric parameters and a final byte. Anything
+/// else, including intermediates and incomplete sequences, stays with vte.
+fn ground_step(bytes: &[u8]) -> Option<usize> {
+    // DEL reaches vte's print callback, which can buffer it as ASCII.
+    // Keep that byte and the text after it together on the scalar path.
+    match *bytes.first()? {
+        0x00..=0x17 | 0x19 | 0x1c..=0x1f => return Some(1),
+        0x1b => {}
+        _ => return None,
+    }
+    let rest = bytes.strip_prefix(b"\x1b[")?;
+    let marker = usize::from(rest.first().is_some_and(|b| matches!(b, b'<'..=b'?')));
+    let n = marker
+        + rest[marker..]
+            .iter()
+            .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))?;
+    (0x40..=0x7e).contains(&rest[n]).then_some(n + 3)
+}
+
+#[cfg(feature = "terminal-core-images")]
+impl super::NativeEngine {
+    pub(in super::super::super) fn in_osc(&self) -> bool {
+        self.parser.osc.is_some()
+    }
+}
+
+impl BoundedParser {
+    pub(super) fn in_ground(&self) -> bool {
+        !self.needs_probe
+    }
+
+    pub(super) fn advance_until_terminated(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        input: &[u8],
+    ) -> usize {
+        self.feed(p, input, true)
+    }
+
+    pub(super) fn advance(&mut self, p: &mut Dispatch<'_, impl EngineObserver>, input: &[u8]) {
+        self.feed(p, input, false);
+    }
+
+    // Start and finish in Ground. Deliver printable runs directly instead
+    // of dispatching one callback per scalar. vte still handles all SGR
+    // parameters and any other sequence (including an incomplete SGR).
+    pub(super) fn ingest_runs<'a>(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        mut bytes: &'a [u8],
+    ) -> &'a [u8] {
+        self.needs_probe = false;
+        loop {
+            let count = bytes
+                .iter()
+                .position(|&b| !(32..127).contains(&b))
+                .unwrap_or(bytes.len());
+            if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
+                let end = bytes[count..]
+                    .iter()
+                    .position(|&b| b < 32 || b == 127)
+                    .map_or(bytes.len(), |pos| count + pos);
+                // Keep the printable prefix of a truncated read. Hand
+                // the entire remaining tail to vte once, even on an
+                // invalid byte followed by another long printable run.
+                let text = match str::from_utf8(&bytes[..end]) {
+                    Ok(text) => text,
+                    Err(err) => {
+                        let Ok(prefix) = str::from_utf8(&bytes[..err.valid_up_to()]) else {
+                            return bytes;
+                        };
+                        prefix
+                    }
+                };
+                // C1 controls must reach vte's execute callback.
+                if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
+                    return bytes;
+                }
+                p.state.print_unicode(text);
+                bytes = &bytes[text.len()..];
+            } else if count > 0 {
+                p.state.print_ascii(&bytes[..count]);
+                bytes = &bytes[count..];
+            }
+            if let Some(next) = bytes.strip_prefix(b"\r\n") {
+                p.state.relative(0, -(p.state.screen.grid.x as isize));
+                p.state.index(true);
+                bytes = next;
+            } else if let Some(len) = ground_step(bytes) {
+                // Hand one control or complete CSI to vte, which ends in
+                // Ground, then keep batching. Replays toggle mode 2027 around
+                // single glyphs, so stopping here sent the rest of the read
+                // through vte one scalar at a time. Synchronized output must
+                // reach the caller's hold buffer.
+                self.vt.advance(p, &bytes[..len]);
+                bytes = &bytes[len..];
+                if p.state.sync {
+                    return bytes;
+                }
+            } else {
+                return bytes;
+            }
+        }
+    }
+
+    fn feed(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        input: &[u8],
+        stop: bool,
+    ) -> usize {
+        self.needs_probe = true;
+        p.stop_at_sync = stop;
+        let mut bytes = input;
+        while !bytes.is_empty() {
+            // unhook() does not identify the byte that terminated DCS. A
+            // later APC or CSI can hide intervening bytes from Perform.
+            // Only a backslash immediately following ESC completes a query.
+            if p.state.dcs.has_pending() {
+                if bytes[0] == b'\\' {
+                    self.vt.advance(p, &bytes[..1]);
+                    self.escape = false;
+                    bytes = &bytes[1..];
+                    continue;
+                }
+                p.state.dcs.cancel_pending();
+            }
+            if let Some(len) = self.osc {
+                let body = bytes
+                    .iter()
+                    .position(|b| matches!(b, 7 | 0x18 | 0x1a | 0x1b))
+                    .unwrap_or(bytes.len());
+                let total = len.saturating_add(body);
+                if total <= MAX_OSC_BYTES {
+                    self.vt.advance(p, &bytes[..body]);
+                } else if len <= MAX_OSC_BYTES {
+                    // Drop the allocation and the entire command, including its prefix.
+                    self.vt = Parser::new();
+                }
+                bytes = &bytes[body..];
+                let Some((&end, rest)) = bytes.split_first() else {
+                    self.osc = Some(total);
+                    break;
+                };
+                self.osc = None;
+                if matches!(end, 0x18 | 0x1a) && total <= MAX_OSC_BYTES {
+                    // The shared lifecycle tap closes a prompt at CAN/SUB.
+                    // Keep semantic observations in sync without dispatching
+                    // a partial title, clipboard write or terminal query.
+                    p.print_pending();
+                    self.vt.advance(&mut p.semantic(), &bytes[..1]);
+                    p.anchor();
+                    bytes = rest;
+                    continue;
+                }
+                if end == 7 && total > MAX_OSC_BYTES {
+                    bytes = rest;
+                    continue;
+                }
+                self.vt.advance(p, &bytes[..1]);
+                self.escape = end == 0x1b;
+                bytes = rest;
+                continue;
+            }
+
+            // The common case needs only one vectorized search, including for SGR streams.
+            let opener =
+                memchr::memchr_iter(b']', bytes).find(|&at| escaped(&bytes[..at], self.escape));
+            let part = &bytes[..opener.map_or(bytes.len(), |at| at + 1)];
+            let n = self.vt.advance_until_terminated(p, part);
+            self.escape = escaped(&part[..n], self.escape);
+            bytes = &bytes[n..];
+            if p.state.dcs.has_pending() {
+                if part[..n].last() != Some(&0x1b) {
+                    p.state.dcs.cancel_pending();
+                }
+                continue;
+            }
+            if n < part.len() {
+                break;
+            }
+            if opener.is_some() {
+                self.osc = Some(0);
+            }
+        }
+        input.len() - bytes.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MAX_OSC_BYTES;
+    use crate::{TerminalEngineKind, TerminalScreen};
+
+    #[test]
+    fn styled_streams_preserve_archive_colors_after_eviction_and_reflow() {
+        let line = "\x1b[1;31mwarn\x1b[0m log \x1b[4:3;38;5;202m tail  \x1b[m\r\n";
+        // EL on an already empty row forces cell editing and ordinary
+        // archiving. Single-byte chunks also exercise the scalar parser.
+        let reference = format!("\x1b[K{line}").repeat(40);
+        let stream = line.repeat(40);
+        let run = |input: &str, size| {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 24, 20);
+            for part in input.as_bytes().chunks(size) {
+                screen.process_bytes(part);
+            }
+            // Invalidate a styled row with an overwrite, then archive it.
+            screen.process_bytes(b"\x1b[1A\x1b[3Gx\x1b[3;1H\r\n\r\n");
+            let replay = screen.export_replay_bytes();
+            screen.resize(4, 9);
+            (replay, screen.export_replay_bytes(), screen.capture_frame())
+        };
+        let expected = run(&reference, 1);
+        for size in [1, 128, 257, stream.len()] {
+            assert_eq!(run(&stream, size), expected, "read size {size}");
+        }
+    }
+
+    #[test]
+    fn mixed_runs_preserve_width_marks_and_repeat_across_reads() {
+        let line = "👩🏽‍💻e\u{301}漢字\x1b[34mé𝟙\x1b[0ma\u{94}\x1b[2b\r\n";
+        // Overwrite a wide glyph, then exercise wrapping, long runs,
+        // malformed UTF-8, C1 controls and the last printed operand.
+        let mut input = b"x".to_vec();
+        input.extend("文書 e\u{301} 👩🏽‍💻 ".repeat(12).as_bytes());
+        // GB11 joins only after an eligible pictograph, optional marks
+        // and one ZWJ. Exercise VS15 width changes and the lookback cap.
+        input.extend("👩🏿‍🦯‍➡️ 👩‍‍💻 👨‍👨‍👧‍👦 ⚡︎".repeat(4).as_bytes());
+        for len in [31, 32, 33] {
+            input.extend(format!(" 👩{}\u{200d}💻\x1b[2b", "\u{301}".repeat(len)).as_bytes());
+        }
+        input.extend_from_slice(b"\xe2\x82!");
+        input.extend(line.repeat(8).as_bytes());
+        for width in [1, 7, 42] {
+            for cluster in [false, true] {
+                let run = |n| {
+                    let mut screen =
+                        TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 16)
+                            .with_grapheme_clustering(cluster);
+                    screen.process_bytes("a界\x1b[H".as_bytes());
+                    for bytes in input.chunks(n) {
+                        screen.process_bytes(bytes);
+                    }
+                    screen.process_bytes(b"\x1b[2b\x1b[6n");
+                    (
+                        screen.export_replay_bytes(),
+                        screen.capture_frame(),
+                        screen.drain_responses(),
+                    )
+                };
+                let expected = run(1);
+                for size in [128, 257, input.len()] {
+                    assert_eq!(
+                        run(size),
+                        expected,
+                        "read {size}, width {width}, clustering {cluster}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn del_stays_before_following_printable_text_in_large_reads() {
+        let input = b"\x0c\x7f&\x1b[0m".repeat(24);
+        let run = |read| {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 6, 17, 24);
+            for chunk in input.chunks(read) {
+                screen.process_bytes(chunk);
+            }
+            screen.export_replay_bytes()
+        };
+        assert_eq!(run(input.len()), run(5));
+    }
+
+    #[test]
+    fn mode_toggles_and_cluster_starts_match_scalar_delivery() {
+        // Session replays toggle mode 2027 around single glyphs inside
+        // large reads. Flags and symbol-block pictographs begin clusters
+        // in the batched path, then VS16, ZWJ or a second indicator join.
+        let mut input = b"\x1b[?2027h".to_vec();
+        for i in 0..12 {
+            input.extend(
+                format!(
+                    "job {i:02} 🇲🇽 👩\u{200d}⚕\u{fe0f} ❤\u{fe0f}\u{200d}🔥 ⚕x🇲🇽🇽\t\x1b[?2027l😀 \
+                     \x1b[?2027h🏳\u{fe0f}\u{200d}🌈 ↔\u{301}⌚\x08✈\u{fe0f}\x1b[2b\x1b[3D\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        for width in [1, 7, 23, 80] {
+            let run = |n| {
+                let mut screen =
+                    TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 40);
+                for bytes in input.chunks(n) {
+                    screen.process_bytes(bytes);
+                }
+                (
+                    screen.export_replay_bytes(),
+                    screen.capture_frame(),
+                    screen.text_lines(0, screen.total_text_lines()),
+                )
+            };
+            let expected = run(1);
+            for size in [128, 257, input.len()] {
+                assert_eq!(run(size), expected, "read {size}, width {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn styled_runs_resume_normal_parsing_at_sequence_boundaries() {
+        let mut bytes = b"long printable prefix \x1b[32mgreen\x1b[m normal\r\n".repeat(12);
+        bytes.extend_from_slice(b"\x1b[?2026h\x1b[31mred\x1b[m\x1b[6n\x1b[?2026l\x1b[38;2;");
+        let run = |prefix: &[u8], size| {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 20, 20);
+            screen.process_bytes(prefix);
+            for part in bytes.chunks(size) {
+                screen.process_bytes(part);
+            }
+            screen.process_bytes(b"1;2;3m!\x1b[6n");
+            (
+                screen.export_replay_bytes(),
+                screen.capture_frame(),
+                screen.title(),
+                screen.drain_responses(),
+            )
+        };
+        for start in [b"".as_slice(), b"\x1b]2;", b"\x1bP$q", b"\x1b[?2026h"] {
+            assert_eq!(run(start, bytes.len()), run(start, 1));
+        }
+    }
+
+    #[test]
+    fn cancelled_and_overlong_osc_cannot_publish_partial_payloads() {
+        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+        s.process_bytes(b"\x1b]2;ok\x07\x1b]52;c;Zm9v\x18\x1b]2;cancelled\x1a\x1b");
+        s.process_bytes(b"\x00]2;");
+        for _ in 0..MAX_OSC_BYTES / 65536 {
+            s.process_bytes(&[b'a'; 65536]);
+        }
+        s.process_bytes(b"ignored\x07visible\x1b[6n");
+        assert_eq!(s.title().as_deref(), Some("ok"));
+        assert!(s.drain_clipboard_events().is_empty());
+        assert_eq!(s.drain_responses(), [b"\x1b[1;8R".to_vec()]);
+        assert_eq!(s.text_lines(0, 1), ["visible"]);
+    }
+
+    #[cfg(feature = "terminal-core-images")]
+    #[test]
+    fn held_escape_completes_an_osc_but_can_cancels_it() {
+        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+        s.process_bytes(b"\x1b]2;first\x1b");
+        assert_eq!(s.title().as_deref(), Some("first"));
+        s.process_bytes(b"\\\x1b]2;cancelled\x18\x1b]4;1;?\x1b");
+        assert_eq!(s.title().as_deref(), Some("first"));
+        let replies = s.drain_responses();
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].ends_with(b"\x1b\\"));
+        s.process_bytes(b"\\ok");
+        assert!(s.drain_responses().is_empty());
+        assert_eq!(s.text_lines(0, 1), ["ok"]);
+    }
+
+    #[cfg(feature = "terminal-core-images")]
+    #[test]
+    fn discarded_apc_still_terminates_the_preceding_osc() {
+        let input = b"\x1b]2;title\x1b_ignored\x1b\\ok";
+        for split in 0..=input.len() {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+            s.process_bytes(&input[..split]);
+            s.process_bytes(&input[split..]);
+            assert_eq!(s.title().as_deref(), Some("title"), "split {split}");
+            assert_eq!(s.text_lines(0, 1), ["ok"], "split {split}");
+        }
+    }
+
+    #[test]
+    fn fragmented_c1_does_not_replace_the_last_printed_character() {
+        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+        s.process_bytes(b"a\xc2");
+        s.process_bytes(b"\x94\x1b[2b");
+        assert_eq!(s.text_lines(0, 1), ["aaa"]);
+    }
+
+    #[test]
+    fn repeated_combining_marks_cannot_grow_one_cell_indefinitely() {
+        for cluster in [false, true] {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0)
+                .with_grapheme_clustering(cluster);
+            s.process_bytes(format!("a{}b", "\u{301}".repeat(8192)).as_bytes());
+            assert_eq!(
+                s.text_lines(0, 1),
+                [format!("a{}b", "\u{301}".repeat(1024))]
+            );
+        }
+    }
+
+    /// A PTY may split an unfinished UTF-8 scalar or control string anywhere. Mix
+    /// real commands with arbitrary bytes, then force a reply and reflow the result.
+    /// Seeds 810 and 15996 used to change REP's operand on a fragmented C1 control.
+    #[test]
+    fn malformed_native_streams_are_chunk_invariant() {
+        const TOKENS: &[&[u8]] = &[
+            b"\x1b[99999999999;",
+            b"\x1b[",
+            b"\x1bP$q",
+            b"\x1b]4;1;?",
+            b"\x1b]2;",
+            b"\x1b\\",
+            b"\x1b[?2027h",
+            b"\x1b[0m",
+            b"\x1b[?1049h",
+            b"\x1b[?2026h",
+            b"\x1bc",
+            b"\x1b]52;c;",
+            b"\x07",
+            b"\x18",
+            b"\x1a",
+            "中".as_bytes(),
+            "👩‍💻".as_bytes(),
+            b"\x1b[155b",
+        ];
+        let count = std::env::var("TUI_LIPAN_VT_STRESS_SEEDS").map_or(256, |n| {
+            n.parse::<u64>().expect("expected an unsigned seed count")
+        });
+        for seed in [810, 15996].into_iter().chain(1..=count) {
+            let mut r = seed;
+            let mut next = || {
+                r ^= r << 13;
+                r ^= r >> 7;
+                r ^= r << 17;
+                r
+            };
+            let mut data = Vec::new();
+            for _ in 0..1 + next() % 48 {
+                let x = next();
+                if x.is_multiple_of(4) {
+                    data.extend_from_slice(TOKENS[(next() % TOKENS.len() as u64) as usize]);
+                } else {
+                    data.push((x >> 8) as u8);
+                }
+            }
+            let observe = |chunk| {
+                let mut screen = TerminalScreen::with_engine(
+                    TerminalEngineKind::Native,
+                    1 + ((seed / 5) % 6) as u16,
+                    1 + (seed % 17) as u16,
+                    20,
+                );
+                for part in data.chunks(chunk) {
+                    screen.process_bytes(part);
+                }
+                screen.process_bytes(b"\x1b\\\x1b[?2026l\x1b[6nZ");
+                let frame = screen.capture_frame();
+                let wraps = screen.render_snapshot().wrapped_rows;
+                let history = screen.text_lines(0, screen.total_text_lines());
+                screen.resize(4, 3);
+                screen.resize(1, 1);
+                (
+                    frame,
+                    wraps,
+                    history,
+                    screen.title(),
+                    screen.drain_responses(),
+                    screen.drain_clipboard_events(),
+                    screen.export_replay_bytes(),
+                )
+            };
+            let chunk = 1 + (seed % 9) as usize;
+            assert_eq!(
+                observe(chunk),
+                observe(usize::MAX),
+                "seed={seed} chunk={chunk} bytes={data:02x?}"
+            );
+        }
+    }
+}

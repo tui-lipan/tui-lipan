@@ -8,7 +8,7 @@ use crate::style::{Color, Rect};
 
 /// Upper half block: its foreground paints a cell's top half, its background the bottom half.
 #[cfg_attr(
-    not(any(feature = "terminal-images", feature = "ui-snapshot-png")),
+    not(any(feature = "terminal-core-images", feature = "ui-snapshot-png")),
     allow(dead_code)
 )]
 pub(super) const UPPER_HALF: &str = "\u{2580}";
@@ -83,7 +83,7 @@ pub(super) fn sample_pixels(rgba: &[u8], width: u32, x: Range<u32>, y: Range<u32
 ///
 /// A cell grid cannot hold pixels, so the cells under a visible image carry a half-block
 /// approximation of it (`▀` in the image's colors). Text and ANSI output show that approximation;
-/// [`CapturedFrame::to_png`](super::CapturedFrame::to_png) draws the pixels themselves.
+/// With `ui-snapshot-png`, `CapturedFrame::to_png` draws the pixels themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedImage {
     /// Kitty stacking order. Negative values draw beneath text in PNG captures.
@@ -162,7 +162,7 @@ impl CapturedImage {
 
     /// Frame-grid index of a local image cell, clipped to the frame's cell storage.
     #[cfg_attr(
-        not(any(feature = "terminal-images", feature = "ui-snapshot-png")),
+        not(any(feature = "terminal-core-images", feature = "ui-snapshot-png")),
         allow(dead_code)
     )]
     pub(crate) fn frame_cell_offset(
@@ -186,7 +186,7 @@ impl CapturedImage {
     /// The size in pixels the image is drawn at, given cells of `cell_w` x `cell_h` pixels: as large
     /// as fits in [`Self::area`] without changing its aspect ratio.
     #[cfg_attr(
-        not(any(feature = "terminal-images", feature = "ui-snapshot-png")),
+        not(any(feature = "terminal-core-images", feature = "ui-snapshot-png")),
         allow(dead_code)
     )]
     pub(crate) fn fitted_size(&self, cell_w: u32, cell_h: u32) -> (u32, u32) {
@@ -209,7 +209,7 @@ impl CapturedImage {
     /// `fitted` pixels. The box is `[x0, x1) x [y0, y1)` in drawn pixels. Returns straight RGB plus
     /// the mean alpha; `None` for an empty box.
     #[cfg_attr(
-        not(any(feature = "terminal-images", feature = "ui-snapshot-png")),
+        not(any(feature = "terminal-core-images", feature = "ui-snapshot-png")),
         allow(dead_code)
     )]
     pub(crate) fn sample(
@@ -230,7 +230,7 @@ impl CapturedImage {
     /// Draw visible layers back to front. Save the original cells each image
     /// covers before drawing any half blocks, so even overlapping layers see the
     /// same text without cloning the entire frame.
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     pub(crate) fn paint_half_blocks(
         images: &mut [Self],
         cells: &mut [CapturedCell],
@@ -289,7 +289,7 @@ impl CapturedImage {
         }
     }
 
-    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     fn paint_half_block_cell(
         &mut self,
         cell: &mut CapturedCell,
@@ -323,7 +323,7 @@ impl CapturedImage {
     }
 }
 
-#[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
+#[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
 fn half_block_sample_color(sample: Option<[u8; 4]>, below: Color) -> Color {
     match sample {
         Some([r, g, b, _]) => Color::Rgb(r, g, b),

@@ -4,7 +4,7 @@
 //! marks which cells still show them after everything above has drawn, and paints those cells as
 //! half blocks, which is what most of these tests read back out of the cell grid.
 
-#![cfg(feature = "terminal-images")]
+#![cfg(feature = "terminal-core-images")]
 
 use std::cell::RefCell;
 use std::rc::Rc;

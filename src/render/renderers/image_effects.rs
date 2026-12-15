@@ -20,7 +20,7 @@ use crate::render::common::{
 use crate::render::renderers::image::ImageBackdrop;
 use crate::style::{ColorTransform, Rect, Style, VisualEffect};
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn image_mask_holes(
     effects: &[VisualEffect],
     ctx: crate::style::EffectPrepareContext,
@@ -39,7 +39,7 @@ pub(crate) fn image_mask_holes(
     holes
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn hidden_image_spans(
     effect: &VisualEffect,
     mask: &crate::CellMask,
@@ -64,7 +64,7 @@ fn hidden_image_spans(
     spans
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn append_mask_holes(
     holes: &mut Vec<crate::render::layout::Rect>,
     effect: &VisualEffect,
@@ -322,11 +322,11 @@ mod tests {
     }
 
     /// Hides every image cell of its scope.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[derive(Debug)]
     struct HideAll;
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     impl crate::style::CellEffect for HideAll {
         fn apply(&self, _: &mut crate::style::EffectCell, _: &crate::style::EffectContext) {}
 
@@ -343,7 +343,7 @@ mod tests {
 
     /// A scope can start left of or above the screen, as a pane sliding in does. Its holes are
     /// where its cells land, not where they would if it started at the screen's corner.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn mask_holes_of_a_scope_past_the_screen_edge_keep_their_screen_cells() {
         let bounds = Rect {

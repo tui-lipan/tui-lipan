@@ -6,10 +6,10 @@ use std::sync::Arc;
 /// What a drop does with its data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
-#[cfg_attr(feature = "terminal-serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "terminal-core-serde", serde(rename_all = "snake_case"))]
 pub enum DropOperation {
     /// Refused, or canceled.
     #[default]
@@ -43,7 +43,7 @@ impl DropOperation {
 /// The operations a drag allows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct DropOperations {
@@ -107,7 +107,7 @@ impl DropOperations {
 /// Where the pointer is, in cells and in pixels from the top-left of the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct DragPosition {
@@ -124,7 +124,7 @@ pub struct DragPosition {
 /// A POSIX error name, as the protocol reports failures.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub enum ErrorCode {
@@ -194,7 +194,7 @@ impl ErrorCode {
 /// A failure the protocol reports: a POSIX name and an optional description.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct DndError {
@@ -287,10 +287,10 @@ pub(crate) fn safe_text(text: &str) -> String {
 /// What a transferred file-system entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
-#[cfg_attr(feature = "terminal-serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "terminal-core-serde", serde(rename_all = "snake_case"))]
 pub enum EntryKind {
     /// A regular file; the data is its contents.
     File,
@@ -324,10 +324,10 @@ impl EntryKind {
 /// The pixel format of a drag image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
-#[cfg_attr(feature = "terminal-serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "terminal-core-serde", serde(rename_all = "snake_case"))]
 pub enum DragImageFormat {
     /// UTF-8 text the terminal renders; the size scales the base font size by `width/height`.
     Text,
@@ -365,10 +365,10 @@ impl DragImageFormat {
 /// Which data a request or a response concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
-#[cfg_attr(feature = "terminal-serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "terminal-core-serde", serde(rename_all = "snake_case"))]
 pub enum DataTarget {
     /// The data of one MIME type of the drop, by its one-based index in the drop's list.
     Mime {

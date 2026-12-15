@@ -469,7 +469,7 @@ impl Component for ManagedTerminal {
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
         // Size images against the host's real cell, and tell the child the same thing through the
         // PTY, so a picture the child sized for itself lands on the cells it reserved.
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         ctx.state.screen.borrow_mut().set_cell_size(cell_size(ctx));
         // Emit initial status
         if let Some(on_status) = &ctx.props.on_status {
@@ -754,7 +754,7 @@ impl ManagedTerminal {
 }
 
 /// The cell a picture is measured in: the host's, however it tells.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn cell_size(ctx: &Context<ManagedTerminal>) -> crate::widgets::TerminalCellSize {
     match ctx.cell_size() {
         Some(cell) => crate::widgets::TerminalCellSize::new(
@@ -767,7 +767,7 @@ fn cell_size(ctx: &Context<ManagedTerminal>) -> crate::widgets::TerminalCellSize
 
 fn spawn_config(ctx: &Context<ManagedTerminal>) -> TerminalPtyConfig {
     let config = ctx.props.config.clone();
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     let config = config.cell_size(cell_size(ctx));
     config
 }
@@ -873,7 +873,7 @@ mod tests {
         assert!(props.focusable);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     #[test]
     fn managed_output_uses_live_screens_and_semantic_update_levels() {
         use crate::UpdateLevel;

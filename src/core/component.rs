@@ -430,12 +430,12 @@ pub enum UpdateLevel {
     #[default]
     None,
     /// Present retained terminal graphics without repainting cells when native rendering permits it.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     TerminalGraphics,
     /// Redraw from the node tree as it stands, where the only thing that changed is content in
     /// one or more live terminal screens or fixed-allocation text sources. Strictly narrower than
     /// [`Paint`](Self::Paint): the runtime may repaint only the rows that moved.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     TerminalPaint,
     /// Redraw from the node tree as it stands: no `view()`, no layout.
     Paint,
@@ -458,7 +458,7 @@ impl Update {
     ///
     /// The runtime reuses the last successful native presentation plan. A changed layout,
     /// unavailable plan or scene requiring composition automatically widens to terminal paint.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub fn terminal_graphics() -> Self {
         Self {
             level: UpdateLevel::TerminalGraphics,
@@ -478,7 +478,7 @@ impl Update {
     /// Anything else marking the same frame dirty - an animation tick, another component's
     /// `paint()` - widens the frame back to an ordinary repaint on its own, so a wrong answer here
     /// costs correctness only when this is the sole update in a frame.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub fn terminal_paint() -> Self {
         Self {
             level: UpdateLevel::TerminalPaint,
@@ -517,7 +517,7 @@ impl Update {
             }),
             (left, right) => left.or(right),
         };
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let level = if command.is_some()
             && matches!(
                 level,
@@ -1664,7 +1664,7 @@ impl<C: Component> Context<C> {
 
     /// The host's cell size in pixels, for a host that draws pixels itself.
     ///
-    /// `None` in a terminal: see [`host_cell_size`](crate::host_cell_size) there. It can change while
+    /// `None` in a terminal: see `host_cell_size` (with `terminal-images`) there. It can change while
     /// the app runs, as when the user zooms.
     pub fn cell_size(&self) -> Option<crate::host::PixelSize> {
         self.env.host_cell()
@@ -2687,7 +2687,7 @@ impl<C: Component> Context<C> {
     /// Observe application terminal tokens only after a successful, undiscarded host frame.
     /// Reports are batched per frame. Parsing, software captures and recordings do not acknowledge
     /// tokens. Dropping the subscription unsubscribes; subscribing does not request a frame.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub fn observe_terminal_presentations(
         &mut self,
         callback: Callback<Vec<crate::widgets::PresentedTerminal>>,

@@ -49,7 +49,7 @@ impl RenderedBuffer {
 }
 
 /// Render `tree` headlessly and hand back the raw buffer.
-#[cfg(all(test, feature = "terminal"))]
+#[cfg(all(test, feature = "terminal-core"))]
 pub(crate) fn render_to_buffer_with_interaction(
     tree: &NodeTree,
     viewport: Rect,
@@ -150,7 +150,7 @@ fn draw_offscreen(
     seed: Option<&dyn Fn(&mut crate::render::buffer::Buffer)>,
     over: impl FnOnce(&mut crate::render::buffer::Buffer),
 ) -> RenderedBuffer {
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     let _presentation = crate::widgets::presentation::PresentationScope::suspend();
     let area = crate::render::layout::Rect::new(0, 0, viewport.w.max(1), viewport.h.max(1));
     let mut buffer = Buffer::empty(area);
@@ -237,7 +237,7 @@ pub(crate) fn capture_live_frame(
 /// Exists to answer one question: does clipping a terminal to a single physical row make the
 /// terminal renderer paint one row, or does it still walk the whole visible grid? The destination
 /// is a full-size buffer either way, so the comparison isolates clipping from any patch mechanics.
-#[cfg(all(test, feature = "terminal"))]
+#[cfg(all(test, feature = "terminal-core"))]
 pub(crate) fn render_regions_to_buffer_with_interaction(
     tree: &NodeTree,
     viewport: Rect,
@@ -265,7 +265,7 @@ pub(crate) fn render_regions_to_buffer_with_interaction(
 /// This is the production fast path's shape: the incremental repaint borrows the presenter's current
 /// buffer as scratch, having copied the retained frame's row into it, and relies on the region
 /// clip to leave everything else alone.
-#[cfg(all(test, feature = "terminal"))]
+#[cfg(all(test, feature = "terminal-core"))]
 pub(crate) fn render_regions_over_seeded_buffer(
     tree: &NodeTree,
     viewport: Rect,
@@ -368,9 +368,9 @@ fn captured_frame(
         }));
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     let images = captured_images(&mut cells, area.width, target.captured());
-    #[cfg(not(feature = "terminal-images"))]
+    #[cfg(not(feature = "terminal-core-images"))]
     let images = {
         let _ = target;
         Vec::new()
@@ -429,7 +429,7 @@ pub(crate) fn frame_cursor(
 /// A cell still holding an image's marker shows that image and any markers it retained beneath
 /// translucent pixels. Later text or surfaces replace the marker and hide the entire stack.
 /// Visible layers get half-block approximations in draw order; fully hidden images are dropped.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn captured_images(
     cells: &mut [CapturedCell],
     width: u16,
@@ -493,7 +493,7 @@ fn captured_images(
 }
 
 /// Follow only markers actually covered by this image, so later UI surfaces still occlude panes.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn show_capture_layers(
     images: &mut [crate::capture::CapturedImage],
     drawn: &[super::renderers::image::CaptureImageDraw],

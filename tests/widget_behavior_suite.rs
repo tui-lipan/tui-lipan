@@ -182,10 +182,10 @@ mod command_palette_ranking;
 #[path = "suites/widget_behavior/search_palette_items.rs"]
 mod search_palette_items;
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[path = "suites/widget_behavior/terminal_corpus.rs"]
 mod terminal_corpus;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[path = "suites/widget_behavior/terminal_graphics_blockers.rs"]
 mod terminal_graphics_blockers;
 #[path = "suites/widget_behavior/widget_first_chords.rs"]

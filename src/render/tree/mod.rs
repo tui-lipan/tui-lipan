@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::render::buffer::Cell as BufferCell;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 use crate::render::buffer::Output;
 use crate::render::layout::Position;
 use crate::render::primitives::{Block, Clear};
@@ -27,7 +27,7 @@ use crate::render::renderers::big_text::render_big_text;
 use crate::render::renderers::image::{
     ImagePaintState, render_image, render_image_inline_fallback,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::render::renderers::terminal::render_terminal_node;
 use crate::render::renderers::{
     animated::render_animated,
@@ -303,7 +303,7 @@ fn paint_with_overlay_limit_and_skips(
         })
         .collect();
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     let image_occlusions = image_occlusion_rects(
         tree,
         overlay_roots,
@@ -311,7 +311,7 @@ fn paint_with_overlay_limit_and_skips(
         content_rect,
         extra_root,
     );
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     state
         .images
         .set_occlusions(image_occlusions_above(&image_occlusions, None));
@@ -361,7 +361,7 @@ fn paint_with_overlay_limit_and_skips(
                 .map(|(_, backdrop)| backdrop.clone())
                 .collect(),
         );
-        #[cfg(feature = "terminal-images")]
+        #[cfg(feature = "terminal-core-images")]
         state.images.replace_occlusions(image_occlusions_above(
             &image_occlusions,
             Some(overlay_index),
@@ -614,7 +614,7 @@ fn paint_with_overlay_limit_and_skips(
         }
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     flush_occluded_image_cells(state.f, &state.images);
 
     // Last, so the inspector outline sits above overlays and chrome alike. It is
@@ -719,7 +719,7 @@ pub(crate) fn render_regions(
         images: ImagePaintState::begin(&ctx.images, Some(regions)),
     };
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     {
         let content_rect = Rect {
             x: content.x as i16,
@@ -770,7 +770,7 @@ pub(crate) fn render_regions(
         render_subtree(&mut state, tree.root, Some(region), RenderOffset::ZERO);
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     flush_occluded_image_cells(state.f, &state.images);
     #[cfg(feature = "image")]
     state.images.finish(&ctx.images, state.f.buffer_mut());
@@ -1170,11 +1170,11 @@ fn render_subtree_skipping(
                 backdrop,
                 image_mask,
             ) => {
-                #[cfg(feature = "terminal-images")]
+                #[cfg(feature = "terminal-core-images")]
                 if let Some(mark) = image_mask {
                     state.images.truncate_occlusions(mark);
                 }
-                #[cfg(not(feature = "terminal-images"))]
+                #[cfg(not(feature = "terminal-core-images"))]
                 let _ = image_mask;
                 #[cfg(feature = "image")]
                 state.images.image_effects_applied(id);
@@ -1335,13 +1335,13 @@ fn render_subtree_skipping(
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 type EffectImageScope = Option<usize>;
 /// Without terminal images an effect scope never has image holes: the mask is always `None`.
-#[cfg(not(feature = "terminal-images"))]
+#[cfg(not(feature = "terminal-core-images"))]
 type EffectImageScope = Option<std::convert::Infallible>;
 
-#[cfg(not(feature = "terminal-images"))]
+#[cfg(not(feature = "terminal-core-images"))]
 fn effect_scope_image_mask(
     _state: &mut RenderState<'_, '_, '_>,
     _node: &crate::core::node::Node,
@@ -1353,7 +1353,7 @@ fn effect_scope_image_mask(
 /// The scope's image holes, over its whole rect: the same bounds its cell effects get. Not cut to
 /// the clip, which on a partial paint is only the damaged region: an image elsewhere in the scope
 /// keeps its own committed plan, and that plan still has to leave the effect's holes.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn effect_scope_image_mask(
     state: &mut RenderState<'_, '_, '_>,
     node: &crate::core::node::Node,
@@ -1508,7 +1508,7 @@ fn node_paint_area(
             | NodeKind::TextArea(_)
             | NodeKind::DocumentView(_)
     );
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     let hosts_integrated_scrollbar =
         hosts_integrated_scrollbar || matches!(node.kind, NodeKind::Terminal(_));
     if !hosts_integrated_scrollbar {
@@ -1853,7 +1853,7 @@ fn render_node(
             #[cfg(feature = "diff-view")]
             render_diff_line_range_preview(state.f, state.ctx.tree, node, rect, clip_bounds);
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(terminal) => {
             render_terminal_node(state, node_id, node, terminal, rect, rrect, clip_bounds);
         }
@@ -2399,7 +2399,7 @@ fn animated_paints_cells(animated: &crate::widgets::internal::AnimatedNode) -> b
 /// placement. Plain frame borders expose exact occlusions, and a layer inside the active image
 /// occlusions paints only where no image shows. Any other overlapping painted branch still requires
 /// retained composition over its own cells. Read with `owner`'s occlusions installed.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn terminal_uncertain_layers(
     tree: &NodeTree,
     owner: NodeId,
@@ -2420,7 +2420,7 @@ pub(crate) fn terminal_uncertain_layers(
 
 /// The layers [`terminal_uncertain_layers`] finds, each with the cells of `content` it may cover.
 /// `None` when `owner` is not painted.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn terminal_uncertain_layer_nodes(
     tree: &NodeTree,
     owner: NodeId,
@@ -2459,7 +2459,7 @@ pub(crate) fn terminal_uncertain_layer_nodes(
 /// Match the renderer: main tree first, then overlay roots, skipping hoisted portal content in
 /// each enclosing pass. A declarative portal's subtree remains attached for reconciliation but
 /// paints only in the overlay pass.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn terminal_layer_paint_order(tree: &NodeTree) -> impl Iterator<Item = &crate::core::node::Node> {
     let mut stack: Vec<_> = tree
         .overlay_roots()
@@ -2489,7 +2489,7 @@ fn terminal_layer_paint_order(tree: &NodeTree) -> impl Iterator<Item = &crate::c
     })
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn native_layer_supported(tree: &NodeTree, node: &crate::core::node::Node, content: Rect) -> bool {
     match &node.kind {
         NodeKind::Animated(animated) => {
@@ -2515,7 +2515,7 @@ fn native_layer_supported(tree: &NodeTree, node: &crate::core::node::Node, conte
 
 /// A crossfade over an unchanged underlay is an identity operation. A border-only sibling can
 /// fade without making the terminal inside its ring fall back to per-cell image placements.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn animated_crossfade_misses_content(
     tree: &NodeTree,
     node: &crate::core::node::Node,
@@ -2545,7 +2545,7 @@ fn animated_crossfade_misses_content(
     true
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn animated_crossfade_preserves_underlay(
     animated: &crate::widgets::internal::AnimatedNode,
 ) -> bool {
@@ -2569,7 +2569,7 @@ fn animated_crossfade_preserves_underlay(
         && !paints_visibility_effect
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn native_layer_style_is_transparent(style: Style) -> bool {
     style.bg.is_none()
         && style.fg_transform.is_none()
@@ -2579,7 +2579,7 @@ fn native_layer_style_is_transparent(style: Style) -> bool {
         && style.contrast_policy.is_none()
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn native_frame_occlusions(
     tree: &NodeTree,
     node: &crate::core::node::Node,
@@ -2625,7 +2625,7 @@ fn native_frame_occlusions(
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 #[derive(Clone, Copy)]
 enum FrameCrossfadeCoverage {
     Visible,
@@ -2635,7 +2635,7 @@ enum FrameCrossfadeCoverage {
 
 /// Partial crossfades can select an underlay glyph instead of the border. The tree cannot tell
 /// which cells do so; keep those cases composed. At zero, restoration removes the entire ring.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn frame_crossfade_coverage(tree: &NodeTree, frame: NodeId) -> FrameCrossfadeCoverage {
     let mut coverage = FrameCrossfadeCoverage::Visible;
     let mut current = Some(frame);
@@ -2658,7 +2658,7 @@ fn frame_crossfade_coverage(tree: &NodeTree, frame: NodeId) -> FrameCrossfadeCov
     coverage
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn crossfade_can_restore_underlay_glyphs(
     animated: &crate::widgets::internal::AnimatedNode,
 ) -> bool {
@@ -2668,7 +2668,7 @@ fn crossfade_can_restore_underlay_glyphs(
 
 /// Build edges at their signed positions before clipping. Clamping the outer rectangle first
 /// invents a top or left border when the actual border has already moved off screen.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn frame_border_occlusions(outer: Rect, visible: Rect) -> Vec<crate::render::layout::Rect> {
     let middle_height = outer.h.saturating_sub(2);
     let ring = [
@@ -2698,7 +2698,7 @@ fn frame_border_occlusions(outer: Rect, visible: Rect) -> Vec<crate::render::lay
         .collect()
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn native_frame_geometry_is_plain(
     frame: &crate::widgets::internal::FrameNode,
     height: u16,
@@ -2706,7 +2706,7 @@ fn native_frame_geometry_is_plain(
     !frame.compact && (!frame.collapsible || height >= 3) && native_frame_rows_are_unfilled(frame)
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn native_frame_rows_are_unfilled(frame: &crate::widgets::internal::FrameNode) -> bool {
     if frame.border {
         return frame.border_edges == crate::style::BorderEdges::All && !frame.join_frame;
@@ -2720,7 +2720,7 @@ fn native_frame_rows_are_unfilled(frame: &crate::widgets::internal::FrameNode) -
 /// floating panes, popup terminals, and similar windows. Native Kitty pictures are not ordinary
 /// buffer cells, so a lower terminal's placeholder walk has to leave holes for those later layers
 /// instead of relying on their normal paint to cover it.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) fn terminal_image_layer_occlusions(
     tree: &NodeTree,
     owner: NodeId,
@@ -2761,7 +2761,7 @@ pub(crate) fn terminal_image_layer_occlusions(
         .collect()
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn later_image_layer_rect(
     tree: &NodeTree,
     id: NodeId,
@@ -2783,7 +2783,7 @@ fn later_image_layer_rect(
     (!rect.is_empty()).then(|| to_buffer_rect(rect))
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn opaque_terminal_layer_parent(
     tree: &NodeTree,
     id: NodeId,
@@ -2803,7 +2803,7 @@ fn opaque_terminal_layer_parent(
 }
 
 /// The cells `id` may paint: its rect clipped as [`render_subtree`] clips it.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn clipped_layer_rect(tree: &NodeTree, id: NodeId) -> Rect {
     let (rect, clip) = layer_paint_geometry(tree, id);
     clip.map_or(rect, |clip| rect.intersection(&clip))
@@ -2815,7 +2815,7 @@ fn clipped_layer_rect(tree: &NodeTree, id: NodeId) -> Rect {
 /// An `Animated` move carries the clip it inherits along with it, and some nodes do not clip what
 /// they hold, so a descendant can paint outside its ancestors' own rects. A clip here is never
 /// smaller than the renderer's; paddings inside a clipping node are left in.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn layer_paint_geometry(tree: &NodeTree, id: NodeId) -> (Rect, Option<Rect>) {
     let mut path = smallvec::SmallVec::<[NodeId; 16]>::new();
     path.push(id);
@@ -2857,7 +2857,7 @@ fn layer_paint_geometry(tree: &NodeTree, id: NodeId) -> (Rect, Option<Rect>) {
 }
 
 /// The bounds [`render_node`] holds a node's children to, or `None` for one that does not clip them.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn child_clip_bounds(kind: &NodeKind, rect: Rect) -> Option<Rect> {
     match kind {
         NodeKind::Frame(_)
@@ -2887,7 +2887,7 @@ fn child_clip_bounds(kind: &NodeKind, rect: Rect) -> Option<Rect> {
 }
 
 /// Whether wrappers unique to this later layer leave it fully opaque.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn terminal_layer_branch_is_opaque(
     tree: &NodeTree,
     root: NodeId,
@@ -2915,7 +2915,7 @@ fn terminal_layer_branch_is_opaque(
 /// Only a terminal of this layer's own counts. One inside a nested `Canvas` layer belongs to that
 /// layer, which is visited on its own: a full-screen host whose one small window holds a terminal
 /// would otherwise hide every image beneath the whole host.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn subtree_has_opaque_terminal(tree: &NodeTree, root: NodeId) -> bool {
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -2935,7 +2935,7 @@ fn subtree_has_opaque_terminal(tree: &NodeTree, root: NodeId) -> bool {
 }
 
 /// Whether `node` is positioned by a `Canvas` parent, the boundary of an absolute layer.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn is_canvas_layer(tree: &NodeTree, node: &crate::core::node::Node) -> bool {
     node.parent.is_some_and(|parent| {
         tree.is_valid(parent) && matches!(tree.node(parent).kind, NodeKind::Canvas(_))
@@ -2949,7 +2949,7 @@ fn is_canvas_layer(tree: &NodeTree, node: &crate::core::node::Node) -> bool {
 /// closing through such an effect shows what lies beneath wherever its own cells have not arrived
 /// yet. A hole there would keep the image beneath out of the backdrop, and the effect would copy
 /// back the blank cells instead of the picture.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn layer_exposes_underlay(node: &crate::core::node::Node) -> bool {
     match &node.kind {
         NodeKind::Animated(animated) => animated_exposes_underlay(animated),
@@ -2958,7 +2958,7 @@ fn layer_exposes_underlay(node: &crate::core::node::Node) -> bool {
     }
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn animated_exposes_underlay(animated: &crate::widgets::internal::AnimatedNode) -> bool {
     animated.effective_opacity() < 1.0
         && animated.opacity_target.is_none()
@@ -2966,7 +2966,7 @@ fn animated_exposes_underlay(animated: &crate::widgets::internal::AnimatedNode) 
 }
 
 /// Apply render-only moves within this node's paint layer.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn visually_offset_node_rect(tree: &NodeTree, id: NodeId) -> Rect {
     layer_paint_geometry(tree, id).0
 }
@@ -3043,7 +3043,7 @@ fn pending_image_effects_with_offset(
                 }
                 match &node.kind {
                     NodeKind::Image(_) => draws_image = true,
-                    #[cfg(feature = "terminal-images")]
+                    #[cfg(feature = "terminal-core-images")]
                     NodeKind::Terminal(_) => draws_image = true,
                     NodeKind::Canvas(canvas) => {
                         passes.extend(surface_pass(node, canvas.style, id, visible));
@@ -3373,7 +3373,7 @@ fn overlay_image_backdrops(
 
 /// Opaque overlay and DevTools rects a Kitty placeholder row must walk around, each with the index
 /// of the overlay it belongs to. DevTools (`None`) covers every overlay.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn image_occlusion_rects(
     tree: &NodeTree,
     overlays: &[crate::core::node::OverlayRoot],
@@ -3437,7 +3437,7 @@ fn image_occlusion_rects(
 
 /// The occlusions that sit above content drawn in `layer`: everything for the base tree (`None`),
 /// only later overlays and DevTools for overlay `Some(index)`. An overlay never hides its own images.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn image_occlusions_above(
     rects: &[(Option<usize>, crate::render::layout::Rect)],
     layer: Option<usize>,
@@ -3452,7 +3452,7 @@ fn image_occlusions_above(
         .collect()
 }
 
-#[cfg(all(feature = "terminal-images", feature = "devtools"))]
+#[cfg(all(feature = "terminal-core-images", feature = "devtools"))]
 fn keyed_descendant_rect(tree: &NodeTree, root: NodeId, key: &str) -> Option<Rect> {
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -3474,7 +3474,7 @@ fn keyed_descendant_rect(tree: &NodeTree, root: NodeId, key: &str) -> Option<Rec
 
 /// Covered cells that did not change still have to be re-emitted: a new image frame updates the
 /// native resource behind old placeholders, and without this the covered cells reveal that frame.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 fn flush_occluded_image_cells(
     f: &mut crate::render::Frame<'_>,
     images: &crate::render::renderers::image::ImagePaintState,
@@ -3531,7 +3531,7 @@ pub(crate) use overlay::*;
 #[cfg(test)]
 mod render_tests;
 
-#[cfg(all(test, feature = "terminal-images"))]
+#[cfg(all(test, feature = "terminal-core-images"))]
 mod terminal_image_layer_tests {
     use std::cell::Cell;
     use std::rc::Rc;

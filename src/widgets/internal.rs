@@ -113,7 +113,7 @@ pub(crate) use super::status_bar_layout::{
 };
 pub(crate) use super::table::{TableNode, measure_table, reconcile_table};
 pub(crate) use super::tabs::{TabsNode, measure_tabs, reconcile_tabs};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) use super::terminal::{
     TerminalLinkHover, TerminalMouseCallback, TerminalNode, TerminalOverscanRow,
     apply_terminal_selection_input, measure_terminal, rebase_selection, reconcile_terminal,
@@ -130,5 +130,5 @@ pub(crate) use super::text_area::{
 };
 pub(crate) use super::zstack::{ZStackNode, measure_zstack, reconcile_zstack};
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) use super::terminal::damage::TerminalDamage;

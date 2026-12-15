@@ -1,7 +1,7 @@
 //! A pass of the loop, in the steps every host goes through: start it, bring what moves on its own
 //! up to now, handle an event, settle what that changed, and draw.
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -26,7 +26,7 @@ pub(super) struct Turn {
     /// is taken up when the next one starts.
     pub(super) unsettled: bool,
     /// Wakes the loop for a terminal that took output outside a pass.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(super) terminal_waker: Option<Rc<dyn Fn()>>,
 }
 
@@ -36,7 +36,7 @@ impl Turn {
             pacer: FramePacer::new(frame_interval),
             snapshot_answered: false,
             unsettled: false,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             terminal_waker: None,
         }
     }
@@ -131,7 +131,7 @@ impl<C: Component> AppRunner<C> {
         if self.images.take_deferred() {
             pass.dirty.mark_paint();
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if let Some(wake) = &turn.terminal_waker {
             self.core.tree.set_terminal_mutation_waker(wake.clone());
         }
@@ -354,7 +354,7 @@ impl<C: Component> AppRunner<C> {
 
     /// The pane that has the focus, as its program has it now.
     fn focused_pane_output(&self) -> Option<PaneOutput> {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             let id = self.focus.focused?;
             if !self.core.tree.is_valid(id) {
@@ -368,7 +368,7 @@ impl<C: Component> AppRunner<C> {
                 changes: pane.screen.as_ref()?.mutation_generation(),
             })
         }
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         None
     }
 
@@ -437,9 +437,9 @@ impl<C: Component> AppRunner<C> {
             DirtyLevel::LayoutOnly => self.render_layout_only(screen)?,
             DirtyLevel::PaintOnly => self.render_paint_only(screen)?,
             DirtyLevel::DamagePaintOnly => self.render_damage_paint_only(screen)?,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             DirtyLevel::TerminalGraphicsOnly => self.render_terminal_graphics_only(screen)?,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             DirtyLevel::TerminalPaintOnly => self.render_terminal_paint_only(screen)?,
             #[cfg(feature = "image")]
             DirtyLevel::ImageFramesOnly => {
@@ -475,7 +475,7 @@ impl<C: Component> AppRunner<C> {
             turn.unsettled = true;
             turn.snapshot_answered = self.apply_pending_ui_snapshot_request()?;
             turn.snapshot_answered |= self.deliver_painted_frame();
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             {
                 turn.snapshot_answered |= self
                     .core

@@ -10,7 +10,7 @@ use super::super::{SemanticMark, TerminalScreen};
 use super::{ENGINES, TerminalEngineKind};
 use crate::style::Span;
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn native_compact_text_matches_cell_export_after_eviction_and_resize() {
     use super::{Engine, TerminalEngine};
@@ -52,69 +52,6 @@ fn native_compact_text_matches_cell_export_after_eviction_and_resize() {
         }
         assert_eq!(screen.export_text(0, usize::MAX), expected);
     }
-}
-
-/// Large reads may bypass live cells. Small reads force the ordinary parser,
-/// including for the entire history consumed during replay and reflow.
-#[cfg(feature = "terminal-native")]
-#[test]
-fn native_log_batches_preserve_parser_state_history_and_eviction() {
-    let mut log = String::new();
-    for i in 0..180 {
-        log.push_str(&format!("{i:04}   width  \r\n\r\nshort\r\n"));
-    }
-    log.push_str("  \r\n\x1b[3b\x1b[6n\x1b[0m\x1b\\end");
-    for &(rows, cols, limit) in &[(1, 1, 0), (3, 5, 1), (7, 14, 53), (23, 8, 2000)] {
-        for prefix in [
-            "",
-            "中",
-            "\x1b[31m",
-            "\x1b[?7l",
-            "\x1b[4h",
-            "\x1b[2;3r",
-            "\x1b(0",
-            "\x1b[?1049h",
-            "\x1b]2;",
-            "\x1bPq",
-            "\x1b[",
-            "\x1b[?2026",
-        ] {
-            let run = |size| {
-                let mut screen =
-                    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, limit);
-                screen.process_bytes(b"old\r\n".repeat(30).as_slice());
-                screen.set_scrollback(3);
-                screen.process_bytes(prefix.as_bytes());
-                for part in log.as_bytes().chunks(size) {
-                    screen.process_bytes(part);
-                }
-                let replies = screen.drain_responses();
-                let before = observe_screen(&mut screen, replies);
-                let replay = screen.export_replay_bytes();
-                screen.resize(rows, cols + 3);
-                (before, replay, observe_screen(&mut screen, Vec::new()))
-            };
-            assert_eq!(run(log.len()), run(117), "{rows}x{cols} / {prefix:?}");
-        }
-    }
-}
-
-#[cfg(feature = "terminal-native")]
-#[test]
-fn archived_bulk_rows_reflect_subsequent_edits_and_resizes() {
-    let run = |size| {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 5, 14, 128);
-        for width in [14, 20, 7] {
-            for part in b"line 1234567\r\n".repeat(60).chunks(size) {
-                screen.process_bytes(part);
-            }
-            screen.process_bytes("\x1b[2;3H\x1b[31m界\x1b[m\x1b[3;4H\x1b[K\x1b[5;1H".as_bytes());
-            screen.resize(5, width);
-            screen.process_bytes(b"\r\n".repeat(6).as_slice());
-        }
-        screen.export_replay_bytes()
-    };
-    assert_eq!(run(2048), run(24));
 }
 
 /// Everything a screen reports that an engine decides.
@@ -691,13 +628,21 @@ fn primary_reads_leave_the_alternate_screen_application_untouched() {
         screen.write_replay_bytes(&mut replay).unwrap();
         replay
     };
-    // The replay export repaints the primary screen from the engine's reads with shared code, so
-    // it is byte for byte the same on every engine when the reads are.
+    // Some engines also export a saved cursor or a pending wrap. Check
+    // the restored state on the same receiver for each producer.
     let reference_replay = replay_of(TerminalEngineKind::Alacritty);
     for &kind in ENGINES {
         assert_eq!(
-            String::from_utf8_lossy(&replay_of(kind)),
-            String::from_utf8_lossy(&reference_replay),
+            observe(
+                TerminalEngineKind::Alacritty,
+                &[&replay_of(kind)],
+                (4, 24, 5)
+            ),
+            observe(
+                TerminalEngineKind::Alacritty,
+                &[&reference_replay],
+                (4, 24, 5)
+            ),
             "{kind:?} replay export"
         );
     }
@@ -878,10 +823,26 @@ fn every_engine_is_chunk_invariant() {
     let patterns: [&[usize]; 3] = [&[1], &[2, 3, 1], &[7, 1, 4]];
     let mut failures = Vec::new();
     for (name, size, steps) in &scenarios {
-        let reference = run_steps(TerminalEngineKind::Alacritty, *size, steps, Split::Whole);
+        // Engines can encode extra cursor state. Compare the restored
+        // screen across engines, retaining exact bytes for each split.
+        let restored = |kind| {
+            let mut state = run_steps(kind, *size, steps, Split::Whole);
+            for (_, bytes) in &mut state.reads {
+                let mut target = TerminalScreen::with_engine(
+                    TerminalEngineKind::Alacritty,
+                    size.0,
+                    size.1,
+                    size.2,
+                );
+                target.process_bytes(bytes);
+                *bytes = target.export_replay_bytes();
+            }
+            state
+        };
+        let reference = restored(TerminalEngineKind::Alacritty);
         for &kind in ENGINES {
             let whole = run_steps(kind, *size, steps, Split::Whole);
-            if whole != reference {
+            if restored(kind) != reference {
                 failures.push(format!(
                     "{kind:?} differs from Alacritty on {name}:\n  alacritty: {reference:?}\n  {kind:?}: {whole:?}"
                 ));
@@ -949,7 +910,7 @@ fn replay_preserves_columns_and_empty_wrapped_continuations() {
 
 /// Overwriting a wide glyph also changes the previous row's last cell:
 /// it is now an ordinary space needed to keep the replacement on its row.
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn erased_wide_glyph_releases_its_wrap_padding() {
     for rows in [1, 3] {
@@ -973,7 +934,7 @@ fn erased_wide_glyph_releases_its_wrap_padding() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn reverse_scroll_discards_the_last_rows_dangling_wrap() {
     for scroll in ["\x1b[T", "\x1b[H\x1bM", "\x1b[H\x1b[L"] {
@@ -1046,7 +1007,7 @@ fn generated_edits_survive_bytewise_ingestion() {
     }
 }
 
-#[cfg(feature = "terminal-native")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn clipping_or_moving_a_wide_continuation_does_not_shift_replay() {
     for (prefix, edit, rows, cols) in [
@@ -1075,5 +1036,226 @@ fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
         let mut s = TerminalScreen::with_engine(kind, 3, 3, 8);
         s.process_bytes("\x1b[4h猫猫".as_bytes());
         assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""], "{kind:?}");
+
+        // IRM shifts the original row, not the row a wide glyph wraps to.
+        let mut s = TerminalScreen::with_engine(kind, 3, 6, 8);
+        s.process_bytes("\x1b[4h\x1b[2;1Hxyz\x1b[1;6H猫".as_bytes());
+        assert_eq!(s.text_lines(0, 3), ["     ", "猫z", ""], "{kind:?}");
+    }
+}
+
+/// Large reads may bypass live cells. Small reads force the ordinary parser,
+/// including for the entire history consumed during replay and reflow.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn native_log_batches_preserve_parser_state_history_and_eviction() {
+    let mut log = String::new();
+    for i in 0..180 {
+        log.push_str(&format!("{i:04}   width  \r\n\r\nshort\r\n"));
+    }
+    log.push_str("  \r\n\x1b[3b\x1b[6n\x1b[0m\x1b\\end");
+    for &(rows, cols, limit) in &[(1, 1, 0), (3, 5, 1), (7, 14, 53), (23, 8, 2000)] {
+        for prefix in [
+            "",
+            "中",
+            "\x1b[31m",
+            "\x1b[?7l",
+            "\x1b[4h",
+            "\x1b[2;3r",
+            "\x1b(0",
+            "\x1b[?1049h",
+            "\x1b]2;",
+            "\x1bPq",
+            "\x1b[",
+            "\x1b[?2026",
+        ] {
+            let run = |size| {
+                let mut screen =
+                    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, limit);
+                screen.process_bytes(b"old\r\n".repeat(30).as_slice());
+                screen.set_scrollback(3);
+                screen.process_bytes(prefix.as_bytes());
+                for part in log.as_bytes().chunks(size) {
+                    screen.process_bytes(part);
+                }
+                let replies = screen.drain_responses();
+                let before = observe_screen(&mut screen, replies);
+                let replay = screen.export_replay_bytes();
+                screen.resize(rows, cols + 3);
+                (before, replay, observe_screen(&mut screen, Vec::new()))
+            };
+            assert_eq!(run(log.len()), run(117), "{rows}x{cols} / {prefix:?}");
+        }
+    }
+}
+
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn archived_bulk_rows_reflect_subsequent_edits_and_resizes() {
+    let run = |size| {
+        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 5, 14, 128);
+        for width in [14, 20, 7] {
+            for part in b"line 1234567\r\n".repeat(60).chunks(size) {
+                screen.process_bytes(part);
+            }
+            screen.process_bytes("\x1b[2;3H\x1b[31m界\x1b[m\x1b[3;4H\x1b[K\x1b[5;1H".as_bytes());
+            screen.resize(5, width);
+            screen.process_bytes(b"\r\n".repeat(6).as_slice());
+        }
+        screen.export_replay_bytes()
+    };
+    assert_eq!(run(2048), run(24));
+}
+
+#[test]
+fn backtab_from_a_pending_wrap_advances_without_joining_the_lines() {
+    for &kind in ENGINES {
+        for (movement, wrapped) in [
+            ("\x1b[Z", false),
+            ("\x1b[2Z", false),
+            ("\x1b[Z\x1b[I", true),
+        ] {
+            let mut s = TerminalScreen::with_engine(kind, 3, 6, 4);
+            s.process_bytes(b"xyz123");
+            s.process_bytes(movement.as_bytes());
+            s.process_bytes(b"q");
+            assert_eq!(s.text_lines(0, 3), ["xyz123", "q", ""], "{kind:?}");
+            assert_eq!(
+                s.render_snapshot().wrapped_rows[0],
+                wrapped,
+                "{kind:?} {movement:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn saved_and_alternate_cursors_keep_the_deferred_backtab_advance() {
+    for &kind in ENGINES {
+        for transfer in ["\x1b7\x1b[1;3H\x1b8", "\x1b[?1049h"] {
+            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+            s.process_bytes(b"abcd\x1b[Z");
+            s.process_bytes(transfer.as_bytes());
+            s.process_bytes(b"q");
+            let snapshot = s.render_snapshot();
+            assert_eq!(snapshot.cursor_row, 1, "{kind:?} {transfer:?}");
+            assert_eq!(s.text_lines(1, 2), ["q"]);
+        }
+    }
+}
+
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn wide_edits_erase_split_pairs_with_the_active_background() {
+    let kind = TerminalEngineKind::Native;
+    let snapshot = |input: &str| {
+        let mut s = TerminalScreen::with_engine(kind, 2, 6, 8);
+        s.process_bytes(input.as_bytes());
+        s.render_snapshot()
+    };
+    for (input, expected) in [
+        (
+            "猫狗9\x1b[2G\x1b[44m\x1b[2P",
+            "\x1b[44m  \x1b[m9 \x1b[44m  ",
+        ),
+        ("猫狗9\x1b[2G\x1b[44m\x1b[@", "\x1b[44m   \x1b[m狗9"),
+        (
+            "猫狗9\x1b[1G\x1b[44m\x1b[3@",
+            "\x1b[44m   \x1b[m猫\x1b[44m ",
+        ),
+        ("中\r\x1b[44ma", "\x1b[44ma "),
+        ("中\x1b[2G\x1b[44ma", "\x1b[44m a"),
+    ] {
+        let got = snapshot(input);
+        assert_eq!(got.color_lines, snapshot(expected).color_lines, "{input:?}");
+    }
+}
+
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn oversized_delete_preserves_the_prefix_including_tab_markers() {
+    let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+    s.process_bytes(b"a\tz\x1b[9999P");
+    assert_eq!(s.text_lines(0, 1), ["a"]);
+    let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+    restored.process_bytes(&s.export_replay_bytes());
+    assert_eq!(
+        restored.render_snapshot().color_lines,
+        s.render_snapshot().color_lines
+    );
+    restored.process_bytes(b"\x1b[6Gb");
+    assert_eq!(restored.text_lines(0, 1), ["a\t   b"]);
+    s.process_bytes(b"\x1b[6Gb");
+    assert_eq!(s.text_lines(0, 1), ["a\t   b"]);
+}
+
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
+    let kind = TerminalEngineKind::Native;
+    for (scroll, expected) in [
+        (b'S', ["abcd", "ijkl", "", "mn"]),
+        (b'T', ["abcd", "", "efgh", "mn"]),
+    ] {
+        let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+        s.process_bytes(b"abcdefghijklmn\x1b[2;3r\x1b[");
+        s.process_bytes(&[scroll]);
+        assert_eq!(&*s.render_snapshot().wrapped_rows, &[false; 4]);
+        s.resize(4, 8);
+        assert_eq!(s.text_lines(0, 4), expected);
+    }
+    // A scroll caused by autowrap creates a fresh continuation inside
+    // the same region. Widening must rejoin that pair.
+    let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+    s.process_bytes(b"\x1b[2;3r\x1b[2;1Habcdefghijkl");
+    assert_eq!(
+        &*s.render_snapshot().wrapped_rows,
+        &[false, true, false, false]
+    );
+    s.resize(4, 8);
+    assert_eq!(s.text_lines(1, 2), ["efghijkl"]);
+
+    let mut s = TerminalScreen::with_engine(kind, 3, 4, 8);
+    s.process_bytes(b"abc efghijklm\x1b[T");
+    assert_eq!(s.text_lines(0, 4), ["abc", "", "efgh", "ijkl"]);
+}
+
+#[test]
+fn streaming_at_the_bottom_margin_preserves_the_wrapped_header() {
+    for &kind in ENGINES {
+        for input in [
+            b"\x1b[2;3rabc defghijkl".as_slice(),
+            b"\x1b[2;3rabc defg\r\n\r\n",
+        ] {
+            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+            s.process_bytes(input);
+            assert_eq!(s.text_lines(0, 1), ["abc "], "{kind:?}: {input:?}");
+            assert!(s.render_snapshot().wrapped_rows[0], "{kind:?}: {input:?}");
+        }
+    }
+}
+
+// Unstyled prints keep a row's plain text until another edit. Overwrites,
+// gaps, styles, erases, tabs and wide glyphs must all archive as cells do.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn plain_rows_archive_like_cells_across_small_reads() {
+    let mut log = String::new();
+    for i in 0..40 {
+        log.push_str(&format!("row {i:02} plain text\r\n"));
+        log.push_str("abcdefgh\rXY\x1b[5Cgap\r\n");
+        log.push_str("plain \x1b[32mgreen\x1b[m tail\r\n");
+        log.push_str("\x1b[44m\x1b[K\x1b[mafter blue erase\r\n");
+        log.push_str("a\tb\tc\r\n");
+        log.push_str("ascii 界 then more\r\n");
+        log.push_str("long line that wraps past the edge of the grid\r\n");
+        log.push_str("over\x1b[2Dwrite\x1b[1K\r\n");
+    }
+    let size = (6, 16, 400);
+    let reference = observe(TerminalEngineKind::Alacritty, &[log.as_bytes()], size);
+    for read in [1, 7, 64, log.len()] {
+        let chunks: Vec<_> = log.as_bytes().chunks(read).collect();
+        let actual = observe(TerminalEngineKind::Native, &chunks, size);
+        assert_eq!(actual, reference, "read size {read}");
     }
 }

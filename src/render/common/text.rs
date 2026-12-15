@@ -11,7 +11,7 @@ use crate::utils::text;
 use super::cells::{ClipBounds, DrawCellClip, draw_cell};
 use super::convert::{richtext_to_spans, to_cell_style};
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub(crate) fn is_cursor_visible(
     cursor_x: i16,
     cursor_y: i16,

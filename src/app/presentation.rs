@@ -21,7 +21,7 @@ use crate::host::{
 use crate::overlay::OverlayId;
 use crate::render::image_target::ImageTarget;
 use crate::style::{Color, Rect};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::PresentedTerminal;
 
 #[cfg(feature = "image")]
@@ -105,7 +105,7 @@ impl From<Buffer> for RetainedFrame {
     }
 }
 
-#[cfg(all(test, feature = "terminal"))]
+#[cfg(all(test, feature = "terminal-core"))]
 impl RetainedFrame {
     pub(crate) fn into_cells(self) -> Buffer {
         Rc::unwrap_or_clone(self.cells)
@@ -437,15 +437,15 @@ struct Changes {
     structure: bool,
     cursor: bool,
     images: bool,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     tokens: Vec<PresentedTerminal>,
 }
 
 impl Changes {
     fn is_empty(&self) -> bool {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let tokens = !self.tokens.is_empty();
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         let tokens = false;
         self.damage.is_empty()
             && !self.structure
@@ -457,7 +457,7 @@ impl Changes {
     }
 
     /// Keep the newest token of each terminal.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn hold(&mut self, tokens: Vec<PresentedTerminal>) {
         for token in tokens {
             let id = token.stable_terminal_id;
@@ -486,7 +486,7 @@ impl Changes {
         self.structure |= later.structure;
         self.cursor |= later.cursor;
         self.images |= later.images;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         self.hold(later.tokens);
     }
 }
@@ -782,7 +782,7 @@ impl Presentation {
 
     /// Take panes' new pixels without a paint, for a host whose frame has not moved otherwise.
     /// `false` unless each pane shows its images where they were painted.
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn refresh_images(
         &mut self,
         panes: &[(
@@ -826,7 +826,7 @@ impl Presentation {
     }
 
     /// The images a host would draw, and where each shows.
-    #[cfg(all(test, feature = "terminal-images"))]
+    #[cfg(all(test, feature = "terminal-core-images"))]
     pub(crate) fn scene_for_test(
         &self,
     ) -> (
@@ -854,7 +854,7 @@ impl Presentation {
     }
 
     /// Hold terminals' tokens until the host shows the frame they were painted into.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn hold_tokens(&mut self, tokens: Vec<PresentedTerminal>) {
         self.pending.hold(tokens);
     }
@@ -977,7 +977,7 @@ impl Presentation {
         let mut changes = self.in_flight.take()?;
         if outcome == PresentOutcome::Presented {
             return Some(Released {
-                #[cfg(feature = "terminal")]
+                #[cfg(feature = "terminal-core")]
                 tokens: changes.tokens,
             });
         }
@@ -1067,7 +1067,7 @@ impl Presentation {
 
     /// Drop the tokens of frames that were not shown, for a host that only ever gets out of that
     /// by having everything painted again, which stages them anew.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn drop_tokens(&mut self) {
         self.pending.tokens.clear();
     }
@@ -1100,7 +1100,7 @@ fn update_overlay_images(
 /// What waited for a frame to be presented.
 #[derive(Debug, Default)]
 pub(crate) struct Released {
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) tokens: Vec<PresentedTerminal>,
 }
 

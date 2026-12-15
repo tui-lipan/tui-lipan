@@ -6,12 +6,12 @@ use super::{
     effective_active_drag_dirty_level, mouse_dispatch_dirty_level,
 };
 use crate::Result;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::app::input::convert::{key_modifier_state, modifier_key_state};
 use crate::app::input::mouse::Wheel;
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyEventKind, MouseEvent, MouseKind};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::core::event::{ModifierKey, ModifierSide};
 use crate::host::HostPointer;
 
@@ -20,7 +20,7 @@ impl<C: Component> AppRunner<C> {
         key.sides = self.side_tracker.update(&key);
         self.shift_pause.observe_key(&key);
         self.pointer_modifiers.forget();
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         self.follow_held_keys(&key, dirty);
 
         crate::debug::internal_log!("[tui-lipan] event: key {:?}", key.code);
@@ -73,7 +73,7 @@ impl<C: Component> AppRunner<C> {
         self.forward_every_key_event(key)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn forward_every_key_event(&self, key: KeyEvent) -> bool {
         let Some(id) = self.focus.focused.filter(|id| self.core.tree.is_valid(*id)) else {
             return false;
@@ -82,7 +82,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Without terminal panes, nothing asks for every key event.
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     fn forward_every_key_event(&self, _key: KeyEvent) -> bool {
         false
     }
@@ -140,7 +140,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Follow the modifiers held for what shows or is told of them.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn follow_held_keys(&mut self, key: &KeyEvent, dirty: &mut DirtyTracker) {
         if let Some(mods) = modifier_key_state(key)
             && self.refresh_terminal_link_hover_at_pointer(mods)
@@ -205,7 +205,7 @@ impl<C: Component> AppRunner<C> {
             MouseKind::Moved if !self.needs_mouse_motion() => {
                 let (x, y) = self.to_content_coords(mouse.x, mouse.y);
                 self.mouse.last_mouse.set(Some((x, y)));
-                #[cfg(feature = "terminal")]
+                #[cfg(feature = "terminal-core")]
                 {
                     self.mouse.last_pointer_mods = mouse.mods;
                 }

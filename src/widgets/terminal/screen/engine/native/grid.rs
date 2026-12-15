@@ -26,9 +26,9 @@ pub(super) struct Grid {
 }
 
 struct Line {
-    // Bulk output often spends just one PTY read on screen. Keep its
-    // unstyled bytes until the first edit so archiving needs no cell scan.
-    ascii: Option<String>,
+    // Keep an archive-ready copy of ASCII text and style runs while
+    // appending. Other edits invalidate the copy via line_mut.
+    ascii: Option<Record>,
     cells: Vec<Cell>,
     wrapped: bool,
 }
@@ -50,18 +50,74 @@ impl Line {
     }
 
     fn erase(&mut self, blank: &Cell) {
-        if let Some(text) = &mut self.ascii
+        if let Some(record) = &mut self.ascii
             && *blank == Cell::default()
         {
-            for cell in &mut self.cells[..text.len()] {
+            for cell in &mut self.cells[..record.text.len()] {
                 cell.c = ' ';
             }
-            text.clear();
+            for run in record.runs.drain(..) {
+                for cell in &mut self.cells[usize::from(run.start)..usize::from(run.end)] {
+                    cell.flags = 0;
+                    cell.style = None;
+                }
+            }
+            record.text.clear();
         } else {
-            self.ascii = None;
             self.cells.fill(blank.clone());
+            self.ascii = (*blank == Cell::default()).then(Record::default);
         }
         self.wrapped = false;
+    }
+
+    /// Cached ASCII has no wide cells, and all gaps are default blanks.
+    /// Keep runs append-only. A styled overwrite takes the general path.
+    fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
+        let Some(Record { text, runs }) = &mut self.ascii else {
+            return false;
+        };
+        let styled = pen.flags != 0 || pen.style.is_some();
+        if x < text.len() && (styled || !runs.is_empty()) {
+            return false;
+        }
+        let Ok(new) = str::from_utf8(bytes) else {
+            return false;
+        };
+        let end = x + new.len();
+        if x >= text.len() {
+            text.extend(std::iter::repeat_n(' ', x - text.len()));
+            text.push_str(new);
+        } else {
+            if text.len() < end {
+                text.extend(std::iter::repeat_n(' ', end - text.len()));
+            }
+            text.replace_range(x..end, new);
+        }
+        let cells = &mut self.cells[x..end];
+        if styled {
+            if let Some(last) = runs.last_mut()
+                && usize::from(last.end) == x
+                && last.flags == pen.flags
+                && last.style.as_ref().map(Rc::as_ptr) == pen.style.as_ref().map(Rc::as_ptr)
+            {
+                last.end = end as u16;
+            } else {
+                runs.push(Run {
+                    start: x as u16,
+                    end: end as u16,
+                    flags: pen.flags,
+                    style: pen.style.clone(),
+                });
+            }
+            for cell in cells.iter_mut() {
+                cell.flags = pen.flags;
+                cell.style.clone_from(&pen.style);
+            }
+        }
+        for (cell, &b) in cells.iter_mut().zip(bytes) {
+            cell.c = char::from(b);
+        }
+        true
     }
 }
 
@@ -106,6 +162,7 @@ struct Record {
     runs: Vec<Run>,
 }
 
+#[derive(Clone)]
 struct Run {
     style: Option<Rc<Style>>,
     start: u16,
@@ -117,7 +174,18 @@ struct Run {
 // positions as a replacement character and a blank, as on Alacritty.
 fn narrow(cell: &mut Cell) {
     if cell.flags & CellAttrs::WIDE_CHAR.bits() != 0 {
+        use unicode_width::UnicodeWidthChar;
         cell.c = char::REPLACEMENT_CHARACTER;
+        // A flag's second indicator or a joined emoji cannot stand on
+        // its own after the glyph is replaced. Keep ordinary accents.
+        if let Some(style) = &mut cell.style
+            && style
+                .combining
+                .iter()
+                .any(|c| c.width().is_some_and(|width| width != 0))
+        {
+            Rc::make_mut(style).combining.clear();
+        }
     }
     cell.flags &=
         !(CellAttrs::WIDE_CHAR | CellAttrs::WIDE_CHAR_SPACER | CellAttrs::LEADING_WIDE_CHAR_SPACER)
@@ -131,7 +199,38 @@ fn used_columns(cells: &[Cell]) -> usize {
         .map_or(0, |i| i + 1)
 }
 
+// NUL is a control, never a printable terminal cell. In an archived
+// row it stands for the trailing blank of a two-column glyph. This keeps
+// the scalar-to-column correspondence and leaves style runs independent
+// of width, even in a paragraph mixing single- and double-width text.
+// Keep explicit flags for malformed pairs and spacers modified by HT.
+const CONTINUATION: char = '\0';
+
+fn decode_text(text: &str, cells: &mut [Cell]) {
+    for (x, c) in text.chars().enumerate() {
+        if c == CONTINUATION {
+            if let Some(lead) = cells[..x].last_mut() {
+                lead.flags |= CellAttrs::WIDE_CHAR.bits();
+            }
+            cells[x].flags |= CellAttrs::WIDE_CHAR_SPACER.bits();
+            cells[x].c = ' ';
+        } else {
+            cells[x].c = c;
+        }
+    }
+}
+
 impl Record {
+    fn has_runs(&self, runs: &[Run]) -> bool {
+        self.runs.len() == runs.len()
+            && self.runs.iter().zip(runs).all(|(a, b)| {
+                a.start == b.start
+                    && a.end == b.end
+                    && a.flags == b.flags
+                    && a.style.as_ref().map(Rc::as_ptr) == b.style.as_ref().map(Rc::as_ptr)
+            })
+    }
+
     fn write(&mut self, cells: &[Cell]) {
         let used = cells.len();
         self.text.clear();
@@ -140,28 +239,61 @@ impl Record {
         if used > 0 {
             self.text.reserve(used + 3);
         }
+        let wide = CellAttrs::WIDE_CHAR.bits();
+        let spacer = CellAttrs::WIDE_CHAR_SPACER.bits();
+        let width = wide | spacer | CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        // Copy ordinary spans in one pass per style, including accented
+        // text. Only a wide pair needs separate flags for its two cells.
         let mut start = 0;
         while start < used {
             let first = &cells[start];
-            let mut end = start;
-            for cell in &cells[start..used] {
-                if cell.flags != first.flags
-                    || cell.style.as_ref().map(Rc::as_ptr) != first.style.as_ref().map(Rc::as_ptr)
-                {
-                    break;
-                }
-                self.text.push(cell.c);
-                end += 1;
+            // Only encode pairs with a multibyte lead. Then equal byte
+            // and column counts prove a record contains no markers.
+            if first.flags & width == wide
+                && !first.c.is_ascii()
+                && let Some(next) = cells.get(start + 1)
+                && next.c == ' '
+                && next.flags & width == spacer
+            {
+                self.text.push(first.c);
+                self.text.push(CONTINUATION);
+                self.push_run(start, start + 1, first.flags & !wide, &first.style);
+                self.push_run(start + 1, start + 2, next.flags & !spacer, &next.style);
+                start += 2;
+            } else {
+                let style = first.style.as_ref().map(Rc::as_ptr);
+                let end = cells[start + 1..]
+                    .iter()
+                    .position(|cell| {
+                        cell.flags != first.flags || cell.style.as_ref().map(Rc::as_ptr) != style
+                    })
+                    .map_or(used, |n| start + 1 + n);
+                self.text
+                    .extend(cells[start..end].iter().map(|cell| cell.c));
+                self.push_run(start, end, first.flags, &first.style);
+                start = end;
             }
-            if first.flags != 0 || first.style.is_some() {
-                self.runs.push(Run {
-                    start: start as u16,
-                    end: end as u16,
-                    flags: first.flags,
-                    style: first.style.clone(),
-                });
-            }
-            start = end;
+        }
+    }
+
+    #[inline]
+    fn push_run(&mut self, start: usize, end: usize, flags: u16, style: &Option<Rc<Style>>) {
+        if flags == 0 && style.is_none() {
+            return;
+        }
+        if let Some(last) = self.runs.last_mut()
+            && usize::from(last.end) == start
+            && last.flags == flags
+            && last.style.as_ref().map(Rc::as_ptr) == style.as_ref().map(Rc::as_ptr)
+        {
+            last.end = end as u16;
+        } else {
+            self.runs.push(Run {
+                start: start as u16,
+                end: end as u16,
+                flags,
+                style: style.clone(),
+            });
         }
     }
 
@@ -173,9 +305,7 @@ impl Record {
                 cell.flags = run.flags;
             }
         }
-        for (cell, c) in line.cells.iter_mut().zip(self.text.chars()) {
-            cell.c = c;
-        }
+        decode_text(&self.text, &mut line.cells);
         line
     }
 }
@@ -227,6 +357,14 @@ impl Saved {
                 return None;
             }
             if a.c != b.c {
+                // A tab can replace a blank spacer without changing its flags.
+                // Do not turn a marker pair into an all-ASCII record
+                // when reflow later materializes the edits.
+                if a.flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
+                    || (a.flags & CellAttrs::WIDE_CHAR.bits() != 0 && b.c.is_ascii())
+                {
+                    return None;
+                }
                 *edits.columns.get_mut(n)? = i as u16;
                 edits.chars[n] = b.c;
                 n += 1;
@@ -284,7 +422,7 @@ impl Grid {
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
 
-    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String) -> bool {
+    pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String, replay: bool) -> bool {
         let Some(row) = self.history.get(absolute) else {
             return false;
         };
@@ -292,6 +430,11 @@ impl Grid {
             Content::Full(data) => (data, &NO_EDITS),
             Content::Patch { base, edits } => (base.as_ref(), edits),
         };
+        // A replay must reproduce every pen change, link and soft wrap.
+        // Plain text export can retain text from a larger set of records.
+        if replay && (row.wrapped || !record.runs.is_empty()) {
+            return false;
+        }
         // Redaction, spacers, combining glyphs and styled trailing blanks
         // all use the same cell semantics as snapshots. Keep those on the
         // existing path. In ASCII records column offsets are byte offsets.
@@ -344,6 +487,11 @@ impl Grid {
         &self.live[y].cells
     }
 
+    pub(super) fn print_cached(&mut self, y: usize, x: usize, bytes: &[u8], pen: &Cell) -> bool {
+        debug_assert!(bytes.is_ascii());
+        self.live[y].print_cached(x, bytes, pen)
+    }
+
     /// Replacing the leading wide glyph turns its previous row's wrap
     /// padding into a real space. The previous row may be in scrollback.
     pub(super) fn repair_wrap_padding(&mut self, y: usize) -> bool {
@@ -378,6 +526,25 @@ impl Grid {
         row.write(&line.cells, line.wrapped);
         self.predictor = Some(line);
         true
+    }
+
+    /// The continuation on row y has moved out of the region. End the
+    /// logical line even when its prefix is already in scrollback.
+    pub(super) fn detach_wrap_before(&mut self, y: usize) -> bool {
+        if y != 0 {
+            let previous = &mut self.live[y - 1];
+            let wrapped = previous.wrapped;
+            previous.detach_wrap();
+            return wrapped;
+        }
+        let Some(row) = self.history.back_mut() else {
+            return false;
+        };
+        let wrapped = std::mem::take(&mut row.wrapped);
+        if wrapped {
+            self.repair_wrap_padding(0);
+        }
+        wrapped
     }
 
     pub(super) fn set_wrapped(&mut self, y: usize, wrapped: bool) {
@@ -428,9 +595,9 @@ impl Grid {
                 break;
             };
             if self.limit > 0
-                && let Some(text) = row.ascii.as_deref()
+                && let Some(record) = &row.ascii
             {
-                self.save_ascii(text, row.wrapped);
+                self.save_ascii(&record.text, &record.runs, row.wrapped);
             } else if self.limit > 0 {
                 let used = used_columns(&row.cells);
                 let patch = self

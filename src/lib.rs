@@ -6,7 +6,10 @@
 //!
 //! All hosts share the same cell renderer. Presentation stays internal.
 
-#[cfg(all(target_arch = "wasm32", any(feature = "image", feature = "terminal")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "image", feature = "terminal-core")
+))]
 compile_error!(
     "tui-lipan: wasm32 builds cannot enable image or terminal features (terminal-ghostty \
      included); use --no-default-features"
@@ -91,7 +94,7 @@ mod widgets;
 /// "Startup" is when the app enters the terminal, which is after the root component's
 /// `create_state` has run: called there, this returns the fallback guess. Ask from
 /// [`Component::init`] or later.
-#[cfg(all(feature = "terminal-images", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "terminal-core-images", not(target_arch = "wasm32")))]
 pub fn host_cell_size() -> crate::widgets::TerminalCellSize {
     crate::backend::image_support::host_cell_size()
 }
@@ -158,7 +161,7 @@ impl PixelPointerStatus {
 /// the startup probe, and is otherwise invisible - hence this.
 ///
 /// Always false under `TMUX`, where the reader is tmux rather than a terminal on this machine.
-#[cfg(all(feature = "terminal-images", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "terminal-core-images", not(target_arch = "wasm32")))]
 pub fn host_reads_shared_frames() -> bool {
     crate::backend::shared_frame::host_reads_named_frames() && std::env::var_os("TMUX").is_none()
 }
@@ -270,7 +273,7 @@ pub use crate::style::{
 };
 #[cfg(feature = "theme-reload")]
 pub use crate::style::{ThemeWatcher, load_theme_from_toml};
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use crate::test_backend::TerminalGraphicsBlocker;
 pub use crate::test_backend::TestBackend;
 pub use crate::text::edit::{TextEditEvent, TextEditKind};
@@ -294,9 +297,9 @@ pub use crate::utils::SelectionEnd;
 pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange};
 pub use crate::validation::{StringValidator, ValidationError, Validator};
 pub use crate::widgets::CheckPlacement;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use crate::widgets::TerminalEngineKind;
-#[cfg(all(feature = "terminal", unix))]
+#[cfg(all(feature = "terminal-core", unix))]
 pub use crate::widgets::TerminalPtyHandoff;
 pub use crate::widgets::{
     Accordion, AccordionItem, ActivationTheme, ActorKind, ActorRef, Animated, AnimationFrame,
@@ -380,7 +383,7 @@ pub use crate::widgets::{
     rank_search_palette_indices_with_mode, rank_search_palette_indices_with_score,
     terminal_graphics_metrics,
 };
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 pub use crate::widgets::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, DamagedRow,
     ForwardedMouseEvent, GraphicsDamage, HistoryRead, HistoryReadError, HistoryReadFrame,
@@ -412,7 +415,7 @@ pub use crate::widgets::{
     DiffLineAnchor, DiffLineClickEvent, DiffLineRange, DiffLineRangeEvent, DiffLineSide, DiffPane,
     DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView, DiffViewBackend, DiffViewMode,
 };
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub use crate::widgets::{
     GraphicsDependency, GraphicsMediaPolicy, GraphicsRelayPolicy, ImagePlacementIdentity,
     ImagePlacementKey, ImageSourceKey, ImageSourceRevision, TerminalImage, TerminalImageCrop,

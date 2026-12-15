@@ -11,7 +11,9 @@ struct Style {
     bg: CellColor,
     underline: Option<CellColor>,
     link: Option<Rc<str>>,
-    combining: Vec<char>,
+    // Keep common emoji sequences in the shared style. Long clusters
+    // spill to the heap and still obey the per-cell retention limit.
+    combining: smallvec::SmallVec<[char; 4]>,
 }
 
 impl Default for Style {
@@ -21,7 +23,7 @@ impl Default for Style {
             bg: CellColor::BACKGROUND,
             underline: None,
             link: None,
-            combining: Vec::new(),
+            combining: smallvec::SmallVec::new(),
         }
     }
 }
@@ -46,6 +48,18 @@ impl Default for Cell {
 impl LinkRead for Rc<str> {
     fn uri(&self) -> &str {
         self
+    }
+}
+
+impl Cell {
+    fn cursor_pen(&self) -> CursorTemplate<Rc<str>> {
+        CursorTemplate {
+            fg: self.fg(),
+            bg: self.bg(),
+            attrs: self.attrs(),
+            underline_color: self.underline_color(),
+            hyperlink: self.hyperlink(),
+        }
     }
 }
 
@@ -112,23 +126,33 @@ impl RowRead for Row<'_> {
 }
 use crate::widgets::terminal::{ModifyOtherKeys, damage::DamageAccumulator};
 use grid::Grid;
+use parser::BoundedParser;
 use semantic::{ProgramModes, SemanticPerform};
-use vte::{Params, Parser, Perform};
+use vte::{Params, Perform};
 
 mod control;
 mod dcs;
 mod edit;
 mod grid;
+mod parser;
 mod style;
 
 #[derive(Clone, Default)]
 struct SavedCursor {
     x: usize,
     y: usize,
+    cols: usize,
     wrapped: bool,
     pen: Cell,
     charsets: [bool; 4],
     charset: usize,
+}
+
+impl SavedCursor {
+    fn pending_wrap(&self, cols: usize) -> bool {
+        // A backtab can leave the pending advance away from the margin.
+        self.wrapped && (self.cols == cols || self.x + 1 >= cols)
+    }
 }
 
 struct Screen {
@@ -155,6 +179,8 @@ impl Screen {
     }
 }
 
+type Accents = [Option<Rc<Style>>; 8];
+
 struct State {
     config: EngineConfig,
     screen: Screen,
@@ -180,10 +206,13 @@ struct State {
     titles: Vec<Option<String>>,
     bells: u64,
     styles: Vec<Rc<Style>>,
-    accent: Option<Rc<Style>>,
+    accents: Accents,
     sync: bool,
     default_grapheme_clustering: bool,
     grapheme_clustering: bool,
+    alternate_scroll: bool,
+    save_cursor_mode: bool,
+    alt_saved_primary: bool,
     saved_modes: control::SavedModes,
     dcs: dcs::DcsState,
 }
@@ -217,10 +246,13 @@ impl State {
             titles: Vec::new(),
             bells: 0,
             styles: Vec::new(),
-            accent: None,
+            accents: Default::default(),
             sync: false,
             default_grapheme_clustering,
             grapheme_clustering: default_grapheme_clustering,
+            alternate_scroll: true,
+            save_cursor_mode: false,
+            alt_saved_primary: false,
             saved_modes: control::SavedModes::default(),
             dcs: dcs::DcsState::default(),
         }
@@ -266,6 +298,8 @@ struct Dispatch<'a, O> {
     observer: &'a mut O,
     total: GridStep,
     ascii: [u8; 128],
+    printed_unicode: bool,
+    stop_at_sync: bool,
     len: usize,
 }
 
@@ -299,7 +333,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
 }
 
 pub(in super::super) struct NativeEngine {
-    parser: Parser,
+    parser: BoundedParser,
     state: State,
     held: Vec<u8>,
     painted_cursor: Option<GridPoint>,
@@ -326,17 +360,62 @@ impl NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
+            printed_unicode: false,
+            stop_at_sync: true,
             len: 0,
         };
-        // A printable prefix alone does not establish parser state (we
-        // might be in OSC or DCS). Require an actual print callback first.
-        // Another printable byte cannot then leave Ground.
-        if !d.state.sync && bytes.len() >= 512 && bytes[..8].iter().all(|b| (32..127).contains(b)) {
-            let read = self.parser.advance_until_terminated(&mut d, &bytes[..8]);
+        // A reset or other control prefix can precede a large block of
+        // text (e.g. session replay). Let vte handle the first record,
+        // then probe for Ground again before batching the following rows.
+        if !d.state.sync
+            && bytes.len() >= 1024
+            && bytes[0] == 0x1b
+            && let Some(n) = memchr::memchr(b'\n', bytes)
+            && bytes[n + 1..]
+                .get(..512)
+                .is_some_and(|s| !s.contains(&0x1b))
+        {
+            let read = self.parser.advance_until_terminated(&mut d, &bytes[..=n]);
             bytes = &bytes[read..];
-            if d.len > 0 {
+            d.print_pending();
+            d.printed_unicode = false;
+        }
+        if !d.state.sync && bytes.len() >= 128 {
+            let mut ground = self.parser.in_ground();
+            if !ground && bytes[0].is_ascii() {
+                // A buffered ASCII print after the first byte proves we
+                // have left a control string or a fragmented codepoint.
+                let prefix = 1 + bytes[1..16]
+                    .iter()
+                    .take_while(|&&b| (32..127).contains(&b))
+                    .count();
+                let read = self
+                    .parser
+                    .advance_until_terminated(&mut d, &bytes[..prefix]);
+                bytes = &bytes[read..];
+                ground = d.len > 0;
                 d.print_pending();
-                bytes = &bytes[d.state.ingest_lines(bytes)..];
+            } else if !ground {
+                // A stream of wide scalars can span many reads without
+                // any ASCII. Probe at most one scalar, one byte at a time
+                // to avoid consuming the start of the next character.
+                for _ in 0..4 {
+                    if bytes[0].is_ascii() {
+                        break;
+                    }
+                    let n = self.parser.advance_until_terminated(&mut d, &bytes[..1]);
+                    bytes = &bytes[n..];
+                    if d.printed_unicode {
+                        ground = true;
+                        break;
+                    }
+                }
+            }
+            if ground {
+                if bytes.len() >= 512 && !bytes[..64].contains(&0x1b) {
+                    bytes = &bytes[d.state.ingest_lines(bytes)..];
+                }
+                bytes = self.parser.ingest_runs(&mut d, bytes);
             }
         }
         while !bytes.is_empty() {
@@ -377,7 +456,7 @@ impl TerminalEngine for NativeEngine {
     type Row<'a> = Row<'a>;
     fn new(config: EngineConfig) -> Self {
         Self {
-            parser: Parser::new(),
+            parser: BoundedParser::default(),
             state: State::new(config, false),
             held: Vec::new(),
             painted_cursor: Some(GridPoint { line: 0, column: 0 }),
@@ -420,6 +499,8 @@ impl TerminalEngine for NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
+            printed_unicode: false,
+            stop_at_sync: true,
             len: 0,
         };
         self.parser.advance(&mut d, &self.held);
@@ -456,23 +537,8 @@ impl TerminalEngine for NativeEngine {
         } else {
             (&mut s.screen, &mut s.other)
         };
-        let mut out = primary.grid.resize(&request, false);
-        let alt_resize = alt.grid.resize(&request, true);
-        // Primary reflow leaves alternate placements unmarked. Their grid
-        // only clips cells and scrolls up to keep the cursor in view.
-        if let (Some(points), Some(locations)) = (request.track, &mut out.relocated) {
-            for (point, location) in points.iter().zip(locations) {
-                if point.alt_screen {
-                    *location = point
-                        .absolute_line
-                        .checked_sub(alt_resize.evicted)
-                        .filter(|&row| {
-                            row < alt.grid.rows && usize::from(point.column) < alt.grid.cols
-                        })
-                        .map(|row| (row, point.column));
-                }
-            }
-        }
+        let out = primary.grid.resize(&request, false);
+        alt.grid.resize(&request, true);
         let width = usize::from(request.cols);
         s.tabs.truncate(width);
         s.tabs.extend((s.tabs.len()..width).map(|i| i % 8 == 0));
@@ -501,6 +567,9 @@ impl TerminalEngine for NativeEngine {
     fn modes(&self) -> ModeFlags {
         self.state.modes()
     }
+    fn replay_needs_alt_clear(&self) -> bool {
+        self.state.alt() && self.state.other.pen.bg() != CellColor::BACKGROUND
+    }
     fn replay_grapheme_modes(&self) -> Option<(bool, bool)> {
         Some((
             self.state.default_grapheme_clustering,
@@ -518,6 +587,7 @@ impl TerminalEngine for NativeEngine {
             | (u64::from(s.insert) << 60)
             | (u64::from(s.newline) << 61)
             | (u64::from(s.origin) << 62)
+            | (u64::from(s.alternate_scroll) << 63)
     }
     fn cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;
@@ -544,15 +614,30 @@ impl TerminalEngine for NativeEngine {
         self.state.cursor_color
     }
     fn cursor_template(&self) -> CursorTemplate<Self::Link> {
-        let c = &self.state.screen.pen;
-        CursorTemplate {
-            fg: c.fg(),
-            bg: c.bg(),
-            attrs: c.attrs(),
-            underline_color: c.underline_color(),
-            hyperlink: c.hyperlink(),
-        }
+        self.state.screen.pen.cursor_pen()
     }
+
+    fn replay_state(&self) -> Option<ReplayState<Self::Link>> {
+        let s = &self.state;
+        let saved = &s.screen.saved;
+        Some(ReplayState {
+            saved: (saved.cols != 0).then(|| ReplayPosition {
+                point: GridPoint {
+                    line: saved.y as i32,
+                    column: saved.x,
+                },
+                pen: saved.pen.cursor_pen(),
+                pending_wrap: saved.pending_wrap(s.screen.grid.cols),
+            }),
+            pending_wrap: s.screen.grid.pending_wrap,
+            insert: s.insert,
+            newline: s.newline,
+            origin: s.origin,
+            margins: s.top..s.bottom,
+            tabs: s.tabs.clone(),
+        })
+    }
+
     fn title(&self) -> Option<String> {
         self.state.title.clone()
     }
@@ -573,9 +658,13 @@ impl TerminalEngine for NativeEngine {
         }
     }
     fn push_line_text(&self, i: usize, out: &mut String) {
-        if !self.state.screen.grid.push_saved_text(i, out) {
+        if !self.state.screen.grid.push_saved_text(i, out, false) {
             super::super::push_plain_line_text(&self.row(i), out);
         }
+    }
+    fn plain_replay_row(&self, i: usize, out: &mut String) -> bool {
+        self.state.screen.grid.push_saved_text(i, out, true)
+            && out.bytes().all(|b| (b' '..=b'~').contains(&b))
     }
     fn row_wrapped(&self, i: usize) -> bool {
         self.state.screen.grid.wrapped(i)

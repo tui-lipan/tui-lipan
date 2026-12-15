@@ -124,7 +124,7 @@ impl<C: Component> AppRunner<C> {
         if self.animation.image_rendering_was_suspended {
             return true;
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if self.core.tree.has_polling_terminals() {
             return true;
         }

@@ -1,9 +1,9 @@
 //! Terminal input, lifecycle, graphics transport and presentation.
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) mod file_frame;
 #[cfg(feature = "image")]
 pub(crate) mod image_support;
-#[cfg(feature = "terminal-images")]
+#[cfg(feature = "terminal-core-images")]
 pub(crate) mod shared_frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod terminal;
@@ -26,7 +26,7 @@ pub(crate) use native_terminal::{
     set_mouse_capture_enabled,
 };
 
-#[cfg(all(feature = "terminal-images", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "terminal-core-images", not(target_arch = "wasm32")))]
 pub(crate) use native_terminal::GraphicsPresentation;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

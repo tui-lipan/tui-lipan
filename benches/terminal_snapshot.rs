@@ -44,12 +44,13 @@ fn corpus(kind: &str, lines: usize) -> Vec<u8> {
 /// The engines to measure, each with a prefix for its benchmark IDs. The default engine keeps
 /// unprefixed IDs, so saved baselines from before the Ghostty engine still compare.
 fn engines() -> Vec<(TerminalEngineKind, &'static str)> {
-    let mut engines = vec![(TerminalEngineKind::Alacritty, "")];
-    #[cfg(feature = "terminal-ghostty")]
-    engines.push((TerminalEngineKind::Ghostty, "ghostty/"));
-    #[cfg(feature = "terminal-native")]
-    engines.push((TerminalEngineKind::Native, "native/"));
-    engines
+    vec![
+        (TerminalEngineKind::Alacritty, ""),
+        #[cfg(feature = "terminal-ghostty")]
+        (TerminalEngineKind::Ghostty, "ghostty/"),
+        #[cfg(feature = "terminal-native")]
+        (TerminalEngineKind::Native, "native/"),
+    ]
 }
 
 fn populated(engine: TerminalEngineKind, kind: &str) -> TerminalScreen {

@@ -189,7 +189,7 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
                     half_cell,
                 })
             }
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             NodeKind::Terminal(term) => {
                 if !term.scrollbar || term.total_scrollback_rows == 0 {
                     return None;
@@ -606,7 +606,7 @@ pub(crate) fn start_drag(
 }
 
 fn is_terminal(node: &Node) -> bool {
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     if matches!(node.kind, NodeKind::Terminal(_)) {
         return true;
     }
@@ -797,7 +797,7 @@ fn scroll_to_pointer(
                 });
                 true
             }
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             NodeKind::Terminal(term) => {
                 let new_offset = new_offset.min(term.total_scrollback_rows);
                 let next_scrollback = term.total_scrollback_rows.saturating_sub(new_offset);

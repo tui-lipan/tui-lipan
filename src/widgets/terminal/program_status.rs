@@ -8,10 +8,10 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 /// A protocol state. `clear` is an operation, never a stored state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
-#[cfg_attr(feature = "terminal-serde", serde(rename_all = "lowercase"))]
+#[cfg_attr(feature = "terminal-core-serde", serde(rename_all = "lowercase"))]
 pub enum ProgramStatusState {
     /// At rest.
     Idle,
@@ -45,7 +45,7 @@ impl ProgramStatusState {
 /// One independent record. Empty `id` names the root. Text is untrusted plain UTF-8.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct ProgramStatusRecord {
@@ -70,7 +70,7 @@ pub struct ProgramStatusRecord {
 /// Immutable, bounded snapshot in stable ID order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    feature = "terminal-core-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct ProgramStatusSnapshot {

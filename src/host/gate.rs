@@ -452,7 +452,7 @@ impl HostHandle {
         then: Callback<ServiceResult<Option<ClipboardContent>>>,
     ) -> ServiceResult {
         self.require(|_| false)?;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if let Some(result) = self.clipboard.read_content_at_once() {
             then.emit(result.map_err(|error| match error {
                 crate::ClipboardError::Unsupported { .. } => ServiceError::Unsupported,

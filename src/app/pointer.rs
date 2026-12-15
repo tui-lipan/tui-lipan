@@ -14,7 +14,7 @@ pub(crate) fn has_pointer_target(node: &Node) -> bool {
     }
     match node.kind {
         NodeKind::Input(_) | NodeKind::TextArea(_) => true,
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => true,
         _ => false,
     }
@@ -28,18 +28,18 @@ pub(crate) fn has_explicit_pointer_target(node: &Node) -> bool {
     match &node.kind {
         NodeKind::Input(input) => input.accepts_pointer_text(),
         NodeKind::TextArea(area) => area.accepts_pointer_text(),
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => true,
         _ => false,
     }
 }
 
 pub(crate) fn has_terminal_pointer_target(node: &Node) -> bool {
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     {
         matches!(&node.kind, NodeKind::Terminal(_))
     }
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     {
         let _ = node;
         false
@@ -88,7 +88,7 @@ fn held_pointer(
         ActiveDrag::Input(drag) => selection_pointer(tree, drag.id),
         ActiveDrag::HexArea(drag) => selection_pointer(tree, drag.id),
         ActiveDrag::DocumentView(drag) => selection_pointer(tree, drag.id),
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         ActiveDrag::Terminal(drag) => selection_pointer(tree, drag.id),
         _ => mouse_region_pointer(tree, mouse, mode),
     }
@@ -173,7 +173,7 @@ pub(crate) fn pointer_at(
 }
 
 fn terminal_request_at(tree: &NodeTree, hit: NodeId, x: i16, y: i16) -> Option<PointerShape> {
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     {
         let mut current = Some(hit);
         while let Some(id) = current {
@@ -191,7 +191,7 @@ fn terminal_request_at(tree: &NodeTree, hit: NodeId, x: i16, y: i16) -> Option<P
             current = node.parent;
         }
     }
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     let _ = (tree, hit, x, y);
     None
 }
@@ -209,12 +209,12 @@ pub(crate) fn automatic_pointer(
     x: i16,
     y: i16,
 ) -> Option<PointerShape> {
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(feature = "terminal-core"))]
     let _ = (x, y);
     let mut current = Some(hit);
     while let Some(id) = current {
         let node = tree.node(id);
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if let NodeKind::Terminal(terminal) = &node.kind {
             return crate::widgets::internal::terminal_mouse_content_rect(tree, id)
                 .filter(|rect| rect.contains(x, y))
@@ -250,14 +250,14 @@ fn widget_pointer(node: &Node) -> Option<PointerShape> {
 
 /// The pointer a widget showing text selects with, ignoring which cell of it the mouse is over.
 fn intrinsic_pointer(node: &Node) -> Option<PointerShape> {
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     if let NodeKind::Terminal(terminal) = &node.kind {
         return terminal_pointer(terminal);
     }
     widget_pointer(node)
 }
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn terminal_pointer(terminal: &crate::widgets::internal::TerminalNode) -> Option<PointerShape> {
     use crate::widgets::MouseMode;
     if terminal.link_hover.is_some() {
@@ -509,7 +509,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn child_pointer_is_limited_to_terminal_content() {
         use crate::widgets::{Terminal, TerminalScreen};
@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(tree.pointer_shape_at(0, 0), Some(PointerShape::Text));
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn hovered_terminal_uses_live_state_even_when_unfocused_and_without_a_cell_repaint() {
         use crate::widgets::{Terminal, TerminalScreen};
@@ -822,7 +822,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn pane_only_policy_ignores_chrome_and_observes_live_osc_requests() {
         use crate::widgets::{Terminal, TerminalScreen};

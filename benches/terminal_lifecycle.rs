@@ -17,13 +17,19 @@ const ENGINES: &[(TerminalEngineKind, &str)] = &[
 const ROWS: u16 = 32;
 const COLS: u16 = 120;
 
-// Each batch has a fixed record count. Random-looking printable bytes
-// exercise compression when adjacent pages have little repeated content.
-fn corpus(case: &str) -> Vec<u8> {
+const BATCH_ROWS: usize = 128;
+
+fn next_random(state: &mut u32) -> u32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state
+}
+
+fn corpus(case: &str, random: &mut u32) -> Vec<u8> {
     use std::fmt::Write;
-    let mut random = 0xf231_8947_u32;
     let mut chunk = String::new();
-    for i in 0..128 {
+    for i in 0..BATCH_ROWS {
         match case {
             "short" => write!(chunk, "error {i}: foo.rs:24"),
             "build" => write!(
@@ -45,10 +51,53 @@ fn corpus(case: &str) -> Vec<u8> {
             }
             "entropy" => {
                 for _ in 0..84 {
-                    random ^= random << 13;
-                    random ^= random >> 17;
-                    random ^= random << 5;
-                    chunk.push(char::from(b'!' + (random % 94) as u8));
+                    chunk.push(char::from(b'!' + (next_random(random) % 94) as u8));
+                }
+                Ok(())
+            }
+            // Both are 112 columns wide. Only the repeated case can reuse
+            // the same history record for a large fraction of its rows.
+            "wide" => write!(chunk, "{i:04}{}", "漢字画像認識".repeat(9)),
+            "wide-distinct" => {
+                for _ in 0..56 {
+                    let cp = 0x4e00 + next_random(random) % 0x5000;
+                    chunk.push(char::from_u32(cp).unwrap());
+                }
+                Ok(())
+            }
+            "accents" => {
+                let letters = ['a', 'ü', 'š', 'ł', 'ê', 'ß', 'é', 'ź'];
+                for _ in 0..112 {
+                    chunk.push(letters[next_random(random) as usize % letters.len()]);
+                }
+                Ok(())
+            }
+            "emoji" => {
+                let units = [
+                    "👨‍👨‍👧‍👦",
+                    "👩🏿‍🦯",
+                    "🧑🏻‍💻",
+                    "👩🏽‍🚀",
+                    "👨🏽‍🍳",
+                    "🏳️‍🌈",
+                    "👩‍⚕️",
+                    "🧑🏽‍🔬",
+                    "🇲🇽",
+                    "👨🏻‍🚒",
+                    "😀",
+                    "❤️‍🔥",
+                ];
+                write!(chunk, "job {i:05}").unwrap();
+                for _ in 0..10 {
+                    chunk.push(' ');
+                    chunk.push_str(units[next_random(random) as usize % units.len()]);
+                }
+                Ok(())
+            }
+            "clusters" => {
+                let units = ["e\u{301}", "a\u{308}", "👩🏽‍💻", "🧑‍🚀", "🇵🇱", "文", "✓", "→"];
+                for _ in 0..26 {
+                    chunk.push_str(units[next_random(random) as usize % units.len()]);
                 }
                 Ok(())
             }
@@ -85,12 +134,22 @@ fn timed<T>(operation: impl FnOnce() -> T) -> (u128, T) {
 
 fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history: usize) {
     let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, history);
-    let chunk = corpus(case);
-    let batches = (history + usize::from(ROWS)).div_ceil(128);
+    if case == "emoji" {
+        screen.process_bytes(b"\x1b[?2027h");
+    }
+    let batches = (history + usize::from(ROWS)).div_ceil(BATCH_ROWS);
+    // Keep generation outside both timers. Advance the seed between batches
+    // of independent rows, preserving the original repeated fixtures.
+    let distinct = matches!(case, "wide-distinct" | "accents" | "clusters" | "emoji");
+    let mut random = 0xf231_8947;
+    let chunks: Vec<_> = (0..if distinct { batches } else { 1 })
+        .map(|_| corpus(case, &mut random))
+        .collect();
+    let input: usize = chunks.iter().cycle().take(batches).map(Vec::len).sum();
     let initial = rss_kib();
     let mut feed = || {
-        for _ in 0..batches {
-            screen.process_bytes(black_box(&chunk));
+        for chunk in chunks.iter().cycle().take(batches) {
+            screen.process_bytes(black_box(chunk));
         }
     };
     let (fill, _) = timed(&mut feed);
@@ -154,7 +213,6 @@ fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history
     });
     let resized = screen.total_scrollback_rows();
     let resized_text = digest(screen.export_text(0, screen.total_text_lines()));
-    let input = chunk.len() * batches;
     let view = views.finish();
     println!(
         "{id} history={history} lines={lines} input={input} initial={initial} live={live} \
@@ -173,7 +231,19 @@ fn main() {
         .unwrap_or_default();
     let full = env::args().any(|arg| arg == "--bench") && !env::args().any(|arg| arg == "--test");
     let child = env::args().any(|arg| arg == "--measure");
-    for case in ["build", "short", "full", "unicode", "entropy", "dense"] {
+    for case in [
+        "build",
+        "short",
+        "full",
+        "unicode",
+        "entropy",
+        "dense",
+        "wide",
+        "wide-distinct",
+        "accents",
+        "clusters",
+        "emoji",
+    ] {
         for &(engine, name) in ENGINES {
             for mode in ["active", "idle"] {
                 let id = format!("{name}/{case}/{mode}");

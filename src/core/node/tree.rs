@@ -10,7 +10,7 @@ use crate::widgets::internal::{FrameJoinOverlap, RememberedScrollAnchor, compute
 use crate::widgets::{DecorationPlacement, SingleDocSelection};
 #[cfg(feature = "diff-view")]
 use crate::widgets::{DiffLineClickConfig, DiffPane};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::{MouseEncoding, MouseMode};
 
 use rustc_hash::FxHashMap;
@@ -29,7 +29,7 @@ fn default_active_theme() -> Rc<Theme> {
 
 /// A terminal forwarding mouse reports in SGR-pixels encoding: the one reader of the sub-cell
 /// position, and so the one reason to ask the host for pixel reports.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 fn kind_forwards_pixel_mouse(kind: &NodeKind) -> bool {
     matches!(kind, NodeKind::Terminal(terminal)
         if terminal.mouse_mode.mode != MouseMode::None
@@ -367,9 +367,9 @@ pub(crate) struct NodeTree {
     has_terminal_pixel_mouse: bool,
     has_terminal_link_hover: bool,
     /// Terminals reading a live screen, so the pre-draw refresh visits only those.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     live_terminal_ids: Vec<NodeId>,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) host_cursor_style: Option<crate::style::TerminalCursorStyle>,
     live_text_ids: Vec<NodeId>,
     has_spinners: bool,
@@ -424,7 +424,7 @@ impl Default for NodeTree {
 }
 
 /// What one pass of [`NodeTree::refresh_live_terminals_detailed`] found.
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 #[derive(Debug, Default)]
 pub(crate) struct LiveTerminalRefresh {
     /// Whether any live terminal took output since the last refresh.
@@ -457,9 +457,9 @@ impl NodeTree {
             has_terminal_any_event: false,
             has_terminal_pixel_mouse: false,
             has_terminal_link_hover: false,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             live_terminal_ids: Vec::new(),
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             host_cursor_style: None,
             live_text_ids: Vec::new(),
             has_spinners: false,
@@ -601,7 +601,7 @@ impl NodeTree {
 
     /// Returns true if any terminal node requests any-event mouse forwarding.
     pub fn has_terminal_any_event(&self) -> bool {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if self.live_terminal_ids.iter().any(|id| {
             matches!(&self.arena.get(*id).kind, NodeKind::Terminal(terminal)
                 if terminal.input_mouse_mode().mode == MouseMode::AnyEvent
@@ -614,7 +614,7 @@ impl NodeTree {
 
     /// Returns true if any terminal node forwards mouse reports in SGR-pixels encoding, which only
     /// pixel-precise reports from the host can fill in.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn has_terminal_pixel_mouse(&self) -> bool {
         // A live screen's child can ask for pixel reports between rebuilds, and the refresh that
         // carries the new mode does not reconcile, so live terminals are read as they are now.
@@ -659,7 +659,7 @@ impl NodeTree {
     /// Returns whether any of them moved. Called immediately before a draw so a paint-only frame
     /// still shows what the child programs have written since the last one — the whole point of
     /// [`Terminal::screen`](crate::widgets::Terminal::screen).
-    #[cfg(all(feature = "terminal", test))]
+    #[cfg(all(feature = "terminal-core", test))]
     pub(crate) fn refresh_live_terminals(&mut self) -> bool {
         self.refresh_live_terminals_detailed().changed
     }
@@ -668,7 +668,7 @@ impl NodeTree {
     ///
     /// Damage is consumed here, once per frame, because reading it clears it. Callers that only
     /// want to know whether anything moved use [`refresh_live_terminals`](Self::refresh_live_terminals).
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn refresh_live_terminals_detailed(&mut self) -> LiveTerminalRefresh {
         let text_damage = self.refresh_live_texts();
         let mut refresh = LiveTerminalRefresh {
@@ -700,7 +700,7 @@ impl NodeTree {
         refresh
     }
 
-    #[cfg(feature = "terminal-images")]
+    #[cfg(feature = "terminal-core-images")]
     pub(crate) fn live_terminal_geometry(
         &self,
     ) -> Vec<(NodeId, crate::style::Rect, usize, usize, usize)> {
@@ -726,7 +726,7 @@ impl NodeTree {
     }
 
     /// Whether any terminal is reading a live screen a child program can write to at any moment.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn has_polling_terminals(&self) -> bool {
         self.live_terminal_ids.iter().any(|id| {
             matches!(&self.node(*id).kind, NodeKind::Terminal(terminal)
@@ -734,7 +734,7 @@ impl NodeTree {
         })
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn set_terminal_mutation_waker(&self, wake: Rc<dyn Fn()>) {
         for id in &self.live_terminal_ids {
             if let NodeKind::Terminal(terminal) = &self.node(*id).kind
@@ -987,7 +987,7 @@ impl NodeTree {
 
     /// Returns `true` if any ancestor of `id` is an [`AnimatedNode`] currently running a position
     /// or size motion transition.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn has_animating_motion_ancestor(&self, id: NodeId) -> bool {
         let mut cur = self.is_valid(id).then(|| self.node(id).parent).flatten();
         while let Some(anc_id) = cur {
@@ -1007,7 +1007,7 @@ impl NodeTree {
 
     /// Returns `true` if any `Terminal` descendant under `root` deferred an `on_resize` callback
     /// while an ancestor `Animated` motion was in flight.
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn subtree_has_deferred_terminal_resize(&self, root: NodeId) -> bool {
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
@@ -1809,28 +1809,28 @@ impl NodeTree {
         if !self.has_mouse_move_handlers && node.has_on_mouse_move() {
             self.has_mouse_move_handlers = true;
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if !self.has_terminal_any_event
             && matches!(&node.kind, NodeKind::Terminal(terminal)
                 if terminal.mouse_mode.mode == MouseMode::AnyEvent && terminal.on_mouse_forward.is_some())
         {
             self.has_terminal_any_event = true;
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if !self.has_terminal_pixel_mouse
             && matches!(&node.kind, NodeKind::Terminal(terminal) if terminal.screen.is_none())
             && kind_forwards_pixel_mouse(&node.kind)
         {
             self.has_terminal_pixel_mouse = true;
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if !self.has_terminal_link_hover
             && matches!(&node.kind, NodeKind::Terminal(terminal)
                 if terminal.on_link_activate.is_some() || terminal.on_link_hover.is_some())
         {
             self.has_terminal_link_hover = true;
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if matches!(&node.kind, NodeKind::Terminal(terminal) if terminal.screen.is_some()) {
             self.live_terminal_ids.push(id);
         }
@@ -1893,7 +1893,7 @@ impl NodeTree {
         self.has_terminal_any_event = false;
         self.has_terminal_pixel_mouse = false;
         self.has_terminal_link_hover = false;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         self.live_terminal_ids.clear();
         self.live_text_ids.clear();
         self.has_spinners = false;
@@ -2262,13 +2262,13 @@ impl NodeTree {
         let mut full_explicit_pointer_targets = false;
         let mut full_terminal_pointer_targets = false;
         let mut full_mouse_move_handlers = false;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let mut full_terminal_any_event = false;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let mut full_terminal_pixel_mouse = false;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let mut full_terminal_link_hover = false;
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         let mut full_live_terminal_ids = Vec::new();
         let mut full_live_text_ids = Vec::new();
         let mut full_spinners = false;
@@ -2292,7 +2292,7 @@ impl NodeTree {
             full_explicit_pointer_targets |= crate::app::pointer::has_explicit_pointer_target(node);
             full_terminal_pointer_targets |= crate::app::pointer::has_terminal_pointer_target(node);
             full_mouse_move_handlers |= node.has_on_mouse_move();
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             {
                 full_terminal_any_event |= matches!(&node.kind, NodeKind::Terminal(terminal)
                     if terminal.mouse_mode.mode == MouseMode::AnyEvent && terminal.on_mouse_forward.is_some());
@@ -2367,22 +2367,22 @@ impl NodeTree {
             self.has_mouse_move_handlers, full_mouse_move_handlers,
             "incremental has_mouse_move_handlers must match full scan"
         );
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         assert_eq!(
             self.has_terminal_any_event, full_terminal_any_event,
             "incremental has_terminal_any_event must match full scan"
         );
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         assert_eq!(
             self.has_terminal_pixel_mouse, full_terminal_pixel_mouse,
             "incremental has_terminal_pixel_mouse must match full scan"
         );
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         assert_eq!(
             self.has_terminal_link_hover, full_terminal_link_hover,
             "incremental has_terminal_link_hover must match full scan"
         );
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         assert_same_id_set(
             &self.live_terminal_ids,
             &full_live_terminal_ids,
@@ -2495,7 +2495,7 @@ mod tests {
     use crate::widgets::internal::SplitterNode;
     use crate::widgets::{Button, MouseRegion, Splitter, SplitterHandleMode};
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     #[test]
     fn sweeping_terminal_nodes_releases_their_live_screen() {
         use crate::core::element::{Element, ElementKind};
@@ -2964,7 +2964,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn pointer_shape_inheritance_does_not_register_a_live_terminal_twice() {
         use crate::widgets::{Terminal, TerminalScreen, ThemeProvider};
         use crate::{Element, IntoElement, PointerShape};

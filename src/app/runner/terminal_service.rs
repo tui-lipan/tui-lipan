@@ -1,14 +1,14 @@
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use std::sync::Arc;
 
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::app::interaction_state::TerminalFocusRecipient;
 use crate::core::component::Component;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::core::event::KeyMods;
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::core::node::{NodeId, NodeKind};
-#[cfg(feature = "terminal")]
+#[cfg(feature = "terminal-core")]
 use crate::widgets::{TerminalInputEvent, TerminalInputKind, focus_sequences};
 
 use super::AppRunner;
@@ -25,7 +25,7 @@ impl<C: Component> AppRunner<C> {
             self.drag.clear();
             self.mouse.hovered = None;
             self.mouse.hovered_item_index = None;
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             {
                 self.mouse.last_pointer_mods = KeyMods::NONE;
                 crate::app::input::handlers::terminal::clear_link_hover(
@@ -96,7 +96,7 @@ impl<C: Component> AppRunner<C> {
             || self.core.tree.has_terminal_link_hover()
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn revalidate_terminal_link_hover(&mut self) -> bool {
         let changed = crate::app::input::handlers::terminal::revalidate_link_hover(
             &mut self.core.tree,
@@ -105,13 +105,13 @@ impl<C: Component> AppRunner<C> {
         changed.into_iter().any(|id| id.is_some())
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(super) fn refresh_terminal_link_hover_at_pointer(&mut self, mods: KeyMods) -> bool {
         self.mouse.last_pointer_mods = mods;
         self.revalidate_terminal_link_hover()
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(crate) fn refresh_live_terminals_detailed(
         &mut self,
     ) -> crate::core::node::LiveTerminalRefresh {
@@ -140,7 +140,7 @@ impl<C: Component> AppRunner<C> {
         refresh
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     pub(super) fn emit_terminal_focus_change(&mut self) {
         // Reporting can become enabled, or a live screen can be replaced, after a keyed
         // terminal already took focus. Both need a fresh focus-in for the current child.
@@ -158,7 +158,7 @@ impl<C: Component> AppRunner<C> {
         self.focus.last_emitted_terminal_focus = current;
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn terminal_focus_recipient(
         &self,
         focus: Option<NodeId>,
@@ -184,7 +184,7 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn emit_terminal_focus_sequence(&self, recipient: &TerminalFocusRecipient, focused: bool) {
         let id = recipient.node_id;
         if !self.core.tree.is_valid(id) {

@@ -1,14 +1,17 @@
 //! Stream the affected logical lines through one output row. Cold rows
 //! that still fit and do not belong to a wrapped line move as-is. Rows
-//! without anchors are split and joined as text with style spans, and a
-//! split row that differs from a recent output row in a few columns
-//! shares its base like a scrolled row does. The queue stays bounded
-//! even when a wide history shrinks to one column.
+//! without anchors are split and joined as UTF-8 text with style spans,
+//! and a split row that differs from a recent output row in a few columns
+//! shares its base like a scrolled row does. A byte offset advances with
+//! each output row, including when a single source row wraps many times. The queue stays bounded
+//! even when a wide history shrinks to one column. Logical lines whose rows
+//! patch the same base records as an earlier line reuse that line's split and
+//! only move their edits, so wide glyphs and style runs are not walked again.
 use std::rc::Rc;
 
 use super::{
-    Cell, CellAttrs, Content, Edits, Grid, Line, NO_EDITS, PromptAnchor, Record, ResizeOutcome,
-    ResizeRequest, Run, Saved, Style, VecDeque,
+    CONTINUATION, Cell, CellAttrs, Content, Edits, Grid, Line, NO_EDITS, PromptAnchor, Record,
+    ResizeOutcome, ResizeRequest, Run, Saved, Style, VecDeque,
 };
 
 #[derive(Clone, Copy)]
@@ -26,16 +29,74 @@ struct Span {
     style: Option<Rc<Style>>,
 }
 
-// The unread tail of a logical line, one scalar per column.
+// A saved record stores one scalar per terminal column (including
+// spacers). Walk the UTF-8 once in output order without an offset table.
 #[derive(Default)]
 struct Pending {
-    chars: Vec<char>,
+    text: String,
+    cols: usize,
     spans: Vec<Span>,
+}
+
+// Return the byte offset after at most n scalars. Each step consumes at
+// least one byte, so an ASCII prefix can be copied without decoding.
+fn boundary(text: &str, n: usize) -> usize {
+    if n >= text.len() || text.as_bytes()[..n].is_ascii() {
+        return n.min(text.len());
+    }
+    let mut chars = text.chars();
+    let _ = chars.nth(n - 1);
+    text.len() - chars.as_str().len()
 }
 
 impl Pending {
     fn is_empty(&self) -> bool {
-        self.chars.is_empty()
+        self.text.is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.cols
+    }
+
+    // Append all `cols` scalars of `text` with `edits` applied. Edit
+    // columns ascend, as `Saved::patch` and `diff` write them.
+    fn append(&mut self, text: &str, cols: usize, edits: Option<&Edits>) {
+        let ascii = cols == text.len();
+        self.cols += cols;
+        // `from` is the byte where column `col` of `text` starts.
+        let (mut from, mut col) = (0, 0);
+        for (&x, &c) in edits.iter().flat_map(|e| e.columns.iter().zip(&e.chars)) {
+            let x = usize::from(x);
+            if x >= cols || x < col {
+                break;
+            }
+            let at = if ascii {
+                x
+            } else {
+                from + boundary(&text[from..], x - col)
+            };
+            self.text.push_str(&text[from..at]);
+            self.text.push(c);
+            from = at + text[at..].chars().next().map_or(0, char::len_utf8);
+            col = x + 1;
+        }
+        self.text.push_str(&text[from..]);
+    }
+
+    // Pad with blanks or cut to `cols` columns.
+    fn resize(&mut self, cols: usize) {
+        if cols < self.cols {
+            self.text.truncate(boundary(&self.text, cols));
+        } else {
+            self.text.extend(std::iter::repeat_n(' ', cols - self.cols));
+        }
+        self.cols = cols;
+    }
+
+    fn clear(&mut self) {
+        self.text.clear();
+        self.cols = 0;
+        self.spans.clear();
     }
 
     fn flags_at(&self, x: usize) -> u16 {
@@ -67,11 +128,12 @@ impl Pending {
     }
 
     // Forget the first `read` columns.
-    fn consume(&mut self, read: usize) {
+    fn consume(&mut self, read: usize, bytes: usize) {
         if read == 0 {
             return;
         }
-        self.chars.drain(..read);
+        self.text.drain(..bytes);
+        self.cols -= read;
         self.spans.retain_mut(|s| {
             s.start = s.start.saturating_sub(read);
             s.end = s.end.saturating_sub(read);
@@ -80,15 +142,23 @@ impl Pending {
     }
 
     fn drain_cells(&mut self, out: &mut Vec<Cell>) {
+        let base = out.len();
         let mut spans = self.spans.drain(..).peekable();
-        for (x, c) in self.chars.drain(..).enumerate() {
+        for x in 0..self.cols {
             while spans.next_if(|s| s.end <= x).is_some() {}
             let (flags, style) = match spans.peek() {
                 Some(s) if s.start <= x => (s.flags, s.style.clone()),
                 _ => (0, None),
             };
-            out.push(Cell { c, flags, style });
+            out.push(Cell {
+                c: ' ',
+                flags,
+                style,
+            });
         }
+        drop(spans);
+        super::decode_text(&self.text, &mut out[base..]);
+        self.clear();
     }
 }
 
@@ -100,6 +170,45 @@ enum Recent {
 
 const RECENT: usize = 4;
 
+// Logical lines of up to this many rows can reuse a split.
+const LINE: usize = 8;
+// Distinct splits remembered during one reflow.
+const SPLITS: usize = 4;
+
+// The output rows of a logical line built from unedited base records.
+// A later line patching the same bases maps its edits onto these rows.
+struct Split {
+    // Each source row's base, used columns and wrap flag. Holding the
+    // bases keeps their addresses unique while the split is cached.
+    key: Vec<(Rc<Record>, u16, bool)>,
+    // Each source row's first pending column and the columns it keeps.
+    rows: Vec<(usize, usize)>,
+    // None when a row needs the cell path.
+    out: Option<Vec<Segment>>,
+}
+
+struct Segment {
+    base: Rc<Record>,
+    edits: Edits,
+    used: u16,
+    wrapped: bool,
+    // Pending columns of the source line in this row.
+    start: usize,
+    end: usize,
+    // Where the last style run ends. Blanks before it are never trimmed.
+    runs: usize,
+}
+
+// Pending columns recorded while a split is built.
+#[derive(Default)]
+struct Trace {
+    // Columns consumed before the current pending line.
+    shift: usize,
+    rows: Vec<(usize, usize)>,
+    cuts: Vec<(usize, usize)>,
+    made: Vec<Saved>,
+}
+
 struct Reflow {
     cols: usize,
     capacity: usize,
@@ -107,13 +216,18 @@ struct Reflow {
     current: Vec<Cell>,
     pending: Pending,
     recent: Vec<Recent>,
-    text: Vec<char>,
+    text: String,
     runs: Vec<Run>,
     evicted: usize,
     marks: Vec<(usize, usize, Target)>,
     cursor: (usize, usize),
     prompt: Option<PromptAnchor>,
     images: Option<Vec<Option<(usize, u16)>>>,
+    viewport: usize,
+    top: usize,
+    trace: Option<Trace>,
+    splits: Vec<Split>,
+    edits: Vec<(Edits, usize)>,
 }
 
 impl Reflow {
@@ -179,6 +293,9 @@ impl Reflow {
         } else {
             usize::from(row.used)
         };
+        if self.cols == 1 && record.text.contains(CONTINUATION) {
+            return false;
+        }
         let mut spacer = false;
         for run in &record.runs {
             if run.flags & wide == 0 {
@@ -195,20 +312,14 @@ impl Reflow {
                 spacer = true;
             }
         }
-        let start = self.pending.chars.len();
-        self.pending.chars.extend(record.text.chars().take(len));
-        if let Some(edits) = edits {
-            for (&x, &c) in edits.columns.iter().zip(&edits.chars) {
-                if x == u16::MAX {
-                    break;
-                }
-                if let Some(cell) = self.pending.chars.get_mut(start + usize::from(x)) {
-                    *cell = c;
-                }
-            }
-        }
+        let start = self.pending.len();
+        let taken = usize::from(row.used);
+        self.pending.append(&record.text, taken, edits);
         let len = len - usize::from(spacer);
-        self.pending.chars.resize(start + len, ' ');
+        if let Some(trace) = &mut self.trace {
+            trace.rows.push((trace.shift + start, taken.min(len)));
+        }
+        self.pending.resize(start + len);
         for run in &record.runs {
             let end = usize::from(run.end).min(len);
             self.pending.push_span(
@@ -220,33 +331,63 @@ impl Reflow {
         }
 
         let mut read = 0;
-        while self.pending.chars.len() - read >= self.cols {
+        let mut bytes = 0;
+        while self.pending.len() - read >= self.cols {
             let last = read + self.cols - 1;
-            if self.cols > 1 && self.pending.flags_at(last) & CellAttrs::WIDE_CHAR.bits() != 0 {
-                self.emit(read, last, true, true);
+            let end = last + 1;
+            let byte_end = if end == self.pending.len() {
+                self.pending.text.len()
+            } else {
+                bytes + boundary(&self.pending.text[bytes..], self.cols)
+            };
+            if self.cols > 1
+                && (self.pending.text.as_bytes().get(byte_end) == Some(&(CONTINUATION as u8))
+                    || self.pending.flags_at(last) & CellAttrs::WIDE_CHAR.bits() != 0)
+            {
+                let cut = self.pending.text.floor_char_boundary(byte_end - 1);
+                self.emit(bytes, cut, read, last, true, true);
+                bytes = cut;
                 read = last;
-            } else if self.pending.chars.len() - read > self.cols {
-                self.emit(read, read + self.cols, false, true);
-                read += self.cols;
+            } else if end < self.pending.len() {
+                self.emit(bytes, byte_end, read, end, false, true);
+                bytes = byte_end;
+                read = end;
             } else {
                 break;
             }
         }
         if row.wrapped {
-            self.pending.consume(read);
+            self.pending.consume(read, bytes);
+            if let Some(trace) = &mut self.trace {
+                trace.shift += read;
+            }
         } else {
-            self.emit(read, self.pending.chars.len(), false, false);
-            self.pending.chars.clear();
-            self.pending.spans.clear();
+            self.emit(
+                bytes,
+                self.pending.text.len(),
+                read,
+                self.pending.len(),
+                false,
+                false,
+            );
+            self.pending.clear();
         }
         true
     }
 
     // Emit pending columns `start..end` as one output row, followed by a
     // leading wide spacer when a wide glyph moves to the next row.
-    fn emit(&mut self, start: usize, end: usize, spacer: bool, wrapped: bool) {
+    fn emit(
+        &mut self,
+        bytes: usize,
+        byte_end: usize,
+        start: usize,
+        end: usize,
+        spacer: bool,
+        wrapped: bool,
+    ) {
         self.text.clear();
-        self.text.extend_from_slice(&self.pending.chars[start..end]);
+        self.text.push_str(&self.pending.text[bytes..byte_end]);
         self.runs.clear();
         let first = self.pending.spans.partition_point(|s| s.end <= start);
         for span in self.pending.spans[first..]
@@ -270,28 +411,32 @@ impl Reflow {
                 style: None,
             });
         }
-        let used = self
-            .text
-            .iter()
-            .rposition(|&c| c != ' ')
-            .map_or(0, |i| i + 1)
-            .max(self.runs.last().map_or(0, |r| usize::from(r.end)));
-        self.text.truncate(used);
+        // Blanks are one byte each, so trailing columns map to bytes.
+        let cols = end - start + usize::from(spacer);
+        let blanks = self.text.len() - self.text.trim_end_matches(' ').len();
+        let used = (cols - blanks).max(self.runs.last().map_or(0, |r| usize::from(r.end)));
+        self.text.truncate(self.text.len() + used - cols);
         let data = self.share().unwrap_or_else(|| {
             Content::Full(Record {
-                text: self.text.iter().collect(),
+                text: self.text.as_str().into(),
                 runs: std::mem::take(&mut self.runs),
             })
         });
-        if matches!(data, Content::Full(_)) {
-            self.recent.truncate(RECENT - 1);
-            self.recent.insert(0, Recent::Row(self.next_row()));
-        }
-        self.push(Saved {
+        let row = Saved {
             data,
             used: used as u16,
             wrapped,
-        });
+        };
+        if let Some(trace) = &mut self.trace {
+            trace.cuts.push((trace.shift + start, trace.shift + end));
+            trace.made.push(row);
+            return;
+        }
+        if matches!(row.data, Content::Full(_)) {
+            self.recent.truncate(RECENT - 1);
+            self.recent.insert(0, Recent::Row(self.next_row()));
+        }
+        self.push(row);
     }
 
     // Refer to a recent record with the same runs that differs from the
@@ -335,7 +480,139 @@ impl Reflow {
         None
     }
 
+    // Append the rows of a logical line, or the first rows of a longer
+    // one. A whole line without anchors may reuse a split.
+    fn append_line(&mut self, first: usize, rows: &mut Vec<Saved>, width: usize, whole: bool) {
+        let end = first + rows.len();
+        if whole
+            && self.pending.is_empty()
+            && self.current.is_empty()
+            && !(rows.len() == 1 && usize::from(rows[0].used) <= self.cols)
+            && self.marks.last().is_none_or(|m| m.0 >= end)
+            && !(first < self.viewport && self.viewport < end)
+        {
+            if first == self.viewport {
+                self.top = self.next_row();
+            }
+            if self.append_split(rows, width) {
+                rows.clear();
+                return;
+            }
+        }
+        for (i, row) in rows.drain(..).enumerate() {
+            self.append(first + i, row, width);
+        }
+    }
+
+    // Emit a line whose rows all patch the bases of a cached split as
+    // that split's rows with the edits moved. Decline when an edit could
+    // change a row's used columns or a row needs more than one patch holds.
+    fn append_split(&mut self, rows: &[Saved], width: usize) -> bool {
+        let found =
+            self.splits.iter().position(|split| {
+                split.key.len() == rows.len()
+                && split.key.iter().zip(rows).all(|((base, used, wrapped), row)| {
+                    matches!(&row.data, Content::Patch { base: b, .. } if Rc::ptr_eq(b, base))
+                        && *used == row.used
+                        && *wrapped == row.wrapped
+                })
+            });
+        let i = match found {
+            Some(i) => i,
+            None => {
+                if !rows.iter().all(|r| matches!(r.data, Content::Patch { .. })) {
+                    return false;
+                }
+                let split = self.split(rows, width);
+                self.splits.truncate(SPLITS - 1);
+                self.splits.insert(0, split);
+                0
+            }
+        };
+        let split = &self.splits[i];
+        let Some(out) = &split.out else {
+            return false;
+        };
+        if !place(out, &split.rows, rows, &mut self.edits) {
+            return false;
+        }
+        for k in 0..self.edits.len() {
+            let Some(segment) = self.splits[i].out.as_ref().and_then(|o| o.get(k)) else {
+                break;
+            };
+            let row = Saved {
+                data: Content::Patch {
+                    base: segment.base.clone(),
+                    edits: self.edits[k].0,
+                },
+                used: segment.used,
+                wrapped: segment.wrapped,
+            };
+            self.push(row);
+        }
+        true
+    }
+
+    // Split the unedited bases of `rows` without emitting them.
+    fn split(&mut self, rows: &[Saved], width: usize) -> Split {
+        let key: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match &row.data {
+                Content::Patch { base, .. } => Some((base.clone(), row.used, row.wrapped)),
+                Content::Full(_) => None,
+            })
+            .collect();
+        self.trace = Some(Trace::default());
+        let mut whole = true;
+        for (base, used, wrapped) in &key {
+            let row = Saved {
+                data: Content::Patch {
+                    base: base.clone(),
+                    edits: NO_EDITS,
+                },
+                used: *used,
+                wrapped: *wrapped,
+            };
+            if !self.append_compact(&row, width) {
+                whole = false;
+                break;
+            }
+        }
+        self.pending.clear();
+        let trace = self.trace.take().unwrap_or_default();
+        let out = whole.then(|| {
+            trace
+                .made
+                .into_iter()
+                .zip(trace.cuts)
+                .map(|(row, (start, end))| {
+                    let (base, edits) = match row.data {
+                        Content::Full(record) => (Rc::new(record), NO_EDITS),
+                        Content::Patch { base, edits } => (base, edits),
+                    };
+                    Segment {
+                        runs: base.runs.last().map_or(0, |r| usize::from(r.end)),
+                        base,
+                        edits,
+                        used: row.used,
+                        wrapped: row.wrapped,
+                        start,
+                        end,
+                    }
+                })
+                .collect()
+        });
+        Split {
+            key,
+            rows: trace.rows,
+            out,
+        }
+    }
+
     fn append(&mut self, index: usize, row: Saved, width: usize) {
+        if index == self.viewport {
+            self.top = self.next_row();
+        }
         let marked = self.marks.last().is_some_and(|p| p.0 == index);
         let used = usize::from(row.used);
         if !marked && self.current.is_empty() {
@@ -390,6 +667,64 @@ impl Reflow {
 }
 
 impl Grid {
+    // Narrowing a full history can throw away much of the result. Count
+    // the suffix conservatively, then skip only whole, unmarked lines
+    // whose exact contribution to the eviction counter is known.
+    fn evicted_prefix(&self, cols: usize, first_mark: usize) -> (usize, usize) {
+        let capacity = self.limit.saturating_add(self.rows);
+        if cols < 2
+            || cols >= self.cols
+            || first_mark == 0
+            || self
+                .history
+                .len()
+                .saturating_mul((self.cols - 1).div_ceil(cols - 1))
+                < capacity
+        {
+            return (0, 0);
+        }
+
+        // Every hard break completes at least one row. An independent
+        // line without structural padding also needs room for every
+        // used column. Ignore the live viewport and all extra padding.
+        let mut retained = 0;
+        for (i, row) in self.history.iter().enumerate().rev() {
+            if row.wrapped {
+                continue;
+            }
+            let used = usize::from(row.used);
+            retained += if used > cols
+                && (i == 0 || !self.history[i - 1].wrapped)
+                && row.base().runs.is_empty()
+            {
+                used.div_ceil(cols)
+            } else {
+                1
+            };
+            if retained >= capacity {
+                // Each split consumes cols or cols - 1 columns depending
+                // on a wide glyph at the edge. Both choices yield the
+                // same count if the final row has enough spare space.
+                let mut evicted = 0;
+                let mut skip = 0;
+                for line in self.history.iter().take(i.min(first_mark)) {
+                    let n = usize::from(line.used).max(1);
+                    let count = n.div_ceil(cols);
+                    if line.wrapped
+                        || !line.base().runs.is_empty()
+                        || n > count * cols - (count - 1)
+                    {
+                        break;
+                    }
+                    skip += 1;
+                    evicted += count;
+                }
+                return (skip, evicted);
+            }
+        }
+        (0, 0)
+    }
+
     pub(super) fn reflow(
         &mut self,
         request: &ResizeRequest<'_>,
@@ -427,6 +762,7 @@ impl Grid {
             }
         }
         marks.sort_unstable_by_key(|&(y, x, _)| std::cmp::Reverse((y, x)));
+        let (skip, evicted) = self.evicted_prefix(cols, marks.last().map_or(cursor, |mark| mark.0));
         let mut flow = Reflow {
             cols,
             capacity: self.limit.saturating_add(self.rows),
@@ -434,31 +770,41 @@ impl Grid {
             current: Vec::new(),
             pending: Pending::default(),
             recent: Vec::with_capacity(RECENT),
-            text: Vec::new(),
+            text: String::new(),
             runs: Vec::new(),
-            evicted: 0,
+            evicted,
             marks,
             cursor: (0, 0),
             prompt: None,
             images: request.track.map(|p| vec![None; p.len()]),
+            viewport: self.history.len() - self.offset,
+            top: 0,
+            trace: None,
+            splits: Vec::new(),
+            edits: Vec::new(),
         };
-        let viewport_top = self.history.len() - self.offset;
-        let mut top = 0;
         let old_width = self.cols;
         let visible = self.live.drain(..).map(|row| {
             let mut saved = Saved::default();
             saved.write(&row.cells, row.wrapped);
             saved
         });
-        for (index, row) in self.history.drain(..).chain(visible).enumerate() {
-            if index == viewport_top {
-                top = flow.next_row();
+        let mut line = Vec::with_capacity(LINE);
+        let mut first = 0;
+        for (index, row) in self.history.drain(..).chain(visible).enumerate().skip(skip) {
+            if line.is_empty() {
+                first = index;
             }
-            flow.append(index, row, old_width);
+            let wrapped = row.wrapped;
+            line.push(row);
+            if !wrapped || line.len() == LINE {
+                flow.append_line(first, &mut line, old_width, !wrapped);
+            }
         }
+        flow.append_line(first, &mut line, old_width, false);
         if !flow.pending.is_empty() {
-            let end = flow.pending.chars.len();
-            flow.emit(0, end, false, false);
+            let end = flow.pending.len();
+            flow.emit(0, flow.pending.text.len(), 0, end, false, false);
         }
         if !flow.current.is_empty() {
             flow.flush(false);
@@ -466,7 +812,7 @@ impl Grid {
         let total = flow.next_row();
         let base = total.saturating_sub(self.rows);
         if self.offset != 0 {
-            self.offset = base.saturating_sub(top.max(flow.evicted));
+            self.offset = base.saturating_sub(flow.top.max(flow.evicted));
         }
         let mut new_history = flow.output;
         let start = new_history.len().saturating_sub(self.rows);
@@ -499,27 +845,172 @@ impl Grid {
     }
 }
 
+// Move each row's edits onto the split rows that hold its columns, after
+// the edits those rows already carry. Return false when an edit would
+// change where a row's used columns end or a row needs too many edits.
+fn place(
+    out: &[Segment],
+    starts: &[(usize, usize)],
+    rows: &[Saved],
+    edits: &mut Vec<(Edits, usize)>,
+) -> bool {
+    edits.clear();
+    edits.extend(out.iter().map(|s| {
+        let n = s
+            .edits
+            .columns
+            .iter()
+            .take_while(|&&x| x != u16::MAX)
+            .count();
+        (s.edits, n)
+    }));
+    let mut k = 0;
+    for (row, &(start, kept)) in rows.iter().zip(starts) {
+        let Content::Patch {
+            edits: row_edits, ..
+        } = &row.data
+        else {
+            return false;
+        };
+        let mut next = 0;
+        for (&x, &c) in row_edits.columns.iter().zip(&row_edits.chars) {
+            let x = usize::from(x);
+            // Pending::append stops at the first column out of order.
+            if x >= kept || x < next {
+                break;
+            }
+            next = x + 1;
+            let p = start + x;
+            while out.get(k).is_some_and(|s| s.end <= p) {
+                k += 1;
+            }
+            let Some(segment) = out.get(k) else {
+                return false;
+            };
+            let col = p - segment.start;
+            let used = usize::from(segment.used);
+            if col >= used {
+                // Blanks past the used columns are already blank.
+                if c == ' ' {
+                    continue;
+                }
+                return false;
+            }
+            if c == ' ' && col + 1 == used && col >= segment.runs {
+                return false;
+            }
+            let (merged, n) = &mut edits[k];
+            let col = col as u16;
+            let at = merged.columns[..*n].partition_point(|&x| x < col);
+            if at < *n && merged.columns[at] == col {
+                merged.chars[at] = c;
+                continue;
+            }
+            if *n == merged.columns.len() {
+                return false;
+            }
+            merged.columns.copy_within(at..*n, at + 1);
+            merged.chars.copy_within(at..*n, at + 1);
+            merged.columns[at] = col;
+            merged.chars[at] = c;
+            *n += 1;
+        }
+    }
+    true
+}
+
 // The edits that turn `record` into the row `text` with `runs`, if any.
-fn diff(record: &Record, text: &[char], runs: &[Run]) -> Option<Edits> {
-    if record.runs.len() != runs.len()
-        || record.runs.iter().zip(runs).any(|(a, b)| {
-            a.start != b.start
-                || a.end != b.end
-                || a.flags != b.flags
-                || a.style.as_ref().map(Rc::as_ptr) != b.style.as_ref().map(Rc::as_ptr)
-        })
-    {
+// Equal bytes are skipped in chunks, and scalars are decoded only where
+// the bytes differ.
+pub(super) fn diff(record: &Record, text: &str, runs: &[Run]) -> Option<Edits> {
+    if !record.has_runs(runs) {
         return None;
+    }
+    let (mut old, mut new) = (record.text.as_str(), text);
+    // Each edit changes the length by at most 3 bytes.
+    if old.len().abs_diff(new.len()) > 3 * NO_EDITS.columns.len() {
+        return None;
+    }
+    // A common log prefix can hide entirely different payloads. Sample
+    // disjoint words at the end, where even one four-byte scalar may
+    // differ in several bytes. This only rules out optional sharing.
+    // Always compare the full row before accepting a patch.
+    let (a, b) = (old.as_bytes(), new.as_bytes());
+    let len = a.len().min(b.len());
+    if len >= 32 && a[a.len() - 8..] != b[b.len() - 8..] {
+        let unlikely = if a.len() == b.len() {
+            let tail = len - 32;
+            a[tail..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b[tail..].as_chunks::<4>().0)
+                .filter(|(x, y)| x != y)
+                .count()
+                > NO_EDITS.columns.len()
+        } else {
+            // Different byte lengths can shift the entire suffix.
+            a[..8] != b[..8] && a[len / 2..len / 2 + 8] != b[len / 2..len / 2 + 8]
+        };
+        if unlikely {
+            return None;
+        }
     }
     let mut edits = NO_EDITS;
     let mut n = 0;
-    let mut chars = record.text.chars();
-    for (x, &c) in text.iter().enumerate() {
-        if chars.next()? != c {
-            *edits.columns.get_mut(n)? = x as u16;
-            edits.chars[n] = c;
-            n += 1;
+    let mut x = 0;
+    loop {
+        // Equal bytes end on the same scalar boundary in both texts.
+        let mut same = common_prefix(old.as_bytes(), new.as_bytes());
+        if same == old.len() && same == new.len() {
+            return Some(edits);
+        }
+        while !new.is_char_boundary(same) {
+            same -= 1;
+        }
+        let equal = &new.as_bytes()[..same];
+        x += if equal.is_ascii() {
+            same
+        } else {
+            equal.iter().filter(|&&b| !is_continuation(b)).count()
+        };
+        (old, new) = (old.get(same..)?, &new[same..]);
+        let mut chars = (old.chars(), new.chars());
+        match (chars.0.next(), chars.1.next()) {
+            (None, None) => return Some(edits),
+            (Some(a), Some(c)) => {
+                if a == CONTINUATION || c == CONTINUATION {
+                    return None;
+                }
+                *edits.columns.get_mut(n)? = x as u16;
+                edits.chars[n] = c;
+                n += 1;
+                x += 1;
+                (old, new) = (&old[a.len_utf8()..], &new[c.len_utf8()..]);
+            }
+            _ => return None,
         }
     }
-    chars.next().is_none().then_some(edits)
+}
+
+// The length of the longest common prefix, found a word at a time.
+fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let (a_words, _) = a.as_chunks::<8>();
+    let (b_words, _) = b.as_chunks::<8>();
+    for (i, (&x, &y)) in a_words.iter().zip(b_words).enumerate() {
+        let bits = u64::from_le_bytes(x) ^ u64::from_le_bytes(y);
+        if bits != 0 {
+            return i * 8 + (bits.trailing_zeros() / 8) as usize;
+        }
+    }
+    let i = a.len().min(b.len()) / 8 * 8;
+    i + a[i..]
+        .iter()
+        .zip(&b[i..])
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+fn is_continuation(byte: u8) -> bool {
+    byte & 0xC0 == 0x80
 }

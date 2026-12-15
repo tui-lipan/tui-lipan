@@ -286,9 +286,9 @@ impl<C: Component> AppRunner<C> {
             framework_effects,
             command_registry,
             key_ctx: &mut key_ctx,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             clipboard,
-            #[cfg(feature = "terminal")]
+            #[cfg(feature = "terminal-core")]
             clipboard_config,
         };
 
@@ -320,14 +320,14 @@ impl<C: Component> AppRunner<C> {
     }
 
     fn focused_is_terminal(&self, id: NodeId) -> bool {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             matches!(
                 self.core.tree.node(id).kind,
                 crate::core::node::NodeKind::Terminal(_)
             )
         }
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         {
             let _ = id;
             false
@@ -351,9 +351,9 @@ struct RunnerDispatchOps<'a, 'b, C: Component> {
     framework_effects: &'a mut Vec<FrameworkSideEffect>,
     command_registry: CommandRegistry,
     key_ctx: &'a mut KeyCtx<'b>,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     clipboard: &'a crate::clipboard::ClipboardService,
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     clipboard_config: &'a crate::clipboard::ClipboardConfig,
 }
 
@@ -433,7 +433,7 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
         focus_service::overlay_step(&self.core.tree, &mut refs, FocusDirection::Prev)
     }
 
-    #[cfg(feature = "terminal")]
+    #[cfg(feature = "terminal-core")]
     fn focused_is_terminal(&self, id: NodeId) -> bool {
         matches!(
             self.core.tree.node(id).kind,
@@ -442,7 +442,7 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
     }
 
     fn forward_terminal_key(&mut self, key: KeyEvent) -> bool {
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         if let Some(id) = self.focused.filter(|id| self.core.tree.is_valid(*id))
             && self.focused_is_terminal(id)
         {
@@ -729,12 +729,12 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
     }
 
     fn dispatch_terminal_preflight(&mut self, key: KeyEvent) -> TerminalPreflightDispatch {
-        #[cfg(not(feature = "terminal"))]
+        #[cfg(not(feature = "terminal-core"))]
         {
             let _ = key;
             TerminalPreflightDispatch::NotApplicable
         }
-        #[cfg(feature = "terminal")]
+        #[cfg(feature = "terminal-core")]
         {
             use crate::app::input::handlers::terminal::{TerminalPreflightResult, preflight_key};
             let Some(id) = self.focused.filter(|id| self.core.tree.is_valid(*id)) else {
