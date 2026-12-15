@@ -6,24 +6,25 @@ works unchanged - only the entry point and build toolchain differ.
 
 ## How it works
 
-The web backend drives the app's runner through `TestBackend`, one step for each
-call from the page. After each key press or viewport change the
-framework renders a `CapturedFrame` (a grid of styled cells), converts it to
-ANSI escape sequences, and writes them to the xterm.js `Terminal` object via
-`wasm-bindgen`. From xterm's perspective it's receiving normal VT100/ANSI
-input from a program.
+The page sends keyboard, mouse and resize events to `WebTerminal`. When a callback or a
+command sends a component message between events, the browser schedules a microtask to
+drain the queue. The page can stay idle. No polling loop is needed.
+
+Both paths use `TestBackend` to update the component and render its view. When an
+asynchronous update requests a repaint, `WebTerminal` sends the changed cells to xterm.js
+through the same frame buffer as input events.
 
 ```
-Component state change
+Page input or asynchronous message
       │
       ▼
-TestBackend::send_key / set_viewport
+TestBackend dispatch and pump
       │
       ▼
-TestBackend::render  →  CapturedFrame (cell grid)
+CapturedFrame (cell grid)
       │
       ▼
-captured_frame_to_ansi  →  ANSI string
+CapturedFrame::to_ansi_diff
       │
       ▼
 xterm.js Terminal.write(ansi)
@@ -78,7 +79,7 @@ pub fn mount_web<C: Component>(
 ) -> Result<WebTerminal<C>>
 
 impl<C: Component> WebTerminal<C> {
-    pub fn dispatch_key_event(&mut self, ev: &web_sys::KeyboardEvent) -> Result<()>;
+    pub fn dispatch_key_event(&mut self, ev: &web_sys::KeyboardEvent) -> Result<bool>;
     pub fn dispatch_mouse_event(&mut self, event: MouseEvent) -> Result<()>;
     pub fn set_viewport(&mut self, cols: u16, rows: u16) -> Result<()>;
 }
@@ -179,9 +180,12 @@ impl AppHandle {
     }
 
     pub fn on_key_down(&self, ev: web_sys::KeyboardEvent) -> Result<(), JsValue> {
-        ev.prevent_default();
-        self.app.borrow_mut().dispatch_key_event(&ev)
-            .map_err(|e| JsValue::from_str(&e.to_string()))
+        let handled = self.app.borrow_mut().dispatch_key_event(&ev)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        if handled {
+            ev.prevent_default();
+        }
+        Ok(())
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), JsValue> {
@@ -295,6 +299,23 @@ From repo root you can use:
 ```bash
 make -C examples/web hello
 make -C examples/web search-palette
+```
+
+## Mouse copy confirmation
+
+The [mouse copy callback](clipboard.md#confirming-a-mouse-copy) waits for the browser to accept
+or reject the write. A rejection reports `ServiceError::Failed` and leaves the cached text alone.
+
+Register `ctx.clipboard().on_mouse_copy(Some(ctx.link().callback(Msg::Copied)))` during
+initialization. Return `Update::render()` from the message handler to show the result
+even if the user sends no more input.
+
+The browser tests use controlled clipboard promises and inspect the output sent to xterm.js.
+With `wasm-bindgen-test-runner` and `chromedriver` on your path, run them from the repository root.
+
+```bash
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test --target wasm32-unknown-unknown --manifest-path tests/web_clipboard/Cargo.toml
 ```
 
 ## Known limitations

@@ -6,6 +6,8 @@
 use tui_lipan::prelude::*;
 ```
 
+To confirm mouse selection copies, see [Confirming a mouse copy](clipboard.md#confirming-a-mouse-copy).
+
 ## TextEditor (multi-line)
 
 A multi-line text editor with selection support. The cursor is stored as a byte index into the UTF-8 string and is always kept on a character boundary. Selection is represented by an optional anchor position.

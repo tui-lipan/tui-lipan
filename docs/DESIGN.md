@@ -320,6 +320,21 @@ A paint is told where its images go (`image_target.rs`), and leaves them there w
 In tests, every partial paint is compared with a full one, and every frame's damage is applied to
 what the previous frame showed.
 
+### Mouse copy results
+
+The clipboard provider decides when a write completes. The service reports an immediate result
+after releasing the provider borrow. For a deferred write the provider keeps the callback for
+that request until the host replies or the browser promise settles. A secondary PRIMARY write
+has no callback when the same selection also goes to the regular clipboard.
+
+### Web runtime wakeups
+
+Each `WebTerminal` registers its browser task's waker with the runner's command wake signal.
+Component dispatch and command replies wake the same task. It drains queued messages through
+`TestBackend::pump` and presents a dirty frame using the same previous frame as page input.
+The task holds a weak reference to its terminal. Dropping the terminal disconnects the wake
+hook and schedules the task's final poll so late replies cannot update the page.
+
 ### Hosted runtime state
 
 Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,

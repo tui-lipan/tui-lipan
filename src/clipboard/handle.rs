@@ -26,6 +26,18 @@ impl ClipboardHandle {
         Self { service, config }
     }
 
+    /// Set the app-wide callback for a mouse selection copy, or remove it with `None`.
+    ///
+    /// Waits for the host's reply or the browser's clipboard promise to settle. When writing
+    /// both destinations only the regular clipboard counts. An OSC 52 relay cannot confirm a write.
+    /// No selected text is passed to the callback.
+    pub fn on_mouse_copy(
+        &self,
+        done: Option<crate::Callback<crate::host::ServiceResult<crate::host::ClipboardSelection>>>,
+    ) {
+        self.service.mouse_copy.replace(done);
+    }
+
     /// Copy text to the system clipboard.
     ///
     /// Also emits OSC 52 in a terminal when enabled (for clipboard over SSH) and writes to
