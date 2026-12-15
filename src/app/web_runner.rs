@@ -37,6 +37,9 @@
 //! and **skips** calls when `term.cols` / `term.rows` are unchanged after `fit.fit()`.
 #![allow(missing_docs)]
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
@@ -63,8 +66,17 @@ pub fn mount_web<C: Component>(
 }
 
 pub struct WebTerminal<C: Component> {
-    backend: TestBackend<C>,
+    runtime: Rc<WebRuntime<C>>,
+}
+
+struct WebRuntime<C: Component> {
+    backend: RefCell<TestBackend<C>>,
     term: JsValue,
+    frames: RefCell<WebFrames>,
+}
+
+#[derive(Default)]
+struct WebFrames {
     prev_frame: Option<CapturedFrame>,
     spare_cells: Vec<crate::capture::CapturedCell>,
     effect_phase: u64,
@@ -112,17 +124,17 @@ impl<C: Component> WebTerminal<C> {
             .host
             .set_services(Box::new(()));
         let _ = backend.pump()?;
-        let mut s = Self {
-            backend,
+        let runtime = Rc::new(WebRuntime {
+            backend: RefCell::new(backend),
             term,
-            prev_frame: None,
-            spare_cells: Vec::new(),
-            effect_phase: 0,
-        };
-        s.paint_now()?;
+            frames: RefCell::default(),
+        });
+        runtime.paint_now()?;
         // Enable SGR mouse reporting: button + drag + extended coordinates.
-        xterm_write(&s.term, "\x1b[?1000h\x1b[?1002h\x1b[?1006h");
-        Ok(s)
+        xterm_write(&runtime.term, "\x1b[?1000h\x1b[?1002h\x1b[?1006h");
+        #[cfg(target_arch = "wasm32")]
+        runtime.listen();
+        Ok(Self { runtime })
     }
 
     /// Returns `true` if the focused widget or a bubbling `on_key` scope consumed the key (overlay
@@ -143,14 +155,16 @@ impl<C: Component> WebTerminal<C> {
         // The converted key already carries its repeat kind. TestBackend drains
         // messages and lays out dirty input. Consumption only controls the
         // browser shortcut, so present the resulting frame either way.
-        let handled = self.backend.send_key(key)?;
-        self.paint_now()?;
+        let handled = self.runtime.backend.borrow_mut().send_key(key)?;
+        self.runtime.paint_now()?;
         Ok(handled)
     }
 
     #[cfg(target_arch = "wasm32")]
     pub fn prime_clipboard_text(&mut self, text: String) {
-        self.backend
+        self.runtime
+            .backend
+            .borrow()
             .runner
             .core
             .ctx
@@ -166,46 +180,113 @@ impl<C: Component> WebTerminal<C> {
             w: cols.max(1),
             h: rows.max(1),
         };
-        if self.backend.viewport() == viewport {
+        let mut backend = self.runtime.backend.borrow_mut();
+        if backend.viewport() == viewport {
             return Ok(());
         }
-        self.prev_frame = None;
-        self.backend.set_viewport(viewport);
-        self.backend.render();
-        let _ = self.backend.pump()?;
-        self.paint_now()
+        self.runtime.frames.borrow_mut().prev_frame = None;
+        backend.set_viewport(viewport);
+        backend.render();
+        backend.pump()?;
+        drop(backend);
+        self.runtime.paint_now()
     }
 
     pub fn dispatch_mouse_event(&mut self, event: MouseEvent) -> Result<()> {
-        self.backend.send_mouse(event)?;
-        self.paint_now()
+        self.runtime.backend.borrow_mut().send_mouse(event)?;
+        self.runtime.paint_now()
     }
 
     pub fn dispatch_message(&mut self, msg: C::Message) -> Result<()> {
-        if self.backend.dispatch(msg)? {
-            self.paint_now()?;
+        if self.runtime.backend.borrow_mut().dispatch(msg)? {
+            self.runtime.paint_now()?;
         }
         Ok(())
     }
 
     pub fn set_effect_phase(&mut self, phase: u64) {
-        self.effect_phase = phase;
-        self.backend.runner.core.set_effect_phase(phase);
+        self.runtime.frames.borrow_mut().effect_phase = phase;
+        self.runtime
+            .backend
+            .borrow_mut()
+            .runner
+            .core
+            .set_effect_phase(phase);
+    }
+}
+
+impl<C: Component> WebRuntime<C> {
+    #[cfg(target_arch = "wasm32")]
+    fn listen(self: &Rc<Self>) {
+        use std::sync::Arc;
+        use std::task::Poll;
+
+        // The task's waker schedules a browser microtask. It can be shared with command
+        // senders without sending the single-threaded backend or re-entering dispatch.
+        let runtime = Rc::downgrade(self);
+        wasm_bindgen_futures::spawn_local(std::future::poll_fn(move |cx| {
+            let Some(runtime) = runtime.upgrade() else {
+                return Poll::Ready(());
+            };
+            {
+                let backend = runtime.backend.borrow();
+                let core = &backend.runner.core;
+                if !core.wake_on_dispatch.replace(true) {
+                    let waker = cx.waker().clone();
+                    core.command_wake
+                        .set_hook(Some(Arc::new(move || waker.wake_by_ref())));
+                }
+            }
+            // Also drain anything queued between mounting and this task's first poll.
+            if let Err(error) = runtime.pump() {
+                web_sys::console::error_1(&error.to_string().into());
+            }
+            Poll::Pending
+        }));
     }
 
-    fn paint_now(&mut self) -> Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    fn pump(&self) -> Result<()> {
+        if self.backend.borrow_mut().pump()? {
+            self.paint_now()?;
+        }
+        Ok(())
+    }
+
+    fn paint_now(&self) -> Result<()> {
+        // Release both borrows before calling into the page.
+        let diff = self
+            .frames
+            .borrow_mut()
+            .capture(&mut self.backend.borrow_mut())?;
+        xterm_write(&self.term, &diff);
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<C: Component> Drop for WebRuntime<C> {
+    fn drop(&mut self) {
+        // Give the waiting task one last poll to observe the dropped runtime and exit.
+        let wake = &self.backend.get_mut().runner.core.command_wake;
+        wake.notify();
+        wake.set_hook(None);
+    }
+}
+
+impl WebFrames {
+    fn capture<C: Component>(&mut self, backend: &mut TestBackend<C>) -> Result<String> {
         self.effect_phase = self.effect_phase.wrapping_add(1);
-        self.backend.runner.core.set_effect_phase(self.effect_phase);
-        self.backend.runner.core.ensure_valid_commit()?;
-        let frame = self.backend.runner.capture_reusing(
-            self.backend.viewport(),
-            std::mem::take(&mut self.spare_cells),
-        );
-        xterm_write(&self.term, &frame.to_ansi_diff(self.prev_frame.as_ref()));
+        backend.runner.core.set_effect_phase(self.effect_phase);
+        backend.runner.core.ensure_valid_commit()?;
+        let frame = backend
+            .runner
+            .capture_reusing(backend.viewport(), std::mem::take(&mut self.spare_cells));
+        let diff = frame.to_ansi_diff(self.prev_frame.as_ref());
         if let Some(previous) = self.prev_frame.replace(frame) {
             self.spare_cells = previous.cells;
         }
-        Ok(())
+        Ok(diff)
     }
 }
 
@@ -326,8 +407,16 @@ mod tests {
     #[test]
     fn input_presents_the_backend_update_without_a_second_layout() {
         let mut web = mount_web(Counter(Cell::new(0)), (), JsValue::NULL, 30, 5).unwrap();
-        let views = |web: &WebTerminal<Counter>| web.backend.component().0.get();
-        let text = |web: &WebTerminal<Counter>| web.prev_frame.as_ref().unwrap().plain_text();
+        let views = |web: &WebTerminal<Counter>| web.runtime.backend.borrow().component().0.get();
+        let text = |web: &WebTerminal<Counter>| {
+            web.runtime
+                .frames
+                .borrow()
+                .prev_frame
+                .as_ref()
+                .unwrap()
+                .plain_text()
+        };
         let start = views(&web);
         assert!(
             web.dispatch_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
@@ -336,7 +425,12 @@ mod tests {
         assert!(text(&web).contains("count 1"));
         assert_eq!(views(&web), start + 1);
 
-        let button = web.backend.rect_of_key(&"counter".into()).unwrap();
+        let button = web
+            .runtime
+            .backend
+            .borrow()
+            .rect_of_key(&"counter".into())
+            .unwrap();
         for kind in [
             MouseKind::Moved,
             MouseKind::Down(MouseButton::Left),
@@ -353,11 +447,14 @@ mod tests {
             assert!(views(&web) <= start + 1);
         }
         assert!(text(&web).contains("count 2"), "{button:?} {}", text(&web));
-        assert!(web.backend.focused().is_some());
-        assert_eq!(web.backend.hovered(), web.backend.focused());
+        {
+            let backend = web.runtime.backend.borrow();
+            assert!(backend.focused().is_some());
+            assert_eq!(backend.hovered(), backend.focused());
 
-        // A queued update can change the frame even when the page keeps the key.
-        web.backend.enqueue(());
+            // A queued update can change the frame even when the page keeps the key.
+            backend.enqueue(());
+        }
         assert!(
             !web.dispatch_key(KeyEvent::new(KeyCode::Char('z'), KeyMods::NONE))
                 .unwrap()

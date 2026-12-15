@@ -344,6 +344,9 @@ pub(super) struct CursorTemplate<L> {
 /// VT state needed to resume editing after the last row is repainted.
 pub(super) struct ReplayState<L> {
     pub(super) saved: Option<ReplayPosition<L>>,
+    /// Mode 47 or 1047 entered the alternate screen without DECSC, so the
+    /// primary saved cursor can differ from the primary cursor.
+    pub(super) alt_keeps_saved: bool,
     pub(super) pending_wrap: bool,
     pub(super) insert: bool,
     pub(super) newline: bool,
@@ -565,11 +568,6 @@ pub(super) trait TerminalEngine: Sized {
     fn scroll_display_to(&mut self, offset: usize);
 
     fn modes(&self) -> ModeFlags;
-    /// Whether DECSET 1049 fills the alternate screen with a non-default
-    /// background inherited from the primary cursor during replay.
-    fn replay_needs_alt_clear(&self) -> bool {
-        false
-    }
     /// Reset and active DEC 2027 values for engines that can replay mixed
     /// scalar and clustered cells. Other engines retain their own width policy.
     fn replay_grapheme_modes(&self) -> Option<(bool, bool)> {

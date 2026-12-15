@@ -490,12 +490,25 @@ impl State {
     /// and dispatches exactly as `apply_sgr` would. None if the table is full.
     #[inline]
     fn sgr_id(&mut self, from: u16, params: &[u8], key: Option<u64>) -> Option<u16> {
-        if let Some(key) = key
-            && let Some(to) = self.pens.get(from, key)
-        {
-            self.dcs.cancel_pending();
-            return Some(to);
+        if let Some(key) = key {
+            // A batch starts without a hyperlink and plain SGR cannot
+            // open one. A standalone reset restores pen zero.
+            let to = if key == 0 || key == u64::from(b'0') {
+                Some(0)
+            } else {
+                self.pens.get(from, key)
+            };
+            if to.is_some() {
+                self.dcs.cancel_pending();
+                return to;
+            }
         }
+        self.materialize_sgr(from, params, key)
+    }
+
+    // Keep style construction and interning out of the scan for cached runs.
+    #[inline(never)]
+    fn materialize_sgr(&mut self, from: u16, params: &[u8], key: Option<u64>) -> Option<u16> {
         self.screen.pen.clone_from(self.pens.pen(from));
         self.apply_sgr(params);
         let to = self.pens.id(&self.screen.pen)?;

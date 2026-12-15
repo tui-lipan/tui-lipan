@@ -1,4 +1,10 @@
-# vt1–vt3 experiment log: Native prototype to standalone builds (#611–#631)
+# Native engine foundations
+
+The first Rust prototype stored history as compact text. Campaigns **vt1–vt3** (#611–#631)
+tested how that representation handled Unicode, resizing and replay, then established
+[the first release criteria](#malformed-stream-gate-and-readiness-criteria).
+
+[Browse experiments by topic](../README.md)
 
 > Reconstructed by claude (Opus 5.5) on 2026-12-15 from PR bodies and the orchestration transcript. The raw
 > archives were kept outside the repository. Host: Intel Core Ultra 5 338H, Rust 1.96.1.
@@ -15,7 +21,7 @@ Alacritty and Ghostty were the references. Native stayed opt-in throughout.
   zero only after per-trace classification.
 - Short reads behave differently from big ones. Measure 256 B, 4 KiB and 64 KiB reads.
 
-## vt1: prototype (#611)
+## The first Native prototype (vt1, #611)
 
 ### Native emulator with compact history
 - Idea: vte for tokenising, terminal and semantic dispatch in one pass, borrowed live rows, column
@@ -40,7 +46,7 @@ Alacritty and Ghostty were the references. Native stayed opt-in throughout.
 - Revisit if: transport and scheduler costs are separated (done in vt6).
 - Evidence: #611.
 
-## vt2: parser, Unicode, ingest, reflow (#613–#620)
+## Parsing, Unicode and reflow (vt2, #613–#620)
 
 ### Select vte independently of Alacritty
 - Idea: depend on vte directly so parser changes do not need Alacritty.
@@ -121,7 +127,7 @@ Alacritty and Ghostty were the references. Native stayed opt-in throughout.
 - Revisit if: the remaining three replies (secondary DA, 2027 flag width, keyboard query) matter.
 - Evidence: #620.
 
-## vt3: correctness, bounds, latency (#621–#631)
+## Correctness, input limits and latency (vt3, #621–#631)
 
 ### Tab markers at wrapped replay margins
 - Idea: restore the pending wrap with DECSC/DECRC so a tab at the last column survives narrowing.
@@ -247,6 +253,129 @@ Alacritty and Ghostty were the references. Native stayed opt-in throughout.
   graph again with `cargo tree -e normal,features` and exercise a real restore.
 - Evidence: #631 and #633 exclude the root and count unique Linux package versions. The Rozi
   check used a local migration of `83b561dc`. The two reductions overlap.
+
+## Controls from the original grid and parser experiments (Codex)
+
+### Share one repeated accent before generalizing the cache
+
+- Idea: let unstyled cells share one immutable single-mark suffix. Detach when a subsequent
+  mark changes one cell.
+- Where: #611 prototypes, 50,000-row Unicode history. The initial run recorded 93,156 KiB
+  live RSS. The final comparison rotated all engines five times.
+- Result: live RSS went from about 91 to 34.69 MiB. Styled fill also moved from about 44 to
+  29 ms in this series, which included printable ASCII batching and damage per run.
+- Verdict: adopted sharing. Attribution of the entire improvement to sharing alone is unverified.
+- Why: the initial workload repeated a single accent. One slot cannot keep alternating suffixes
+  hot. See the [later multi-sequence experiment](unicode-and-scrollback.md#shared-measured-short-grapheme-suffixes).
+- Revisit if: distinct marks, styled clusters or copy-on-write edits dominate. Count retained
+  allocations and compare repeated with independently varied input.
+- Evidence: `performance-608/framework/native1-first.log`, `native-final.patch`,
+  `comparison.txt` and `performance-608/RESULTS.md`.
+
+### Distinguish a split string terminator from cancellation
+
+- Idea: replay a pending device control string (DCS) with the two bytes of its terminator
+  split across graphics reads. Also interrupt the string before completion.
+- Where: vt2, #620, repaired in the `6f0eb28` integration. Test with images enabled.
+- Result: the all-feature check caught a lost reply when the graphics scanner held the escape
+  byte. In the separate live probe, 45 of 48 replies matched Ghostty byte for byte. The other
+  three concerned secondary device identity, flag width before clustering and a
+  modifyOtherKeys query.
+- Verdict: retained pending state until the scanner resolved the escape. Kept cancellation
+  distinct from successful termination.
+- Why: a parser callback ending the payload does not tell the whole story when another scanner
+  holds part of the terminator. Matching the reference reply count alone misses ordering and
+  payload changes.
+- Revisit if: routing graphics, synchronised output or semantic commands around the VT parser.
+  Include both a valid split terminator and a cancelled string.
+- Evidence: `performance-613/validation.md`, `RESULTS.md` and `rozi/RESULTS.md`.
+
+### Remove the final newline before testing reflow
+
+- Idea: isolate grid reflow by seeding the prototype from Alacritty's parsed output. Compare the
+  same shrink and grow operations with and without a final CRLF.
+- Where: vt1, `performance-608/grid-lab/check.rs`. Each of three input families had 400 cases,
+  1–12 live rows and history limits of 0, 5, 50 or 300.
+- Result: all 2,400 direction checks matched with CRLF. Without it, wide text matched in 228/400
+  shrinks and 226/400 grows. Most first differences were cursor or pending wrap. One grow changed
+  text after 47 → 3 → 47 columns with a five-row history. Growing a single-row viewport also
+  exposed row-count differences on short and wrapped ASCII.
+- Verdict: rejected terminated logs alone as a reflow oracle.
+- Why: a final newline moves the cursor off the unfinished line. This early grid test compared
+  text, wrapping, history and cursor state. It excluded style, cursor attributes and VT parsing.
+- Revisit if: changes touch a leading wide spacer, the last printable column or a one-row viewport.
+  Keep both termination variants and compare the next edit. These counts describe the prototype.
+- Evidence: `performance-608/grid-lab/README.md` and `grid-lab/results`. The separate 1.3 million
+  adversarial operations in that lab checked invariants, not reference agreement.
+
+### Separate resize debounce from engine work
+
+- Idea: repeat the same styled Rozi resize with the client's 16 ms debounce disabled.
+- Where: vt2 timed integration `0cb4812`, three processes per workload, three cycles per process.
+  Resizing the host from 150 to 105 columns left 148 to 103 columns for the pane.
+- Result: Native narrowing went from 61.39 to 27.45 ms with the default delay and 44.29 to
+  11.58 ms without it. Ghostty took 31.74 and 15.46 ms respectively. After 24 width cycles,
+  combined client and server PSS was 56.12 MiB before and 56.38 MiB after the change.
+- Verdict: used the debounce switch as a control. Kept the normal delay for user-facing results.
+- Why: synchronized output includes client scheduling. Three cycles also overstated the lasting
+  memory saving. The last three repetitions followed the baseline batches.
+- Revisit if: a grid speedup seems absent in a live pane. Record actual pane widths, debounce,
+  settled memory and whether the client acknowledged the new size.
+- Evidence: `performance-613/rozi/RESULTS.md` and `performance-613/REPRODUCE.md`. The later
+  verification revision `f8b93b6` includes tab, graphics and addressing fixes.
+
+### Erase only the used prefix of a styled row
+
+- Idea: remember how much of a recycled predictor row was used and clear only those cells.
+- Where: vt3 ingestion trial after `7370a64`, 120 × 32 screen, 50,000 history lines, second pass
+  over a styled Cargo log, 4 KiB reads.
+- Result: median 25.52 ms with the normal erase and 25.51 ms with the prefix bound. The plain
+  256-byte control moved from 20.45 to 19.82 ms during concurrent compilation on other cores.
+- Verdict: rejected the extra invariant. Skipping UTF-8 validation on append was a separate
+  unfinished trial (unverified).
+- Why: a sampled slice-fill cost did not predict a measurable saving here. The UTF-8 variant
+  never finished building, so it has no timing result.
+- Revisit if: a profile isolates clearing long, mostly empty styled rows. Benchmark the invariant
+  maintenance as well as the fill.
+- Evidence: `performance-621/ingestion.md`, especially “Trials not retained”.
+
+### Compare a multibyte index with a sequential walk
+
+- Idea: keep the abandoned index in the comparison to see which input reverses the ASCII win.
+- Where: vt3 extracted grid, 24,000 rows, 150 → 105 → 150 columns. Six rotating rounds,
+  median of three operations per direction within each run.
+- Result: median narrowing times in ms. Both resize digests matched across variants for all four
+  inputs. The table lost to the original on accented text in all six rounds. The sequential
+  walk beat the original in every round for each input. These isolated grid timings are
+  separate from the #630 release numbers above.
+
+  | Input | Original | Offset table | Sequential |
+  |---|---:|---:|---:|
+  | Plain ASCII | 5.86 | 4.76 | 4.39 |
+  | Rozi fixture | 6.10 | 5.61 | 5.51 |
+  | Accented | 7.53 | 8.71 | 6.04 |
+  | CJK | 46.08 | 44.28 | 41.82 |
+
+- Verdict: rejected the table and adopted the sequential approach in #630.
+- Why: accented input exposed the extra indexing cost. Neither variant solved the remaining
+  per-glyph work on wide text. See [the later storage control](production-qualification.md#count-style-runs-before-changing-the-parser).
+- Revisit if: many random column queries can amortize index construction across resizes. Include
+  the cost of updating it on edits.
+- Evidence: `performance-621/offsets/` contains `run`, `runs.log`, `medians.py` and the three variants.
+
+### Repeat malformed streams with graphics interception enabled
+
+- Idea: run the same seeds through both feature configurations and include replies, clipboard
+  events, title, wraps and post-resize export in the comparison.
+- Where: vt3, #622 and #629, `performance-621/stress/`.
+- Result: after the first held-escape fix, the image-enabled sweep found seven split failures
+  in one million streams. Seed 55260 failed with one-byte reads. The other seeds were 112833,
+  328953, 332101, 520463, 558082 and 977487. The corrected builds passed both million-stream runs.
+- Verdict: adopted both configurations as separate qualification gates.
+- Why: a graphics introducer intercepted while a terminal string (OSC) was open had to end that
+  string even when both arrived in the same read. A text-only digest can miss a changed reply.
+- Revisit if: any scanner buffers an escape or consumes bytes before the VT parser.
+- Evidence: `images-million.log`, `images-full.log`, `full.rs` and `performance-621/RESULTS.md`.
 
 ## Measurement pitfalls
 

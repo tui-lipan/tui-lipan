@@ -378,6 +378,54 @@ impl State {
     }
 }
 
+impl<O: EngineObserver> Dispatch<'_, O> {
+    /// Handle common cursor, margin and erase commands between printable runs.
+    /// Leave all other private modes, intermediates, subparameters and
+    /// extra arguments to vte without changing state.
+    pub(super) fn edit_csi(&mut self, sequence: &[u8]) -> bool {
+        let [0x1b, b'[', params @ .., action] = sequence else {
+            return false;
+        };
+        if params == b"?25" && matches!(action, b'h' | b'l') {
+            self.print_pending();
+            self.state.dcs.cancel_pending();
+            // Cursor visibility alone has no program-mode or pointer
+            // side effects. Preserve private CSI anchor ordering.
+            self.anchor();
+            self.state.private(25, *action == b'h');
+            return true;
+        }
+        if !matches!(action, b'A'..=b'M' | b'X' | b'f' | b'r') {
+            return false;
+        }
+        // Match vte's zero defaults and saturating numeric parameters.
+        let mut first = None;
+        let mut value = 0u16;
+        for &byte in params {
+            match byte {
+                b'0'..=b'9' => {
+                    value = value
+                        .saturating_mul(10)
+                        .saturating_add(u16::from(byte - b'0'));
+                }
+                b';' if first.is_none() => {
+                    first = Some(value);
+                    value = 0;
+                }
+                _ => return false,
+            }
+        }
+        let (a, b) = match first {
+            Some(a) => (a, value),
+            None => (value, 0),
+        };
+        self.print_pending();
+        self.state.dcs.cancel_pending();
+        self.state.edit(char::from(*action), a, b);
+        true
+    }
+}
+
 impl<O: EngineObserver> Perform for Dispatch<'_, O> {
     #[inline]
     fn print(&mut self, c: char) {

@@ -1,6 +1,9 @@
 use std::path::PathBuf;
+use std::task::Poll;
 
+use crate::Callback;
 use crate::clipboard::error::{ClipboardError, ClipboardOperation};
+use crate::host::{ClipboardSelection, ServiceResult};
 
 /// Supported image formats for clipboard operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +96,23 @@ pub trait ClipboardProvider {
     fn read_clipboard_text(&mut self) -> Result<String, ClipboardError>;
     /// Write text to the system clipboard.
     fn write_clipboard_text(&mut self, text: &str) -> Result<(), ClipboardError>;
+
+    /// Write a mouse selection to its main destination.
+    ///
+    /// The default implementation returns [`Poll::Ready`] and the framework notifies the app.
+    /// An asynchronous provider returns [`Poll::Pending`] and calls `done`, if supplied,
+    /// exactly once when the write finishes. The framework never retries a pending write.
+    fn write_mouse_text(
+        &mut self,
+        selection: ClipboardSelection,
+        text: &str,
+        _done: Option<Callback<ServiceResult<ClipboardSelection>>>,
+    ) -> Poll<Result<(), ClipboardError>> {
+        Poll::Ready(match selection {
+            ClipboardSelection::Clipboard => self.write_clipboard_text(text),
+            ClipboardSelection::Primary => self.write_primary_selection_text(text),
+        })
+    }
 
     /// Read files, then an image, then text, without using terminal classification.
     ///
@@ -225,6 +245,43 @@ impl WebClipboardProvider {
     pub fn new() -> Self {
         Self::default()
     }
+
+    fn write_text(
+        &self,
+        text: &str,
+        done: Option<Callback<ServiceResult<ClipboardSelection>>>,
+    ) -> Result<(), ClipboardError> {
+        let window = web_sys::window().ok_or_else(|| {
+            ClipboardError::provider(ClipboardOperation::WriteClipboard, "window is unavailable")
+        })?;
+        let clipboard = window.navigator().clipboard();
+        if clipboard.is_undefined() || clipboard.is_null() {
+            return Err(ClipboardError::unsupported(
+                ClipboardOperation::WriteClipboard,
+            ));
+        }
+        let write = wasm_bindgen_futures::JsFuture::from(clipboard.write_text(text));
+        let cache = self.cache.clone();
+        let text = text.to_owned();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = match write.await {
+                Ok(_) => {
+                    *cache.borrow_mut() = Some(text);
+                    Ok(ClipboardSelection::Clipboard)
+                }
+                Err(error) => {
+                    web_sys::console::warn_1(&error);
+                    Err(crate::host::ServiceError::Failed(
+                        "The browser rejected the clipboard write".into(),
+                    ))
+                }
+            };
+            if let Some(done) = done {
+                done.emit(result);
+            }
+        });
+        Ok(())
+    }
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -241,27 +298,22 @@ impl ClipboardProvider for WebClipboardProvider {
     }
 
     fn write_clipboard_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        let window = web_sys::window().ok_or_else(|| {
-            ClipboardError::provider(ClipboardOperation::WriteClipboard, "window is unavailable")
-        })?;
-        let navigator = window.navigator();
-        let clipboard = navigator.clipboard();
-        let promise = clipboard.write_text(text);
+        self.write_text(text, None)
+    }
 
-        let cache = std::rc::Rc::clone(&self.cache);
-        let text = text.to_string();
-        let fut = wasm_bindgen_futures::JsFuture::from(promise);
-        wasm_bindgen_futures::spawn_local(async move {
-            match fut.await {
-                Ok(_) => {
-                    *cache.borrow_mut() = Some(text);
-                }
-                Err(err) => {
-                    web_sys::console::warn_1(&err);
-                }
-            }
-        });
-        Ok(())
+    fn write_mouse_text(
+        &mut self,
+        selection: ClipboardSelection,
+        text: &str,
+        done: Option<Callback<ServiceResult<ClipboardSelection>>>,
+    ) -> Poll<Result<(), ClipboardError>> {
+        if selection == ClipboardSelection::Primary {
+            return Poll::Ready(self.write_primary_selection_text(text));
+        }
+        match self.write_text(text, done) {
+            Ok(()) => Poll::Pending,
+            Err(error) => Poll::Ready(Err(error)),
+        }
     }
 
     fn set_clipboard_text_cache(&mut self, text: String) {
