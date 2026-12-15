@@ -1101,11 +1101,16 @@ impl Grid {
         self.live[y].wrapped = wrapped;
     }
 
-    fn push_history(&mut self, row: Saved) {
-        if self.prefix.len == self.history.len() && !row.wrapped {
+    #[inline]
+    fn extend_prefix(&mut self, len: usize, used: u16, wrapped: bool) {
+        if self.prefix.len == len && !wrapped {
             self.prefix.len += 1;
-            self.prefix.width = self.prefix.width.max(usize::from(row.used));
+            self.prefix.width = self.prefix.width.max(usize::from(used));
         }
+    }
+
+    fn push_history(&mut self, row: Saved) {
+        self.extend_prefix(self.history.len(), row.used, row.wrapped);
         self.history.push_back(row);
     }
 

@@ -153,7 +153,8 @@ fn shrinking_full_history_retains_the_newest_wrapped_text() {
 #[test]
 fn reflowing_a_long_tail_keeps_scrollback_anchored_through_evictions() {
     let mut grid = Grid::new(1, 10, 8);
-    for text in ["a", "b", "c", "d", "e", "f", "g", "0123456789"] {
+    // The widest row replaces the oldest slot in a full history ring.
+    for text in ["old", "a", "b", "c", "d", "e", "f", "g", "0123456789"] {
         grid.save_ascii(text, &[], false);
     }
     // The top of the viewport is on d. Only the last line needs to

@@ -848,6 +848,9 @@ impl Grid {
     }
 
     pub(super) fn save_ascii(&mut self, text: &str, runs: &[Run], wrapped: bool) {
+        if self.limit == 0 {
+            return;
+        }
         self.predictor = None;
         // Styled spaces must survive archiving.
         let styled = runs.last().map_or(0, |run| usize::from(run.end));
@@ -860,6 +863,16 @@ impl Grid {
             .history
             .back_mut()
             .and_then(|prev| prev.patch_ascii(text, runs, wrapped));
+        // A full ring already owns the storage for this row. Rotate
+        // the oldest slot into place and overwrite its buffers directly.
+        if patch.is_none() && self.history.len() == self.limit {
+            self.history.rotate_left(1);
+            self.prefix.len = self.prefix.len.saturating_sub(1);
+            let last = self.history.len() - 1;
+            self.extend_prefix(last, text.len() as u16, wrapped);
+            self.history[last].fill(text, runs, text.len() as u16, wrapped);
+            return;
+        }
         let mut slot = self.history_slot();
         if let Some(patch) = patch {
             self.push_history(patch);
@@ -914,9 +927,21 @@ impl Saved {
         }
         let mut edits = NO_EDITS;
         let (old, new) = (base.text.as_bytes(), text.as_bytes());
+        // A fixed-size reduction lets LLVM count differences in parallel.
+        // Reject unrelated rows before searching for individual edits.
+        let mut i = 0;
+        for (a, b) in old.as_chunks::<32>().0.iter().zip(new.as_chunks::<32>().0) {
+            let count = a.iter().zip(b).fold(0u8, |n, (a, b)| n + u8::from(a != b));
+            if usize::from(count) > edits.columns.len() {
+                return None;
+            }
+            if count != 0 {
+                break;
+            }
+            i += 32;
+        }
         // Long unchanged spans can be compared a word at a time. Here
         // a byte offset also gives the edit column, even in a styled row.
-        let mut i = 0;
         let mut n = 0;
         while i < new.len() {
             i += reflow::common_prefix(&old[i..], &new[i..]);
