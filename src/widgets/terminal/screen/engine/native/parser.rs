@@ -82,58 +82,59 @@ pub(super) fn partial(bytes: &[u8]) -> bool {
 /// bounded OSC ending in BEL or ST. Use the streaming parser otherwise.
 /// Also flag plain SGR. A private marker counts as an intermediate
 /// in vte, even on sequences ending in `m` (modifyOtherKeys).
+#[inline]
 fn ground_step(bytes: &[u8]) -> Option<(usize, bool)> {
     // DEL reaches vte's print callback, which can buffer it as ASCII.
     // Keep that byte and the text after it together on the scalar path.
-    match *bytes.first()? {
-        0x00..=0x17 | 0x19 | 0x1c..=0x1f => return Some((1, false)),
-        0x1b => {}
-        _ => return None,
+    let &first = bytes.first()?;
+    if first != 0x1b {
+        return matches!(first, 0x00..=0x17 | 0x19 | 0x1c..=0x1f).then_some((1, false));
     }
-    // A replay starts with RIS. Let vte perform the reset without
-    // sending the rest of a styled history through scalar dispatch.
-    if bytes.starts_with(b"\x1bc") {
-        return Some((2, false));
-    }
-    // A complete two- or three-byte escape (charset designation, DECSC,
-    // DECRC, keypad modes, IND, NEL, RI) also ends in Ground. Strings
-    // (DCS, SOS, PM, APC), ST, CSI and OSC introducers stay out.
-    match bytes.get(1..) {
-        Some([b'0'..=b'O' | b'Q'..=b'W' | b'Y' | b'Z' | b'`'..=b'~', ..]) => {
-            return Some((2, false));
+    match *bytes.get(1)? {
+        b'[' => {
+            let rest = &bytes[2..];
+            let &b0 = rest.first()?;
+            let marker = (b'<'..=b'?').contains(&b0);
+            let mut n = usize::from(marker);
+            while n < rest.len() && (b'0'..=b';').contains(&rest[n]) {
+                n += 1;
+            }
+            let b = *rest.get(n)?;
+            if !marker && (0x40..=0x7e).contains(&b) {
+                return Some((n + 3, b == b'm'));
+            }
+            // Up to two intermediates (vte's limit), as in DECSCUSR `CSI 2 SP q`.
+            for _ in 0..2 {
+                if !(b' '..=b'/').contains(&rest[n]) {
+                    break;
+                }
+                n += 1;
+                rest.get(n)?;
+            }
+            (0x40..=0x7e).contains(&rest[n]).then_some((n + 3, false))
         }
-        Some([b' '..=b'/', b'0'..=b'~', ..]) => return Some((3, false)),
-        _ => {}
-    }
-    if let Some(body) = bytes.strip_prefix(b"\x1b]") {
-        // Keep batching around hyperlinks. Only BEL and a complete ST
-        // may return us to Ground. Leave cancellations, partial strings
-        // and oversized commands to the bounded streaming path.
-        let n = body.iter().take(MAX_OSC_BYTES + 1).position(|&b| b < 32)?;
-        return match &body[n..] {
-            [7, ..] => Some((n + 3, false)),
-            [0x1b, b'\\', ..] => Some((n + 4, false)),
-            _ => None,
-        };
-    }
-    let rest = bytes.strip_prefix(b"\x1b[")?;
-    let marker = usize::from(rest.first().is_some_and(|b| matches!(b, b'<'..=b'?')));
-    let mut n = marker
-        + rest[marker..]
-            .iter()
-            .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))?;
-    if marker == 0 && (0x40..=0x7e).contains(&rest[n]) {
-        return Some((n + 3, rest[n] == b'm'));
-    }
-    // Up to two intermediates (vte's limit), as in DECSCUSR `CSI 2 SP q`.
-    for _ in 0..2 {
-        if !matches!(rest[n], b' '..=b'/') {
-            break;
+        b']' => {
+            // Keep batching around hyperlinks. Only BEL and a complete ST
+            // may return us to Ground. Leave cancellations, partial strings
+            // and oversized commands to the bounded streaming path.
+            let body = &bytes[2..];
+            let n = body.iter().take(MAX_OSC_BYTES + 1).position(|&b| b < 32)?;
+            match &body[n..] {
+                [7, ..] => Some((n + 3, false)),
+                [0x1b, b'\\', ..] => Some((n + 4, false)),
+                _ => None,
+            }
         }
-        n += 1;
-        rest.get(n)?;
+        // Complete two- or three-byte escapes (RIS, charset designation,
+        // DECSC, DECRC, keypad modes, IND, NEL, RI) end in Ground. Strings
+        // (DCS, SOS, PM, APC) and ST stay out.
+        b'0'..=b'O' | b'Q'..=b'W' | b'Y' | b'Z' | b'`'..=b'~' => Some((2, false)),
+        b' '..=b'/' => bytes
+            .get(2)
+            .is_some_and(|&b| (b'0'..=b'~').contains(&b))
+            .then_some((3, false)),
+        _ => None,
     }
-    (0x40..=0x7e).contains(&rest[n]).then_some((n + 3, false))
 }
 
 #[cfg(feature = "terminal-core-images")]
@@ -224,34 +225,36 @@ impl BoundedParser {
         let mut unicode = false;
         let batch = bytes.len() >= MIN_BATCH_BYTES;
         loop {
-            let count = ascii_prefix(bytes);
-            if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
-                let end = bytes[count..]
-                    .iter()
-                    .position(|&b| b < 32 || b == 127)
-                    .map_or(bytes.len(), |pos| count + pos);
-                // Keep the printable prefix of a truncated read. Hand
-                // the entire remaining tail to vte once, even on an
-                // invalid byte followed by another long printable run.
-                let text = match str::from_utf8(&bytes[..end]) {
-                    Ok(text) => text,
-                    Err(err) => {
-                        let Ok(prefix) = str::from_utf8(&bytes[..err.valid_up_to()]) else {
-                            return bytes;
-                        };
-                        prefix
+            if bytes.first() != Some(&0x1b) {
+                let count = ascii_prefix(bytes);
+                if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
+                    let end = bytes[count..]
+                        .iter()
+                        .position(|&b| b < 32 || b == 127)
+                        .map_or(bytes.len(), |pos| count + pos);
+                    // Keep the printable prefix of a truncated read. Hand
+                    // the entire remaining tail to vte once, even on an
+                    // invalid byte followed by another long printable run.
+                    let text = match str::from_utf8(&bytes[..end]) {
+                        Ok(text) => text,
+                        Err(err) => {
+                            let Ok(prefix) = str::from_utf8(&bytes[..err.valid_up_to()]) else {
+                                return bytes;
+                            };
+                            prefix
+                        }
+                    };
+                    // C1 controls must reach vte's execute callback.
+                    if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
+                        return bytes;
                     }
-                };
-                // C1 controls must reach vte's execute callback.
-                if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
-                    return bytes;
+                    p.state.print_unicode(text);
+                    unicode = true;
+                    bytes = &bytes[text.len()..];
+                } else if count > 0 {
+                    p.state.print_ascii(&bytes[..count]);
+                    bytes = &bytes[count..];
                 }
-                p.state.print_unicode(text);
-                unicode = true;
-                bytes = &bytes[text.len()..];
-            } else if count > 0 {
-                p.state.print_ascii(&bytes[..count]);
-                bytes = &bytes[count..];
             }
             if let Some(next) = bytes.strip_prefix(b"\r\n") {
                 let mut rest = next;
@@ -289,6 +292,19 @@ impl BoundedParser {
                 }
                 // Only print and SGR are side-effect free on repetition.
                 line = None;
+                // Synchronized output toggles have no program-mode side
+                // effects; preserve private CSI anchor ordering directly.
+                if len == 8 && &bytes[..7] == b"\x1b[?2026" && matches!(bytes[7], b'h' | b'l') {
+                    p.print_pending();
+                    p.state.dcs.cancel_pending();
+                    p.anchor();
+                    p.state.sync = bytes[7] == b'h';
+                    bytes = &bytes[8..];
+                    if p.state.sync {
+                        return bytes;
+                    }
+                    continue;
+                }
                 // vte consumes all other complete sequences and returns to
                 // Ground. Synchronized output must return to the hold buffer.
                 if !p.edit_csi(&bytes[..len]) {
@@ -847,5 +863,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn synchronized_redraw_frames_preserve_ed2_history_and_chunk_invariance() {
+        let mut input = Vec::new();
+        for frame in 0..12usize {
+            input.extend_from_slice(b"\x1b[?2026h\x1b[H\x1b[2J");
+            // Mix styled trailing spaces, flags-only runs, unstyled gaps and queries.
+            for row in 0..4usize {
+                let color = (frame * 37 + row * 19) % 256;
+                input.extend_from_slice(
+                    format!(
+                        "\x1b[{};1H\x1b[38;5;{color}mf{frame}r{row}  \x1b[0m \x1b[1mb\x1b[0m  ",
+                        row + 1
+                    )
+                    .as_bytes(),
+                );
+            }
+            if frame == 5 {
+                // Non-ground / nested sync inside a frame followed immediately by another frame.
+                input.extend_from_slice(b"\x1b[?2026h\x1b]2;mid\x07\x1b[6n");
+            }
+            input.extend_from_slice(b"\x1b[?2026l");
+        }
+        let run = |chunk| {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 24, 30);
+            for part in input.chunks(chunk) {
+                s.process_bytes(part);
+            }
+            (
+                s.capture_frame(),
+                s.export_replay_bytes(),
+                s.total_scrollback_rows(),
+                s.scrollback_lineage(),
+                s.title(),
+                s.drain_responses(),
+            )
+        };
+        let expected = run(1);
+        assert_eq!(expected.2, 30);
+        for chunk in [7, 15, 64, 257, input.len()] {
+            assert_eq!(run(chunk), expected, "chunk {chunk}");
+        }
+    }
+
+    #[test]
+    fn indexed_fg_fast_path_matches_scalar_sgr_across_pen_states() {
+        let input = concat!(
+            "\x1b[38;5;0ma\x1b[38;5;007mb\x1b[38;5;255mc\x1b[38;5;256md\x1b[38;5;me",
+            "\x1b[38;5;42;1mf\x1b[38;5;200mg\x1b[48;5;17m\x1b[38;5;99mh",
+            "\x1b[0;58;5;202m\x1b[4m\x1b[38;5;120mi",
+            "\x1b[0m\x1b]8;;https://example.test\x07\x1b[38;5;33mj\x1b]8;;\x07",
+            "\x1b[0m\x1b[1\"q\x1b[38;5;77mk\x1b[0\"q\x1b[38;5;88ml\x1b[?2Km\r\n",
+        );
+        let run = |chunk| {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 32, 4);
+            for part in input.as_bytes().chunks(chunk) {
+                s.process_bytes(part);
+            }
+            (s.capture_frame(), s.export_replay_bytes())
+        };
+        assert_eq!(run(input.len()), run(1));
     }
 }

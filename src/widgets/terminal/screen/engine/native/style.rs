@@ -127,11 +127,20 @@ pub(super) type SgrCache = Option<Box<[SgrEntry; SGR_SLOTS]>>;
 
 #[inline]
 fn sgr_key(params: &[u8]) -> [u64; 3] {
-    let mut key = [0u64, 0, (params.len() as u64 + 1) << 56];
-    for (i, &b) in params.iter().enumerate() {
-        key[i / 8] |= u64::from(b) << (8 * (i % 8));
-    }
-    key
+    let mut buf = [0u8; 24];
+    buf[..params.len()].copy_from_slice(params);
+    buf[23] = params.len() as u8 + 1;
+    [
+        u64::from_le_bytes([
+            buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7],
+        ]),
+        u64::from_le_bytes([
+            buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
+        ]),
+        u64::from_le_bytes([
+            buf[16], buf[17], buf[18], buf[19], buf[20], buf[21], buf[22], buf[23],
+        ]),
+    ]
 }
 
 #[inline]
@@ -147,6 +156,19 @@ fn sgr_slot(pen: &Cell, key: &[u64; 3]) -> usize {
         ^ key[1].rotate_left(17)
         ^ key[2].rotate_left(41);
     (h.wrapping_mul(0xff51_afd7_ed55_8ccd) >> 56) as usize
+}
+
+#[inline]
+fn parse_u8(bytes: &[u8]) -> Option<u8> {
+    match *bytes {
+        [a @ b'0'..=b'9'] => Some(a - b'0'),
+        [a @ b'0'..=b'9', b @ b'0'..=b'9'] => Some((a - b'0') * 10 + (b - b'0')),
+        [a @ b'0'..=b'9', b @ b'0'..=b'9', c @ b'0'..=b'9'] => {
+            let v = u16::from(a - b'0') * 100 + u16::from(b - b'0') * 10 + u16::from(c - b'0');
+            u8::try_from(v).ok()
+        }
+        _ => None,
+    }
 }
 
 /// An SGR whose first group is a plain reset produces the same pen from
@@ -187,6 +209,27 @@ impl State {
         {
             self.screen.pen.flags &= CellAttrs::PROTECTED.bits();
             self.screen.pen.style = None;
+            return;
+        }
+        if let Some(tail) = params.strip_prefix(b"38;5;")
+            && let Some(idx) = parse_u8(tail)
+            && self.screen.pen.style.as_ref().is_none_or(|s| {
+                s.bg == CellColor::BACKGROUND
+                    && s.underline.is_none()
+                    && s.link.is_none()
+                    && s.combining.is_empty()
+            })
+        {
+            let table = self
+                .fg256
+                .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
+            let style = table[usize::from(idx)].get_or_insert_with(|| {
+                Rc::new(Style {
+                    fg: CellColor::Indexed(idx),
+                    ..Style::default()
+                })
+            });
+            self.screen.pen.style = Some(Rc::clone(style));
             return;
         }
         if params.len() > SGR_KEY {

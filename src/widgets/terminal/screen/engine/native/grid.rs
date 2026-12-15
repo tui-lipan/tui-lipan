@@ -69,20 +69,39 @@ impl Line {
         if let Some(record) = &mut self.cached
             && *blank == Cell::default()
         {
-            if record.text.len() == record.used {
-                for cell in &mut self.cells[..record.used] {
-                    cell.c = ' ';
+            if record.runs.is_empty() {
+                if record.text.len() == record.used {
+                    for cell in &mut self.cells[..record.used] {
+                        cell.c = ' ';
+                    }
+                } else {
+                    for cell in &mut self.cells[..record.used] {
+                        cell.c = ' ';
+                        cell.flags = 0;
+                    }
                 }
             } else {
-                for cell in &mut self.cells[..record.used] {
-                    cell.c = ' ';
-                    cell.flags = 0;
+                let mut pos = 0;
+                for run in record.runs.drain(..) {
+                    let start = usize::from(run.start);
+                    let end = usize::from(run.end);
+                    for cell in &mut self.cells[pos..start] {
+                        cell.c = ' ';
+                    }
+                    if run.style.is_some() {
+                        for cell in &mut self.cells[start..end] {
+                            *cell = Cell::default();
+                        }
+                    } else {
+                        for cell in &mut self.cells[start..end] {
+                            cell.c = ' ';
+                            cell.flags = 0;
+                        }
+                    }
+                    pos = end;
                 }
-            }
-            for run in record.runs.drain(..) {
-                for cell in &mut self.cells[usize::from(run.start)..usize::from(run.end)] {
-                    cell.flags = 0;
-                    cell.style = None;
+                for cell in &mut self.cells[pos..record.used] {
+                    cell.c = ' ';
                 }
             }
             record.text.clear();
@@ -111,7 +130,9 @@ impl Line {
         };
         let end = x + new.len();
         if x >= *used {
-            text.extend(std::iter::repeat_n(' ', x - *used));
+            if x > *used {
+                text.extend(std::iter::repeat_n(' ', x - *used));
+            }
             text.push_str(new);
         } else {
             if text.len() < end {
@@ -136,13 +157,23 @@ impl Line {
                     style: pen.style.clone(),
                 });
             }
-            for cell in cells.iter_mut() {
-                cell.flags = pen.flags;
-                cell.style.clone_from(&pen.style);
+            let flags = pen.flags;
+            if let Some(style) = &pen.style {
+                for (cell, &b) in cells.iter_mut().zip(bytes) {
+                    cell.c = char::from(b);
+                    cell.flags = flags;
+                    cell.style = Some(Rc::clone(style));
+                }
+            } else {
+                for (cell, &b) in cells.iter_mut().zip(bytes) {
+                    cell.c = char::from(b);
+                    cell.flags = flags;
+                }
             }
-        }
-        for (cell, &b) in cells.iter_mut().zip(bytes) {
-            cell.c = char::from(b);
+        } else {
+            for (cell, &b) in cells.iter_mut().zip(bytes) {
+                cell.c = char::from(b);
+            }
         }
         true
     }

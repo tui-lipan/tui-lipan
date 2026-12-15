@@ -559,3 +559,37 @@ fn rejoining_a_split_retains_only_the_surviving_suffix() {
         assert!(!grid.wrapped(i));
     }
 }
+
+#[test]
+fn cached_line_erase_clears_mixed_style_and_flag_runs() {
+    let mut grid = Grid::new(1, 16, 4);
+    // Start with a cached blank row, matching scroll_up's recycled lines.
+    grid.scroll_up(0, 1, 1, &Cell::default());
+    let plain = Cell::default();
+    let bold_only = Cell {
+        flags: CellAttrs::BOLD.bits(),
+        ..Cell::default()
+    };
+    let colored = Cell {
+        style: Some(Rc::new(Style {
+            fg: super::super::CellColor::Indexed(42),
+            ..Style::default()
+        })),
+        ..Cell::default()
+    };
+    assert!(grid.print_cached(0, 0, b"hi", &plain));
+    assert!(grid.print_cached(0, 2, b"BD", &bold_only));
+    assert!(grid.print_cached(0, 5, b"fg  ", &colored));
+    assert!(grid.print_cached(0, 9, b"   ", &plain));
+    let before = grid.line(0).to_vec();
+
+    grid.scroll_up(0, 1, 1, &Cell::default());
+    // Archived row preserves styled trailing spaces but trims plain trailing spaces.
+    assert_eq!(grid.history.back().unwrap().used, 9);
+    assert_eq!(
+        grid.row(grid.history_size() - 1).as_ref(),
+        before.as_slice()
+    );
+    // Recycled live row is fully cleared across flags-only, styled and unstyled spans.
+    assert!(grid.line(0).iter().all(|c| *c == Cell::default()));
+}

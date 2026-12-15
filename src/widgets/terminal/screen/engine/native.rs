@@ -243,6 +243,7 @@ struct State {
     titles: Vec<Option<String>>,
     bells: u64,
     styles: Vec<Rc<Style>>,
+    fg256: Option<Box<[Option<Rc<Style>>; 256]>>,
     sgr_cache: style::SgrCache,
     pens: pens::Pens,
     accents: Accents,
@@ -289,6 +290,7 @@ impl State {
             titles: Vec::new(),
             bells: 0,
             styles: Vec::new(),
+            fg256: None,
             sgr_cache: None,
             pens: Default::default(),
             accents: Default::default(),
@@ -402,8 +404,11 @@ impl NativeEngine {
     fn drive<O: EngineObserver>(&mut self, mut bytes: &[u8], observer: &mut O) -> GridStep {
         // Keep a partial synchronized frame out of snapshots. Bound the
         // buffer even for a child that never closes the update.
+        const START: &[u8] = b"\x1b[?2026h";
         const END: &[u8] = b"\x1b[?2026l";
         const LIMIT: usize = 2 * 1024 * 1024;
+        static SYNC_END: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+            std::sync::LazyLock::new(|| memchr::memmem::Finder::new(END));
         let mut d = Dispatch {
             state: &mut self.state,
             observer,
@@ -526,7 +531,7 @@ impl NativeEngine {
                     .and_then(|i| END.strip_prefix(&tail[i..]))
                     .filter(|remaining| input.starts_with(remaining))
                     .map(<[u8]>::len);
-                let end = split.or_else(|| memchr::memmem::find(input, END).map(|i| i + END.len()));
+                let end = split.or_else(|| SYNC_END.find(input).map(|i| i + END.len()));
                 let take = end.unwrap_or(input.len());
                 if end.is_none() && self.held.len() + take < LIMIT {
                     self.held.extend_from_slice(input);
@@ -551,6 +556,25 @@ impl NativeEngine {
                     self.parser.advance(&mut d, rest);
                 }
                 self.held.clear();
+                if !d.state.sync && !bytes.is_empty() {
+                    if self.parser.in_ground() {
+                        if let Some(after) = bytes.strip_prefix(START) {
+                            d.print_pending();
+                            d.state.dcs.cancel_pending();
+                            d.anchor();
+                            d.state.sync = true;
+                            self.held_ground = true;
+                            bytes = after;
+                        } else if bytes.len() >= 16 {
+                            continue 'runs;
+                        } else if bytes.len() <= parser::STASH && parser::partial(bytes) {
+                            self.parser.stash.extend_from_slice(bytes);
+                            break;
+                        }
+                    } else {
+                        bail = true;
+                    }
+                }
             }
             break;
         }

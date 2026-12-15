@@ -776,7 +776,11 @@ impl Grid {
         self.predictor = None;
         // Styled spaces must survive archiving.
         let styled = runs.last().map_or(0, |run| usize::from(run.end));
-        let text = &text[..text.trim_end_matches(' ').len().max(styled)];
+        let text = if styled >= text.len() {
+            text
+        } else {
+            &text[..styled + text[styled..].trim_end_matches(' ').len()]
+        };
         let patch = self
             .history
             .back_mut()
