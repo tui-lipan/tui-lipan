@@ -263,7 +263,7 @@ impl<C: Component> AppRunner<C> {
 
         self.update_mouse_pointer(terminal.backend_mut())?;
         let static_caret = self.preserved_caret_node();
-        self.terminal.update_cursor_with_static(
+        let style = self.terminal.update_cursor_color_and_resolve_style(
             terminal.backend_mut(),
             &self.core.tree,
             self.focus.focused,
@@ -271,6 +271,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.host_cursor_style(),
             &self.widgets.text_area_vim_state,
         )?;
+        terminal.backend_mut().set_cursor_style(style)?;
         #[cfg(feature = "terminal-core")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
@@ -560,7 +561,7 @@ impl<C: Component> AppRunner<C> {
         self.frame_rendered = true;
 
         let static_caret = self.preserved_caret_node();
-        self.terminal.update_cursor_with_static(
+        let style = self.terminal.update_cursor_color_and_resolve_style(
             terminal.backend_mut(),
             &self.core.tree,
             self.focus.focused,
@@ -568,6 +569,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.host_cursor_style(),
             &self.widgets.text_area_vim_state,
         )?;
+        terminal.backend_mut().set_cursor_style(style)?;
         #[cfg(test)]
         self.assert_frame_is_a_full_paint();
         self.set_presented_cursor(frame_area, caret);

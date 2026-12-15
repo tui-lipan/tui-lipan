@@ -284,6 +284,16 @@ impl Drop for HostFrame {
     }
 }
 
+// Cursor modes persist across frames. A dropped or failed transaction advances
+// the output epoch, so no mode staged by that transaction can suppress a retry.
+#[cfg(unix)]
+#[derive(Default)]
+struct CursorModes {
+    epoch: usize,
+    visible: Option<bool>,
+    style: Option<control::CursorStyle>,
+}
+
 pub(crate) struct HostBackend<W: io::Write> {
     writer: W,
     frame_state: std::rc::Rc<OutputState>,
@@ -293,6 +303,8 @@ pub(crate) struct HostBackend<W: io::Write> {
     /// Where the caret was last shown, once [`Self::parking_hidden_caret`] asked for it.
     parked_caret: Option<crate::render::layout::Position>,
     parks_hidden_caret: bool,
+    #[cfg(unix)]
+    cursor_modes: CursorModes,
     /// Cells with this background are written with the host's default background instead.
     default_background: Option<crate::render::style::Color>,
     #[cfg(test)]
@@ -338,6 +350,8 @@ impl<W: io::Write> HostBackend<W> {
             pending_title: None,
             parked_caret: None,
             parks_hidden_caret: false,
+            #[cfg(unix)]
+            cursor_modes: CursorModes::default(),
             default_background: None,
             #[cfg(test)]
             test_flush_action: 0,
@@ -394,6 +408,49 @@ impl<W: io::Write> HostBackend<W> {
         self.default_background != color.map(crate::render::common::to_cell_color)
     }
 
+    #[cfg(unix)]
+    fn cursor_modes(&mut self) -> &mut CursorModes {
+        let epoch = self.output_epoch();
+        if self.cursor_modes.epoch != epoch {
+            self.cursor_modes = CursorModes {
+                epoch,
+                ..Default::default()
+            };
+        }
+        &mut self.cursor_modes
+    }
+
+    fn set_cursor_visible(&mut self, visible: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            // Unmanaged writes (including terminal teardown) always restore
+            // the requested state and leave no assumptions for the next frame.
+            let active = self.frame_state.active.get();
+            let last = &mut self.cursor_modes().visible;
+            if active && *last == Some(visible) {
+                return Ok(());
+            }
+            *last = active.then_some(visible);
+        }
+        if visible {
+            control::queue(&mut self.writer, control::SHOW)
+        } else {
+            control::queue(&mut self.writer, control::HIDE)
+        }
+    }
+
+    pub(crate) fn set_cursor_style(&mut self, style: control::CursorStyle) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            let last = &mut self.cursor_modes().style;
+            if *last == Some(style) {
+                return Ok(());
+            }
+            *last = Some(style);
+        }
+        control::set_cursor_style(self, style)
+    }
+
     pub(crate) fn set_title(&mut self, title: &str) -> io::Result<()> {
         if self.title.as_deref() == Some(title) {
             return Ok(());
@@ -406,6 +463,10 @@ impl<W: io::Write> HostBackend<W> {
     pub(crate) fn invalidate_host_state(&mut self) {
         // Whatever ran in our place may have reported its own resume command.
         crate::program_resume::reporter::host_forgot();
+        #[cfg(unix)]
+        {
+            self.cursor_modes = CursorModes::default();
+        }
         self.title = None;
         self.pending_title = None;
         #[cfg(feature = "terminal-core-images")]
@@ -767,7 +828,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        control::queue(&mut self.writer, control::HIDE)?;
+        self.set_cursor_visible(false)?;
         if !self.parks_hidden_caret {
             return Ok(());
         }
@@ -778,7 +839,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        control::queue(&mut self.writer, control::SHOW)
+        self.set_cursor_visible(true)
     }
 
     fn get_cursor_position(&mut self) -> io::Result<crate::render::layout::Position> {
@@ -811,6 +872,11 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        // The runner flushes the closing sync marker even on draw failure.
+        // Keep a small frame in one write instead of waking the host mid-update.
+        if cfg!(unix) && self.frame_state.active.get() {
+            return Ok(());
+        }
         self.flush_frame()
     }
 

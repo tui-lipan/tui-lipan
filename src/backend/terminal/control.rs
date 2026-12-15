@@ -54,7 +54,7 @@ mod platform {
     }
 
     // DECSCUSR values in protocol order.
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, PartialEq, Eq)]
     pub(crate) enum CursorStyle {
         DefaultUserShape = 0,
         BlinkingBlock = 1,

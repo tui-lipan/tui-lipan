@@ -2876,6 +2876,18 @@ fn a_lost_output_frame_resends_unchanged_cells() {
         let before = terminal.backend().test_output().len();
         harness.runner.render_paint_only(&mut terminal).unwrap();
         let recovered = terminal.backend().test_output();
+        #[cfg(unix)]
+        {
+            let retry = String::from_utf8_lossy(&recovered[before..]);
+            assert!(
+                retry.contains("\x1b[?25l"),
+                "restore visibility on retry: {retry:?}"
+            );
+            assert!(
+                retry.contains(" q"),
+                "restore cursor style on retry: {retry:?}"
+            );
+        }
         assert!(String::from_utf8_lossy(&recovered[before..]).contains("stable"));
         harness.runner.render_paint_only(&mut terminal).unwrap();
         let stable = terminal.backend().test_output();
@@ -3407,7 +3419,9 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
                 continue;
             }
             trail_rows.extend(trailed);
-            let caret_hidden = sent.rfind("\x1b[?25l") > sent.rfind("\x1b[?25h");
+            let output = terminal.backend().test_output();
+            let stream = String::from_utf8_lossy(&output);
+            let caret_hidden = stream.rfind("\x1b[?25l") > stream.rfind("\x1b[?25h");
             match fill {
                 CursorTrailFill::Solid => {
                     // Never shown and hidden again: a terminal that renders partway through the
