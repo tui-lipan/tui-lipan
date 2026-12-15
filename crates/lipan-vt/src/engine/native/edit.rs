@@ -10,6 +10,26 @@ enum RowMotion {
     ScrollDown,
 }
 
+impl Cell {
+    // Erasing a colored line often keeps its existing background.
+    // Avoid cloning and dropping a reference to the same style per cell.
+    pub(super) fn fill_blanks(&self, cells: &mut [Cell]) {
+        if let Some(style) = &self.style {
+            for cell in cells {
+                cell.c = ' ';
+                cell.flags = 0;
+                if !cell.style.as_ref().is_some_and(|s| Rc::ptr_eq(s, style)) {
+                    cell.style = Some(Rc::clone(style));
+                }
+            }
+        } else {
+            for cell in cells {
+                *cell = Cell::default();
+            }
+        }
+    }
+}
+
 impl State {
     #[inline]
     fn damage(&mut self, y: usize, left: usize, right: usize) {
@@ -641,7 +661,7 @@ impl State {
             }
             erased_last
         } else {
-            row[start..end].fill(blank);
+            blank.fill_blanks(&mut row[start..end]);
             true
         };
         if clear_wrap && end == grid.cols {

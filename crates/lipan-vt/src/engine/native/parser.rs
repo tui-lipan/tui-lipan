@@ -1,7 +1,7 @@
 //! Bound vte's growable OSC buffer even when a child never ends the string.
-//! Route only known printable runs around vte. Keep fragmented sequences in vte.
+//! Route printable runs and complete controls around vte only in Ground.
 use super::{Dispatch, EngineObserver};
-use vte::Parser;
+use vte::{Parser, Perform};
 
 const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
 /// Longest escape sequence carried over to the next read.
@@ -225,8 +225,8 @@ impl BoundedParser {
     }
 
     // Start and finish in Ground. Deliver printable runs directly instead
-    // of dispatching one callback per scalar. Only complete styles, edits
-    // and cursor visibility commands can bypass vte here.
+    // of dispatching one callback per scalar. Bypass vte only for complete
+    // sequences that return the parser to Ground.
     pub(super) fn ingest_runs<'a>(
         &mut self,
         p: &mut Dispatch<'_, impl EngineObserver>,
@@ -321,10 +321,16 @@ impl BoundedParser {
                     }
                     continue;
                 }
-                // vte consumes all other complete sequences and returns to
-                // Ground. Synchronized output must return to the hold buffer.
-                if !p.edit_csi(&bytes[..len]) {
-                    self.vt.advance(p, &bytes[..len]);
+                // Short C0 and ESC sequences have already been validated
+                // by ground_step. Call the same handlers as vte directly.
+                match &bytes[..len] {
+                    [byte] => p.execute(*byte),
+                    [0x1b, final_byte] => p.esc_dispatch(&[], false, *final_byte),
+                    [0x1b, b' '..=b'/', final_byte] => {
+                        p.esc_dispatch(&bytes[1..2], false, *final_byte)
+                    }
+                    seq if p.edit_csi(seq) => {}
+                    seq => self.vt.advance(p, seq),
                 }
                 bytes = &bytes[len..];
                 if p.state.sync {

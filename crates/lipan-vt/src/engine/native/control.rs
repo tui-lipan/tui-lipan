@@ -122,19 +122,17 @@ impl State {
             // Mode 1049 always saves the active cursor and clears the alternate screen,
             // even when already on it (e.g. `CSI ? 47 h ... CSI ? 1049 h` or repeated `1049h`).
             self.save();
-            if alt {
-                self.clear(2);
-                self.step.grid_mutated = true;
-                self.damage.mark_full();
-                return;
+            if !alt {
+                // Both grids resize together. Reuse the alternate grid (no
+                // history), resetting its saved cursor and keyboard stack.
+                self.other.saved = SavedCursor::default();
+                self.other.keyboard.clear();
+                self.other.keys = 0;
+                self.copy_cursor_to_other();
+                self.swap();
+                self.alt_saved_primary = true;
             }
-            self.other = Screen::new(self.config, 0);
-            self.copy_cursor_to_other();
-            self.swap();
-            self.alt_saved_primary = true;
-            if self.screen.pen.bg() != CellColor::BACKGROUND {
-                self.clear(2);
-            }
+            self.clear(2);
             self.step.grid_mutated = true;
             self.damage.mark_full();
             return;

@@ -139,7 +139,7 @@ impl Line {
             record.text.clear();
             record.used = 0;
         } else {
-            self.cells.fill(blank.clone());
+            blank.fill_blanks(&mut self.cells);
             self.cached = (*blank == Cell::default()).then(Cached::default);
         }
         self.wrapped = false;

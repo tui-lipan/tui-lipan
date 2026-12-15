@@ -48,6 +48,22 @@ fn synchronized_output_and_alternate_screen_survive_host_timeout() {
 }
 
 #[test]
+fn reentering_the_alternate_screen_resets_saved_cursor_and_keyboard_stack() {
+    // Leave text, a saved cursor and two keyboard modes on the alternate screen.
+    let bytes = b"\x1b[?1049h\x1b[>1u\x1b[>3u\x1b[2;3H\x1b7\x1b(0q\x1b(B\x1b[?1049l\
+                  \x1b[?1049h\x1b[?u\x1b[<u\x1b[?u\x1b8\x1b[6n";
+    for chunk in [1, 17, bytes.len()] {
+        let mut term = Terminal::new(2, 8, 2);
+        let mut replies = Vec::new();
+        for part in bytes.chunks(chunk) {
+            term.feed_with(part, |reply| replies.extend_from_slice(reply));
+        }
+        assert_eq!(replies, b"\x1b[?0u\x1b[?0u\x1b[1;1R");
+        assert_eq!(term.text(), "\n");
+    }
+}
+
+#[test]
 fn clipboard_is_a_request_to_the_host() {
     let mut term = Terminal::new(0, 0, 0);
     term.feed(b"\x1b]52;c;aGVsbG8=\x07");
