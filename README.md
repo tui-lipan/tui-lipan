@@ -60,19 +60,29 @@ does not have to be a fight.
 
 ## Rendering performance
 
-Moving the selection in a 20-item terminal list took **9.79 µs** per rapid key
-on the native renderer, down from **38.38 µs** on v0.55.0. The same app sent
-**68% fewer bytes**. That comparison includes all framework changes since v0.55.0.
+The development build moved the selection in a 20-item list **3.92× faster**
+than v0.55.0 under rapid input (38.38 → 9.79 µs per key) and sent **68% fewer
+bytes**. This includes all framework changes since v0.55.0.
 
-In a separate eight-framework run, tui-lipan had the lowest median for rapid
-keys (9.87 µs). With 41–77 ms between keys, Vercel TUI led (56.18 µs vs
-84.55 µs). We timed the key write through the terminal output that completed
-the visible text. Screen refresh is outside the measurement.
+In a separate run, we compared eight frameworks in an 80 × 24 terminal.
+Rapid input sent the next key as soon as the screen text matched.
+Paced input waited 41–77 ms between keys. Lower is better in each column.
 
-See the [framework and renderer comparisons](docs/rendering/comparison.md)
-for all eight apps, twelve grid renderers and the measurements behind the
-tables. We tested the development build on Linux with a Ryzen 7 9700X on
-15 December 2026.
+| Framework | Rapid (µs/key) | Paced (µs/key) | Rapid bytes/key |
+| --- | ---: | ---: | ---: |
+| tui-lipan | **9.87** | 84.55 | 28.56 |
+| Vercel TUI | 10.88 | **56.18** | 37.09 |
+| iocraft | 41.83 | 128.55 | 68.09 |
+| Cursive | 1,082 | 17,224 | 20.41 |
+| OpenTUI Core (Bun) | 16,248 | 282.99 | 69.09 |
+| Textual | 16,401 | 1,400 | 2,915 |
+| Bubble Tea | 17,074 | 184.25 | **7.78** |
+| Ink (Node) | 33,485 | 488.71 | 403.00 |
+
+Medians on Linux, Ryzen 7 9700X, 15 December 2026. Timing includes each
+framework's frame cap and ends when the terminal receives the complete
+text update, before display refresh. See the [full comparison](docs/rendering/comparison.md)
+for versions, CPU and memory use, and separate tests of twelve grid renderers.
 
 ---
 
