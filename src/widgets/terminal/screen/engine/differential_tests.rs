@@ -787,8 +787,16 @@ fn every_engine_is_chunk_invariant() {
     // every byte cuts each escape sequence, which the next read completes.
     let escapes: &[u8] = b"one \x1b(0lqk\x1b(B two \x1b7\x1b[2;5Hx\x1b8 three \x1b=\x1b> \
         four \x1b[2 q\x1b[3 q five \x1bM\x1bD\x1bE six\r\n";
-    let scenarios: [Scenario<'_>; 6] = [
+    let scenarios: [Scenario<'_>; 7] = [
         ("escapes inside runs", (4, 40, 5), vec![Step::Write(escapes)]),
+        (
+            "synchronized frames with runs",
+            (4, 40, 5),
+            vec![Step::Write(
+                b"\x1b[?2026hframe one, the first line\r\nline two\x1b[?2026l\
+                \x1b[?2026h\x1b[Hframe two \x1b[1mbold\x1b[m tail\x1b[?2026l after",
+            )],
+        ),
         (
             "redundant ?1049l on the primary screen",
             (4, 24, 5),
