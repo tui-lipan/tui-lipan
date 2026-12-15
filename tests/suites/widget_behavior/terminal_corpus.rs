@@ -357,7 +357,8 @@ fn load_fixture(path: &Path) -> Fixture {
 }
 
 fn split_seeds(fixture: &Fixture, engine: &str) -> Vec<u64> {
-    let mut seeds = vec![1, 0x1234_5678, 0xdead_beef];
+    // Seed 38 splits the first é in utf8-split.vt. The following space must survive.
+    let mut seeds = vec![1, 38, 0x1234_5678, 0xdead_beef];
     for defect in &fixture.known_defects {
         for field in [
             &defect.engine,

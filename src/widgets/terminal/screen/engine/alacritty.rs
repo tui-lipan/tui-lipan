@@ -226,7 +226,22 @@ impl AlacrittyEngine {
         if bytes.is_empty() {
             return GridStep::default();
         }
-        self.with_ledger(|processor, ledger| processor.advance(ledger, bytes))
+        self.with_ledger(|processor, ledger| {
+            // vte 0.15 can skip the ASCII between two scalars if the first
+            // crosses a read and its four-byte lookahead cuts the second.
+            // Finish a possible split character without any lookahead.
+            let mut input = bytes;
+            for _ in 0..3 {
+                if !matches!(input.first(), Some(0x80..=0xbf)) {
+                    break;
+                }
+                processor.advance(ledger, &input[..1]);
+                input = &input[1..];
+            }
+            if !input.is_empty() {
+                processor.advance(ledger, input);
+            }
+        })
     }
 
     /// Drive the term through the scrollback ledger, returning what it saw.

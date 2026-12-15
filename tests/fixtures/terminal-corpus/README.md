@@ -20,8 +20,8 @@ These omissions cannot hide a changed non-default cell, style, link or wrap flag
 Chunk tests use seeded byte splits. An engine-scoped `[[known_defects]]` entry
 names one check, seed, text path and expected/actual substring pair. Additional
 `[[known_defects.differences]]` entries must match exact JSON path/value pairs.
-The harness rejects stale defects and any other difference. The VTE split-UTF-8
-lost-space defect includes its resulting cursor-column change.
+The harness rejects stale defects and any other difference. The UTF-8 split regression runs as a normal
+comparison, including the split before the space in `é é`.
 
 `scripts/capture-terminal-corpus` records the real-program fixtures in a neutral
 home, checks for personal data, and replaces host hardware details with fixed-width
