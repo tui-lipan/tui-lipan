@@ -22,7 +22,7 @@ impl Scratch {
                 if is_accent(c)
                     && let Some(base) = self.chars.last_mut()
                 {
-                    let composed = compose(*base, c, normalize);
+                    let composed = compose(*base, c, normalize, ignore_case);
                     if let Some(letter) = composed {
                         *base = letter;
                         if self.positions.is_empty() {
@@ -78,29 +78,36 @@ fn expansion(c: char, ignore_case: bool, normalize: bool) -> Option<&'static str
 
 // Common decomposed Latin and Greek forms. Unknown combinations remain
 // separate in accent-sensitive searches. This is intentionally not full NFC.
-fn compose(base: char, mark: char, normalize: bool) -> Option<char> {
-    if normalize {
-        return Some(base);
+fn compose(base: char, mark: char, normalize: bool, ignore_case: bool) -> Option<char> {
+    // The breve here distinguishes a separate letter even during smart
+    // accent folding. Handle it before ignoring decorative marks.
+    match (base, mark) {
+        ('и', '\u{306}') => return Some('й'),
+        ('И', '\u{306}') => return Some('Й'),
+        _ if normalize => return Some(base),
+        _ => {}
     }
-    if base == 'I' && mark == '\u{307}' {
+    if mark == '\u{307}' && (base == 'I' || (ignore_case && base == 'i')) {
         return Some('İ');
     }
+    // A lower combining class can put a dot below before the circumflex
+    // or breve in decomposed text, for example e + dot + circumflex = ệ.
     let (bases, letters) = match mark {
-        '\u{300}' => ("aeinouwyâêôăơư", "àèìǹòùẁỳầềồằờừ"),
+        '\u{300}' => ("aeinouwyâêôăơưü", "àèìǹòùẁỳầềồằờừǜ"),
         '\u{301}' => (
-            "acegiklmnoprsuwyzâêôăơưåæøαεηιουωϊϋ",
-            "áćéǵíḱĺḿńóṕŕśúẃýźấếốắớứǻǽǿάέήίόύώΐΰ",
+            "acegiklmnoprsuwyzâêôăơưåæøαεηιουωϊϋçü",
+            "áćéǵíḱĺḿńóṕŕśúẃýźấếốắớứǻǽǿάέήίόύώΐΰḉǘ",
         ),
-        '\u{302}' => ("aceghijosuwyz", "âĉêĝĥîĵôŝûŵŷẑ"),
+        '\u{302}' => ("aceghijosuwyzạẹọ", "âĉêĝĥîĵôŝûŵŷẑậệộ"),
         '\u{303}' => ("aeinouvyâêôăơư", "ãẽĩñõũṽỹẫễỗẵỡữ"),
-        '\u{304}' => ("aeiouyæäöü", "āēīōūȳǣǟȫǖ"),
-        '\u{306}' => ("aegiouи", "ăĕğĭŏŭй"),
+        '\u{304}' => ("aeiouyæäöüḷṛ", "āēīōūȳǣǟȫǖḹṝ"),
+        '\u{306}' => ("aegiouạ", "ăĕğĭŏŭặ"),
         '\u{307}' => ("abcdefghmnoprstwxyz", "ȧḃċḋėḟġḣṁṅȯṗṙṡṫẇẋẏż"),
         '\u{308}' => ("aehiotuwxyιυе", "äëḧïöẗüẅẍÿϊϋё"),
         '\u{309}' => ("aeiouyâêôăơư", "ảẻỉỏủỷẩểổẳởử"),
         '\u{30a}' => ("auwy", "åůẘẙ"),
         '\u{30b}' => ("ou", "őű"),
-        '\u{30c}' => ("acdeghijklnorstuz", "ǎčďěǧȟǐǰǩľňǒřšťǔž"),
+        '\u{30c}' => ("acdeghijklnorstuzü", "ǎčďěǧȟǐǰǩľňǒřšťǔžǚ"),
         '\u{31b}' => ("ou", "ơư"),
         '\u{323}' => ("abdehiklmnorstuvwyzâêôăơư", "ạḅḍẹḥịḳḷṃṇọṛṣṭụṿẉỵẓậệộặợự"),
         '\u{326}' => ("st", "șț"),
@@ -124,6 +131,9 @@ fn compose(base: char, mark: char, normalize: bool) -> Option<char> {
 
 fn fold(c: char) -> char {
     match c {
+        // Use the same scalar for İ and folded i + dot. Taking just the
+        // first result of to_lowercase would silently drop the dot.
+        'İ' => 'İ',
         'ς' => 'σ',
         'ſ' => 's',
         c if c.is_ascii() => c.to_ascii_lowercase(),
@@ -153,7 +163,7 @@ pub(super) fn strip_accent(c: char) -> char {
         'ḟ' => 'f',
         'ĝ' | 'ğ' | 'ġ' | 'ģ' | 'ǧ' | 'ǵ' | 'ḡ' => 'g',
         'ĥ' | 'ħ' | 'ȟ' | 'ḣ' | 'ḥ' | 'ḧ' | 'ḩ' | 'ḫ' => 'h',
-        'i' | 'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ȉ' | 'ȋ' | 'ỉ' | 'ị' => {
+        'İ' | 'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ȉ' | 'ȋ' | 'ỉ' | 'ị' => {
             'i'
         }
         'ĵ' | 'ǰ' => 'j',
@@ -205,6 +215,10 @@ mod tests {
                 ("e\u{301}cole", "École", &[0, 1, 2, 3, 4]),
                 ("żółć", "Z\u{307}O\u{301}ŁC\u{301}", &[0, 2, 4, 5]),
                 ("άλφα", "Α\u{301}ΛΦΑ", &[0, 2, 3, 4]),
+                ("йод", "И\u{306}од", &[0, 2, 3]),
+                ("İzmir", "I\u{307}zmir", &[0, 2, 3, 4, 5]),
+                ("Việt", "Vie\u{323}\u{302}t", &[0, 1, 2, 5]),
+                ("ặ", "A\u{323}\u{306}", &[0]),
             ] {
                 let mut m = Matcher::new(query, MatchMode::Exact, CaseMatching::Ignore, norm);
                 assert!(m.indices(field, &mut hits).is_some(), "{field}");
@@ -214,6 +228,28 @@ mod tests {
             assert!(m.indices("ecole", &mut hits).is_none());
             assert!(m.indices("e\u{300}cole", &mut hits).is_none());
         }
+    }
+
+    #[test]
+    fn case_folding_preserves_explicit_dots_and_cyrillic_breves() {
+        let mut hits = vec![];
+        for (query, field, norm) in [
+            ("İ", "I", Normalization::Smart),
+            ("i", "İ", Normalization::Never),
+            ("и", "И\u{306}", Normalization::Smart),
+            ("й", "И", Normalization::Smart),
+        ] {
+            let mut m = Matcher::new(query, MatchMode::Exact, CaseMatching::Ignore, norm);
+            assert!(m.indices(field, &mut hits).is_none(), "{query} in {field}");
+        }
+        let mut m = Matcher::new(
+            "i",
+            MatchMode::Exact,
+            CaseMatching::Ignore,
+            Normalization::Smart,
+        );
+        assert!(m.indices("İ", &mut hits).is_some());
+        assert!(m.indices("I\u{307}", &mut hits).is_some());
     }
 
     #[test]

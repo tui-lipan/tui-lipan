@@ -32,11 +32,18 @@ pub(super) fn find<T: Unit>(
             && field[mismatch].folded(ignore_case) == needle[mismatch + 1]
             && field[mismatch + 1].folded(ignore_case) == needle[mismatch]
             && equals(&field[mismatch + 2..], &needle[mismatch + 2..]);
-        let width = if replacement || swap {
-            len
+        let (start, width) = if replacement
+            && field[mismatch].into().is_whitespace()
+            && (mismatch == 0 || mismatch + 1 == len)
+        {
+            // Dropping an extra query letter at a word edge is just as
+            // accurate as substituting the space and keeps it unhighlighted.
+            (start + usize::from(mismatch == 0), len - 1)
+        } else if replacement || swap {
+            (start, len)
         } else if equals(&field[mismatch..], &needle[mismatch + 1..]) {
             // The query has an extra letter.
-            len - 1
+            (start, len - 1)
         } else {
             continue;
         };
@@ -73,6 +80,18 @@ mod tests {
         let mut matcher = fuzzy("serach").typo_tolerance(true);
         assert!(matcher.indices("猫 search", &mut hits).is_some());
         assert_eq!(hits, [2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn extra_letters_at_word_edges_do_not_highlight_adjacent_spaces() {
+        let mut hits = vec![];
+        for query in ["xsearch", "searchx"] {
+            let mut matcher = fuzzy(query).typo_tolerance(true);
+            for text in ["foo Search bar", "foo\u{2003}Search\tbar"] {
+                assert!(matcher.indices(text, &mut hits).is_some());
+                assert_eq!(hits, [4, 5, 6, 7, 8, 9], "{query} in {text}");
+            }
+        }
     }
 
     #[test]
