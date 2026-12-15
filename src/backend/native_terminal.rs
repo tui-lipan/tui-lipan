@@ -1053,10 +1053,9 @@ impl TerminalGuard {
         #[cfg(not(feature = "image"))]
         let colors = query_colors.then(crate::style::query_host_colors).flatten();
 
-        // Both the keyboard-enhancement probe above and the image graphics query
-        // send a `CSI c` sentinel. The keyboard probe consumes its reply unless it
-        // arrives after timeout; the image probe may leave one unread. Drain either
-        // case before the event loop starts.
+        // Every startup probe ends with an ordering sentinel (`CSI c` or `CSI 5 n`) and records
+        // when it timed out without consuming it. Drain any already-queued reply bytes immediately,
+        // waiting the grace window only if a probe left a reply outstanding.
         drain_pending_terminal_responses();
 
         let terminal = if policy.uses_alternate_screen {
