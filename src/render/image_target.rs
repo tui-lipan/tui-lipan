@@ -102,6 +102,14 @@ impl TerminalTarget {
         self.link.scene.borrow().is_some()
     }
 
+    pub(crate) fn has_placements(&self) -> bool {
+        self.link
+            .scene
+            .borrow()
+            .as_ref()
+            .is_some_and(DesiredScene::has_placements)
+    }
+
     /// The scene of the paint that just ended, once.
     pub(crate) fn take_scene(&self) -> Option<DesiredScene> {
         self.link.scene.take()

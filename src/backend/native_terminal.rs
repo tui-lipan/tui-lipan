@@ -839,6 +839,14 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     #[cfg(feature = "terminal-core-images")]
+    fn can_scroll_text(&self) -> bool {
+        self.pending_scene.is_none()
+            && !self.graphics_scene.has_placements()
+            && !self.images.has_placements()
+            && !self.composed_scene.needs_preparation()
+    }
+
+    #[cfg(feature = "terminal-core-images")]
     fn has_pending_graphics(&self) -> bool {
         self.images.has_scene()
     }
