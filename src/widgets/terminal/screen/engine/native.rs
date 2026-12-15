@@ -155,6 +155,18 @@ impl SavedCursor {
         // A backtab can leave the pending advance away from the margin.
         self.wrapped && (self.cols == cols || self.x + 1 >= cols)
     }
+
+    /// Clamp to a resized grid as xterm and Alacritty do. Keeping
+    /// coordinates outside the grid would make DECRC depend on resize history.
+    fn fit(&mut self, rows: usize, cols: usize) {
+        if self.cols == 0 {
+            return;
+        }
+        self.wrapped = self.pending_wrap(cols);
+        self.x = self.x.min(cols - 1);
+        self.y = self.y.min(rows - 1);
+        self.cols = cols;
+    }
 }
 
 struct Screen {
@@ -178,6 +190,18 @@ impl Screen {
             charsets: [false; 4],
             charset: 0,
         }
+    }
+
+    fn save(&mut self) {
+        self.saved = SavedCursor {
+            x: self.grid.x,
+            y: self.grid.y,
+            cols: self.grid.cols,
+            wrapped: self.grid.pending_wrap,
+            pen: self.pen.clone(),
+            charset: self.charset,
+            charsets: self.charsets,
+        };
     }
 }
 
@@ -729,9 +753,17 @@ impl TerminalEngine for NativeEngine {
         };
         let out = primary.grid.resize(&request, false);
         alt.grid.resize(&request, true);
-        let width = usize::from(request.cols);
-        s.tabs.truncate(width);
-        s.tabs.extend((s.tabs.len()..width).map(|i| i % 8 == 0));
+        let (rows, cols) = (usize::from(request.rows), usize::from(request.cols));
+        if s.alt_saved_primary {
+            // DECSET 1049 saved the hidden primary cursor, which only a
+            // resize can move. Keep the saved cursor on the reflowed text.
+            primary.save();
+        } else {
+            primary.saved.fit(rows, cols);
+        }
+        alt.saved.fit(rows, cols);
+        s.tabs.truncate(cols);
+        s.tabs.extend((s.tabs.len()..cols).map(|i| i % 8 == 0));
         s.config.rows = request.rows;
         s.config.cols = request.cols;
         s.top = 0;
@@ -756,9 +788,6 @@ impl TerminalEngine for NativeEngine {
     }
     fn modes(&self) -> ModeFlags {
         self.state.modes()
-    }
-    fn replay_needs_alt_clear(&self) -> bool {
-        self.state.alt() && self.state.other.pen.bg() != CellColor::BACKGROUND
     }
     fn replay_grapheme_modes(&self) -> Option<(bool, bool)> {
         Some((
@@ -819,6 +848,7 @@ impl TerminalEngine for NativeEngine {
                 pen: saved.pen.cursor_pen(),
                 pending_wrap: saved.pending_wrap(s.screen.grid.cols),
             }),
+            alt_keeps_saved: s.alt() && !s.alt_saved_primary,
             pending_wrap: s.screen.grid.pending_wrap,
             insert: s.insert,
             newline: s.newline,

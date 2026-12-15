@@ -222,6 +222,13 @@ mode, alternate buffers, scrolling margins and grapheme widths.
   column also varies across hosts. Both independent probes stay on that
   row. Native currently advances like Alacritty. Test the next cursor
   motion and recorded applications before revising this choice.
+- Overwriting the last cell of a soft-wrapped row detaches it from the
+  next row in Native and Alacritty, so a later widening keeps the rows
+  apart. Ghostty keeps the wrap and joins them. Only a new autowrap
+  joins the rows in Native. After a margin write, Alacritty also keeps
+  the pending wrap through an origin-mode reset that homes the cursor in
+  Ghostty and Native. The two quirks together can make both references
+  agree on a wrap flag that Native clears.
 
 The [DEC saved cursor](https://vt100.net/docs/vt510-rm/DECSC.html) and
 [cursor restore](https://vt100.net/docs/vt510-rm/DECRC.html) can have
