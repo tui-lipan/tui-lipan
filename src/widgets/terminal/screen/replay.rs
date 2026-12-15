@@ -1086,11 +1086,11 @@ pub(super) fn write_protection(writer: &mut impl Write, protected: bool) -> io::
 // Distinct log lines often have identical style sequences. Reuse the
 // escape at each run position for this repaint only, checking the full
 // pen on every hit. No references into history survive a repaint.
-#[cfg(feature = "terminal-rust")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[derive(Default)]
 pub(super) struct SgrCache(Vec<(ReplayStyle, String)>);
 
-#[cfg(feature = "terminal-rust")]
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 impl SgrCache {
     fn sgr(&mut self, index: usize, style: ReplayStyle) -> Option<&str> {
         if style == ReplayStyle::default() {

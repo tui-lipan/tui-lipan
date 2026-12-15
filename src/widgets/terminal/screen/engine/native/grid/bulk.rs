@@ -813,6 +813,13 @@ impl Grid {
         };
         self.predictor = None;
         let evict = (self.history.len() + count).saturating_sub(self.limit);
+        // The copies fit exactly when the preceding row was in the
+        // known prefix. Otherwise evictions only shorten that prefix.
+        if self.prefix.len == self.history.len() {
+            self.prefix.len += count - evict;
+        } else {
+            self.prefix.len = self.prefix.len.saturating_sub(evict);
+        }
         self.history.drain(..evict);
         if self.history.len() + count > self.history.capacity() {
             let additional = count
@@ -1051,11 +1058,13 @@ mod tests {
             for part in bytes.as_bytes().chunks(read) {
                 s.process_bytes(part);
             }
+            let original = s.text_lines(0, 23);
+            s.resize(3, 10);
             (
                 s.export_replay_bytes(),
                 s.scrollback_lineage(),
                 s.scrollback_offset(),
-                s.text_lines(0, 23),
+                original,
             )
         };
         let single = run(1);
