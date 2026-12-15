@@ -97,20 +97,20 @@ impl RowDamagePlan {
     /// Joining is transitive, so damage spread evenly down the frame could otherwise grow into one
     /// band nearly as tall as the frame. The bands are held to the same half-frame budget the
     /// planner applies to damaged rows: past it, every damaged row is its own band again.
-    pub(crate) fn bands(&self, frame_height: u16) -> Vec<std::ops::Range<u16>> {
-        let mut bands: Vec<std::ops::Range<u16>> = Vec::new();
-        for &row in &self.rows {
-            match bands.last_mut() {
-                Some(band) if row >= band.end && row - band.end <= BAND_GAP => band.end = row + 1,
-                _ => bands.push(row..row + 1),
-            }
-        }
-        let painted: usize = bands.iter().map(ExactSizeIterator::len).sum();
-        let budget = (usize::from(frame_height) / 2).max(self.rows.len());
-        if painted > budget {
-            return self.rows.iter().map(|&row| row..row + 1).collect();
-        }
-        bands
+    pub(crate) fn bands(&self, frame_height: u16) -> impl Iterator<Item = std::ops::Range<u16>> {
+        // The rows are sorted and unique. Only gaps small enough to join
+        // count against the budget for extra rows.
+        let spare = (usize::from(frame_height) / 2).saturating_sub(self.rows.len());
+        let extra: usize = self
+            .rows
+            .windows(2)
+            .map(|pair| pair[1] - pair[0] - 1)
+            .filter(|&gap| gap <= BAND_GAP)
+            .map(usize::from)
+            .sum();
+        self.rows
+            .chunk_by(move |a, b| extra <= spare && b - a <= BAND_GAP + 1)
+            .map(|band| band[0]..band[band.len() - 1] + 1)
     }
 }
 
@@ -150,7 +150,7 @@ where
     /// That includes the caret's row, so a caret inside an overlay always takes the full paint.
     fn validate_rows_beside_overlays(
         &self,
-        rows: &[u16],
+        plan: &RowDamagePlan,
         frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
         let tree = &self.core.tree;
@@ -159,9 +159,16 @@ where
         }
         let spans = crate::render::tree::overlay_row_spans(tree)
             .ok_or(DamageRejection::CompositeSurface)?;
-        let covered = rows.iter().any(|&row| {
-            let row = i32::from(row) - i32::from(frame_area.y);
-            spans.iter().any(|span| span.contains(&row))
+        // Joined bands paint the gaps too. Checking only the original
+        // damage could allow a base-tree paint to erase a notice in a gap.
+        let bands = plan.bands(frame_area.height);
+        let areas = plan.areas.iter().map(|area| area.top()..area.bottom());
+        let covered = bands.chain(areas).any(|range| {
+            let start = i32::from(range.start) - i32::from(frame_area.y);
+            let end = i32::from(range.end) - i32::from(frame_area.y);
+            spans
+                .iter()
+                .any(|span| start < span.end && span.start < end)
         });
         if covered {
             return Err(DamageRejection::CompositeSurface);
@@ -455,14 +462,13 @@ where
         {
             return Err(DamageRejection::DenseDamage);
         }
-        let mut touched = rows.clone();
-        touched.extend(areas.iter().flat_map(|area| area.top()..area.bottom()));
-        self.validate_rows_beside_overlays(&touched, frame_area)?;
-        Ok(RowDamagePlan {
+        let plan = RowDamagePlan {
             rows,
             areas,
             keeps_caret,
-        })
+        };
+        self.validate_rows_beside_overlays(&plan, frame_area)?;
+        Ok(plan)
     }
 
     /// Bring damaged areas into the frame and into as few tree walks as they reasonably fit.
