@@ -5,9 +5,11 @@
 //! space is shared across rows. Hit positions index the original text's chars.
 
 mod fuzzy;
+mod index;
 mod typo;
 mod unicode;
 
+pub use index::{PreparedText, SearchIndex, SearchMatch};
 use unicode::{Scratch, strip_accent};
 
 /// Case sensitivity of search terms.
@@ -233,10 +235,21 @@ impl Term {
 /// A compiled query with reusable scratch space for scoring many fields.
 pub struct Matcher {
     terms: Vec<Term>,
+    required: u64,
     scratch: Scratch,
 }
 
 impl Matcher {
+    /// Compile a fuzzy query with smart case matching and accent folding.
+    pub fn fuzzy(query: &str) -> Self {
+        Self::new(
+            query,
+            MatchMode::Fuzzy,
+            CaseMatching::Smart,
+            Normalization::Smart,
+        )
+    }
+
     /// Compile space-separated terms using the same mode for every term.
     pub fn new(query: &str, mode: MatchMode, case: CaseMatching, norm: Normalization) -> Self {
         Self::compile(query, Some(mode), case, norm)
@@ -269,6 +282,7 @@ impl Matcher {
             start = end + 1;
         }
         Self {
+            required: index::required(&terms),
             terms,
             scratch: Scratch::default(),
         }
@@ -288,6 +302,7 @@ impl Matcher {
                 && !term.negative
                 && typo::LENGTHS.contains(&term.chars.len());
         }
+        self.required = index::required(&self.terms);
         self
     }
 
@@ -343,7 +358,7 @@ impl Matcher {
 
 /// Whether sorted unique hits form a run of at least two characters.
 pub fn contiguous(hits: &[u32]) -> bool {
-    hits.len() >= 2 && hits[hits.len() - 1] - hits[0] == hits.len() as u32 - 1
+    hits.len() >= 2 && hits[hits.len() - 1].checked_sub(hits[0]) == Some(hits.len() as u32 - 1)
 }
 
 #[cfg(test)]
