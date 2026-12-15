@@ -602,12 +602,14 @@ pub(super) trait TerminalEngine: Sized {
         super::push_plain_line_text(&self.row(absolute), out);
     }
     /// Fill an empty buffer with a hard-ended, unstyled history row whose
-    /// text can be written verbatim to a VT stream. Other rows need cells.
+    /// text and clustering transitions can be written verbatim to a VT stream.
+    /// Update the clustering mode only on success. Other rows need cells.
     fn plain_replay_row<'a>(
         &'a self,
         _absolute: usize,
         _out: &mut String,
         _cache: &mut TextCache<'a>,
+        _clustered: &mut Option<bool>,
     ) -> bool {
         false
     }

@@ -72,9 +72,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             plain.clear();
             // In cluster mode even an unmarked Unicode glyph can
             // require a mode switch after the preceding cell.
-            if engine.plain_replay_row(absolute, &mut plain, &mut cache)
-                && (clustered != Some(true) || plain.is_ascii())
-            {
+            if engine.plain_replay_row(absolute, &mut plain, &mut cache, &mut clustered) {
                 plain.push_str("\r\n");
                 writer.write_all(plain.as_bytes())?;
                 continue;
@@ -158,17 +156,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 next_style.write_sgr(writer)?;
                 style = next_style;
             }
-            if modes.is_some()
-                && (!cell.zerowidth().is_empty()
-                    || matches!(cell.ch(), '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}')
-                    || (clustered == Some(true)
-                        && !cell.ch().is_ascii()
-                        // Standalone glyphs have the same width in either mode.
-                        // A spacer would hide the actual preceding cluster.
-                        && !cells[..col].last().is_some_and(|prev|
-                            !prev.attrs().intersects(CellAttrs::SPACERS)
-                            && super::engine::simple_grapheme_break(prev, cell.ch()))))
-            {
+            if modes.is_some() && check_clustering(cell, cells[..col].last(), clustered) {
                 let needed = needs_clustering(cell);
                 if Some(needed) != clustered {
                     write_dec_mode(writer, 2027, needed)?;
@@ -261,10 +249,26 @@ fn write_tabs<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::Re
     writer.write_all(b"\x1b[H")
 }
 
+pub(super) fn check_clustering<C: CellRead>(
+    cell: &C,
+    previous: Option<&C>,
+    clustered: Option<bool>,
+) -> bool {
+    !cell.zerowidth().is_empty()
+        || matches!(cell.ch(), '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}')
+        || (clustered == Some(true)
+                        && !cell.ch().is_ascii()
+                        // Standalone glyphs have the same width in either mode.
+                        // A spacer would hide the actual preceding cluster.
+                        && !previous.is_some_and(|prev|
+                            !prev.attrs().intersects(CellAttrs::SPACERS)
+                            && super::engine::simple_grapheme_break(prev, cell.ch())))
+}
+
 /// Use scalar mode for separate cells even when a neighboring glyph could
 /// join them. A width change (VS15/VS16 or a regional indicator) or a
 /// nonzero-width suffix (flags, modifiers and ZWJ emoji) requires mode 2027.
-fn needs_clustering(cell: &impl CellRead) -> bool {
+pub(super) fn needs_clustering(cell: &impl CellRead) -> bool {
     let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
     wide != (cell.ch().width() == Some(2))
         || cell
@@ -989,6 +993,25 @@ mod tests {
         let after = restored.render_snapshot();
         assert_eq!(before.color_lines, after.color_lines);
         assert_eq!(before.cursor_col, after.cursor_col);
+
+        // A shorter screen archives the first three rows. Compare the
+        // actual wire through the final marker with the same cells live.
+        let repaint = |height| {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, height, 40, 8);
+            s.process_bytes(
+                concat!(
+                    "\x1b[?2027h👩🏿‍🦯 😀 👨🏽‍🍳\r\n",
+                    "🇵🇱文e\u{301}👩🏽‍🚀\r\n",
+                    "🧑‍🚀 👩🏿‍\x1b[?2027l😀\r\n",
+                    "END"
+                )
+                .as_bytes(),
+            );
+            let mut bytes = s.export_replay_bytes();
+            bytes.truncate(bytes.windows(3).position(|w| w == b"END").unwrap());
+            bytes
+        };
+        assert_eq!(repaint(1), repaint(4));
     }
 
     #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
