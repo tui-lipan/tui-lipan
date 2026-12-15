@@ -518,3 +518,27 @@ fn archived_graphemes_survive_rollover_resize_and_mixed_styles() {
         }
     }
 }
+
+#[test]
+fn rejoining_a_split_retains_only_the_surviving_suffix() {
+    let mut grid = Grid::new(1, 8, 5);
+    for text in ["discard", "àbcdefg", "éå", "ab cd ef", "üéßğxyz"] {
+        let line = grid.line_mut(0);
+        for (cell, ch) in line.iter_mut().zip(text.chars()) {
+            cell.c = ch;
+        }
+        grid.scroll_up(0, 1, 1, &Cell::default());
+    }
+    let outcome = resize(&mut grid, 4, &[]);
+    assert_eq!(outcome.evicted, 4);
+    assert_eq!(grid.history_size(), 5);
+    assert!(grid.wrapped(1));
+    assert!(grid.wrapped(3));
+    resize(&mut grid, 8, &[]);
+    assert_eq!(grid.history_size(), 3);
+    for (i, expected) in ["éå", "ab cd ef", "üéßğxyz"].iter().enumerate() {
+        let text: String = grid.row(i).iter().map(|cell| cell.c).collect();
+        assert_eq!(text.trim_end(), *expected);
+        assert!(!grid.wrapped(i));
+    }
+}
