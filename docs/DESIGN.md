@@ -327,6 +327,14 @@ after releasing the provider borrow. For a deferred write the provider keeps the
 that request until the host replies or the browser promise settles. A secondary PRIMARY write
 has no callback when the same selection also goes to the regular clipboard.
 
+### Web runtime wakeups
+
+Each `WebTerminal` registers its browser task's waker with the runner's command wake signal.
+Component dispatch and command replies wake the same task. It drains queued messages through
+`TestBackend::pump` and presents a dirty frame using the same previous frame as page input.
+The task holds a weak reference to its terminal. Dropping the terminal disconnects the wake
+hook and schedules the task's final poll so late replies cannot update the page.
+
 ### Hosted runtime state
 
 Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,
