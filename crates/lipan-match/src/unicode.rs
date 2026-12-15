@@ -1,8 +1,131 @@
-//! One-to-one folds keep a character's position stable for highlighting.
+//! Fold query and candidate text alike. Record the original scalar positions
+//! only when composition, ignored marks or expansions change the offsets.
 
-pub(super) fn fold(c: char) -> char {
+use super::Term;
+
+#[derive(Debug, Default)]
+pub(super) struct Scratch {
+    pub(super) chars: Vec<char>,
+    pub(super) positions: Vec<u32>,
+}
+
+impl Scratch {
+    pub(super) fn prepare(&mut self, field: &str, term: &Term) {
+        self.fold(field, term.ignore_case, term.normalize);
+    }
+
+    pub(super) fn fold(&mut self, field: &str, ignore_case: bool, normalize: bool) {
+        self.chars.clear();
+        self.positions.clear();
+        for (i, mut c) in field.chars().enumerate() {
+            if !c.is_ascii() {
+                if is_accent(c)
+                    && let Some(base) = self.chars.last_mut()
+                {
+                    let composed = compose(*base, c, normalize);
+                    if let Some(letter) = composed {
+                        *base = letter;
+                        if self.positions.is_empty() {
+                            self.positions.extend(0..i as u32);
+                        }
+                        continue;
+                    }
+                }
+                if let Some(expanded) = expansion(c, ignore_case, normalize) {
+                    if self.positions.is_empty() {
+                        self.positions.extend(0..i as u32);
+                    }
+                    self.chars.extend(expanded.chars());
+                    self.positions
+                        .extend(std::iter::repeat_n(i as u32, expanded.len()));
+                    continue;
+                }
+                if normalize {
+                    c = strip_accent(c);
+                }
+            }
+            if !self.positions.is_empty() {
+                self.positions.push(i as u32);
+            }
+            self.chars.push(if ignore_case { fold(c) } else { c });
+        }
+    }
+
+    pub(super) fn remap(&self, hits: &mut [u32]) {
+        if !self.positions.is_empty() {
+            for i in hits {
+                *i = self.positions[*i as usize];
+            }
+        }
+    }
+}
+
+// Expansions here are ASCII: one output position per byte.
+fn expansion(c: char, ignore_case: bool, normalize: bool) -> Option<&'static str> {
+    match c {
+        'ß' | 'ẞ' if ignore_case => Some("ss"),
+        'æ' | 'Æ' if normalize => Some(if ignore_case || c == 'æ' { "ae" } else { "AE" }),
+        'œ' | 'Œ' if normalize => Some(if ignore_case || c == 'œ' { "oe" } else { "OE" }),
+        'ﬀ' if ignore_case => Some("ff"),
+        'ﬁ' if ignore_case => Some("fi"),
+        'ﬂ' if ignore_case => Some("fl"),
+        'ﬃ' if ignore_case => Some("ffi"),
+        'ﬄ' if ignore_case => Some("ffl"),
+        'ﬅ' | 'ﬆ' if ignore_case => Some("st"),
+        _ => None,
+    }
+}
+
+// Common decomposed Latin and Greek forms. Unknown combinations remain
+// separate in accent-sensitive searches. This is intentionally not full NFC.
+fn compose(base: char, mark: char, normalize: bool) -> Option<char> {
+    if normalize {
+        return Some(base);
+    }
+    if base == 'I' && mark == '\u{307}' {
+        return Some('İ');
+    }
+    let (bases, letters) = match mark {
+        '\u{300}' => ("aeinouwyâêôăơư", "àèìǹòùẁỳầềồằờừ"),
+        '\u{301}' => (
+            "acegiklmnoprsuwyzâêôăơưåæøαεηιουωϊϋ",
+            "áćéǵíḱĺḿńóṕŕśúẃýźấếốắớứǻǽǿάέήίόύώΐΰ",
+        ),
+        '\u{302}' => ("aceghijosuwyz", "âĉêĝĥîĵôŝûŵŷẑ"),
+        '\u{303}' => ("aeinouvyâêôăơư", "ãẽĩñõũṽỹẫễỗẵỡữ"),
+        '\u{304}' => ("aeiouyæäöü", "āēīōūȳǣǟȫǖ"),
+        '\u{306}' => ("aegiouи", "ăĕğĭŏŭй"),
+        '\u{307}' => ("abcdefghmnoprstwxyz", "ȧḃċḋėḟġḣṁṅȯṗṙṡṫẇẋẏż"),
+        '\u{308}' => ("aehiotuwxyιυе", "äëḧïöẗüẅẍÿϊϋё"),
+        '\u{309}' => ("aeiouyâêôăơư", "ảẻỉỏủỷẩểổẳởử"),
+        '\u{30a}' => ("auwy", "åůẘẙ"),
+        '\u{30b}' => ("ou", "őű"),
+        '\u{30c}' => ("acdeghijklnorstuz", "ǎčďěǧȟǐǰǩľňǒřšťǔž"),
+        '\u{31b}' => ("ou", "ơư"),
+        '\u{323}' => ("abdehiklmnorstuvwyzâêôăơư", "ạḅḍẹḥịḳḷṃṇọṛṣṭụṿẉỵẓậệộặợự"),
+        '\u{326}' => ("st", "șț"),
+        '\u{327}' => ("cdeghklnrst", "çḑȩģḩķļņŗşţ"),
+        '\u{328}' => ("aeiou", "ąęįǫų"),
+        _ => return None,
+    };
+    let lower = fold(base);
+    let (_, composed) = bases
+        .chars()
+        .zip(letters.chars())
+        .find(|&(c, _)| c == lower)?;
+    if base.is_uppercase() {
+        let mut upper = composed.to_uppercase();
+        let c = upper.next()?;
+        upper.next().is_none().then_some(c)
+    } else {
+        Some(composed)
+    }
+}
+
+fn fold(c: char) -> char {
     match c {
         'ς' => 'σ',
+        'ſ' => 's',
         c if c.is_ascii() => c.to_ascii_lowercase(),
         _ => c.to_lowercase().next().unwrap_or(c),
     }
@@ -12,10 +135,9 @@ pub(super) fn is_accent(c: char) -> bool {
     matches!(c, '\u{0300}'..='\u{036f}')
 }
 
-// Smart search folds common Latin diacritics and strokes. Keep other
-// scripts and ligatures intact, and preserve case for case-sensitive terms.
+// Preserve case while folding common Latin strokes, Greek tones and accents.
 pub(super) fn strip_accent(c: char) -> char {
-    if !matches!(c, '\u{c0}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}') {
+    if !matches!(c, '\u{c0}'..='\u{24f}' | '\u{386}'..='\u{4ff}' | '\u{1e00}'..='\u{1eff}') {
         return c;
     }
     let base = match fold(c) {
@@ -31,7 +153,7 @@ pub(super) fn strip_accent(c: char) -> char {
         'ḟ' => 'f',
         'ĝ' | 'ğ' | 'ġ' | 'ģ' | 'ǧ' | 'ǵ' | 'ḡ' => 'g',
         'ĥ' | 'ħ' | 'ȟ' | 'ḣ' | 'ḥ' | 'ḧ' | 'ḩ' | 'ḫ' => 'h',
-        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ȉ' | 'ȋ' | 'ỉ' | 'ị' => {
+        'i' | 'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ȉ' | 'ȋ' | 'ỉ' | 'ị' => {
             'i'
         }
         'ĵ' | 'ǰ' => 'j',
@@ -44,7 +166,7 @@ pub(super) fn strip_accent(c: char) -> char {
         | 'ở' | 'ỡ' | 'ợ' => 'o',
         'ṕ' | 'ṗ' => 'p',
         'ŕ' | 'ŗ' | 'ř' | 'ȑ' | 'ȓ' | 'ṙ' | 'ṛ' | 'ṝ' | 'ṟ' => 'r',
-        'ß' | 'ś' | 'ŝ' | 'ş' | 'š' | 'ș' | 'ṡ' | 'ṣ' | 'ṥ' | 'ṧ' | 'ṩ' => 's',
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' | 'ṡ' | 'ṣ' | 'ṥ' | 'ṧ' | 'ṩ' => 's',
         'ţ' | 'ť' | 'ŧ' | 'ț' | 'ṫ' | 'ṭ' | 'ṯ' | 'ṱ' => 't',
         'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ư' | 'ǔ' | 'ǖ' | 'ǘ' | 'ǚ'
         | 'ǜ' | 'ȕ' | 'ȗ' | 'ụ' | 'ủ' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => 'u',
@@ -53,11 +175,88 @@ pub(super) fn strip_accent(c: char) -> char {
         'ẋ' | 'ẍ' => 'x',
         'ý' | 'ÿ' | 'ŷ' | 'ȳ' | 'ẏ' | 'ỳ' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
         'ź' | 'ż' | 'ž' | 'ẑ' | 'ẓ' | 'ẕ' => 'z',
+        'ά' => 'α',
+        'έ' => 'ε',
+        'ή' => 'η',
+        'ί' | 'ϊ' | 'ΐ' => 'ι',
+        'ό' => 'ο',
+        'ΰ' | 'ϋ' | 'ύ' => 'υ',
+        'ώ' => 'ω',
+        'ё' => 'е',
         _ => return c,
     };
     if c.is_uppercase() {
-        base.to_ascii_uppercase()
+        base.to_uppercase().next().unwrap_or(base)
     } else {
         base
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{CaseMatching, MatchMode, Matcher, Normalization};
+
+    #[test]
+    fn composed_and_decomposed_accents_keep_offsets_and_distinctions() {
+        let mut hits = vec![];
+        for norm in [Normalization::Smart, Normalization::Never] {
+            for (query, field, expected) in [
+                ("école", "E\u{301}cole", &[0, 2, 3, 4, 5][..]),
+                ("e\u{301}cole", "École", &[0, 1, 2, 3, 4]),
+                ("żółć", "Z\u{307}O\u{301}ŁC\u{301}", &[0, 2, 4, 5]),
+                ("άλφα", "Α\u{301}ΛΦΑ", &[0, 2, 3, 4]),
+            ] {
+                let mut m = Matcher::new(query, MatchMode::Exact, CaseMatching::Ignore, norm);
+                assert!(m.indices(field, &mut hits).is_some(), "{field}");
+                assert_eq!(hits, expected);
+            }
+            let mut m = Matcher::new("école", MatchMode::Exact, CaseMatching::Ignore, norm);
+            assert!(m.indices("ecole", &mut hits).is_none());
+            assert!(m.indices("e\u{300}cole", &mut hits).is_none());
+        }
+    }
+
+    #[test]
+    fn expansions_report_each_original_character_once() {
+        let mut hits = vec![];
+        for (query, field, expected) in [
+            ("strasse", "猫 Straße", &[2, 3, 4, 5, 6, 7][..]),
+            ("straße", "STRASSE", &[0, 1, 2, 3, 4, 5, 6]),
+            ("office", "oﬃce", &[0, 1, 2, 3]),
+            ("oeuvre", "Œuvre", &[0, 1, 2, 3, 4]),
+            ("cafeaex", "Cafe\u{301}æx", &[0, 1, 2, 3, 5, 6]),
+            ("κοσμος", "ΚΌΣΜΟΣ", &[0, 1, 2, 3, 4, 5]),
+        ] {
+            let mut m = Matcher::new(
+                query,
+                MatchMode::Fuzzy,
+                CaseMatching::Smart,
+                Normalization::Smart,
+            );
+            assert!(m.indices(field, &mut hits).is_some(), "{field}");
+            assert_eq!(hits, expected, "{field}");
+            assert!(m.indices(query, &mut hits).is_some());
+            assert_eq!(hits.len(), query.chars().count());
+        }
+    }
+
+    #[test]
+    fn strict_terms_keep_case_and_accents() {
+        let mut hits = vec![];
+        for (query, field) in [
+            ("strasse", "straße"),
+            ("SS", "ẞ"),
+            ("é", "E\u{301}"),
+            ("a", "a\u{301}"),
+            ("ο", "ό"),
+        ] {
+            let mut m = Matcher::new(
+                query,
+                MatchMode::Substring,
+                CaseMatching::Respect,
+                Normalization::Never,
+            );
+            assert!(m.indices(field, &mut hits).is_none(), "{query} in {field}");
+        }
     }
 }

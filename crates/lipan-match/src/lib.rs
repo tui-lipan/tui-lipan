@@ -5,9 +5,10 @@
 //! space is shared across rows. Hit positions index the original text's chars.
 
 mod fuzzy;
+mod typo;
 mod unicode;
 
-use unicode::{fold, strip_accent};
+use unicode::{Scratch, strip_accent};
 
 /// Case sensitivity of search terms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -24,7 +25,7 @@ pub enum CaseMatching {
 /// Accent handling for fuzzy search.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Normalization {
-    /// A plain term can match accented Latin letters. Explicit accents are significant.
+    /// A plain term can match common Latin and Greek accents. Explicit accents are significant.
     #[default]
     Smart,
     /// Keep accents significant even for plain terms.
@@ -70,6 +71,7 @@ struct Term {
     negative: bool,
     ignore_case: bool,
     normalize: bool,
+    typo: bool,
 }
 
 impl Term {
@@ -129,10 +131,17 @@ impl Term {
             && !text
                 .chars()
                 .any(|c| strip_accent(c) != c || unicode::is_accent(c));
-        if ignore_case {
-            text = text.chars().map(fold).collect();
-        }
-        let chars = text.chars().collect();
+        let chars = if text.is_ascii() {
+            if ignore_case {
+                text.make_ascii_lowercase();
+            }
+            text.chars().collect()
+        } else {
+            let mut query = Scratch::default();
+            query.fold(&text, ignore_case, normalize);
+            text = query.chars.iter().collect();
+            query.chars
+        };
         Some(Self {
             text,
             chars,
@@ -140,6 +149,7 @@ impl Term {
             negative,
             ignore_case,
             normalize,
+            typo: false,
         })
     }
 
@@ -163,7 +173,7 @@ impl Term {
             field
         };
         let old_len = hits.len();
-        let score = if field.is_ascii() {
+        let score = if field.is_ascii() && (!self.typo || self.ascii()) {
             if !self.ascii() {
                 return None;
             }
@@ -171,11 +181,7 @@ impl Term {
         } else {
             scratch.prepare(field, self);
             let score = self.measure(&scratch.chars, &self.chars, hits)?;
-            if !scratch.positions.is_empty() {
-                for i in &mut hits[old_len..] {
-                    *i = scratch.positions[*i as usize];
-                }
-            }
+            scratch.remap(&mut hits[old_len..]);
             score
         };
         if offset != 0 {
@@ -188,7 +194,16 @@ impl Term {
 
     fn measure<T: fuzzy::Unit>(&self, hay: &[T], needle: &[T], hits: &mut Vec<u32>) -> Option<u32> {
         let start = match self.kind {
-            Kind::Fuzzy => return fuzzy::fuzzy(hay, needle, self.ignore_case, hits),
+            Kind::Fuzzy => {
+                if let Some(score) = fuzzy::fuzzy(hay, needle, self.ignore_case, hits) {
+                    return Some(score);
+                }
+                return if self.typo {
+                    typo::find(hay, needle, self.ignore_case, hits)
+                } else {
+                    None
+                };
+            }
             Kind::Substring => fuzzy::substring(hay, needle, self.ignore_case)?,
             kind => {
                 let extra = hay.len().checked_sub(needle.len())?;
@@ -212,48 +227,6 @@ impl Term {
                 .saturating_mul(26)
                 .saturating_add(if start == 0 { 10 } else { 0 }),
         )
-    }
-}
-
-#[derive(Default)]
-struct Scratch {
-    chars: Vec<char>,
-    positions: Vec<u32>,
-}
-
-impl Scratch {
-    fn prepare(&mut self, field: &str, term: &Term) {
-        self.chars.clear();
-        self.positions.clear();
-        for (i, mut c) in field.chars().enumerate() {
-            if term.normalize && !c.is_ascii() {
-                if unicode::is_accent(c) && !self.chars.is_empty() {
-                    if self.positions.is_empty() {
-                        self.positions.extend(0..i as u32);
-                    }
-                    continue;
-                }
-                c = strip_accent(c);
-            }
-            if !self.positions.is_empty() {
-                self.positions.push(i as u32);
-            }
-            // After accent folding, only two non-ASCII letters can lowercase
-            // to an ASCII letter. Avoid Unicode case lookups on other scripts
-            // when the query consists solely of ASCII.
-            let c = if !term.ignore_case {
-                c
-            } else if term.ascii() {
-                match c {
-                    'K' => 'k',
-                    'İ' => 'i',
-                    _ => c.to_ascii_lowercase(),
-                }
-            } else {
-                fold(c)
-            };
-            self.chars.push(c);
-        }
     }
 }
 
@@ -301,6 +274,23 @@ impl Matcher {
         }
     }
 
+    /// Allow a single typo in positive fuzzy terms of 4–64 folded characters.
+    ///
+    /// Off by default. Ordinary subsequences always win, including when a
+    /// letter was omitted. Otherwise a contiguous span can match after a
+    /// substitution, an adjacent transposition or removing one extra query
+    /// letter. Each space-separated term has its own one-edit budget.
+    #[must_use]
+    pub fn typo_tolerance(mut self, enabled: bool) -> Self {
+        for term in &mut self.terms {
+            term.typo = enabled
+                && term.kind == Kind::Fuzzy
+                && !term.negative
+                && typo::LENGTHS.contains(&term.chars.len());
+        }
+        self
+    }
+
     /// Score and detect contiguous runs. For a single ASCII term the
     /// scorer already knows the span and can omit the highlight buffer.
     #[inline]
@@ -308,6 +298,7 @@ impl Matcher {
         if let [term] = self.terms.as_slice()
             && term.kind == Kind::Fuzzy
             && !term.negative
+            && !term.typo
             && field.is_ascii()
         {
             if !term.ascii() {
@@ -341,6 +332,9 @@ impl Matcher {
         }
         if self.terms.len() > 1 {
             hits.sort_unstable();
+        }
+        // Expansions can map adjacent hits back to a single scalar.
+        if self.terms.len() > 1 || !self.scratch.positions.is_empty() {
             hits.dedup();
         }
         Some(total)
