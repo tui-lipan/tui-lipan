@@ -208,7 +208,8 @@ struct Trace {
     made: Vec<Saved>,
 }
 
-struct Reflow {
+struct Reflow<'a> {
+    dictionary: &'a super::glyphs::Dictionary,
     cols: usize,
     capacity: usize,
     output: VecDeque<Saved>,
@@ -229,7 +230,7 @@ struct Reflow {
     edits: Vec<(Edits, usize)>,
 }
 
-impl Reflow {
+impl Reflow<'_> {
     fn push(&mut self, row: Saved) {
         if self.output.len() == self.capacity {
             self.evicted += 1;
@@ -709,7 +710,7 @@ impl Reflow {
         for &(_, col, target) in self.marks.iter().rev().take_while(|p| p.0 == index) {
             len = len.max(col + usize::from(matches!(target, Target::Image(_))));
         }
-        let decoded = row.decode(len);
+        let decoded = row.decode(len, self.dictionary);
         for (x, mut cell) in decoded.cells.into_iter().enumerate() {
             if self.cols > 1 && cell.flags & CellAttrs::LEADING_WIDE_CHAR_SPACER.bits() != 0 {
                 self.position(index, x);
@@ -841,6 +842,7 @@ impl Grid {
         marks.sort_unstable_by_key(|&(y, x, _)| std::cmp::Reverse((y, x)));
         let (skip, evicted) = self.evicted_prefix(cols, marks.last().map_or(cursor, |mark| mark.0));
         let mut flow = Reflow {
+            dictionary: &self.dictionary,
             cols,
             capacity: self.limit.saturating_add(self.rows),
             output: VecDeque::with_capacity(self.history.len() + self.rows),
@@ -899,8 +901,11 @@ impl Grid {
         }
         let mut new_history = flow.output;
         let start = new_history.len().saturating_sub(self.rows);
-        self.live
-            .extend(new_history.drain(start..).map(|r| r.decode(cols)));
+        self.live.extend(
+            new_history
+                .drain(start..)
+                .map(|r| r.decode(cols, &self.dictionary)),
+        );
         self.live.resize_with(self.rows, || Line::new(cols));
         self.history = new_history;
         self.history_width = usize::MAX;

@@ -1,13 +1,12 @@
-//! Archive rows of repeated wide graphemes without a style run per
-//! cluster. ASCII bytes are literal. A high byte names an immutable
-//! two-cell glyph. Retaining its exact lead cell avoids re-segmentation
-//! on a later read, even after a change of clustering mode.
-use std::cell::OnceCell;
+//! Archive rows of repeated graphemes without a style run per cluster.
+//! ASCII bytes are literal. A high byte names an immutable glyph in the
+//! grid's dictionary. Retain the exact cell, including its original width,
+//! even after a change of clustering mode.
+use super::{Cell, CellAttrs, Content, Grid, Line, Saved};
 
-use super::{Cell, CellAttrs, Content, Grid, Line, Rc, Saved};
-
+#[derive(Default)]
 pub(super) struct Dictionary {
-    slots: Vec<OnceCell<Glyph>>,
+    slots: Vec<Option<Glyph>>,
 }
 
 struct Glyph {
@@ -15,13 +14,17 @@ struct Glyph {
     text: String,
 }
 
-pub(super) struct Packed {
-    codes: Vec<u8>,
-    dictionary: Rc<Dictionary>,
+// The inline length and discriminant take one byte each. Use the rest
+// of a full record's space for codes without growing the history ring.
+const INLINE: usize = size_of::<super::Record>() - 2;
+
+pub(super) enum Packed {
+    Inline { codes: [u8; INLINE], len: u8 },
+    Heap(Vec<u8>),
 }
 
 impl Dictionary {
-    fn intern(&self, cell: &Cell) -> Option<u8> {
+    fn intern(&mut self, cell: &Cell) -> Option<u8> {
         // Adjacent emoji bases often have several modifier variants.
         let first = cell
             .style
@@ -30,7 +33,7 @@ impl Dictionary {
         let start = (cell.c as usize * 17) ^ first.map_or(0, |&c| c as usize);
         for i in start..start + 4 {
             let code = i % 128;
-            let glyph = self.slots[code].get_or_init(|| {
+            let glyph = self.slots[code].get_or_insert_with(|| {
                 let mut text = String::from(cell.c);
                 if let Some(style) = &cell.style {
                     text.extend(&style.combining);
@@ -40,7 +43,7 @@ impl Dictionary {
                     text,
                 }
             });
-            if glyph.cell.c == cell.c && glyph.cell.style == cell.style {
+            if glyph.cell == *cell {
                 return Some(128 + code as u8);
             }
         }
@@ -49,34 +52,61 @@ impl Dictionary {
 
     fn glyph(&self, code: u8) -> &Glyph {
         self.slots[usize::from(code - 128)]
-            .get()
+            .as_ref()
             .expect("only assigned codes are stored")
     }
 }
 
 impl Packed {
-    pub(super) fn decode(&self, cols: usize) -> Line {
+    fn push(&mut self, code: u8, cols: usize) {
+        match self {
+            Self::Inline { codes, len } => {
+                if let Some(next) = codes.get_mut(usize::from(*len)) {
+                    *next = code;
+                    *len += 1;
+                } else {
+                    let mut buf = Vec::with_capacity(cols);
+                    buf.extend_from_slice(codes);
+                    buf.push(code);
+                    *self = Self::Heap(buf);
+                }
+            }
+            Self::Heap(codes) => codes.push(code),
+        }
+    }
+
+    fn codes(&self) -> &[u8] {
+        match self {
+            Self::Inline { codes, len } => &codes[..usize::from(*len)],
+            Self::Heap(codes) => codes,
+        }
+    }
+
+    pub(super) fn decode(&self, cols: usize, dictionary: &Dictionary) -> Line {
         let mut line = Line::new(cols);
         let mut x = 0;
-        for &code in &self.codes {
+        for &code in self.codes() {
             if code < 128 {
                 line.cells[x].c = char::from(code);
             } else {
-                line.cells[x] = self.dictionary.glyph(code).cell.clone();
-                x += 1;
-                line.cells[x].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+                let cell = &dictionary.glyph(code).cell;
+                line.cells[x] = cell.clone();
+                if cell.flags == CellAttrs::WIDE_CHAR.bits() {
+                    x += 1;
+                    line.cells[x].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
+                }
             }
             x += 1;
         }
         line
     }
 
-    pub(super) fn push_text(&self, out: &mut String) {
-        for &code in &self.codes {
+    pub(super) fn push_text(&self, out: &mut String, dictionary: &Dictionary) {
+        for &code in self.codes() {
             if code < 128 {
                 out.push(char::from(code));
             } else {
-                out.push_str(&self.dictionary.glyph(code).text);
+                out.push_str(&dictionary.glyph(code).text);
             }
         }
     }
@@ -88,34 +118,35 @@ impl Grid {
         let spacer = CellAttrs::WIDE_CHAR_SPACER.bits();
         // Leave unmarked text with the ordinary compact encoder. Do not
         // retain arbitrary styles, links or long combining sequences.
-        let Some(first) = cells
+        if cells
             .iter()
-            .find(|c| c.flags != 0 || !c.c.is_ascii() || c.style.is_some())
-        else {
-            return false;
-        };
-        if first.flags != wide || !cells.iter().any(|c| c.flags == wide && c.style.is_some()) {
+            .find_map(|c| c.style.as_ref())
+            .is_none_or(|s| s.combining.is_empty())
+        {
             return false;
         }
-        let dictionary = self.dictionary.get_or_insert_with(|| {
-            Rc::new(Dictionary {
-                slots: (0..128).map(|_| OnceCell::new()).collect(),
-            })
-        });
-        let mut codes = match &mut saved.data {
-            Content::Packed(old) => std::mem::take(&mut old.codes),
-            _ => Vec::new(),
+        if self.dictionary.slots.is_empty() {
+            self.dictionary.slots.resize_with(128, || None);
+        }
+        let mut row = match &mut saved.data {
+            Content::Packed(Packed::Heap(old)) if cells.len() > INLINE => {
+                old.clear();
+                old.reserve_exact(cells.len());
+                Packed::Heap(std::mem::take(old))
+            }
+            _ => Packed::Inline {
+                codes: [0; INLINE],
+                len: 0,
+            },
         };
-        codes.clear();
-        codes.reserve_exact(cells.len());
         let mut iter = cells.iter();
         while let Some(cell) = iter.next() {
             if cell.flags == 0 && cell.style.is_none() && matches!(cell.c, ' '..='~') {
-                codes.push(cell.c as u8);
+                row.push(cell.c as u8, cells.len());
                 continue;
             }
-            if cell.flags != wide
-                || cell.c.is_ascii()
+            if (cell.flags != 0 && cell.flags != wide)
+                || cell.c < ' '
                 || cell.c >= '\u{100000}'
                 || cell.style.as_ref().is_some_and(|s| {
                     s.link.is_some()
@@ -125,23 +156,21 @@ impl Grid {
                         || s.bg != super::super::CellColor::BACKGROUND
                         || s.underline.is_some()
                 })
-                || !iter
-                    .next()
-                    .is_some_and(|c| c.flags == spacer && c.c == ' ' && c.style.is_none())
+                || (cell.flags == wide
+                    && !iter
+                        .next()
+                        .is_some_and(|c| c.flags == spacer && c.c == ' ' && c.style.is_none()))
             {
                 return false;
             }
-            let Some(code) = dictionary.intern(cell) else {
+            let Some(code) = self.dictionary.intern(cell) else {
                 return false;
             };
-            codes.push(code);
+            row.push(code, cells.len());
         }
         saved.used = cells.len() as u16;
         saved.wrapped = false;
-        saved.data = Content::Packed(Packed {
-            codes,
-            dictionary: dictionary.clone(),
-        });
+        saved.data = Content::Packed(row);
         true
     }
 }

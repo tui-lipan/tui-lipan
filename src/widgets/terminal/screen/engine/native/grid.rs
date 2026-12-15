@@ -23,7 +23,7 @@ pub(super) struct Grid {
     // Upper bound on the columns needed without reflow. A wrapped row
     // forces the exact check. Eviction can only make the bound looser.
     history_width: usize,
-    dictionary: Option<Rc<glyphs::Dictionary>>,
+    dictionary: glyphs::Dictionary,
     // The full line that the newest record (or its patch) refers to.
     // A miss swaps out the predictor and reuses its buffer for the next
     // blank live row. Invalidate it on any other change to the back.
@@ -402,9 +402,9 @@ impl Saved {
         }
     }
 
-    fn decode(&self, cols: usize) -> Line {
+    fn decode(&self, cols: usize, dictionary: &glyphs::Dictionary) -> Line {
         let mut line = match &self.data {
-            Content::Packed(row) => row.decode(cols),
+            Content::Packed(row) => row.decode(cols, dictionary),
             Content::Full(data) => data.decode(cols),
             Content::Patch { base, edits } => {
                 let mut line = base.decode(cols);
@@ -486,7 +486,7 @@ impl Grid {
             live: (0..rows).map(|_| Line::new(cols)).collect(),
             history: VecDeque::new(),
             history_width: 0,
-            dictionary: None,
+            dictionary: glyphs::Dictionary::default(),
             predictor: None,
         }
     }
@@ -497,7 +497,7 @@ impl Grid {
 
     pub(super) fn row(&self, absolute: usize) -> Cow<'_, [Cell]> {
         if let Some(row) = self.history.get(absolute) {
-            return Cow::Owned(row.decode(self.cols).cells);
+            return Cow::Owned(row.decode(self.cols, &self.dictionary).cells);
         }
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
@@ -533,7 +533,7 @@ impl Grid {
                 if replay {
                     return false;
                 }
-                row.push_text(out);
+                row.push_text(out, &self.dictionary);
                 return true;
             }
             Content::Full(data) => (data, &NO_EDITS),
@@ -676,7 +676,7 @@ impl Grid {
             return false;
         }
         // Detach this one row only. Other patches may still refer to its base.
-        let mut line = row.decode(self.cols);
+        let mut line = row.decode(self.cols, &self.dictionary);
         line.cells[last].flags &= !pad;
         row.write(&line.cells, line.wrapped);
         self.predictor = Some(line);
@@ -833,7 +833,7 @@ impl Grid {
         let old = self.history.len();
         self.history = VecDeque::new();
         self.history_width = 0;
-        self.dictionary = None;
+        self.dictionary = glyphs::Dictionary::default();
         self.predictor = None;
         old
     }
@@ -856,7 +856,8 @@ impl Grid {
         if rows > self.rows {
             let pull = (rows - self.rows).min(self.history.len());
             for old in self.history.drain(self.history.len() - pull..).rev() {
-                self.live.push_front(old.decode(self.cols));
+                self.live
+                    .push_front(old.decode(self.cols, &self.dictionary));
             }
             self.y += pull;
             self.offset = self.offset.saturating_sub(pull);
@@ -924,7 +925,7 @@ impl Grid {
         let start = mark.column.min(self.cols);
         for (i, row) in self.history.iter_mut().enumerate().skip(mark.absolute_line) {
             if mark.absolute_line == i && start > 0 {
-                let line = row.decode(self.cols);
+                let line = row.decode(self.cols, &self.dictionary);
                 row.write(&line.cells[..start], false);
             } else {
                 *row = Saved::default();
