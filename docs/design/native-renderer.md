@@ -39,6 +39,9 @@ These samples flag workloads to investigate. They do not establish release perfo
 
 ## Local measurements
 
+The [rendering experiments](../rendering/README.md) trace these contracts through
+the [twelve-engine and eight-framework comparison](../rendering/comparison.md).
+
 [Rendering benchmarks](rendering-benchmarks.md) compares the original and native
 renderers, isolates grid output across four engines, and measures the same app on
 desktop and in a terminal.

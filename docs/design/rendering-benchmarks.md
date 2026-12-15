@@ -1,5 +1,9 @@
 # Rendering benchmarks
 
+These historical runs cover the migration and early optimizations. See the
+[rendering experiments](../rendering/README.md) for the later changes and the
+[15 December comparison](../rendering/comparison.md) for the integrated build.
+
 ## Terminal output and application updates at `5f890a3`
 
 On 13 December 2026 we repeated the Linux comparison on the Ryzen 7 9700X.
