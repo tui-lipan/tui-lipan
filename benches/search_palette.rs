@@ -75,5 +75,66 @@ fn bench_search_palette(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_search_palette);
+/// Compare complete per-keystroke rankings with equal output and storage reuse.
+fn bench_typing(c: &mut Criterion) {
+    use lipan_match::{Matcher, SearchIndex, SearchMatch};
+    use std::{cmp::Reverse, sync::Arc};
+
+    let modules = [
+        "app/runner/event_loop.rs",
+        "render/renderers/input.rs",
+        "widgets/list/render.rs",
+        "widgets/search_palette/matching.rs",
+        "backend/native.rs",
+        "widgets/log_view/component.rs",
+        "text/selection.rs",
+        "utils/color.rs",
+    ];
+    let paths: Vec<Arc<str>> = (0..8192)
+        .map(|i| Arc::from(format!("project-{i:04}/src/{}", modules[i % modules.len()])))
+        .collect();
+    let mut group = c.benchmark_group("typing");
+    group.bench_function("prepare_8192", |b| {
+        b.iter(|| SearchIndex::new(black_box(&paths).iter().cloned()));
+    });
+    let mut index = SearchIndex::new(paths.iter().cloned());
+    let mut full = Vec::new();
+    let mut scratch = Vec::new();
+    let mut scan = |query: &str, results: &mut Vec<SearchMatch>| {
+        let mut matcher = Matcher::fuzzy(query);
+        results.clear();
+        results.extend(paths.iter().enumerate().filter_map(|(index, path)| {
+            let (score, _) = matcher.score(path, &mut scratch)?;
+            Some(SearchMatch { index, score })
+        }));
+        results.sort_by_key(|m| Reverse(m.score));
+    };
+    for (name, keys) in [
+        ("dense", ["s", "se", "sea", "sear", "searc", "search"]),
+        ("selective", ["0", "09", "094", "094s", "094sp", "094spl"]),
+    ] {
+        for key in keys {
+            scan(key, &mut full);
+            assert_eq!(full, index.search(Matcher::fuzzy(key)));
+        }
+        group.bench_function(BenchmarkId::new(name, "rescan"), |b| {
+            b.iter(|| {
+                for key in keys {
+                    scan(black_box(key), &mut full);
+                    black_box(&full);
+                }
+            });
+        });
+        group.bench_function(BenchmarkId::new(name, "index"), |b| {
+            b.iter(|| {
+                for key in keys {
+                    black_box(index.search(Matcher::fuzzy(black_box(key))));
+                }
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_search_palette, bench_typing);
 criterion_main!(benches);

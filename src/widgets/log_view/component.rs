@@ -10,7 +10,7 @@ use crate::utils::matcher::{CaseMatching, Matcher, Normalization};
 use crate::widgets::{List, ListEvent, ListItem};
 
 pub struct LogViewState {
-    results: Arc<[LogSearchResult]>,
+    results: Arc<Vec<LogSearchResult>>,
     // False while a newer query is in flight. Its predecessor's hits may
     // still be visible but cannot safely narrow the next query.
     current: bool,
@@ -27,7 +27,7 @@ pub struct LogViewState {
 impl Default for LogViewState {
     fn default() -> Self {
         Self {
-            results: Arc::from([]),
+            results: Arc::default(),
             current: false,
             query_id: 0,
             last_query: String::new(),
@@ -83,7 +83,7 @@ impl Component for LogViewComponent {
                 if query_id != ctx.state.query_id {
                     return Update::none();
                 }
-                ctx.state.results = results.into();
+                ctx.state.results = Arc::new(results);
                 ctx.state.current = true;
                 // Rebuild cache since results changed
                 rebuild_cache(ctx);
@@ -301,7 +301,7 @@ fn refilter_inline(ctx: &mut Context<LogViewComponent>) {
 fn spawn_filter(
     query_id: u64,
     ctx: &Context<LogViewComponent>,
-    previous: Option<(String, Arc<[LogSearchResult]>)>,
+    previous: Option<(String, Arc<Vec<LogSearchResult>>)>,
 ) -> crate::core::component::Command {
     let query = ctx.props.filter.as_deref().unwrap_or("").to_string();
     let entries = ctx.props.entries.clone();
@@ -319,7 +319,7 @@ fn spawn_filter(
         let mut matcher = compile(&query);
         let candidates = previous
             .as_ref()
-            .and_then(|(old, rows)| matcher.can_refine(&compile(old)).then_some(rows.as_ref()));
+            .and_then(|(old, rows)| matcher.can_refine(&compile(old)).then_some(rows.as_slice()));
         let results = filter_entries(&entries, &mut matcher, candidates);
         link.send(LogViewMsg::ResultsReady { query_id, results });
     })

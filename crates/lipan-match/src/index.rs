@@ -238,13 +238,17 @@ impl SearchIndex {
                     false
                 }
             });
+            // The previous ranking may differ. Restore input order for ties.
+            self.matches
+                .sort_unstable_by_key(|m| (Reverse(m.score), m.index));
         } else {
             self.matches.clear();
             self.matches
                 .extend((0..self.fields.len()).filter_map(score));
+            // Input order already breaks ties, so a stable sort only needs
+            // to group equal scores.
+            self.matches.sort_by_key(|m| Reverse(m.score));
         }
-        self.matches
-            .sort_unstable_by_key(|m| (Reverse(m.score), m.index));
         self.previous = Some(matcher);
         &self.matches
     }
