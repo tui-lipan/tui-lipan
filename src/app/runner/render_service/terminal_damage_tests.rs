@@ -2079,7 +2079,7 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
     let sent = String::from_utf8_lossy(&output);
     // The exposed bottom row is the last thing sent, which leaves the cursor at the far corner.
     assert!(
-        sent.contains(&format!("\x1b[{ROWS};1H")),
+        sent.contains(&format!("\x1b[{ROWS}H")) || sent.contains(&format!("\x1b[{ROWS};1H")),
         "the scroll repainted its exposed row: {sent:?}"
     );
     assert!(
