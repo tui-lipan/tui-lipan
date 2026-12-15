@@ -1,6 +1,6 @@
 //! Printable CRLF records that scroll out during one read never need a
 //! live row. Only the visible suffix has to expand into editable cells.
-use super::super::{ModeFlags, State};
+use super::super::{ModeFlags, State, independent};
 use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, decode_text, reflow};
 use std::ops::Range;
 
@@ -15,16 +15,43 @@ enum Row<'a> {
     Encoded(Range<usize>, u16),
 }
 
+// The input is already valid UTF-8. Besides printable ASCII and
+// continuation bytes, accept only complete blocks of narrow letters:
+// U+00C0–02FF and U+0380–047F. In particular C2 includes C1 and
+// soft hyphen, CC/CD and D2 include combining marks. Use a reduction
+// so the compiler can check multiple bytes at a time.
+fn narrow_letters(text: &str) -> bool {
+    text.as_bytes().first().is_some_and(|&b| b < 0xe0)
+        && text.bytes().fold(true, |valid, b| {
+            valid & matches!(b, b' '..=b'~' | 0x80..=0xbf | 0xc3..=0xcb | 0xce..=0xd1)
+        })
+}
+
 // Encode hard lines directly in the history format. Width-changing
 // marks, controls, and wraps needing padding stay on the editing path.
-fn encode(line: &str, cols: usize, out: &mut String) -> Option<Row<'static>> {
+fn encode(line: &str, cols: usize, out: &mut String, clustered: bool) -> Option<Row<'static>> {
     if line.len() > cols * 4 {
         return None;
     }
     let trimmed = line.trim_end_matches(' ');
     let start = out.len();
+    // A row of single-column letters needs no continuation markers.
+    // Copy its UTF-8 once instead of looking up and re-encoding each
+    // scalar. Exclude controls, soft hyphen and combining marks.
+    if narrow_letters(trimmed) {
+        let used = trimmed.chars().count();
+        if used + (line.len() - trimmed.len()) > cols {
+            return None;
+        }
+        out.push_str(trimmed);
+        return Some(Row::Encoded(start..out.len(), used as u16));
+    }
     let mut used = 0;
     for c in trimmed.chars() {
+        if clustered && !independent(c) {
+            out.truncate(start);
+            return None;
+        }
         let width = c.width().unwrap_or(0).min(2);
         if width == 0 {
             out.truncate(start);
@@ -110,10 +137,7 @@ impl State {
                     line = rest;
                 }
             } else {
-                if self.grapheme_clustering {
-                    break;
-                }
-                let Some(row) = encode(line, cols, &mut scratch) else {
+                let Some(row) = encode(line, cols, &mut scratch, self.grapheme_clustering) else {
                     break;
                 };
                 batch.push(row);
@@ -273,6 +297,48 @@ mod tests {
     use crate::{TerminalEngineKind, TerminalScreen};
 
     #[test]
+    fn narrow_letters_are_independent_single_columns() {
+        use unicode_segmentation::UnicodeSegmentation;
+        use unicode_width::UnicodeWidthChar;
+
+        for c in char::MIN..='\u{7ff}' {
+            let text = format!("a{c}{c}b");
+            if super::narrow_letters(&text) {
+                assert_eq!(c.width(), Some(1), "{c:?}");
+                assert_eq!(text.graphemes(true).count(), 4, "{c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn clustered_history_preserves_boundaries_and_rep_after_bulk_input() {
+        // Mix simple rows with rules that need the preceding glyph, including
+        // a Hangul trailing jamo, a voicing mark and a regional indicator.
+        let mut input = "\x1b[?2027h".to_owned();
+        for tail in ["가\u{11a8}", "か\u{3099}", "А\u{483}", "🇺🇸", "👩🏿‍🦯", "終"]
+        {
+            for _ in 0..40 {
+                input.push_str("Привет! Ω\r\nカタカナ。\r\n한글─│╯\r\n😀🦀\r\n");
+            }
+            input.push_str(tail);
+            input.push_str("\r\n\x1b[2b\r\n");
+        }
+        let run = |read| {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 1000);
+            for chunk in input.as_bytes().chunks(read) {
+                s.process_bytes(chunk);
+            }
+            let replay = s.export_replay_bytes();
+            s.resize(4, 5);
+            (replay, s.export_replay_bytes(), s.capture_frame())
+        };
+        let expected = run(1);
+        for size in [1031, usize::MAX] {
+            assert_eq!(run(size), expected, "read {size}");
+        }
+    }
+
+    #[test]
     fn rolled_over_batches_reuse_evicted_storage_without_growth() {
         // Each row after the limit lands in a slot one scalar too small.
         // Amortized growth would double that slot on every rollover.
@@ -280,7 +346,7 @@ mod tests {
         let mut scratch = String::new();
         let rows: Vec<_> = chars
             .iter()
-            .map(|&n| encode(&"ü".repeat(n), 40, &mut scratch).unwrap())
+            .map(|&n| encode(&"ü".repeat(n), 40, &mut scratch, false).unwrap())
             .collect();
         let mut grid = Grid::new(2, 40, 4);
         assert_eq!(grid.archive(&rows, &scratch), 4);

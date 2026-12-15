@@ -24,7 +24,7 @@ fn symbol(c: char) -> bool {
 }
 
 pub(super) fn starts_after(cell: &Cell, c: char) -> bool {
-    simple_grapheme_break(cell, c) || symbol(c) && standalone(cell.c) && cell.zerowidth().is_empty()
+    (independent(c) || symbol(c)) && independent(cell.c) && cell.zerowidth().is_empty()
 }
 
 // When all preceding scalars of this cell came from the same run,
