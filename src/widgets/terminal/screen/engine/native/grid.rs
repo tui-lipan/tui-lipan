@@ -638,15 +638,37 @@ impl Grid {
         cache: &mut super::TextCache<'a>,
         mut visit: impl FnMut(&str, CellColor, CellColor, CellAttrs),
     ) -> Option<bool> {
-        let row = self.history.get(absolute)?;
-        let (record, edits) = match &row.data {
-            Content::Full(record) => (record, None),
-            Content::Patch { base, edits } => (base.as_ref(), Some(edits)),
-            Content::Packed(_) => return None,
+        let (text, runs, used, edits, wrapped) = if let Some(row) = self.history.get(absolute) {
+            let (record, edits) = match &row.data {
+                Content::Full(record) => (record, None),
+                Content::Patch { base, edits } => (base.as_ref(), Some(edits)),
+                Content::Packed(_) => return None,
+            };
+            (
+                record.text.as_str(),
+                &record.runs,
+                usize::from(row.used),
+                edits,
+                row.wrapped,
+            )
+        } else {
+            // Live ASCII appends already have the same text and run
+            // boundaries as history. Edits invalidate the cached record.
+            let line = self.live.get(absolute - self.history.len())?;
+            let record = line.cached.as_ref()?;
+            if record.text.len() != record.used {
+                return None;
+            }
+            (
+                record.text.as_str(),
+                &record.runs,
+                record.used,
+                None,
+                line.wrapped,
+            )
         };
-        let used = usize::from(row.used);
         if self.cols != usize::from(cols)
-            || record.runs.iter().any(|r| {
+            || runs.iter().any(|r| {
                 r.changes_text()
                     || r.flags & (CellAttrs::WIDE_CHAR | CellAttrs::ALL_UNDERLINES).bits() != 0
                     || r.style.as_ref().is_some_and(|s| s.link.is_some())
@@ -655,12 +677,11 @@ impl Grid {
             return None;
         }
         scratch.clear();
-        let text = record.text.as_str();
         // The snapshot owns this cache for one walk. Validate each
         // Unicode base once. Only printable ASCII edits are applied by
         // push_patch, so they cannot introduce a width override.
         let shared = text.len() != used
-            && record.runs.is_empty()
+            && runs.is_empty()
             && edits.is_some_and(|edits| {
                 (cache.base.is_some_and(|prev| std::ptr::eq(prev, text))
                     || plain_snapshot_text(text))
@@ -669,7 +690,7 @@ impl Grid {
         if !shared {
             reflow::append_edited(scratch, text, used, edits);
             if scratch.len() != used {
-                if !record.runs.is_empty() || !plain_snapshot_text(scratch) {
+                if !runs.is_empty() || !plain_snapshot_text(scratch) {
                     return None;
                 }
                 if scratch.contains(CONTINUATION) {
@@ -679,7 +700,7 @@ impl Grid {
         }
         scratch.extend(std::iter::repeat_n(' ', self.cols - used));
         let mut pos = 0;
-        for run in &record.runs {
+        for run in runs {
             let start = usize::from(run.start);
             if start > pos {
                 visit(
@@ -705,7 +726,7 @@ impl Grid {
                 CellAttrs::empty(),
             );
         }
-        Some(row.wrapped)
+        Some(wrapped)
     }
 
     pub(super) fn replay_patch(&self, i: usize) -> Option<super::ReplayPatch<'_>> {
