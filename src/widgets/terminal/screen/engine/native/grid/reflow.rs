@@ -481,6 +481,71 @@ impl Reflow {
         None
     }
 
+    // A small width change often splits a hard line in two and joins it
+    // again on the next resize. Keep the leading record's allocation.
+    // The usual path still handles edge padding, styles and shared bases.
+    fn repartition(&mut self, rows: &mut Vec<Saved>, width: usize) -> bool {
+        match rows.as_mut_slice() {
+            [
+                Saved {
+                    data: Content::Full(record),
+                    used,
+                    wrapped,
+                },
+            ] if !*wrapped
+                && record.runs.is_empty()
+                && self.cols > 1
+                && usize::from(*used) > self.cols
+                && usize::from(*used) <= 2 * self.cols =>
+            {
+                let remaining = usize::from(*used) - self.cols;
+                let cut = boundary(&record.text, self.cols);
+                if record.text.as_bytes().get(cut) == Some(&(CONTINUATION as u8))
+                    || record.text.as_bytes().get(cut - 1) == Some(&b' ')
+                {
+                    return false;
+                }
+                let tail = record.text.split_off(cut);
+                *used = self.cols as u16;
+                *wrapped = true;
+                self.push(std::mem::take(&mut rows[0]));
+                self.push(Saved {
+                    data: Content::Full(Record {
+                        text: tail,
+                        runs: Vec::new(),
+                    }),
+                    used: remaining as u16,
+                    wrapped: false,
+                });
+            }
+            [
+                Saved {
+                    data: Content::Full(head),
+                    used,
+                    wrapped,
+                },
+                Saved {
+                    data: Content::Full(tail),
+                    used: end,
+                    wrapped: false,
+                },
+            ] if *wrapped
+                && usize::from(*used) == width
+                && width + usize::from(*end) <= self.cols
+                && head.runs.is_empty()
+                && tail.runs.is_empty()
+                && head.text.capacity() - head.text.len() >= tail.text.len() =>
+            {
+                head.text.push_str(&tail.text);
+                *used += *end;
+                *wrapped = false;
+                self.push(std::mem::take(&mut rows[0]));
+            }
+            _ => return false,
+        }
+        true
+    }
+
     // Append the rows of a logical line, or the first rows of a longer
     // one. A whole line without anchors may reuse a split.
     fn append_line(&mut self, first: usize, rows: &mut Vec<Saved>, width: usize, whole: bool) {
@@ -495,7 +560,7 @@ impl Reflow {
             if first == self.viewport {
                 self.top = self.next_row();
             }
-            if self.append_split(rows, width) {
+            if self.repartition(rows, width) || self.append_split(rows, width) {
                 rows.clear();
                 return;
             }
@@ -795,6 +860,12 @@ impl Grid {
         let mut first = 0;
         for (index, row) in self.history.drain(..).chain(visible).enumerate().skip(skip) {
             if line.is_empty() {
+                // A short hard line cannot reuse a split. The ordinary
+                // append still handles marks and any pending continuation.
+                if !row.wrapped && usize::from(row.used) <= cols {
+                    flow.append(index, row, old_width);
+                    continue;
+                }
                 first = index;
             }
             let wrapped = row.wrapped;
@@ -822,6 +893,7 @@ impl Grid {
             .extend(new_history.drain(start..).map(|r| r.decode(cols)));
         self.live.resize_with(self.rows, || Line::new(cols));
         self.history = new_history;
+        self.history_width = usize::MAX;
         if let Some(mark) = &mut flow.prompt {
             self.y = (mark.absolute_line + distance)
                 .saturating_sub(base)

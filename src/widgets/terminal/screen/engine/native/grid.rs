@@ -20,6 +20,9 @@ pub(super) struct Grid {
     limit: usize,
     live: VecDeque<Line>,
     history: VecDeque<Saved>,
+    // Upper bound on the columns needed without reflow. A wrapped row
+    // forces the exact check. Eviction can only make the bound looser.
+    history_width: usize,
     dictionary: Option<Rc<glyphs::Dictionary>>,
     // The full line that the newest record (or its patch) refers to.
     // A miss swaps out the predictor and reuses its buffer for the next
@@ -321,6 +324,14 @@ impl Record {
 }
 
 impl Saved {
+    fn required_width(&self) -> usize {
+        if self.wrapped {
+            usize::MAX
+        } else {
+            usize::from(self.used)
+        }
+    }
+
     fn write(&mut self, cells: &[Cell], wrapped: bool) {
         self.write_trimmed(&cells[..used_columns(cells)], wrapped);
     }
@@ -419,6 +430,7 @@ impl Grid {
             limit,
             live: (0..rows).map(|_| Line::new(cols)).collect(),
             history: VecDeque::new(),
+            history_width: 0,
             dictionary: None,
             predictor: None,
         }
@@ -626,6 +638,26 @@ impl Grid {
         self.live[y].wrapped = wrapped;
     }
 
+    fn push_history(&mut self, row: Saved) {
+        self.history_width = self.history_width.max(row.required_width());
+        self.history.push_back(row);
+    }
+
+    fn history_needs_reflow(&mut self, cols: usize) -> bool {
+        if self.history_width <= cols {
+            return false;
+        }
+        let mut width = 0;
+        for row in &self.history {
+            width = width.max(row.required_width());
+            if width > cols {
+                return true;
+            }
+        }
+        self.history_width = width;
+        false
+    }
+
     fn history_slot(&mut self) -> Saved {
         let saved = if self.history.len() == self.limit {
             self.history.pop_front().unwrap_or_default()
@@ -681,13 +713,13 @@ impl Grid {
                     .and_then(|base| self.history.back_mut()?.patch(base, &row, used));
                 let mut saved = self.history_slot();
                 if let Some(patch) = patch {
-                    self.history.push_back(patch);
+                    self.push_history(patch);
                 } else if !row.wrapped && self.pack(&mut saved, &row.cells[..used]) {
-                    self.history.push_back(saved);
+                    self.push_history(saved);
                     self.predictor = None;
                 } else {
                     saved.write_trimmed(&row.cells[..used], row.wrapped);
-                    self.history.push_back(saved);
+                    self.push_history(saved);
                     std::mem::swap(
                         &mut row,
                         self.predictor.get_or_insert_with(|| Line::new(self.cols)),
@@ -726,6 +758,7 @@ impl Grid {
         self.offset = 0;
         let old = self.history.len();
         self.history = VecDeque::new();
+        self.history_width = 0;
         self.dictionary = None;
         self.predictor = None;
         old
@@ -771,10 +804,7 @@ impl Grid {
                         .live
                         .iter()
                         .any(|r| r.wrapped || used_columns(&r.cells) > cols)
-                    || self
-                        .history
-                        .iter()
-                        .any(|r| r.wrapped || usize::from(r.used) > cols));
+                    || self.history_needs_reflow(cols));
             if reflow {
                 let result = self.reflow(request, prompt, distance, evicted);
                 evicted += result.evicted;
