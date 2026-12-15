@@ -413,3 +413,28 @@ fn disabled_custom_renderer_mutes_primary_and_extra_line_spinners() {
         );
     }
 }
+
+#[test]
+fn fuzzy_search_applies_smart_case_per_term_and_highlights_normalized_matches() {
+    let backend = backend(
+        SearchPalette::new()
+            .items([
+                SearchItem::new("Café 猫 Dir", 0),
+                SearchItem::new("Cafe 猫 dir", 1),
+                SearchItem::new("File", 2).alias("Dir Cafe"),
+            ])
+            .query("Dir cafe")
+            .match_style(Style::new().fg(Color::Yellow)),
+    );
+    let frame = backend.capture_frame();
+    let text = frame.plain_text();
+    assert!(!text.contains("dir"), "{text}");
+    let (x, y) = find(&frame, "é");
+    let (_, alias_y) = find(&frame, "F");
+    assert!(y < alias_y, "{text}");
+    assert_eq!(frame.cell(x, y).fg, Color::Yellow);
+    let (cat_x, _) = find(&frame, "猫");
+    assert_ne!(frame.cell(cat_x, y).fg, Color::Yellow);
+    // The D follows a double-width glyph and a space.
+    assert_eq!(frame.cell(cat_x + 3, y).fg, Color::Yellow);
+}
