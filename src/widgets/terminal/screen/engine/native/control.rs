@@ -344,15 +344,30 @@ impl State {
             'G' | '`' => self.relative(0, n as isize - 1 - x as isize),
             'H' | 'f' => self.position(n - 1, m - 1),
             'I' | 'Z' => self.tab(n, action == 'I', false),
+            // Like xterm, erasing and shifting cells in place cancels a
+            // pending wrap, so the next print lands at the right margin.
+            'J' if first <= 2 => {
+                self.clear(first);
+                self.screen.grid.pending_wrap = false;
+            }
             'J' => self.clear(first),
-            'K' => self.erase_line(first),
+            'K' if first <= 2 => {
+                self.erase_line(first);
+                self.screen.grid.pending_wrap = false;
+            }
             'L' | 'M' if (self.top..self.bottom).contains(&y) => {
                 self.scroll(y, self.bottom, n, action == 'M');
                 self.relative(0, -(x as isize));
             }
             'S' | 'T' => self.scroll(self.top, self.bottom, n, action == 'S'),
-            'P' | '@' => self.shift(n, action == '@'),
-            'X' => self.erase(y, x, (x + n).min(cols)),
+            'P' | '@' => {
+                self.shift(n, action == '@');
+                self.screen.grid.pending_wrap = false;
+            }
+            'X' => {
+                self.erase(y, x, (x + n).min(cols));
+                self.screen.grid.pending_wrap = false;
+            }
             'b' => {
                 if let Some(c) = self.last {
                     for _ in 0..n {

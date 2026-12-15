@@ -585,6 +585,7 @@ impl State {
             let end = if row == y && mode == 1 { x + 1 } else { cols };
             self.erase_range(row, start, end, true);
         }
+        self.screen.grid.pending_wrap = false;
     }
 
     pub(super) fn erase(&mut self, y: usize, start: usize, end: usize) {

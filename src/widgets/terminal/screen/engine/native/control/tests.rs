@@ -755,6 +755,45 @@ fn inserting_or_deleting_lines_returns_to_line_home_inside_the_margins() {
 }
 
 #[test]
+fn erasing_or_shifting_cells_cancels_a_pending_wrap() {
+    // xterm resets the wrap flag in ICH, DCH, ECH, EL, ED and their
+    // selective forms. The next print overwrites the right margin.
+    for (command, expected) in [
+        ("@", "aX"),
+        ("P", "aX"),
+        ("X", "aX"),
+        ("K", "aX"),
+        ("1K", " X"),
+        ("2K", " X"),
+        ("J", "aX"),
+        ("2J", " X"),
+        ("?K", "aX"),
+        ("?2J", " X"),
+    ] {
+        let mut live = native_screen(3, 2);
+        live.process_bytes(format!("ab\x1b[{command}").as_bytes());
+        let mut restored = native_screen(3, 2);
+        restored.process_bytes(&live.export_replay_bytes());
+        for screen in [&mut live, &mut restored] {
+            assert_eq!(
+                replies_concat(screen, b"\x1b[6nX"),
+                "\x1b[1;2R",
+                "{command}"
+            );
+            // ED 2 may keep the old page in scrollback, so read the viewport.
+            let text = screen.render_snapshot().text;
+            assert_eq!(text.lines().next(), Some(expected), "{command}");
+        }
+    }
+    // Scrollback-only and unknown modes leave the wrap pending.
+    for command in ["3J", "5K"] {
+        let mut screen = native_screen(3, 2);
+        screen.process_bytes(format!("ab\x1b[{command}X").as_bytes());
+        assert_eq!(screen.text_lines(0, 2), ["ab", "X"], "{command}");
+    }
+}
+
+#[test]
 fn selective_erase_preserves_protected_text_and_pen_through_replay() {
     for chunk in [1, 4096] {
         let mut live = native_screen(4, 12);
