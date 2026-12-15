@@ -89,6 +89,34 @@ pub(crate) fn render_text(
         return;
     }
 
+    // A logical line maps directly to a screen row until the first wrap.
+    // Validate the skipped rows too, before painting anything. Rows below
+    // the clip cannot affect this frame.
+    if let [span] = spans
+        && matches!(overflow, Overflow::Wrap | Overflow::Clip)
+        && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
+        && effective_rrect.width == ctx.rect.w
+        && effective_rrect.intersection(f.area()) == effective_rrect
+    {
+        let skip = (i32::from(effective_rrect.y) - i32::from(ctx.rect.y)).max(0) as usize;
+        let rows = span
+            .content
+            .split('\n')
+            .take(skip + usize::from(effective_rrect.height));
+        if rows
+            .clone()
+            .all(|row| row.len() <= usize::from(ctx.rect.w) && spans::is_printable_ascii(row))
+        {
+            let ink = to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg);
+            for (y, row) in (effective_rrect.y..effective_rrect.bottom()).zip(rows.skip(skip)) {
+                if !row.is_empty() {
+                    f.write_ascii(effective_rrect.x, y, row, ink);
+                }
+            }
+            return;
+        }
+    }
+
     let buf = f.buffer_for_rows(effective_rrect);
     match overflow {
         Overflow::Clip => {
@@ -695,7 +723,7 @@ mod tests {
             h: 2,
         };
         let visible = Rect { w: 5, ..full };
-        let render = |content: &str| {
+        let render = |full: Rect, content: &str| {
             let backend = TestBackend::new(visible.w, visible.h);
             let mut terminal = Terminal::new(backend).expect("terminal should init");
             terminal
@@ -724,8 +752,18 @@ mod tests {
             })
         };
 
-        assert_eq!(render("x"), ["x────", "─────"]);
-        assert_eq!(render(""), ["─────", "─────"]);
+        assert_eq!(render(full, "x"), ["x────", "─────"]);
+        assert_eq!(render(full, ""), ["─────", "─────"]);
+
+        // The clipped top row still contributes to the wrap offset. Blank
+        // lines and the space after a short line must preserve the backdrop.
+        let above = Rect {
+            y: -1,
+            h: 3,
+            ..visible
+        };
+        assert_eq!(render(above, "top\n\nx\nunused"), ["─────", "x────"]);
+        assert_eq!(render(above, "abcdef\nx"), ["f────", "x────"]);
     }
 
     #[test]
