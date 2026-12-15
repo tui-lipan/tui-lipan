@@ -406,7 +406,13 @@ fn decode_row(
                 _ => style.bg,
             },
             underline_color: style.underline_color,
+            // DECSCA belongs to the cell, independently of its cached SGR style.
             attrs: style.attrs
+                | if cell.protected {
+                    CellAttrs::PROTECTED
+                } else {
+                    CellAttrs::empty()
+                }
                 | match cell.wide {
                     WIDE_WIDE => CellAttrs::WIDE_CHAR,
                     WIDE_SPACER_TAIL => CellAttrs::WIDE_CHAR_SPACER,

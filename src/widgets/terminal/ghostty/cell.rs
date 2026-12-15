@@ -27,6 +27,7 @@ pub(crate) struct Decoded {
     pub rgb: super::Rgb,
     pub style_id: u16,
     pub wide: i32,
+    pub protected: bool,
     pub hyperlink: bool,
 }
 
@@ -37,6 +38,7 @@ pub(crate) mod layout {
     pub const CODEPOINT_WIDTH: u32 = 21;
     pub const STYLE_ID: (u32, u32) = (26, 16);
     pub const WIDE: (u32, u32) = (42, 2);
+    pub const PROTECTED: (u32, u32) = (44, 1);
     pub const HYPERLINK: (u32, u32) = (45, 1);
 }
 
@@ -58,6 +60,7 @@ pub(crate) fn decode_packed(cell: sys::GhosttyCell) -> Decoded {
         },
         style_id: bits(cell, layout::STYLE_ID) as u16,
         wide: bits(cell, layout::WIDE) as i32,
+        protected: bits(cell, layout::PROTECTED) != 0,
         hyperlink: bits(cell, layout::HYPERLINK) != 0,
     }
 }
@@ -93,6 +96,7 @@ pub(crate) fn decode_ffi(cell: sys::GhosttyCell) -> Decoded {
             rgb: rgb.into(),
             style_id: get(cell, sys::GHOSTTY_CELL_DATA_STYLE_ID),
             wide: get(cell, sys::GHOSTTY_CELL_DATA_WIDE),
+            protected: get(cell, sys::GHOSTTY_CELL_DATA_PROTECTED),
             hyperlink: get(cell, sys::GHOSTTY_CELL_DATA_HAS_HYPERLINK),
         }
     }
@@ -145,6 +149,7 @@ pub(crate) fn packed_agrees(cell: sys::GhosttyCell) -> bool {
         && content
         && p.style_id == f.style_id
         && p.wide == f.wide
+        && p.protected == f.protected
         && p.hyperlink == f.hyperlink
 }
 
@@ -176,6 +181,7 @@ mod tests {
         assert_eq!(field("content"), layout::CONTENT);
         assert_eq!(field("style_id"), layout::STYLE_ID);
         assert_eq!(field("wide"), layout::WIDE);
+        assert_eq!(field("protected"), layout::PROTECTED);
         assert_eq!(field("hyperlink"), layout::HYPERLINK);
         let codepoint = &bits["content"]["arms"]["CODEPOINT"]["bits"]["codepoint"];
         assert_eq!(

@@ -363,3 +363,17 @@ fn dirty_rows_keep_existing_readers_and_discard_stale_cells() {
     assert!(current.cells()[0].hyperlink().is_none());
     assert_eq!(current.cells()[1].ch(), 'C');
 }
+
+#[test]
+fn selective_erase_keeps_protected_ghostty_cells_after_replay() {
+    let screen = || TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 3, 10, 4);
+    let mut live = screen();
+    // Adjacent cells share a style id. Only A is protected from DECSEL.
+    live.process_bytes(b"\x1b[1\"qA\x1b[0\"qB");
+    let mut restored = screen();
+    restored.process_bytes(&live.export_replay_bytes());
+    for screen in [&mut live, &mut restored] {
+        screen.process_bytes(b"\x1b[?2K!");
+        assert_eq!(screen.text_lines(0, 1), ["A !"]);
+    }
+}
