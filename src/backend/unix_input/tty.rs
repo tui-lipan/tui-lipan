@@ -1,14 +1,15 @@
-//! Descriptor operations shared by synchronous inline input and the fullscreen worker.
+//! Descriptor operations shared by the inline and fullscreen readers.
 #![allow(unsafe_code)]
 use crate::app::input::pixel_mouse;
 use std::fs::{File, OpenOptions};
-use std::io::{self, IsTerminal, Read};
+use std::io::{self, IsTerminal, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub(crate) fn worker_wake_pipe() -> io::Result<(UnixStream, UnixStream)> {
+pub(crate) fn wake_pipe() -> io::Result<(UnixStream, UnixStream)> {
     let (reader, writer) = UnixStream::pair()?;
     reader.set_nonblocking(true)?;
     writer.set_nonblocking(true)?;
@@ -16,34 +17,40 @@ pub(crate) fn worker_wake_pipe() -> io::Result<(UnixStream, UnixStream)> {
 }
 
 pub(crate) fn open_terminal_input() -> io::Result<File> {
-    let terminal = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
+    // A private file description: O_NONBLOCK reaches neither the shell
+    // nor our own terminal writes. A read restarted after a job-control
+    // stop must not block if the shell has already consumed the input.
+    let terminal = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open("/dev/tty")?;
     if let Ok(size) = window_size(&terminal) {
         pixel_mouse::note_window_size(size.columns, size.rows, Some(size.width), Some(size.height));
     }
     Ok(terminal)
 }
 
-/// One `read` with `O_NONBLOCK` set for its duration only. The worker opened
-/// this description itself, so the flag reaches nobody else, and the worker's
-/// own writes stay blocking.
-pub(crate) fn read_nonblocking(
-    terminal: &mut (impl Read + AsRawFd),
-    bytes: &mut [u8],
-) -> io::Result<usize> {
-    let fd = terminal.as_raw_fd();
-    // SAFETY: `fcntl` with `F_GETFL`/`F_SETFL` takes no pointers.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 || flags & libc::O_NONBLOCK != 0 {
-        return terminal.read(bytes);
+/// Open a blocking descriptor only when a host query actually writes.
+/// The reader holds its handoff lock here. Taking stdout's lock as well
+/// could deadlock against a panic hook pausing input while holding stdout.
+#[derive(Default)]
+pub(crate) struct QueryWriter(Option<File>);
+
+impl Write for QueryWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let file = match &mut self.0 {
+            Some(file) => file,
+            None => self
+                .0
+                .insert(OpenOptions::new().write(true).open("/dev/tty")?),
+        };
+        file.write(bytes)
     }
-    // SAFETY: as above.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return terminal.read(bytes);
+
+    fn flush(&mut self) -> io::Result<()> {
+        // File is unbuffered.
+        Ok(())
     }
-    let read = terminal.read(bytes);
-    // SAFETY: as above.
-    unsafe { libc::fcntl(fd, libc::F_SETFL, flags) };
-    read
 }
 
 /// Raw mode belongs to the terminal, across the runner, temporary cursor
@@ -135,7 +142,7 @@ pub(crate) fn size() -> io::Result<(u16, u16)> {
     }
 }
 
-/// The worker can ask the terminal it already holds, without reopening it on every read.
+/// The reader can ask the terminal it already holds, without reopening it on every read.
 pub(crate) fn window_size(terminal: &impl AsRawFd) -> io::Result<WindowSize> {
     // SAFETY: `winsize` is plain integers, for which all-zero is a valid value.
     let mut size: libc::winsize = unsafe { std::mem::zeroed() };
@@ -156,7 +163,7 @@ pub(crate) fn window_size(terminal: &impl AsRawFd) -> io::Result<WindowSize> {
 /// A `SIGWINCH` handler that writes to a pipe, registered for as long as this lives.
 ///
 /// The handler chains with any other the process installs through `signal-hook`, so it takes the
-/// signal from no one. Signals that arrive while the worker is paused wait in the pipe, and the
+/// signal from no one. Signals that arrive while the reader is paused wait in the pipe, and the
 /// size is checked once it resumes.
 pub(crate) struct ResizeSignal {
     pub(crate) reader: UnixStream,
@@ -169,12 +176,12 @@ impl ResizeSignal {
     }
 
     pub(crate) fn register_for(signal: libc::c_int) -> io::Result<Self> {
-        let (reader, writer) = worker_wake_pipe()?;
+        let (reader, writer) = wake_pipe()?;
         let id = signal_hook::low_level::pipe::register(signal, writer)?;
         Ok(Self { reader, id })
     }
 
-    /// Empty the pipe so the next poll waits for the next signal.
+    /// Consume a batch of resize signals before checking the size.
     pub(crate) fn drain(&mut self) -> io::Result<()> {
         drain_pipe(&mut self.reader, "resize signal pipe closed")
     }
@@ -188,23 +195,24 @@ impl Drop for ResizeSignal {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WorkerReady {
+pub(crate) struct InputReady {
     pub(crate) terminal: bool,
     pub(crate) wake: bool,
     pub(crate) resized: bool,
 }
 
-pub(crate) fn drain_worker_wake(wake_reader: &mut UnixStream) -> io::Result<()> {
-    drain_pipe(wake_reader, "input worker wake channel closed")
+pub(crate) fn drain_wake(wake_reader: &mut UnixStream) -> io::Result<()> {
+    drain_pipe(wake_reader, "input wake channel closed")
 }
 
-/// Read a nonblocking wake pipe until it is empty. A closed pipe is an error: it would stay ready.
+/// Consume a bounded batch so continuous writes cannot keep the reader
+/// from the tty. A closed pipe is an error because it stays ready.
 fn drain_pipe(reader: &mut UnixStream, closed: &'static str) -> io::Result<()> {
     let mut buffer = [0; 64];
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => return Err(io::Error::new(io::ErrorKind::BrokenPipe, closed)),
-            Ok(_) => {}
+            Ok(_) => return Ok(()),
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(()),
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
             Err(err) => return Err(err),
@@ -218,7 +226,7 @@ pub(crate) fn poll_terminal_input(
     wake_reader: &impl AsRawFd,
     resize_signal: Option<RawFd>,
     timeout: Duration,
-) -> io::Result<WorkerReady> {
+) -> io::Result<InputReady> {
     let mut descriptors = [
         libc::pollfd {
             fd: terminal.as_raw_fd(),
@@ -250,13 +258,13 @@ pub(crate) fn poll_terminal_input(
     {
         return Err(io::Error::new(
             io::ErrorKind::BrokenPipe,
-            "input worker polling failed",
+            "terminal input polling failed",
         ));
     }
     let ready = |descriptor: &libc::pollfd| {
         result > 0 && descriptor.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0
     };
-    Ok(WorkerReady {
+    Ok(InputReady {
         terminal: ready(&descriptors[0]),
         wake: ready(&descriptors[1]),
         resized: ready(&descriptors[2]),
@@ -269,7 +277,7 @@ pub(crate) fn poll_terminal_input(
     wake_reader: &impl AsRawFd,
     resize_signal: Option<RawFd>,
     timeout: Duration,
-) -> io::Result<WorkerReady> {
+) -> io::Result<InputReady> {
     let terminal_fd = terminal.as_raw_fd();
     let wake_fd = wake_reader.as_raw_fd();
     let mut read_fds = unsafe { std::mem::zeroed::<libc::fd_set>() };
@@ -297,7 +305,7 @@ pub(crate) fn poll_terminal_input(
     if result < 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(WorkerReady {
+    Ok(InputReady {
         terminal: result > 0 && unsafe { libc::FD_ISSET(terminal_fd, &read_fds) },
         wake: result > 0 && unsafe { libc::FD_ISSET(wake_fd, &read_fds) },
         resized: result > 0

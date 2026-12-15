@@ -16,7 +16,7 @@ ordering, clock policy, and fixed-point draining.
 
 `AppRunner`, `TestBackend`, and `AutomationSession` implement the executor's
 host interface. They retain their renderer and platform-specific interaction
-state. Terminal setup, raw mode, native input workers, PTY presentation caches,
+state. Terminal setup, raw mode, native input readers, PTY presentation caches,
 and inline transcript presentation stay outside the engine.
 
 ## Identity

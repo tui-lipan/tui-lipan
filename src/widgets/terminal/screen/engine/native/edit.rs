@@ -230,8 +230,7 @@ impl State {
         {
             self.last = text.chars().next_back();
             let (x, y) = (grid.x, grid.y);
-            grid.pending_wrap = end == grid.cols;
-            grid.x = end - usize::from(grid.pending_wrap);
+            self.end_run(end);
             self.damage(y, x, end - 1);
             return true;
         }
@@ -353,8 +352,7 @@ impl State {
                 fallback = chars.next();
             }
             if end > x {
-                grid.pending_wrap = end == grid.cols;
-                grid.x = end - usize::from(grid.pending_wrap);
+                self.end_run(end);
                 self.damage(y, x, end - 1);
             }
             if let Some(c) = fallback {
@@ -402,9 +400,7 @@ impl State {
                 }
             }
             self.last = Some(char::from(bytes[len - 1]));
-            let g = &mut self.screen.grid;
-            g.pending_wrap = x + len == g.cols;
-            g.x = x + len - usize::from(g.pending_wrap);
+            self.end_run(x + len);
             self.damage(y, x, x + len - 1);
             bytes = &bytes[len..];
         }
@@ -478,9 +474,22 @@ impl State {
         // advance away from the margin. With autowrap off, the next print
         // consumes that advance in place. Subsequent combining characters
         // must see the glyph we just wrote, not the next blank column.
-        grid.pending_wrap = grid.x + 1 == grid.cols;
-        if !grid.pending_wrap {
-            grid.x += 1;
+        let end = grid.x + 1;
+        self.end_run(end);
+    }
+
+    /// Move past a write that ended before column `end`. Overwriting the
+    /// last cell removes the row's old continuation: only a later autowrap
+    /// joins it to the next row again.
+    #[inline]
+    fn end_run(&mut self, end: usize) {
+        let grid = &mut self.screen.grid;
+        grid.pending_wrap = end == grid.cols;
+        if grid.pending_wrap {
+            grid.x = end - 1;
+            grid.set_wrapped(grid.y, false);
+        } else {
+            grid.x = end;
         }
     }
 
@@ -622,16 +631,7 @@ impl State {
     }
 
     pub(super) fn save(&mut self) {
-        let s = &mut self.screen;
-        s.saved = SavedCursor {
-            x: s.grid.x,
-            y: s.grid.y,
-            cols: s.grid.cols,
-            wrapped: s.grid.pending_wrap,
-            pen: s.pen.clone(),
-            charset: s.charset,
-            charsets: s.charsets,
-        };
+        self.screen.save();
     }
     pub(super) fn restore(&mut self) {
         let s = &mut self.screen;

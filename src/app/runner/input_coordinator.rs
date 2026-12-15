@@ -6,7 +6,6 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::app::input::pixel_mouse;
@@ -24,7 +23,7 @@ use super::RunnerEvent;
 
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const HOST_COLOR_QUERY_TIMEOUT: Duration = Duration::from_millis(200);
-/// How often the worker asks the host for its size. `SIGWINCH` reports a resize as it happens; this
+/// How often the reader asks the host for its size. `SIGWINCH` reports a resize as it happens; this
 /// only backs up a signal that never arrived, and asking after every read would cost a system call
 /// per pointer report.
 const SIZE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
@@ -36,38 +35,78 @@ const PIXEL_MODE_QUERY: &[u8] = b"\x1b[?1016$p";
 /// Asks the host for its cell size in pixels, reported by [`Report::CellSize`].
 const CELL_SIZE_QUERY: &[u8] = b"\x1b[16t";
 
+/// The fullscreen reader and its callers share one FIFO. Every producer that
+/// can run while the UI thread sleeps also wakes the descriptor wait.
 pub(super) struct UnixInputCoordinator {
     events: mpsc::Receiver<RunnerEvent>,
-    /// Spare sender so other producers (the control channel) can wake this loop.
-    sender: mpsc::Sender<RunnerEvent>,
-    control: Arc<WorkerControl>,
-    worker: Option<JoinHandle<()>>,
+    control: Arc<InputControl>,
     panic_control: InputHandoffSlot,
+}
+
+#[derive(Clone)]
+pub(super) struct EventSender {
+    events: mpsc::Sender<RunnerEvent>,
+    wake: Arc<UnixStream>,
+}
+
+impl EventSender {
+    pub(super) fn send(&self, event: RunnerEvent) -> Result<(), ()> {
+        self.events.send(event).map_err(|_| ())?;
+        self.wake();
+        Ok(())
+    }
+
+    fn wake(&self) {
+        // A full pipe already wakes the reader. Publish the event before writing
+        // so the reader can always find it after draining the pipe.
+        loop {
+            match (&*self.wake).write(&[1]) {
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                _ => return,
+            }
+        }
+    }
 }
 
 impl UnixInputCoordinator {
     pub(super) fn start(panic_control: InputHandoffSlot) -> io::Result<Self> {
-        let terminal = open_terminal_input()?;
-        let (wake_reader, wake_writer) = worker_wake_pipe()?;
-        let (command_tx, command_rx) = mpsc::channel();
-        let (event_tx, events) = mpsc::channel();
-        let spare_sender = event_tx.clone();
-        let control = Arc::new(WorkerControl {
-            commands: command_tx,
-            wake: Mutex::new(wake_writer),
-            paused: AtomicBool::new(false),
-            worker_thread: Mutex::new(None),
-        });
-        let worker_control = Arc::clone(&control);
-        let panic_events = event_tx.clone();
-        let worker = std::thread::Builder::new()
-            .name("unix-reader".into())
-            .spawn(move || {
-                contain_worker_panic(&panic_events, || {
-                    run_worker(terminal, wake_reader, command_rx, event_tx, worker_control);
-                });
-            })?;
+        Self::with_terminal(
+            open_terminal_input()?,
+            panic_control,
+            &crate::style::startup_input::take(),
+        )
+    }
 
+    fn with_terminal(
+        terminal: File,
+        panic_control: InputHandoffSlot,
+        early: &[u8],
+    ) -> io::Result<Self> {
+        let (wake, writer) = wake_pipe()?;
+        let (event_tx, events) = mpsc::channel();
+        let mut reader = Reader {
+            size: WindowSizeWatch::new(&terminal),
+            terminal,
+            wake,
+            input: FullscreenInput::default(),
+            settle_at: None,
+            query: None,
+            stopped: false,
+        };
+        reader.input.sync_pixel_mouse(&mut QueryWriter::default());
+        if !early.is_empty() {
+            reader.input.push(early, &event_tx);
+            reader.note_read();
+        }
+        let control = Arc::new(InputControl {
+            reader: Mutex::new(reader),
+            sender: EventSender {
+                events: event_tx,
+                wake: Arc::new(writer),
+            },
+            paused: AtomicBool::new(false),
+            ui_thread: std::thread::current().id(),
+        });
         let handoff_control: Arc<dyn InputHandoffControl + Send + Sync> = control.clone();
         let weak_control = Arc::downgrade(&handoff_control);
         register_input_handoff_control(weak_control.clone());
@@ -76,9 +115,7 @@ impl UnixInputCoordinator {
         }
         Ok(Self {
             events,
-            sender: spare_sender,
             control,
-            worker: Some(worker),
             panic_control,
         })
     }
@@ -87,33 +124,74 @@ impl UnixInputCoordinator {
         &self.events
     }
 
-    /// A sender into the channel this coordinator's receiver drains.
-    pub(super) fn sender(&self) -> mpsc::Sender<RunnerEvent> {
-        self.sender.clone()
+    pub(super) fn sender(&self) -> EventSender {
+        self.control.sender.clone()
     }
 
-    pub(super) fn request_host_colors(
-        &self,
-        previous: Option<HostTerminalColors>,
-    ) -> io::Result<()> {
-        self.control
-            .commands
-            .send(WorkerCommand::RefreshHostColors(previous))
-            .map_err(|_| worker_stopped())?;
-        self.control.wake();
-        Ok(())
+    pub(super) fn read(&self, timeout: Duration) -> crate::Result<Option<RunnerEvent>> {
+        use super::terminal_loop::{recv_channel, try_recv_channel};
+        let queued = try_recv_channel(Some(&self.events))?;
+        // Drain a decoded batch in order. Other producers can keep the
+        // queue full indefinitely, so poll behind each of their wakes.
+        // Any ready input joins the FIFO ahead of later producers.
+        if matches!(queued, Some(RunnerEvent::Host(_))) {
+            return Ok(queued);
+        }
+        let mut reader = self.control.reader();
+        if reader.stopped || self.control.is_paused() {
+            // A hung-up descriptor stays readable. Only application wakes and
+            // the runner's hang-up grace deadline still matter.
+            drop(reader);
+            return match queued {
+                Some(event) => Ok(Some(event)),
+                None => recv_channel(Some(&self.events), timeout),
+            };
+        }
+        let events = &self.control.sender.events;
+        // Internal deadlines (such as the fallback size check) must not
+        // advance an idle application. Keep the runner's original deadline.
+        let deadline = Instant::now() + timeout;
+        let mut remaining = if queued.is_some() {
+            Duration::ZERO
+        } else {
+            timeout
+        };
+        loop {
+            contain_reader_panic(events, || {
+                if let Err(err) = reader.wait(remaining, events, &self.control.paused) {
+                    reader.stopped = true;
+                    let event = if is_hang_up(&err) {
+                        RunnerEvent::HostHungUp
+                    } else {
+                        RunnerEvent::InputError(err.to_string())
+                    };
+                    let _ = events.send(event);
+                }
+            });
+            if queued.is_some() {
+                return Ok(queued);
+            }
+            let next = try_recv_channel(Some(&self.events))?;
+            if next.is_some() || timeout.is_zero() || self.control.is_paused() {
+                return Ok(next);
+            }
+            remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+        }
     }
 
-    /// Have the worker bring the host's pixel-reporting mode in line with whether anything wants
-    /// it. The worker writes the escape because it is the one reading the reports it changes.
+    pub(super) fn request_host_colors(&self, previous: Option<HostTerminalColors>) {
+        queue_color_refresh(&mut self.control.reader().query, previous);
+    }
+
     #[cfg(feature = "terminal-core")]
-    pub(super) fn sync_pixel_mouse(&self) -> io::Result<()> {
-        self.control
-            .commands
-            .send(WorkerCommand::SyncPixelMouse)
-            .map_err(|_| worker_stopped())?;
-        self.control.wake();
-        Ok(())
+    pub(super) fn sync_pixel_mouse(&self) {
+        let mut reader = self.control.reader();
+        if !reader.stopped && !self.control.is_paused() {
+            reader.input.sync_pixel_mouse(&mut QueryWriter::default());
+        }
     }
 }
 
@@ -123,79 +201,53 @@ impl Drop for UnixInputCoordinator {
         if let Ok(mut slot) = self.panic_control.lock() {
             *slot = None;
         }
-        self.control.shutdown();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
     }
 }
 
-enum WorkerCommand {
-    Pause(mpsc::SyncSender<()>),
-    Resume(mpsc::SyncSender<io::Result<()>>),
-    RefreshHostColors(Option<HostTerminalColors>),
-    #[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
-    SyncPixelMouse,
-    Shutdown,
-}
-
-struct WorkerControl {
-    commands: mpsc::Sender<WorkerCommand>,
-    wake: Mutex<UnixStream>,
+struct InputControl {
+    reader: Mutex<Reader>,
+    sender: EventSender,
     paused: AtomicBool,
-    worker_thread: Mutex<Option<std::thread::ThreadId>>,
+    ui_thread: std::thread::ThreadId,
 }
 
-impl WorkerControl {
-    fn wake(&self) {
-        if let Ok(mut wake) = self.wake.lock() {
-            let _ = wake.write(&[1]);
-        }
-    }
-
-    fn pause(&self) -> io::Result<()> {
-        if self
-            .worker_thread
-            .lock()
-            .is_ok_and(|thread| thread.as_ref() == Some(&std::thread::current().id()))
-        {
-            return Ok(());
-        }
-        if self.paused.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let (ack_tx, ack_rx) = mpsc::sync_channel(0);
-        self.commands
-            .send(WorkerCommand::Pause(ack_tx))
-            .map_err(|_| worker_stopped())?;
-        self.wake();
-        ack_rx.recv().map_err(|_| worker_stopped())
-    }
-
-    fn resume(&self) -> io::Result<()> {
-        if !self.paused.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let (ack_tx, ack_rx) = mpsc::sync_channel(0);
-        self.commands
-            .send(WorkerCommand::Resume(ack_tx))
-            .map_err(|_| worker_stopped())?;
-        ack_rx.recv().map_err(|_| worker_stopped())?
-    }
-
-    fn shutdown(&self) {
-        let _ = self.commands.send(WorkerCommand::Shutdown);
-        self.wake();
+impl InputControl {
+    fn reader(&self) -> std::sync::MutexGuard<'_, Reader> {
+        self.reader.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
-impl InputHandoffControl for WorkerControl {
+impl InputHandoffControl for InputControl {
     fn pause(&self) -> io::Result<()> {
-        WorkerControl::pause(self)
+        self.paused.store(true, Ordering::SeqCst);
+        // Handoff normally runs between reads on the UI thread. A panic
+        // elsewhere must wake and join any read in flight before restoring
+        // the terminal. A panic inside the reader must never wait on itself.
+        if self.ui_thread != std::thread::current().id() {
+            self.sender.wake();
+            drop(self.reader());
+        }
+        Ok(())
     }
 
     fn resume(&self) -> io::Result<()> {
-        WorkerControl::resume(self)
+        if self.is_paused() {
+            let mut reader = self.reader();
+            reader.terminal = open_terminal_input()?;
+            reader.input = FullscreenInput::default();
+            reader.settle_at = None;
+            reader.query = None;
+            // Suspend turned pixel reporting off. The host may also have
+            // changed fonts while the external application was running.
+            reader.input.ask_cell_size(&mut QueryWriter::default());
+            reader.input.sync_pixel_mouse(&mut QueryWriter::default());
+            self.paused.store(false, Ordering::SeqCst);
+            let _ = self
+                .sender
+                .events
+                .send(RunnerEvent::HostTerminalColorRefreshRequested);
+        }
+        Ok(())
     }
 
     fn is_paused(&self) -> bool {
@@ -203,12 +255,8 @@ impl InputHandoffControl for WorkerControl {
     }
 }
 
-fn worker_stopped() -> io::Error {
-    io::Error::new(io::ErrorKind::BrokenPipe, "Unix input worker stopped")
-}
-
-fn contain_worker_panic(events: &mpsc::Sender<RunnerEvent>, worker: impl FnOnce()) {
-    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(worker)) {
+fn contain_reader_panic(events: &mpsc::Sender<RunnerEvent>, read: impl FnOnce()) {
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)) {
         let message = if let Some(message) = payload.downcast_ref::<&str>() {
             *message
         } else if let Some(message) = payload.downcast_ref::<String>() {
@@ -217,230 +265,93 @@ fn contain_worker_panic(events: &mpsc::Sender<RunnerEvent>, worker: impl FnOnce(
             "unknown panic payload"
         };
         let _ = events.send(RunnerEvent::InputError(format!(
-            "Unix input worker panicked: {message}"
+            "Unix input reader panicked: {message}"
         )));
     }
 }
 
-fn run_worker(
-    mut terminal: File,
-    mut wake_reader: UnixStream,
-    commands: mpsc::Receiver<WorkerCommand>,
-    events: mpsc::Sender<RunnerEvent>,
-    control: Arc<WorkerControl>,
-) {
-    if let Ok(mut worker_thread) = control.worker_thread.lock() {
-        *worker_thread = Some(std::thread::current().id());
-    }
-    // Every way out of the loop that is not a shutdown or a closed channel is one of these. A terminal
-    // that has gone away ends reading without failing the run: the app may still be tidying up after
-    // the `SIGHUP` that came with it, and the runner decides how long to wait for that.
-    let stop = |err: io::Error| {
-        let event = if is_hang_up(&err) {
-            RunnerEvent::HostHungUp
-        } else {
-            RunnerEvent::InputError(err.to_string())
-        };
-        let _ = events.send(event);
-    };
-    let mut input = WorkerInput::default();
-    // Asked for here rather than in the enter plan: the host's own answer arrived before this, but
-    // the cell size a pixel report is divided by is only known once the terminal was opened.
-    input.sync_pixel_mouse(&mut io::stdout());
-    let mut query = None;
-    let mut settle_at = None;
-    // Input that arrived while startup was reading the host's replies comes first, as it did.
-    let early = crate::style::startup_input::take();
-    if !early.is_empty() {
-        if !input.push(&early, &events) {
-            return;
-        }
-        settle_at = Some(Instant::now() + ESCAPE_DISAMBIGUATION);
-    }
-    let mut size = WindowSizeWatch::new(&terminal);
-    loop {
-        input.pixel.recheck(Instant::now(), &mut io::stdout());
-        match process_worker_commands(
-            &mut terminal,
-            &commands,
-            &control,
-            &events,
-            &mut input,
-            &mut query,
-        ) {
-            Ok(true) => {}
-            Ok(false) => break,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => {
-                stop(err);
-                break;
-            }
-        }
-
-        match poll_terminal_input(&terminal, &wake_reader, size.signal_fd(), Duration::ZERO) {
-            Ok(ready) if ready.resized => {
-                if !size.on_signal(&terminal, &events, &mut input) {
-                    break;
-                }
-                continue;
-            }
-            Ok(ready) if ready.wake => {
-                if let Err(err) = drain_worker_wake(&mut wake_reader) {
-                    stop(err);
-                    break;
-                }
-                continue;
-            }
-            Ok(ready) if ready.terminal => {
-                match read_terminal_bytes(&mut terminal, &mut input, &events) {
-                    Ok(true) => {
-                        settle_at = Some(Instant::now() + ESCAPE_DISAMBIGUATION);
-                    }
-                    Ok(false) => break,
-                    Err(err) => {
-                        stop(err);
-                        break;
-                    }
-                }
-                if !size.refresh(&terminal, &events, &mut input) {
-                    break;
-                }
-                continue;
-            }
-            Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => {
-                stop(err);
-                break;
-            }
-        }
-
-        if let Err(err) =
-            start_color_query_if_ready(&mut terminal, &mut input, &mut query, settle_at.is_none())
-        {
-            stop(err);
-            break;
-        }
-        if finish_color_query_if_ready(&events, &mut input, &mut query) {
-            continue;
-        }
-        match poll_terminal_input(
-            &terminal,
-            &wake_reader,
-            size.signal_fd(),
-            next_poll_timeout(
-                settle_at,
-                query.as_ref(),
-                [input.pixel.deadline, Some(size.next_check)],
-            ),
-        ) {
-            Ok(ready) if ready.resized => {
-                if !size.on_signal(&terminal, &events, &mut input) {
-                    break;
-                }
-                continue;
-            }
-            Ok(ready) if ready.wake => {
-                if let Err(err) = drain_worker_wake(&mut wake_reader) {
-                    stop(err);
-                    break;
-                }
-                continue;
-            }
-            Ok(ready) if ready.terminal => {
-                match read_terminal_bytes(&mut terminal, &mut input, &events) {
-                    Ok(true) => {
-                        settle_at = Some(Instant::now() + ESCAPE_DISAMBIGUATION);
-                    }
-                    Ok(false) => break,
-                    Err(err) => {
-                        stop(err);
-                        break;
-                    }
-                }
-            }
-            Ok(_) => {
-                if settle_at.is_some_and(|deadline| Instant::now() >= deadline) {
-                    if !input.settle(&events) {
-                        break;
-                    }
-                    settle_at = None;
-                }
-                finish_color_query_if_ready(&events, &mut input, &mut query);
-            }
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => {
-                stop(err);
-                break;
-            }
-        }
-        if !size.refresh(&terminal, &events, &mut input) {
-            break;
-        }
-    }
+struct Reader {
+    terminal: File,
+    wake: UnixStream,
+    size: WindowSizeWatch,
+    input: FullscreenInput,
+    settle_at: Option<Instant>,
+    query: Option<ActiveColorQuery>,
+    stopped: bool,
 }
 
-fn process_worker_commands(
-    terminal: &mut File,
-    commands: &mpsc::Receiver<WorkerCommand>,
-    control: &WorkerControl,
-    events: &mpsc::Sender<RunnerEvent>,
-    input: &mut WorkerInput,
-    query: &mut Option<ActiveColorQuery>,
-) -> io::Result<bool> {
-    while let Ok(command) = commands.try_recv() {
-        match command {
-            WorkerCommand::Pause(ack) => {
-                control.paused.store(true, Ordering::SeqCst);
-                let _ = ack.send(());
-                loop {
-                    match commands.recv().map_err(|_| worker_stopped())? {
-                        WorkerCommand::Resume(ack) => match open_terminal_input() {
-                            Ok(new_terminal) => {
-                                *terminal = new_terminal;
-                                *input = WorkerInput::default();
-                                // The suspend turned pixel reporting off. The host is the same one
-                                // that answered at startup, so it is asked again straight away. Its
-                                // font may have changed in the meantime, so its cells are too.
-                                input.ask_cell_size(&mut io::stdout());
-                                input.sync_pixel_mouse(&mut io::stdout());
-                                *query = None;
-                                control.paused.store(false, Ordering::SeqCst);
-                                let _ = events.send(RunnerEvent::HostTerminalColorRefreshRequested);
-                                let _ = ack.send(Ok(()));
-                                break;
-                            }
-                            Err(err) => {
-                                let message = err.to_string();
-                                let kind = err.kind();
-                                let _ = ack.send(Err(err));
-                                return Err(io::Error::new(kind, message));
-                            }
-                        },
-                        // Resuming syncs the mode itself.
-                        WorkerCommand::RefreshHostColors(_) | WorkerCommand::SyncPixelMouse => {}
-                        WorkerCommand::Shutdown => return Ok(false),
-                        WorkerCommand::Pause(ack) => {
-                            let _ = ack.send(());
-                        }
-                    }
-                }
-            }
-            WorkerCommand::Resume(ack) => {
-                let _ = ack.send(Ok(()));
-            }
-            WorkerCommand::RefreshHostColors(previous) => {
-                queue_color_refresh(query, previous);
-            }
-            WorkerCommand::SyncPixelMouse => input.sync_pixel_mouse(&mut io::stdout()),
-            WorkerCommand::Shutdown => return Ok(false),
-        }
+impl Reader {
+    fn note_read(&mut self) {
+        // A complete key needs no second wake to disambiguate Escape.
+        self.settle_at = (!self.input.decoder.at_input_boundary() || self.query.is_some())
+            .then(|| Instant::now() + ESCAPE_DISAMBIGUATION);
     }
-    Ok(true)
+
+    /// Wait for input or a runner wake. A zero-duration peek still polls
+    /// once, so a burst can be coalesced across reads.
+    fn wait(
+        &mut self,
+        timeout: Duration,
+        events: &mpsc::Sender<RunnerEvent>,
+        paused: &AtomicBool,
+    ) -> io::Result<()> {
+        if self.input.pixel.deadline.is_some() {
+            self.input
+                .pixel
+                .recheck(Instant::now(), &mut QueryWriter::default());
+        }
+        // Before starting an OSC probe read any input already waiting on
+        // the tty. In particular it might begin a split escape sequence.
+        let probe = self.query.as_ref().is_some_and(|q| q.deadline.is_none())
+            && self.settle_at.is_none()
+            && self.input.decoder.at_input_boundary();
+        let wait = if probe || timeout.is_zero() {
+            Duration::ZERO
+        } else {
+            timeout.min(next_poll_timeout(
+                self.settle_at,
+                self.query.as_ref(),
+                [self.input.pixel.deadline, Some(self.size.next_check)],
+            ))
+        };
+        let ready =
+            match poll_terminal_input(&self.terminal, &self.wake, self.size.signal_fd(), wait) {
+                Ok(ready) => ready,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => return Ok(()),
+                Err(err) => return Err(err),
+            };
+        if ready.wake {
+            drain_wake(&mut self.wake)?;
+        }
+        if paused.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if ready.resized {
+            self.size.on_signal(&self.terminal, events, &mut self.input);
+        }
+        if ready.terminal {
+            read_terminal_bytes(&mut self.terminal, &mut self.input, events)?;
+            self.note_read();
+        } else {
+            if self.settle_at.is_some_and(|at| Instant::now() >= at) {
+                self.input.settle(events);
+                self.settle_at = None;
+            }
+            start_color_query_if_ready(
+                &mut QueryWriter::default(),
+                &mut self.input,
+                &mut self.query,
+                self.settle_at.is_none(),
+            )?;
+        }
+        finish_color_query_if_ready(events, &mut self.input, &mut self.query);
+        self.size.refresh(&self.terminal, events, &mut self.input);
+        Ok(())
+    }
 }
 
 #[derive(Default)]
-struct WorkerInput {
+struct FullscreenInput {
     decoder: Decoder,
     colors: HostColorResponseParser,
     pending_motion: Option<HostEvent>,
@@ -452,7 +363,7 @@ fn is_plain_motion(event: &HostEvent) -> bool {
     matches!(event, HostEvent::Pointer(pointer) if pointer.kind == HostPointerKind::Moved)
 }
 
-impl WorkerInput {
+impl FullscreenInput {
     fn push(&mut self, bytes: &[u8], events: &mpsc::Sender<RunnerEvent>) -> bool {
         for &byte in bytes {
             let Some(report) = self.decoder.advance(byte) else {
@@ -480,7 +391,7 @@ impl WorkerInput {
                         return false;
                     }
                     pixel_mouse::note_cell_size(width, height);
-                    self.sync_pixel_mouse(&mut io::stdout());
+                    self.sync_pixel_mouse(&mut QueryWriter::default());
                 }
                 Report::Osc(body) => {
                     if let Some(body) = body.strip_prefix(b"72;") {
@@ -523,7 +434,7 @@ impl WorkerInput {
     /// is re-derived from every resize, and a program can ask for pixels at any time. So the mode
     /// is synced whenever either may have changed, not only at startup.
     ///
-    /// Only the fullscreen worker requests pixel mode. The switch takes effect once its input
+    /// Only the fullscreen reader requests pixel mode. The switch takes effect once its input
     /// reaches the host's answer. See [`PixelSwitch`].
     fn sync_pixel_mouse(&mut self, out: &mut impl Write) {
         let wanted = pixel_mouse::should_request();
@@ -587,7 +498,7 @@ impl WorkerInput {
 /// coordinates change, so pointer reports are dropped until the host answers a fresh query.
 #[derive(Default)]
 struct PixelSwitch {
-    /// This worker has queried the mode, so answers are its own rather than a startup probe's.
+    /// This reader has queried the mode, so answers are its own rather than a startup probe's.
     asked: bool,
     /// Answers still owed. A retry resets this to one: a fresh answer settles everything before it.
     owed: usize,
@@ -659,16 +570,16 @@ impl PixelSwitch {
 /// raises `SIGTTIN`, and the process stops until the job is foregrounded. The
 /// read is then restarted, but the shell has typically consumed the bytes that
 /// were waiting in the meantime, and a blocking read would sit there until the
-/// next keypress, with the runner waiting on this worker to take the terminal
-/// back. Reading non-blocking turns that into an empty read the loop moves past.
+/// next keypress before the runner could take the terminal back.
+/// Nonblocking input lets the loop return to the pending job-control request.
 fn read_terminal_bytes(
-    terminal: &mut (impl Read + AsRawFd),
-    input: &mut WorkerInput,
+    terminal: &mut impl Read,
+    input: &mut FullscreenInput,
     events: &mpsc::Sender<RunnerEvent>,
 ) -> io::Result<bool> {
     let mut bytes = [0; 1024];
     loop {
-        match read_nonblocking(terminal, &mut bytes) {
+        match terminal.read(&mut bytes) {
             Ok(0) => {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -705,7 +616,7 @@ fn queue_color_refresh(query: &mut Option<ActiveColorQuery>, previous: Option<Ho
 
 fn start_color_query_if_ready(
     terminal: &mut impl Write,
-    input: &mut WorkerInput,
+    input: &mut FullscreenInput,
     query: &mut Option<ActiveColorQuery>,
     input_is_quiet: bool,
 ) -> io::Result<()> {
@@ -724,7 +635,7 @@ fn start_color_query_if_ready(
 
 fn finish_color_query_if_ready(
     events: &mpsc::Sender<RunnerEvent>,
-    input: &mut WorkerInput,
+    input: &mut FullscreenInput,
     query: &mut Option<ActiveColorQuery>,
 ) -> bool {
     let Some(active) = query.as_ref() else {
@@ -765,7 +676,7 @@ fn next_poll_timeout(
 /// The host size as last seen.
 ///
 /// The kernel signals the terminal's foreground process group with `SIGWINCH` on every
-/// resize, and [`ResizeSignal`] turns that into a readable pipe the worker polls alongside its
+/// resize, and [`ResizeSignal`] turns that into a readable pipe the reader polls alongside its
 /// input, so a resize is seen as soon as it happens. The size is also asked for on a cadence of its
 /// own, in case the signal could not be watched or was taken by another handler. Asking after every
 /// read instead would cost a system call per pointer report.
@@ -798,12 +709,12 @@ impl WindowSizeWatch {
         &mut self,
         terminal: &impl AsRawFd,
         events: &mpsc::Sender<RunnerEvent>,
-        input: &mut WorkerInput,
+        input: &mut FullscreenInput,
     ) -> bool {
         if let Some(signal) = &mut self.signal
             && signal.drain().is_err()
         {
-            // A pipe that cannot be read would stay ready and spin the worker. The cadence check
+            // A pipe that cannot be read would stay ready and spin the reader. The cadence check
             // still sees every resize, only later.
             self.signal = None;
         }
@@ -815,7 +726,7 @@ impl WindowSizeWatch {
         &mut self,
         terminal: &impl AsRawFd,
         events: &mpsc::Sender<RunnerEvent>,
-        input: &mut WorkerInput,
+        input: &mut FullscreenInput,
     ) -> bool {
         if Instant::now() < self.next_check {
             return true;
@@ -828,7 +739,7 @@ impl WindowSizeWatch {
         &mut self,
         terminal: &impl AsRawFd,
         events: &mpsc::Sender<RunnerEvent>,
-        input: &mut WorkerInput,
+        input: &mut FullscreenInput,
     ) -> bool {
         self.next_check = Instant::now() + SIZE_CHECK_INTERVAL;
         let Ok(size) = window_size(terminal) else {
@@ -840,8 +751,8 @@ impl WindowSizeWatch {
         let (columns, rows, width, height) = (size.columns, size.rows, size.width, size.height);
         self.last = Some(size);
         pixel_mouse::note_window_size(columns, rows, Some(width), Some(height));
-        input.ask_cell_size(&mut io::stdout());
-        input.sync_pixel_mouse(&mut io::stdout());
+        input.ask_cell_size(&mut QueryWriter::default());
+        input.sync_pixel_mouse(&mut QueryWriter::default());
         events
             .send(RunnerEvent::Host(HostEvent::Resize(HostSize::new(
                 columns, rows,
@@ -891,7 +802,7 @@ mod tests {
         let stream = b"a\x1b]72;t=m:x=1:y=2:o=1;text/plain\x1b\\b\x1b]72;t=m:x=-1:y=-1\x07";
         for split in 0..stream.len() {
             let (events, receiver) = mpsc::channel();
-            let mut input = WorkerInput::default();
+            let mut input = FullscreenInput::default();
             assert!(input.push(&stream[..split], &events));
             assert!(input.push(&stream[split..], &events));
             assert!(input.settle(&events));
@@ -922,7 +833,7 @@ mod tests {
     fn theme_report_wakes_runner_with_the_reported_scheme() {
         let (events, receiver) = mpsc::channel();
 
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
         assert!(input.push(b"\x1b[?997;1n", &events));
         // The runner records the scheme and still re-probes the palette for it.
         assert_eq!(
@@ -934,7 +845,7 @@ mod tests {
     #[test]
     fn palette_query_keeps_the_persistent_parser_across_split_input() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
 
         assert!(input.push(b"\x1b[200~abc \x1b]4;1;rgb:1111/", &events));
         input.colors.start_query();
@@ -968,7 +879,7 @@ mod tests {
     #[test]
     fn a_read_of_motion_sends_only_its_newest_position() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
 
         assert!(input.push(b"\x1b[<35;10;5M\x1b[<35;11;5M\x1b[<35;12;5M", &events));
 
@@ -987,7 +898,7 @@ mod tests {
     #[test]
     fn every_read_sends_its_motion_at_once() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
 
         for column in [10, 11, 12] {
             assert!(input.push(format!("\x1b[<35;{column};5M").as_bytes(), &events));
@@ -1002,7 +913,7 @@ mod tests {
     #[test]
     fn a_press_sends_the_motion_before_it_first() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
 
         assert!(input.push(
             b"\x1b[<35;10;5M\x1b[<35;20;5M\x1b[<0;20;5M\x1b[<35;30;5M",
@@ -1028,7 +939,7 @@ mod tests {
     #[test]
     fn drags_are_never_merged() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
 
         assert!(input.push(b"\x1b[<32;10;5M\x1b[<32;11;5M\x1b[<32;12;5M", &events));
 
@@ -1038,7 +949,7 @@ mod tests {
     #[test]
     fn persistent_parser_keeps_a_split_utf8_character() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
 
         assert!(input.push(&[0xc3], &events));
         assert!(receiver.try_recv().is_err());
@@ -1054,7 +965,7 @@ mod tests {
     #[test]
     fn pending_palette_query_waits_for_a_split_ss3_key() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
         let mut query = Some(ActiveColorQuery {
             deadline: None,
             previous: None,
@@ -1093,7 +1004,7 @@ mod tests {
             ansi_reported: HostTerminalColors::ALL_ANSI_REPORTED,
             cursor: None,
         };
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
         input.colors.start_query();
         let mut query = Some(ActiveColorQuery {
             deadline: Some(std::time::Instant::now() - Duration::from_millis(1)),
@@ -1187,9 +1098,9 @@ mod tests {
     }
 
     #[test]
-    fn worker_input_decodes_legacy_alt_shortcuts_before_typing_and_mouse() {
+    fn fullscreen_input_decodes_legacy_alt_shortcuts_before_typing_and_mouse() {
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
 
         assert!(input.push(b"\x1bXa\x1b_b\x1b^\x1b[<0;7;9M", &events));
         assert!(input.decoder.at_input_boundary());
@@ -1235,30 +1146,59 @@ mod tests {
     }
 
     #[test]
-    fn worker_control_wake_makes_poll_immediately_ready() {
+    fn sending_a_command_wakes_the_terminal_poll() {
         let (terminal_reader, _terminal_writer) = UnixStream::pair().unwrap();
-        let (mut wake_reader, wake_writer) = worker_wake_pipe().unwrap();
-        let (commands, _command_receiver) = mpsc::channel();
-        let control = WorkerControl {
-            commands,
-            wake: Mutex::new(wake_writer),
-            paused: AtomicBool::new(false),
-            worker_thread: Mutex::new(None),
+        let (mut wake_reader, wake_writer) = wake_pipe().unwrap();
+        let (events, receiver) = mpsc::channel();
+        let sender = EventSender {
+            events,
+            wake: Arc::new(wake_writer),
         };
-
-        control.wake();
+        sender.send(RunnerEvent::Command).unwrap();
         assert_eq!(
             poll_terminal_input(&terminal_reader, &wake_reader, None, INPUT_POLL_INTERVAL).unwrap(),
-            WorkerReady {
+            InputReady {
                 terminal: false,
                 wake: true,
                 resized: false,
             }
         );
-        drain_worker_wake(&mut wake_reader).unwrap();
+        drain_wake(&mut wake_reader).unwrap();
+        assert_eq!(receiver.try_recv().unwrap(), RunnerEvent::Command);
         assert_eq!(
             poll_terminal_input(&terminal_reader, &wake_reader, None, Duration::ZERO).unwrap(),
-            WorkerReady::default()
+            InputReady::default()
+        );
+    }
+
+    #[test]
+    fn control_requests_cannot_keep_a_ready_key_out_of_the_queue() {
+        use crate::backend::terminal_handoff::input_handoff_slot;
+        use std::os::fd::OwnedFd;
+
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let input = UnixInputCoordinator::with_terminal(
+            File::from(OwnedFd::from(reader)),
+            input_handoff_slot(),
+            &[],
+        )
+        .unwrap();
+        let sender = input.sender();
+        writer.write_all(b"a").unwrap();
+        sender.send(RunnerEvent::Control).unwrap();
+        assert_eq!(
+            input.read(Duration::ZERO).unwrap(),
+            Some(RunnerEvent::Control)
+        );
+        sender.send(RunnerEvent::Control).unwrap();
+        std::assert_matches!(
+            input.read(Duration::ZERO).unwrap(),
+            Some(RunnerEvent::Host(HostEvent::Key(key))) if key.code == KeyCode::Char('a')
+        );
+        assert_eq!(
+            input.read(Duration::ZERO).unwrap(),
+            Some(RunnerEvent::Control)
         );
     }
 
@@ -1269,9 +1209,9 @@ mod tests {
         use crate::backend::host_input::pty_test::open_pty;
 
         let (master, terminal) = open_pty();
-        let (_wake_writer, wake_reader) = worker_wake_pipe().unwrap();
+        let (_wake_writer, wake_reader) = wake_pipe().unwrap();
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        let mut input = FullscreenInput::default();
         let mut size = WindowSizeWatch::new(&terminal);
         assert!(size.signal_fd().is_some(), "SIGWINCH should be watched");
 
@@ -1321,42 +1261,31 @@ mod tests {
     #[test]
     fn simultaneous_wake_and_tty_readiness_defers_probe_until_input_completes() {
         let (mut terminal_reader, mut terminal_writer) = UnixStream::pair().unwrap();
-        let (mut wake_reader, wake_writer) = worker_wake_pipe().unwrap();
-        let (commands, command_receiver) = mpsc::channel();
-        let control = WorkerControl {
-            commands,
-            wake: Mutex::new(wake_writer),
-            paused: AtomicBool::new(false),
-            worker_thread: Mutex::new(None),
+        let (mut wake_reader, wake_writer) = wake_pipe().unwrap();
+        let (events, receiver) = mpsc::channel();
+        let sender = EventSender {
+            events: events.clone(),
+            wake: Arc::new(wake_writer),
         };
-
+        let mut query = None;
+        queue_color_refresh(&mut query, None);
         terminal_writer.write_all(b"\x1bO").unwrap();
-        control
-            .commands
-            .send(WorkerCommand::RefreshHostColors(None))
-            .unwrap();
-        control.wake();
+        sender.send(RunnerEvent::Command).unwrap();
         assert_eq!(
             poll_terminal_input(&terminal_reader, &wake_reader, None, Duration::ZERO).unwrap(),
-            WorkerReady {
+            InputReady {
                 terminal: true,
                 wake: true,
                 resized: false,
             }
         );
-        drain_worker_wake(&mut wake_reader).unwrap();
+        drain_wake(&mut wake_reader).unwrap();
 
-        let mut query = None;
-        let WorkerCommand::RefreshHostColors(previous) = command_receiver.recv().unwrap() else {
-            panic!("refresh command should remain queued after the wake");
-        };
-        queue_color_refresh(&mut query, previous);
-
-        let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput::default();
+        assert_eq!(receiver.try_recv().unwrap(), RunnerEvent::Command);
+        let mut input = FullscreenInput::default();
         assert_eq!(
             poll_terminal_input(&terminal_reader, &wake_reader, None, Duration::ZERO).unwrap(),
-            WorkerReady {
+            InputReady {
                 terminal: true,
                 wake: false,
                 resized: false,
@@ -1389,14 +1318,14 @@ mod tests {
 
     #[test]
     #[cfg(panic = "unwind")]
-    fn worker_panic_is_reported_as_input_error() {
+    fn reader_panic_is_reported_as_input_error() {
         let (events, receiver) = mpsc::channel();
 
-        contain_worker_panic(&events, || panic!("contained worker panic"));
+        contain_reader_panic(&events, || panic!("contained reader panic"));
 
         std::assert_matches!(
             receiver.recv().unwrap(),
-            RunnerEvent::InputError(message) if message.contains("contained worker panic"));
+            RunnerEvent::InputError(message) if message.contains("contained reader panic"));
     }
 
     #[test]
@@ -1465,9 +1394,8 @@ mod tests {
             let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             let started = Instant::now();
             while started.elapsed() < Duration::from_secs(5) {
-                if let Ok(RunnerEvent::Host(HostEvent::Key(key))) = coordinator
-                    .receiver()
-                    .recv_timeout(Duration::from_millis(100))
+                if let Some(RunnerEvent::Host(HostEvent::Key(key))) =
+                    coordinator.read(Duration::from_millis(100)).unwrap()
                 {
                     report.line("first_key", key_name(key));
                     break;
@@ -1541,16 +1469,13 @@ mod tests {
             report.line("ready", 1);
             let started = Instant::now();
             while started.elapsed() < Duration::from_secs(10) {
-                let read = match coordinator
-                    .receiver()
-                    .recv_timeout(Duration::from_millis(100))
-                {
-                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse)))
+                let read = match coordinator.read(Duration::from_millis(100)).unwrap() {
+                    Some(RunnerEvent::Host(HostEvent::Pointer(mouse)))
                         if mouse.sub_cell.is_none() =>
                     {
                         format!("cells {},{}", mouse.column, mouse.row)
                     }
-                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse))) => {
+                    Some(RunnerEvent::Host(HostEvent::Pointer(mouse))) => {
                         format!("pixels {},{}", mouse.column, mouse.row)
                     }
                     _ => continue,
@@ -1621,14 +1546,11 @@ mod tests {
             let started = Instant::now();
             let mut seen = Vec::new();
             while seen.len() < 2 && started.elapsed() < Duration::from_secs(5) {
-                match coordinator
-                    .receiver()
-                    .recv_timeout(Duration::from_millis(100))
-                {
-                    Ok(RunnerEvent::Host(HostEvent::Key(key))) => {
+                match coordinator.read(Duration::from_millis(100)).unwrap() {
+                    Some(RunnerEvent::Host(HostEvent::Key(key))) => {
                         seen.push(format!("key {}", key_name(key)));
                     }
-                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse))) => {
+                    Some(RunnerEvent::Host(HostEvent::Pointer(mouse))) => {
                         seen.push(format!("click {},{}", mouse.column, mouse.row));
                     }
                     _ => {}
@@ -1687,9 +1609,9 @@ mod tests {
         assert!(switch.deadline.is_some_and(|next| next > deadline));
 
         let (events, receiver) = mpsc::channel();
-        let mut input = WorkerInput {
+        let mut input = FullscreenInput {
             pixel: switch,
-            ..WorkerInput::default()
+            ..FullscreenInput::default()
         };
         assert!(input.push(b"\x1b[<0;11;6M\x1b[<0;11;6ma", &events));
         let received: Vec<_> = receiver.try_iter().collect();
@@ -1763,16 +1685,13 @@ mod tests {
             let started = Instant::now();
             let mut seen = 0;
             while seen < 4 && started.elapsed() < Duration::from_secs(10) {
-                let read = match coordinator
-                    .receiver()
-                    .recv_timeout(Duration::from_millis(100))
-                {
-                    Ok(RunnerEvent::Host(HostEvent::Pointer(mouse)))
+                let read = match coordinator.read(Duration::from_millis(100)).unwrap() {
+                    Some(RunnerEvent::Host(HostEvent::Pointer(mouse)))
                         if mouse.sub_cell.is_none() =>
                     {
                         format!("cells {},{}", mouse.column, mouse.row)
                     }
-                    Ok(RunnerEvent::Host(HostEvent::Pointer(
+                    Some(RunnerEvent::Host(HostEvent::Pointer(
                         mouse @ HostPointer {
                             sub_cell: Some(sub_cell),
                             ..
@@ -1788,7 +1707,7 @@ mod tests {
                 if seen == 2 {
                     // The program that wanted pixels is gone.
                     pixel_mouse::note_wanted(false);
-                    coordinator.sync_pixel_mouse().expect("sync");
+                    coordinator.sync_pixel_mouse();
                 }
             }
             let _ = disable_raw_mode();
@@ -1841,7 +1760,7 @@ mod tests {
 
     /// A font zoom on a host that pads its window changes the cells without the window size ever
     /// dividing, so the size asked at startup would go on dividing every pixel report: the pointer
-    /// lands too far out, and the far corner of the screen never receives it. The worker asks the
+    /// lands too far out, and the far corner of the screen never receives it. The reader asks the
     /// host again when its size changes, and the answer divides the reports after it.
     #[test]
     #[cfg(all(target_os = "linux", feature = "terminal-core"))]
@@ -1861,11 +1780,8 @@ mod tests {
             let started = Instant::now();
             let mut seen = 0;
             while seen < 3 && started.elapsed() < Duration::from_secs(10) {
-                match coordinator
-                    .receiver()
-                    .recv_timeout(Duration::from_millis(100))
-                {
-                    Ok(RunnerEvent::Host(HostEvent::Pointer(
+                match coordinator.read(Duration::from_millis(100)).unwrap() {
+                    Some(RunnerEvent::Host(HostEvent::Pointer(
                         mouse @ HostPointer {
                             sub_cell: Some(sub_cell),
                             ..
@@ -1879,7 +1795,7 @@ mod tests {
                         seen += 1;
                     }
                     // The answer is the host's, not something typed.
-                    Ok(RunnerEvent::Host(HostEvent::Key(key))) => {
+                    Some(RunnerEvent::Host(HostEvent::Key(key))) => {
                         report.line("stray_key", format!("{key:?}"));
                     }
                     _ => {}
@@ -1968,30 +1884,23 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
-    fn worker_stops_cleanly_when_the_terminal_hangs_up_during_a_read() {
+    fn reader_stops_cleanly_when_the_terminal_hangs_up_during_a_read() {
         use crate::backend::host_input::pty_test::{child_report, cpu_time, run_and_hang_up};
         use crate::backend::terminal_handoff::input_handoff_slot;
 
-        let name = "worker_stops_cleanly_when_the_terminal_hangs_up_during_a_read";
+        let name = "reader_stops_cleanly_when_the_terminal_hangs_up_during_a_read";
         if let Some(report) = child_report() {
             let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
             report.line("ready", 1);
             let started = Instant::now();
             loop {
-                match coordinator
-                    .receiver()
-                    .recv_timeout(Duration::from_millis(100))
-                {
-                    Ok(RunnerEvent::HostHungUp) => break,
-                    Ok(RunnerEvent::InputError(message)) => {
+                match coordinator.read(Duration::from_millis(100)).unwrap() {
+                    Some(RunnerEvent::HostHungUp) => break,
+                    Some(RunnerEvent::InputError(message)) => {
                         report.line("input_error", message);
                         return;
                     }
-                    Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        report.line("error", "channel disconnected");
-                        return;
-                    }
+                    _ => {}
                 }
                 if started.elapsed() > Duration::from_secs(10) {
                     report.line("error", "no hang-up within 10s");
@@ -2000,11 +1909,11 @@ mod tests {
             }
             report.line("hung_up", 1);
             let cpu_before = cpu_time();
-            std::thread::sleep(Duration::from_millis(500));
+            assert_eq!(coordinator.read(Duration::from_millis(500)).unwrap(), None);
             report.line("cpu_ms", (cpu_time() - cpu_before).as_millis());
-            let join_started = Instant::now();
+            let drop_started = Instant::now();
             drop(coordinator);
-            report.line("join_ms", join_started.elapsed().as_millis());
+            report.line("drop_ms", drop_started.elapsed().as_millis());
             report.line("done", 1);
             return;
         }
@@ -2022,9 +1931,9 @@ mod tests {
         let cpu_ms: u64 = report["cpu_ms"].parse().unwrap();
         assert!(
             cpu_ms < 100,
-            "the stopped worker used {cpu_ms}ms of CPU in 500ms"
+            "the stopped reader used {cpu_ms}ms of CPU in 500ms"
         );
-        let join_ms: u64 = report["join_ms"].parse().unwrap();
-        assert!(join_ms < 1_000, "joining the worker took {join_ms}ms");
+        let drop_ms: u64 = report["drop_ms"].parse().unwrap();
+        assert!(drop_ms < 1_000, "dropping the reader took {drop_ms}ms");
     }
 }

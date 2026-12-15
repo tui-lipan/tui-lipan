@@ -22,11 +22,13 @@ use crate::core::element::Key;
 use crate::core::event::{KeyCode, KeyEvent, KeyEventKind};
 use crate::core::node::{NodeId, OverlayRoot};
 use crate::layout::tag::Tag;
+use crate::runtime::BubbleKeyResult;
 
 use super::AppRunner;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub(crate) struct LayeredKeyEventResult {
+    pub bubble: BubbleKeyResult,
     pub consumed: bool,
     pub quit: bool,
     pub dirty_override: Option<DirtyLevel>,
@@ -270,8 +272,10 @@ impl<C: Component> AppRunner<C> {
             };
         }
 
+        let mut bubble = BubbleKeyResult::default();
         let mut ops = RunnerDispatchOps {
             core,
+            bubble: &mut bubble,
             focused: &mut focus_state.focused,
             focused_key: &mut focus_state.focused_key,
             focused_tag: &mut focus_state.focused_tag,
@@ -311,6 +315,7 @@ impl<C: Component> AppRunner<C> {
 
         LayeredKeyEventResult {
             consumed: dispatch.handled,
+            bubble,
             quit: dispatch.quit,
             dirty_override: key_ctx.dirty_override,
             mark_layout: dispatch.layout_dirty,
@@ -337,6 +342,7 @@ impl<C: Component> AppRunner<C> {
 
 struct RunnerDispatchOps<'a, 'b, C: Component> {
     core: &'a mut crate::runtime::RuntimeCore<C>,
+    bubble: &'a mut BubbleKeyResult,
     focused: &'a mut Option<NodeId>,
     focused_key: &'a mut Option<Key>,
     focused_tag: &'a mut Option<Tag>,
@@ -456,8 +462,22 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
         keyboard::dispatch_key(&mut self.core.tree, *self.focused, key, self.key_ctx)
     }
 
+    fn bubble_key(&mut self, key: KeyEvent) -> bool {
+        let result = self
+            .core
+            .bubble_key(*self.focused, self.focused_key.as_ref(), key);
+        self.bubble.updates.extend(result.updates);
+        self.bubble.handled = result.handled;
+        result.handled
+    }
+
     fn finish(self, outcome: DispatchOutcome) -> RuntimeKeyDispatchOutcome {
         let mut result = outcome_to_dispatch_result(outcome);
+        // A component claims the key independently of what it asks us to draw. The
+        // runner applies its scoped updates alongside any later dispatch effects.
+        if self.bubble.handled {
+            result.dirty = false;
+        }
 
         if let Some(level) = self.key_ctx.dirty_override {
             // See the sibling `finish` in `app::input::runtime_dispatch`: `DirtyLevel::None` means
@@ -476,12 +496,11 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
             .set_command_chord(command_chord_prefix, started)
         {
             result.dirty = true;
-            // Chord chrome (PREFIX badge) changed. A terminal-forward `DirtyLevel::None` would
-            // otherwise win in the event loop over `mark_full` and leave the badge painted after
-            // the chord already ended (mismatch / Esc cancel while a terminal has focus).
-            if matches!(self.key_ctx.dirty_override, Some(DirtyLevel::None)) {
-                self.key_ctx.dirty_override = None;
-            }
+            // Prefix chrome can be anywhere, including outside the scope that
+            // handled the mismatch. Neither a widget override nor a local
+            // component update can account for that change.
+            result.layout_dirty = false;
+            self.key_ctx.dirty_override = None;
         }
 
         result
@@ -563,16 +582,10 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             ChordMismatchPolicy::ForwardPrefixAndCurrent
         ) && let Some(prefix) = self.key_dispatch_state.take_mismatched_prefix()
         {
-            let prefix_bubble =
-                self.core
-                    .bubble_key(*self.focused, self.focused_key.as_ref(), prefix);
-            if prefix_bubble.handled || prefix_bubble.dirty {
-                self.key_ctx.dirty_override = Some(DirtyLevel::Full);
-            }
+            // Keep the prefix's updates, but only the current key decides consumption.
+            self.bubble_key(prefix);
         }
-        self.core
-            .bubble_key(*self.focused, self.focused_key.as_ref(), key)
-            .handled
+        self.bubble_key(key)
     }
 
     fn dispatch_command(&mut self, key: KeyEvent) -> bool {
@@ -707,10 +720,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             if action_from_chord || self.top_capturing_overlay_is_empty() {
                 return FrameworkDispatch::Quit;
             }
-            let bubble = self
-                .core
-                .bubble_key(*self.focused, self.focused_key.as_ref(), key);
-            if bubble.handled {
+            if self.bubble_key(key) {
                 return FrameworkDispatch::Handled;
             }
             return FrameworkDispatch::Quit;

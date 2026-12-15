@@ -26,7 +26,7 @@ An update's refresh level determines how much of the UI pipeline runs:
 | Return | Use when |
 |--------|----------|
 | `Update::none()` | Only non-visual metadata changed, or a widget already updated its runtime-owned visual state |
-| `Update::terminal_paint()` | A live `Terminal` screen is the only thing that looks different |
+| `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal-core`) |
 | `Update::paint()` | The realized tree only needs repainting; no `view()` output or layout changed |
 | `Update::paint_with_command(cmd)` | Repaint the existing tree and start work without rebuilding view or layout |
 | `Update::render()` | The emitting component's subtree changed |
@@ -317,6 +317,10 @@ not need `Arc` merely for consistency.
 The fastest row to measure is the row the app never builds:
 
 - Cap long histories and search results to the amount the UI can use.
+  When a multiline `Text` overflows its wrap width and has enough logical
+  lines to fill its allocated height, reconciliation can skip counting the
+  wrapped rows. Intrinsic layout can still need the full count, and a line
+  below the clip can still determine the label's width.
 - Collapse large tool output by default; only build the full document when the
   user expands it.
 - Give immediate `ScrollView` children stable semantic keys. Set
