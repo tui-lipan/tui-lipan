@@ -45,6 +45,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut clustered = None;
 
     let mut template = StyledLine::default();
+    let mut cache = super::engine::TextCache::default();
     let mut plain = String::new();
     for absolute in start..end {
         before_line(writer, absolute - start, pending_wrap)?;
@@ -71,7 +72,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             plain.clear();
             // In cluster mode even an unmarked Unicode glyph can
             // require a mode switch after the preceding cell.
-            if engine.plain_replay_row(absolute, &mut plain)
+            if engine.plain_replay_row(absolute, &mut plain, &mut cache)
                 && (clustered != Some(true) || plain.is_ascii())
             {
                 plain.push_str("\r\n");
@@ -790,10 +791,16 @@ mod tests {
                 expected.push_str(&format!("✓ {number} done\n"));
             }
         }
+        // A shared wide base has different column and byte offsets.
+        // Change both sides of a spacer and then switch bases.
+        let wide = ["0東京a", "1東京b", "2京京é", "3東京d", "4上海e", "5上海f"];
+        for line in wide {
+            original.process_bytes(format!("{line}\r\n").as_bytes());
+        }
         original.process_bytes(b"\x1b[8msecret\x1b[m\r\n\x1b[8msecRet\x1b[m\r\n");
         assert_eq!(
-            original.export_text(50, 62),
-            format!("{expected}      \n      ")
+            original.export_text(50, 68),
+            format!("{expected}{}\n      \n      ", wide.join("\n"))
         );
         original
             .process_bytes(b"\x1b]8;;https://example.test/\x1b\\link\r\n\x1b]8;;\x1b\\plain\r\n");
