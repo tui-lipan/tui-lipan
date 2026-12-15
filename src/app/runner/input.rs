@@ -139,6 +139,10 @@ impl<C: Component> AppRunner<C> {
         if result.quit {
             crate::debug::internal_log!("[tui-lipan] action: quit via key {:?}", key.code);
             self.core.ctx.quit();
+        }
+        // A component may call ctx.quit() directly and return Update::none().
+        // As with the quit action, show pending changes before leaving the loop.
+        if self.core.ctx.should_quit() {
             dirty.mark_full();
         } else if let Some(level) = result.dirty_override {
             self.mark_input_dirty(dirty, level, "input:key");
