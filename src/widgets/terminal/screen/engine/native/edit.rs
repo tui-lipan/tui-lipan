@@ -11,6 +11,7 @@ enum RowMotion {
 }
 
 impl State {
+    #[inline]
     fn damage(&mut self, y: usize, left: usize, right: usize) {
         let grid = &self.screen.grid;
         self.step.grid_mutated = true;

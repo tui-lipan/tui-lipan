@@ -23,6 +23,7 @@ fn symbol(c: char) -> bool {
     matches!(c, '\u{2190}'..='\u{2bff}')
 }
 
+#[inline]
 pub(super) fn starts_after(cell: &Cell, c: char) -> bool {
     (independent(c) || symbol(c)) && independent(cell.c) && cell.zerowidth().is_empty()
 }
@@ -30,6 +31,7 @@ pub(super) fn starts_after(cell: &Cell, c: char) -> bool {
 // When all preceding scalars of this cell came from the same run,
 // test the boundary and measure the cluster on the original UTF-8.
 // The scalar path still handles shrinking glyphs and margin repairs.
+#[inline]
 pub(super) fn extension_width(cell: &Cell, c: char, through: &str) -> Option<usize> {
     let marks = cell.zerowidth();
     if marks.len() > CONTEXT {
@@ -76,6 +78,7 @@ impl Cache {
         ((base as usize * 17) ^ first as usize) % Self::SLOTS
     }
 
+    #[inline]
     pub(super) fn apply(
         &self,
         cell: &mut Cell,

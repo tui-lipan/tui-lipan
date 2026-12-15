@@ -162,6 +162,16 @@ pub(super) fn same_pen(a: &Cell, b: &Cell) -> bool {
 }
 
 impl State {
+    /// A line feed from this pen scrolls in a default blank row and no
+    /// link continues across it.
+    pub(super) fn pen_scrolls_blank(&self) -> bool {
+        self.screen
+            .pen
+            .style
+            .as_ref()
+            .is_none_or(|s| s.bg == CellColor::BACKGROUND && s.link.is_none())
+    }
+
     /// Apply a complete SGR from the transition cache. Returns false on a miss.
     #[inline]
     pub(super) fn sgr_cached(&mut self, params: &[u8]) -> bool {

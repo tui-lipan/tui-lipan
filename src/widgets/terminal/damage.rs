@@ -50,6 +50,7 @@ impl DamageAccumulator {
     }
 
     /// Widen this row's damaged span, or record it if the row was clean.
+    #[inline]
     pub(crate) fn add_row(&mut self, row: usize, left: usize, right: usize, viewport_rows: usize) {
         if self.full || row >= viewport_rows {
             return;
