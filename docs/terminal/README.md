@@ -124,6 +124,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Qualifying Native for production](experiments/production-qualification.md) | vt4–vt7 | How does it behave in real applications across platforms? |
 | [Unicode, scrollback and replay](experiments/unicode-and-scrollback.md) | vt8–vt10 | What can we share or skip when storing and replaying history? |
 | [Native parsing and Rozi session transport](experiments/parser-and-session-transport.md) | vt11 | How quickly can a reattached user see output and type? |
+| [Reconnecting mid-character and speeding up Native](experiments/native-replay-and-throughput.md) | Audit follow-up | What happens when the next byte arrives, and how much does repeated input matter? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the

@@ -671,6 +671,10 @@ process. Repeat runs on the same cores before drawing conclusions.
 
 ### Terminal history and replay
 
+See [Native replay and throughput](terminal/experiments/native-replay-and-throughput.md) for
+comparisons with Alacritty, Ghostty and standalone rio-vt. Include a numbered version
+of each repeated record when estimating how a change will affect real logs.
+
 `terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
 so one allocator's retained pages cannot affect another measurement. Use `terminal`
 for the default engine. Add `terminal-ghostty` for libghostty or `terminal-native`
