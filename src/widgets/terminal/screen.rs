@@ -1551,7 +1551,7 @@ impl TerminalScreen {
         }
         self.dirty |= mutation.is_visual() || mutation.modes_changed;
         if !mutation.is_empty() {
-            self.mutation.merge(mutation.clone());
+            self.mutation.accumulate(&mutation);
             self.notify_mutation();
         }
         crate::core::terminal_metrics::mutation(&mutation);

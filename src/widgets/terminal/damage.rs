@@ -38,6 +38,9 @@ pub enum TerminalDamage {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DamageAccumulator {
     full: bool,
+    // Short reads often touch only the row under the cursor. Keep it
+    // inline until another row changes, without clearing a viewport.
+    single: Option<DamagedRow>,
     /// `Some((left, right))` for a damaged row, indexed by viewport row.
     rows: Vec<Option<(u16, u16)>>,
 }
@@ -45,6 +48,7 @@ pub(crate) struct DamageAccumulator {
 impl DamageAccumulator {
     /// Forget everything and treat the next frame as fully damaged.
     pub(crate) fn mark_full(&mut self) {
+        self.single = None;
         self.full = true;
         self.rows.clear();
     }
@@ -55,11 +59,31 @@ impl DamageAccumulator {
         if self.full || row >= viewport_rows {
             return;
         }
+        let left = left.min(u16::MAX as usize) as u16;
+        let right = right.min(u16::MAX as usize) as u16;
+        if self.rows.is_empty() {
+            if let Some(first) = &mut self.single {
+                if usize::from(first.row) == row {
+                    first.left = first.left.min(left);
+                    first.right = first.right.max(right);
+                    return;
+                }
+                self.rows
+                    .resize(viewport_rows.max(usize::from(first.row) + 1), None);
+                self.rows[usize::from(first.row)] = Some((first.left, first.right));
+                self.single = None;
+            } else {
+                self.single = Some(DamagedRow {
+                    row: row as u16,
+                    left,
+                    right,
+                });
+                return;
+            }
+        }
         if self.rows.len() < viewport_rows {
             self.rows.resize(viewport_rows, None);
         }
-        let left = left.min(u16::MAX as usize) as u16;
-        let right = right.min(u16::MAX as usize) as u16;
         let slot = &mut self.rows[row];
         *slot = Some(match *slot {
             Some((old_left, old_right)) => (old_left.min(left), old_right.max(right)),
@@ -73,6 +97,9 @@ impl DamageAccumulator {
             self.full = false;
             self.rows.clear();
             return TerminalDamage::Full;
+        }
+        if let Some(row) = self.single.take() {
+            return TerminalDamage::Rows(vec![row]);
         }
         let rows: Vec<DamagedRow> = self
             .rows
@@ -245,7 +272,19 @@ impl TerminalMutation {
 
     /// Merge parser calls made before a consumer takes pending mutations.
     pub fn merge(&mut self, other: Self) {
+        self.merge_events(&other);
         self.cells.merge(other.cells);
+    }
+
+    pub(super) fn accumulate(&mut self, other: &Self) {
+        self.merge_events(other);
+        // A previous scroll already invalidated the entire viewport.
+        if !matches!(self.cells, TerminalDamage::Full) {
+            self.cells.merge(other.cells.clone());
+        }
+    }
+
+    fn merge_events(&mut self, other: &Self) {
         self.graphics.merge(other.graphics);
         self.cursor_changed |= other.cursor_changed;
         self.title_changed |= other.title_changed;
