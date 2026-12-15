@@ -279,6 +279,7 @@ impl Reflow {
     // need narrowing or carry a leading spacer anywhere but the wrap point.
     fn append_compact(&mut self, row: &Saved, width: usize) -> bool {
         let (record, edits) = match &row.data {
+            Content::Packed(_) => return false,
             Content::Full(record) => (record, None),
             Content::Patch { base, edits } => (base.as_ref(), Some(edits)),
         };
@@ -450,7 +451,7 @@ impl Reflow {
                     .and_then(|y| self.output.get(y))
                     .and_then(|row| match &row.data {
                         Content::Full(record) => Some(record),
-                        Content::Patch { .. } => None,
+                        Content::Patch { .. } | Content::Packed(_) => None,
                     }),
             };
             let Some(record) = record else {
@@ -559,7 +560,7 @@ impl Reflow {
             .iter()
             .filter_map(|row| match &row.data {
                 Content::Patch { base, .. } => Some((base.clone(), row.used, row.wrapped)),
-                Content::Full(_) => None,
+                Content::Full(_) | Content::Packed(_) => None,
             })
             .collect();
         self.trace = Some(Trace::default());
@@ -587,6 +588,7 @@ impl Reflow {
                 .zip(trace.cuts)
                 .map(|(row, (start, end))| {
                     let (base, edits) = match row.data {
+                        Content::Packed(_) => unreachable!("reflow emits only records or patches"),
                         Content::Full(record) => (Rc::new(record), NO_EDITS),
                         Content::Patch { base, edits } => (base, edits),
                     };
@@ -695,7 +697,7 @@ impl Grid {
             let used = usize::from(row.used);
             retained += if used > cols
                 && (i == 0 || !self.history[i - 1].wrapped)
-                && row.base().runs.is_empty()
+                && row.base().is_some_and(|r| r.runs.is_empty())
             {
                 used.div_ceil(cols)
             } else {
@@ -711,7 +713,7 @@ impl Grid {
                     let n = usize::from(line.used).max(1);
                     let count = n.div_ceil(cols);
                     if line.wrapped
-                        || !line.base().runs.is_empty()
+                        || line.base().is_none_or(|r| !r.runs.is_empty())
                         || n > count * cols - (count - 1)
                     {
                         break;
