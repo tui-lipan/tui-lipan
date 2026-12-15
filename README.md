@@ -60,29 +60,35 @@ does not have to be a fight.
 
 ## Rendering performance
 
-The development build moved the selection in a 20-item list **3.92× faster**
+The native renderer and these speed improvements are planned for the upcoming
+**tui-lipan 0.56.0** release.
+
+In a 20-item list, the development build moved the selection **3.92× faster**
 than v0.55.0 under rapid input (38.38 → 9.79 µs per key) and sent **68% fewer
-bytes**. This includes all framework changes since v0.55.0.
+bytes**.
 
-In a separate run, we compared eight frameworks in an 80 × 24 terminal.
-Rapid input sent the next key as soon as the screen text matched.
-Paced input waited 41–77 ms between keys. Lower is better in each column.
+A separate run compared eight frameworks on the same list.
+**Rapid** keys followed each update immediately. **Paced** keys came after
+a 41–77 ms pause. Times are medians per key. Lower is faster.
 
-| Framework | Rapid (µs/key) | Paced (µs/key) | Rapid bytes/key |
-| --- | ---: | ---: | ---: |
-| tui-lipan | **9.87** | 84.55 | 28.56 |
-| Vercel TUI | 10.88 | **56.18** | 37.09 |
-| iocraft | 41.83 | 128.55 | 68.09 |
-| Cursive | 1,082 | 17,224 | 20.41 |
-| OpenTUI Core (Bun) | 16,248 | 282.99 | 69.09 |
-| Textual | 16,401 | 1,400 | 2,915 |
-| Bubble Tea | 17,074 | 184.25 | **7.78** |
-| Ink (Node) | 33,485 | 488.71 | 403.00 |
+| App | Rapid µs | Paced µs |
+| --- | ---: | ---: |
+| tui-lipan | **9.87** | 84.55 |
+| Vercel TUI | 10.88 | **56.18** |
+| iocraft | 41.83 | 128.55 |
+| Cursive | 1,082 | 17,224 |
+| OpenTUI | 16,248 | 282.99 |
+| Textual | 16,401 | 1,400 |
+| Bubble Tea | 17,074 | 184.25 |
+| Ink | 33,485 | 488.71 |
 
-Medians on Linux, Ryzen 7 9700X, 15 December 2026. Timing includes each
-framework's frame cap and ends when the terminal receives the complete
-text update, before display refresh. See the [full comparison](docs/rendering/comparison.md)
-for versions, CPU and memory use, and separate tests of twelve grid renderers.
+Bubble Tea sent the fewest bytes per rapid key (7.78), followed by Cursive
+(20.41) and tui-lipan (28.56).
+
+Timing includes frame rate limits and ends when the full text update reaches
+the 80 × 24 terminal, before display refresh. Linux, Ryzen 7 9700X, 15 December 2026.
+[Full results](docs/rendering/comparison.md) cover CPU, memory, output
+size and twelve grid renderers.
 
 ---
 
