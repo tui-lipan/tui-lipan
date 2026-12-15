@@ -3747,6 +3747,11 @@ fn write_modes<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::R
     if kitty_flags != 0 {
         write!(writer, "\x1b[>{kitty_flags}u")?;
     }
+    match engine.modify_other_keys() {
+        super::ModifyOtherKeys::Off => {}
+        super::ModifyOtherKeys::Level1 => writer.write_all(b"\x1b[>4;1m")?,
+        super::ModifyOtherKeys::Level2 => writer.write_all(b"\x1b[>4;2m")?,
+    }
     writer.write_all(if mode.contains(ModeFlags::APP_KEYPAD) {
         b"\x1b="
     } else {
@@ -6246,6 +6251,30 @@ mod tests {
         screen.process_bytes(b"\x1b[>4;2m");
         screen.reset();
         assert_eq!(level(&screen), ModifyOtherKeys::Off, "a new program");
+    }
+
+    #[test]
+    fn replay_preserves_modify_other_keys_on_primary_and_alt_screens() {
+        use crate::widgets::terminal::ModifyOtherKeys;
+        for &engine in engine::ENGINES {
+            for (seq, expected) in [
+                (b"\x1b[>4;0m".as_slice(), ModifyOtherKeys::Off),
+                (b"\x1b[>4;1m".as_slice(), ModifyOtherKeys::Level1),
+                (b"\x1b[>4;2m".as_slice(), ModifyOtherKeys::Level2),
+                (b"\x1b[?1049h\x1b[>4;2m".as_slice(), ModifyOtherKeys::Level2),
+            ] {
+                let mut src = TerminalScreen::with_engine(engine, 4, 20, 10);
+                src.process_bytes(seq);
+                assert_eq!(src.key_modes().modify_other_keys, expected, "{engine:?}");
+
+                // Start target at a different level so Off is also verified to reset cleanly via RIS.
+                let mut dst = TerminalScreen::with_engine(engine, 4, 20, 10);
+                dst.process_bytes(b"\x1b[>4;2m");
+                let replay = src.export_replay_bytes();
+                dst.process_bytes(&replay);
+                assert_eq!(dst.key_modes().modify_other_keys, expected, "{engine:?}");
+            }
+        }
     }
 
     #[test]
