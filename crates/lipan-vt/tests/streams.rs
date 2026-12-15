@@ -32,7 +32,7 @@ fn successive_truecolor_changes_preserve_prior_cells_and_other_attributes() {
     // Compound settings must still apply the final attribute. An invalid
     // component leaves the previous color intact.
     input += "\x1b[38;2;001;2;3;1m\x1b[48;2;0;256;0my";
-    for chunk in [1, 13, input.len()] {
+    for chunk in [1, 13, 16, input.len()] {
         let mut term = Terminal::new(1, 40, 0);
         for part in input.as_bytes().chunks(chunk) {
             term.feed(part);
@@ -123,4 +123,47 @@ fn short_reads_preserve_wrap_and_resume_split_controls() {
         term.row(1).unwrap().cells()[15].foreground(),
         CellColor::Named(lipan_vt::NamedColor::Red)
     );
+}
+
+#[test]
+fn split_colors_survive_an_edit_and_unicode_reflow() {
+    for read_first in [false, true] {
+        let mut term = Terminal::new(1, 12, 4);
+        term.feed(b"old\r\n\x1b[38;5;");
+        term.feed(b"42mAB\x1b[48;2;1;");
+        if read_first {
+            assert_eq!(
+                term.row(1).unwrap().cells()[0].foreground(),
+                CellColor::Indexed(42)
+            );
+        }
+        term.feed(b"2;3mCD\x1b[0");
+        term.feed(b"m\x1b[3Gx\x1b[5G");
+        term.feed("界".as_bytes());
+        term.resize(1, 4);
+        term.resize(1, 12);
+        assert_eq!(term.text(), "old\nABxD界");
+        let row = term.row(1).unwrap();
+        let cells = row.cells();
+        assert_eq!(cells[1].foreground(), CellColor::Indexed(42));
+        assert_eq!(cells[2].foreground(), CellColor::FOREGROUND);
+        assert_eq!(cells[3].foreground(), CellColor::Indexed(42));
+        assert_eq!(cells[3].background(), CellColor::Rgb(1, 2, 3));
+        assert!(cells[5].attributes().contains(CellAttrs::WIDE_CHAR_SPACER));
+    }
+}
+
+#[test]
+fn split_synchronized_update_releases_replies_before_the_next_short_run() {
+    let mut term = Terminal::new(1, 12, 0);
+    let mut replies = Vec::new();
+    term.feed(b"ab\x1b[?202");
+    term.feed_with(b"6hcd\x1b[6n\x1b[?20", |r| replies.extend_from_slice(r));
+    assert!(replies.is_empty());
+    assert_eq!(term.text(), "ab");
+    term.feed_with(b"26lef\x1b[6", |r| replies.extend_from_slice(r));
+    assert_eq!(replies, b"\x1b[1;5R");
+    assert_eq!(term.text(), "abcdef");
+    term.feed_with(b"n", |r| replies.extend_from_slice(r));
+    assert_eq!(replies, b"\x1b[1;5R\x1b[1;7R");
 }

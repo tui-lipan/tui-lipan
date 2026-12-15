@@ -472,11 +472,11 @@ impl NativeEngine {
         }
         let mut bail = false;
         'runs: loop {
-            // Even a small PTY read can contain many complete graphemes.
-            // Leave single-key echoes on the scalar path. The probe below
-            // inspects up to 16 bytes before handing off to the run parser.
-            if !d.state.sync && bytes.len() >= 16 {
-                let mut ground = self.parser.in_ground();
+            // Completing a split escape can leave only a few bytes, perhaps
+            // already starting another escape. Only the probe for an unknown
+            // parser state needs 16 bytes. In Ground we can take any run.
+            let mut ground = self.parser.in_ground();
+            if !d.state.sync && !bytes.is_empty() && (ground || bytes.len() >= 16) {
                 if !ground && bytes[0].is_ascii() {
                     // A buffered ASCII print after the first byte proves we
                     // have left a control string or a fragmented codepoint.
@@ -597,11 +597,8 @@ impl NativeEngine {
                             d.state.sync = true;
                             self.held_ground = true;
                             bytes = after;
-                        } else if bytes.len() >= 16 {
+                        } else {
                             continue 'runs;
-                        } else if bytes.len() <= parser::STASH && parser::partial(bytes) {
-                            self.parser.stash.extend_from_slice(bytes);
-                            break;
                         }
                     } else {
                         bail = true;

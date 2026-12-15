@@ -272,6 +272,11 @@ impl State {
             self.screen.pen.style = None;
             return;
         }
+        self.apply_sgr_style(params);
+    }
+
+    // Keep the common reset small enough to inline in the run parser.
+    fn apply_sgr_style(&mut self, params: &[u8]) {
         if let Some(tail) = params.strip_prefix(b"38;5;")
             && let Some(idx) = parse_u8(tail)
             && self.screen.pen.style.as_ref().is_none_or(|s| {

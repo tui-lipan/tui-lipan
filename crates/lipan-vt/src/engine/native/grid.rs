@@ -196,10 +196,11 @@ impl Line {
             }
             text.replace_range(x..end, new);
         }
-        // Runs at the left margin often scroll out without a read or edit.
+        // At the left margin even a short styled run can start a log
+        // line. Keep its style once per run until a cell read or edit.
         // Keep short labels elsewhere in the existing cell buffer.
         let min_span = if x == 0 { 8 } else { 24 };
-        if *used == 0 && bytes.len() >= min_span {
+        if *used == 0 && (bytes.len() >= min_span || (styled && x == 0)) {
             *deferred = Some(OnceCell::new());
         }
         if styled {
