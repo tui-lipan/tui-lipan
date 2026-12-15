@@ -173,6 +173,74 @@ and Rust 1.96.1. The host changed to a Ryzen 7 9700X in vt8.
 - Revisit if: comparing latency across different host loads.
 - Evidence: #600, final paragraph of the reviewer notes.
 
+## Rendering and scheduling controls (Codex)
+
+### What the original adapter comparison established
+
+- Idea: keep Alacritty's VT parser while reducing the cost of ordinary printable input.
+- Where: vt0, #588. The surviving `performance-587-598/RESULTS.md` is a report outside the
+  numbered tarballs, with the original benchmark command.
+- Result: the report confirms 24% of sampled cycles in Alacritty input, 2,228,124 differential
+  chunk comparisons against the previous adapter and tests on 27 recordings with both engines.
+  Ghostty's faster ingestion on some streams did not persist when taking snapshots on Git
+  and less.
+- Verdict: optimized the adapter first. Deferred the cost of a third engine at that point.
+- Why: this comparison replayed recorded PTY output. It did not exercise a live interactive
+  application. The chunk count tests equivalence to the prior adapter, not agreement between
+  the two engines.
+- Revisit if: comparing this decision with #611. Include full-history reads and a live
+  client and server, which were absent here.
+- Evidence: `performance-587-598/RESULTS.md` and [#588](https://github.com/tui-lipan/tui-lipan/pull/588).
+
+### Distinguish sampled CPU share from elapsed time
+
+- Idea: check the profile behind the [mixed-row change](#paint-styled-spans-straight-into-visible-rows)
+  on the live application.
+- Where: vt0, #600, one matched pair of live Rozi profiles with 1,500 actions per workload.
+- Result: the previously unverified grapheme-iteration share is present in the archived profiles,
+  9.88% before and 0.87% after. Row reset, output equality, blank painting and changed-column
+  scanning still accounted for 5.66%, 5.61%, 4.88% and 4.37% of the later samples.
+- Verdict: used the remaining costs to select follow-up experiments.
+- Why: each profile has its own denominator. The share change cannot be converted into a
+  latency reduction or added to the isolated #604 and #607 gains.
+- Revisit if: interpreting a profile without paired wall-clock measurements.
+- Evidence: `performance-599/data/paired-base-perf.txt`, `data/after-perf.txt` and
+  `performance-599/RESULTS.md`. The hosted 5,000-frame profile in `data/pane-notes.md` used
+  a different workload.
+
+### Clear a reused grid only when the next paint needs it
+
+- Idea: combine clearing old glyphs and applying the root background. Release protocol payloads
+  at presentation, but avoid filling every cell again immediately after sending a patch.
+- Where: [#607](https://github.com/tui-lipan/tui-lipan/pull/607), measured separately from #604.
+- Result: in ten paired runs of 1,200 hosted frames, one streaming pane out of four went from
+  100.8 to 89.5 µs per frame, or 107.3 to 95.5 µs with a themed background. With four streaming
+  panes the difference was under 2%. All 22 pane and damage hashes and 52 text frames matched.
+- Verdict: adopted for recycled buffers. Scrolling was inconclusive.
+- Why: redundant clearing matters most when the useful paint is small. A seeded scroll copy
+  needs its old cells. Cursor-only frames still need finalization.
+- Revisit if: buffer ownership changes. Compare stale wide glyphs, styled blanks, cursor-only
+  frames and scroll copies before timing. Measure #604 and #607 together before quoting a gain.
+- Evidence: `performance-604/paint/HANDOFF.md` and `performance-604/RESULTS.md`.
+
+### Separate CPU contention from wheel processing
+
+- Idea: reproduce the apparent wheel-tail regression by placing two single-job release checks on
+  Rozi's two CPUs. Record when a runnable thread waits to execute.
+- Where: Rozi `63879d6c`, #598 versus #602, Linux CPUs 0–1. Five paired runs of 1,200 wheel
+  actions each. This is a separate series from the 1,000-action quiet rerun above.
+- Result: median session p99 went from 744 to 515 µs without deliberate contention and 2,424
+  to 2,394 µs under load. On #602, all 60 slowest loaded wheel samples contained a runnable
+  wait over half the interval. The median largest wait was 2,065 µs. Lowering compiler priority
+  to nice +19 gave 2,287 µs. Confining both compilers to one CPU gave 354 µs and roughly doubled
+  build time.
+- Verdict: rejected changing scheduler policy in the framework.
+- Why: reserving a CPU traded compilation time for responsiveness. The paired test did not
+  reproduce a regression attributable to the renderer.
+- Revisit if: matched runs still regress with CPU time available. Trace the driver as well as
+  the client and server. Their waits can overlap.
+- Evidence: `performance-604/latency/HANDOFF.md` and `performance-604/RESULTS.md`.
+
 ## Measurement pitfalls
 
 - Early runs overlapped heavy concurrent builds. #580's input numbers were repeated after load fell.
