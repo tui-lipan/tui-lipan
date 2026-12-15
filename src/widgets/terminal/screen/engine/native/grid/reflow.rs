@@ -241,6 +241,7 @@ struct Reflow<'a> {
     cols: usize,
     capacity: usize,
     output: VecDeque<Saved>,
+    unread: usize,
     current: Vec<Cell>,
     pending: Pending,
     recent: Vec<Recent>,
@@ -366,9 +367,9 @@ impl Record {
 
 impl Reflow<'_> {
     fn push(&mut self, row: Saved) {
-        if self.output.len() == self.capacity {
+        if self.output.len() - self.unread == self.capacity {
             self.evicted += 1;
-            self.output.pop_front();
+            self.output.remove(self.unread);
         }
         self.output.push_back(row);
     }
@@ -381,7 +382,7 @@ impl Reflow<'_> {
     }
 
     fn next_row(&self) -> usize {
-        self.evicted + self.output.len()
+        self.evicted + self.output.len() - self.unread
     }
 
     fn position(&mut self, line: usize, col: usize) {
@@ -596,7 +597,7 @@ impl Reflow<'_> {
                 Recent::Shared(base) => Some(base.as_ref()),
                 Recent::Row(y) => y
                     .checked_sub(self.evicted)
-                    .and_then(|y| self.output.get(y))
+                    .and_then(|y| self.output.get(self.unread + y))
                     .and_then(|row| match &row.data {
                         Content::Full(record) => Some(record),
                         Content::Patch { .. } | Content::Packed(_) => None,
@@ -611,7 +612,7 @@ impl Reflow<'_> {
             let base = match self.recent.remove(i) {
                 Recent::Shared(base) => base,
                 Recent::Row(y) => {
-                    let row = &mut self.output[y - self.evicted];
+                    let row = &mut self.output[self.unread + (y - self.evicted)];
                     let Content::Full(record) = std::mem::take(&mut row.data) else {
                         unreachable!("checked above")
                     };
@@ -670,6 +671,44 @@ impl Reflow<'_> {
             _ => return false,
         }
         true
+    }
+
+    // In a reused ring, unread history precedes the output. The iterator
+    // supplies the rest of the input, including the live grid.
+    fn append_rows(
+        &mut self,
+        skip: usize,
+        old_width: usize,
+        mut fresh: impl Iterator<Item = Saved>,
+    ) {
+        let mut line = Vec::with_capacity(LINE);
+        let mut first = 0;
+        for index in skip.. {
+            let row = if self.unread > 0 {
+                self.unread -= 1;
+                self.output.pop_front()
+            } else {
+                fresh.next()
+            };
+            let Some(row) = row else {
+                break;
+            };
+            if line.is_empty() {
+                // A short hard line cannot reuse a split. The ordinary
+                // append still handles marks and any pending continuation.
+                if !row.wrapped && usize::from(row.used) <= self.cols {
+                    self.append(index, row, old_width);
+                    continue;
+                }
+                first = index;
+            }
+            let wrapped = row.wrapped;
+            line.push(row);
+            if !wrapped || line.len() == LINE {
+                self.append_line(first, &mut line, old_width, !wrapped);
+            }
+        }
+        self.append_line(first, &mut line, old_width, false);
     }
 
     // Append the rows of a logical line, or the first rows of a longer
@@ -971,11 +1010,22 @@ impl Grid {
         }
         marks.sort_unstable_by_key(|&(y, x, _)| std::cmp::Reverse((y, x)));
         let (skip, evicted) = self.evicted_prefix(cols, marks.last().map_or(cursor, |mark| mark.0));
+        let history = self.history.len();
+        // A wider grid consumes at least the old width per soft break,
+        // so each line frees enough slots for its own output. Reuse the
+        // old allocation when it already holds history plus live rows.
+        let slots = history + self.rows;
+        let output = if cols > self.cols && self.history.capacity() >= slots {
+            std::mem::take(&mut self.history)
+        } else {
+            VecDeque::with_capacity(slots)
+        };
         let mut flow = Reflow {
             dictionary: &self.dictionary,
             cols,
             capacity: self.limit.saturating_add(self.rows),
-            output: VecDeque::with_capacity(self.history.len() + self.rows),
+            unread: output.len(),
+            output,
             current: Vec::new(),
             pending: Pending::default(),
             recent: Vec::with_capacity(RECENT),
@@ -986,7 +1036,7 @@ impl Grid {
             cursor: (0, 0),
             prompt: None,
             images: request.track.map(|p| vec![None; p.len()]),
-            viewport: self.history.len() - self.offset,
+            viewport: history - self.offset,
             top: 0,
             trace: None,
             splits: Vec::new(),
@@ -998,25 +1048,11 @@ impl Grid {
             saved.write(&row.cells, row.wrapped);
             saved
         });
-        let mut line = Vec::with_capacity(LINE);
-        let mut first = 0;
-        for (index, row) in self.history.drain(..).chain(visible).enumerate().skip(skip) {
-            if line.is_empty() {
-                // A short hard line cannot reuse a split. The ordinary
-                // append still handles marks and any pending continuation.
-                if !row.wrapped && usize::from(row.used) <= cols {
-                    flow.append(index, row, old_width);
-                    continue;
-                }
-                first = index;
-            }
-            let wrapped = row.wrapped;
-            line.push(row);
-            if !wrapped || line.len() == LINE {
-                flow.append_line(first, &mut line, old_width, !wrapped);
-            }
-        }
-        flow.append_line(first, &mut line, old_width, false);
+        flow.append_rows(
+            skip,
+            old_width,
+            self.history.drain(..).chain(visible).skip(skip),
+        );
         if !flow.pending.is_empty() {
             let end = flow.pending.len();
             flow.emit(0, flow.pending.text.len(), 0, end, false, false);
@@ -1037,6 +1073,11 @@ impl Grid {
                 .map(|r| r.decode(cols, &self.dictionary)),
         );
         self.live.resize_with(self.rows, || Line::new(cols));
+        // A join can leave most of the reused ring empty. Release
+        // excess capacity once it holds twice the retained history.
+        if cols > old_width && new_history.capacity() / 2 >= new_history.len() {
+            new_history.shrink_to(new_history.len() + self.rows);
+        }
         self.history = new_history;
         self.history_width = usize::MAX;
         if let Some(mark) = &mut flow.prompt {
