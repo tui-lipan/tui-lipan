@@ -8,6 +8,15 @@ pub(super) trait Unit: Copy + Eq + Into<char> {
             .map_or(0, |i| i + 1)
     }
     fn folded(self, ignore_case: bool) -> Self;
+    fn alphanumeric(self) -> bool {
+        self.into().is_alphanumeric()
+    }
+    fn lower(self) -> bool {
+        self.into().is_lowercase()
+    }
+    fn upper(self) -> bool {
+        self.into().is_uppercase()
+    }
     fn find(self, hay: &[Self], ignore_case: bool) -> Option<usize>;
 }
 
@@ -22,6 +31,15 @@ impl Unit for char {
 }
 
 impl Unit for u8 {
+    fn alphanumeric(self) -> bool {
+        self.is_ascii_alphanumeric()
+    }
+    fn lower(self) -> bool {
+        self.is_ascii_lowercase()
+    }
+    fn upper(self) -> bool {
+        self.is_ascii_uppercase()
+    }
     fn folded(self, ignore_case: bool) -> Self {
         if ignore_case {
             self.to_ascii_lowercase()
@@ -132,8 +150,8 @@ fn word_start<T: Unit>(hay: &[T], i: usize) -> bool {
     if i == 0 {
         return true;
     }
-    let prev = hay[i - 1].into();
-    !prev.is_alphanumeric() || (prev.is_lowercase() && hay[i].into().is_uppercase())
+    let prev = hay[i - 1];
+    !prev.alphanumeric() || (prev.lower() && hay[i].upper())
 }
 
 /// Append sorted character offsets for a single term. Reject misses before
@@ -312,7 +330,7 @@ fn run_quality<T: Unit>(hay: &[T], i: usize, end: usize, basename: usize) -> u32
         return path;
     }
     let prefix = i == 0 || matches!(hay[i - 1].into(), '/' | '\\');
-    let whole = end == hay.len() || !hay[end].into().is_alphanumeric() || word_start(hay, end);
+    let whole = end == hay.len() || !hay[end].alphanumeric() || word_start(hay, end);
     path + 7 + 4 * u32::from(whole) + 2 * u32::from(prefix)
 }
 
@@ -338,7 +356,29 @@ fn best_run<T: Unit>(
         }
         bonus >= WHOLE_WORD
     };
-    if needle.len() > 32 {
+    if let [letter] = needle {
+        let mut start = offset;
+        let mut limit = hay.len();
+        if offset < basename {
+            // Search the filename first. A single letter may recur in many
+            // directories, none of which can improve on a filename hit.
+            if let Some(step) = letter.find(&hay[basename..], ignore_case) {
+                if consider(basename + step) {
+                    return best;
+                }
+                start = basename + step + 1;
+            } else {
+                limit = basename;
+            }
+        }
+        while let Some(step) = letter.find(&hay[start..limit], ignore_case) {
+            start += step;
+            if consider(start) {
+                break;
+            }
+            start += 1;
+        }
+    } else if needle.len() > 32 {
         long_substring(&hay[offset..], needle, ignore_case, |i| {
             consider(offset + i)
         });
@@ -397,6 +437,9 @@ mod tests {
     fn score_and_highlights_choose_the_same_alignment() {
         for (text, query, expected) in [
             ("catalog log", "log", [8, 9, 10].as_slice()),
+            ("app/apple/NewActivity", "a", &[13]),
+            ("repo/src/lib.rs", "p", &[2]),
+            ("part/pack/path", "/", &[9]),
             ("barbecue FooBar", "bar", &[12, 13, 14]),
             ("src/lib/src.rs", "src", &[8, 9, 10]),
             (r"test\unit\test.rs", "test", &[10, 11, 12, 13]),
@@ -408,7 +451,10 @@ mod tests {
             let mut hits = vec![];
             let score = fuzzy(text.as_bytes(), query.as_bytes(), true, &mut hits).unwrap();
             assert_eq!(hits, expected, "{text}");
-            let expected = Some((score, expected.windows(2).all(|p| p[0] + 1 == p[1])));
+            let expected = Some((
+                score,
+                expected.len() > 1 && expected.windows(2).all(|p| p[0] + 1 == p[1]),
+            ));
             let text = text.as_bytes();
             let query = query.as_bytes();
             assert_eq!(super::scan(text, query, true, None), expected);
