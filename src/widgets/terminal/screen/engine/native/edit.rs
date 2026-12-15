@@ -13,10 +13,15 @@ enum RowMotion {
 impl State {
     #[inline]
     fn damage(&mut self, y: usize, left: usize, right: usize) {
+        self.damage_cells(y, left, right);
+        self.repair_padding(y, left);
+    }
+
+    #[inline]
+    fn damage_cells(&mut self, y: usize, left: usize, right: usize) {
         let grid = &self.screen.grid;
         self.step.grid_mutated = true;
         self.damage.add_row(y + grid.offset, left, right, grid.rows);
-        self.repair_padding(y, left);
     }
 
     fn repair_padding(&mut self, y: usize, left: usize) {
@@ -139,11 +144,12 @@ impl State {
     }
 
     pub(super) fn tab(&mut self, n: usize, forward: bool, write: bool) {
-        if write && self.screen.grid.pending_wrap {
-            self.wrap();
+        let g = &mut self.screen.grid;
+        // HT is clamped at the margin. A later print commits the pending
+        // wrap, but cursor motion or erase can still cancel it.
+        if write && g.pending_wrap && g.x + 1 == g.cols {
             return;
         }
-        let g = &mut self.screen.grid;
         let old = g.x;
         for _ in 0..n {
             if forward {
@@ -170,7 +176,8 @@ impl State {
         }
         if write {
             let (x, y) = (g.x, g.y);
-            self.damage(y, old, x);
+            // HT only annotates an existing blank.
+            self.damage_cells(y, old, x);
         }
     }
 
@@ -631,7 +638,9 @@ impl State {
         if clear_wrap && end == grid.cols {
             grid.set_wrapped(y, false);
         }
-        self.damage(y, start, end - 1);
+        // An erase leaves the preceding wrap intact. Its padding is
+        // structural until a replacement is actually written here.
+        self.damage_cells(y, start, end - 1);
     }
 
     pub(super) fn clear(&mut self, mode: u16) {

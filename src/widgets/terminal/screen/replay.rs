@@ -165,6 +165,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut style = ReplayStyle::default();
     let mut hyperlink: Option<E::Link> = None;
     let mut pending_wrap = false;
+    let mut pending_padding = false;
     let mut finish_cluster = false;
     let mut used_saved_cursor = false;
     let mut tab_on_padding = false;
@@ -210,6 +211,8 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         let row = engine.row(absolute);
         let cells = row.cells();
         let wrapline = row.wrapped();
+        let erased_wrap = pending_padding && commit_erased_wrap(writer, cells, &mut style)?;
+        pending_padding = false;
         // Columns to print again after the row to recreate its wrap flag.
         let mut rewrap = 0;
         if wrapline && modes.is_some() {
@@ -219,7 +222,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 // an old wrap, so repaint the row first and then print its
                 // first glyph again: the autowrap sets the flag and the
                 // glyph lands on itself. DECSTBM homes the cursor.
-                if pending_wrap {
+                if pending_wrap && !erased_wrap {
                     // Commit the previous line before DECSTBM cancels its
                     // deferred advance. Only a wide glyph recreates padding
                     // if the previous line ended one column short.
@@ -279,13 +282,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         };
         for col in (0..end_col).chain(0..rewrap) {
             let cell = &cells[col];
-            if cell.attrs().intersects(CellAttrs::SPACERS) {
-                // A tab can sit under the wrap padding until an edit on
-                // the following row reveals it. The next wide glyph will
-                // create that padding, so annotate it after the wrap.
-                if cell.ch() == '\t' && cell.attrs().contains(CellAttrs::LEADING_WIDE_CHAR_SPACER) {
-                    tab_on_padding = true;
-                }
+            if cell.attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
                 continue;
             }
             let next_hyperlink = cell.hyperlink();
@@ -297,6 +294,13 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             if next_style != style {
                 next_style.transition(style, writer)?;
                 style = next_style;
+            }
+            if cell.attrs().contains(CellAttrs::LEADING_WIDE_CHAR_SPACER) {
+                // Keep the padding's pen and link until the next row. A
+                // narrow edit can later expose both, including a hidden HT.
+                pending_padding = wrapline;
+                tab_on_padding = cell.ch() == '\t';
+                continue;
             }
             if modes.is_some() && check_clustering(cell, cells[..col].last(), clustered) {
                 let needed = needs_clustering(cell);
@@ -318,11 +322,11 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             if narrow_margin {
                 writer.write_all(b"\x1b[?7l")?;
             }
-            write_cell_text(
+            write_row_cell(
                 writer,
                 cell,
-                if tab { ' ' } else { cell.ch() },
                 clustered == Some(true) && follows_joiner(&cells[..col]),
+                erased_wrap && col == 0,
             )?;
             if narrow_margin {
                 writer.write_all(b"\x1b[?7h")?;
@@ -333,8 +337,8 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 used_saved_cursor = true;
             }
             if tab && wrapline && col + 1 == cells.len() {
-                // HT with a pending wrap would advance a row instead of marking
-                // the blank. Save that wrap with DECSC, cancel it with CUF
+                // HT with a pending wrap would not mark the blank.
+                // Save that wrap with DECSC, cancel it with CUF
                 // (clamped at the margin), annotate, then restore it with DECRC.
                 // This must happen before the row can scroll into history.
                 writer.write_all(b"\x1b7\x1b[C\t\x1b8")?;
@@ -422,6 +426,7 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
     let mut style = ReplayStyle::default();
     let mut hyperlink: Option<<S::Cell as CellRead>::Link> = None;
     let mut pending_wrap = false;
+    let mut pending_padding = false;
     let mut finish_cluster = false;
     let mut clustered = None;
     let mut template = StyledLine::default();
@@ -454,6 +459,8 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
         let row = source.row(absolute);
         let cells = row.cells();
         let wrapline = row.wrapped();
+        let erased_wrap = pending_padding && commit_erased_wrap(writer, cells, &mut style)?;
+        pending_padding = false;
         if wrapline {
             finish_cluster = cells
                 .iter()
@@ -487,7 +494,7 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
                 })
         };
         for (col, cell) in cells[..end_col].iter().enumerate() {
-            if cell.attrs().intersects(CellAttrs::SPACERS) {
+            if cell.attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
                 continue;
             }
             let next_hyperlink = cell.hyperlink();
@@ -499,6 +506,10 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
             if next_style != style {
                 next_style.transition(style, writer)?;
                 style = next_style;
+            }
+            if cell.attrs().contains(CellAttrs::LEADING_WIDE_CHAR_SPACER) {
+                pending_padding = wrapline;
+                continue;
             }
             if check_clustering(cell, cells[..col].last(), clustered) {
                 let needed = needs_clustering(cell);
@@ -516,11 +527,11 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
             if narrow_margin {
                 writer.write_all(b"\x1b[?7l")?;
             }
-            write_cell_text(
+            write_row_cell(
                 writer,
                 cell,
-                if tab { ' ' } else { cell.ch() },
                 clustered == Some(true) && follows_joiner(&cells[..col]),
+                erased_wrap && col == 0,
             )?;
             if narrow_margin {
                 writer.write_all(b"\x1b[?7h")?;
@@ -540,23 +551,18 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
             writer.write_all(b"\r\n")?;
         }
     }
+    if pending_padding {
+        // Commit the last history row using the original padding's pen.
+        writer.write_all("界".as_bytes())?;
+    }
     if hyperlink.is_some() {
         write_replay_hyperlink::<_, <S::Cell as CellRead>::Link>(writer, None)?;
     }
     if style != ReplayStyle::default() {
         ReplayStyle::default().transition(style, writer)?;
     }
-    if pending_wrap {
-        let last_leading_spacer = source
-            .row(history - 1)
-            .cells()
-            .last()
-            .is_some_and(|cell| cell.attrs().contains(CellAttrs::LEADING_WIDE_CHAR_SPACER));
-        if last_leading_spacer {
-            writer.write_all("界".as_bytes())?;
-        } else {
-            writer.write_all(b" ")?;
-        }
+    if pending_wrap && !pending_padding {
+        writer.write_all(b" ")?;
     }
     Ok(())
 }
@@ -1128,6 +1134,44 @@ fn follows_joiner(before: &[impl CellRead]) -> bool {
         .is_some_and(|c| c.zerowidth().last() == Some(&'\u{200d}'))
 }
 
+// After erasing the first glyph of a continuation, its previous row may
+// still end one column short. Recreate that wrap using the padding's pen,
+// then erase the temporary glyph and any background from scrolling.
+fn commit_erased_wrap(
+    writer: &mut impl Write,
+    cells: &[impl CellRead],
+    style: &mut ReplayStyle,
+) -> io::Result<bool> {
+    if cells
+        .first()
+        .is_none_or(|cell| cell.attrs().contains(CellAttrs::WIDE_CHAR))
+    {
+        return Ok(false);
+    }
+    writer.write_all("界\r".as_bytes())?;
+    if *style != ReplayStyle::default() {
+        ReplayStyle::default().transition(*style, writer)?;
+        *style = ReplayStyle::default();
+    }
+    writer.write_all(b"\x1b[K")?;
+    Ok(true)
+}
+
+fn write_row_cell<W: Write>(
+    writer: &mut W,
+    cell: &impl CellRead,
+    separate: bool,
+    erased_wrap: bool,
+) -> io::Result<()> {
+    let ch = if cell.ch() == '\t' { ' ' } else { cell.ch() };
+    if erased_wrap && ch == ' ' && cell.zerowidth().is_empty() {
+        // Restore the erase background without printing a replacement
+        // space, which would turn the preceding padding into a real cell.
+        return writer.write_all(b"\x1b[X\x1b[C");
+    }
+    write_cell_text(writer, cell, ch, separate)
+}
+
 fn write_cell_text<W: Write>(
     writer: &mut W,
     cell: &impl CellRead,
@@ -1457,14 +1501,25 @@ mod tests {
         // Seed 58815. HT annotates the last-column wrap padding. Its marker
         // becomes visible only after a narrow write replaces the wide glyph.
         let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 9, 20);
-        let mut live = new();
-        live.process_bytes("\t中\x1b[?6l\t\t\x1b[2;1H".as_bytes());
-        let mut restored = new();
-        restored.process_bytes(&live.export_replay_bytes());
-        for screen in [&mut live, &mut restored] {
-            assert_eq!(screen.export_text(0, usize::MAX), "\t       \n中\n\n");
-            screen.process_bytes(b"!");
-            assert_eq!(screen.export_text(0, usize::MAX), "\t       \t\n!\n\n");
+        for erase in ["", "\x1b[K"] {
+            let mut live = new();
+            live.process_bytes("\t\x1b[44m中\x1b[m\x1b[?6l\t\t\x1b[2;1H".as_bytes());
+            live.process_bytes(erase.as_bytes());
+            let mut restored = new();
+            restored.process_bytes(&live.export_replay_bytes());
+            for screen in [&mut live, &mut restored] {
+                let glyph = if erase.is_empty() { "中" } else { "" };
+                assert_eq!(
+                    screen.export_text(0, usize::MAX),
+                    format!("\t       \n{glyph}\n\n")
+                );
+                screen.process_bytes(b"!");
+                assert_eq!(screen.export_text(0, usize::MAX), "\t       \t\n!\n\n");
+            }
+            assert_eq!(
+                live.render_snapshot().color_lines,
+                restored.render_snapshot().color_lines
+            );
         }
     }
 

@@ -2847,6 +2847,14 @@ mod tests {
                 "012345678界012345678界012345678界012345678界".as_bytes(),
             ),
             (
+                "erased-colored-continuation-at-history-boundary",
+                "012345678\x1b[44m界\x1b[m\r\x1b[K\r\nnext\r\nlast".as_bytes(),
+            ),
+            (
+                "erased-padded-continuation-in-history",
+                "012345678界\r\x1b[K\r\nnext\r\nlast\r\nvisible".as_bytes(),
+            ),
+            (
                 "colored-soft-wrap-and-link",
                 b"\x1b[41m0123456789\x1b[44mabcdefghij\x1b[m\x1b]8;;https://example.test\x1b\\link-text-wraps-here\x1b]8;;\x1b\\\r\nline2\r\nline3\r\nline4",
             ),

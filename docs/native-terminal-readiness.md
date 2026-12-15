@@ -131,9 +131,11 @@ another cause. The viewport and consensus counts overlap.
   different saved positions. Check the hidden primary cursor after resize.
 - [Unicode grapheme boundaries](https://www.unicode.org/reports/tr29/) and
   terminal cell placement are separate decisions. DEC character operations
-  do not specify modern wide-cell padding. If an edit removes a wrapped
-  wide glyph, Native can retain a space at its former padding column to
-  preserve the following row on replay. A half-glyph must never combine
+  do not specify modern wide-cell padding. Erasing a wrapped wide glyph
+  in Native preserves its padding and keeps that column out of copied text.
+  Replay recreates the wrap with a temporary wide glyph, then erases it.
+  Overwriting the glyph with narrow text or shifting the continuation
+  can expose a real space or a stored tab. A half-glyph must never combine
   with the surviving half of a different glyph. Check cell widths and
   actual retained text before accepting a whitespace difference.
 
@@ -218,10 +220,11 @@ mode, alternate buffers, scrolling margins and grapheme widths.
 - ED 2 on the primary buffer can retain the previous viewport in history.
   tmux does so, while xterm.js drops it. After 1049 entry and 47 exit,
   check the active buffer before attributing an extra row to a failed erase.
-  ED 3 clears saved lines independently. An HT after printing the last
-  column also varies across hosts. Both independent probes stay on that
-  row. Native currently advances like Alacritty. Test the next cursor
-  motion and recorded applications before revising this choice.
+  ED 3 clears saved lines independently. After printing the last column,
+  HT stays on that row in Native, Ghostty and both independent probes.
+  Alacritty advances immediately. With autowrap enabled, Native waits
+  for a printable character to commit the wrap. Cursor-left or an erase
+  can still cancel it, including after reattachment.
 - Overwriting the last cell of a soft-wrapped row detaches it from the
   next row in Native and Alacritty, so a later widening keeps the rows
   apart. Ghostty keeps the wrap and joins them. Only a new autowrap

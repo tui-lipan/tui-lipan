@@ -946,13 +946,100 @@ fn replay_preserves_columns_and_empty_wrapped_continuations() {
     }
 }
 
+/// HT at the margin must not scroll the last row before the next print.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn margin_tab_defers_scroll_until_print_even_after_replay() {
+    let make_screen = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 3, 8);
+    for (suffix, expected) in [
+        ("X", "top\nabc\nX"),
+        ("\tX", "top\nabc\nX"),
+        ("\x1b[DZ", "top\naZc"),
+        ("\x1b[KX", "top\nabX"),
+    ] {
+        let mut live = make_screen();
+        live.process_bytes(b"top\r\nabc\t");
+        let mut restored = make_screen();
+        restored.process_bytes(&live.export_replay_bytes());
+        for screen in [&mut live, &mut restored] {
+            let frame = screen.render_snapshot();
+            assert_eq!((frame.cursor_row, frame.cursor_col), (1, 2));
+            assert_eq!(&*frame.wrapped_rows, &[false, false]);
+            assert_eq!(screen.export_text(0, usize::MAX), "top\nabc");
+            screen.process_bytes(suffix.as_bytes());
+            assert_eq!(screen.export_text(0, usize::MAX), expected, "{suffix:?}");
+        }
+    }
+}
+
+/// Erasing the wrapped glyph must keep its padding out of copied text
+/// without losing the empty continuation row when repainting.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn erased_wide_wrap_replays_the_empty_row_without_a_trailing_space() {
+    for rows in [1, 3] {
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 3, 8);
+        for (edit, cleared) in [
+            ("\x1b[K", ""),
+            ("\x1b[2K", ""),
+            ("\x1b[X", ""),
+            ("\x1b[?K", ""),
+            ("\x1b[44m\x1b[K", "   "),
+        ] {
+            let mut live = new();
+            live.process_bytes("中中\x1b[2D".as_bytes());
+            live.render_snapshot();
+            live.process_bytes(edit.as_bytes());
+            assert_eq!(live.text_lines(0, 2), ["中", cleared], "{rows} {edit:?}");
+            live.process_bytes(b"\x1b[m\r\nX");
+            let mut restored = new();
+            restored.process_bytes(&live.export_replay_bytes());
+            for screen in [&mut live, &mut restored] {
+                assert_eq!(
+                    screen.text_lines(0, 3),
+                    ["中", cleared, "X"],
+                    "{rows} {edit:?}"
+                );
+                screen.resize(rows, 7);
+                assert_eq!(
+                    screen.text_lines(0, 2),
+                    [format!("中{cleared}"), "X".into()],
+                    "{rows} {edit:?}"
+                );
+            }
+            assert_eq!(
+                live.render_snapshot().color_lines,
+                restored.render_snapshot().color_lines
+            );
+        }
+    }
+}
+
+/// After erasing the first two cells, HT can mark the newly blank
+/// continuation. Reveal the tab by writing at its stop after reattach.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn erased_wide_wrap_preserves_the_next_tab_across_replay() {
+    let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 3, 8);
+    let mut live = new();
+    live.process_bytes("中中\r\x1b[K\t".as_bytes());
+    let mut restored = new();
+    restored.process_bytes(&live.export_replay_bytes());
+    for screen in [&mut live, &mut restored] {
+        screen.process_bytes(b"!");
+        assert_eq!(screen.text_lines(0, 2), ["中", "\t !"]);
+        screen.resize(2, 8);
+        assert_eq!(screen.text_lines(0, 1), ["中\t !"]);
+    }
+}
+
 /// Overwriting a wide glyph also changes the previous row's last cell:
 /// it is now an ordinary space needed to keep the replacement on its row.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
-fn erased_wide_glyph_releases_its_wrap_padding() {
+fn replacing_a_wide_glyph_releases_its_wrap_padding() {
     for rows in [1, 3] {
-        for edit in ["ab", "a", "\x1b[K", "\x1b[2P", "\x1b[@"] {
+        for edit in ["ab", "a", "\x1b[2P", "\x1b[@"] {
             let make_screen =
                 || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 6, 8);
             let mut s = make_screen();
