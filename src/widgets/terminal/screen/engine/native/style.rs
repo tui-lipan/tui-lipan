@@ -150,10 +150,11 @@ fn sgr_slot(pen: &Cell, key: &[u64; 3]) -> usize {
 }
 
 /// An SGR whose first group is a plain reset produces the same pen from
-/// any pen without a hyperlink, so the cache keys it on the blank pen.
+/// any unprotected pen without a hyperlink. Key only those on the blank pen.
 #[inline]
 fn starts_with_reset(params: &[u8], from: &Cell) -> bool {
     matches!(params, [] | [b'0'] | [b'0', b';', ..])
+        && !from.attrs().contains(CellAttrs::PROTECTED)
         && from.style.as_ref().is_none_or(|s| s.link.is_none())
 }
 
@@ -295,7 +296,8 @@ impl State {
                 .as_ref()
                 .is_none_or(|s| s.link.is_none())
         {
-            self.screen.pen = Cell::default();
+            self.screen.pen.flags &= CellAttrs::PROTECTED.bits();
+            self.screen.pen.style = None;
             return;
         }
         let mut style = self
@@ -313,7 +315,7 @@ impl State {
             };
             match code {
                 0 => {
-                    flags = 0;
+                    flags &= CellAttrs::PROTECTED.bits();
                     style = Style {
                         link: style.link,
                         ..Style::default()

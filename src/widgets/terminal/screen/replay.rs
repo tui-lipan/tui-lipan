@@ -56,7 +56,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             // unpaired regional indicator still under the pending cursor.
             // Commit the wrap with an independent blank, then overwrite it.
             if style != ReplayStyle::default() {
-                ReplayStyle::default().write_sgr(writer)?;
+                ReplayStyle::default().transition(style, writer)?;
                 style = ReplayStyle::default();
             }
             writer.write_all(b" \r")?;
@@ -162,7 +162,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             }
             let next_style = ReplayStyle::of_cell(cell);
             if next_style != style {
-                next_style.write_sgr(writer)?;
+                next_style.transition(style, writer)?;
                 style = next_style;
             }
             if modes.is_some() && check_clustering(cell, cells[..col].last(), clustered) {
@@ -212,7 +212,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         pending_wrap = wrapline;
         if absolute + 1 != end && !wrapline {
             if style != ReplayStyle::default() {
-                ReplayStyle::default().write_sgr(writer)?;
+                ReplayStyle::default().transition(style, writer)?;
                 style = ReplayStyle::default();
             }
             writer.write_all(b"\r\n")?;
@@ -230,6 +230,9 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         if restore {
             write_dec_mode(writer, 2027, active)?;
         }
+    }
+    if style.attrs.contains(CellAttrs::PROTECTED) {
+        write_protection(writer, false)?;
     }
     writer.write_all(b"\x1b[0m")?;
     if used_saved_cursor {
@@ -290,7 +293,7 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
     for absolute in 0..history {
         if finish_cluster {
             if style != ReplayStyle::default() {
-                ReplayStyle::default().write_sgr(writer)?;
+                ReplayStyle::default().transition(style, writer)?;
                 style = ReplayStyle::default();
             }
             writer.write_all(b" \r")?;
@@ -356,7 +359,7 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
             }
             let next_style = ReplayStyle::of_cell(cell);
             if next_style != style {
-                next_style.write_sgr(writer)?;
+                next_style.transition(style, writer)?;
                 style = next_style;
             }
             if check_clustering(cell, cells[..col].last(), clustered) {
@@ -393,7 +396,7 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
         pending_wrap = wrapline;
         if !wrapline {
             if style != ReplayStyle::default() {
-                ReplayStyle::default().write_sgr(writer)?;
+                ReplayStyle::default().transition(style, writer)?;
                 style = ReplayStyle::default();
             }
             writer.write_all(b"\r\n")?;
@@ -403,7 +406,7 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
         write_replay_hyperlink::<_, <S::Cell as CellRead>::Link>(writer, None)?;
     }
     if style != ReplayStyle::default() {
-        ReplayStyle::default().write_sgr(writer)?;
+        ReplayStyle::default().transition(style, writer)?;
     }
     if pending_wrap {
         let last_leading_spacer = source
@@ -567,13 +570,16 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
                 )?;
             }
         }
-        ReplayStyle::of_template(pen).write_sgr(writer)?;
+        ReplayStyle::of_template(pen).transition(ReplayStyle::default(), writer)?;
         write_replay_hyperlink(writer, pen.hyperlink.as_ref())
     };
 
     if let Some(saved) = state.as_ref().and_then(|s| s.saved.as_ref()) {
         place(writer, saved.point, saved.pending_wrap, None, &saved.pen)?;
         writer.write_all(b"\x1b7")?;
+        if saved.pen.attrs.contains(CellAttrs::PROTECTED) {
+            write_protection(writer, false)?;
+        }
     }
     // Avoid restricting or shifting the alternate grid during its repaint.
     let active_modes = state.as_ref().filter(|_| visible);
@@ -672,7 +678,7 @@ fn write_pending<W: Write>(
         write!(writer, "\x1b[{row};{}H\x1bH", x + 1)?;
     }
     write!(writer, "\x1b[{row};{}H", start + 1)?;
-    ReplayStyle::of_cell(cell).write_sgr(writer)?;
+    ReplayStyle::of_cell(cell).transition(ReplayStyle::default(), writer)?;
     write_replay_hyperlink(writer, cell.hyperlink().as_ref())?;
     let clustered = needs_clustering(cell);
     let change = modes.is_some_and(|(_, active)| active != clustered);
@@ -691,6 +697,9 @@ fn write_pending<W: Write>(
         cell.ch(),
         clustered && follows_joiner(&cells[..start]),
     )?;
+    if cell.attrs().contains(CellAttrs::PROTECTED) {
+        write_protection(writer, false)?;
+    }
     if wrap_off {
         writer.write_all(b"\x1b[?7h")?;
     }
@@ -763,7 +772,7 @@ impl<'a> StyledLine<'a> {
             }
             let next = ReplayStyle::of_cell(cell);
             if style != next {
-                next.write_sgr(&mut self.bytes)?;
+                next.transition(style, &mut self.bytes)?;
                 style = next;
             }
             let start = self.bytes.len();
@@ -772,7 +781,7 @@ impl<'a> StyledLine<'a> {
             self.positions.push(start..self.bytes.len());
         }
         if style != ReplayStyle::default() {
-            ReplayStyle::default().write_sgr(&mut self.bytes)?;
+            ReplayStyle::default().transition(style, &mut self.bytes)?;
         }
         self.bytes.extend_from_slice(b"\r\n");
         Ok(())
@@ -806,7 +815,8 @@ const REPLAY_ATTRS: CellAttrs = CellAttrs::from_bits_truncate(
         | CellAttrs::ALL_UNDERLINES.bits()
         | CellAttrs::INVERSE.bits()
         | CellAttrs::HIDDEN.bits()
-        | CellAttrs::STRIKEOUT.bits(),
+        | CellAttrs::STRIKEOUT.bits()
+        | CellAttrs::PROTECTED.bits(),
 );
 
 impl ReplayStyle {
@@ -826,6 +836,16 @@ impl ReplayStyle {
             attrs: template.attrs.intersection(REPLAY_ATTRS),
             underline_color: template.underline_color,
         }
+    }
+
+    // DECSCA survives an SGR reset. Emit it only when protection changes
+    // so ordinary replays remain byte-for-byte unchanged.
+    fn transition<W: Write>(self, from: Self, writer: &mut W) -> io::Result<()> {
+        let protected = self.attrs.contains(CellAttrs::PROTECTED);
+        if protected != from.attrs.contains(CellAttrs::PROTECTED) {
+            write_protection(writer, protected)?;
+        }
+        self.write_sgr(writer)
     }
 
     fn write_sgr<W: Write>(self, writer: &mut W) -> io::Result<()> {
@@ -874,6 +894,14 @@ impl ReplayStyle {
         let len = params.position() as usize;
         writer.write_all(&bytes[..len])
     }
+}
+
+pub(super) fn write_protection(writer: &mut impl Write, protected: bool) -> io::Result<()> {
+    writer.write_all(if protected {
+        b"\x1b[1\"q"
+    } else {
+        b"\x1b[0\"q"
+    })
 }
 
 pub(super) fn write_dec_mode<W: Write>(writer: &mut W, mode: u16, enabled: bool) -> io::Result<()> {

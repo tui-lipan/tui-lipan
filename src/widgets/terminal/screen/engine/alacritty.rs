@@ -1097,7 +1097,7 @@ impl CellRead for TermCell {
 
     #[inline]
     fn attrs(&self) -> CellAttrs {
-        CellAttrs::from_bits_truncate(self.flags.bits())
+        CellAttrs::from_bits_truncate(self.flags.bits() & !CellAttrs::PROTECTED.bits())
     }
 
     #[inline]

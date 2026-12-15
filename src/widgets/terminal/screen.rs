@@ -2797,7 +2797,7 @@ impl TerminalScreen {
         let was_alt = self.engine.alt_screen();
         let result = self
             .write_primary_replay(writer, include_scrollback)
-            .and_then(|()| {
+            .and_then(|primary_protected| {
                 if !was_alt {
                     return Ok(());
                 }
@@ -2813,6 +2813,9 @@ impl TerminalScreen {
                         writer.write_all(b"\x1b[?47h")?;
                     }
                     writer.write_all(b"\x1b[?1049h")?;
+                    if primary_protected {
+                        replay::write_protection(writer, false)?;
+                    }
                     // The primary replay just restored the application's modes.
                     // Repainting soft wraps needs DECAWM until write_modes below.
                     writer.write_all(b"\x1b[?7h")?;
@@ -3754,7 +3757,7 @@ impl TerminalScreen {
         &mut self,
         writer: &mut W,
         include_scrollback: bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let replay = ReplayContext {
             pointer: &self.semantic.pointer,
             #[cfg(feature = "terminal-core-images")]
@@ -3765,7 +3768,8 @@ impl TerminalScreen {
         let visible = !self.engine.alt_screen();
         with_engine!(&mut self.engine, engine => {
             engine.with_primary_screen(|engine| {
-                replay.write_primary_replay(engine, writer, visible, include_scrollback)
+                replay.write_primary_replay(engine, writer, visible, include_scrollback)?;
+                Ok(!visible && engine.cursor_template().attrs.contains(CellAttrs::PROTECTED))
             })
         })
     }

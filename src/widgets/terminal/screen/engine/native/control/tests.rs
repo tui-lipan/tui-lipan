@@ -753,3 +753,44 @@ fn inserting_or_deleting_lines_returns_to_line_home_inside_the_margins() {
         assert_eq!(screen.text_lines(0, 4), expected);
     }
 }
+
+#[test]
+fn selective_erase_preserves_protected_text_and_pen_through_replay() {
+    for chunk in [1, 4096] {
+        let mut live = native_screen(4, 12);
+        // SGR resets colors, but not DECSCA. Leave the pen protected at
+        // the checkpoint so the first new character must survive as well.
+        let setup = "\x1b[1\"q\x1b[31mA\x1b[0m中\x1b[2\"qB\r\n\x1b[1\"qC";
+        for part in setup.as_bytes().chunks(chunk) {
+            live.process_bytes(part);
+        }
+        let mut restored = native_screen(4, 12);
+        restored.process_bytes(&live.export_replay_bytes());
+        for screen in [&mut live, &mut restored] {
+            screen.process_bytes(b"D\x1b[0\"qE\x1b[?2J");
+            assert_eq!(screen.total_scrollback_rows(), 0);
+            assert_eq!(screen.text_lines(0, 2), ["A中", "CD"]);
+            screen.process_bytes(b"\x1b[1;3H\x1b[?K");
+            assert_eq!(screen.text_lines(0, 1)[0], "A中");
+            screen.process_bytes(b"\x1b[2K");
+            assert_eq!(screen.text_lines(0, 1)[0], "");
+        }
+    }
+}
+
+#[test]
+fn selective_erase_honors_line_and_display_limits() {
+    for (command, expected) in [
+        ("?0K", ["abc", "A B", "def"]),
+        ("?1K", ["abc", "A BC", "def"]),
+        ("?2K", ["abc", "A B", "def"]),
+        ("?0J", ["abc", "A B", ""]),
+        ("?1J", ["", "A BC", "def"]),
+        ("?2J", ["", "A B", ""]),
+    ] {
+        let mut s = native_screen(3, 10);
+        s.process_bytes(b"abc\r\n\x1b[1\"qA\x1b[0\"qx\x1b[1\"qB\x1b[0\"qC\r\ndef");
+        s.process_bytes(format!("\x1b[2;2H\x1b[{command}").as_bytes());
+        assert_eq!(s.text_lines(0, 3), expected, "{command}");
+    }
+}

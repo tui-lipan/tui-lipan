@@ -375,6 +375,8 @@ impl State {
                 .as_ref()
                 .is_none_or(|c| c.used != 0 || !c.text.is_empty() || !c.runs.is_empty())
             || g.live[g.y - 1].cells[g.cols - 1].flags & pad != 0
+            // The interned SGR reset fast path assumes an unprotected pen.
+            || self.screen.pen.flags & super::CellAttrs::PROTECTED.bits() != 0
             || !self.pen_scrolls_blank()
         {
             return 0;

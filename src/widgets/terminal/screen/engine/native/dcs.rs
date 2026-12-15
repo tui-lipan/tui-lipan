@@ -172,6 +172,11 @@ impl State {
                 let selector = &self.dcs.buf[..len];
                 let reply = match selector {
                     b"m" => encode_sgr(&self.screen.pen),
+                    b"\"q" => {
+                        let protected =
+                            u8::from(self.screen.pen.attrs().contains(CellAttrs::PROTECTED));
+                        format!("\x1bP1$r{protected}\"q\x1b\\").into_bytes()
+                    }
                     b" q" => encode_cursor_style(self.effective_cursor_style()),
                     b"r" => format!("\x1bP1$r{};{}r\x1b\\", self.top + 1, self.bottom).into_bytes(),
                     _ => b"\x1bP0$r\x1b\\".to_vec(),

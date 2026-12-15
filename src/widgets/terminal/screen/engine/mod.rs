@@ -205,6 +205,8 @@ impl CellAttrs {
     pub(super) const UNDERCURL: Self = Self(1 << 12);
     pub(super) const DOTTED_UNDERLINE: Self = Self(1 << 13);
     pub(super) const DASHED_UNDERLINE: Self = Self(1 << 14);
+    /// DECSCA protects a glyph from DECSEL and DECSED, independent of SGR.
+    pub(super) const PROTECTED: Self = Self(1 << 15);
     pub(super) const ALL_UNDERLINES: Self = Self(
         Self::UNDERLINE.0
             | Self::DOUBLE_UNDERLINE.0
@@ -225,7 +227,7 @@ impl CellAttrs {
 
     /// Attributes from raw bits laid out like the constants above. Unknown bits are dropped.
     pub(super) const fn from_bits_truncate(bits: u16) -> Self {
-        Self(bits & !Self::WRAPLINE.0 & 0x7fff)
+        Self(bits & !Self::WRAPLINE.0)
     }
 
     pub(super) const fn contains(self, other: Self) -> bool {

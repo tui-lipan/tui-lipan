@@ -565,7 +565,29 @@ impl State {
             .add_row(y + grid.offset, x.saturating_sub(1), end - 1, grid.rows);
     }
 
+    /// DECSEL/DECSED operate in place. In particular DECSED 2 must
+    /// leave protected text on screen, without pushing rows into history.
+    pub(super) fn selective_erase(&mut self, mode: u16, display: bool) {
+        let grid = &self.screen.grid;
+        let (x, y, cols) = (grid.x, grid.y, grid.cols);
+        let first = if display && mode != 0 { 0 } else { y };
+        let last = if display && mode != 1 {
+            grid.rows - 1
+        } else {
+            y
+        };
+        for row in first..=last {
+            let start = if row == y && mode == 0 { x } else { 0 };
+            let end = if row == y && mode == 1 { x + 1 } else { cols };
+            self.erase_range(row, start, end, true);
+        }
+    }
+
     pub(super) fn erase(&mut self, y: usize, start: usize, end: usize) {
+        self.erase_range(y, start, end, false);
+    }
+
+    fn erase_range(&mut self, y: usize, start: usize, end: usize, selective: bool) {
         if start >= end {
             return;
         }
@@ -582,8 +604,26 @@ impl State {
         } else {
             end
         };
-        row[start..end].fill(blank);
-        if end == grid.cols {
+        let clear_wrap = if selective {
+            // Use the leading cell for both halves, including when a
+            // variation selector widened an already protected character.
+            let mut col = start;
+            let mut erased_last = false;
+            while col < end {
+                let attrs = row[col].attrs();
+                let next = (col + 1 + usize::from(attrs.contains(CellAttrs::WIDE_CHAR))).min(end);
+                if !attrs.contains(CellAttrs::PROTECTED) {
+                    row[col..next].fill(blank.clone());
+                    erased_last = next == end;
+                }
+                col = next;
+            }
+            erased_last
+        } else {
+            row[start..end].fill(blank);
+            true
+        };
+        if clear_wrap && end == grid.cols {
             grid.set_wrapped(y, false);
         }
         self.damage(y, start, end - 1);

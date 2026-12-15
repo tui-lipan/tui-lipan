@@ -682,8 +682,14 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                 _ => {}
             },
             (b"?", 'W') if single_param(params) == Some(5) => s.reset_tabs(),
-            (b"?", 'J') if single_param(params).is_some_and(|m| m <= 2) => s.clear(a),
-            (b"?", 'K') if single_param(params).is_some_and(|m| m <= 2) => s.erase_line(a),
+            (b"\"", 'q') => match single_param(params) {
+                Some(1) => s.screen.pen.flags |= CellAttrs::PROTECTED.bits(),
+                Some(0 | 2) => s.screen.pen.flags &= !CellAttrs::PROTECTED.bits(),
+                _ => {}
+            },
+            (b"?", 'J' | 'K') if single_param(params).is_some_and(|m| m <= 2) => {
+                s.selective_erase(a, action == 'J');
+            }
             (b"", 't') => {
                 let (rows, cols, cell) = s.geometry;
                 match single_param(params) {

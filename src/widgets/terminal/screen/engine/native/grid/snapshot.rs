@@ -1122,6 +1122,11 @@ fn encode_record<'a>(rec: &'a Record, interner: &mut StyleInterner<'a>, out: &mu
     out.extend_from_slice(text);
     out.extend_from_slice(&(rec.runs.len() as u16).to_le_bytes());
     for run in &rec.runs {
+        // TLNH v1 reserves bit 15. Fall back to the VT replay that
+        // carries DECSCA instead of producing an incompatible snapshot.
+        if run.flags & CellAttrs::PROTECTED.bits() != 0 {
+            return false;
+        }
         out.extend_from_slice(&run.start.to_le_bytes());
         out.extend_from_slice(&run.end.to_le_bytes());
         out.extend_from_slice(&run.flags.to_le_bytes());
@@ -1143,7 +1148,7 @@ fn decode_runs(
     if run_count > usize::from(used) || run_count > cur.remaining() / MIN_RUN_ENTRY_BYTES {
         return Err(invalid("invalid style run count"));
     }
-    let valid_bits = CellAttrs::from_bits_truncate(u16::MAX).bits();
+    let valid_bits = CellAttrs::from_bits_truncate(u16::MAX).bits() & !CellAttrs::PROTECTED.bits();
     let wide_bit = CellAttrs::WIDE_CHAR.bits();
     let mut runs = Vec::with_capacity(run_count);
     let mut prev_end = 0u16;
