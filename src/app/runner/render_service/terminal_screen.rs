@@ -169,7 +169,7 @@ impl<C: Component> AppRunner<C> {
         if let Some(title) = &self.title {
             terminal.backend_mut().set_title(title)?;
         }
-        vt::queue_sync_start(terminal.backend_mut())?;
+        terminal.backend_mut().queue_sync_start()?;
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
         let current_scroll_frames = capture_scroll_frames(&self.core.tree);
@@ -237,7 +237,7 @@ impl<C: Component> AppRunner<C> {
         self.presentation = presentation;
         // A failed draw can leave the opener buffered. Close it before
         // returning the original error so recovery starts a fresh update.
-        let end_sync = vt::send(terminal.backend_mut(), "\x1b[?2026l");
+        let end_sync = terminal.backend_mut().end_sync();
         draw_result?;
         end_sync?;
         self.frame_rendered = true;
@@ -528,7 +528,7 @@ impl<C: Component> AppRunner<C> {
             .take()
             .filter(|frame| !frame.shares(terminal.previous()));
 
-        vt::queue_sync_start(terminal.backend_mut())?;
+        terminal.backend_mut().queue_sync_start()?;
         let result = self.with_render_context(&cursor_position, |ctx| {
             paint_plan(terminal, ctx, snapshot.as_mut(), frame_area, plan)
         });
@@ -552,7 +552,7 @@ impl<C: Component> AppRunner<C> {
         } else {
             Ok(())
         };
-        vt::send(terminal.backend_mut(), "\x1b[?2026l")?;
+        terminal.backend_mut().end_sync()?;
 
         self.presentation.frame =
             Some(snapshot.unwrap_or_else(|| RetainedFrame::native(terminal.previous())));
