@@ -271,3 +271,38 @@ fn a_scrolled_graphic_releases_text_only_in_the_cleared_patch() {
     previous.copy_from(&next, patch);
     assert!(changes(Some(&previous), &next).next().is_none());
 }
+
+#[test]
+fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
+    use crate::render::style::Style;
+
+    let area = Rect::new(3, 7, 49, 1);
+    let mut previous = Buffer::empty(area);
+    previous.set_stringn(3, 7, "a".repeat(49), 49, Style::default());
+    let mut next = previous.clone();
+    let changed = |old: &Buffer, new: &Buffer| {
+        changes(Some(old), new)
+            .map(|(x, _, _)| x)
+            .collect::<Vec<_>>()
+    };
+    for x in [3, 18, 19, 34, 35, 51] {
+        next.set_stringn(x, 7, "b", 1, Style::default());
+        assert_eq!(changed(&previous, &next), [x]);
+        next.set_stringn(x, 7, "a", 1, Style::default());
+    }
+    previous.set_output(22, 7, Output::Skip);
+    assert_eq!(changed(&previous, &next), [22]);
+    next.set_stringn(3, 7, "b".repeat(49), 49, Style::default());
+    next.set_output(22, 7, Output::Skip);
+    assert_eq!(
+        changed(&previous, &next),
+        (3..52).filter(|x| *x != 22).collect::<Vec<_>>()
+    );
+
+    let mut dense = Buffer::empty(area);
+    dense.set_stringn(3, 7, "c".repeat(49), 49, Style::default());
+    assert_eq!(
+        changed(&Buffer::empty(area), &dense),
+        (3..52).collect::<Vec<_>>()
+    );
+}

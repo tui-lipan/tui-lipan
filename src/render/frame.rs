@@ -32,16 +32,11 @@ impl<'a> Frame<'a> {
         }
     }
 
-    /// A hosted full paint can use uniform runs when exchanging the grids.
-    pub(crate) fn fresh(buffer: &'a mut Buffer) -> Self {
-        buffer.track_uniform_rows();
-        Self::recycled(buffer)
-    }
-
     /// Begin a full repaint of recycled storage. A first opaque fill can
     /// initialize the cells itself. Finish through `buffer_mut` even for an
     /// empty tree so the reset takes effect before presenting the buffer.
-    pub(crate) fn recycled(buffer: &'a mut Buffer) -> Self {
+    pub(crate) fn fresh(buffer: &'a mut Buffer) -> Self {
+        buffer.track_uniform_rows();
         Self {
             background: Background::PendingReset,
             ..Self::new(buffer)
@@ -130,8 +125,10 @@ impl<'a> Frame<'a> {
             };
             if let Some(base) = base {
                 let row = Rect::new(x, y, bounds.width, 1);
-                self.buffer
-                    .replace_ascii_row(row, base, [Span::styled(text, style)]);
+                if !self.buffer.reuse_ascii_row(y, text, base, style) {
+                    self.buffer
+                        .replace_ascii_row(row, base, [Span::styled(text, style)]);
+                }
                 self.advance_rows(y + 1, base);
                 return;
             }
