@@ -1157,8 +1157,29 @@ impl Buffer {
         for y in area.y..area.bottom() {
             let from = src.index_of(area.x, y);
             let to = self.index_of(area.x, y);
-            self.invalidate_columns(area.x, y, area.width);
-            self.content[to..to + width].clone_from_slice(&src.content[from..from + width]);
+            // Preserve row metadata across full-width patches. A shared
+            // suffix already has the source bytes and a uniform style,
+            // so one cell comparison proves whether it needs copying.
+            let row = usize::from(y - self.area.y);
+            let mut cells = width;
+            if self.area == src.area
+                && area.width == self.area.width
+                && row < self.rows.len()
+                && row < src.rows.len()
+            {
+                let shared = self.shared_run(src, row);
+                if shared.end == area.width {
+                    let pos = to + usize::from(shared.start);
+                    if self.content[pos] == src.content[pos] {
+                        cells = usize::from(shared.start);
+                    }
+                }
+                self.rows[row].clone_from(&src.rows[row]);
+                self.ascii[to..to + cells].copy_from_slice(&src.ascii[from..from + cells]);
+            } else {
+                self.invalidate_columns(area.x, y, area.width);
+            }
+            self.content[to..to + cells].clone_from_slice(&src.content[from..from + cells]);
             let actions = src.output_row(y);
             if actions.is_empty() {
                 self.clear_output(area.x, y, width);
