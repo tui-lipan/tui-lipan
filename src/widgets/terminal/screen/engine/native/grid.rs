@@ -325,6 +325,17 @@ fn used_columns(cells: &[Cell]) -> usize {
 // Keep explicit flags for malformed pairs and spacers modified by HT.
 const CONTINUATION: char = '\0';
 
+// Only regional indicators and skin tones need DEC 2027 checks on
+// unmarked cells. Keep image placeholders on the redacting text path.
+fn simple_text(text: &str) -> bool {
+    memchr::memchr2_iter(0xf0, 0xf4, text.as_bytes()).all(|i| {
+        !matches!(
+            text[i..].chars().next(),
+            Some('\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{100000}'..)
+        )
+    })
+}
+
 impl<'a> super::TextCache<'a> {
     // A nonempty text identifies its record, and with it the runs.
     fn plain_runs(&mut self, text: &'a str, runs: &[Run]) -> bool {
@@ -346,9 +357,7 @@ impl<'a> super::TextCache<'a> {
             self.offsets.clear();
             // Keep mode-sensitive glyphs, image placeholders and trailing
             // whitespace on the ordinary path. Only implicit spacers vanish.
-            if !base.ends_with([' ', '\t'])
-                && memchr::memchr2(0xf0, 0xf4, base.as_bytes()).is_none()
-            {
+            if !base.ends_with([' ', '\t']) && simple_text(base) {
                 for c in base.chars() {
                     self.offsets.push(self.text.len());
                     if c != CONTINUATION {
@@ -446,12 +455,11 @@ impl Record {
             })
     }
 
-    // Only ordinary printable ASCII can use byte offsets as columns.
     // Keep explicit widths, protection, annotations and tabs on cells.
-    fn push_styled_ascii(&self, out: &mut String) -> bool {
+    fn push_styled(&self, out: &mut String, cache: &mut super::TextCache<'_>) -> bool {
         let special = (CellAttrs::WIDE_CHAR | CellAttrs::SPACERS | CellAttrs::PROTECTED).bits();
         if self.text.ends_with(' ')
-            || !self.text.bytes().all(|b| matches!(b, b' '..=b'~'))
+            || !simple_text(&self.text)
             || self.runs.iter().any(|r| {
                 r.flags & special != 0
                     || r.style
@@ -461,15 +469,41 @@ impl Record {
         {
             return false;
         }
+        // Each stored scalar occupies one column, including implicit
+        // spacers. Convert run boundaries to byte offsets in one pass.
+        let ascii = self.text.is_ascii();
+        let mut chars = self.text.chars();
+        let mut col = 0;
+        let mut split_pair = false;
+        let mut byte_offset = |end: u16| {
+            if ascii {
+                return usize::from(end);
+            }
+            if end > col {
+                chars.nth(usize::from(end - col - 1));
+                col = end;
+            }
+            split_pair |= chars.as_str().starts_with(CONTINUATION);
+            self.text.len() - chars.as_str().len()
+        };
         let runs = self.runs.iter().map(|run| {
             let cell = Cell {
                 c: ' ',
                 flags: run.flags,
                 style: run.style.clone(),
             };
-            (usize::from(run.start)..usize::from(run.end), cell)
+            (byte_offset(run.start)..byte_offset(run.end), cell)
         });
-        super::super::super::replay::push_styled_ascii(out, &self.text, runs)
+        let wide = !ascii && self.text.contains(CONTINUATION);
+        cache.sgr.push_runs(out, &self.text, runs, |out, span| {
+            if wide {
+                for part in span.split(CONTINUATION) {
+                    out.push_str(part);
+                }
+            } else {
+                out.push_str(span);
+            }
+        }) && !split_pair
     }
 
     fn write(&mut self, cells: &[Cell]) {
@@ -850,7 +884,7 @@ impl Grid {
             return false;
         }
         if replay && !record.runs.is_empty() {
-            return matches!(row.data, Content::Full(_)) && record.push_styled_ascii(out);
+            return matches!(row.data, Content::Full(_)) && record.push_styled(out, cache);
         }
         let used = usize::from(row.used);
         if record.text.len() != used {
@@ -891,15 +925,14 @@ impl Grid {
                 || edits.columns[0] != u16::MAX
                 || row.wrapped
                 || text.ends_with([' ', '\t'])
-                // UTF-8 leading byte F0 includes
-                // regional indicators and skin tones (mode 2027), F4
-                // includes image placeholders (redacted on text export).
-                || memchr::memchr2(0xf0, 0xf4, text.as_bytes()).is_some()
+                || !simple_text(text)
             {
                 return false;
             }
             if text.contains(CONTINUATION) {
-                out.extend(text.chars().filter(|&ch| ch != CONTINUATION));
+                for part in text.split(CONTINUATION) {
+                    out.push_str(part);
+                }
             } else {
                 out.push_str(text);
             }

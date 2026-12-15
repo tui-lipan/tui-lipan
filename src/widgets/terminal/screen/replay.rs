@@ -993,6 +993,8 @@ const REPLAY_ATTRS: CellAttrs = CellAttrs::from_bits_truncate(
         | CellAttrs::PROTECTED.bits(),
 );
 
+const DEFAULT_SGR: &str = "\x1b[0;39;49m";
+
 impl ReplayStyle {
     fn of_cell(cell: &impl CellRead) -> Self {
         Self {
@@ -1023,6 +1025,9 @@ impl ReplayStyle {
     }
 
     fn write_sgr<W: Write>(self, writer: &mut W) -> io::Result<()> {
+        if self == Self::default() {
+            return writer.write_all(DEFAULT_SGR.as_bytes());
+        }
         // A reset, up to 16 attribute bytes, three truecolor parameters
         // (each at most ";38;2;255;255;255") and the final 'm'. Keep one
         // write per change even for an unbuffered replay destination.
@@ -1078,45 +1083,70 @@ pub(super) fn write_protection(writer: &mut impl Write, protected: bool) -> io::
     })
 }
 
-// A compact hard line can skip cell expansion when its byte offsets
-// are columns and it needs only SGR changes. As in the cell path, a gap
-// between runs and the end of the line both restore the default pen.
+// Distinct log lines often have identical style sequences. Reuse the
+// escape at each run position for this repaint only, checking the full
+// pen on every hit. No references into history survive a repaint.
 #[cfg(feature = "terminal-rust")]
-pub(super) fn push_styled_ascii<C: CellRead>(
-    out: &mut String,
-    text: &str,
-    runs: impl Iterator<Item = (std::ops::Range<usize>, C)>,
-) -> bool {
-    let mut bytes = std::mem::take(out).into_bytes();
-    let mut style = ReplayStyle::default();
-    let mut pos = 0;
-    for (range, cell) in runs {
-        if pos < range.start {
-            if style != ReplayStyle::default()
-                && ReplayStyle::default().write_sgr(&mut bytes).is_err()
-            {
-                return false;
+#[derive(Default)]
+pub(super) struct SgrCache(Vec<(ReplayStyle, String)>);
+
+#[cfg(feature = "terminal-rust")]
+impl SgrCache {
+    fn sgr(&mut self, index: usize, style: ReplayStyle) -> Option<&str> {
+        if style == ReplayStyle::default() {
+            return Some(DEFAULT_SGR);
+        }
+        // A row alternating styles in every column must not grow
+        // scratch storage with the terminal width.
+        let index = index % 16;
+        if self.0.len() <= index {
+            self.0.resize_with(index + 1, Default::default);
+        }
+        let (last, text) = &mut self.0[index];
+        if *last != style {
+            let mut bytes = std::mem::take(text).into_bytes();
+            bytes.clear();
+            style.write_sgr(&mut bytes).ok()?;
+            *text = String::from_utf8(bytes).ok()?;
+            *last = style;
+        }
+        Some(text)
+    }
+
+    pub(super) fn push_runs<C: CellRead>(
+        &mut self,
+        out: &mut String,
+        text: &str,
+        runs: impl Iterator<Item = (std::ops::Range<usize>, C)>,
+        append: impl Fn(&mut String, &str),
+    ) -> bool {
+        let mut style = ReplayStyle::default();
+        let mut pos = 0;
+        for (index, (range, cell)) in runs.enumerate() {
+            if pos < range.start {
+                if style != ReplayStyle::default() {
+                    out.push_str(DEFAULT_SGR);
+                }
+                style = ReplayStyle::default();
+                append(out, &text[pos..range.start]);
             }
-            style = ReplayStyle::default();
-            bytes.extend_from_slice(&text.as_bytes()[pos..range.start]);
+            let next = ReplayStyle::of_cell(&cell);
+            if next != style {
+                let Some(sgr) = self.sgr(index, next) else {
+                    return false;
+                };
+                out.push_str(sgr);
+                style = next;
+            }
+            pos = range.end;
+            append(out, &text[range]);
         }
-        let next = ReplayStyle::of_cell(&cell);
-        if next != style && next.write_sgr(&mut bytes).is_err() {
-            return false;
+        if style != ReplayStyle::default() {
+            out.push_str(DEFAULT_SGR);
         }
-        style = next;
-        pos = range.end;
-        bytes.extend_from_slice(&text.as_bytes()[range]);
+        append(out, &text[pos..]);
+        true
     }
-    if style != ReplayStyle::default() && ReplayStyle::default().write_sgr(&mut bytes).is_err() {
-        return false;
-    }
-    bytes.extend_from_slice(&text.as_bytes()[pos..]);
-    let Ok(line) = String::from_utf8(bytes) else {
-        return false;
-    };
-    *out = line;
-    true
 }
 
 pub(super) fn write_dec_mode<W: Write>(writer: &mut W, mode: u16, enabled: bool) -> io::Result<()> {
@@ -1305,6 +1335,13 @@ mod tests {
         original.process_bytes(
             b"pre \x1b[31mred\x1b[34mblue\x1b[m gap \x1b[38;2;3;5;8mend\x1b[m\r\nplain\r\n",
         );
+        // Byte offsets differ from columns on both sides of each
+        // wide glyph. Change the color at the same run index too.
+        original.process_bytes(
+            "é\x1b[31m東🚀\x1b[34m🙂\x1b[m café\x1b[1m終\x1b[m\r\n\
+             🐝\x1b[35m界\x1b[3mβ\x1b[m\r\n"
+                .as_bytes(),
+        );
         original
             .process_bytes(b"\x1b]8;;https://example.test/\x1b\\link\r\n\x1b]8;;\x1b\\plain\r\n");
         original.process_bytes(b"x\ty\r\n\r\n\x1b[34mblue\x1b[m\r\nend\r\n");
@@ -1320,13 +1357,15 @@ mod tests {
             original.text_lines(0, original.total_text_lines())
         );
         assert_eq!(restored.export_replay_bytes(), bytes);
-        let offset = original.total_scrollback_rows() - styled;
-        original.set_scrollback(offset);
-        restored.set_scrollback(offset);
-        assert_eq!(
-            restored.render_snapshot().color_lines,
-            original.render_snapshot().color_lines
-        );
+        for first in [styled, styled + 2] {
+            let offset = original.total_scrollback_rows() - first;
+            original.set_scrollback(offset);
+            restored.set_scrollback(offset);
+            assert_eq!(
+                restored.render_snapshot().color_lines,
+                original.render_snapshot().color_lines
+            );
+        }
     }
 
     #[test]

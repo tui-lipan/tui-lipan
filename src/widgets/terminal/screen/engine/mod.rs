@@ -154,6 +154,8 @@ pub(super) struct TextCache<'a> {
     offsets: Vec<usize>,
     // Whether the style runs of the record with this text keep its text.
     plain: Option<(&'a str, bool)>,
+    #[cfg(feature = "terminal-rust")]
+    sgr: super::replay::SgrCache,
 }
 
 /// The nonempty base string also identifies the style runs. Its storage
