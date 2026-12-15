@@ -202,8 +202,8 @@ impl From<TextNode> for Text {
             source: node.source,
             style: node.style,
             presentation: node.presentation,
-            width: node.widget_key.width,
-            height: node.widget_key.height,
+            width: node.width,
+            height: node.height,
         }
     }
 }
