@@ -64,12 +64,6 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch
 
-      - name: Test the standalone matcher and verify its dependency tree
-        run: |
-          cargo test -p lipan-match
-          cargo tree -p lipan-match --edges normal,build --prefix none > "$RUNNER_TEMP/lipan-match.tree"
-          test "$(wc -l < "$RUNNER_TEMP/lipan-match.tree")" -eq 1
-
       - name: Test lipan-vt without the framework
         run: |
           cargo test -p lipan-vt

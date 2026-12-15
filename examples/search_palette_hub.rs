@@ -7,7 +7,10 @@ use tui_lipan::{
 };
 
 /// Rows the demo pretends are still being indexed, to show `ItemDescription::spinner`.
-const INDEXING_PATHS: &[&str] = &["src/widgets/list/mod.rs", "crates/lipan-match/src/lib.rs"];
+const INDEXING_PATHS: &[&str] = &[
+    "src/widgets/list/mod.rs",
+    "src/widgets/log_view/matching.rs",
+];
 
 const CONTROLLED_ITEMS: &[(&str, &str)] = &[
     ("src/lib.rs", "Crate root & re-exports"),
@@ -25,7 +28,7 @@ const CONTROLLED_ITEMS: &[(&str, &str)] = &[
     ("src/widgets/input/mod.rs", "Single-line text input"),
     ("src/core/component.rs", "Component trait & runtime"),
     ("src/core/element.rs", "Element tree node"),
-    ("crates/lipan-match/src/lib.rs", "Shared search engine"),
+    ("src/widgets/log_view/matching.rs", "Log filtering"),
     ("examples/search_palette_hub.rs", "This demo"),
     ("examples/frame_hub.rs", "Frame demos hub"),
     ("examples/forms.rs", "Form inputs demo"),

@@ -400,8 +400,7 @@ Priority support, custom development, sponsored features, and a non-copyleft
 commercial license are available; see [COMMERCIAL.md](COMMERCIAL.md) or contact
 <contact@tui-lipan.dev>.
 
-The standalone [lipan-match](crates/lipan-match) crate uses **MIT OR Apache-2.0**.
-Contributions follow each package's license, with a
+Contributions follow **inbound = outbound** under MPL-2.0, with a
 [Developer Certificate of Origin](https://developercertificate.org/) sign-off
 (`git commit -s`) and no CLA. Dependencies keep their own licenses; notices for
 the optional `syntax-extra` grammar data are in

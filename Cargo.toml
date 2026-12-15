@@ -39,7 +39,7 @@ exclude = [
 all-features = true
 
 [workspace]
-members = ["crates/lipan-match", "crates/lipan-vt", "crates/tui-lipan-macro", "crates/ghostty-vt-sys"]
+members = ["crates/lipan-vt", "crates/tui-lipan-macro", "crates/ghostty-vt-sys"]
 # Generated and published on its own; see scripts/package-ghostty-src.sh.
 exclude = ["crates/ghostty-vt-src", "fuzz"]
 
@@ -73,7 +73,7 @@ codegen-units = 16
 # ─── Required ────────────────────────────────────────────────────────────────
 
 [dependencies]
-lipan-match = { version = "=0.1.0", path = "crates/lipan-match" }
+lipan-match = "0.1.0"
 lipan-vt = { version = "=0.1.0", path = "crates/lipan-vt", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }

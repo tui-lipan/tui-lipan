@@ -927,7 +927,7 @@ substitution, adjacent swap or extra query character. Ordinary subsequences
 already allow omitted letters and receive higher scores. Hybrid and external
 matching ignore this option.
 
-Native and web builds use the same [matcher](../../crates/lipan-match).
+Native and web builds use the same [matcher](https://github.com/tui-lipan/lipan-match).
 It rewards contiguous runs, whole words, initials and filename hits. Large
 palettes prepare labels once and share them between searches. Extending a
 fuzzy query rechecks only previous matches when that set is complete and the
