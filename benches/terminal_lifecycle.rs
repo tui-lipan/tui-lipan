@@ -43,8 +43,15 @@ fn corpus(case: &str, random: &mut u32) -> Vec<u8> {
                 "e\u{301}".repeat(8)
             ),
             "full" => write!(chunk, "{i:05} {}", "x".repeat(114)),
-            "dense" => {
-                for j in 0..COLS {
+            "dense" | "dense-counter" => {
+                // A changing prefix prevents byte-identical line reuse.
+                let start = if case == "dense-counter" {
+                    write!(chunk, "{i:04}").unwrap();
+                    4
+                } else {
+                    0
+                };
+                for j in start..COLS {
                     write!(chunk, "\x1b[3{}mx", j % 7).unwrap();
                 }
                 write!(chunk, "\x1b[m")
@@ -277,6 +284,7 @@ fn main() {
         "unicode",
         "entropy",
         "dense",
+        "dense-counter",
         "wide",
         "wide-distinct",
         "accents",
