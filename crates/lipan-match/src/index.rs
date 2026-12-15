@@ -11,6 +11,7 @@ use super::{Kind, Matcher, Scratch, Term, contiguous, fuzzy};
 pub struct PreparedText {
     text: Arc<str>,
     mask: u64,
+    basename: usize,
     folded: Option<Arc<Scratch>>,
 }
 
@@ -34,7 +35,16 @@ impl PreparedText {
         } else {
             text.bytes().fold(0, |mask, c| mask | bit(char::from(c)))
         };
-        Self { text, mask, folded }
+        let basename = match &folded {
+            Some(data) => <char as fuzzy::Unit>::basename(&data.chars),
+            None => <u8 as fuzzy::Unit>::basename(text.as_bytes()),
+        };
+        Self {
+            text,
+            mask,
+            basename,
+            folded,
+        }
     }
 
     /// The original label, including its case and accents.
@@ -75,6 +85,16 @@ impl Matcher {
             })
     }
 
+    #[inline]
+    fn ascii_fuzzy(&self) -> Option<&Term> {
+        match self.terms.as_slice() {
+            [term] if term.kind == Kind::Fuzzy && !term.negative && !term.typo && term.ascii() => {
+                Some(term)
+            }
+            _ => None,
+        }
+    }
+
     /// Like [`Matcher::indices`], using cached character data when compatible.
     pub fn indices_prepared(&mut self, field: &PreparedText, hits: &mut Vec<u32>) -> Option<u32> {
         hits.clear();
@@ -91,13 +111,36 @@ impl Matcher {
                 if self.required & !field.mask != 0 {
                     return None;
                 }
-                let score = term.measure(&folded.chars, &term.chars, hits)?;
+                let score = if term.kind == Kind::Fuzzy {
+                    fuzzy::scan_prepared(
+                        &folded.chars,
+                        &term.chars,
+                        true,
+                        Some(hits),
+                        Some(field.basename),
+                    )?
+                    .0
+                } else {
+                    term.measure(&folded.chars, &term.chars, hits)?
+                };
                 folded.remap(hits);
                 hits.dedup();
                 return Some(score);
             }
-        } else if self.required & !field.mask != 0 {
-            return None;
+        } else {
+            if self.required & !field.mask != 0 {
+                return None;
+            }
+            if let Some(term) = self.ascii_fuzzy() {
+                return fuzzy::scan_prepared(
+                    field.text.as_bytes(),
+                    term.text.as_bytes(),
+                    term.ignore_case,
+                    Some(hits),
+                    Some(field.basename),
+                )
+                .map(|pair| pair.0);
+            }
         }
         self.indices(field.as_str(), hits)
     }
@@ -114,17 +157,13 @@ impl Matcher {
             if self.required & !field.mask != 0 {
                 return None;
             }
-            if let [term] = self.terms.as_slice()
-                && term.kind == Kind::Fuzzy
-                && !term.negative
-                && !term.typo
-                && term.ascii()
-            {
-                return fuzzy::scan(
+            if let Some(term) = self.ascii_fuzzy() {
+                return fuzzy::scan_prepared(
                     field.text.as_bytes(),
                     term.text.as_bytes(),
                     term.ignore_case,
                     None,
+                    Some(field.basename),
                 );
             }
         }
