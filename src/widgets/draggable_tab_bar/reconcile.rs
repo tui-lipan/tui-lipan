@@ -122,7 +122,7 @@ pub fn reconcile_draggable_tab_bar(
     let node = tree.node_mut(id);
     node.rect = rect;
     node.children.clear();
-    node.kind = NodeKind::DraggableTabBar(next_node);
+    node.kind.set_draggable_tab_bar(next_node);
     id
 }
 

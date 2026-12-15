@@ -29,10 +29,11 @@ pub(crate) fn reconcile_animated(
             _ => (node.rect, mounted),
         };
 
-        let mut next = if let NodeKind::Animated(existing) = &node.kind {
-            existing.clone()
-        } else {
-            AnimatedNode::from(animated.clone())
+        if !mounted {
+            node.kind = NodeKind::from(animated.clone());
+        }
+        let NodeKind::Animated(next) = &mut node.kind else {
+            unreachable!("the wrapper was just mounted");
         };
 
         next.visibility = animated.visibility.as_ref().map(|(visible, recipe)| {
@@ -50,11 +51,11 @@ pub(crate) fn reconcile_animated(
         if let (Some(layout), Some(state)) = (&next.visibility_layout, &next.visibility) {
             layout.set_progress(state.progress());
         }
-        retarget_opacity(&mut next, animated);
+        retarget_opacity(next, animated);
 
-        retarget_foreground(&mut next, animated);
+        retarget_foreground(next, animated);
 
-        retarget_background(&mut next, animated);
+        retarget_background(next, animated);
 
         next.transition_easing = animated.transition.easing;
         next.transition_duration = animated.transition.duration;
@@ -70,7 +71,7 @@ pub(crate) fn reconcile_animated(
         next.caret_rest_offset = animated.caret_rest_offset;
         next.auto_exit = animated.auto_exit;
 
-        retarget_height(&mut next, animated, rect, overlay_state);
+        retarget_height(next, animated, rect, overlay_state);
 
         next.on_opacity_transition_end = animated.on_opacity_transition_end.clone();
         next.on_height_transition_end = animated.on_height_transition_end.clone();
@@ -81,11 +82,11 @@ pub(crate) fn reconcile_animated(
             // the new one, the more so the faster the resizes come.
             let was_position_animating =
                 next.x_position_anim.is_some() || next.y_position_anim.is_some();
-            settle_position(&mut next, was_position_animating);
-            clear_size_transition(&mut next);
+            settle_position(next, was_position_animating);
+            clear_size_transition(next);
         } else {
-            retarget_position(&mut next, animated, was_animated, old_rect, rect);
-            retarget_size(&mut next, animated, was_animated, old_rect, rect);
+            retarget_position(next, animated, was_animated, old_rect, rect);
+            retarget_size(next, animated, was_animated, old_rect, rect);
         }
 
         let raw_visible = next.current_visible_height(rect.h);
@@ -100,7 +101,6 @@ pub(crate) fn reconcile_animated(
         child_rect.h = next.size_layout_h.map_or(visible_h, |h| visible_h.max(h));
         let height_animating = next.height_anim.is_some();
 
-        node.kind = NodeKind::Animated(next);
         let mut assigned = rect;
         assigned.h = visible_h;
         node.rect = assigned;

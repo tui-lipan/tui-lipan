@@ -233,7 +233,8 @@ macro_rules! node_kind_delegate_match {
     };
 }
 
-/// A node kind.
+/// A node kind. Keep large payloads out of line so their size does not
+/// dictate the stride of every slot in the arena.
 #[derive(Clone)]
 pub(crate) enum NodeKind {
     /// Text node.
@@ -249,7 +250,7 @@ pub(crate) enum NodeKind {
     Button(crate::widgets::internal::ButtonNode),
 
     /// Input node.
-    Input(crate::widgets::internal::InputNode),
+    Input(Box<crate::widgets::internal::InputNode>),
 
     /// Image node.
     #[cfg(feature = "image")]
@@ -263,22 +264,22 @@ pub(crate) enum NodeKind {
 
     /// Terminal viewport node.
     #[cfg(feature = "terminal-core")]
-    Terminal(TerminalNode),
+    Terminal(Box<TerminalNode>),
 
     /// Popover node.
     Popover(crate::widgets::internal::PopoverNode),
 
     /// List node.
-    List(crate::widgets::internal::ListNode),
+    List(Box<crate::widgets::internal::ListNode>),
 
     /// Table node.
-    Table(TableNode),
+    Table(Box<TableNode>),
 
     /// Tabs node.
     Tabs(TabsNode),
 
     /// Draggable tab bar node.
-    DraggableTabBar(DraggableTabBarNode),
+    DraggableTabBar(Box<DraggableTabBarNode>),
 
     /// Sparkline node.
     Sparkline(SparklineNode),
@@ -287,7 +288,7 @@ pub(crate) enum NodeKind {
     Chart(ChartNode),
 
     /// Graph node.
-    Graph(GraphRenderNode),
+    Graph(Box<GraphRenderNode>),
 
     /// Sequence diagram node.
     SequenceDiagram(SequenceDiagramNode),
@@ -320,7 +321,7 @@ pub(crate) enum NodeKind {
     EffectScope(EffectScopeNode),
 
     /// Animated wrapper node.
-    Animated(AnimatedNode),
+    Animated(Box<AnimatedNode>),
 
     /// Drag source wrapper node.
     DragSource(DragSourceNode),
@@ -332,7 +333,7 @@ pub(crate) enum NodeKind {
     MouseRegion(MouseRegionNode),
 
     /// Scroll view node.
-    ScrollView(ScrollViewNode),
+    ScrollView(Box<ScrollViewNode>),
 
     /// Two-dimensional pan viewport node.
     PanView(PanViewNode),
@@ -524,7 +525,9 @@ impl From<Button> for NodeKind {
 
 impl From<Input> for NodeKind {
     fn from(value: Input) -> Self {
-        NodeKind::Input(crate::widgets::internal::reconcile_input(&value, None))
+        NodeKind::Input(Box::new(crate::widgets::internal::reconcile_input(
+            &value, None,
+        )))
     }
 }
 
@@ -551,7 +554,7 @@ impl From<HexArea> for NodeKind {
 
 impl From<Table> for NodeKind {
     fn from(value: Table) -> Self {
-        NodeKind::Table(crate::widgets::internal::TableNode::from(value))
+        NodeKind::Table(Box::new(crate::widgets::internal::TableNode::from(value)))
     }
 }
 
@@ -563,7 +566,7 @@ impl From<Tabs> for NodeKind {
 
 impl From<DraggableTabBar> for NodeKind {
     fn from(value: DraggableTabBar) -> Self {
-        NodeKind::DraggableTabBar(DraggableTabBarNode::from(value))
+        NodeKind::DraggableTabBar(Box::new(DraggableTabBarNode::from(value)))
     }
 }
 
@@ -581,7 +584,7 @@ impl From<Chart> for NodeKind {
 
 impl From<Graph> for NodeKind {
     fn from(value: Graph) -> Self {
-        NodeKind::Graph(GraphRenderNode::from(value))
+        NodeKind::Graph(Box::new(GraphRenderNode::from(value)))
     }
 }
 
@@ -671,7 +674,7 @@ impl From<EffectScope> for NodeKind {
 
 impl From<Animated> for NodeKind {
     fn from(value: Animated) -> Self {
-        NodeKind::Animated(AnimatedNode::from(value))
+        NodeKind::Animated(Box::new(AnimatedNode::from(value)))
     }
 }
 
@@ -699,7 +702,27 @@ impl From<PanView> for NodeKind {
     }
 }
 
+// Only allocate large payloads on mount or when changing widget kind.
+macro_rules! boxed_setter {
+    ($method:ident, $variant:ident, $ty:ty) => {
+        pub(crate) fn $method(&mut self, next: $ty) {
+            match self {
+                Self::$variant(current) => **current = next,
+                _ => *self = Self::$variant(Box::new(next)),
+            }
+        }
+    };
+}
+
 impl NodeKind {
+    boxed_setter!(set_input, Input, crate::widgets::internal::InputNode);
+    boxed_setter!(set_list, List, crate::widgets::internal::ListNode);
+    boxed_setter!(set_table, Table, TableNode);
+    boxed_setter!(set_draggable_tab_bar, DraggableTabBar, DraggableTabBarNode);
+    boxed_setter!(set_scroll_view, ScrollView, ScrollViewNode);
+    #[cfg(feature = "terminal-core")]
+    boxed_setter!(set_terminal, Terminal, TerminalNode);
+
     pub(crate) fn root_portal_content(&self) -> Option<crate::core::node::NodeId> {
         match self {
             Self::Portal(portal) => Some(*portal.content),

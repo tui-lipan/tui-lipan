@@ -735,6 +735,6 @@ impl From<Animated> for AnimatedNode {
 
 impl From<AnimatedNode> for NodeKind {
     fn from(node: AnimatedNode) -> Self {
-        NodeKind::Animated(node)
+        NodeKind::Animated(Box::new(node))
     }
 }

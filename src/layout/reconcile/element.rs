@@ -223,10 +223,11 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
             node.rect = rect;
             node.children.clear();
             let prev = match &node.kind {
-                NodeKind::Input(existing) => Some(existing),
+                NodeKind::Input(existing) => Some(existing.as_ref()),
                 _ => None,
             };
-            node.kind = NodeKind::Input(crate::widgets::internal::reconcile_input(input, prev));
+            node.kind
+                .set_input(crate::widgets::internal::reconcile_input(input, prev));
 
             id
         }
