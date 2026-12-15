@@ -427,7 +427,6 @@ mod tests {
 
     /// A PTY may split an unfinished UTF-8 scalar or control string anywhere. Mix
     /// real commands with arbitrary bytes, then force a reply and reflow the result.
-    /// Seeds 810 and 15996 used to change REP's operand on a fragmented C1 control.
     #[test]
     fn malformed_native_streams_are_chunk_invariant() {
         const TOKENS: &[&[u8]] = &[
@@ -453,7 +452,12 @@ mod tests {
         let count = std::env::var("TUI_LIPAN_VT_STRESS_SEEDS").map_or(256, |n| {
             n.parse::<u64>().expect("expected an unsigned seed count")
         });
-        for seed in [810, 15996].into_iter().chain(1..=count) {
+        // The first two seeds changed REP's operand on a fragmented C1 control.
+        // On d08b2ea the other seven split an OSC from a following graphics APC.
+        const REGRESSIONS: [u64; 9] = [
+            810, 15_996, 55_260, 112_833, 328_953, 332_101, 520_463, 558_082, 977_487,
+        ];
+        for seed in (1..=count).chain(REGRESSIONS.into_iter().filter(|&seed| seed > count)) {
             let mut r = seed;
             let mut next = || {
                 r ^= r << 13;
@@ -470,14 +474,14 @@ mod tests {
                     data.push((x >> 8) as u8);
                 }
             }
-            let observe = |chunk| {
+            let observe = |chunk, cut| {
                 let mut screen = TerminalScreen::with_engine(
                     TerminalEngineKind::Native,
                     1 + ((seed / 5) % 6) as u16,
                     1 + (seed % 17) as u16,
                     20,
                 );
-                for part in data.chunks(chunk) {
+                for part in data[..cut].chunks(chunk).chain(data[cut..].chunks(chunk)) {
                     screen.process_bytes(part);
                 }
                 screen.process_bytes(b"\x1b\\\x1b[?2026l\x1b[6nZ");
@@ -497,11 +501,21 @@ mod tests {
                 )
             };
             let chunk = 1 + (seed % 9) as usize;
+            let whole = observe(usize::MAX, 0);
             assert_eq!(
-                observe(chunk),
-                observe(usize::MAX),
+                whole,
+                observe(chunk, 0),
                 "seed={seed} chunk={chunk} bytes={data:02x?}"
             );
+            if REGRESSIONS.contains(&seed) {
+                for cut in 1..data.len() {
+                    assert_eq!(
+                        whole,
+                        observe(usize::MAX, cut),
+                        "seed={seed} cut={cut} bytes={data:02x?}"
+                    );
+                }
+            }
         }
     }
 }
