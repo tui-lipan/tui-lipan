@@ -1934,11 +1934,10 @@ impl TerminalScreen {
         if !self.drag_and_drop.enabled && !active {
             return Vec::new();
         }
-        // Both observers ignore ordinary CSI commands. Only skip the
-        // shared prefix after ruling out a pending string in either one.
+        // Skip display commands only if neither observer is in a string.
         if self.drag_and_drop.idle()
             && ((!active && last_escape.is_none())
-                || (active && self.osc_tap.skip_csi(bytes, last_escape)))
+                || (active && self.osc_tap.skip_display_controls(bytes, last_escape)))
         {
             return Vec::new();
         }

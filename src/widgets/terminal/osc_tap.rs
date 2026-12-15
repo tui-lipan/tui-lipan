@@ -49,35 +49,52 @@ enum WireMode {
 }
 
 impl OscTap {
-    // When both observers are clear of string controls, a sequence of
-    // ordinary CSI commands cannot contain a report or reset. Each new
-    // ESC supersedes even an incomplete CSI. Only the last one matters
-    // for the next chunk.
-    pub(super) fn skip_csi(&mut self, bytes: &[u8], last_escape: Option<usize>) -> bool {
-        if !matches!(self.mode, WireMode::Ground | WireMode::Csi) {
+    // With both observers clear of string controls, style changes,
+    // character set designations and keypad switches cannot report or
+    // reset anything. ESC supersedes even an incomplete CSI or designation,
+    // so only the last one determines the state for the next read.
+    pub(super) fn skip_display_controls(
+        &mut self,
+        bytes: &[u8],
+        last_escape: Option<usize>,
+    ) -> bool {
+        use WireMode::{Csi, Ground, Intermediate};
+        if !matches!(self.mode, Ground | Csi | Intermediate) {
             return false;
         }
         let tail = match last_escape {
             Some(last) => {
-                if bytes.get(last + 1) != Some(&b'[') {
+                let Some(&next) = bytes.get(last + 1) else {
                     return false;
-                }
-                // Compare adjacent bytes in parallel. SGR-heavy reads can
-                // contain hundreds of short escape sequences.
+                };
+                let mode = match next {
+                    b'[' => Csi,
+                    b' '..=b'/' => Intermediate,
+                    b'=' | b'>' => Ground,
+                    _ => return false,
+                };
+                // Compare adjacent bytes in parallel on escape-heavy reads.
                 let pairs = bytes[..last].iter().zip(&bytes[1..]);
-                if pairs.fold(false, |found, (&a, &b)| found | ((a == 0x1b) & (b != b'['))) {
+                if pairs.fold(false, |found, (&a, &b)| {
+                    let display =
+                        (b == b'[') | (b' '..=b'/').contains(&b) | (b'='..=b'>').contains(&b);
+                    found | ((a == 0x1b) & !display)
+                }) {
                     return false;
                 }
+                self.mode = mode;
                 &bytes[last + 2..]
             }
-            None if matches!(self.mode, WireMode::Csi) => bytes,
-            None => return true,
+            None => bytes,
         };
-        self.mode = if tail.iter().any(|b| (0x40..=0x7e).contains(b)) {
-            WireMode::Ground
-        } else {
-            WireMode::Csi
+        let start = match self.mode {
+            Ground => return true,
+            Csi => 0x40,
+            _ => 0x30,
         };
+        if tail.iter().any(|b| (start..=0x7e).contains(b)) {
+            self.mode = Ground;
+        }
         true
     }
 
@@ -306,7 +323,8 @@ mod tests {
         screen.set_program_status_enabled(true);
         screen.set_drag_and_drop_enabled(true);
         screen.process_bytes(b"\x1b[31mhello\x1b[");
-        screen.process_bytes(b"0m");
+        screen.process_bytes(b"0m\x1b(B\x1b=\x1b>\x1b(");
+        screen.process_bytes(b"B");
         for chunk in bytes.chunks(7) {
             screen.process_bytes(chunk);
         }
