@@ -688,7 +688,11 @@ impl TerminalEngine for NativeEngine {
     fn set_report_geometry(&mut self, rows: u16, cols: u16, cell: TerminalCellSize) {
         self.state.geometry = (rows, cols, cell);
     }
-    fn scan_ahead<O: EngineObserver>(&mut self, _: &[u8], _: &mut O) -> Vec<(usize, O::Anchor)> {
+    fn scan_ahead<O: EngineObserver>(
+        &mut self,
+        _: &[u8],
+        _: &mut O,
+    ) -> Vec<(usize, super::EngineStop<O::Anchor>)> {
         Vec::new()
     }
     fn anchor<O: EngineObserver>(&mut self, anchor: O::Anchor, observer: &mut O) -> GridStep {
@@ -849,20 +853,41 @@ impl TerminalEngine for NativeEngine {
         self.state.screen.pen.cursor_pen()
     }
 
-    fn replay_state(&self) -> Option<ReplayState<Self::Link>> {
+    fn alt_keeps_saved(&self) -> bool {
+        self.state.alt() && !self.state.alt_saved_primary
+    }
+
+    fn pending_wrap(&self) -> bool {
+        self.state.screen.grid.pending_wrap
+    }
+
+    fn charsets(&self) -> Charsets {
+        let screen = &self.state.screen;
+        Charsets {
+            graphics: screen.charsets,
+            active: screen.charset as u8,
+        }
+    }
+
+    fn saved_cursor(&self) -> Option<ReplayPosition<Self::Link>> {
+        let saved = &self.state.screen.saved;
+        (saved.cols != 0).then(|| ReplayPosition {
+            point: GridPoint {
+                line: saved.y as i32,
+                column: saved.x,
+            },
+            pen: saved.pen.cursor_pen(),
+            pending_wrap: saved.pending_wrap(self.state.screen.grid.cols),
+            charsets: Charsets {
+                graphics: saved.charsets,
+                active: saved.charset as u8,
+            },
+        })
+    }
+
+    fn replay_state(&self) -> Option<ReplayState> {
         let s = &self.state;
-        let saved = &s.screen.saved;
         Some(ReplayState {
-            saved: (saved.cols != 0).then(|| ReplayPosition {
-                point: GridPoint {
-                    line: saved.y as i32,
-                    column: saved.x,
-                },
-                pen: saved.pen.cursor_pen(),
-                pending_wrap: saved.pending_wrap(s.screen.grid.cols),
-            }),
-            alt_keeps_saved: s.alt() && !s.alt_saved_primary,
-            pending_wrap: s.screen.grid.pending_wrap,
             insert: s.insert,
             newline: s.newline,
             origin: s.origin,

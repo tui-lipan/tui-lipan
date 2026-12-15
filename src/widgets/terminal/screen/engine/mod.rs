@@ -335,6 +335,7 @@ pub(super) struct GridPoint {
 }
 
 /// The pen the cursor writes with: what a replay has to restore after the grid.
+#[derive(Clone)]
 pub(super) struct CursorTemplate<L> {
     pub(super) fg: CellColor,
     pub(super) bg: CellColor,
@@ -344,12 +345,7 @@ pub(super) struct CursorTemplate<L> {
 }
 
 /// VT state needed to resume editing after the last row is repainted.
-pub(super) struct ReplayState<L> {
-    pub(super) saved: Option<ReplayPosition<L>>,
-    /// Mode 47 or 1047 entered the alternate screen without DECSC, so the
-    /// primary saved cursor can differ from the primary cursor.
-    pub(super) alt_keeps_saved: bool,
-    pub(super) pending_wrap: bool,
+pub(super) struct ReplayState {
     pub(super) insert: bool,
     pub(super) newline: bool,
     pub(super) origin: bool,
@@ -357,7 +353,16 @@ pub(super) struct ReplayState<L> {
     pub(super) tabs: Vec<bool>,
 }
 
+/// DEC Special Graphics designation per G set and the current GL locking shift.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Charsets {
+    pub(super) graphics: [bool; 4],
+    pub(super) active: u8,
+}
+
+#[derive(Clone)]
 pub(super) struct ReplayPosition<L> {
+    pub(super) charsets: Charsets,
     pub(super) point: GridPoint,
     pub(super) pen: CursorTemplate<L>,
     pub(super) pending_wrap: bool,
@@ -447,6 +452,15 @@ pub(super) struct CursorAnchor {
     pub(super) absolute_line: usize,
     pub(super) column: usize,
     pub(super) alt_screen: bool,
+}
+
+/// Work to perform at a byte boundary identified during scan-ahead.
+pub(super) enum EngineStop<A> {
+    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
+    Observe(A),
+    /// libghostty has no saved cursor accessor. Read it when it is saved.
+    #[cfg(feature = "terminal-ghostty")]
+    SaveCursor { alternate: bool },
 }
 
 /// What the observer wants done at an anchor; opaque to the engine apart from its kind.
@@ -543,7 +557,7 @@ pub(super) trait TerminalEngine: Sized {
         &mut self,
         bytes: &[u8],
         observer: &mut O,
-    ) -> Vec<(usize, O::Anchor)>;
+    ) -> Vec<(usize, EngineStop<O::Anchor>)>;
     /// Run an anchor [`Self::scan_ahead`] returned, with the bytes before it fed.
     fn anchor<O: EngineObserver>(&mut self, anchor: O::Anchor, observer: &mut O) -> GridStep;
     /// Parse `bytes`, notifying `observer` in stream order.
@@ -587,8 +601,15 @@ pub(super) trait TerminalEngine: Sized {
     /// `OSC 12` cursor color.
     fn cursor_color(&self) -> Option<(u8, u8, u8)>;
     fn cursor_template(&self) -> CursorTemplate<Self::Link>;
-    /// The reference engines expose the live cursor only.
-    fn replay_state(&self) -> Option<ReplayState<Self::Link>> {
+    /// Mode 47 or 1047 entered the alternate screen without DECSC, so the
+    /// primary saved cursor can differ from the primary cursor.
+    fn alt_keeps_saved(&self) -> bool {
+        false
+    }
+    fn pending_wrap(&self) -> bool;
+    fn charsets(&self) -> Charsets;
+    fn saved_cursor(&self) -> Option<ReplayPosition<Self::Link>>;
+    fn replay_state(&self) -> Option<ReplayState> {
         None
     }
     /// `OSC 0/2` title, `None` when unset or reset.
@@ -701,16 +722,27 @@ impl Engine {
         &mut self,
         bytes: &[u8],
         observer: &mut O,
-    ) -> Vec<(usize, O::Anchor)> {
+    ) -> Vec<(usize, EngineStop<O::Anchor>)> {
         with_engine!(self, engine => engine.scan_ahead(bytes, observer))
     }
 
     pub(super) fn anchor<O: EngineObserver>(
         &mut self,
-        anchor: O::Anchor,
+        stop: EngineStop<O::Anchor>,
         observer: &mut O,
     ) -> GridStep {
-        with_engine!(self, engine => engine.anchor(anchor, observer))
+        match stop {
+            EngineStop::Observe(anchor) => {
+                with_engine!(self, engine => engine.anchor(anchor, observer))
+            }
+            #[cfg(feature = "terminal-ghostty")]
+            EngineStop::SaveCursor { alternate } => {
+                if let Self::Ghostty(engine) = self {
+                    engine.capture_saved_cursor(alternate);
+                }
+                GridStep::default()
+            }
+        }
     }
 
     #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]

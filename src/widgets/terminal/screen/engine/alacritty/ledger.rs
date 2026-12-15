@@ -88,12 +88,16 @@ impl PointerEncodings {
 /// Alacritty materializes a full style even for a blink-only request or a mode query. Keeping
 /// intent lets a later host default still supply the properties the child never set.
 #[derive(Default)]
-pub(super) struct CursorStyleOverrides {
+pub(super) struct CursorState {
+    // Alacritty saves designations with the cursor, but keeps the active
+    // slot private and global. Restore that slot along with the cursor.
+    pub(super) active: CharsetIndex,
+    pub(super) saved: [CharsetIndex; 2],
     shape: bool,
     blinking: bool,
 }
 
-impl CursorStyleOverrides {
+impl CursorState {
     pub(super) fn resolve(
         &self,
         current: CursorStyle,
@@ -118,7 +122,7 @@ impl CursorStyleOverrides {
 pub(super) struct LedgerTerm<'a, T: EventListener> {
     inner: &'a mut Term<T>,
     modes: HostModes<'a>,
-    cursor_overrides: &'a mut CursorStyleOverrides,
+    cursor_overrides: &'a mut CursorState,
     /// Scrollback depth actually exposed to callers.
     limit: usize,
     history: &'a mut History,
@@ -147,7 +151,7 @@ impl<'a, T: EventListener> LedgerTerm<'a, T> {
         limit: usize,
         capacity: usize,
         modes: HostModes<'a>,
-        cursor_overrides: &'a mut CursorStyleOverrides,
+        cursor_overrides: &'a mut CursorState,
         history: &'a mut History,
     ) -> Self {
         Self {
@@ -435,11 +439,15 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
         self.settle();
     }
     fn save_cursor_position(&mut self) {
+        let alt = self.inner.mode().contains(TermMode::ALT_SCREEN);
+        self.cursor_overrides.saved[usize::from(alt)] = self.cursor_overrides.active;
         self.inner.save_cursor_position();
         self.settle();
     }
     fn restore_cursor_position(&mut self) {
         self.inner.restore_cursor_position();
+        let alt = self.inner.mode().contains(TermMode::ALT_SCREEN);
+        self.set_active_charset(self.cursor_overrides.saved[usize::from(alt)]);
         self.settle();
     }
     fn clear_line(&mut self, mode: LineClearMode) {
@@ -457,7 +465,7 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
     }
     fn reset_state(&mut self) {
         self.grid_mutated = true;
-        *self.cursor_overrides = CursorStyleOverrides::default();
+        *self.cursor_overrides = CursorState::default();
         *self.modes.pointer = PointerEncodings::default();
         *self.history = History::default();
         self.inner.reset_state();
@@ -494,6 +502,9 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
         if mode.raw() == 12 {
             self.cursor_overrides.blinking = true;
         }
+        if mode.raw() == 1049 && !alternate {
+            self.cursor_overrides.saved[0] = self.cursor_overrides.active;
+        }
         self.inner.set_private_mode(mode);
         self.grid_mutated |= alternate != self.inner.mode().contains(TermMode::ALT_SCREEN);
         self.settle();
@@ -508,6 +519,9 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
             self.cursor_overrides.blinking = true;
         }
         self.inner.unset_private_mode(mode);
+        if mode.raw() == 1049 && alt_screen {
+            self.set_active_charset(self.cursor_overrides.saved[0]);
+        }
         self.left_alt_screen |= alt_screen && !self.inner.mode().contains(TermMode::ALT_SCREEN);
         self.grid_mutated |= self.left_alt_screen;
         self.settle();
@@ -544,6 +558,7 @@ impl<T: EventListener> Handler for LedgerTerm<'_, T> {
         self.settle();
     }
     fn set_active_charset(&mut self, arg0: CharsetIndex) {
+        self.cursor_overrides.active = arg0;
         self.inner.set_active_charset(arg0);
         self.settle();
     }
@@ -685,7 +700,7 @@ mod tests {
             // delegation, not the ledger's own eviction.
             let mut pointer = PointerEncodings::default();
             let responses = std::cell::RefCell::new(Vec::new());
-            let mut cursor_overrides = CursorStyleOverrides::default();
+            let mut cursor_overrides = CursorState::default();
             let mut history = History::default();
             let mut ledger = LedgerTerm::new(
                 &mut wrapped,
@@ -728,7 +743,7 @@ mod tests {
         for i in 0..20 {
             let mut pointer = PointerEncodings::default();
             let responses = std::cell::RefCell::new(Vec::new());
-            let mut cursor_overrides = CursorStyleOverrides::default();
+            let mut cursor_overrides = CursorState::default();
             let mut history = History::default();
             let mut ledger = LedgerTerm::new(
                 &mut term,
@@ -764,7 +779,7 @@ mod tests {
         let mut parser = Processor::<StdSyncHandler>::new();
         let mut pointer = PointerEncodings::default();
         let responses = std::cell::RefCell::new(Vec::new());
-        let mut cursor_overrides = CursorStyleOverrides::default();
+        let mut cursor_overrides = CursorState::default();
         let mut history = History::default();
         let mut ledger = LedgerTerm::new(
             &mut term,

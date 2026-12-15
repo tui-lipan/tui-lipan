@@ -16,6 +16,8 @@ use crate::widgets::terminal::ModifyOtherKeys;
 /// defaults from the child's requests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct CursorRequests {
+    #[cfg(feature = "terminal-ghostty")]
+    pub(super) charsets: super::ghostty::CharsetTracker,
     /// `DECSCUSR` with a nonzero style.
     pub(super) shape: bool,
     /// `DECSCUSR` with a nonzero style, or `DECSET`/`DECRST 12`.
@@ -40,6 +42,8 @@ impl CursorRequests {
                 blinking: style.is_some(),
                 osc_shape: None,
                 decscusr: style,
+                #[cfg(feature = "terminal-ghostty")]
+                charsets: self.charsets,
             };
         } else if intermediates == b"?"
             && matches!(action, 'h' | 'l')
@@ -161,7 +165,7 @@ pub(super) fn advance_until_anchor<O: EngineObserver>(
     parser.advance_until_terminated(&mut SemanticPerform(observer, cursor, modes), bytes)
 }
 
-/// Every callback besides OSC, CSI, and ESC dispatch keeps the trait's no-op default.
+/// Shared parser callbacks, including locking shifts for the Ghostty cursor.
 pub(super) struct SemanticPerform<'o, O>(
     pub(super) &'o mut O,
     pub(super) Option<&'o mut CursorRequests>,
@@ -185,8 +189,14 @@ impl<O: EngineObserver> SemanticPerform<'_, O> {
 
 impl<O: EngineObserver> Perform for SemanticPerform<'_, O> {
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
-        // Every sequence read here has a private marker or an intermediate. Those without, SGR
-        // above all, are most of what a program writes.
+        #[cfg(feature = "terminal-ghostty")]
+        if !ignore
+            && matches!(action, 'h' | 'l' | 's' | 'u' | 'p')
+            && let Some(cursor) = self.1.as_deref_mut()
+        {
+            cursor.charsets.csi(params, intermediates, action);
+        }
+        // Skip plain SGR and other sequences with no private marker or intermediate.
         if ignore || intermediates.is_empty() {
             return;
         }
@@ -212,7 +222,22 @@ impl<O: EngineObserver> Perform for SemanticPerform<'_, O> {
         }
     }
 
+    #[cfg(feature = "terminal-ghostty")]
+    fn execute(&mut self, byte: u8) {
+        if let Some(cursor) = self.1.as_deref_mut() {
+            match byte {
+                14 => cursor.charsets.current_mut().active = 1,
+                15 => cursor.charsets.current_mut().active = 0,
+                _ => {}
+            }
+        }
+    }
+
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
+        #[cfg(feature = "terminal-ghostty")]
+        if !ignore && let Some(cursor) = self.1.as_deref_mut() {
+            cursor.charsets.escape(intermediates, byte);
+        }
         if !ignore && byte == b'c' && intermediates.is_empty() {
             self.0.pointer_reset();
             if let Some(cursor) = self.1.as_deref_mut() {
@@ -237,6 +262,10 @@ impl<O: EngineObserver> Perform for SemanticPerform<'_, O> {
     }
 
     fn terminated(&self) -> bool {
+        #[cfg(feature = "terminal-ghostty")]
+        if self.1.as_ref().is_some_and(|c| c.charsets.saving.is_some()) {
+            return true;
+        }
         self.0.wants_anchor()
     }
 }

@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Cursor, Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{
     Cell as TermCell, CellExtra as TermCellExtra, Flags as CellFlags, Hyperlink as TermHyperlink,
@@ -28,8 +28,8 @@ use alacritty_terminal::term::{
 use alacritty_terminal::vte::ansi::Processor as VteProcessor;
 use alacritty_terminal::vte::ansi::Timeout as _;
 use alacritty_terminal::vte::ansi::{
-    Color as TermColor, CursorShape as TermCursorShape, CursorStyle as TermCursorStyle,
-    NamedColor as TermNamedColor, Rgb as TermRgb,
+    CharsetIndex, Color as TermColor, CursorShape as TermCursorShape,
+    CursorStyle as TermCursorStyle, NamedColor as TermNamedColor, Rgb as TermRgb, StandardCharset,
 };
 use vte::Parser as SemanticVteParser;
 
@@ -38,10 +38,10 @@ use super::super::{
     TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget, TerminalColorPalette,
 };
 use super::{
-    AnchorKind, CellAttrs, CellColor, CellRead, CursorAnchor, CursorTemplate, EngineAnchor,
-    EngineConfig, EngineCursorShape, EngineCursorStyle, EngineObserver, GridPoint, GridStep,
-    LinkRead, ModeFlags, NamedColor, PromptAnchor, ResizeOutcome, ResizeRequest, RowRead,
-    TerminalEngine, TrackedPoint,
+    AnchorKind, CellAttrs, CellColor, CellRead, Charsets, CursorAnchor, CursorTemplate,
+    EngineAnchor, EngineConfig, EngineCursorShape, EngineCursorStyle, EngineObserver, GridPoint,
+    GridStep, LinkRead, ModeFlags, NamedColor, PromptAnchor, ReplayPosition, ResizeOutcome,
+    ResizeRequest, RowRead, TerminalEngine, TrackedPoint,
 };
 
 mod history;
@@ -51,7 +51,7 @@ use history::{History, RECENT};
 use super::semantic::{self, ProgramModes};
 
 use ledger::{
-    CursorStyleOverrides, HostModes, LedgerTerm, PointerEncodings, ledger_capacity, settle_history,
+    CursorState, HostModes, LedgerTerm, PointerEncodings, ledger_capacity, settle_history,
 };
 
 // The neutral attribute bits are Alacritty's, so converting a cell's flags is a mask.
@@ -186,7 +186,7 @@ pub(in super::super) struct AlacrittyEngine {
     semantic_parser: SemanticVteParser,
     program_modes: ProgramModes,
     default_cursor_style: TermCursorStyle,
-    cursor_overrides: CursorStyleOverrides,
+    cursor_overrides: CursorState,
     /// Scrollback depth exposed to callers.
     pub(in super::super) scrollback_len: usize,
     /// Grid capacity backing `scrollback_len`, including ledger headroom.
@@ -217,6 +217,25 @@ fn term_cursor_style(style: EngineCursorStyle) -> TermCursorStyle {
             EngineCursorShape::Hidden => TermCursorShape::Hidden,
         },
         blinking: style.blinking,
+    }
+}
+
+fn cursor_pen(template: &TermCell) -> CursorTemplate<TermHyperlink> {
+    CursorTemplate {
+        fg: CellRead::fg(template),
+        bg: CellRead::bg(template),
+        attrs: CellRead::attrs(template),
+        underline_color: CellRead::underline_color(template),
+        hyperlink: CellRead::hyperlink(template),
+    }
+}
+
+fn charsets(cursor: &Cursor<TermCell>, active: CharsetIndex) -> Charsets {
+    use CharsetIndex::*;
+    Charsets {
+        graphics: [G0, G1, G2, G3]
+            .map(|slot| cursor.charsets[slot] == StandardCharset::SpecialCharacterAndLineDrawing),
+        active: active as u8,
     }
 }
 
@@ -601,7 +620,7 @@ impl TerminalEngine for AlacrittyEngine {
             semantic_parser: SemanticVteParser::new(),
             program_modes: ProgramModes::default(),
             default_cursor_style,
-            cursor_overrides: CursorStyleOverrides::default(),
+            cursor_overrides: CursorState::default(),
             scrollback_len: config.scrollback,
             ledger_capacity: capacity,
             history: History::default(),
@@ -619,7 +638,7 @@ impl TerminalEngine for AlacrittyEngine {
         // The query palette is deliberately not carried over: a reset has always answered color
         // queries from the default palette until the next palette change.
         self.listener.viewport.set(viewport);
-        self.cursor_overrides = CursorStyleOverrides::default();
+        self.cursor_overrides = CursorState::default();
         self.term = Term::new(
             term_config(self.ledger_capacity, self.default_cursor_style),
             &dimensions,
@@ -662,7 +681,7 @@ impl TerminalEngine for AlacrittyEngine {
         &mut self,
         bytes: &[u8],
         observer: &mut O,
-    ) -> Vec<(usize, O::Anchor)> {
+    ) -> Vec<(usize, super::EngineStop<O::Anchor>)> {
         let mut anchors = Vec::new();
         let mut processed = 0;
         while processed < bytes.len() {
@@ -678,7 +697,7 @@ impl TerminalEngine for AlacrittyEngine {
             }
             processed += consumed;
             if let Some(anchor) = observer.take_anchor() {
-                anchors.push((processed, anchor));
+                anchors.push((processed, super::EngineStop::Observe(anchor)));
             }
         }
         anchors
@@ -952,14 +971,33 @@ impl TerminalEngine for AlacrittyEngine {
     }
 
     fn cursor_template(&self) -> CursorTemplate<TermHyperlink> {
-        let template = &self.term.grid().cursor.template;
-        CursorTemplate {
-            fg: CellRead::fg(template),
-            bg: CellRead::bg(template),
-            attrs: CellRead::attrs(template),
-            underline_color: CellRead::underline_color(template),
-            hyperlink: CellRead::hyperlink(template),
+        cursor_pen(&self.term.grid().cursor.template)
+    }
+
+    fn pending_wrap(&self) -> bool {
+        self.term.grid().cursor.input_needs_wrap
+    }
+
+    fn charsets(&self) -> Charsets {
+        charsets(&self.term.grid().cursor, self.cursor_overrides.active)
+    }
+
+    fn saved_cursor(&self) -> Option<ReplayPosition<Self::Link>> {
+        let saved = &self.term.grid().saved_cursor;
+        let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let active = self.cursor_overrides.saved[usize::from(alt)];
+        if active == CharsetIndex::G0 && saved == &Cursor::default() {
+            return None;
         }
+        Some(ReplayPosition {
+            point: GridPoint {
+                line: saved.point.line.0,
+                column: saved.point.column.0,
+            },
+            pen: cursor_pen(&saved.template),
+            pending_wrap: saved.input_needs_wrap,
+            charsets: charsets(saved, active),
+        })
     }
 
     fn title(&self) -> Option<String> {
@@ -1012,14 +1050,21 @@ impl TerminalEngine for AlacrittyEngine {
             });
         debug_assert!(repainted.is_ok(), "writing into a Vec cannot fail");
         self.term.swap_alt();
+        let alt_charset = self.cursor_overrides.active;
+        self.cursor_overrides.active = self.cursor_overrides.saved[0];
         let result = read(self);
-
+        self.cursor_overrides.active = alt_charset;
         self.term.swap_alt();
         let responses = self.listener.responses.borrow().len();
         let mut repair_processor: VteProcessor = VteProcessor::new();
         repair_processor.advance(&mut self.term, &alt_repaint);
         // The repaint answers nothing the child asked.
         self.listener.responses.borrow_mut().truncate(responses);
+        // The repaint reset GL so that existing glyphs were not mapped twice.
+        alacritty_terminal::vte::ansi::Handler::set_active_charset(
+            &mut self.term,
+            self.cursor_overrides.active,
+        );
         self.term.grid_mut().cursor = saved_alt_cursor;
         self.term.grid_mut().saved_cursor = saved_alt_saved_cursor;
         self.term.selection = saved_selection;

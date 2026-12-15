@@ -2643,9 +2643,9 @@ impl TerminalScreen {
     /// fresh same-sized [`TerminalScreen`].
     ///
     /// The stream captures scrollback, primary/alternate screen contents, retained Kitty images
-    /// and placements, the current cursor position/template, title, and common terminal modes. It
-    /// is intentionally a replay stream rather than a stable data format: replaying it goes through
-    /// the normal VTE parser and future parser fixes naturally apply to exported state.
+    /// and placements, the cursor position and pen, G0/G1 line drawing state (including DECSC),
+    /// title, and common terminal modes. Replaying it goes through the normal VTE parser so
+    /// future parser fixes apply to exported state.
     ///
     /// Non-goals: cursor style, exact Kitty keyboard stack depth (the effective
     /// flags are preserved), and the current display offset; cross-engine
@@ -2810,8 +2810,7 @@ impl TerminalScreen {
                     // and a following 1049 then saves only the alternate
                     // cursor. Receivers without mode 47, such as Alacritty,
                     // still switch screens on 1049.
-                    let keeps_saved = engine.replay_state().is_some_and(|s| s.alt_keeps_saved);
-                    if keeps_saved {
+                    if engine.alt_keeps_saved() {
                         writer.write_all(b"\x1b[?47h")?;
                     }
                     writer.write_all(b"\x1b[?1049h")?;
@@ -3971,7 +3970,7 @@ enum ChunkStop {
     /// Queue a reply the child asked for, after the bytes before the request.
     Respond(Vec<u8>),
     /// Run an anchor the engine found scanning ahead.
-    Anchor(SemanticAnchor),
+    Anchor(engine::EngineStop<SemanticAnchor>),
 }
 
 /// What the screen does at the byte where a semantic sequence ended.

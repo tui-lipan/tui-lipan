@@ -983,10 +983,13 @@ let _ = screen.drain_responses(); // the source already answered device queries
 
 The stream captures scrollback, primary/alternate screen contents, OSC 8 hyperlinks, the cursor
 position and pen template, the title, and common terminal modes, including the effective Kitty
-keyboard flags. It is a replay stream, not a stable data format: cursor style, exact Kitty
-keyboard stack depth, and the display offset are intentional non-goals, and cross-engine
-restoration need not preserve tab stops or custom scrolling regions (Native restores both) — the
-receiver lands on the live view. This is the seeding mechanism a terminal host uses
+keyboard flags. Replay preserves G0/G1 line drawing designations and the active shift for both
+the current cursor and the cursor saved with DECSC. A child can continue drawing a border after
+the client reconnects or restores the saved cursor with DECRC.
+
+The receiver lands on the live view. Cursor style, exact Kitty keyboard stack depth, and the
+display offset are outside the replay contract. Cross-engine restoration can lose tab stops or
+custom scrolling regions (Native restores both). This is the seeding mechanism a terminal host uses
 to bring a newly attached client up to date with a live terminal it does not own directly.
 
 ### Viewport-first replay and binary history snapshots

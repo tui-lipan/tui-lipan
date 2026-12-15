@@ -33,14 +33,94 @@ use super::super::{
 };
 use super::semantic::{self, CursorRequests, ProgramModes};
 use super::{
-    AnchorKind, CellAttrs, CursorAnchor, CursorTemplate, EngineAnchor, EngineConfig,
+    AnchorKind, CellAttrs, Charsets, CursorAnchor, CursorTemplate, EngineAnchor, EngineConfig,
     EngineCursorShape, EngineCursorStyle, EngineObserver, GridPoint, GridStep, ModeFlags,
-    NamedColor, PromptAnchor, ResizeOutcome, ResizeRequest, TerminalEngine, TrackedPoint,
+    NamedColor, PromptAnchor, ReplayPosition, ResizeOutcome, ResizeRequest, TerminalEngine,
+    TrackedPoint,
 };
 
 mod read;
 
 use read::{GhosttyLink, GhosttyRow, ReadScratch};
+
+/// libghostty's C API exposes neither the G sets nor the saved cursor.
+/// Track designations in the existing semantic parser. Capture the position
+/// and pen from libghostty itself at the byte boundary of the save.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct CharsetTracker {
+    alternate: bool,
+    horizontal_margins: bool,
+    alt_keeps_saved: bool,
+    current: [Charsets; 2],
+    saved: [Option<Charsets>; 2],
+    pub(super) saving: Option<bool>,
+}
+
+impl CharsetTracker {
+    pub(super) fn current_mut(&mut self) -> &mut Charsets {
+        &mut self.current[usize::from(self.alternate)]
+    }
+
+    fn save(&mut self) {
+        self.saved[usize::from(self.alternate)] = Some(*self.current_mut());
+        self.saving = Some(self.alternate);
+    }
+
+    fn restore(&mut self) {
+        *self.current_mut() = self.saved[usize::from(self.alternate)].unwrap_or_default();
+    }
+
+    pub(super) fn escape(&mut self, intermediates: &[u8], byte: u8) {
+        match (intermediates, byte) {
+            ([slot @ b'('..=b'+'], b'0' | b'B' | b'A') => {
+                self.current_mut().graphics[usize::from(slot - b'(')] = byte == b'0';
+            }
+            ([], b'n') => self.current_mut().active = 2,
+            ([], b'o') => self.current_mut().active = 3,
+            ([], b'7') => self.save(),
+            ([], b'8') => self.restore(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn csi(&mut self, params: &vte::Params, intermediates: &[u8], action: char) {
+        match (intermediates, action) {
+            (b"", 's') if !self.horizontal_margins && params.iter().eq([[0]]) => self.save(),
+            (b"", 'u') => self.restore(),
+            (b"!", 'p') => {
+                *self.current_mut() = Charsets::default();
+                self.saved[usize::from(self.alternate)] = None;
+                self.horizontal_margins = false;
+            }
+            (b"?", 'h' | 'l') => {
+                let on = action == 'h';
+                for param in params.iter() {
+                    match param {
+                        [69] => self.horizontal_margins = on,
+                        [1048] if on => self.save(),
+                        [1048] => self.restore(),
+                        [47 | 1047 | 1049] => {
+                            if on && param == [1049] {
+                                self.save();
+                            }
+                            if on != self.alternate {
+                                let previous = *self.current_mut();
+                                self.alternate = on;
+                                self.alt_keeps_saved = on && param != [1049];
+                                *self.current_mut() = previous;
+                                if !on && param == [1049] {
+                                    self.restore();
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 /// The most lines one piece of a write may push into history. Bounds how far one piece can
 /// prune past the hidden history margin, which the eviction count relies on.
@@ -263,6 +343,7 @@ pub(in super::super) struct GhosttyEngine {
     effects: Rc<Effects>,
     semantic_parser: SemanticVteParser,
     cursor_requests: CursorRequests,
+    saved: [Option<ReplayPosition<GhosttyLink>>; 2],
     program_modes: ProgramModes,
     default_cursor_style: EngineCursorStyle,
     scratch: RefCell<ReadScratch>,
@@ -528,6 +609,17 @@ impl GhosttyEngine {
         step
     }
 
+    pub(super) fn capture_saved_cursor(&mut self, alternate: bool) {
+        let slot = usize::from(alternate);
+        self.saved[slot] =
+            self.cursor_requests.charsets.saved[slot].map(|charsets| ReplayPosition {
+                point: self.cursor(),
+                pen: self.cursor_template(),
+                pending_wrap: self.terminal.cursor_pending_wrap(),
+                charsets,
+            });
+    }
+
     fn cursor_anchor(&self) -> CursorAnchor {
         let (x, y) = self.terminal.cursor_position();
         CursorAnchor {
@@ -672,6 +764,7 @@ impl TerminalEngine for GhosttyEngine {
             effects,
             semantic_parser: SemanticVteParser::new(),
             cursor_requests: CursorRequests::default(),
+            saved: [None, None],
             program_modes: ProgramModes::default(),
             default_cursor_style: config.default_cursor_style,
             scratch: RefCell::new(ReadScratch::default()),
@@ -698,6 +791,7 @@ impl TerminalEngine for GhosttyEngine {
         *self.effects.title.borrow_mut() = None;
         self.semantic_parser = SemanticVteParser::new();
         self.cursor_requests = CursorRequests::default();
+        self.saved = [None, None];
         self.program_modes = ProgramModes::default();
         self.held.clear();
         self.display_offset = 0;
@@ -752,8 +846,11 @@ impl TerminalEngine for GhosttyEngine {
         &mut self,
         bytes: &[u8],
         observer: &mut O,
-    ) -> Vec<(usize, O::Anchor)> {
+    ) -> Vec<(usize, super::EngineStop<O::Anchor>)> {
         let mut anchors = Vec::new();
+        // Only the last save per screen can affect a future restore. Do not
+        // allocate or split writes for each DECSC in a repaint loop.
+        let mut saves = [None; 2];
         let mut processed = 0;
         while processed < bytes.len() {
             let consumed = semantic::advance_until_anchor(
@@ -767,8 +864,16 @@ impl TerminalEngine for GhosttyEngine {
                 break;
             }
             processed += consumed;
+            if let Some(alt) = self.cursor_requests.charsets.saving.take() {
+                saves[usize::from(alt)] = Some(processed);
+            }
             if let Some(anchor) = observer.take_anchor() {
-                anchors.push((processed, anchor));
+                anchors.push((processed, super::EngineStop::Observe(anchor)));
+            }
+        }
+        for (alternate, end) in [false, true].into_iter().zip(saves) {
+            if let Some(end) = end {
+                anchors.push((end, super::EngineStop::SaveCursor { alternate }));
             }
         }
         anchors
@@ -1073,6 +1178,24 @@ impl TerminalEngine for GhosttyEngine {
         }
     }
 
+    fn alt_keeps_saved(&self) -> bool {
+        self.cursor_requests.charsets.alt_keeps_saved
+    }
+
+    fn pending_wrap(&self) -> bool {
+        self.terminal.cursor_pending_wrap()
+    }
+
+    fn charsets(&self) -> Charsets {
+        self.cursor_requests.charsets.current[usize::from(self.alternate())]
+    }
+
+    fn saved_cursor(&self) -> Option<ReplayPosition<Self::Link>> {
+        let slot = usize::from(self.alternate());
+        self.cursor_requests.charsets.saved[slot]?;
+        self.saved[slot].clone()
+    }
+
     fn title(&self) -> Option<String> {
         self.effects.title.borrow().clone()
     }
@@ -1155,6 +1278,7 @@ impl TerminalEngine for GhosttyEngine {
             effects: Rc::clone(&self.effects),
             semantic_parser: SemanticVteParser::new(),
             cursor_requests: self.cursor_requests,
+            saved: self.saved.clone(),
             program_modes: self.program_modes,
             default_cursor_style: self.default_cursor_style,
             scratch: RefCell::new(ReadScratch::default()),

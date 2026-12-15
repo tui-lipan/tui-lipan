@@ -4,8 +4,8 @@ use std::io::{self, Write};
 use unicode_width::UnicodeWidthChar;
 
 use super::engine::{
-    CellAttrs, CellColor, CellRead, CursorTemplate, LinkRead, ModeFlags, NamedColor, RowRead,
-    TerminalEngine,
+    CellAttrs, CellColor, CellRead, Charsets, CursorTemplate, LinkRead, ModeFlags, NamedColor,
+    RowRead, TerminalEngine,
 };
 
 /// Write the active screen of `engine` as a repaint: text, styles and hyperlinks.
@@ -34,6 +34,8 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         // cursor's background on DECSET 1049, whichever engine exported it.
         // Clear it after SGR 0 so omitted blanks keep the default background,
         // including cells added by a resize or retained from mode 47.
+        // DECSET 1049 copies the primary cursor's designations and shift.
+        writer.write_all(RESET_CHARSETS)?;
         writer.write_all(b"\x1b[2J")?;
     }
     let mut style = ReplayStyle::default();
@@ -41,6 +43,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let mut pending_wrap = false;
     let mut finish_cluster = false;
     let mut used_saved_cursor = false;
+    let mut tab_on_padding = false;
     // The receiver may reset DEC 2027 to a different value. Establish it
     // explicitly before the first glyph whose width could depend on it.
     let modes = engine.replay_grapheme_modes();
@@ -153,6 +156,12 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         for col in (0..end_col).chain(0..rewrap) {
             let cell = &cells[col];
             if cell.attrs().intersects(CellAttrs::SPACERS) {
+                // A tab can sit under the wrap padding until an edit on
+                // the following row reveals it. The next wide glyph will
+                // create that padding, so annotate it after the wrap.
+                if cell.ch() == '\t' && cell.attrs().contains(CellAttrs::LEADING_WIDE_CHAR_SPACER) {
+                    tab_on_padding = true;
+                }
                 continue;
             }
             let next_hyperlink = cell.hyperlink();
@@ -193,6 +202,11 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
             )?;
             if narrow_margin {
                 writer.write_all(b"\x1b[?7h")?;
+            }
+            if tab_on_padding && engine.screen_lines() > 1 {
+                write!(writer, "\x1b7\x1b[A\x1b[{}G\t\x1b8", cells.len())?;
+                tab_on_padding = false;
+                used_saved_cursor = true;
             }
             if tab && wrapline && col + 1 == cells.len() {
                 // HT with a pending wrap would advance a row instead of marking
@@ -475,6 +489,33 @@ pub(super) fn needs_clustering(cell: &impl CellRead) -> bool {
             .any(|c| c.width().is_some_and(|width| width != 0))
 }
 
+const RESET_CHARSETS: &[u8] = b"\x0f\x1b(B\x1b)B\x1b*B\x1b+B";
+
+impl Charsets {
+    /// Repainted glyphs are already mapped. Enable DEC graphics only
+    /// after painting, including any redraw to restore a pending wrap.
+    fn write(self, writer: &mut impl Write) -> io::Result<()> {
+        for (slot, graphics) in self.graphics.into_iter().enumerate() {
+            if graphics {
+                writer.write_all(&[0x1b, b'(' + slot as u8, b'0'])?;
+            }
+        }
+        writer.write_all(match self.active {
+            1 => b"\x0e",
+            2 => b"\x1bn",
+            3 => b"\x1bo",
+            _ => b"",
+        })
+    }
+
+    fn reset(self, writer: &mut impl Write) -> io::Result<()> {
+        if self != Self::default() {
+            writer.write_all(RESET_CHARSETS)?;
+        }
+        Ok(())
+    }
+}
+
 /// Install DECSC first. A later CUP or DECOM resets the live pending wrap,
 /// so restoring the actual printing position is the last cursor operation.
 pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
@@ -574,12 +615,14 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
         write_replay_hyperlink(writer, pen.hyperlink.as_ref())
     };
 
-    if let Some(saved) = state.as_ref().and_then(|s| s.saved.as_ref()) {
+    if let Some(saved) = engine.saved_cursor() {
         place(writer, saved.point, saved.pending_wrap, None, &saved.pen)?;
+        saved.charsets.write(writer)?;
         writer.write_all(b"\x1b7")?;
         if saved.pen.attrs.contains(CellAttrs::PROTECTED) {
             write_protection(writer, false)?;
         }
+        saved.charsets.reset(writer)?;
     }
     // Avoid restricting or shifting the alternate grid during its repaint.
     let active_modes = state.as_ref().filter(|_| visible);
@@ -597,10 +640,11 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
     place(
         writer,
         engine.cursor(),
-        state.as_ref().is_some_and(|s| s.pending_wrap),
+        engine.pending_wrap(),
         origin,
         &engine.cursor_template(),
     )?;
+    engine.charsets().write(writer)?;
     if let Some(s) = active_modes {
         if s.insert {
             writer.write_all(b"\x1b[4h")?;
@@ -1178,6 +1222,126 @@ mod tests {
         }
         assert_eq!(named_color_sgr(NamedColor::Background, true), 49);
         assert_eq!(named_color_sgr(NamedColor::Background, false), 49);
+    }
+
+    #[test]
+    fn replay_resumes_dec_line_drawing_on_active_and_saved_cursors() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let engines = [
+            #[cfg(feature = "terminal")]
+            TerminalEngineKind::Alacritty,
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+            TerminalEngineKind::Native,
+            #[cfg(feature = "terminal-ghostty")]
+            TerminalEngineKind::Ghostty,
+        ];
+        for source in engines {
+            for (prefix, suffix, expected) in [
+                ("MARK\x1b(0lq", "qk\x1b(B!", "MARK┌──┐!"),
+                ("\x1b)0\x0elq", "qk\x0fq", "┌──┐q"),
+                ("\x1b)0l", "\x0eqk", "l─┐"),
+                ("\x1b(0l\x1b7\x1b(Bxyz", "\x1b8qk", "┌─┐z"),
+                ("\x1b)0\x0el\x1b7\x1b)Bxyz", "\x1b8qk", "┌─┐z"),
+                ("\x1b)0\x0el\x1b7\x0fxyz", "\x1b8qk", "┌─┐z"),
+                ("\x1b(0l\x1b[?1049h\x1b[H\x1b(Bq\x1b)0\x0el", "qk", "q┌─┐"),
+                ("\x1b[?1049h\x1b(0l\x1b7\x1b(Bxyz", "\x1b8qk", "┌─┐z"),
+                ("\x1b(0l\x1b[?1049h\x1b(Bxyz", "\x1b[?1049lqk", "┌─┐"),
+                ("\x1b)0\x0el\x1b[?1049h\x0fxyz", "\x1b[?1049lqk", "┌─┐"),
+                ("\x1b(0l\x1b7\x1b(Bxyz\x1b8", "qk", "┌─┐z"),
+                ("\x1b(0l\x1b7\x1bcq", "\x1b8k", "k"),
+                ("\x1b(0l\x1b7\x1b(Bq\x1b7xy", "\x1b8k", "┌qky"),
+            ] {
+                let mut live = TerminalScreen::with_engine(source, 4, 20, 10);
+                live.process_bytes(prefix.as_bytes());
+                let replay = live.export_replay_bytes();
+                live.process_bytes(suffix.as_bytes());
+                assert_eq!(
+                    live.text_lines(0, 1),
+                    [expected],
+                    "live {source:?} {prefix:?}"
+                );
+                for receiver in engines {
+                    let mut restored = TerminalScreen::with_engine(receiver, 4, 20, 10);
+                    for byte in &replay {
+                        restored.process_bytes(std::slice::from_ref(byte));
+                    }
+                    restored.process_bytes(suffix.as_bytes());
+                    assert_eq!(
+                        restored.text_lines(0, 1),
+                        [expected],
+                        "{source:?} -> {receiver:?} {prefix:?}"
+                    );
+                }
+            }
+            // The first graphic after a filled margin must still wrap.
+            let mut live = TerminalScreen::with_engine(source, 3, 2, 10);
+            live.process_bytes(b"\x1b(0lq");
+            let replay = live.export_replay_bytes();
+            for receiver in engines {
+                let mut restored = TerminalScreen::with_engine(receiver, 3, 2, 10);
+                restored.process_bytes(&replay);
+                restored.process_bytes(b"qk");
+                assert_eq!(
+                    restored.text_lines(0, 2),
+                    ["┌─", "─┐"],
+                    "{source:?} -> {receiver:?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(any(
+        feature = "terminal-rust",
+        not(feature = "terminal"),
+        feature = "terminal-ghostty"
+    ))]
+    #[test]
+    fn replay_keeps_primary_saved_graphics_when_mode_47_copies_the_cursor() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        // These engines implement the screen switches that leave DECSC intact.
+        for kind in [
+            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+            TerminalEngineKind::Native,
+            #[cfg(feature = "terminal-ghostty")]
+            TerminalEngineKind::Ghostty,
+        ] {
+            let new = || TerminalScreen::with_engine(kind, 4, 20, 10);
+            for mode in [47, 1047] {
+                let mut live = new();
+                live.process_bytes(
+                    format!("\x1b)0\x0el\x1b7\x0fxyz\x1b[?{mode}h\x1b[Halt").as_bytes(),
+                );
+                let mut restored = new();
+                let mut replay = Vec::new();
+                assert!(live.write_viewport_replay_bytes(&mut replay).unwrap());
+                restored.process_bytes(&replay);
+                for screen in [&mut live, &mut restored] {
+                    screen.process_bytes(format!("\x1b[?{mode}l\x1b8qk").as_bytes());
+                    assert_eq!(screen.text_lines(0, 1), ["┌─┐z"], "{kind:?} {mode}");
+                }
+            }
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn replay_keeps_tab_revealed_by_overwriting_wrapped_wide_glyph() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        // Seed 58815. HT annotates the last-column wrap padding. Its marker
+        // becomes visible only after a narrow write replaces the wide glyph.
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 9, 20);
+        let mut live = new();
+        live.process_bytes("\t中\x1b[?6l\t\t\x1b[2;1H".as_bytes());
+        let mut restored = new();
+        restored.process_bytes(&live.export_replay_bytes());
+        for screen in [&mut live, &mut restored] {
+            assert_eq!(screen.export_text(0, usize::MAX), "\t       \n中\n\n");
+            screen.process_bytes(b"!");
+            assert_eq!(screen.export_text(0, usize::MAX), "\t       \t\n!\n\n");
+        }
     }
 
     #[test]
