@@ -320,6 +320,7 @@ pub struct TerminalScreen {
     program_status: super::program_status::ProgramStatusStore,
     program_resume: super::program_resume::ProgramResumeTap,
     osc_tap: super::osc_tap::OscTap,
+    replay_tail: replay::Utf8Tail,
     drag_and_drop: super::drag_and_drop::DragAndDropCapture,
     /// Semantic/protocol state the engine reports in-band. It cannot affect rendering, and its
     /// state is deliberately not part of `TerminalRenderSnapshot`.
@@ -1323,6 +1324,7 @@ impl TerminalScreen {
             program_status: Default::default(),
             program_resume: Default::default(),
             osc_tap: Default::default(),
+            replay_tail: Default::default(),
             drag_and_drop: Default::default(),
             semantic: SemanticObserver::default(),
             rows,
@@ -2015,6 +2017,7 @@ impl TerminalScreen {
         if bytes.is_empty() {
             return 0;
         }
+        self.replay_tail.observe(bytes);
         self.observed(|engine, observer| engine.feed(bytes, observer))
     }
 
@@ -2655,9 +2658,10 @@ impl TerminalScreen {
     /// title, and common terminal modes. Replaying it goes through the normal VTE parser so
     /// future parser fixes apply to exported state.
     ///
-    /// Replay includes committed state. Check [`Self::synchronized_update_pending`]
-    /// and choose a stream boundary between complete UTF-8 characters and VT
-    /// sequences. Unconsumed parser input is outside the replay stream.
+    /// Replay includes the prefix of a split UTF-8 character so the next
+    /// read can finish it. Choose a checkpoint between VT control sequences
+    /// and defer it while [`Self::synchronized_update_pending`] is true.
+    /// Pending control strings and uncommitted frames are not serialized.
     ///
     /// Non-goals: cursor style, exact Kitty keyboard stack depth (the effective
     /// flags are preserved), and the current display offset; cross-engine
@@ -2846,7 +2850,11 @@ impl TerminalScreen {
         self.sequence = sequence;
         self.scrollback_offset = scrollback_offset;
         self.mouse_mode = mouse_mode;
-        result
+        result?;
+        if !self.synchronized_update_pending() {
+            writer.write_all(self.replay_tail.incomplete())?;
+        }
+        Ok(())
     }
 
     /// Set whether the program repaints an OSC 133 prompt and its input after a resize.
@@ -3705,6 +3713,7 @@ impl TerminalScreen {
         self.semantic.pointer = Default::default();
         self.program_status.reset();
         self.osc_tap = Default::default();
+        self.replay_tail = Default::default();
         self.drag_and_drop.reset();
         self.mouse_mode = MouseModeState::default();
         self.scrollback_offset = 0;

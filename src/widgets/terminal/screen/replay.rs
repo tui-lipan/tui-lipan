@@ -8,6 +8,35 @@ use super::engine::{
     RowRead, TerminalEngine,
 };
 
+/// The grid cannot represent an incomplete UTF-8 scalar. A resync at a
+/// PTY read boundary must give the receiver its prefix before the next
+/// read. Save only the last three bytes and validate them at export.
+#[derive(Default)]
+pub(super) struct Utf8Tail([u8; 3]);
+
+impl Utf8Tail {
+    pub(super) fn observe(&mut self, bytes: &[u8]) {
+        self.0 = match *bytes {
+            [.., 0..=127] => [0; 3],
+            [.., a, b, c] => [a, b, c],
+            [b, c] => [self.0[2], b, c],
+            [c] => [self.0[1], self.0[2], c],
+            [] => return,
+        };
+    }
+
+    pub(super) fn incomplete(&self) -> &[u8] {
+        if let Some(i) = self.0.iter().rposition(|b| matches!(b, 0xc2..=0xf4))
+            && let Err(err) = str::from_utf8(&self.0[i..])
+            && err.valid_up_to() == 0
+            && err.error_len().is_none()
+        {
+            return &self.0[i..];
+        }
+        &[]
+    }
+}
+
 /// Write the active screen of `engine` as a repaint: text, styles and hyperlinks.
 ///
 /// `include_scrollback` starts from the oldest history line instead of the top of the live
@@ -1930,6 +1959,43 @@ mod tests {
             let mut s = new();
             s.process_bytes(format!("a\x1bP{bad}\x1b\\X").as_bytes());
             assert_eq!(s.text_lines(0, 1), ["aX"], "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn replay_carries_a_split_utf8_character_into_the_next_read() {
+        use super::super::{TerminalScreen, engine::ENGINES};
+
+        for &kind in ENGINES {
+            for glyph in ["ł", "中", "🦀"] {
+                for split in 1..glyph.len() {
+                    let mut source = TerminalScreen::with_engine(kind, 3, 16, 8);
+                    source.process_bytes(b"job ");
+                    for byte in glyph.as_bytes()[..split].chunks(1) {
+                        source.process_bytes(byte);
+                    }
+                    let mut replay = Vec::new();
+                    assert!(source.write_viewport_replay_bytes(&mut replay).unwrap());
+                    assert_eq!(source.export_replay_bytes(), replay);
+                    let rest = [&glyph.as_bytes()[split..], " é".as_bytes()].concat();
+                    for &target in ENGINES {
+                        let mut copy = TerminalScreen::with_engine(target, 3, 16, 8);
+                        copy.process_bytes(&replay);
+                        copy.process_bytes(&rest);
+                        assert_eq!(
+                            copy.export_text(0, 3).trim_end(),
+                            format!("job {glyph} é"),
+                            "{kind:?} to {target:?} at {split}"
+                        );
+                    }
+                    source.reset();
+                    assert!(
+                        !source
+                            .export_replay_bytes()
+                            .ends_with(&glyph.as_bytes()[..split])
+                    );
+                }
+            }
         }
     }
 
