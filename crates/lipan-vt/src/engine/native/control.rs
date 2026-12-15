@@ -489,13 +489,8 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             7 => s.bells = s.bells.saturating_add(1),
             8 => s.relative(0, -1),
             9 => s.tab(1, true, true),
-            10..=12 => {
-                s.index(true);
-                if s.newline {
-                    s.relative(0, -(s.screen.grid.x as isize));
-                }
-            }
-            13 => s.relative(0, -(s.screen.grid.x as isize)),
+            10..=12 => s.line_feed(),
+            13 => s.carriage_return(),
             14 => s.screen.charset = 1,
             15 => s.screen.charset = 0,
             _ => {}
@@ -520,7 +515,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             (b"", b'D') => s.index(true),
             (b"", b'E') => {
                 s.index(true);
-                s.relative(0, -(s.screen.grid.x as isize));
+                s.carriage_return();
             }
             (b"", b'M') => s.index(false),
             (b"", b'H') => s.tabs[s.screen.grid.x] = true,

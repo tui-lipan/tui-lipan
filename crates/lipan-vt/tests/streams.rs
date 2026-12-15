@@ -167,3 +167,28 @@ fn split_synchronized_update_releases_replies_before_the_next_short_run() {
     term.feed_with(b"n", |r| replies.extend_from_slice(r));
     assert_eq!(replies, b"\x1b[1;5R\x1b[1;7R");
 }
+
+#[test]
+fn short_reads_preserve_line_feed_columns_and_carriage_returns() {
+    // CR cancels a pending wrap. LF alone keeps the current column
+    // unless newline mode is set. Consecutive CRLFs must scroll a blank.
+    let bytes = b"12345678\rAB\nCD\r\nEF\r\n\r\nGH";
+    for chunk in 1..=bytes.len() {
+        for (newline, second) in [(false, "  CD"), (true, "CD")] {
+            let mut term = Terminal::new(3, 8, 2);
+            if newline {
+                term.feed(b"\x1b[20h\x1b[2J\x1b[1;1H\x1b[m");
+            }
+            for part in bytes.chunks(chunk) {
+                term.feed(part);
+            }
+            assert_eq!(
+                term.text(),
+                format!("AB345678\n{second}\nEF\n\nGH"),
+                "chunk={chunk}"
+            );
+            assert_eq!(term.cursor().column, 2);
+            assert!(!term.row(0).unwrap().wrapped());
+        }
+    }
+}

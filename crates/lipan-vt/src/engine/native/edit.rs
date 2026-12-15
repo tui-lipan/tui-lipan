@@ -131,6 +131,18 @@ impl State {
         grid.pending_wrap = false;
     }
 
+    pub(super) fn line_feed(&mut self) {
+        self.index(true);
+        if self.newline {
+            self.carriage_return();
+        }
+    }
+
+    pub(super) fn carriage_return(&mut self) {
+        self.screen.grid.x = 0;
+        self.screen.grid.pending_wrap = false;
+    }
+
     pub(super) fn relative(&mut self, dy: isize, dx: isize) {
         let grid = &mut self.screen.grid;
         let top = if grid.y >= self.top { self.top } else { 0 };

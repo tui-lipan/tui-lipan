@@ -508,7 +508,7 @@ impl NativeEngine {
                     }
                 }
                 if ground {
-                    if bytes.len() >= 512 && !bytes[..64].contains(&0x1b) {
+                    if bytes.len() >= parser::MIN_LINE_BATCH_BYTES && !bytes[..64].contains(&0x1b) {
                         bytes = &bytes[d.state.ingest_lines(bytes)..];
                     }
                     bytes = self.parser.ingest_runs(&mut d, bytes);
@@ -755,19 +755,29 @@ impl TerminalEngine for NativeEngine {
         observer.anchor(anchor, cursor);
         GridStep::default()
     }
-    fn feed<O: EngineObserver>(&mut self, bytes: &[u8], observer: &mut O) -> GridStep {
+    #[inline]
+    fn feed<O: EngineObserver>(&mut self, mut bytes: &[u8], observer: &mut O) -> GridStep {
         // A short text read needs no escape dispatcher or ASCII staging
         // buffer. Report its grid step exactly as Dispatch::flush would.
         if self.in_ground()
-            && let Some((head, next)) = parser::short_ascii(bytes)
+            && let Some(runs) = parser::short_ascii(bytes, &mut [0; 16])
         {
             let s = &mut self.state;
             debug_assert!(!s.dcs.has_pending());
-            s.print_ascii(head);
-            if let Some(rest) = next {
-                s.relative(0, -(s.screen.grid.x as isize));
-                s.index(true);
-                s.print_ascii(rest);
+            for &len in runs {
+                let (head, tail) = bytes.split_at(usize::from(len));
+                if !head.is_empty() {
+                    s.print_ascii(head);
+                }
+                if tail[0] == b'\r' {
+                    s.carriage_return();
+                } else {
+                    s.line_feed();
+                }
+                bytes = &tail[1..];
+            }
+            if !bytes.is_empty() {
+                s.print_ascii(bytes);
             }
             let step = std::mem::take(&mut s.step);
             observer.grid_step(step);

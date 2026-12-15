@@ -9,6 +9,8 @@ pub(super) const STASH: usize = 64;
 /// The shortest read for which the styled history batch pays its setup.
 /// Shorter reads print their few records directly.
 const MIN_BATCH_BYTES: usize = 256;
+/// The shortest read considered for batching plain lines.
+pub(super) const MIN_LINE_BATCH_BYTES: usize = 512;
 
 #[derive(Default)]
 pub(super) struct BoundedParser {
@@ -56,20 +58,27 @@ fn ascii_prefix(bytes: &[u8]) -> usize {
         .count()
 }
 
-/// Recognize a short printable read with at most one CRLF before
-/// dispatch. A fragmented control or scalar must stay on the normal
-/// path, including any printable bytes that precede it.
+/// Record the printable run length before each CR or LF. Keep the whole
+/// read on the normal parser path if it contains other controls, non-ASCII
+/// bytes, or more line breaks than fit in the caller's scratch space.
 #[inline]
-pub(super) fn short_ascii(bytes: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
-    if !(16..MIN_BATCH_BYTES).contains(&bytes.len()) {
+pub(super) fn short_ascii<'a>(mut bytes: &[u8], runs: &'a mut [u16]) -> Option<&'a [u16]> {
+    if !(1..MIN_LINE_BATCH_BYTES).contains(&bytes.len()) || bytes[0] == 0x1b {
         return None;
     }
-    let (head, tail) = bytes.split_at(ascii_prefix(bytes));
-    if tail.is_empty() {
-        return Some((head, None));
+    let mut count = 0;
+    loop {
+        let n = ascii_prefix(bytes);
+        if n == bytes.len() {
+            return Some(&runs[..count]);
+        }
+        if !matches!(bytes[n], b'\r' | b'\n') {
+            return None;
+        }
+        bytes = &bytes[n + 1..];
+        *runs.get_mut(count)? = n as u16;
+        count += 1;
     }
-    let next = tail.strip_prefix(b"\r\n")?;
-    (ascii_prefix(next) == next.len()).then_some((head, Some(next)))
 }
 
 /// A proper prefix of a sequence that `ground_step` accepts, other than OSC.
@@ -282,7 +291,7 @@ impl BoundedParser {
                         rest = p.state.repeat_record(record, next, row);
                     }
                 }
-                p.state.relative(0, -(p.state.screen.grid.x as isize));
+                p.state.carriage_return();
                 let bottom = p.state.screen.grid.y + 1 == p.state.bottom;
                 p.state.index(true);
                 // Only a full scroll with the default pen guarantees a blank

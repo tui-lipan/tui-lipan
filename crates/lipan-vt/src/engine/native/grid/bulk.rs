@@ -348,7 +348,7 @@ impl State {
                 } else {
                     self.print_unicode(line);
                 }
-                self.relative(0, -(self.screen.grid.x as isize));
+                self.carriage_return();
                 blank_bottom = self.screen.grid.y + 1 == self.bottom;
                 self.index(true);
                 consumed = end + 1;
