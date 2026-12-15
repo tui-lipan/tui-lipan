@@ -1,12 +1,7 @@
 use std::sync::Arc;
 
-#[cfg(not(target_arch = "wasm32"))]
-use nucleo_matcher::Utf32String;
-use nucleo_matcher::pattern::{CaseMatching, Normalization};
-
 use super::{SearchItem, SearchMatchMode};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::utils::nucleo::{MatchMode, NucleoMatcher};
+use crate::utils::matcher::{CaseMatching, MatchMode, Matcher, Normalization, contiguous};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct SearchResult {
@@ -23,14 +18,6 @@ pub(super) struct SearchEntry {
     description: Option<Arc<str>>,
     description_right: Option<Arc<str>>,
     aliases: Vec<Arc<str>>,
-}
-
-/// True when the hit indices form a contiguous run, meaning the query matched
-/// the haystack as an exact substring. Nucleo's default scoring under-rewards
-/// substring matches relative to scattered prefix matches; callers add a flat
-/// boost when this returns true so an exact substring outranks a fuzzy one.
-fn is_contiguous_run(hits: &[u32]) -> bool {
-    hits.len() >= 2 && hits.windows(2).all(|w| w[1] == w[0] + 1)
 }
 
 pub(super) fn build_search_entries<T>(items: &[SearchItem<T>]) -> Vec<SearchEntry> {
@@ -62,7 +49,7 @@ pub(super) fn all_item_results(len: usize) -> Vec<SearchResult> {
 }
 
 pub(super) fn match_items(
-    items: &[SearchEntry],
+    items: &[impl Searchable],
     query: &str,
     mode: SearchMatchMode,
     case_matching: CaseMatching,
@@ -80,134 +67,144 @@ pub(super) fn match_items(
     }
 }
 
+/// Borrow from either an application item or a worker's Send-safe snapshot.
+pub(super) struct Fields<'a> {
+    label: &'a str,
+    aliases: &'a [Arc<str>],
+    description: Option<&'a str>,
+    right: Option<&'a str>,
+}
+
+pub(super) trait Searchable {
+    fn fields(&self) -> Fields<'_>;
+}
+
+impl Searchable for SearchEntry {
+    fn fields(&self) -> Fields<'_> {
+        Fields {
+            label: &self.label,
+            aliases: &self.aliases,
+            description: self.description.as_deref(),
+            right: self.description_right.as_deref(),
+        }
+    }
+}
+
+impl<T> Searchable for SearchItem<T> {
+    fn fields(&self) -> Fields<'_> {
+        Fields {
+            label: &self.label,
+            aliases: &self.aliases,
+            description: self.description.as_ref().and_then(|d| d.left.as_deref()),
+            right: self
+                .description
+                .as_ref()
+                .filter(|d| d.right_searchable)
+                .and_then(|d| d.right.as_deref()),
+        }
+    }
+}
+
+impl Fields<'_> {
+    #[inline]
+    fn score<const HIGHLIGHT: bool>(
+        &self,
+        matcher: &mut Matcher,
+        result: &mut SearchResult,
+        alias_hits: &mut Vec<u32>,
+    ) -> Option<u32> {
+        let primary = |matcher: &mut Matcher, field: &str, hits: &mut Vec<u32>, visible: bool| {
+            let (score, contiguous) = if HIGHLIGHT && visible {
+                let score = matcher.indices(field, hits)?;
+                (score, contiguous(hits))
+            } else {
+                matcher.score(field, hits)?
+            };
+            Some(if contiguous {
+                score.saturating_add(score / 2)
+            } else {
+                score
+            })
+        };
+
+        // A label hit always wins, so aliases only matter on a label miss.
+        let label = primary(matcher, self.label, &mut result.label_hits, true);
+        let mut score = if let Some(score) = label {
+            Some(score.saturating_add(1 << 28))
+        } else {
+            self.aliases
+                .iter()
+                .filter_map(|alias| primary(matcher, alias, alias_hits, false))
+                .max()
+        };
+        for (text, hits) in [
+            (self.description, &mut result.description_hits),
+            (self.right, &mut result.description_right_hits),
+        ] {
+            if let Some(text) = text
+                && let Some(extra) = matcher.indices(text, hits)
+            {
+                score = Some(score.unwrap_or_default().saturating_add(extra));
+            }
+        }
+        score
+    }
+}
+
 fn match_items_fuzzy(
-    items: &[SearchEntry],
+    items: &[impl Searchable],
     query: &str,
     case_matching: CaseMatching,
     normalization: Normalization,
 ) -> Vec<SearchResult> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        return match_items_wasm_fallback(items, query, case_matching, normalization);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut matcher = NucleoMatcher::default();
-        let mode = MatchMode::Fuzzy;
-
-        let mut results = Vec::new();
-        for (index, item) in items.iter().enumerate() {
-            let mut label_hits = Vec::new();
-            let mut desc_hits = Vec::new();
-            let mut desc_right_hits = Vec::new();
-
-            let label_utf32 = Utf32String::from(item.label.as_ref());
-            let label_score = matcher.match_indices(
-                &label_utf32,
-                query,
-                mode,
-                case_matching,
-                normalization,
-                &mut label_hits,
-            );
-
-            let mut score = label_score.unwrap_or(0);
-            let mut matched = label_score.is_some();
-            let label_matched = matched;
-
-            if matched && is_contiguous_run(&label_hits) {
-                score = score.saturating_add(score / 2);
-            }
-
-            // Aliases compete with the label via max(), but label-matched rows
-            // keep a large bonus so synonym-only hits cannot outrank them.
-            for alias in &item.aliases {
-                let alias_utf32 = Utf32String::from(alias.as_ref());
-                let mut alias_hits = Vec::new();
-                if let Some(mut alias_score) = matcher.match_indices(
-                    &alias_utf32,
-                    query,
-                    mode,
-                    case_matching,
-                    normalization,
-                    &mut alias_hits,
-                ) {
-                    if is_contiguous_run(&alias_hits) {
-                        alias_score = alias_score.saturating_add(alias_score / 2);
-                    }
-                    if !label_matched && alias_score > score {
-                        score = alias_score;
-                    }
-                    matched = true;
-                }
-            }
-
-            if label_matched {
-                // Keep label rows above synonym-only rows regardless of nucleo magnitude.
-                score = score.saturating_add(1 << 28);
-            }
-
-            if let Some(desc) = &item.description {
-                let desc_utf32 = Utf32String::from(desc.as_ref());
-                if let Some(desc_score) = matcher.match_indices(
-                    &desc_utf32,
-                    query,
-                    mode,
-                    case_matching,
-                    normalization,
-                    &mut desc_hits,
-                ) {
-                    score = score.saturating_add(desc_score);
-                    matched = true;
-                }
-            }
-
-            if let Some(right) = &item.description_right {
-                let right_utf32 = Utf32String::from(right.as_ref());
-                if let Some(right_score) = matcher.match_indices(
-                    &right_utf32,
-                    query,
-                    mode,
-                    case_matching,
-                    normalization,
-                    &mut desc_right_hits,
-                ) {
-                    score = score.saturating_add(right_score);
-                    matched = true;
-                }
-            }
-
-            if matched {
-                label_hits.sort_unstable();
-                label_hits.dedup();
-                desc_hits.sort_unstable();
-                desc_hits.dedup();
-                desc_right_hits.sort_unstable();
-                desc_right_hits.dedup();
-
-                results.push(SearchResult {
-                    item_index: index,
-                    score,
-                    label_hits,
-                    description_hits: desc_hits,
-                    description_right_hits: desc_right_hits,
-                });
-            }
+    let mut matcher = Matcher::new(query, MatchMode::Fuzzy, case_matching, normalization);
+    let mut results = Vec::new();
+    let mut alias_hits = Vec::new();
+    for (item_index, item) in items.iter().enumerate() {
+        let fields = item.fields();
+        let mut result = SearchResult {
+            item_index,
+            ..SearchResult::default()
+        };
+        if let Some(score) = fields.score::<true>(&mut matcher, &mut result, &mut alias_hits) {
+            result.score = score;
+            results.push(result);
         }
-
-        results.sort_by(|a, b| b.score.cmp(&a.score).then(a.item_index.cmp(&b.item_index)));
-        results
     }
+    results.sort_unstable_by_key(|r| (std::cmp::Reverse(r.score), r.item_index));
+    results
+}
+
+/// Ranking needs only the index and score. Reuse the same hit buffers for
+/// every item and avoid cloning the labels, descriptions and aliases.
+pub(super) fn fuzzy_scores<T>(items: &[SearchItem<T>], query: &str) -> Vec<(usize, u32)> {
+    let mut matcher = Matcher::new(
+        query,
+        MatchMode::Fuzzy,
+        CaseMatching::Smart,
+        Normalization::Smart,
+    );
+    let mut result = SearchResult::default();
+    let mut alias_hits = Vec::new();
+    let mut scores = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let fields = item.fields();
+        if let Some(score) = fields.score::<false>(&mut matcher, &mut result, &mut alias_hits) {
+            scores.push((i, score));
+        }
+    }
+    // Preserve input order for ties. Stable sorting can group equal scores in bulk.
+    scores.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
+    scores
 }
 
 /// Hybrid matching: exact/prefix/word-prefix/substring/fuzzy tiers evaluated
 /// together, per field, so a real substring/prefix match always outranks a
 /// fuzzy one and weak scattered fuzzy matches are rejected.
 mod hybrid {
-    use nucleo_matcher::pattern::CaseMatching;
+    use crate::utils::matcher::{CaseMatching, MatchMode, Matcher, Normalization};
 
-    use super::{SearchEntry, SearchResult};
+    use super::{Fields, SearchResult, Searchable};
 
     /// Priority tier a field match falls into. Ordered so that `Ord`
     /// comparison (and the numeric `rank`) directly encodes the required
@@ -305,12 +302,11 @@ mod hybrid {
             + quality.clamp(0.0, 1.5) * QUALITY_UNIT
     }
 
-    fn respects_case(case_matching: CaseMatching, query_chars: &[char]) -> bool {
+    fn respects_case(case_matching: CaseMatching, query: &str) -> bool {
         match case_matching {
             CaseMatching::Respect => true,
             CaseMatching::Ignore => false,
-            CaseMatching::Smart => query_chars.iter().any(|ch| ch.is_uppercase()),
-            _ => query_chars.iter().any(|ch| ch.is_uppercase()),
+            CaseMatching::Smart => query.chars().any(char::is_uppercase),
         }
     }
 
@@ -433,96 +429,49 @@ mod hybrid {
         base * word_fraction.clamp(0.35, 1.0).powf(1.4)
     }
 
-    /// Fuzzy-tier backend, unified behind a single type so `classify_field`
-    /// has one signature on every target: `nucleo`'s matcher natively, or a
-    /// zero-sized marker on wasm32 (which instead calls the subsequence
-    /// fallback used by [`super::match_items_fuzzy`]).
-    #[cfg(not(target_arch = "wasm32"))]
-    type FuzzyMatcher = super::NucleoMatcher;
-    #[cfg(target_arch = "wasm32")]
-    type FuzzyMatcher = ();
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn fuzzy_field_hits(
-        haystack: &str,
-        query: &str,
-        case_matching: CaseMatching,
-        matcher: &mut FuzzyMatcher,
-    ) -> Option<(u32, Vec<u32>)> {
-        use nucleo_matcher::Utf32String;
-        use nucleo_matcher::pattern::Normalization;
-
-        let haystack_utf32 = Utf32String::from(haystack);
+    fn fuzzy_field_hits(haystack: &str, matcher: &mut Matcher) -> Option<(u32, Vec<u32>)> {
         let mut hits = Vec::new();
-        let score = matcher.match_indices(
-            &haystack_utf32,
-            query,
-            super::MatchMode::Fuzzy,
-            case_matching,
-            Normalization::Never,
-            &mut hits,
-        )?;
-        hits.sort_unstable();
-        hits.dedup();
+        let score = matcher.indices(haystack, &mut hits)?;
         Some((score, hits))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn fuzzy_field_hits(
-        haystack: &str,
-        query: &str,
-        case_matching: CaseMatching,
-        _matcher: &mut FuzzyMatcher,
-    ) -> Option<(u32, Vec<u32>)> {
-        super::simple_match(haystack, query, case_matching)
     }
 
     /// Classifies a single field independently against `query`, trying tiers
     /// in priority order and stopping at the first that matches (so a real
     /// prefix never falls through to a weaker fuzzy score). Exact/prefix/
     /// word-prefix/substring are plain character comparisons; only the fuzzy
-    /// tier delegates to the shared matcher (`nucleo` natively, or the
-    /// wasm32 subsequence fallback), and is quality-gated so weak scattered
+    /// tier delegates to the shared matcher and is quality-gated so weak scattered
     /// matches are rejected outright.
     fn classify_field(
         haystack: &str,
         query: &str,
         case_matching: CaseMatching,
         role: FieldRole,
-        matcher: &mut FuzzyMatcher,
+        matcher: &mut Matcher,
     ) -> Option<FieldMatch> {
         if haystack.is_empty() {
             return None;
         }
 
-        let hay_chars: Vec<char> = haystack.chars().collect();
-        let query_chars: Vec<char> = query.chars().collect();
-        if query_chars.is_empty() {
-            return None;
-        }
-        let respect_case = respects_case(case_matching, &query_chars);
-        let hay_folded: Vec<char> = hay_chars
-            .iter()
-            .map(|&c| fold_char(c, respect_case))
+        let respect_case = respects_case(case_matching, query);
+        let hay_folded: Vec<char> = haystack
+            .chars()
+            .map(|c| fold_char(c, respect_case))
             .collect();
-        let query_folded: Vec<char> = query_chars
-            .iter()
-            .map(|&c| fold_char(c, respect_case))
-            .collect();
+        let query_folded: Vec<char> = query.chars().map(|c| fold_char(c, respect_case)).collect();
 
         if hay_folded == query_folded {
             return Some(FieldMatch {
                 tier: MatchTier::Exact,
                 quality: 1.0,
-                hits: (0..hay_chars.len() as u32).collect(),
+                hits: (0..hay_folded.len() as u32).collect(),
             });
         }
 
         if hay_folded.len() > query_folded.len()
             && hay_folded[..query_folded.len()] == query_folded[..]
         {
-            let hits: Vec<u32> = (0..query_chars.len() as u32).collect();
-            let ratio = query_chars.len() as f64 / hay_chars.len() as f64;
+            let hits: Vec<u32> = (0..query_folded.len() as u32).collect();
+            let ratio = query_folded.len() as f64 / hay_folded.len() as f64;
             return Some(FieldMatch {
                 tier: MatchTier::Prefix,
                 quality: ratio.clamp(0.0, 1.0),
@@ -535,8 +484,8 @@ mod hybrid {
                 find_word_prefix(&hay_folded, &query_folded)
         {
             let hits: Vec<u32> =
-                (word_start as u32..(word_start + query_chars.len()) as u32).collect();
-            let ratio = query_chars.len() as f64 / word_len as f64;
+                (word_start as u32..(word_start + query_folded.len()) as u32).collect();
+            let ratio = query_folded.len() as f64 / word_len as f64;
             let position_bonus = 1.0 - (word_index as f64 / word_count.max(1) as f64) * 0.3;
             let quality = (0.7 * ratio + 0.3 * position_bonus).clamp(0.0, 1.0);
             return Some(FieldMatch {
@@ -547,9 +496,9 @@ mod hybrid {
         }
 
         if let Some(start) = find_contiguous(&hay_folded, &query_folded) {
-            let hits: Vec<u32> = (start as u32..(start + query_chars.len()) as u32).collect();
+            let hits: Vec<u32> = (start as u32..(start + query_folded.len()) as u32).collect();
             let start_score = 1.0 / (1.0 + start as f64 / 10.0);
-            let compactness = query_chars.len() as f64 / hay_chars.len() as f64;
+            let compactness = query_folded.len() as f64 / hay_folded.len() as f64;
             let quality = (0.6 * start_score + 0.4 * compactness).clamp(0.0, 1.0);
             return Some(FieldMatch {
                 tier: MatchTier::Substring,
@@ -579,9 +528,9 @@ mod hybrid {
         }
 
         if role.allow_word_prefix_and_fuzzy()
-            && let Some((score, hits)) = fuzzy_field_hits(haystack, query, case_matching, matcher)
+            && let Some((score, hits)) = fuzzy_field_hits(haystack, matcher)
         {
-            let quality = fuzzy_quality(score, &hits, query_chars.len(), &hay_folded);
+            let quality = fuzzy_quality(score, &hits, query_folded.len(), &hay_folded);
             if quality >= FUZZY_QUALITY_THRESHOLD {
                 return Some(FieldMatch {
                     tier: MatchTier::Fuzzy,
@@ -599,17 +548,17 @@ mod hybrid {
     /// contribute their own hits. Label hits receive [`LABEL_MATCH_BONUS`] so
     /// any visible-label match outranks a synonym-only alias hit.
     fn best_primary_total(
-        item: &SearchEntry,
+        item: &Fields<'_>,
         query: &str,
         case_matching: CaseMatching,
-        matcher: &mut FuzzyMatcher,
+        matcher: &mut Matcher,
         label_match: &Option<FieldMatch>,
     ) -> Option<f64> {
-        let label_total = label_match
-            .as_ref()
-            .map(|m| field_total(m.tier, m.quality, FieldRole::Label) + LABEL_MATCH_BONUS);
+        if let Some(m) = label_match {
+            return Some(field_total(m.tier, m.quality, FieldRole::Label) + LABEL_MATCH_BONUS);
+        }
         let mut best_alias = None;
-        for alias in &item.aliases {
+        for alias in item.aliases {
             if let Some(m) = classify_field(
                 alias.as_ref(),
                 query,
@@ -623,43 +572,28 @@ mod hybrid {
                 }
             }
         }
-        match (label_total, best_alias) {
-            (Some(label), Some(alias)) => Some(label.max(alias)),
-            (Some(label), None) => Some(label),
-            (None, Some(alias)) => Some(alias),
-            (None, None) => None,
-        }
+        best_alias
     }
 
     fn match_terms_across_fields(
-        item: &SearchEntry,
-        query: &str,
+        item: &Fields<'_>,
+        terms: &mut [(&str, Matcher)],
         case_matching: CaseMatching,
-        matcher: &mut FuzzyMatcher,
     ) -> Option<DistributedMatch> {
-        let mut terms = query.split_whitespace();
-        let first = terms.next()?;
-        let second = terms.next()?;
+        if terms.len() < 2 {
+            return None;
+        }
         let mut score = 0.0;
-        let mut term_count = 0usize;
+        let term_count = terms.len();
         let mut label_hits = Vec::new();
         let mut description_hits = Vec::new();
         let mut hint_hits = Vec::new();
 
-        for term in std::iter::once(first)
-            .chain(std::iter::once(second))
-            .chain(terms)
-        {
-            term_count += 1;
-            let label_match = classify_field(
-                item.label.as_ref(),
-                term,
-                case_matching,
-                FieldRole::Label,
-                matcher,
-            );
+        for (term, matcher) in terms {
+            let label_match =
+                classify_field(item.label, term, case_matching, FieldRole::Label, matcher);
             let best_primary = best_primary_total(item, term, case_matching, matcher, &label_match);
-            let description_match = item.description.as_deref().and_then(|description| {
+            let description_match = item.description.and_then(|description| {
                 classify_field(
                     description,
                     term,
@@ -671,7 +605,7 @@ mod hybrid {
             let description_total = description_match
                 .as_ref()
                 .map(|m| field_total(m.tier, m.quality, FieldRole::Description));
-            let hint_match = item.description_right.as_deref().and_then(|hint| {
+            let hint_match = item.right.and_then(|hint| {
                 classify_field(hint, term, case_matching, FieldRole::Hint, matcher)
             });
             let hint_total = hint_match
@@ -715,29 +649,36 @@ mod hybrid {
     }
 
     pub(super) fn match_items_hybrid(
-        items: &[SearchEntry],
+        items: &[impl Searchable],
         query: &str,
         case_matching: CaseMatching,
     ) -> Vec<SearchResult> {
-        let mut matcher = FuzzyMatcher::default();
+        let compile =
+            |text: &str| Matcher::new(text, MatchMode::Fuzzy, case_matching, Normalization::Never);
+        let mut matcher = compile(query);
+        let mut terms: Vec<_> = if query.contains(char::is_whitespace) {
+            query
+                .split_whitespace()
+                .map(|term| (term, compile(term)))
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let mut results = Vec::new();
-        for (index, item) in items.iter().enumerate() {
+        for (index, entry) in items.iter().enumerate() {
+            let item = &entry.fields();
             let label_match = classify_field(
-                item.label.as_ref(),
+                item.label,
                 query,
                 case_matching,
                 FieldRole::Label,
                 &mut matcher,
             );
-            let label_hits = label_match
-                .as_ref()
-                .map(|m| m.hits.clone())
-                .unwrap_or_default();
             let best_primary =
                 best_primary_total(item, query, case_matching, &mut matcher, &label_match);
 
-            let desc_match = item.description.as_deref().and_then(|desc| {
+            let desc_match = item.description.and_then(|desc| {
                 classify_field(
                     desc,
                     query,
@@ -746,39 +687,32 @@ mod hybrid {
                     &mut matcher,
                 )
             });
-            let desc_hits = desc_match
+            let desc_total = desc_match
                 .as_ref()
-                .map(|m| m.hits.clone())
-                .unwrap_or_default();
-            let desc_total =
-                desc_match.map(|m| field_total(m.tier, m.quality, FieldRole::Description));
+                .map(|m| field_total(m.tier, m.quality, FieldRole::Description));
 
-            let hint_match = item.description_right.as_deref().and_then(|hint| {
+            let hint_match = item.right.and_then(|hint| {
                 classify_field(hint, query, case_matching, FieldRole::Hint, &mut matcher)
             });
-            let hint_hits = hint_match
+            let hint_total = hint_match
                 .as_ref()
-                .map(|m| m.hits.clone())
-                .unwrap_or_default();
-            let hint_total = hint_match.map(|m| field_total(m.tier, m.quality, FieldRole::Hint));
+                .map(|m| field_total(m.tier, m.quality, FieldRole::Hint));
 
             let overall = [best_primary, desc_total, hint_total]
                 .into_iter()
                 .flatten()
-                .fold(None, |acc: Option<f64>, v| {
-                    Some(acc.map_or(v, |a| a.max(v)))
-                });
+                .reduce(f64::max);
 
             if let Some(score) = overall {
                 results.push(SearchResult {
                     item_index: index,
                     score: score.round().clamp(0.0, u32::MAX as f64) as u32,
-                    label_hits,
-                    description_hits: desc_hits,
-                    description_right_hits: hint_hits,
+                    label_hits: label_match.map(|m| m.hits).unwrap_or_default(),
+                    description_hits: desc_match.map(|m| m.hits).unwrap_or_default(),
+                    description_right_hits: hint_match.map(|m| m.hits).unwrap_or_default(),
                 });
             } else if let Some(distributed_match) =
-                match_terms_across_fields(item, query, case_matching, &mut matcher)
+                match_terms_across_fields(item, &mut terms, case_matching)
             {
                 results.push(SearchResult {
                     item_index: index,
@@ -797,7 +731,7 @@ mod hybrid {
 
 #[cfg(test)]
 mod tests {
-    use nucleo_matcher::pattern::{CaseMatching, Normalization};
+    use crate::utils::matcher::{CaseMatching, Normalization};
 
     use super::{SearchEntry, SearchItem, SearchMatchMode, all_item_results, match_items};
     use crate::widgets::search_palette::ItemDescription;
@@ -1054,140 +988,4 @@ mod tests {
         );
         assert!(results.iter().all(|r| r.score == 0));
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn match_items_wasm_fallback(
-    items: &[SearchEntry],
-    query: &str,
-    case_matching: CaseMatching,
-    _normalization: Normalization,
-) -> Vec<SearchResult> {
-    let mut results = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let (label_score, mut label_hits) =
-            simple_match(item.label.as_ref(), query, case_matching).unwrap_or((0, Vec::new()));
-
-        let mut score = label_score;
-        let mut matched = !label_hits.is_empty();
-        let label_matched = matched;
-
-        if matched && is_contiguous_run(&label_hits) {
-            score = score.saturating_add(score / 2);
-        }
-
-        for alias in &item.aliases {
-            if let Some((mut alias_score, alias_hits)) =
-                simple_match(alias.as_ref(), query, case_matching)
-            {
-                if is_contiguous_run(&alias_hits) {
-                    alias_score = alias_score.saturating_add(alias_score / 2);
-                }
-                if !label_matched && alias_score > score {
-                    score = alias_score;
-                }
-                matched = true;
-            }
-        }
-
-        if label_matched {
-            score = score.saturating_add(1 << 28);
-        }
-
-        let (desc_score, mut desc_hits) = item
-            .description
-            .as_deref()
-            .and_then(|desc| simple_match(desc, query, case_matching))
-            .unwrap_or((0, Vec::new()));
-        if desc_score > 0 {
-            score = score.saturating_add(desc_score);
-            matched = true;
-        }
-
-        let (desc_right_score, mut desc_right_hits) = item
-            .description_right
-            .as_deref()
-            .and_then(|desc| simple_match(desc, query, case_matching))
-            .unwrap_or((0, Vec::new()));
-        if desc_right_score > 0 {
-            score = score.saturating_add(desc_right_score);
-            matched = true;
-        }
-
-        if matched {
-            label_hits.sort_unstable();
-            label_hits.dedup();
-            desc_hits.sort_unstable();
-            desc_hits.dedup();
-            desc_right_hits.sort_unstable();
-            desc_right_hits.dedup();
-
-            results.push(SearchResult {
-                item_index: index,
-                score,
-                label_hits,
-                description_hits: desc_hits,
-                description_right_hits: desc_right_hits,
-            });
-        }
-    }
-
-    results.sort_by(|a, b| b.score.cmp(&a.score).then(a.item_index.cmp(&b.item_index)));
-    results
-}
-
-#[cfg(target_arch = "wasm32")]
-fn simple_match(
-    haystack: &str,
-    query: &str,
-    case_matching: CaseMatching,
-) -> Option<(u32, Vec<u32>)> {
-    let haystack_chars: Vec<char> = haystack.chars().collect();
-    let query_chars: Vec<char> = query.chars().collect();
-
-    let respects_case = match case_matching {
-        CaseMatching::Respect => true,
-        CaseMatching::Ignore => false,
-        CaseMatching::Smart => query_chars.iter().any(|ch| ch.is_uppercase()),
-        _ => query_chars.iter().any(|ch| ch.is_uppercase()),
-    };
-
-    let chars_equal = |a: char, b: char| {
-        if respects_case {
-            a == b
-        } else {
-            a.to_lowercase().to_string() == b.to_lowercase().to_string()
-        }
-    };
-
-    let mut hits = Vec::with_capacity(query_chars.len());
-    let mut search_from = 0usize;
-    for query_ch in query_chars {
-        let Some(pos) = haystack_chars
-            .iter()
-            .enumerate()
-            .skip(search_from)
-            .find_map(|(idx, hay_ch)| chars_equal(*hay_ch, query_ch).then_some(idx))
-        else {
-            return None;
-        };
-        hits.push(pos as u32);
-        search_from = pos.saturating_add(1);
-    }
-
-    let span = hits.last().copied().unwrap_or(0).saturating_sub(hits[0]);
-    let contiguous_bonus = hits
-        .windows(2)
-        .filter(|pair| pair[1] == pair[0] + 1)
-        .count() as u32
-        * 8;
-    let start_bonus = 64u32.saturating_sub(hits[0]);
-    let compact_bonus = 32u32.saturating_sub(span);
-    let length_bonus = (query.len() as u32).saturating_mul(16);
-    let score = length_bonus
-        .saturating_add(contiguous_bonus)
-        .saturating_add(start_bonus)
-        .saturating_add(compact_bonus);
-
-    Some((score, hits))
 }

@@ -129,6 +129,7 @@ pub(crate) use text_area::text_area_cursor_reserve;
 pub(crate) use text_area::text_area_visual_line_for_cursor;
 
 // Public re-exports.
+pub use crate::utils::matcher::{CaseMatching, Normalization};
 pub use accordion::{Accordion, AccordionItem};
 pub use animated::Animated;
 pub use ascii_canvas::animation::{

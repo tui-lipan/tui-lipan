@@ -523,7 +523,7 @@ and clips the content while neighboring sections move.
 
 ## SearchPalette
 
-Fuzzy search widget powered by `nucleo-matcher`. Composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for the `Fuzzy` (default) and `Hybrid` matching strategies.
+A fuzzy search widget that composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for the `Fuzzy` (default) and `Hybrid` matching strategies.
 
 SearchPalette is **not** an overlay by itself - wrap it in `Modal` for the classic command-palette experience, or embed it inline in a `Frame`, sidebar, or any other container.
 
@@ -890,17 +890,42 @@ a match that respects word boundaries: `tabs` lists `Sidebar tabs` above
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `match_mode` | `SearchMatchMode` | Matching strategy: `Fuzzy` or `Hybrid` (default: `Fuzzy`) |
+| `match_mode` | `SearchMatchMode` | Matching strategy (`Fuzzy` by default, `Hybrid` or `External`) |
 | `case_matching` | `CaseMatching` | Case sensitivity (default: `Smart`) |
 | `normalization` | `Normalization` | Unicode normalization (default: `Smart`) |
 
 > Matching uses synchronous updates for lists up to `sync_match_limit`
-> items and off-thread `nucleo-matcher` searches for larger lists; items do not need
+> items and background searches for larger lists; items do not need
 > `Send`/`Sync`.
+
+Import `CaseMatching` and `Normalization` from `tui_lipan`. Apps migrating from
+`nucleo_matcher::pattern` can keep their existing variant names and remove
+`nucleo-matcher` from Cargo.toml if nothing else uses it.
+
+```rust
+use tui_lipan::{CaseMatching, Normalization, SearchItem, SearchPalette};
+
+let palette = SearchPalette::new()
+    .items([SearchItem::new("Café", 1)])
+    .case_matching(CaseMatching::Ignore)
+    .normalization(Normalization::Smart);
+```
+
+With the default fuzzy strategy, separate terms with spaces. All terms must
+match within one field, in any order. Escape a space with `\ ` to include it
+in a term. `CaseMatching::Smart` respects case for terms containing uppercase
+letters. `Normalization::Smart` lets `cafe` find `Café` while keeping the
+accent in a query like `café` significant. Set `Normalization::Never` to
+disable Latin accent folding.
+
+Native and web builds use the same matcher. It favors contiguous runs, then
+rewards nearby letters and word starts. Raw scores and the order of close
+matches may change between versions. Review any fixed thresholds in custom
+scoring callbacks when upgrading.
 
 #### `SearchMatchMode`
 
-- **`Fuzzy`** (default) - plain `nucleo-matcher` fuzzy matching. Label matches keep a
+- **`Fuzzy`** (default) - built-in subsequence matching. Label matches keep a
   ranking bonus over synonym-only alias hits; description text (left and
   right) adds to the score.
 - **`Hybrid`** - evaluates exact, prefix, word-prefix, substring, and fuzzy

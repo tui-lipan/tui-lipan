@@ -893,6 +893,9 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
 - A query matches entry names, and paths below the root unless it contains a `.` without a path
   separator. The root's own path never takes part, so a query that spells part of it does not
   match every entry. A name match ranks above a match that needs the directories above it.
+- Space-separated terms must all match. Use `^src` for a prefix, `.rs$` for a suffix,
+  `^main.rs$` for an exact name, `'test` for a substring and `!test` to exclude that
+  substring. For example, `^lib .rs$ !test` finds `lib.rs` and skips `lib_test.rs`.
 - The tree shows the `explorer_max_matches` best-scoring matches. The input's counter reads
   `shown/total` when some matches are left out.
 - In changed-only mode, fuzzy matching is scoped to the changed-path projection instead of the whole filesystem.
@@ -1032,12 +1035,16 @@ subtype should retain the original columns alongside the decoded presentation st
 
 ## LogView
 
-High-throughput log list with level highlighting and fuzzy filtering.
+High-throughput log list with level highlighting. Filtering keeps messages in
+source order. Separate terms with spaces or use `\ ` to search for a space
+within a term. For example, `LogFilterMode::Exact` with `r"build\ failed"`
+matches the whole message `build failed` after trimming outer whitespace.
+Explorer operators like `!` and `^` are literal here.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `buffer` | `Arc<LogBuffer>` | Bounded ring buffer of log entries |
-| `filter_mode` | `MatchMode` | `Fuzzy`, `Substring`, `Exact` |
+| `entries_arc` | `Arc<[LogEntry]>` | Shared entries, for example from `LogBuffer::snapshot()` |
+| `filter_mode` | `LogFilterMode` | `Fuzzy`, `Substring`, `Exact` |
 | `case_sensitive` | `bool` | Case-sensitive filtering |
 | `auto_follow` | `bool` | Auto-scroll to newest entry |
 | `paused` | `bool` | Pause log streaming display |
@@ -1055,14 +1062,14 @@ High-throughput log list with level highlighting and fuzzy filtering.
 Plus standard list/scroll styling props, including `scrollbar_config`.
 
 ```rust
-use tui_lipan::LogBuffer;
+use tui_lipan::{Color, LogBuffer, LogEntry, LogFilterMode, LogView, Style};
 
-let buffer = Arc::new(LogBuffer::new(10_000)); // 10k entry ring buffer
+let mut buffer = LogBuffer::new(10_000);
+buffer.push(LogEntry::info("build started"));
 
-// In a background thread: buffer.push(LogEntry { level, message });
-
-LogView::new(buffer.clone())
-    .filter_mode(MatchMode::Fuzzy)
+LogView::new()
+    .entries_arc(buffer.snapshot())
+    .filter_mode(LogFilterMode::Fuzzy)
     .auto_follow(true)
     .info_style(Style::new().fg(Color::Green))
     .error_style(Style::new().fg(Color::Red).bold())

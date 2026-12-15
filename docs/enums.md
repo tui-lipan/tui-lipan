@@ -1261,12 +1261,22 @@ How a `DragPreview::Element` tracks the pointer. The enum is exhaustive.
 | `DescriptionOverflow::Truncate` | Keep descriptions on one visual line and truncate with ellipsis **(default)** |
 | `DescriptionOverflow::Wrap` | Wrap descriptions across multiple lines for `DescriptionPlacement::Above` and `DescriptionPlacement::Below` |
 
+### `CaseMatching` and `Normalization` *(SearchPalette)*
+
+| Option | Behavior |
+|--------|----------|
+| `CaseMatching::Smart` | Respect case for terms containing uppercase letters **(default)** |
+| `CaseMatching::Ignore` | Ignore case |
+| `CaseMatching::Respect` | Require matching case |
+| `Normalization::Smart` | Fold common Latin accents when the fuzzy search term has none **(default)** |
+| `Normalization::Never` | Preserve accents |
+
 ### `SearchMatchMode` *(SearchPalette)*
 
 | Variant | Description |
 |---------|-------------|
 | `SearchMatchMode::External` | Display caller-filtered results in source order. Ignore query, priority, and match cap; no local scoring or highlights. |
-| `SearchMatchMode::Fuzzy` | Plain `nucleo-matcher` fuzzy matching across label, aliases, and description; label matches outrank synonym-only alias hits **(default)** |
+| `SearchMatchMode::Fuzzy` | Built-in fuzzy matching across label, aliases, and description; label matches outrank synonym-only alias hits **(default)** |
 | `SearchMatchMode::Hybrid` | Exact/prefix/word-prefix/substring/fuzzy tiers evaluated independently per field (label, aliases, description, right-hand hint) and ranked in that priority order; any label hit outranks a synonym-only alias hit; weak scattered fuzzy matches are quality-gated and rejected. See `docs/widgets/overlays.md` (Matching config). |
 
 ### `MultiSelectDescriptionPlacement`

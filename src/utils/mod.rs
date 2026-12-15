@@ -12,8 +12,13 @@ pub(crate) mod gen_cache;
 pub mod gradient;
 /// Generic terminal hint discovery helpers.
 pub mod hints;
+pub(crate) mod matcher;
 pub(crate) mod math;
-pub mod nucleo;
+/// Compatibility path for the log filter mode. Prefer [`crate::LogFilterMode`].
+#[doc(hidden)]
+pub mod nucleo {
+    pub use super::matcher::MatchMode;
+}
 pub mod open_url;
 pub(crate) mod prepared_text;
 /// Sanitization helpers for untrusted display text.

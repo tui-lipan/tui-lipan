@@ -81,7 +81,6 @@ unicode-width = "0.2.3"
 unicode-segmentation = "1.10"
 web-time = "1.1"
 
-nucleo-matcher = "0.3.1"
 regex-lite = { version = "0.1", optional = true }
 
 rustc-hash = "2"

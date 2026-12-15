@@ -119,6 +119,18 @@ pub(super) fn fuzzy<T: Unit>(
     ignore_case: bool,
     hits: &mut Vec<u32>,
 ) -> Option<u32> {
+    scan(hay, needle, ignore_case, Some(hits)).map(|(score, _)| score)
+}
+
+/// Return the score and whether at least two characters matched in a run.
+/// Standalone ranking can skip writing positions entirely.
+#[inline]
+pub(super) fn scan<T: Unit>(
+    hay: &[T],
+    needle: &[T],
+    ignore_case: bool,
+    mut hits: Option<&mut Vec<u32>>,
+) -> Option<(u32, bool)> {
     let (&first, rest) = needle.split_first()?;
     let slack = hay.len().checked_sub(needle.len())?;
     let start = first.find(&hay[..=slack], ignore_case)?;
@@ -147,16 +159,20 @@ pub(super) fn fuzzy<T: Unit>(
         } else {
             0
         };
-        hits.extend(u32::try_from(i).ok()?..u32::try_from(i + needle.len()).ok()?);
-        return Some(count.saturating_mul(30).saturating_add(bonus));
+        if let Some(hits) = hits {
+            hits.extend(u32::try_from(i).ok()?..u32::try_from(i + needle.len()).ok()?);
+        }
+        return Some((count.saturating_mul(30).saturating_add(bonus), count >= 2));
     }
 
     // Walk backward from the first completion to close gaps. This gives
     // compact highlights without storing the paths through a score matrix.
     let mut next = u32::try_from(end).ok()?;
     let mut score = 0u32;
-    hits.reserve(needle.len());
-    let base = hits.len();
+    let base = hits.as_mut().map_or(0, |out| {
+        out.reserve(needle.len());
+        out.len()
+    });
     for &n in needle.iter().rev() {
         let i = hay[..next as usize]
             .iter()
@@ -170,11 +186,15 @@ pub(super) fn fuzzy<T: Unit>(
             0
         };
         score = score.saturating_add(17 + bonus - gap.min(8));
-        hits.push(i);
+        if let Some(out) = &mut hits {
+            out.push(i);
+        }
         next = i;
     }
-    hits[base..].reverse();
-    Some(score.saturating_add(4u32.saturating_sub(next)))
+    if let Some(out) = hits {
+        out[base..].reverse();
+    }
+    Some((score.saturating_add(4u32.saturating_sub(next)), false))
 }
 
 #[cfg(test)]

@@ -1,13 +1,12 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nucleo_matcher::pattern::{CaseMatching, Normalization};
-
 use super::matching::{LogSearchResult, match_logs};
 use super::{LogViewEvent, LogViewProps};
 use crate::core::component::{Component, Context, Update};
 use crate::core::element::Element;
 use crate::style::{Span, Style, StyleSlot};
+use crate::utils::matcher::{CaseMatching, Normalization};
 use crate::widgets::{List, ListEvent, ListItem};
 
 pub struct LogViewState {

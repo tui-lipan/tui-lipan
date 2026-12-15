@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use web_time::Instant;
 
-use nucleo_matcher::pattern::{CaseMatching, Normalization};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::FocusPolicy;
@@ -16,6 +15,7 @@ use crate::debug::LogSource;
 use crate::layout::tag::Tag;
 use crate::style::Length;
 use crate::text::input::TextInput;
+use crate::utils::matcher::{CaseMatching, Normalization};
 use crate::widgets::log_view::matching::match_logs;
 use crate::widgets::{LogEntry, LogLevel};
 

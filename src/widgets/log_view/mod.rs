@@ -24,7 +24,7 @@ pub struct LogViewEvent {
     pub entry: LogEntry,
 }
 
-pub use crate::utils::nucleo::MatchMode as LogFilterMode;
+pub use crate::utils::matcher::MatchMode as LogFilterMode;
 
 #[derive(Clone, PartialEq)]
 pub struct LogViewProps {
@@ -89,7 +89,7 @@ impl LogViewProps {
     }
 }
 
-/// High-throughput log list with nucleo-powered filtering and level highlighting.
+/// High-throughput log list with built-in filtering and level highlighting.
 #[derive(Clone)]
 pub struct LogView {
     props: LogViewProps,
@@ -180,25 +180,25 @@ impl LogView {
         self
     }
 
-    /// Set filtering mode used by nucleo.
+    /// Set filtering mode.
     pub fn filter_mode(mut self, mode: LogFilterMode) -> Self {
         self.props.filter_mode = mode;
         self
     }
 
-    /// Use fuzzy matching for filtering (nucleo).
+    /// Use fuzzy matching for filtering.
     pub fn fuzzy(mut self) -> Self {
         self.props.filter_mode = LogFilterMode::Fuzzy;
         self
     }
 
-    /// Use substring matching for filtering (nucleo).
+    /// Use substring matching for filtering.
     pub fn substring(mut self) -> Self {
         self.props.filter_mode = LogFilterMode::Substring;
         self
     }
 
-    /// Use exact matching for filtering (nucleo).
+    /// Use exact matching for filtering.
     pub fn exact(mut self) -> Self {
         self.props.filter_mode = LogFilterMode::Exact;
         self

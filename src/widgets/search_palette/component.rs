@@ -4,7 +4,6 @@ use std::cmp::Reverse;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nucleo_matcher::pattern::{CaseMatching, Normalization};
 use unicode_width::UnicodeWidthStr;
 
 use crate::callback::{Callback, KeyHandler};
@@ -13,6 +12,7 @@ use crate::core::element::{Element, IntoElement};
 use crate::core::event::KeyCode;
 use crate::style::Length;
 use crate::text::input::TextInput;
+use crate::utils::matcher::{CaseMatching, Normalization};
 use crate::widgets::{Divider, HStack, Input, InputEvent, List, ListEvent, ListItem, VStack};
 
 use super::matching::{SearchResult, all_item_results, build_search_entries, match_items};
@@ -885,9 +885,8 @@ fn initial_results<T>(props: &SearchPaletteProps<T>, query: &str) -> Vec<SearchR
     }
 
     if matches_synchronously(props) {
-        let entries = build_search_entries(&props.items);
         let mut results = match_items(
-            &entries,
+            &props.items,
             query,
             props.match_mode,
             props.case_matching,

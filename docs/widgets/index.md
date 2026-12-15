@@ -106,7 +106,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Table` | Structured table with heatmaps, inspector presets |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
 | `FileTree` | Lazy local/async-provided filesystem explorer with git status, ignore state, and changed-only view |
-| `LogView` | High-throughput log stream with fuzzy filtering |
+| `LogView` | High-throughput log stream with fuzzy, substring and exact filtering |
 
 ## Feedback & Status → [feedback.md](feedback.md)
 
@@ -129,7 +129,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Tooltip` | Help text or a rich card on hover/focus |
 | `Accordion` | Collapsible sections |
 | `CommandPalette` | Modal command palette backed by the runtime command registry |
-| `SearchPalette` | Fuzzy search palette with optional grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, optional single-click activation and result context menus |
+| `SearchPalette` | Search palette with built-in fuzzy, hybrid and external matching, optional grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, optional single-click activation and result context menus |
 | `ContextMenu` | Right-click menu with optional trailing checkmarks |
 
 ## Tabs → [tabs.md](tabs.md)

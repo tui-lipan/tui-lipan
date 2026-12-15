@@ -438,3 +438,23 @@ fn fuzzy_search_applies_smart_case_per_term_and_highlights_normalized_matches() 
     // The D follows a double-width glyph and a space.
     assert_eq!(frame.cell(cat_x + 3, y).fg, Color::Yellow);
 }
+
+#[test]
+fn explicit_palette_settings_preserve_case_and_accent_choices() {
+    use tui_lipan::{CaseMatching, Normalization};
+
+    let backend = backend(
+        SearchPalette::new()
+            .items([
+                SearchItem::new("Café", 0),
+                SearchItem::new("Cafe Noir", 1),
+                SearchItem::new("cafe", 2),
+            ])
+            .query("Cafe")
+            .case_matching(CaseMatching::Respect)
+            .normalization(Normalization::Never),
+    );
+    let text = backend.capture_frame().plain_text();
+    assert!(text.contains("Cafe Noir"), "{text}");
+    assert!(!text.contains("Café") && !text.contains("cafe"), "{text}");
+}
