@@ -44,7 +44,199 @@ fn extended(values: &[u16], rest: &mut impl Iterator<Item = u16>) -> Option<Cell
     }
 }
 
+const MAX_PARAMS: usize = 32;
+
+/// CSI parameters split exactly as vte 0.15 does: decimal values saturate
+/// at u16, `:` extends the current group, and a sequence that fills all 32
+/// slots before its final byte is ignored.
+pub(super) struct SgrParams {
+    values: [u16; MAX_PARAMS],
+    // Group i covers values[starts[i]..starts[i + 1]].
+    starts: [u8; MAX_PARAMS + 1],
+    groups: usize,
+    len: usize,
+    ignore: bool,
+}
+
+impl SgrParams {
+    pub(super) fn parse(bytes: &[u8]) -> Self {
+        let mut p = Self {
+            values: [0; MAX_PARAMS],
+            starts: [0; MAX_PARAMS + 1],
+            groups: 0,
+            len: 0,
+            ignore: false,
+        };
+        let mut param: u16 = 0;
+        for &b in bytes {
+            if p.len == MAX_PARAMS {
+                p.ignore = true;
+                continue;
+            }
+            match b {
+                b'0'..=b'9' => param = param.saturating_mul(10).saturating_add(u16::from(b - b'0')),
+                b':' => {
+                    p.values[p.len] = param;
+                    p.len += 1;
+                    param = 0;
+                }
+                _ => {
+                    p.values[p.len] = param;
+                    p.len += 1;
+                    p.groups += 1;
+                    p.starts[p.groups] = p.len as u8;
+                    param = 0;
+                }
+            }
+        }
+        if p.len == MAX_PARAMS {
+            p.ignore = true;
+        } else {
+            p.values[p.len] = param;
+            p.len += 1;
+            p.groups += 1;
+            p.starts[p.groups] = p.len as u8;
+        }
+        p
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &[u16]> {
+        (0..self.groups)
+            .map(|i| &self.values[usize::from(self.starts[i])..usize::from(self.starts[i + 1])])
+    }
+}
+
+/// Longest SGR parameter string remembered by the transition cache.
+pub(super) const SGR_KEY: usize = 23;
+const SGR_SLOTS: usize = 256; // sgr_slot keeps the top eight bits; two-way sets
+
+// The pen produced by one SGR parameter string from one pen. SGR is a
+// pure function of both, so a hit replaces vte dispatch, parameter
+// iteration, style cloning and interning. The key holds the old style so
+// its address cannot be reused while the entry exists.
+#[derive(Default)]
+pub(super) struct SgrEntry {
+    // Parameter bytes packed little-endian, then the length in the top byte.
+    key: [u64; 3],
+    from: Cell,
+    to: Cell,
+}
+
+// Allocated by the first SGR that misses, so plain screens stay small.
+pub(super) type SgrCache = Option<Box<[SgrEntry; SGR_SLOTS]>>;
+
+#[inline]
+fn sgr_key(params: &[u8]) -> [u64; 3] {
+    let mut key = [0u64, 0, (params.len() as u64 + 1) << 56];
+    for (i, &b) in params.iter().enumerate() {
+        key[i / 8] |= u64::from(b) << (8 * (i % 8));
+    }
+    key
+}
+
+#[inline]
+fn sgr_slot(pen: &Cell, key: &[u64; 3]) -> usize {
+    // Mix the pen before folding in the key: a plain XOR lets nearby
+    // style addresses cancel one-byte parameter differences exactly.
+    let ptr = pen
+        .style
+        .as_ref()
+        .map_or(0, |s| Rc::as_ptr(s) as usize as u64);
+    let h = ((ptr >> 4) ^ (u64::from(pen.flags) << 48)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ key[0]
+        ^ key[1].rotate_left(17)
+        ^ key[2].rotate_left(41);
+    (h.wrapping_mul(0xff51_afd7_ed55_8ccd) >> 56) as usize
+}
+
+/// An SGR whose first group is a plain reset produces the same pen from
+/// any pen without a hyperlink, so the cache keys it on the blank pen.
+#[inline]
+fn starts_with_reset(params: &[u8], from: &Cell) -> bool {
+    matches!(params, [] | [b'0'] | [b'0', b';', ..])
+        && from.style.as_ref().is_none_or(|s| s.link.is_none())
+}
+
+pub(super) fn same_pen(a: &Cell, b: &Cell) -> bool {
+    a.flags == b.flags && a.style.as_ref().map(Rc::as_ptr) == b.style.as_ref().map(Rc::as_ptr)
+}
+
 impl State {
+    /// Apply a complete SGR from the transition cache. Returns false on a miss.
+    #[inline]
+    pub(super) fn sgr_cached(&mut self, params: &[u8]) -> bool {
+        let Some(cache) = &self.sgr_cache else {
+            return false;
+        };
+        if params.len() > SGR_KEY {
+            return false;
+        }
+        let key = sgr_key(params);
+        let blank = Cell::default();
+        let pen = if starts_with_reset(params, &self.screen.pen) {
+            &blank
+        } else {
+            &self.screen.pen
+        };
+        let slot = sgr_slot(pen, &key);
+        let Some(entry) = [slot, slot ^ 1]
+            .into_iter()
+            .map(|i| &cache[i])
+            .find(|e| e.key == key && same_pen(&e.from, pen))
+        else {
+            return false;
+        };
+        self.dcs.cancel_pending();
+        let to = &entry.to;
+        self.screen.pen.flags = to.flags;
+        self.screen.pen.style.clone_from(&to.style);
+        true
+    }
+
+    /// Dispatch a complete plain SGR exactly as vte and `csi_dispatch` would.
+    #[inline]
+    pub(super) fn apply_sgr(&mut self, params: &[u8]) {
+        if self.sgr_cached(params) {
+            return;
+        }
+        self.dcs.cancel_pending();
+        if params.len() > SGR_KEY {
+            self.sgr_bytes(params);
+            return;
+        }
+        let from = self.screen.pen.clone();
+        self.sgr_bytes(params);
+        self.remember_sgr(from, params);
+    }
+
+    /// Record the pen that dispatch produced from `from`.
+    fn remember_sgr(&mut self, from: Cell, params: &[u8]) {
+        let to = &self.screen.pen;
+        // Links expire with their runs and must not be shared.
+        if [&from, to]
+            .iter()
+            .any(|c| c.style.as_ref().is_some_and(|s| s.link.is_some()))
+        {
+            return;
+        }
+        let key = sgr_key(params);
+        let from = if starts_with_reset(params, &from) {
+            Cell::default()
+        } else {
+            from
+        };
+        let slot = sgr_slot(&from, &key);
+        // Two-way set: the previous occupant moves to the other way.
+        let cache = self
+            .sgr_cache
+            .get_or_insert_with(|| Box::new(std::array::from_fn(|_| SgrEntry::default())));
+        cache.swap(slot, slot ^ 1);
+        let entry = &mut cache[slot];
+        entry.key = key;
+        entry.to = to.clone();
+        entry.from = from;
+    }
+
     fn intern(&mut self, style: Style) -> Option<Rc<Style>> {
         if style == Style::default() {
             return None;
@@ -92,8 +284,21 @@ impl State {
     }
 
     pub(super) fn sgr(&mut self, params: &Params) {
-        if params.len() == 1
-            && params.iter().next() == Some(&[0][..])
+        let reset = params.len() == 1 && params.iter().next() == Some(&[0][..]);
+        self.sgr_groups(reset, params.iter());
+    }
+
+    /// Apply a complete plain SGR parameter string without vte.
+    pub(super) fn sgr_bytes(&mut self, bytes: &[u8]) {
+        let params = SgrParams::parse(bytes);
+        if !params.ignore {
+            let reset = params.len == 1 && params.values[0] == 0;
+            self.sgr_groups(reset, params.iter());
+        }
+    }
+
+    fn sgr_groups<'a>(&mut self, reset: bool, groups: impl Iterator<Item = &'a [u16]>) {
+        if reset
             && self
                 .screen
                 .pen
@@ -112,7 +317,7 @@ impl State {
             .cloned()
             .unwrap_or_default();
         let mut flags = self.screen.pen.flags;
-        let mut iter = params.iter();
+        let mut iter = groups;
         while let Some(group) = iter.next() {
             let Some((&code, sub)) = group.split_first() else {
                 continue;

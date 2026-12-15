@@ -787,8 +787,12 @@ fn every_engine_is_chunk_invariant() {
     // every byte cuts each escape sequence, which the next read completes.
     let escapes: &[u8] = b"one \x1b(0lqk\x1b(B two \x1b7\x1b[2;5Hx\x1b8 three \x1b=\x1b> \
         four \x1b[2 q\x1b[3 q five \x1bM\x1bD\x1bE six\r\n";
-    let scenarios: [Scenario<'_>; 7] = [
+    let sgr: &[u8] = b"\x1b[1;31mred\x1b[22;39m plain \x1b[38;5;123mx\x1b[38:2::1:2:3my\
+        \x1b[48;2;9;8;7mz\x1b[m\x1b[4:3mcurl\x1b[59m\x1b[58:5:9mu\x1b[0m \x1b[;1mA\x1b[m\
+        \x1b[>4;2mB\x1b[?25l C\r\n";
+    let scenarios: [Scenario<'_>; 8] = [
         ("escapes inside runs", (4, 40, 5), vec![Step::Write(escapes)]),
+        ("SGR forms", (4, 40, 5), vec![Step::Write(sgr)]),
         (
             "synchronized frames with runs",
             (4, 40, 5),
