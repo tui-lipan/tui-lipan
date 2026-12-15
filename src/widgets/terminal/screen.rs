@@ -320,7 +320,7 @@ pub struct TerminalScreen {
     program_status: super::program_status::ProgramStatusStore,
     program_resume: super::program_resume::ProgramResumeTap,
     osc_tap: super::osc_tap::OscTap,
-    replay_tail: replay::Utf8Tail,
+    replay_tail: replay::ReplayTail,
     drag_and_drop: super::drag_and_drop::DragAndDropCapture,
     /// Semantic/protocol state the engine reports in-band. It cannot affect rendering, and its
     /// state is deliberately not part of `TerminalRenderSnapshot`.
@@ -1463,6 +1463,7 @@ impl TerminalScreen {
         }
         self.grid_mutated = false;
         let before = self.mutation_baseline();
+        self.replay_tail.observe(bytes);
         let mut stops = self.chunk_stops(bytes);
         let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
         stops.extend(
@@ -1473,6 +1474,10 @@ impl TerminalScreen {
         // Stable: at one offset, this screen's own replies go before the engine's anchor.
         stops.sort_by_key(|(end, _)| *end);
         let evicted = self.feed_grid_with_stops(bytes, stops);
+        self.finish_feed(before, evicted)
+    }
+
+    fn finish_feed(&mut self, before: MutationBaseline, evicted: usize) -> TerminalMutation {
         if evicted > 0 {
             self.evicted_lines = self.evicted_lines.saturating_add(evicted as u64);
         }
@@ -2017,7 +2022,6 @@ impl TerminalScreen {
         if bytes.is_empty() {
             return 0;
         }
-        self.replay_tail.observe(bytes);
         self.observed(|engine, observer| engine.feed(bytes, observer))
     }
 
@@ -2650,6 +2654,41 @@ impl TerminalScreen {
         self.engine.sync_pending()
     }
 
+    /// Whether a live checkpoint would omit part of the current update.
+    ///
+    /// Defer seeding during a synchronized frame, an unfinished control
+    /// string, a long escape sequence or a chunked graphics transfer.
+    /// Short escape prefixes and partial UTF-8 travel in the replay itself.
+    pub fn replay_pending(&self) -> bool {
+        #[cfg(feature = "terminal-core-images")]
+        if self.graphics_scanner.apc_pending() || self.graphics.has_pending_transmission() {
+            return true;
+        }
+        self.synchronized_update_pending() || self.replay_tail.pending()
+    }
+
+    /// Apply buffered output if the producer missed the host's synchronized
+    /// update deadline. A subsequent end marker is harmless.
+    ///
+    /// Handle damage, replies and events as for [`Self::process_bytes`].
+    /// This does not send an end marker to other clients or finish an open
+    /// control string. Check [`Self::replay_pending`] again before seeding.
+    pub fn commit_synchronized_update(&mut self) -> TerminalMutation {
+        if !self.synchronized_update_pending() {
+            return TerminalMutation::default();
+        }
+        #[cfg(feature = "terminal-core-images")]
+        {
+            self.input_revision = self.input_revision.wrapping_add(1);
+            self.release_output_frame();
+        }
+        self.grid_mutated = false;
+        let before = self.mutation_baseline();
+        let evicted = self.observed(|engine, observer| engine.commit_sync(observer));
+        self.settle_graphics(evicted);
+        self.finish_feed(before, evicted)
+    }
+
     /// Serialize the current terminal state as bytes that can be replayed by a
     /// fresh same-sized [`TerminalScreen`].
     ///
@@ -2658,10 +2697,9 @@ impl TerminalScreen {
     /// title, and common terminal modes. Replaying it goes through the normal VTE parser so
     /// future parser fixes apply to exported state.
     ///
-    /// Replay includes the prefix of a split UTF-8 character so the next
-    /// read can finish it. Choose a checkpoint between VT control sequences
-    /// and defer it while [`Self::synchronized_update_pending`] is true.
-    /// Pending control strings and uncommitted frames are not serialized.
+    /// Replay includes a split UTF-8 character or short ESC or CSI prefix
+    /// so the next read can finish it. Defer while [`Self::replay_pending`]
+    /// is true. Unfinished strings and uncommitted frames are omitted.
     ///
     /// Non-goals: cursor style, exact Kitty keyboard stack depth (the effective
     /// flags are preserved), and the current display offset; cross-engine

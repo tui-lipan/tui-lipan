@@ -903,10 +903,12 @@ impl TerminalEngine for GhosttyEngine {
     }
 
     fn commit_sync<O: EngineObserver>(&mut self, _observer: &mut O) -> GridStep {
+        let _ = self.terminal.set_mode(Mode::SYNCHRONIZED_OUTPUT, false);
         GridStep::default()
     }
 
     fn resume_sync<O: EngineObserver>(&mut self, _observer: &mut O) -> GridStep {
+        let _ = self.terminal.set_mode(Mode::SYNCHRONIZED_OUTPUT, true);
         GridStep::default()
     }
 

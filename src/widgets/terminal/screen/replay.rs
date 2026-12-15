@@ -8,11 +8,100 @@ use super::engine::{
     RowRead, TerminalEngine,
 };
 
+/// Only the suffix starting at the last ESC can still be open. Keep
+/// resumable syntax, never a string payload or an executed C0 control.
+#[derive(Default)]
+pub(super) struct ReplayTail {
+    utf8: Utf8Tail,
+    prefix: [u8; 32],
+    len: usize,
+    control: Control,
+}
+
+#[derive(Default, PartialEq)]
+enum Control {
+    #[default]
+    Ground,
+    Escape,
+    Intermediate,
+    Csi,
+    BellTerminated,
+    String,
+}
+
+impl ReplayTail {
+    pub(super) fn observe(&mut self, bytes: &[u8]) {
+        use Control::*;
+        self.utf8.observe(bytes);
+        let suffix = if let Some(i) = memchr::memrchr(0x1b, bytes) {
+            self.control = Escape;
+            self.len = 1;
+            self.prefix[0] = 0x1b;
+            &bytes[i + 1..]
+        } else if self.control == Ground {
+            return;
+        } else {
+            bytes
+        };
+        for (i, &b) in suffix.iter().enumerate() {
+            self.control = match (&self.control, b) {
+                // A string can span megabytes of graphics data. No ESC
+                // remains in the suffix, so only check for cancellation
+                // or an accepted BEL terminator.
+                (BellTerminated | String, _) => {
+                    let end = if self.control == BellTerminated {
+                        memchr::memchr3(0x07, 0x18, 0x1a, &suffix[i..])
+                    } else {
+                        memchr::memchr2(0x18, 0x1a, &suffix[i..])
+                    };
+                    if end.is_some() {
+                        self.control = Ground;
+                    }
+                    return;
+                }
+                (_, 0x18 | 0x1a) => Ground,
+                (_, 0..=0x1f | 0x7f) => continue,
+                (Escape, b'[') => Csi,
+                (Escape, b']') => BellTerminated,
+                (Escape, b'_') if cfg!(feature = "terminal-core-images") => BellTerminated,
+                (Escape, b'P' | b'X' | b'^' | b'_') => String,
+                (Escape | Intermediate, 0x20..=0x2f) => Intermediate,
+                (Csi, 0x20..=0x3f) => Csi,
+                _ => Ground,
+            };
+            if self.control == Ground {
+                break;
+            }
+            if let Some(slot) = self.prefix.get_mut(self.len) {
+                *slot = b;
+                self.len += 1;
+            } else {
+                self.len = self.prefix.len() + 1;
+            }
+        }
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        matches!(self.control, Control::BellTerminated | Control::String)
+            || (self.control != Control::Ground && self.len > self.prefix.len())
+    }
+
+    pub(super) fn incomplete(&self) -> &[u8] {
+        if self.control == Control::Ground {
+            self.utf8.incomplete()
+        } else if self.pending() {
+            &[]
+        } else {
+            &self.prefix[..self.len]
+        }
+    }
+}
+
 /// The grid cannot represent an incomplete UTF-8 scalar. A resync at a
 /// PTY read boundary must give the receiver its prefix before the next
 /// read. Save only the last three bytes and validate them at export.
 #[derive(Default)]
-pub(super) struct Utf8Tail([u8; 3]);
+struct Utf8Tail([u8; 3]);
 
 impl Utf8Tail {
     pub(super) fn observe(&mut self, bytes: &[u8]) {
@@ -1996,6 +2085,81 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn replay_resumes_split_controls_without_repeating_events() {
+        use super::super::{TerminalScreen, engine::ENGINES};
+
+        for &kind in ENGINES {
+            let input = b"M\x1b[2;3H\x1b(0lqk";
+            for cut in 1..input.len() {
+                let mut source = TerminalScreen::with_engine(kind, 3, 10, 8);
+                for byte in input[..cut].chunks(1) {
+                    source.process_bytes(byte);
+                }
+                assert!(!source.replay_pending());
+                let replay = source.export_replay_bytes();
+                for &receiver in ENGINES {
+                    let mut copy = TerminalScreen::with_engine(receiver, 3, 10, 8);
+                    copy.process_bytes(&replay);
+                    copy.process_bytes(&input[cut..]);
+                    assert_eq!(
+                        copy.text_lines(0, 2),
+                        ["M", "  ┌─┐"],
+                        "{kind:?} to {receiver:?} at {cut}"
+                    );
+                }
+            }
+
+            let mut source = TerminalScreen::with_engine(kind, 3, 10, 8);
+            source.process_bytes(b"\x1b[1\x07;");
+            assert!(source.export_replay_bytes().ends_with(b"\x1b[1;"));
+            source.process_bytes(&[b'2'; 40]);
+            assert!(source.replay_pending());
+            source.process_bytes(b"m");
+            assert!(!source.replay_pending());
+            for prefix in [b"\x1b]52;c;".as_slice(), b"\x1bPq", b"\x1b_"] {
+                source.process_bytes(prefix);
+                source.process_bytes(b"hidden");
+                assert!(source.replay_pending());
+                assert!(
+                    !source
+                        .export_replay_bytes()
+                        .windows(6)
+                        .any(|s| s == b"hidden")
+                );
+                source.process_bytes(b"\x1b\\");
+                assert!(!source.replay_pending());
+            }
+        }
+    }
+
+    #[test]
+    fn timed_out_synchronized_update_can_seed_a_client_mid_sequence() {
+        use super::super::{TerminalScreen, engine::ENGINES};
+
+        for &kind in ENGINES {
+            let mut source = TerminalScreen::with_engine(kind, 3, 12, 8);
+            source.process_bytes(b"\x1b[?2026hHELLO\x1b[2;");
+            assert!(source.replay_pending());
+            source.commit_synchronized_update();
+            assert!(!source.replay_pending(), "{kind:?}");
+            let replay = source.export_replay_bytes();
+            assert_eq!(source.commit_synchronized_update(), Default::default());
+            for &receiver in ENGINES {
+                let mut copy = TerminalScreen::with_engine(receiver, 3, 12, 8);
+                copy.process_bytes(&replay);
+                copy.process_bytes(b"3Hworld\x1b[?2026l!");
+                assert_eq!(
+                    copy.text_lines(0, 2),
+                    ["HELLO", "  world!"],
+                    "{kind:?} to {receiver:?}"
+                );
+            }
+            source.process_bytes(b"3Hworld\x1b[?2026l!");
+            assert_eq!(source.text_lines(0, 2), ["HELLO", "  world!"]);
         }
     }
 

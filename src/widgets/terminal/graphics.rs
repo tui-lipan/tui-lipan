@@ -538,6 +538,10 @@ impl GraphicsScanner {
         self.state == ScanState::Escape
     }
 
+    pub(super) fn apc_pending(&self) -> bool {
+        matches!(self.state, ScanState::Apc | ScanState::ApcEscape)
+    }
+
     pub(super) fn output_pending(&self) -> bool {
         self.state != ScanState::Ground
     }

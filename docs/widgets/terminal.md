@@ -981,11 +981,16 @@ screen.process_bytes(&replay);
 let _ = screen.drain_responses(); // the source already answered device queries
 ```
 
-Choose a checkpoint between complete VT sequences. If `source.synchronized_update_pending()`
-is true, defer the checkpoint until the frame closes. Replay omits uncommitted frames and
-partial controls. If a PTY read ends inside a UTF-8 character in ordinary text, the replay
-ends with its original prefix. Keep the stream as bytes and resume from the same byte offset
-so the receiver completes that character exactly once.
+Before seeding a client, wait until `source.replay_pending()` is false. An open
+synchronized frame, an unfinished control string or image transfer, or a control
+prefix longer than 32 bytes can require another read. If a synchronized frame
+outlives the host's deadline, call `source.commit_synchronized_update()`, handle
+damage and replies as for ordinary input, then check `replay_pending()` again.
+The timeout applies to the frame only. Replay omits open string payloads.
+
+A PTY read can end inside a UTF-8 character, an ESC sequence or a CSI command.
+Replay carries the incomplete character or short control prefix. Keep the stream
+as bytes and resume from the same byte offset so the receiver finishes it once.
 
 The stream captures scrollback, primary/alternate screen contents, OSC 8 hyperlinks, the cursor
 position and pen template, the title, and common terminal modes, including the effective Kitty

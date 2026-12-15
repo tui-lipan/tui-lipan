@@ -563,7 +563,6 @@ pub(super) trait TerminalEngine: Sized {
     /// Inside a synchronized update (`DECSET 2026`) whose output is held back.
     fn sync_pending(&self) -> bool;
     /// Apply what a synchronized update holds back, ending it.
-    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     fn commit_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep;
     /// Reopen the synchronized update [`Self::commit_sync`] ended.
     #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
@@ -745,7 +744,6 @@ impl Engine {
         }
     }
 
-    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
     pub(super) fn commit_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep {
         with_engine!(self, engine => engine.commit_sync(observer))
     }
