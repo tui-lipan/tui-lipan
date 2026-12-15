@@ -605,8 +605,8 @@ pub(super) trait TerminalEngine: Sized {
     fn push_line_text<'a>(&'a self, absolute: usize, out: &mut String, _cache: &mut TextCache<'a>) {
         super::push_plain_line_text(&self.row(absolute), out);
     }
-    /// Fill an empty buffer with a hard-ended, unstyled history row whose
-    /// text and clustering transitions can be written verbatim to a VT stream.
+    /// Fill an empty buffer with a hard-ended history row ready for VT
+    /// replay. Start and end with default SGR and no open hyperlink.
     /// Update the clustering mode only on success. Other rows need cells.
     fn plain_replay_row<'a>(
         &'a self,

@@ -904,6 +904,47 @@ pub(super) fn write_protection(writer: &mut impl Write, protected: bool) -> io::
     })
 }
 
+// A compact hard line can skip cell expansion when its byte offsets
+// are columns and it needs only SGR changes. As in the cell path, a gap
+// between runs and the end of the line both restore the default pen.
+#[cfg(feature = "terminal-rust")]
+pub(super) fn push_styled_ascii<C: CellRead>(
+    out: &mut String,
+    text: &str,
+    runs: impl Iterator<Item = (std::ops::Range<usize>, C)>,
+) -> bool {
+    let mut bytes = std::mem::take(out).into_bytes();
+    let mut style = ReplayStyle::default();
+    let mut pos = 0;
+    for (range, cell) in runs {
+        if pos < range.start {
+            if style != ReplayStyle::default()
+                && ReplayStyle::default().write_sgr(&mut bytes).is_err()
+            {
+                return false;
+            }
+            style = ReplayStyle::default();
+            bytes.extend_from_slice(&text.as_bytes()[pos..range.start]);
+        }
+        let next = ReplayStyle::of_cell(&cell);
+        if next != style && next.write_sgr(&mut bytes).is_err() {
+            return false;
+        }
+        style = next;
+        pos = range.end;
+        bytes.extend_from_slice(&text.as_bytes()[range]);
+    }
+    if style != ReplayStyle::default() && ReplayStyle::default().write_sgr(&mut bytes).is_err() {
+        return false;
+    }
+    bytes.extend_from_slice(&text.as_bytes()[pos..]);
+    let Ok(line) = String::from_utf8(bytes) else {
+        return false;
+    };
+    *out = line;
+    true
+}
+
 pub(super) fn write_dec_mode<W: Write>(writer: &mut W, mode: u16, enabled: bool) -> io::Result<()> {
     let suffix = if enabled { 'h' } else { 'l' };
     write!(writer, "\x1b[?{mode}{suffix}")
@@ -1046,6 +1087,12 @@ mod tests {
             original.export_text(50, 68),
             format!("{expected}{}\n      \n      ", wide.join("\n"))
         );
+        // A unique ASCII line may have adjacent runs, an unstyled gap
+        // and a final style that must end before the following row.
+        let styled = original.total_text_lines() - 1;
+        original.process_bytes(
+            b"pre \x1b[31mred\x1b[34mblue\x1b[m gap \x1b[38;2;3;5;8mend\x1b[m\r\nplain\r\n",
+        );
         original
             .process_bytes(b"\x1b]8;;https://example.test/\x1b\\link\r\n\x1b]8;;\x1b\\plain\r\n");
         original.process_bytes(b"x\ty\r\n\r\n\x1b[34mblue\x1b[m\r\nend\r\n");
@@ -1061,6 +1108,13 @@ mod tests {
             original.text_lines(0, original.total_text_lines())
         );
         assert_eq!(restored.export_replay_bytes(), bytes);
+        let offset = original.total_scrollback_rows() - styled;
+        original.set_scrollback(offset);
+        restored.set_scrollback(offset);
+        assert_eq!(
+            restored.render_snapshot().color_lines,
+            original.render_snapshot().color_lines
+        );
     }
 
     #[test]

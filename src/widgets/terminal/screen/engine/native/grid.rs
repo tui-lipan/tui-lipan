@@ -315,6 +315,32 @@ impl Record {
             })
     }
 
+    // Only ordinary printable ASCII can use byte offsets as columns.
+    // Keep explicit widths, protection, annotations and tabs on cells.
+    fn push_styled_ascii(&self, out: &mut String) -> bool {
+        let special = (CellAttrs::WIDE_CHAR | CellAttrs::SPACERS | CellAttrs::PROTECTED).bits();
+        if self.text.ends_with(' ')
+            || !self.text.bytes().all(|b| matches!(b, b' '..=b'~'))
+            || self.runs.iter().any(|r| {
+                r.flags & special != 0
+                    || r.style
+                        .as_ref()
+                        .is_some_and(|s| s.link.is_some() || !s.combining.is_empty())
+            })
+        {
+            return false;
+        }
+        let runs = self.runs.iter().map(|run| {
+            let cell = Cell {
+                c: ' ',
+                flags: run.flags,
+                style: run.style.clone(),
+            };
+            (usize::from(run.start)..usize::from(run.end), cell)
+        });
+        super::super::super::replay::push_styled_ascii(out, &self.text, runs)
+    }
+
     fn write(&mut self, cells: &[Cell]) {
         let used = cells.len();
         self.text.clear();
@@ -558,8 +584,11 @@ impl Grid {
         };
         // A replay must reproduce every pen change, link and soft wrap.
         // Plain text export can retain text from a larger set of records.
-        if replay && (row.wrapped || !record.runs.is_empty()) {
+        if replay && row.wrapped {
             return false;
+        }
+        if replay && !record.runs.is_empty() {
+            return matches!(row.data, Content::Full(_)) && record.push_styled_ascii(out);
         }
         let used = usize::from(row.used);
         if record.text.len() != used {
