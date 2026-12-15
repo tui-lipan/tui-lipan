@@ -169,7 +169,7 @@ impl<C: Component> AppRunner<C> {
         if let Some(title) = &self.title {
             terminal.backend_mut().set_title(title)?;
         }
-        vt::send(terminal.backend_mut(), "\x1b[?2026h")?;
+        terminal.backend_mut().queue_sync_start()?;
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
         let current_scroll_frames = capture_scroll_frames(&self.core.tree);
@@ -235,7 +235,11 @@ impl<C: Component> AppRunner<C> {
         }
         presentation.take_images(&self.images);
         self.presentation = presentation;
+        // A failed draw can leave the opener buffered. Close it before
+        // returning the original error so recovery starts a fresh update.
+        let end_sync = terminal.backend_mut().end_sync();
         draw_result?;
+        end_sync?;
         self.frame_rendered = true;
         self.recorded_caret = cursor_position.get();
         let caret = cursor_position.get().filter(|_| !trail.hides_caret());
@@ -253,8 +257,6 @@ impl<C: Component> AppRunner<C> {
             target: "tui_lipan::perf",
             draw_ms = draw_duration.as_secs_f64() * 1000.0
         );
-        vt::send(terminal.backend_mut(), "\x1b[?2026l")?;
-
         self.last_scroll_frames = current_scroll_frames;
 
         self.set_viewport_metrics(frame_area);
@@ -263,7 +265,7 @@ impl<C: Component> AppRunner<C> {
 
         self.update_mouse_pointer(terminal.backend_mut())?;
         let static_caret = self.preserved_caret_node();
-        self.terminal.update_cursor_with_static(
+        let style = self.terminal.update_cursor_color_and_resolve_style(
             terminal.backend_mut(),
             &self.core.tree,
             self.focus.focused,
@@ -271,6 +273,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.host_cursor_style(),
             &self.widgets.text_area_vim_state,
         )?;
+        terminal.backend_mut().set_cursor_style(style)?;
         #[cfg(feature = "terminal-core")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
@@ -526,7 +529,7 @@ impl<C: Component> AppRunner<C> {
             .take()
             .filter(|frame| !frame.shares(terminal.previous()));
 
-        vt::send(terminal.backend_mut(), "\x1b[?2026h")?;
+        terminal.backend_mut().queue_sync_start()?;
         let result = self.with_render_context(&cursor_position, |ctx| {
             paint_plan(terminal, ctx, snapshot.as_mut(), frame_area, plan)
         });
@@ -550,7 +553,7 @@ impl<C: Component> AppRunner<C> {
         } else {
             Ok(())
         };
-        vt::send(terminal.backend_mut(), "\x1b[?2026l")?;
+        terminal.backend_mut().end_sync()?;
 
         self.presentation.frame =
             Some(snapshot.unwrap_or_else(|| RetainedFrame::native(terminal.previous())));
@@ -560,7 +563,7 @@ impl<C: Component> AppRunner<C> {
         self.frame_rendered = true;
 
         let static_caret = self.preserved_caret_node();
-        self.terminal.update_cursor_with_static(
+        let style = self.terminal.update_cursor_color_and_resolve_style(
             terminal.backend_mut(),
             &self.core.tree,
             self.focus.focused,
@@ -568,6 +571,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.host_cursor_style(),
             &self.widgets.text_area_vim_state,
         )?;
+        terminal.backend_mut().set_cursor_style(style)?;
         #[cfg(test)]
         self.assert_frame_is_a_full_paint();
         self.set_presented_cursor(frame_area, caret);

@@ -169,7 +169,7 @@ fn wide_runs_reanchor_at_width_changes_and_preserve_dim() {
             (7, 3, &wide),
         ]
         .into_iter(),
-        None,
+        &mut DrawStyle::default(),
     )
     .unwrap();
     let output = String::from_utf8(bytes).unwrap();
@@ -190,7 +190,7 @@ fn combining_marks_do_not_shift_the_next_windows_column() {
     draw_cells(
         &mut bytes,
         [(0, 0, &accent), (1, 0, &uncomposable), (2, 0, &edge)].into_iter(),
-        None,
+        &mut DrawStyle::default(),
     )
     .unwrap();
     let output = String::from_utf8(bytes).unwrap();
@@ -241,7 +241,7 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
     }
     expected.extend_from_slice(b"\x1b[0m");
     let mut bytes = Vec::new();
-    draw_cells(&mut bytes, changes(None, &next), None).unwrap();
+    draw_cells(&mut bytes, changes(None, &next), &mut DrawStyle::default()).unwrap();
     assert_eq!(bytes, expected);
 }
 
@@ -270,4 +270,92 @@ fn a_scrolled_graphic_releases_text_only_in_the_cleared_patch() {
     assert_eq!(sent, [(7, 7, "t"), (6, 8, "y")]);
     previous.copy_from(&next, patch);
     assert!(changes(Some(&previous), &next).next().is_none());
+}
+
+#[test]
+fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
+    use crate::render::style::Style;
+
+    let area = Rect::new(3, 7, 49, 1);
+    let mut previous = Buffer::empty(area);
+    Frame::fresh(&mut previous).buffer_mut().set_stringn(
+        3,
+        7,
+        "a".repeat(49),
+        49,
+        Style::default(),
+    );
+    let mut next = previous.clone();
+    let changed = |old: &Buffer, new: &Buffer| {
+        changes(Some(old), new)
+            .map(|(x, _, _)| x)
+            .collect::<Vec<_>>()
+    };
+    for x in [3, 18, 19, 34, 35, 51] {
+        next.set_stringn(x, 7, "b", 1, Style::default());
+        assert_eq!(changed(&previous, &next), [x]);
+        next.set_stringn(x, 7, "a", 1, Style::default());
+    }
+    previous.set_output(22, 7, Output::Skip);
+    assert_eq!(changed(&previous, &next), [22]);
+    next.set_stringn(3, 7, "b".repeat(49), 49, Style::default());
+    next.set_output(22, 7, Output::Skip);
+    assert_eq!(
+        changed(&previous, &next),
+        (3..52).filter(|x| *x != 22).collect::<Vec<_>>()
+    );
+
+    let mut dense = Buffer::empty(area);
+    Frame::fresh(&mut dense)
+        .buffer_mut()
+        .set_stringn(3, 7, "c".repeat(49), 49, Style::default());
+    let mut old = Buffer::empty(area);
+    Frame::fresh(&mut old).buffer_mut();
+    assert_eq!(changed(&old, &dense), (3..52).collect::<Vec<_>>());
+    for (before, after) in [
+        (Some(&old), &dense),
+        (None, &next),
+        (Some(&previous), &next),
+    ] {
+        let mut reference = Vec::new();
+        let mut actual = Vec::new();
+        draw_cells(
+            &mut reference,
+            changes(before, after),
+            &mut DrawStyle::default(),
+        )
+        .unwrap();
+        draw_changes(
+            &mut actual,
+            changes(before, after),
+            &mut DrawStyle::default(),
+        )
+        .unwrap();
+        assert_eq!(actual, reference);
+    }
+}
+
+/// A middle-row match must never scroll unrelated content with it.
+#[test]
+fn scrolling_text_respects_fixed_rows_and_nonmoving_edits() {
+    use crate::render::style::{Color, Style};
+    let mut term = Terminal::new(TestBackend::new(32, 12)).unwrap();
+    for (offset, edit) in [(0, false), (1, false), (0, false), (1, true), (2, false)] {
+        term.draw(|frame| {
+            let buffer = frame.buffer_mut();
+            for y in 0..12 {
+                let key = if y == 0 || y == 11 { 0 } else { y + offset };
+                let content = char::from(b'A' + key as u8).to_string().repeat(32);
+                // The text alone would permit a scroll, but the ink no longer matches.
+                let ink = if edit && y == 2 {
+                    Style::default().fg(Color::Red)
+                } else {
+                    Style::default()
+                };
+                buffer.set_stringn(0, y, content, 32, ink);
+            }
+        })
+        .unwrap();
+        assert_eq!(term.backend().buffer(), term.previous().as_ref());
+    }
 }

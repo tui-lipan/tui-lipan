@@ -84,7 +84,9 @@ impl TextNode {
         let Some(source) = &self.source else {
             return false;
         };
-        let spans = source.snapshot();
+        // Only the changed spans escape this call. Avoid taking an atomic
+        // reference for each unchanged label on every paint.
+        let spans = source.0.borrow();
         if self.spans.as_slice() == spans.as_ref() {
             return false;
         }

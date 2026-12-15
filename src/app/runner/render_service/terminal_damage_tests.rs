@@ -1088,7 +1088,12 @@ fn rows_banded_with_unchanged_rows_between_them_match_a_full_paint() {
         let plan = assert_harness_patch_matches_full_paint(&mut harness);
         // The cursor leaving its row damages that row too, so the band ends wherever it was.
         let end = plan.rows.last().expect("damaged rows") + 1;
-        assert_eq!(plan.bands(ROWS), vec![0..end], "rows {:?}", plan.rows);
+        assert_eq!(
+            plan.bands(ROWS).collect::<Vec<_>>(),
+            vec![0..end],
+            "rows {:?}",
+            plan.rows
+        );
         assert!(
             !plan.rows.contains(&1) && !plan.rows.contains(&2),
             "rows 1 and 2 must be painted only as part of the band; rows {:?}",
@@ -1106,6 +1111,7 @@ fn bands_join_rows_at_most_the_band_gap_apart() {
             keeps_caret: false,
         }
         .bands(80)
+        .collect::<Vec<_>>()
     };
     assert_eq!(bands(&[]), Vec::<std::ops::Range<u16>>::new());
     assert_eq!(bands(&[7]), vec![7..8]);
@@ -1126,7 +1132,7 @@ fn evenly_spread_damage_does_not_band_across_most_of_the_frame() {
         keeps_caret: false,
     };
     assert_eq!(plan.rows.len(), 16);
-    let bands = plan.bands(80);
+    let bands = plan.bands(80).collect::<Vec<_>>();
     assert_eq!(
         bands,
         plan.rows
@@ -1140,8 +1146,11 @@ fn evenly_spread_damage_does_not_band_across_most_of_the_frame() {
         areas: Vec::new(),
         keeps_caret: false,
     };
-    assert_eq!(short.bands(80), vec![0..11]);
-    assert_eq!(short.bands(20), vec![0..1, 5..6, 10..11]);
+    assert_eq!(short.bands(80).collect::<Vec<_>>(), vec![0..11]);
+    assert_eq!(
+        short.bands(20).collect::<Vec<_>>(),
+        vec![0..1, 5..6, 10..11]
+    );
 }
 
 #[test]
@@ -1778,6 +1787,19 @@ fn a_moved_notice_covers_the_row_it_moved_to_not_the_one_it_left() {
     let plan = assert_harness_patch_matches_full_paint(&mut harness);
     assert!(plan.rows.contains(&rest), "rows {:?}", plan.rows);
 
+    // Two changes straddle the notice. Joining their rows into one
+    // base-tree paint would erase the unchanged notice between them.
+    let mut harness = build(cfg, SETUP);
+    move_notice_up(&mut harness, 3);
+    harness
+        .screen
+        .borrow_mut()
+        .process_bytes(format!("\x1b[{moved};1Habove\x1b[{};1Hbelow", moved + 2).as_bytes());
+    assert_eq!(
+        plan_for(&mut harness),
+        Err(DamageRejection::CompositeSurface)
+    );
+
     let mut harness = build(cfg, SETUP);
     move_notice_up(&mut harness, 3);
     harness
@@ -2083,7 +2105,11 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
         "the scroll repainted its exposed row: {sent:?}"
     );
     assert!(
-        output.ends_with(b"\x1b[?25l\x1b[1;1H"),
+        output.ends_with(if cfg!(unix) {
+            b"\x1b[?25l\x1b[H"
+        } else {
+            b"\x1b[?25l\x1b[1;1H"
+        }),
         "the hidden cursor parks on the origin: {sent:?}"
     );
 }
@@ -2876,7 +2902,31 @@ fn a_lost_output_frame_resends_unchanged_cells() {
         let before = terminal.backend().test_output().len();
         harness.runner.render_paint_only(&mut terminal).unwrap();
         let recovered = terminal.backend().test_output();
+        #[cfg(unix)]
+        {
+            let retry = String::from_utf8_lossy(&recovered[before..]);
+            assert!(
+                retry
+                    .split_once("stable")
+                    .is_some_and(|(before, _)| before.contains("\x1b[0m")),
+                "restore default rendition before retrying text: {retry:?}"
+            );
+            assert!(
+                retry.contains("\x1b[?25l"),
+                "restore visibility on retry: {retry:?}"
+            );
+            assert!(
+                retry.contains(" q"),
+                "restore cursor style on retry: {retry:?}"
+            );
+        }
         assert!(String::from_utf8_lossy(&recovered[before..]).contains("stable"));
+        let stream = String::from_utf8_lossy(&recovered);
+        assert_eq!(
+            stream.matches("\x1b[?2026h").count(),
+            stream.matches("\x1b[?2026l").count(),
+            "a failed draw must not leave an unmatched synchronized update on recovery",
+        );
         harness.runner.render_paint_only(&mut terminal).unwrap();
         let stable = terminal.backend().test_output();
         assert!(!String::from_utf8_lossy(&stable[recovered.len()..]).contains("stable"));
@@ -3407,7 +3457,9 @@ fn a_cursor_trail_paints_over_full_draws_and_clears_once_it_settles() {
                 continue;
             }
             trail_rows.extend(trailed);
-            let caret_hidden = sent.rfind("\x1b[?25l") > sent.rfind("\x1b[?25h");
+            let output = terminal.backend().test_output();
+            let stream = String::from_utf8_lossy(&output);
+            let caret_hidden = stream.rfind("\x1b[?25l") > stream.rfind("\x1b[?25h");
             match fill {
                 CursorTrailFill::Solid => {
                     // Never shown and hidden again: a terminal that renders partway through the

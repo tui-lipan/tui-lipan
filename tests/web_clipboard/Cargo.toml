@@ -1,0 +1,17 @@
+[package]
+name = "web-clipboard-test"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+path = "clipboard.rs"
+
+[dev-dependencies]
+tui-lipan = { path = "../..", default-features = false, features = ["web"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3"

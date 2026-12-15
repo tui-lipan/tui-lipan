@@ -101,10 +101,11 @@ fn root_active_theme_for_extra_root(default_theme: &Theme, root: &Element) -> Th
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub(crate) struct BubbleKeyResult {
     pub(crate) handled: bool,
-    pub(crate) dirty: bool,
+    // A handler can request a refresh even when the key continues to its parent.
+    pub(crate) updates: smallvec::SmallVec<[(ScopeId, UpdateLevel); 2]>,
 }
 
 pub(crate) struct RuntimeCore<C: Component> {
@@ -865,7 +866,7 @@ where
         self.ctx
             .env()
             .host_drag_and_drop
-            .sync_runtime_offering(self.tree.offers_host_drag());
+            .sync_runtime_offering(|| self.tree.offers_host_drag());
     }
 
     fn run_root_update(&self, update: Update) -> UpdateLevel {
@@ -903,10 +904,7 @@ where
     ) -> BubbleKeyResult {
         // Pasting requires an actual focus target, never an unrelated mounted sibling.
         if !focused.is_some_and(|id| self.tree.is_valid(id) && !self.tree.node(id).inert) {
-            return BubbleKeyResult {
-                handled: false,
-                dirty: false,
-            };
+            return BubbleKeyResult::default();
         }
         self.bubble_input(focused, focused_key, |runtime, scope| {
             if scope == ScopeId(1) {
@@ -928,16 +926,20 @@ where
             .update_from_tree(&self.tree, focused, focused_key);
         let scope = self.resolve_bubble_key_scope(focused, focused_key);
 
-        let mut dirty = false;
-        let mut handled_any = false;
+        let overlays = self.overlay_manager.borrow().generation();
+        let mut result = BubbleKeyResult::default();
         let mut cur = scope;
 
         loop {
             let KeyUpdate { handled, update } = dispatch(self, cur);
-            dirty |= self.sync_theme_request(true);
-
-            dirty |= update.run(&self.command_tx, self.ctx.env()) != UpdateLevel::None;
-            handled_any |= handled;
+            if self.sync_theme_request(true) {
+                result.updates.push((ScopeId(1), UpdateLevel::Full));
+            }
+            let level = update.run(&self.command_tx, self.ctx.env());
+            if level != UpdateLevel::None {
+                result.updates.push((cur, level));
+            }
+            result.handled = handled;
 
             if handled || cur == ScopeId(1) {
                 break;
@@ -950,10 +952,11 @@ where
             cur = next;
         }
 
-        BubbleKeyResult {
-            handled: handled_any,
-            dirty,
+        // A handler can open or dismiss a toast without changing its own view.
+        if self.overlay_manager.borrow().generation() != overlays {
+            result.updates.push((ScopeId(1), UpdateLevel::Full));
         }
+        result
     }
 
     fn resolve_bubble_key_scope(

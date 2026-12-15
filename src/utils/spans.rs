@@ -107,6 +107,14 @@ pub fn display_col_to_char_col(spans: &[Span], display_col: usize) -> usize {
 
 /// Split styled spans at embedded newlines, preserving styles and row policies.
 pub(crate) fn split_spans_on_newlines(spans: &[Span]) -> Vec<Vec<Span>> {
+    split_span_lines_up_to(spans, usize::MAX)
+}
+
+/// Each logical line occupies at least one visual row, even when empty.
+pub(crate) fn split_span_lines_up_to(spans: &[Span], limit: usize) -> Vec<Vec<Span>> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let mut lines = Vec::new();
     let mut current = Vec::new();
 
@@ -120,6 +128,9 @@ pub(crate) fn split_spans_on_newlines(spans: &[Span]) -> Vec<Vec<Span>> {
         for (index, part) in span.content.split('\n').enumerate() {
             if index > 0 {
                 lines.push(std::mem::take(&mut current));
+                if lines.len() == limit {
+                    return lines;
+                }
             }
             if !part.is_empty() {
                 current.push(Span {

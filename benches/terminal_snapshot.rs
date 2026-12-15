@@ -41,17 +41,16 @@ fn corpus(kind: &str, lines: usize) -> Vec<u8> {
     line.repeat(lines).into_bytes()
 }
 
-/// The engines to measure, each with a prefix for its benchmark IDs. The default engine keeps
-/// unprefixed IDs, so saved baselines from before the Ghostty engine still compare.
-fn engines() -> Vec<(TerminalEngineKind, &'static str)> {
-    vec![
-        (TerminalEngineKind::Alacritty, ""),
-        #[cfg(feature = "terminal-ghostty")]
-        (TerminalEngineKind::Ghostty, "ghostty/"),
-        #[cfg(feature = "terminal-native")]
-        (TerminalEngineKind::Native, "native/"),
-    ]
-}
+/// The engines to measure, each with a prefix for its benchmark IDs. Alacritty keeps unprefixed
+/// IDs, so saved baselines from before the Ghostty engine still compare.
+const ENGINES: &[(TerminalEngineKind, &str)] = &[
+    #[cfg(feature = "terminal")]
+    (TerminalEngineKind::Alacritty, ""),
+    #[cfg(feature = "terminal-ghostty")]
+    (TerminalEngineKind::Ghostty, "ghostty/"),
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    (TerminalEngineKind::Native, "native/"),
+];
 
 fn populated(engine: TerminalEngineKind, kind: &str) -> TerminalScreen {
     let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, HISTORY);
@@ -64,7 +63,7 @@ fn ingest(c: &mut Criterion) {
     for kind in ["tails", "shell", "alternating"] {
         let bytes = corpus(kind, HISTORY);
         group.throughput(Throughput::Bytes(bytes.len() as u64));
-        for (engine, prefix) in engines() {
+        for &(engine, prefix) in ENGINES {
             group.bench_function(
                 BenchmarkId::from_parameter(format!("{prefix}{kind}")),
                 |b| {
@@ -97,7 +96,7 @@ fn ingest_programs(c: &mut Criterion) {
     ] {
         let bytes = std::fs::read(fixtures.join(format!("{name}.vt"))).expect("terminal recording");
         group.throughput(Throughput::Bytes(bytes.len() as u64));
-        for (engine, prefix) in engines() {
+        for &(engine, prefix) in ENGINES {
             group.bench_function(format!("{prefix}{name}"), |b| {
                 b.iter_batched_ref(
                     || TerminalScreen::with_engine(engine, 24, 80, 10_000),
@@ -112,7 +111,7 @@ fn ingest_programs(c: &mut Criterion) {
 
 fn snapshots(c: &mut Criterion) {
     let mut group = c.benchmark_group("terminal_snapshot");
-    for (engine, prefix) in engines() {
+    for &(engine, prefix) in ENGINES {
         for kind in ["tails", "shell", "alias_tail", "alternating"] {
             group.bench_function(
                 BenchmarkId::from_parameter(format!("{prefix}{kind}")),
@@ -131,7 +130,7 @@ fn snapshots(c: &mut Criterion) {
 
 fn resize_cycles(c: &mut Criterion) {
     let mut group = c.benchmark_group("terminal_resize");
-    for (engine, prefix) in engines() {
+    for &(engine, prefix) in ENGINES {
         for alternate in [false, true] {
             let buffer = format!(
                 "{prefix}{}",
@@ -174,7 +173,7 @@ fn prompt_height_resize(c: &mut Criterion) {
                 .as_bytes(),
         );
     }
-    for (engine, prefix) in engines() {
+    for &(engine, prefix) in ENGINES {
         group.bench_function(format!("{prefix}height/50k"), |b| {
             let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, LINES);
             screen.process_bytes(&bytes);
@@ -213,7 +212,7 @@ impl Component for LivePane {
 
 fn live_ascii_paint(c: &mut Criterion) {
     let mut group = c.benchmark_group("terminal_live_ascii");
-    for (engine, prefix) in engines() {
+    for &(engine, prefix) in ENGINES {
         for (cols, rows) in [(120, 40), (253, 64)] {
             for streaming in [false, true] {
                 let screen = Rc::new(RefCell::new(TerminalScreen::with_engine(

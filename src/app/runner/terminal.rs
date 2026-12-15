@@ -63,10 +63,18 @@ impl TerminalManager {
         focused: Option<NodeId>,
         text_area_vim_state: &HashMap<NodeId, TextAreaVimState>,
     ) -> Result<()> {
-        self.update_cursor_with_static(backend, tree, focused, None, None, text_area_vim_state)
+        let style = self.update_cursor_color_and_resolve_style(
+            backend,
+            tree,
+            focused,
+            None,
+            None,
+            text_area_vim_state,
+        )?;
+        Ok(control::set_cursor_style(backend, style)?)
     }
 
-    pub fn update_cursor_with_static<B: std::io::Write>(
+    pub fn update_cursor_color_and_resolve_style<B: std::io::Write>(
         &mut self,
         backend: &mut B,
         tree: &NodeTree,
@@ -74,7 +82,7 @@ impl TerminalManager {
         static_caret: Option<NodeId>,
         host_cursor_style: Option<TerminalCursorStyle>,
         text_area_vim_state: &HashMap<NodeId, TextAreaVimState>,
-    ) -> Result<()> {
+    ) -> Result<CursorStyle> {
         let mut target_style = CursorStyle::DefaultUserShape;
         let mut desired_cursor_color: Option<(u8, u8, u8)> = None;
 
@@ -117,8 +125,7 @@ impl TerminalManager {
             self.last_cursor_color = desired_cursor_color;
         }
 
-        control::set_cursor_style(backend, target_style)?;
-        Ok(())
+        Ok(target_style)
     }
 
     pub fn reset_cursor<B: std::io::Write>(&mut self, backend: &mut B) -> Result<()> {

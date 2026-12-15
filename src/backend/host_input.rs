@@ -1,7 +1,7 @@
 //! Reading the host terminal from the UI thread.
 //!
 //! Unix inline reads, handoff drains and cursor queries share one reader. Fullscreen input
-//! has its own worker with the same decoder and descriptor operations. Both treat EOF as a
+//! has its own reader with the same decoder and descriptor operations. Both treat EOF as a
 //! hang-up, including when the PTY master closes between polling and reading.
 //! Windows console input does not go through that loop and keeps crossterm.
 
@@ -30,7 +30,7 @@ pub(crate) use imp::{InlineHostReader, is_hang_up};
 mod imp {
     use std::collections::VecDeque;
     use std::fs::File;
-    use std::io::{self, Write};
+    use std::io::{self, Read, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixStream;
     use std::sync::{Arc, Mutex};
@@ -106,7 +106,7 @@ mod imp {
 
     impl Reader {
         fn open() -> io::Result<Self> {
-            let (wake, writer) = worker_wake_pipe()?;
+            let (wake, writer) = wake_pipe()?;
             Ok(Self {
                 terminal: open_terminal_input()?,
                 wake,
@@ -164,11 +164,11 @@ mod imp {
                     until.saturating_duration_since(Instant::now()),
                 ) {
                     Ok(ready) => ready,
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => WorkerReady::default(),
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => InputReady::default(),
                     Err(err) => return Err(err),
                 };
                 if ready.wake {
-                    drain_worker_wake(&mut self.wake)?;
+                    drain_wake(&mut self.wake)?;
                 }
                 if ready.resized
                     && let Some(signal) = &mut self.resize
@@ -187,7 +187,7 @@ mod imp {
                 }
                 if ready.terminal {
                     let mut bytes = [0; 1024];
-                    match read_nonblocking(&mut self.terminal, &mut bytes) {
+                    match self.terminal.read(&mut bytes) {
                         Ok(0) => self.hung_up = true,
                         Ok(n) => self.feed(&bytes[..n]),
                         Err(err) if is_hang_up(&err) => self.hung_up = true,

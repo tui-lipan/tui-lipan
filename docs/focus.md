@@ -376,6 +376,11 @@ first. Only when focus cannot be resolved to a mounted widget does bubbling star
 mounted component scope and continue toward the root. Unhandled keys then continue through app
 commands, framework actions, and ambient page-scroll fallback according to `KeyDispatchPolicy`.
 
+In `on_key`, choose whether to consume the key and [what to refresh](components.md#the-update-return-type)
+independently. `KeyUpdate::handled(Update::none())` stops bubbling without requesting a frame.
+`KeyUpdate::unhandled(Update::render())` refreshes the component and lets its parent process
+the same key. If a parent also requests a refresh, the runtime combines the work for that frame.
+
 Under the default `KeyDispatchPolicy::WidgetFirst`, non-terminal dispatch is:
 
 1. Pending app command chord.

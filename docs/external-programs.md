@@ -4,7 +4,7 @@ When your app spawns an interactive program that needs the **real TTY** (Neovim,
 
 - raw mode and the alternate screen (fullscreen apps),
 - mouse and focus-tracking sequences,
-- and, in **fullscreen** mode, the background thread that reads terminal input.
+- and, in **fullscreen** mode, the terminal input reader.
 
 Otherwise the subprocess and the TUI will **fight over stdin and the display** (garbled input, cursor blink on top of the editor, incomplete redraw after exit).
 

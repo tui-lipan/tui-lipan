@@ -72,6 +72,10 @@ jobs:
           if grep -E '^(alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/terminal-rust.tree"; then
             exit 1
           fi
+          cargo check --features terminal-rust \
+            --example terminal_filetree_devtools --example terminal_search_highlight \
+            --example terminal_hints --example animated_panes --example terminal_copy_mode \
+            --bench terminal_ingest --bench terminal_lifecycle --bench terminal_snapshot
           cargo test --features "$features" --lib --test widget_behavior_suite terminal
           cargo test --features "$features" --test terminal_images_render
 

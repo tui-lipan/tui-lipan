@@ -172,14 +172,13 @@ impl State {
             .is_none_or(|s| s.bg == CellColor::BACKGROUND && s.link.is_none())
     }
 
-    /// Apply a complete SGR from the transition cache. Returns false on a miss.
+    /// Dispatch a complete plain SGR exactly as vte and `csi_dispatch` would.
     #[inline]
-    pub(super) fn sgr_cached(&mut self, params: &[u8]) -> bool {
-        let Some(cache) = &self.sgr_cache else {
-            return false;
-        };
+    pub(super) fn apply_sgr(&mut self, params: &[u8]) {
+        self.dcs.cancel_pending();
         if params.len() > SGR_KEY {
-            return false;
+            self.sgr_bytes(params);
+            return;
         }
         let key = sgr_key(params);
         let blank = Cell::default();
@@ -189,38 +188,25 @@ impl State {
             &self.screen.pen
         };
         let slot = sgr_slot(pen, &key);
-        let Some(entry) = [slot, slot ^ 1]
-            .into_iter()
-            .map(|i| &cache[i])
-            .find(|e| e.key == key && same_pen(&e.from, pen))
-        else {
-            return false;
-        };
-        self.dcs.cancel_pending();
-        let to = &entry.to;
-        self.screen.pen.flags = to.flags;
-        self.screen.pen.style.clone_from(&to.style);
-        true
-    }
-
-    /// Dispatch a complete plain SGR exactly as vte and `csi_dispatch` would.
-    #[inline]
-    pub(super) fn apply_sgr(&mut self, params: &[u8]) {
-        if self.sgr_cached(params) {
+        if let Some(cache) = &self.sgr_cache
+            && let Some(entry) = [slot, slot ^ 1]
+                .into_iter()
+                .map(|i| &cache[i])
+                .find(|e| e.key == key && same_pen(&e.from, pen))
+        {
+            self.screen.pen.flags = entry.to.flags;
+            self.screen.pen.style.clone_from(&entry.to.style);
             return;
         }
-        self.dcs.cancel_pending();
-        if params.len() > SGR_KEY {
-            self.sgr_bytes(params);
-            return;
-        }
-        let from = self.screen.pen.clone();
+        // Keep the lookup key and source pen across a miss. Gradients
+        // can miss on every character.
+        let from = pen.clone();
         self.sgr_bytes(params);
-        self.remember_sgr(from, params);
+        self.remember_sgr(from, key, slot);
     }
 
     /// Record the pen that dispatch produced from `from`.
-    fn remember_sgr(&mut self, from: Cell, params: &[u8]) {
+    fn remember_sgr(&mut self, from: Cell, key: [u64; 3], slot: usize) {
         let to = &self.screen.pen;
         // Links expire with their runs and must not be shared.
         if [&from, to]
@@ -229,13 +215,6 @@ impl State {
         {
             return;
         }
-        let key = sgr_key(params);
-        let from = if starts_with_reset(params, &from) {
-            Cell::default()
-        } else {
-            from
-        };
-        let slot = sgr_slot(&from, &key);
         // Two-way set: the previous occupant moves to the other way.
         let cache = self
             .sgr_cache

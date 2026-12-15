@@ -11,7 +11,7 @@ use super::terminal_transition::{
     modifier_key_reporting_plan,
 };
 use crate::app::context::SurfaceMode;
-use crate::backend::terminal::{Backend, draw_cells};
+use crate::backend::terminal::{Backend, Changes, DrawStyle, draw_cells, draw_changes};
 use crate::host::PresentOutcome;
 use crate::render::image_target::ImageTarget;
 use crate::style::{
@@ -284,15 +284,31 @@ impl Drop for HostFrame {
     }
 }
 
+// Cursor modes and the foreground persist across frames. A dropped or failed transaction advances
+// the output epoch, so no mode staged by that transaction can suppress a retry.
+#[cfg(unix)]
+#[derive(Default)]
+struct OutputModes {
+    epoch: usize,
+    visible: Option<bool>,
+    style: Option<control::CursorStyle>,
+    foreground: Option<crate::render::style::Color>,
+}
+
 pub(crate) struct HostBackend<W: io::Write> {
     writer: W,
+    /// Reuse the controlling terminal for size checks, never the size itself.
+    #[cfg(unix)]
+    size_tty: std::cell::OnceCell<Option<std::fs::File>>,
     frame_state: std::rc::Rc<OutputState>,
     frame_flush_time: std::rc::Rc<std::cell::Cell<Duration>>,
     title: Option<std::sync::Arc<str>>,
     pending_title: Option<(std::sync::Arc<str>, usize)>,
-    /// Where the caret was last shown, once [`Self::parking_hidden_caret`] asked for it.
+    /// Where the caret was last shown on a fullscreen surface.
     parked_caret: Option<crate::render::layout::Position>,
-    parks_hidden_caret: bool,
+    fullscreen: bool,
+    #[cfg(unix)]
+    output_modes: OutputModes,
     /// Cells with this background are written with the host's default background instead.
     default_background: Option<crate::render::style::Color>,
     #[cfg(test)]
@@ -332,12 +348,16 @@ impl<W: io::Write> HostBackend<W> {
     pub(crate) fn new(writer: W) -> Self {
         Self {
             writer,
+            #[cfg(unix)]
+            size_tty: Default::default(),
             frame_state: Default::default(),
             frame_flush_time: Default::default(),
             title: None,
             pending_title: None,
             parked_caret: None,
-            parks_hidden_caret: false,
+            fullscreen: false,
+            #[cfg(unix)]
+            output_modes: OutputModes::default(),
             default_background: None,
             #[cfg(test)]
             test_flush_action: 0,
@@ -365,7 +385,8 @@ impl<W: io::Write> HostBackend<W> {
         }
     }
 
-    /// Keep the host cursor on the caret while the caret is hidden.
+    /// Own the alternate screen. Keep the hidden cursor parked and reuse the
+    /// previous foreground between managed draws.
     ///
     /// Hiding the cursor does not move it, so a hidden cursor otherwise sits wherever the last
     /// cell write left it. Terminals with cursor effects follow it there: Kitty's cursor trail
@@ -374,8 +395,8 @@ impl<W: io::Write> HostBackend<W> {
     /// so a surface that never shows one keeps a still cursor too.
     ///
     /// Inline viewports position their own cursor to track the shell's reflow.
-    pub(crate) fn parking_hidden_caret(mut self) -> Self {
-        self.parks_hidden_caret = true;
+    pub(crate) fn fullscreen(mut self) -> Self {
+        self.fullscreen = true;
         self
     }
 
@@ -394,6 +415,49 @@ impl<W: io::Write> HostBackend<W> {
         self.default_background != color.map(crate::render::common::to_cell_color)
     }
 
+    #[cfg(unix)]
+    fn output_modes(&mut self) -> &mut OutputModes {
+        let epoch = self.output_epoch();
+        if self.output_modes.epoch != epoch {
+            self.output_modes = OutputModes {
+                epoch,
+                ..Default::default()
+            };
+        }
+        &mut self.output_modes
+    }
+
+    fn set_cursor_visible(&mut self, visible: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            // Unmanaged writes (including terminal teardown) always restore
+            // the requested state and leave no assumptions for the next frame.
+            let active = self.frame_state.active.get();
+            let last = &mut self.output_modes().visible;
+            if active && *last == Some(visible) {
+                return Ok(());
+            }
+            *last = active.then_some(visible);
+        }
+        if visible {
+            control::queue(&mut self.writer, control::SHOW)
+        } else {
+            control::queue(&mut self.writer, control::HIDE)
+        }
+    }
+
+    pub(crate) fn set_cursor_style(&mut self, style: control::CursorStyle) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            let last = &mut self.output_modes().style;
+            if *last == Some(style) {
+                return Ok(());
+            }
+            *last = Some(style);
+        }
+        control::set_cursor_style(self, style)
+    }
+
     pub(crate) fn set_title(&mut self, title: &str) -> io::Result<()> {
         if self.title.as_deref() == Some(title) {
             return Ok(());
@@ -406,6 +470,11 @@ impl<W: io::Write> HostBackend<W> {
     pub(crate) fn invalidate_host_state(&mut self) {
         // Whatever ran in our place may have reported its own resume command.
         crate::program_resume::reporter::host_forgot();
+        #[cfg(unix)]
+        {
+            self.output_modes = OutputModes::default();
+            self.size_tty.take();
+        }
         self.title = None;
         self.pending_title = None;
         #[cfg(feature = "terminal-core-images")]
@@ -574,6 +643,16 @@ impl<W: io::Write> HostBackend<W> {
         self.test_flush_action = if discard { 2 } else { 1 };
     }
 
+    /// Buffer the opener with the first cells to avoid waking the terminal twice.
+    pub(crate) fn queue_sync_start(&mut self) -> io::Result<()> {
+        self.writer.write_all(b"\x1b[?2026h")
+    }
+
+    pub(crate) fn end_sync(&mut self) -> io::Result<()> {
+        self.writer.write_all(b"\x1b[?2026l")?;
+        self.flush_frame()
+    }
+
     fn flush_frame(&mut self) -> io::Result<()> {
         #[cfg(test)]
         match std::mem::take(&mut self.test_flush_action) {
@@ -685,6 +764,12 @@ impl HostBackend<TerminalWriter> {
 
 impl<W: io::Write> io::Write for HostBackend<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        // A raw write may contain text or change the rendition, even mid-frame.
+        #[cfg(unix)]
+        if !buf.is_empty() {
+            self.release_foreground()?;
+            self.output_modes.foreground = None;
+        }
         self.writer.write(buf)
     }
 
@@ -693,13 +778,50 @@ impl<W: io::Write> io::Write for HostBackend<W> {
     }
 }
 
-/// Cursor queries go through the runner's input reader to avoid racing it
-/// for replies and to handle hangups while waiting for an inline anchor.
-impl<W: io::Write> Backend for HostBackend<W> {
-    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+impl<W: io::Write> HostBackend<W> {
+    /// Leave default colors for raw output, erasure and unmanaged draws.
+    fn release_foreground(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.fullscreen
+            && (self.output_modes.epoch != self.output_epoch()
+                || self
+                    .output_modes
+                    .foreground
+                    .is_some_and(|fg| fg != crate::render::style::Color::Reset))
+        {
+            self.writer.write_all(b"\x1b[0m")?;
+            self.output_modes().foreground = Some(crate::render::style::Color::Reset);
+        }
+        Ok(())
+    }
+
+    fn draw_with<'a, I>(
+        &mut self,
+        content: I,
+        encode: impl FnOnce(&mut W, I, &mut DrawStyle) -> io::Result<()>,
+    ) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
     {
+        let mut style = DrawStyle {
+            default_background: self.default_background,
+            foreground: None,
+        };
+        #[cfg(unix)]
+        {
+            use crate::render::style::Color;
+            if self.fullscreen && self.frame_state.active.get() {
+                let previous = self.output_modes().foreground.take();
+                // A failed flush, host handoff or discarded frame can leave
+                // any SGR active, even when the next text uses default colors.
+                if previous.is_none() {
+                    self.writer.write_all(b"\x1b[0m")?;
+                }
+                style.foreground = Some(previous.unwrap_or(Color::Reset));
+            } else {
+                self.release_foreground()?;
+            }
+        }
         #[cfg(feature = "terminal-core-images")]
         {
             let epoch = self.dropped.load(Ordering::Relaxed);
@@ -730,7 +852,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 draw_cells(
                     &mut self.writer,
                     prepared.take_cells().into_iter(),
-                    self.default_background,
+                    &mut style,
                 )?;
                 for command in &prepared.restored_placements {
                     self.writer.write_all(command.as_bytes())?;
@@ -741,17 +863,42 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 self.uploads
                     .extend(prepared.uploads.into_iter().map(|upload| (upload, epoch)));
             } else {
-                draw_cells(&mut self.writer, content, self.default_background)?;
+                encode(&mut self.writer, content, &mut style)?;
             }
             if let Some((_, _, ready)) = self.pending_scene.as_mut() {
                 *ready = true;
             }
-            Ok(())
         }
         #[cfg(not(feature = "terminal-core-images"))]
+        encode(&mut self.writer, content, &mut style)?;
+        #[cfg(unix)]
         {
-            draw_cells(&mut self.writer, content, self.default_background)
+            self.output_modes.foreground = style.foreground;
         }
+        Ok(())
+    }
+}
+
+/// Cursor queries go through the runner's input reader to avoid racing it
+/// for replies and to handle hangups while waiting for an inline anchor.
+impl<W: io::Write> Backend for HostBackend<W> {
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
+    {
+        self.draw_with(content, draw_cells)
+    }
+
+    fn draw_changes(&mut self, changes: Changes<'_>) -> io::Result<()> {
+        self.draw_with(changes, draw_changes)
+    }
+
+    #[cfg(feature = "terminal-core-images")]
+    fn can_scroll_text(&self) -> bool {
+        self.pending_scene.is_none()
+            && !self.graphics_scene.has_placements()
+            && !self.images.has_placements()
+            && !self.composed_scene.needs_preparation()
     }
 
     #[cfg(feature = "terminal-core-images")]
@@ -767,18 +914,22 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        control::queue(&mut self.writer, control::HIDE)?;
-        if !self.parks_hidden_caret {
+        self.set_cursor_visible(false)?;
+        if !self.fullscreen {
             return Ok(());
         }
         let position = self
             .parked_caret
             .unwrap_or(crate::render::layout::Position::ORIGIN);
+        #[cfg(unix)]
+        if position == crate::render::layout::Position::ORIGIN {
+            return self.writer.write_all(b"\x1b[H");
+        }
         control::move_to(&mut self.writer, position.x, position.y)
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        control::queue(&mut self.writer, control::SHOW)
+        self.set_cursor_visible(true)
     }
 
     fn get_cursor_position(&mut self) -> io::Result<crate::render::layout::Position> {
@@ -798,6 +949,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
     fn clear_region(&mut self, clear_type: crate::backend::terminal::ClearType) -> io::Result<()> {
         #[cfg(feature = "terminal-core-images")]
         self.invalidate_graphics_state();
+        self.release_foreground()?;
         control::clear(&mut self.writer, clear_type)
     }
 
@@ -806,11 +958,24 @@ impl<W: io::Write> Backend for HostBackend<W> {
         if let Some(size) = self.test_size {
             return Ok(size);
         }
+        #[cfg(unix)]
+        if let Some(tty) = self
+            .size_tty
+            .get_or_init(|| std::fs::File::open("/dev/tty").ok())
+            && let Ok(size) = crate::backend::unix_input::tty::window_size(tty)
+        {
+            return Ok(crate::render::layout::Size::new(size.columns, size.rows));
+        }
         let (width, height) = control::size()?;
         Ok(crate::render::layout::Size::new(width, height))
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        // The runner flushes the closing sync marker even on draw failure.
+        // Keep a small frame in one write instead of waking the host mid-update.
+        if cfg!(unix) && self.frame_state.active.get() {
+            return Ok(());
+        }
         self.flush_frame()
     }
 
@@ -819,6 +984,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
         region: std::ops::Range<u16>,
         line_count: u16,
     ) -> io::Result<()> {
+        self.release_foreground()?;
         write!(
             self.writer,
             "\x1b[{};{}r\x1b[{line_count}S\x1b[r",
@@ -832,6 +998,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
         region: std::ops::Range<u16>,
         line_count: u16,
     ) -> io::Result<()> {
+        self.release_foreground()?;
         write!(
             self.writer,
             "\x1b[{};{}r\x1b[{line_count}T\x1b[r",
@@ -878,7 +1045,7 @@ pub(crate) fn create_test_terminal(width: u16, height: u16) -> io::Result<Termin
         #[cfg(not(unix))]
         stdout: io::stdout(),
     };
-    let mut backend = HostBackend::buffered(BufWriter::new(output)).parking_hidden_caret();
+    let mut backend = HostBackend::buffered(BufWriter::new(output)).fullscreen();
     backend.test_size = Some(crate::render::layout::Size::new(width, height));
     Ok(Terminal::fixed(
         backend,
@@ -1059,7 +1226,7 @@ impl TerminalGuard {
         drain_pending_terminal_responses();
 
         let terminal = if policy.uses_alternate_screen {
-            let backend = HostBackend::buffered(buffered_stdout()).parking_hidden_caret();
+            let backend = HostBackend::buffered(buffered_stdout()).fullscreen();
             match crate::backend::terminal::Terminal::new(backend) {
                 Ok(terminal) => terminal,
                 Err(err) => {
@@ -1273,10 +1440,42 @@ mod tests {
     use super::*;
     use crate::backend::host_input::{
         HostRead, InlineHostReader,
-        pty_test::{child_report, run_with_text},
+        pty_test::{child_report, run_on_pty, run_with_text},
     };
     use crate::core::event::KeyCode;
     use crate::host::HostEvent;
+
+    #[test]
+    fn size_checks_follow_the_terminal_across_resizes_and_handoff() {
+        if let Some(report) = child_report() {
+            report.line("ready", 1);
+            let mut backend = HostBackend::new(io::sink());
+            for (step, columns) in [("initial", 80), ("resize", 97), ("resume", 65)] {
+                if step == "resume" {
+                    backend.invalidate_host_state();
+                }
+                let size = libc::winsize {
+                    ws_col: columns,
+                    ws_row: 24,
+                    ws_xpixel: 0,
+                    ws_ypixel: 0,
+                };
+                // SAFETY: stdin is the child PTY and size lives through the call.
+                #[allow(unsafe_code)]
+                let result = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::TIOCSWINSZ, &size) };
+                assert_eq!(result, 0);
+                report.line(step, backend.size().unwrap().width);
+            }
+            return;
+        }
+
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::size_checks_follow_the_terminal_across_resizes_and_handoff");
+        let report = run_on_pty(&name, |master| master);
+        assert_eq!(report["initial"], "80");
+        assert_eq!(report["resize"], "97");
+        assert_eq!(report["resume"], "65");
+    }
 
     #[test]
     fn inline_modifier_request_preserves_shifted_and_composed_text() {
@@ -1361,7 +1560,7 @@ mod hidden_caret_tests {
         let sent = Sent::default();
         let mut backend = HostBackend::new(sent.clone());
         if parks {
-            backend = backend.parking_hidden_caret();
+            backend = backend.fullscreen();
         }
         let mut terminal = Terminal::fixed(backend, Rect::new(0, 0, 20, 5));
         terminal
@@ -1394,7 +1593,11 @@ mod hidden_caret_tests {
     fn a_surface_that_never_showed_a_caret_parks_its_hidden_cursor_on_the_origin() {
         let output = hidden_frame_output(true, None);
         assert!(
-            output.ends_with(b"\x1b[?25l\x1b[1;1H"),
+            output.ends_with(if cfg!(unix) {
+                b"\x1b[?25l\x1b[H"
+            } else {
+                b"\x1b[?25l\x1b[1;1H"
+            }),
             "with no caret to return to, the cursor parks on the origin: {:?}",
             String::from_utf8_lossy(&output),
         );
@@ -1432,6 +1635,58 @@ mod default_background_tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fullscreen_color_survives_only_contiguous_successful_frames() {
+        let output = Output::default();
+        let mut backend = HostBackend::new(output.clone()).fullscreen();
+        let mut label = Cell::new("x");
+        label.fg = RColor::Rgb(7, 42, 133);
+        let draw = |backend: &mut HostBackend<Output>, cell: &Cell, discard: bool| {
+            let frame = backend.begin_output_frame().unwrap();
+            backend.draw([(4, 2, cell)].into_iter()).unwrap();
+            if discard {
+                backend
+                    .dropped
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            backend.finish_output_frame(frame).unwrap();
+            String::from_utf8(std::mem::take(&mut *output.0.borrow_mut())).unwrap()
+        };
+        let rgb = "\x1b[38;2;7;42;133m";
+        assert!(draw(&mut backend, &label, false).contains(rgb));
+        let repeated = draw(&mut backend, &label, false);
+        assert!(
+            repeated.ends_with('x') && !repeated.contains('m'),
+            "{repeated:?}"
+        );
+
+        let plain = Cell::new("y");
+        assert!(draw(&mut backend, &plain, false).contains("\x1b[39my"));
+        draw(&mut backend, &label, true);
+        assert!(draw(&mut backend, &label, false).contains(rgb));
+        draw(&mut backend, &plain, true);
+        assert!(draw(&mut backend, &plain, false).contains("\x1b[0m"));
+        draw(&mut backend, &label, false);
+        backend.invalidate_host_state();
+        assert!(draw(&mut backend, &label, false).contains(rgb));
+        std::io::Write::write_all(&mut backend, b"outside").unwrap();
+        let raw = draw(&mut backend, &label, false);
+        assert!(raw.starts_with("\x1b[0moutside") && raw.contains(rgb));
+
+        backend.scroll_region_up(1..4, 1).unwrap();
+        let scroll = draw(&mut backend, &label, false);
+        assert!(scroll.starts_with("\x1b[0m") && scroll.contains(rgb));
+        label.bg = RColor::Indexed(3);
+        assert!(draw(&mut backend, &label, false).ends_with("\x1b[0m"));
+        label.bg = RColor::Reset;
+        assert!(draw(&mut backend, &label, false).contains(rgb));
+        let mut escape = Cell::new("\x1b[32m");
+        escape.fg = label.fg;
+        assert!(draw(&mut backend, &escape, false).ends_with("\x1b[0m"));
+        assert!(draw(&mut backend, &label, false).contains(rgb));
     }
 
     fn written(default_background: Option<Color>) -> String {

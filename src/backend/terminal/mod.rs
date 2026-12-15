@@ -4,12 +4,12 @@
 use std::{io, ops::Range, rc::Rc};
 
 use crate::render::Frame;
-use crate::render::buffer::{Buffer, Cell, Output};
+use crate::render::buffer::{AsciiDamage, Buffer, Cell, Output};
 use crate::render::layout::{Position, Rect, Size};
 
 pub(crate) mod control;
 mod output;
-pub(crate) use output::{draw_cells, reset_style, write_exit_cell};
+pub(crate) use output::{DrawStyle, draw_cells, draw_changes, reset_style, write_exit_cell};
 #[cfg(test)]
 mod test;
 #[cfg(test)]
@@ -22,6 +22,12 @@ pub(crate) trait Backend {
     fn draw<'a, I>(&mut self, cells: I) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>;
+    fn draw_changes(&mut self, changes: Changes<'_>) -> io::Result<()> {
+        self.draw(changes)
+    }
+    fn can_scroll_text(&self) -> bool {
+        true
+    }
     fn has_pending_graphics(&self) -> bool {
         false
     }
@@ -173,13 +179,40 @@ impl<B: Backend> Terminal<B> {
 
     pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Frame<'_>)) -> io::Result<&Buffer> {
         let cursor = {
-            let mut frame = Frame::recycled(&mut self.scratch);
+            let mut frame = Frame::fresh(&mut self.scratch);
             paint(&mut frame);
             // Even a cursor-only draw must present a fresh grid.
             frame.buffer_mut();
             frame.cursor_position()
         };
-        self.present(cursor)?;
+        // Only a full draw owns every row. The explicit ScrollView path
+        // has already moved the host and calls present() directly.
+        if cfg!(unix)
+            && self.valid
+            && self.inline_height.is_none()
+            && let Some(shift) = text_scroll(&self.previous, &self.scratch)
+            && self.backend.can_scroll_text()
+        {
+            let result = if shift.up {
+                self.backend.scroll_region_up(shift.rows.clone(), 1)
+            } else {
+                self.backend.scroll_region_down(shift.rows.clone(), 1)
+            };
+            let y = if shift.up {
+                shift.rows.end - 1
+            } else {
+                shift.rows.start
+            };
+            let row = Rect::new(0, y, self.screen.width, 1);
+            // Write the entire exposed row regardless of erase background.
+            let result = result.and_then(|_| {
+                self.backend
+                    .draw_changes(changes_in(None, &self.scratch, row))
+            });
+            self.finish_present(cursor, result)?;
+        } else {
+            self.present(cursor)?;
+        }
         Ok(&self.previous)
     }
 
@@ -211,7 +244,15 @@ impl<B: Backend> Terminal<B> {
         // A draw with no changed text can still carry graphics transactions.
         let result = self
             .backend
-            .draw(changes(self.valid.then_some(&self.previous), &self.scratch));
+            .draw_changes(changes(self.valid.then_some(&self.previous), &self.scratch));
+        self.finish_present(cursor, result)
+    }
+
+    fn finish_present(
+        &mut self,
+        cursor: Option<Position>,
+        result: io::Result<()>,
+    ) -> io::Result<()> {
         if let Err(error) = result {
             // A native image may need an immediate retry through cell composition.
             self.invalidate();
@@ -312,20 +353,74 @@ impl<B: Backend> Terminal<B> {
     }
 }
 
+struct TextScroll {
+    rows: Range<u16>,
+    up: bool,
+}
+
+/// Recognize a single-line shift through the middle of a text screen,
+/// optionally between fixed headers and footers. The middle row is just
+/// a cheap rejection test. Prove every retained row before moving the host.
+fn text_scroll(old: &Buffer, new: &Buffer) -> Option<TextScroll> {
+    let area = new.area;
+    if area.height < 6 || area.width == 0 || area.x != 0 || area.y != 0 || area != old.area {
+        return None;
+    }
+    let same = |a, b| -> Option<bool> {
+        Some(old.ascii_row(a)? == new.ascii_row(b)? && old[(0, a)].same_output(&new[(0, b)]))
+    };
+    let middle = area.height / 2;
+    if same(middle, middle)? {
+        return None;
+    }
+    let up = same(middle + 1, middle)?;
+    if !up && !same(middle - 1, middle)? {
+        return None;
+    }
+    let mut start = 0;
+    while start < middle && same(start, start)? {
+        start += 1;
+    }
+    let mut end = area.height;
+    while end > middle + 1 && same(end - 1, end - 1)? {
+        end -= 1;
+    }
+    // Require enough avoided writes to pay for a full row plus margins.
+    // This rejects sparse counters even if their values happen to shift.
+    let mut needed = 2 * usize::from(area.width) + 24;
+    for y in 0..area.height {
+        if !old.output_row(y).is_empty() || !new.output_row(y).is_empty() {
+            return None;
+        }
+        if y >= start && y < end - 1 {
+            let (a, b) = if up { (y + 1, y) } else { (y, y + 1) };
+            if !same(a, b)? {
+                return None;
+            }
+            if needed > 0 {
+                let changed = old
+                    .ascii_row(b)?
+                    .iter()
+                    .zip(new.ascii_row(b)?)
+                    .filter(|(l, r)| l != r)
+                    .count();
+                needed = needed.saturating_sub(changed);
+            }
+        }
+    }
+    (needed == 0).then_some(TextScroll {
+        rows: start..end,
+        up,
+    })
+}
+
 /// Compare only the channels the terminal will receive. When graphics release a covered
 /// column its text has to be emitted even if the underlying logical cell did not change.
-pub(crate) fn changes<'a>(
-    previous: Option<&'a Buffer>,
-    next: &'a Buffer,
-) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
+pub(crate) fn changes<'a>(previous: Option<&'a Buffer>, next: &'a Buffer) -> Changes<'a> {
     changes_in(previous, next, next.area)
 }
 
-fn changes_in<'a>(
-    previous: Option<&'a Buffer>,
-    next: &'a Buffer,
-    area: Rect,
-) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
+fn changes_in<'a>(previous: Option<&'a Buffer>, next: &'a Buffer, area: Rect) -> Changes<'a> {
     let area = area.intersection(next.area);
     let previous = previous.filter(|buf| buf.area.intersection(area) == area);
 
@@ -344,7 +439,7 @@ fn changes_in<'a>(
 
 /// Resolve the two strides and the graphics instructions once per row.
 /// Keep row setup out of the encoder loop, which consumes one change at a time.
-struct Changes<'a> {
+pub(crate) struct Changes<'a> {
     previous: Option<&'a Buffer>,
     next: &'a Buffer,
     area: Rect,
@@ -357,6 +452,23 @@ struct Changes<'a> {
 }
 
 impl<'a> Changes<'a> {
+    /// An absent old row means every cell must be sent. Only consume
+    /// cached bytes if no graphics instructions override individual cells.
+    #[inline]
+    fn take_ascii_row(&mut self) -> Option<&'a [u8]> {
+        if self.column != 1
+            || self.old.is_some()
+            || !self.before.is_empty()
+            || !self.after.is_empty()
+            || self.area.width != self.next.area.width
+        {
+            return None;
+        }
+        let bytes = self.next.ascii_row(self.y)?;
+        self.column = self.cells.len();
+        Some(bytes)
+    }
+
     #[inline(never)]
     fn advance_row(&mut self) -> Option<()> {
         if !self.cells.is_empty() {
@@ -385,10 +497,30 @@ impl<'a> Changes<'a> {
             && self.after.is_empty()
             && let Some(old) = self.old
         {
-            self.column = unchanged(old.iter().zip(self.cells));
-            if self.column < self.cells.len() {
-                let end = last_change(old, self.cells, self.column);
+            let range = if let Some(previous) = self.previous
+                && previous.area == self.next.area
+                && self.area.width == self.next.area.width
+                && let Some(changes) =
+                    previous.ascii_damage(self.next, usize::from(self.y - self.next.area.y))
+            {
+                match changes {
+                    AsciiDamage::All => {
+                        self.old = None;
+                        return Some(());
+                    }
+                    AsciiDamage::Inspect(range) => range,
+                }
+            } else {
+                0..self.cells.len()
+            };
+            let end = range.end;
+            self.column =
+                range.start + unchanged(old[range.clone()].iter().zip(&self.cells[range]));
+            if self.column < end {
+                let end = last_change(&old[..end], &self.cells[..end], self.column);
                 self.cells = &self.cells[..end];
+            } else {
+                self.column = self.cells.len();
             }
         }
         Some(())

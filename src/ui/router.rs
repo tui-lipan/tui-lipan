@@ -5,6 +5,7 @@ use crate::clipboard::{
     ImageContent, PasteSource,
 };
 use crate::core::event::KeyEvent;
+use crate::host::ClipboardSelection;
 use crate::ui::capabilities::ClipboardContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -415,11 +416,11 @@ pub(crate) fn write_mouse_selection(
 ) -> bool {
     match target {
         CopyOnSelect::Disabled => false,
-        CopyOnSelect::PrimarySelection => write_primary_selection(text, clipboard, config),
+        CopyOnSelect::PrimarySelection => write_primary_selection(text, clipboard, config, true),
         CopyOnSelect::Clipboard => write_regular_clipboard(text, clipboard, config),
         CopyOnSelect::Both => {
             let clipboard_wrote = write_regular_clipboard(text, clipboard, config);
-            write_primary_selection(text, clipboard, config) || clipboard_wrote
+            write_primary_selection(text, clipboard, config, false) || clipboard_wrote
         }
     }
 }
@@ -430,7 +431,7 @@ fn write_regular_clipboard(
     config: &ClipboardConfig,
 ) -> bool {
     let mut wrote = false;
-    match clipboard.write_clipboard_text(text) {
+    match clipboard.write_mouse_text(ClipboardSelection::Clipboard, text) {
         Ok(()) => wrote = true,
         Err(err) => clipboard.report_error(err),
     }
@@ -442,11 +443,17 @@ fn write_primary_selection(
     text: &str,
     clipboard: &ClipboardService,
     config: &ClipboardConfig,
+    primary_only: bool,
 ) -> bool {
     if !config.enable_primary_selection || !clipboard.supports_primary_selection() {
         return false;
     }
-    match clipboard.write_primary_selection_text(text) {
+    let result = if primary_only {
+        clipboard.write_mouse_text(ClipboardSelection::Primary, text)
+    } else {
+        clipboard.write_primary_selection_text(text)
+    };
+    match result {
         Ok(()) => true,
         Err(ClipboardError::Unsupported { .. }) => false,
         Err(err) => {
@@ -739,13 +746,23 @@ mod tests {
             clipboard: "clipboard-before".to_string(),
             primary: "primary-before".to_string(),
         }));
-        let clipboard =
-            ClipboardService::new(Box::new(TargetProvider(Rc::clone(&state))), Rc::new(|_| {}));
+        let clipboard = Rc::new(ClipboardService::new(
+            Box::new(TargetProvider(Rc::clone(&state))),
+            Rc::new(|_| {}),
+        ));
         let config = ClipboardConfig {
             enable_primary_selection: true,
             enable_osc52: false,
             ..ClipboardConfig::default()
         };
+
+        let handle =
+            crate::ClipboardHandle::new(clipboard.clone(), Rc::new(RefCell::new(config.clone())));
+        let results = Rc::new(RefCell::new(Vec::new()));
+        let answers = results.clone();
+        handle.on_mouse_copy(Some(crate::Callback::new(move |result| {
+            answers.borrow_mut().push(result)
+        })));
 
         assert!(write_mouse_selection(
             "primary-only",
@@ -773,6 +790,23 @@ mod tests {
         ));
         assert_eq!(state.borrow().primary, "both");
         assert_eq!(state.borrow().clipboard, "both");
+        assert_eq!(
+            results.take(),
+            [
+                Ok(ClipboardSelection::Primary),
+                Ok(ClipboardSelection::Clipboard),
+                Ok(ClipboardSelection::Clipboard),
+            ]
+        );
+        handle.copy("programmatic").unwrap();
+        handle.on_mouse_copy(None);
+        assert!(write_mouse_selection(
+            "unobserved",
+            CopyOnSelect::Clipboard,
+            &clipboard,
+            &config
+        ));
+        assert!(results.borrow().is_empty());
     }
 
     #[test]

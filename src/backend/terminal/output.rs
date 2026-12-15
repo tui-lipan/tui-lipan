@@ -49,16 +49,52 @@ fn same_inks(first: &Cell, cell: &Cell, underline: Color) -> bool {
         && cell.terminal_underline_color() == underline
 }
 
+#[inline]
+fn write_ascii(out: &mut impl Write, run: &[u8], prefix: usize) -> io::Result<()> {
+    #[cfg(unix)]
+    if run.len() >= prefix + 8 && run[prefix] == run[prefix + 1] {
+        return ansi::repeat(out, run, prefix);
+    }
+    #[cfg(not(unix))]
+    let _ = prefix;
+    out.write_all(run)
+}
+
+#[derive(Default)]
+pub(crate) struct DrawStyle {
+    pub(crate) default_background: Option<Color>,
+    /// Only managed fullscreen draws can carry a foreground into the next draw.
+    pub(crate) foreground: Option<Color>,
+}
+
 pub(crate) fn draw_cells<'a>(
     out: &mut impl Write,
-    mut cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
-    default_background: Option<Color>,
+    cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
+    style: &mut DrawStyle,
+) -> io::Result<()> {
+    draw_runs(out, cells, style, |_| None)
+}
+
+pub(crate) fn draw_changes(
+    out: &mut impl Write,
+    changes: super::Changes<'_>,
+    style: &mut DrawStyle,
+) -> io::Result<()> {
+    draw_runs(out, changes, style, super::Changes::take_ascii_row)
+}
+
+fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
+    out: &mut impl Write,
+    mut cells: I,
+    style: &mut DrawStyle,
+    take_run: impl Fn(&mut I) -> Option<&'a [u8]>,
 ) -> io::Result<()> {
     let mut painted = false;
     let mut next = None;
     let mut after_wide = false;
     let mut modifiers = Modifier::empty();
-    let mut colors = (Color::Reset, Color::Reset);
+    let mut colors = (style.foreground.unwrap_or(Color::Reset), Color::Reset);
+    let mut escaped = false;
     let mut underline = Color::Reset;
     let mut current = cells.next();
     // Keep one lookahead so a gap, style change or forced width starts
@@ -77,7 +113,7 @@ pub(crate) fn draw_cells<'a>(
             set_modifiers(out, modifiers, cell.modifier)?;
             modifiers = cell.modifier;
         }
-        let background = if !cell.solid_background && Some(cell.bg) == default_background {
+        let background = if !cell.solid_background && Some(cell.bg) == style.default_background {
             Color::Reset
         } else {
             cell.bg
@@ -105,6 +141,21 @@ pub(crate) fn draw_cells<'a>(
             underline = cell.terminal_underline_color();
             set_underline(out, underline)?;
         }
+        if ascii.is_some()
+            && let Some(run) = take_run(&mut cells)
+        {
+            if prefix != 0 {
+                out.write_all(&bytes[..prefix])?;
+            }
+            // Keep each repeat count within the encoder's three-digit limit.
+            for part in run.chunks(bytes.len()) {
+                write_ascii(out, part, 0)?;
+            }
+            next = Some((x.saturating_add(run.len() as u16), y));
+            after_wide = false;
+            current = cells.next();
+            continue;
+        }
         current = cells.next();
         if let Some(byte) = ascii {
             bytes[prefix] = byte;
@@ -130,20 +181,13 @@ pub(crate) fn draw_cells<'a>(
                 n += 1;
                 current = cells.next();
             }
-            let run = &bytes[..prefix + n];
-            #[cfg(unix)]
-            if n >= 8 && run[prefix] == run[prefix + 1] {
-                ansi::repeat(out, run, prefix)?;
-            } else {
-                out.write_all(run)?;
-            }
-            #[cfg(not(unix))]
-            out.write_all(run)?;
+            write_ascii(out, &bytes[..prefix + n], prefix)?;
             next = Some((x.saturating_add(n as u16), y));
             after_wide = false;
             continue;
         }
         if let Some(byte) = cell.ascii() {
+            escaped |= byte == 0x1b;
             out.write_all(&[byte])?;
             next = None;
             continue;
@@ -172,13 +216,15 @@ pub(crate) fn draw_cells<'a>(
         }
         let mut utf8 = [0; 4];
         let symbol = terminal_symbol(cell, &mut utf8);
+        let has_escape = symbol.contains('\x1b');
+        escaped |= has_escape;
         out.write_all(symbol.as_bytes())?;
         // Keep ordinary CJK runs together. Reanchor on returning to
         // narrow text, after emoji and graphics, and after forced widths.
         after_wide = width == 2;
         next = match width {
             1 if (!cfg!(windows) || symbol.chars().nth(1).is_none())
-                && !symbol.contains('\x1b')
+                && !has_escape
                 && crate::render::buffer::glyph_width(symbol) == 1 =>
             {
                 Some((x.saturating_add(1), y))
@@ -187,7 +233,24 @@ pub(crate) fn draw_cells<'a>(
         };
     }
     if painted {
-        // SGR 0 resets foreground, background and underline together.
+        // A nondefault background can leak into erased or scrolled cells.
+        // Never carry those, text attributes or opaque escapes over a boundary.
+        if let Some(fg) = &mut style.foreground {
+            let retain = cfg_select! {
+                unix => !*ansi::NO_COLOR,
+                _ => false,
+            };
+            if retain
+                && !escaped
+                && modifiers.is_empty()
+                && colors.1 == Color::Reset
+                && underline == Color::Reset
+            {
+                *fg = colors.0;
+                return Ok(());
+            }
+            *fg = Color::Reset;
+        }
         #[cfg(unix)]
         out.write_all(b"\x1b[0m")?;
         #[cfg(not(unix))]
