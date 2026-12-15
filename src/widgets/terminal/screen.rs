@@ -2797,9 +2797,15 @@ impl TerminalScreen {
                 let replay = self.replay_context();
                 with_engine!(&self.engine, engine => {
                     // DECSET 1049 would overwrite the primary saved cursor
-                    // that write_primary_replay installed. Mode 47 keeps it.
+                    // that write_primary_replay installed. Mode 47 keeps it,
+                    // and a following 1049 then saves only the alternate
+                    // cursor. Receivers without mode 47, such as Alacritty,
+                    // still switch screens on 1049.
                     let keeps_saved = engine.replay_state().is_some_and(|s| s.alt_keeps_saved);
-                    writer.write_all(if keeps_saved { b"\x1b[?47h" } else { b"\x1b[?1049h" })?;
+                    if keeps_saved {
+                        writer.write_all(b"\x1b[?47h")?;
+                    }
+                    writer.write_all(b"\x1b[?1049h")?;
                     // The primary replay just restored the application's modes.
                     // Repainting soft wraps needs DECAWM until write_modes below.
                     writer.write_all(b"\x1b[?7h")?;

@@ -232,7 +232,12 @@ mode, alternate buffers, scrolling margins and grapheme widths.
 
 The [DEC saved cursor](https://vt100.net/docs/vt510-rm/DECSC.html) and
 [cursor restore](https://vt100.net/docs/vt510-rm/DECRC.html) can have
-different positions and pens. Compare the state restored by a replay
+different positions and pens. A replay cannot place a saved cursor
+outside the grid, so Native clamps it on resize as xterm and Alacritty
+do. Modes 47 and 1047 keep the primary saved cursor, so the replay
+enters the alternate buffer with 47 before 1049. Receivers without mode
+47, such as Alacritty, still switch buffers on 1049 but lose that saved
+cursor. Compare the state restored by a replay
 across producers. Check exact replay bytes when comparing different
 input partitions on the same engine. Native restores custom tab stops,
 pending advances after backtab (using a temporary tab stop when needed),
@@ -240,7 +245,7 @@ and pending advances on rows ending in safe-to-redraw width-changing or
 wide grapheme clusters, including on one-row grids.
 If no safe row can be redrawn, Native sends a cursor position followed
 by a bounded [DECRSPS cursor restore](https://vt100.net/docs/vt510-rm/DECRSPS.html).
-This preserves a deferred advance without overwriting a tab or clearing
-padding before a width-changing glyph. Test the first subsequent print,
+This preserves a deferred advance without overwriting a tab, clearing
+padding before a width-changing glyph or detaching a soft-wrapped row. Test the first subsequent print,
 including on a one-row screen. Receivers that ignore the DEC restore
 retain the position but may lose the deferred advance.

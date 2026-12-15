@@ -498,7 +498,17 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
         let mut placed = false;
         if pending {
             let line = engine.row(history + y);
-            placed = write_pending(writer, line.cells(), row, x, modes, tabs, false, false)?;
+            placed = write_pending(
+                writer,
+                line.cells(),
+                row,
+                x,
+                modes,
+                tabs,
+                false,
+                false,
+                line.wrapped(),
+            )?;
             // IND and RI preserve the pending advance in Native. If a
             // width-changing glyph straddles the margin, use an adjacent
             // row instead of corrupting the glyph by printing it again.
@@ -520,6 +530,7 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
                         tabs,
                         false,
                         false,
+                        line.wrapped(),
                     )? {
                         writer.write_all(motion)?;
                         placed = true;
@@ -538,6 +549,7 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
                     tabs,
                     true,
                     prev_leading,
+                    line.wrapped(),
                 )?;
             }
         }
@@ -624,7 +636,12 @@ fn write_pending<W: Write>(
     tabs: Option<&[bool]>,
     allow_complex: bool,
     prev_leading_spacer: bool,
+    wrapped: bool,
 ) -> io::Result<bool> {
+    // Printing the last cell detaches a soft-wrapped row from the next one.
+    if wrapped {
+        return Ok(false);
+    }
     let last = cells.len() - 1;
     let start = last.saturating_sub(usize::from(
         cells[last].attrs().contains(CellAttrs::WIDE_CHAR_SPACER),
@@ -1365,6 +1382,74 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Receivers without modes 47 and 1047 must still switch screens, so
+    /// the alternate repaint never lands on the primary screen.
+    #[cfg(feature = "terminal-native")]
+    #[test]
+    fn native_alternate_replay_keeps_the_primary_screen_on_every_receiver() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let receivers = [
+            TerminalEngineKind::Native,
+            TerminalEngineKind::Alacritty,
+            #[cfg(feature = "terminal-ghostty")]
+            TerminalEngineKind::Ghostty,
+        ];
+        for (enter, exit) in [("47", "1049"), ("1047", "1049"), ("1049", "1049")] {
+            let mut source = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 10);
+            source.process_bytes(format!("primary\x1b[?{enter}h\x1b[2;3Halt").as_bytes());
+            let replay = source.export_replay_bytes();
+            for kind in receivers {
+                let mut restored = TerminalScreen::with_engine(kind, 4, 12, 10);
+                restored.process_bytes(&replay);
+                assert_eq!(
+                    restored.text_lines(0, 4),
+                    ["", "  alt", "", ""],
+                    "{kind:?} {enter}"
+                );
+                restored.process_bytes(format!("\x1b[?{exit}l").as_bytes());
+                assert_eq!(restored.text_lines(0, 1), ["primary"], "{kind:?} {enter}");
+            }
+        }
+        // Mode 47 keeps the primary saved cursor for a later DECRC.
+        let mut original = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 10);
+        original.process_bytes(b"\x1b[2;3H\x1b7\x1b[4;1H\x1b[?47hx");
+        let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 10);
+        restored.process_bytes(&original.export_replay_bytes());
+        for screen in [&mut original, &mut restored] {
+            screen.process_bytes(b"\x1b[?47l\x1b8!");
+        }
+        let (before, after) = (original.render_snapshot(), restored.render_snapshot());
+        assert_eq!(
+            (after.cursor_row, after.cursor_col),
+            (before.cursor_row, before.cursor_col)
+        );
+        assert_eq!(restored.text_lines(0, 4), original.text_lines(0, 4));
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn replay_restores_a_saved_pending_advance_without_detaching_the_wrap() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 4, 10);
+        let mut original = new();
+        original.process_bytes(b"abcd\x1b7ef");
+        let mut restored = new();
+        restored.process_bytes(&original.export_replay_bytes());
+        assert!(restored.render_snapshot().wrapped_rows[0]);
+        let mut widened = new();
+        widened.process_bytes(&original.export_replay_bytes());
+        for screen in [&mut original, &mut widened] {
+            screen.resize(3, 8);
+        }
+        assert_eq!(widened.text_lines(0, 3), ["abcdef", "", ""]);
+        assert_eq!(widened.text_lines(0, 3), original.text_lines(0, 3));
+        // The saved advance still wraps the next print after DECRC.
+        restored.process_bytes(b"\x1b8X");
+        assert_eq!(restored.text_lines(0, 2), ["abcd", "Xf"]);
     }
 
     #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
