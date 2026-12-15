@@ -311,7 +311,11 @@ impl State {
                             fallback = Some(c);
                             break;
                         };
-                        w.min(2)
+                        if clustered && cluster::regional(c) {
+                            2
+                        } else {
+                            w.min(2)
+                        }
                     };
                     if width == 0 && end > x && !clustered {
                         Self::append_mark(&mut self.accents, &mut cells[head], c);
@@ -419,7 +423,7 @@ impl State {
                 }
                 // A regional indicator begins a two-column flag, even
                 // before its other half arrives in a later write.
-                if matches!(c, '\u{1f1e6}'..='\u{1f1ff}') {
+                if cluster::regional(c) {
                     w = 2;
                 }
             } else if w == 0 {

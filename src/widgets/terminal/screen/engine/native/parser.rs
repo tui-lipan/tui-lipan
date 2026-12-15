@@ -526,6 +526,21 @@ mod tests {
     }
 
     #[test]
+    fn clustered_runs_break_after_complete_flags_and_joiners() {
+        let text = "🧑🏽\u{200d}🚀🇵🇱🇯🇵e\u{301}❤\u{fe0f}中".repeat(2);
+        // Each copy occupies 2 + 2 + 2 + 1 + 2 + 2 columns.
+        for split in 0..=text.len() {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 32, 0)
+                .with_grapheme_clustering(true);
+            s.process_bytes(&text.as_bytes()[..split]);
+            s.process_bytes(&text.as_bytes()[split..]);
+            s.process_bytes(b"\x1b[6n");
+            assert_eq!(s.drain_responses().concat(), b"\x1b[1;23R", "cut {split}");
+            assert_eq!(s.export_text(0, 1), text, "cut {split}");
+        }
+    }
+
+    #[test]
     fn mode_toggles_and_cluster_starts_match_scalar_delivery() {
         // Session replays toggle mode 2027 around single glyphs inside
         // large reads. Flags and symbol-block pictographs begin clusters

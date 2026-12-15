@@ -25,7 +25,24 @@ fn symbol(c: char) -> bool {
 
 #[inline]
 pub(super) fn starts_after(cell: &Cell, c: char) -> bool {
-    (independent(c) || symbol(c)) && independent(cell.c) && cell.zerowidth().is_empty()
+    let flag = regional(c);
+    if !(flag || independent(c) || symbol(c)) {
+        return false;
+    }
+    // A variation selector or a combining accent ends the context for
+    // GB11 and GB12/13. A trailing ZWJ still needs the boundary test.
+    let marks = cell.zerowidth();
+    if let Some(&last) = marks.last() {
+        return matches!(last, '\u{300}'..='\u{36f}' | '\u{fe0e}' | '\u{fe0f}')
+            || standalone(last)
+            || (regional(cell.c) && regional(last) && marks.len() == 1);
+    }
+    independent(cell.c) || symbol(cell.c) || (!flag && regional(cell.c))
+}
+
+#[inline]
+pub(super) fn regional(c: char) -> bool {
+    matches!(c, '\u{1f1e6}'..='\u{1f1ff}')
 }
 
 // When all preceding scalars of this cell came from the same run,
@@ -39,6 +56,9 @@ pub(super) fn extension_width(cell: &Cell, c: char, through: &str) -> Option<usi
     }
     let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
     let width = 1 + usize::from(wide);
+    if wide && marks.is_empty() && regional(c) && regional(cell.c) {
+        return Some(2);
+    }
     if stable_mark(cell, c) || (c == '\u{200d}' && wide && marks == ['\u{fe0f}']) {
         return Some(width);
     }
@@ -105,7 +125,10 @@ impl Cache {
         // Single marks already share storage. Learn only at a likely
         // boundary, to avoid copying the style after every appended mark.
         if !(2..=6).contains(&style.combining.len())
-            || rest.as_bytes().first().is_some_and(|b| !b.is_ascii())
+            || rest
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_ascii() && !starts_after(cell, c))
             || !(independent(cell.c) || symbol(cell.c))
         {
             return;
@@ -133,10 +156,7 @@ impl State {
         let wide = cell.attrs().contains(CellAttrs::WIDE_CHAR);
         // A one-column indicator was written in scalar mode. Enabling
         // clustering between flags must not steal its second half.
-        if !wide
-            && matches!(cell.c, '\u{1f1e6}'..='\u{1f1ff}')
-            && matches!(c, '\u{1f1e6}'..='\u{1f1ff}')
-        {
+        if !wide && regional(cell.c) && regional(c) {
             return false;
         }
 
@@ -188,7 +208,7 @@ impl State {
         let wants_wide = if marks.len() > CONTEXT {
             wide
         } else {
-            text.width() >= 2 || matches!(cell.c, '\u{1f1e6}'..='\u{1f1ff}')
+            text.width() >= 2 || regional(cell.c)
         };
         if !wide && wants_wide && x + 1 == grid.cols {
             if grid.cols == 1 {
