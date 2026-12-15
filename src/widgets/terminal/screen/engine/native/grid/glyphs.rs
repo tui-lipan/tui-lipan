@@ -91,22 +91,30 @@ impl Packed {
         }
     }
 
+    pub(super) fn visit(&self, dictionary: &Dictionary, mut visit: impl FnMut(&Cell)) {
+        for &code in self.codes() {
+            if code < 128 {
+                visit(&Cell {
+                    c: char::from(code),
+                    ..Cell::default()
+                });
+            } else {
+                visit(&dictionary.glyph(code).cell);
+            }
+        }
+    }
+
     pub(super) fn decode(&self, cols: usize, dictionary: &Dictionary) -> Line {
         let mut line = Line::new(cols);
         let mut x = 0;
-        for &code in self.codes() {
-            if code < 128 {
-                line.cells[x].c = char::from(code);
-            } else {
-                let cell = &dictionary.glyph(code).cell;
-                line.cells[x] = cell.clone();
-                if cell.flags == CellAttrs::WIDE_CHAR.bits() {
-                    x += 1;
-                    line.cells[x].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
-                }
+        self.visit(dictionary, |cell| {
+            line.cells[x] = cell.clone();
+            if cell.flags == CellAttrs::WIDE_CHAR.bits() {
+                x += 1;
+                line.cells[x].flags = CellAttrs::WIDE_CHAR_SPACER.bits();
             }
             x += 1;
-        }
+        });
         line
     }
 
