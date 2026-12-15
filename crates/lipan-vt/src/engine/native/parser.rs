@@ -233,6 +233,8 @@ impl BoundedParser {
         mut bytes: &'a [u8],
     ) -> &'a [u8] {
         self.needs_probe = false;
+        // Finish text buffered by vte before handling any complete runs.
+        p.print_pending();
         // Bytes and logical row number at the start of a printable
         // record on a freshly scrolled bottom row.
         let mut line: Option<(&[u8], usize)> = None;
@@ -299,9 +301,18 @@ impl BoundedParser {
                         line = None;
                     }
                 }
+            } else if let Some(rest) = bytes
+                .strip_prefix(b"\x1b[m")
+                .or_else(|| bytes.strip_prefix(b"\x1b[0m"))
+            {
+                p.state.apply_sgr(&[]);
+                bytes = rest;
+            } else if bytes.get(3..7) == Some(b"8;2;")
+                && let Some(rest) = p.state.rgb_run(bytes)
+            {
+                bytes = rest;
             } else if let Some((len, plain_sgr)) = ground_step(bytes) {
                 if plain_sgr {
-                    p.print_pending();
                     p.state.apply_sgr(&bytes[2..len - 1]);
                     bytes = &bytes[len..];
                     continue;

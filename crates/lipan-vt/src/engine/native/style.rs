@@ -171,16 +171,18 @@ fn parse_u8(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-/// A single truecolor setting, with no trailing attributes.
+// A color component has at most three digits. Require its exact terminator
+// so compound attributes, partial reads and invalid colors fall back to vte
+// or the complete SGR parser without consuming any of that sequence.
 #[inline]
-fn rgb(params: &[u8]) -> Option<CellColor> {
-    // Leave trailing parameters attached to blue so parse_u8 rejects them.
-    let mut parts = params.splitn(3, |&b| b == b';');
-    Some(CellColor::Rgb(
-        parse_u8(parts.next()?)?,
-        parse_u8(parts.next()?)?,
-        parse_u8(parts.next()?)?,
-    ))
+fn component(bytes: &[u8], end: u8) -> Option<(u8, &[u8])> {
+    let n = match bytes {
+        [_, b, ..] if *b == end => 1,
+        [_, _, b, ..] if *b == end => 2,
+        [_, _, _, b, ..] if *b == end => 3,
+        _ => return None,
+    };
+    Some((parse_u8(&bytes[..n])?, &bytes[n + 1..]))
 }
 
 /// An SGR whose first group is a plain reset produces the same pen from
@@ -205,6 +207,53 @@ impl State {
             .style
             .as_ref()
             .is_none_or(|s| s.bg == CellColor::BACKGROUND && s.link.is_none())
+    }
+
+    // A renderer often sends separate foreground and background changes
+    // before one glyph. No observer can see the intermediate pens. Intern
+    // only the final colors and leave flags and underline style intact.
+    pub(super) fn rgb_run<'a>(&mut self, mut bytes: &'a [u8]) -> Option<&'a [u8]> {
+        let pen = &self.screen.pen;
+        if pen
+            .style
+            .as_ref()
+            .is_some_and(|s| s.link.is_some() || !s.combining.is_empty())
+        {
+            return None;
+        }
+        let initial = (pen.fg(), pen.bg(), pen.underline_color());
+        let (mut fg, mut bg, mut underline) = initial;
+        let start = bytes.len();
+        while let [
+            0x1b,
+            b'[',
+            kind @ b'3'..=b'5',
+            b'8',
+            b';',
+            b'2',
+            b';',
+            tail @ ..,
+        ] = bytes
+            && let Some((r, rest)) = component(tail, b';')
+            && let Some((g, rest)) = component(rest, b';')
+            && let Some((b, rest)) = component(rest, b'm')
+        {
+            let color = CellColor::Rgb(r, g, b);
+            match kind {
+                b'3' => fg = color,
+                b'4' => bg = color,
+                _ => underline = Some(color),
+            }
+            bytes = rest;
+        }
+        if bytes.len() == start {
+            return None;
+        }
+        self.dcs.cancel_pending();
+        if (fg, bg, underline) != initial {
+            self.screen.pen.style = Some(self.intern_colors(fg, bg, underline));
+        }
+        Some(bytes)
     }
 
     /// Dispatch a complete plain SGR exactly as vte and `csi_dispatch` would.
@@ -243,30 +292,6 @@ impl State {
             });
             self.screen.pen.style = Some(Rc::clone(style));
             return;
-        }
-        // A gradient can miss the transition cache on every cell. Apply
-        // individual RGB changes directly, keeping the palette shared.
-        // First assignments after a reset still benefit from cached SGR.
-        if let [kind @ b'3'..=b'5', b'8', b';', b'2', b';', tail @ ..] = params
-            && let Some(style) = &self.screen.pen.style
-            && style.link.is_none()
-            && style.combining.is_empty()
-        {
-            let (mut fg, mut bg, mut underline) = (style.fg, style.bg, style.underline);
-            let channel = match kind {
-                b'3' => Some(&mut fg),
-                b'4' => Some(&mut bg),
-                _ => underline.as_mut(),
-            };
-            if let Some(previous @ CellColor::Rgb(..)) = channel
-                && let Some(color) = rgb(tail)
-            {
-                if *previous != color {
-                    *previous = color;
-                    self.screen.pen.style = Some(self.intern_colors(fg, bg, underline));
-                }
-                return;
-            }
         }
         if params.len() > SGR_KEY {
             self.sgr_bytes(params);
@@ -348,6 +373,7 @@ impl State {
         let shared = if let Some(mut old) = evicted
             && let Some(style) = Rc::get_mut(&mut old)
         {
+            debug_assert!(style.link.is_none() && style.combining.is_empty());
             style.fg = fg;
             style.bg = bg;
             style.underline = underline;

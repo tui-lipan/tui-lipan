@@ -761,6 +761,7 @@ impl TerminalEngine for NativeEngine {
             && let Some((head, next)) = parser::short_ascii(bytes)
         {
             let s = &mut self.state;
+            debug_assert!(!s.dcs.has_pending());
             s.print_ascii(head);
             if let Some(rest) = next {
                 s.relative(0, -(s.screen.grid.x as isize));

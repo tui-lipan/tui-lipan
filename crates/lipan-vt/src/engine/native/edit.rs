@@ -578,7 +578,7 @@ impl State {
         let cut = if right { end - n } else { x + n };
         for col in [x, cut] {
             if col > 0 && col < end && row[col].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
-                row[col - 1..=col].fill(blank.clone());
+                blank.fill_blanks(&mut row[col - 1..=col]);
             }
         }
         if row[end - 1]
@@ -589,10 +589,10 @@ impl State {
         }
         if right {
             row[x..].rotate_right(n);
-            row[x..x + n].fill(blank);
+            blank.fill_blanks(&mut row[x..x + n]);
         } else {
             row[x..].rotate_left(n);
-            row[end - n..].fill(blank);
+            blank.fill_blanks(&mut row[end - n..]);
         }
         grid.set_wrapped(y, false);
         self.step.grid_mutated = true;
@@ -654,7 +654,7 @@ impl State {
                 let attrs = row[col].attrs();
                 let next = (col + 1 + usize::from(attrs.contains(CellAttrs::WIDE_CHAR))).min(end);
                 if !attrs.contains(CellAttrs::PROTECTED) {
-                    row[col..next].fill(blank.clone());
+                    blank.fill_blanks(&mut row[col..next]);
                     erased_last = next == end;
                 }
                 col = next;
