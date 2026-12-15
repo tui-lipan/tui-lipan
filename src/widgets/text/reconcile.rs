@@ -2,7 +2,8 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::reconcile::resolve_rect_with_auto;
 use crate::style::{LayoutConstraints, Rect};
 
-use super::{Text, TextNode, measure_text_constrained};
+use super::layout::measure_text_within;
+use super::{Text, TextNode};
 
 pub fn reconcile_text(
     tree: &mut NodeTree,
@@ -14,7 +15,7 @@ pub fn reconcile_text(
     let render_key = TextNode::render_key_for(text);
     let widget_key = TextNode::widget_key_for(text, render_key);
 
-    let (w, h) = measure_text_constrained(text, Some(rect.w));
+    let (w, h) = measure_text_within(text, Some(rect.w), rect.h);
     let rect = resolve_rect_with_auto(rect, constraints, text.width, text.height, w, h);
 
     let node = tree.node_mut(id);

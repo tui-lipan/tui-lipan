@@ -5,6 +5,13 @@ use crate::utils::spans::{display_width, spans_width};
 pub(crate) use crate::utils::spans::split_spans_on_newlines;
 
 pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
+    measure_text_within(text, max_w, u16::MAX)
+}
+
+/// Once a line overflows, the width is known and every logical line
+/// contributes at least one visual row. Reconciliation can then stop at
+/// the allocated height. Intrinsic layout still needs the full count.
+pub(super) fn measure_text_within(text: &Text, max_w: Option<u16>, max_h: u16) -> (u16, u16) {
     let wrap_width = if matches!(text.presentation.overflow, Overflow::Wrap | Overflow::Auto) {
         max_w
     } else {
@@ -12,7 +19,7 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
     };
 
     if wrap_width == Some(0) {
-        return (0, 1);
+        return (0, max_h.min(1));
     }
 
     // Count logical lines from borrowed slices. A newline can fall anywhere
@@ -49,6 +56,20 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
             crate::utils::text::count_wrapped_lines_for_budgets(line, budget, budget)
         };
         height = if multiline {
+            // The first row needs no newline, including when the last
+            // line is empty. Span boundaries alone never start a new row.
+            let breaks = usize::from(max_h.saturating_sub(1));
+            if max_h != u16::MAX
+                && text
+                    .spans
+                    .iter()
+                    .flat_map(|span| span.content.matches('\n'))
+                    .take(breaks)
+                    .count()
+                    == breaks
+            {
+                return (budget, max_h);
+            }
             split_spans_on_newlines(&text.spans)
                 .iter()
                 .map(|line| {
@@ -65,7 +86,7 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
     }
 
     let width = width.min(usize::from(max_w.unwrap_or(u16::MAX)));
-    (width as u16, height.clamp(1, u16::MAX as usize) as u16)
+    (width as u16, height.min(usize::from(max_h)) as u16)
 }
 
 #[cfg(test)]
@@ -73,7 +94,7 @@ mod tests {
     use crate::style::Span;
     use crate::widgets::{Overflow, Text};
 
-    use super::measure_text_constrained;
+    use super::{measure_text_constrained, measure_text_within};
 
     #[test]
     fn measures_newlines_across_span_boundaries() {
@@ -83,6 +104,13 @@ mod tests {
         let mixed = Text::from_spans([Span::from("a\n界"), Span::from("bc\n\n")]);
         assert_eq!(measure_text_constrained(&mixed, Some(4)), (4, 4));
         assert_eq!(measure_text_constrained(&mixed, Some(3)), (3, 5));
+        // The wider second line determines auto width even below the clip.
+        // Above four rows the wrapped continuation also affects auto height.
+        assert_eq!(measure_text_within(&mixed, Some(8), 1), (4, 1));
+        assert_eq!(measure_text_within(&mixed, Some(3), 1), (3, 1));
+        assert_eq!(measure_text_within(&mixed, Some(3), 4), (3, 4));
+        assert_eq!(measure_text_within(&mixed, Some(3), 6), (3, 5));
+        assert_eq!(measure_text_within(&mixed, Some(3), 0), (3, 0));
         assert_eq!(measure_text_constrained(&mixed, Some(0)), (0, 1));
         assert_eq!(
             measure_text_constrained(&mixed.overflow(Overflow::Clip), Some(0)),
