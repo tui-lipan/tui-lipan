@@ -1,4 +1,10 @@
-# vt1–vt3 experiment log: Native prototype to standalone builds (#611–#631)
+# Native engine foundations
+
+The first Rust prototype stored history as compact text. Campaigns **vt1–vt3** (#611–#631)
+tested how that representation handled Unicode, resizing and replay, then established
+[the first release criteria](#malformed-stream-gate-and-readiness-criteria).
+
+[Browse experiments by topic](../README.md)
 
 > Reconstructed by claude (Opus 5.5) on 2026-12-15 from PR bodies and the orchestration transcript. The raw
 > archives were kept outside the repository. Host: Intel Core Ultra 5 338H, Rust 1.96.1.
@@ -15,7 +21,7 @@ Alacritty and Ghostty were the references. Native stayed opt-in throughout.
   zero only after per-trace classification.
 - Short reads behave differently from big ones. Measure 256 B, 4 KiB and 64 KiB reads.
 
-## vt1: prototype (#611)
+## The first Native prototype (vt1, #611)
 
 ### Native emulator with compact history
 - Idea: vte for tokenising, terminal and semantic dispatch in one pass, borrowed live rows, column
@@ -40,7 +46,7 @@ Alacritty and Ghostty were the references. Native stayed opt-in throughout.
 - Revisit if: transport and scheduler costs are separated (done in vt6).
 - Evidence: #611.
 
-## vt2: parser, Unicode, ingest, reflow (#613–#620)
+## Parsing, Unicode and reflow (vt2, #613–#620)
 
 ### Select vte independently of Alacritty
 - Idea: depend on vte directly so parser changes do not need Alacritty.
@@ -121,7 +127,7 @@ Alacritty and Ghostty were the references. Native stayed opt-in throughout.
 - Revisit if: the remaining three replies (secondary DA, 2027 flag width, keyboard query) matter.
 - Evidence: #620.
 
-## vt3: correctness, bounds, latency (#621–#631)
+## Correctness, input limits and latency (vt3, #621–#631)
 
 ### Tab markers at wrapped replay margins
 - Idea: restore the pending wrap with DECSC/DECRC so a tab at the last column survives narrowing.

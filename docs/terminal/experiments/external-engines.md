@@ -1,13 +1,17 @@
-# vt0 experiment log: terminal work before Native (#588–#610)
+# Alacritty and Ghostty before the Native engine
+
+In **vt0** (#588–#610), we tested how far the existing emulators could go with cheaper
+screen updates and more compact history. The [full export test](#compare-the-same-history-before-and-after-a-reader-touches-it)
+helped explain why we went on to prototype Native.
+
+[Browse experiments by topic](../README.md)
 
 > Reconstructed by claude (Opus 5.5) on 2026-12-15 from PR bodies and the orchestration transcript. The
 > raw data for this campaign was not archived with the repository. Entries cite the PR that carries the
 > numbers. Anything taken from the transcript alone is marked "(unverified)".
 
-Scope: the terminal parts of the performance rounds after the dependency replacements (#575–#587), up to
-the decision to write an own emulator. Engines then: Alacritty (default) and Ghostty. Host for timings:
-Intel Core Ultra 5 338H, Rust 1.96.1, unless an entry says otherwise. Do not compare these absolute
-times with vt8 and later, which ran on a Ryzen 7 9700X.
+Alacritty was the default. Unless otherwise noted, measurements used an Intel Core Ultra 5 338H
+and Rust 1.96.1. The host changed to a Ryzen 7 9700X in vt8.
 
 ## Conclusions to remember
 
@@ -155,7 +159,7 @@ times with vt8 and later, which ran on a Ryzen 7 9700X.
 - Revisit if: the balance of idle and frequently inspected panes changes. Record the peak during
   the first full read, the cost of the next read and how much memory settles afterward.
 - Evidence: the two PRs above report single-process memory. The four-pane Rozi figures in
-  [vt1](vt1-vt3.md#vt1-prototype-611) combine client and server PSS.
+  [the Native prototype](native-engine-foundations.md#native-emulator-with-compact-history) combine client and server PSS.
 
 ### Which input measurement was repeated?
 

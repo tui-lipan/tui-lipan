@@ -1,11 +1,16 @@
-# vt4–vt7 experiment log: qualification rounds (#632–#659)
+# Qualifying Native for production
+
+Campaigns **vt4–vt7** (#632–#659) tested Native against Alacritty and Ghostty in real
+applications. The results explain why we kept Native opt-in and how we separated emulator
+costs from delays in the host. See the [current release criteria](../../native-terminal-readiness.md).
+
+[Browse experiments by topic](../README.md)
 
 > Reconstructed by claude (Opus 5.5) on 2026-12-15 from PR bodies and the orchestration transcript. The raw
 > archives (`performance-632`, `performance-650`, `performance-658`) and the original byte-cut corpus
 > were kept outside the repository. Host: Intel Core Ultra 5 338H, Rust 1.96.1.
 
-Campaigns: vt4 = #632–#638, vt5 = #640–#645, vt6 = #646–#650, vt7 = #651–#659. Each ended with an
-integrated qualification against #629 and the verdict "keep Native opt-in".
+Each round tested the combined changes against the criteria introduced in [#629](https://github.com/tui-lipan/tui-lipan/pull/629).
 
 ## Conclusions to remember
 
@@ -17,7 +22,7 @@ integrated qualification against #629 and the verdict "keep Native opt-in".
   engine (#650).
 - Exact-head integration branches overlap their component PRs. Never merge both routes.
 
-## vt4 (#632–#638)
+## Cross-platform terminals and the first reflow cache (vt4, #632–#638)
 
 ### Real PTY round trips on Linux, macOS and Windows
 - Idea: a shell reports its size, echoes input and paste, and a fresh screen reconnects from replay.
@@ -87,7 +92,7 @@ integrated qualification against #629 and the verdict "keep Native opt-in".
 - Revisit if: n/a.
 - Evidence: #638, #642.
 
-## vt5 (#640–#645)
+## Distinct text, wide glyphs and host stalls (vt5, #640–#645)
 
 ### Independently generated history benchmarks
 - Idea: distinct CJK, repeated wide text, accents and mixed clusters, generated before timing.
@@ -140,7 +145,7 @@ integrated qualification against #629 and the verdict "keep Native opt-in".
 - Revisit if: n/a.
 - Evidence: #638, #645 (unverified beyond the transcript).
 
-## vt6 (#646–#650)
+## Reconnection, replay and burst latency (vt6, #646–#650)
 
 ### Live reconnect with images across platforms
 - Idea: two clients, one PTY server, replay to a fresh screen with a retained Kitty image.
@@ -209,7 +214,7 @@ integrated qualification against #629 and the verdict "keep Native opt-in".
 - Revisit if: the gates are rewritten for a default switch.
 - Evidence: #650.
 
-## vt7 (#651–#659)
+## Adaptive reads and history reuse (vt7, #651–#659)
 
 ### Adaptive PTY batching for split echoes
 - Idea: each short non-escape write earns up to 4 response bytes per input byte, capped at 64, expiring

@@ -1,4 +1,10 @@
-# vt8–vt10 experiment log: Unicode, storage and replay (#660–#674)
+# Unicode, scrollback and replay
+
+Campaigns **vt8–vt10** (#660–#674) tested how to store, resize and replay long histories
+of styled text and complex characters. For the original 36,330 splits, see
+[how to identify the byte-cut corpus](#identify-the-historical-corpus-before-comparing-results).
+
+[Browse experiments by topic](../README.md)
 
 > Reconstructed by claude (Opus 5.5) on 2026-12-15 from PR bodies and the local `vt8-results/`,
 > `vt9-results/` and `vt10-results/` archives kept outside the repository. Paths are relative to those
@@ -20,7 +26,7 @@ measured tables below were used for decisions.
 - Page-based history with idle compression was proposed three times and never built. Native's packed
   dictionaries reached Ghostty's idle memory without a compressor.
 
-## vt8 (#660–#663)
+## Unicode ingestion and export (vt8, #660–#663)
 
 ### Export plain Unicode history without cells
 - Idea: unstyled, unedited hard lines already hold their text. Strip implicit wide markers and write it.
@@ -96,7 +102,7 @@ measured tables below were used for decisions.
 - Revisit if: idle emoji or cluster memory regresses, or the vt11 ceiling builds are overturned.
 - Evidence: `vt8-results/agy.md`, `vt8-results/README.md` "Design evidence".
 
-## vt9 (#664–#668)
+## Styled replay, grapheme storage and resize (vt9, #664–#668)
 
 ### Reuse styled history during export and replay
 - Idea: one encoded template per repaint, substituting sparse edits at scalar boundaries.
@@ -188,7 +194,7 @@ measured tables below were used for decisions.
 - Revisit if: never: commit generators with any new corpus.
 - Evidence: #668.
 
-## vt10 (#669–#674)
+## Repeated rows, mixed graphemes and capture memory (vt10, #669–#674)
 
 ### Decode wide text once per history walk
 - Idea: cache the decoded text of a shared wide-text row for one walk and patch it in column coordinates.
