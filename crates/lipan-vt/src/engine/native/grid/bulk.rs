@@ -292,6 +292,14 @@ impl State {
         // Bound temporary storage even for very wide windows. Each
         // encoded column needs at most four UTF-8 bytes.
         let batch_size = (65536 / cols).min(512);
+        // A short ASCII read often contains dozens of complete lines.
+        // Validate once. Long repetitive reads can skip whole records,
+        // and Unicode rows can share their measured suffix.
+        let plain = if bytes.len() <= 8192 && bytes.is_ascii() {
+            str::from_utf8(bytes).ok()
+        } else {
+            None
+        };
         let mut previous: Option<(&str, usize)> = None;
         for end in memchr::memchr_iter(b'\n', bytes) {
             let Some(record) = bytes[consumed..end].strip_suffix(b"\r") else {
@@ -316,12 +324,13 @@ impl State {
                 consumed = end + 1;
                 continue;
             }
-            let Ok(mut line) = str::from_utf8(record) else {
+            let (mut line, ascii) = if let Some(plain) = plain {
+                (&plain[consumed..end - 1], true)
+            } else if let Ok(line) = str::from_utf8(record) {
+                (line, line.is_ascii())
+            } else {
                 break;
             };
-            let ascii = line.is_ascii();
-            // Check every byte of a printable row in a reduction so LLVM
-            // can validate several columns at once.
             if ascii
                 && !line
                     .bytes()
