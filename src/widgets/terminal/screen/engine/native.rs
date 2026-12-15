@@ -686,8 +686,13 @@ impl TerminalEngine for NativeEngine {
         i: usize,
         out: &mut String,
         cache: &mut TextCache<'a>,
+        clustered: &mut Option<bool>,
     ) -> bool {
+        if let Some(ok) = self.state.screen.grid.packed_replay(i, out, clustered) {
+            return ok;
+        }
         self.state.screen.grid.push_saved_text(i, out, true, cache)
+            && (*clustered != Some(true) || out.is_ascii())
             // HT carries positioning semantics and vte can print DEL.
             && memchr::memchr2(b'\t', 0x7f, out.as_bytes()).is_none()
     }
