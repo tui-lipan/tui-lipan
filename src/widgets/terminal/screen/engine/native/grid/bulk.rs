@@ -209,7 +209,7 @@ impl Grid {
             if prev.used != used {
                 return None;
             }
-            let edits = reflow::diff(prev.base(), text, &[])?;
+            let edits = reflow::diff(prev.base()?, text, &[])?;
             Some(prev.patched(edits, false))
         });
         let mut slot = self.history_slot();
@@ -259,15 +259,16 @@ impl Saved {
         }
     }
 
-    pub(super) fn base(&self) -> &Record {
+    pub(super) fn base(&self) -> Option<&Record> {
         match &self.data {
-            Content::Full(record) => record,
-            Content::Patch { base, .. } => base,
+            Content::Full(record) => Some(record),
+            Content::Patch { base, .. } => Some(base),
+            Content::Packed(_) => None,
         }
     }
 
     fn patch_ascii(&mut self, text: &str, runs: &[Run], wrapped: bool) -> Option<Self> {
-        let base = self.base();
+        let base = self.base()?;
         // One scalar per used column, so equal byte and column counts
         // also establish that the previous base is ASCII.
         if text.is_empty()

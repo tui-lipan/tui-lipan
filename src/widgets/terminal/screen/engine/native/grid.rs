@@ -7,6 +7,7 @@ use std::rc::Rc;
 use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
 
 mod bulk;
+mod glyphs;
 mod reflow;
 
 pub(super) struct Grid {
@@ -19,6 +20,7 @@ pub(super) struct Grid {
     limit: usize,
     live: VecDeque<Line>,
     history: VecDeque<Saved>,
+    dictionary: Option<Rc<glyphs::Dictionary>>,
     // The full line that the newest record (or its patch) refers to.
     // A miss swaps out the predictor and reuses its buffer for the next
     // blank live row. Invalidate it on any other change to the back.
@@ -135,6 +137,7 @@ struct Saved {
 // refer directly to the base record, never another patch.
 enum Content {
     Full(Record),
+    Packed(glyphs::Packed),
     Patch { base: Rc<Record>, edits: Edits },
 }
 
@@ -335,6 +338,7 @@ impl Saved {
 
     fn decode(&self, cols: usize) -> Line {
         let mut line = match &self.data {
+            Content::Packed(row) => row.decode(cols),
             Content::Full(data) => data.decode(cols),
             Content::Patch { base, edits } => {
                 let mut line = base.decode(cols);
@@ -391,6 +395,7 @@ impl Saved {
                 base
             }
             Content::Patch { base, .. } => base.clone(),
+            Content::Packed(_) => unreachable!("packed rows have no patch predictor"),
         };
         Self {
             used: self.used,
@@ -414,6 +419,7 @@ impl Grid {
             limit,
             live: (0..rows).map(|_| Line::new(cols)).collect(),
             history: VecDeque::new(),
+            dictionary: None,
             predictor: None,
         }
     }
@@ -450,6 +456,13 @@ impl Grid {
             return false;
         };
         let (record, edits) = match &row.data {
+            Content::Packed(row) => {
+                if replay {
+                    return false;
+                }
+                row.push_text(out);
+                return true;
+            }
             Content::Full(data) => (data, &NO_EDITS),
             Content::Patch { base, edits } => (base.as_ref(), edits),
         };
@@ -571,6 +584,7 @@ impl Grid {
             return false;
         };
         let record = match &row.data {
+            Content::Packed(_) => return false,
             Content::Full(record) => record,
             Content::Patch { base, .. } => base.as_ref(),
         };
@@ -668,6 +682,9 @@ impl Grid {
                 let mut saved = self.history_slot();
                 if let Some(patch) = patch {
                     self.history.push_back(patch);
+                } else if !row.wrapped && self.pack(&mut saved, &row.cells[..used]) {
+                    self.history.push_back(saved);
+                    self.predictor = None;
                 } else {
                     saved.write_trimmed(&row.cells[..used], row.wrapped);
                     self.history.push_back(saved);
@@ -709,6 +726,7 @@ impl Grid {
         self.offset = 0;
         let old = self.history.len();
         self.history = VecDeque::new();
+        self.dictionary = None;
         self.predictor = None;
         old
     }

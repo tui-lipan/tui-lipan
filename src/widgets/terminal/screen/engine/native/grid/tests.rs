@@ -482,3 +482,39 @@ fn edited_wide_cells_survive_archival_and_reflow() {
         }
     }
 }
+
+#[test]
+fn archived_graphemes_survive_rollover_resize_and_mixed_styles() {
+    use crate::{TerminalEngineKind, TerminalScreen};
+
+    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 24, 8);
+    let mut expected = VecDeque::new();
+    for i in 0..40 {
+        let line = match i % 4 {
+            0 => format!("{i} 👨‍👨‍👧‍👦 👩🏽‍🚀"),
+            1 => format!("{i} 🇲🇽 😀"),
+            2 => format!("{i} plain"),
+            _ => format!("{i} 🏳️‍🌈"),
+        };
+        let sgr = if i % 7 == 0 { "\x1b[31m" } else { "" };
+        screen.process_bytes(format!("\x1b[?2027h{sgr}{line}\x1b[m\r\n").as_bytes());
+        expected.push_back(line);
+        if expected.len() > 9 {
+            expected.pop_front();
+        }
+    }
+    let text = expected.make_contiguous().join("\n");
+    assert_eq!(screen.export_text(0, 9), text);
+    let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 24, 8);
+    restored.process_bytes(&screen.export_replay_bytes());
+    assert_eq!(restored.export_text(0, 9), text);
+    for width in [7, 24, 1, 24] {
+        screen.resize(2, width);
+        restored.resize(2, width);
+        for offset in 0..=screen.total_scrollback_rows() {
+            screen.set_scrollback(offset);
+            restored.set_scrollback(offset);
+            assert_eq!(screen.capture_frame(), restored.capture_frame());
+        }
+    }
+}
