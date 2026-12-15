@@ -151,6 +151,32 @@ fn encode(line: &str, cols: usize, out: &mut String, clustered: bool) -> Option<
     Some(Row::Encoded(start..out.len(), used as u16))
 }
 
+fn reuse_encoded(
+    prev: &str,
+    record: &[u8],
+    range: &Range<usize>,
+    used: u16,
+    scratch: &mut String,
+) -> Option<Row<'static>> {
+    if record.len() != prev.len() {
+        return None;
+    }
+    if record == prev.as_bytes() {
+        return Some(Row::Encoded(range.clone(), used));
+    }
+    let prefix = prev.bytes().take_while(u8::is_ascii).count();
+    if prefix == 0
+        || record[prefix..] != prev.as_bytes()[prefix..]
+        || !record[..prefix].iter().all(|b| (32..127).contains(b))
+    {
+        return None;
+    }
+    let start = scratch.len();
+    scratch.push_str(str::from_utf8(&record[..prefix]).ok()?);
+    scratch.extend_from_within(range.start + prefix..range.end);
+    Some(Row::Encoded(start..scratch.len(), used))
+}
+
 // The number of whole copies of a nonempty record at the start of rest.
 // Past the first, the input repeats if it equals itself one record
 // earlier, so compare long blocks instead of one record at a time.
@@ -274,10 +300,30 @@ impl State {
         // Bound temporary storage even for very wide windows. Each
         // encoded column needs at most four UTF-8 bytes.
         let batch_size = (65536 / cols).min(512);
+        let mut previous: Option<(&str, usize)> = None;
         for end in memchr::memchr_iter(b'\n', bytes) {
             let Some(record) = bytes[consumed..end].strip_suffix(b"\r") else {
                 break;
             };
+            // A changing ASCII timestamp or counter before the same Unicode
+            // message does not change any column widths. The preceding row
+            // already validated the suffix, including any trimmed blanks.
+            if let Some((prev, index)) = previous.take()
+                && let Some(Row::Encoded(range, used)) = batch.get(index)
+                && let Some(row) = reuse_encoded(prev, record, range, *used, &mut scratch)
+            {
+                batch.push(row);
+                if batch.len() == batch_size {
+                    self.append_lines(&batch, &scratch, &[], false);
+                    batch.clear();
+                    scratch.clear();
+                } else {
+                    previous = Some((prev, index));
+                }
+                // The final scalar (used by REP) is unchanged.
+                consumed = end + 1;
+                continue;
+            }
             let Ok(mut line) = str::from_utf8(record) else {
                 break;
             };
@@ -327,6 +373,7 @@ impl State {
                 let Some(row) = encode(line, cols, &mut scratch, self.grapheme_clustering) else {
                     break;
                 };
+                previous = Some((line, batch.len()));
                 batch.push(row);
             }
             if batch.len() == batch_size {
@@ -886,6 +933,12 @@ mod tests {
             input.push_str(tail);
             input.push_str("\r\n\x1b[2b\r\n");
         }
+        // Repeat the first message after changing the prefix. Include
+        // controls and a same-length non-ASCII prefix between matches.
+        for prefix in ["00", "01", "00", "é", "12", "\x07X", "ZZ"] {
+            input.push_str(&format!("{prefix}世界  \r\n"));
+        }
+        input.push_str("\x1b[2bX");
         let run = |read| {
             let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 1000);
             for chunk in input.as_bytes().chunks(read) {
