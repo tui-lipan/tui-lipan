@@ -34,7 +34,19 @@ impl Unit for u8 {
         } else {
             0
         };
-        let (blocks, tail) = hay.as_chunks::<8>();
+        // A non-short-circuiting reduction over a fixed block lets LLVM
+        // vectorize the search. Only the first matching block (or the final
+        // tail) needs a precise position. Keep short labels on the fast path.
+        let mut skipped = 0;
+        if hay.len() >= 64 {
+            for block in hay.as_chunks::<64>().0 {
+                if block.iter().fold(false, |any, &c| any | (c | mask == self)) {
+                    break;
+                }
+                skipped += 64;
+            }
+        }
+        let (blocks, tail) = hay[skipped..].as_chunks::<8>();
         const ONES: u64 = 0x0101_0101_0101_0101;
         for (i, &block) in blocks.iter().enumerate() {
             let word = u64::from_le_bytes(block) | (ONES * u64::from(mask));
@@ -43,12 +55,12 @@ impl Unit for u8 {
             // set. A borrow may affect later lanes but never the first hit.
             let zero = x.wrapping_sub(ONES) & !x & (ONES << 7);
             if zero != 0 {
-                return Some(i * 8 + zero.trailing_zeros() as usize / 8);
+                return Some(skipped + i * 8 + zero.trailing_zeros() as usize / 8);
             }
         }
         tail.iter()
             .position(|&c| c | mask == self)
-            .map(|i| blocks.len() * 8 + i)
+            .map(|i| skipped + blocks.len() * 8 + i)
     }
 }
 
@@ -203,8 +215,8 @@ mod tests {
 
     #[test]
     fn ascii_case_folding_preserves_punctuation_across_block_boundaries() {
-        for offset in 0..24 {
-            let mut line = [b'@'; 24];
+        for offset in 0..151 {
+            let mut line = [b'@'; 151];
             line[offset] = b'`';
             assert_eq!(substring(&line, b"`", true), Some(offset));
             line[offset] = b'A';
