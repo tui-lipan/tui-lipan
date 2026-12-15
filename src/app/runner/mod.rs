@@ -929,7 +929,7 @@ impl<C: Component> AppRunner<C> {
         let result = self
             .core
             .bubble_paste(focused, self.focus.focused_key.as_ref(), text, origin);
-        result.handled || result.dirty
+        result.handled || !result.updates.is_empty()
     }
 
     /// Type `text` into what has the focus. Returns what that dirtied.

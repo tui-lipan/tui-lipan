@@ -1217,6 +1217,30 @@ fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
     }
 }
 
+#[cfg(feature = "terminal-native")]
+#[test]
+fn overwriting_the_margin_detaches_the_old_wrap_before_resize() {
+    for (edit, first) in [
+        ("\x1b[4h\x1b[1;4HX", "abcX"),
+        ("\x1b[4h\x1b[1;3H猫", "ab猫"),
+        ("\x1b[1;2HXYZ", "aXYZ"),
+    ] {
+        for kind in [TerminalEngineKind::Alacritty, TerminalEngineKind::Native] {
+            let mut s = TerminalScreen::with_engine(kind, 3, 4, 8);
+            s.process_bytes(b"abcdefgh");
+            assert!(s.render_snapshot().wrapped_rows[0]);
+            s.process_bytes(edit.as_bytes());
+            assert!(!s.render_snapshot().wrapped_rows[0], "{kind:?}: {edit:?}");
+            s.resize(3, 8);
+            assert_eq!(
+                s.text_lines(0, 3),
+                [first, "efgh", ""],
+                "{kind:?}: {edit:?}"
+            );
+        }
+    }
+}
+
 /// Large reads may bypass live cells. Small reads force the ordinary parser,
 /// including for the entire history consumed during replay and reflow.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]

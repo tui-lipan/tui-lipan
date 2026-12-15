@@ -4,7 +4,7 @@
 use std::{io, ops::Range, rc::Rc};
 
 use crate::render::Frame;
-use crate::render::buffer::{Buffer, Cell, Output};
+use crate::render::buffer::{AsciiDamage, Buffer, Cell, Output};
 use crate::render::layout::{Position, Rect, Size};
 
 pub(crate) mod control;
@@ -173,7 +173,7 @@ impl<B: Backend> Terminal<B> {
 
     pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Frame<'_>)) -> io::Result<&Buffer> {
         let cursor = {
-            let mut frame = Frame::recycled(&mut self.scratch);
+            let mut frame = Frame::fresh(&mut self.scratch);
             paint(&mut frame);
             // Even a cursor-only draw must present a fresh grid.
             frame.buffer_mut();
@@ -385,10 +385,30 @@ impl<'a> Changes<'a> {
             && self.after.is_empty()
             && let Some(old) = self.old
         {
-            self.column = unchanged(old.iter().zip(self.cells));
-            if self.column < self.cells.len() {
-                let end = last_change(old, self.cells, self.column);
+            let range = if let Some(previous) = self.previous
+                && previous.area == self.next.area
+                && self.area.width == self.next.area.width
+                && let Some(changes) =
+                    previous.ascii_damage(self.next, usize::from(self.y - self.next.area.y))
+            {
+                match changes {
+                    AsciiDamage::All => {
+                        self.old = None;
+                        return Some(());
+                    }
+                    AsciiDamage::Inspect(range) => range,
+                }
+            } else {
+                0..self.cells.len()
+            };
+            let end = range.end;
+            self.column =
+                range.start + unchanged(old[range.clone()].iter().zip(&self.cells[range]));
+            if self.column < end {
+                let end = last_change(&old[..end], &self.cells[..end], self.column);
                 self.cells = &self.cells[..end];
+            } else {
+                self.column = self.cells.len();
             }
         }
         Some(())

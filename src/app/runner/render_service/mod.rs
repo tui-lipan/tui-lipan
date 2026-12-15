@@ -770,6 +770,43 @@ impl<C: Component> AppRunner<C> {
             crate::core::nested::set_frame_diagnostics_enabled(enabled);
         }
 
+        #[cfg(feature = "devtools")]
+        let reconcile_start = Instant::now();
+        if !self.reconcile_scoped_layout(bounds)? {
+            return self.render(screen);
+        }
+
+        // A layout-only frame can still change the content's natural height
+        // (e.g. a list gaining rows). When the auto inline height moves, fall
+        // back to a full render so the tree is reconciled at the new bounds.
+        if screen
+            .sync_inline_height(self, bounds, overlay_bounds)?
+            .is_some()
+        {
+            crate::debug::internal_log!(
+                "[tui-lipan] layout-only fallback: inline auto height moved"
+            );
+            return self.render(screen);
+        }
+        #[cfg(feature = "devtools")]
+        let reconcile_duration = reconcile_start.elapsed();
+
+        let draw_duration = self.finalize_after_reconcile(screen, DrawMode::LayoutOnly)?;
+        #[cfg(feature = "devtools")]
+        self.record_devtools_frame_metrics(
+            DrawMode::LayoutOnly,
+            total_start.elapsed(),
+            reconcile_duration,
+            draw_duration,
+        );
+        #[cfg(not(feature = "devtools"))]
+        let _ = draw_duration;
+        Ok(())
+    }
+
+    /// Reconcile cached views for a scoped refresh. A stale dependency or a
+    /// missing scope leaves the caller responsible for rebuilding from the root.
+    pub(super) fn reconcile_scoped_layout(&mut self, bounds: Rect) -> Result<bool> {
         let scopes = self.take_dirty_scopes();
         if !scopes.is_empty()
             && !self
@@ -780,13 +817,11 @@ impl<C: Component> AppRunner<C> {
                 "[tui-lipan] layout-only fallback: refresh_cached_scopes failed for {:?}",
                 scopes
             );
-            return self.render(screen);
+            return Ok(false);
         }
 
         let drag_scope = self.drag_layout_collapse_scope();
         let text_area_drag_snapshot = self.active_text_area_drag_snapshot();
-        #[cfg(feature = "devtools")]
-        let reconcile_start = Instant::now();
         let needs_full_render = (|| -> Result<bool> {
             for pass in 0..RENDER_STABILITY_MAX_PASSES {
                 let scroll_generations = self.core.scroll.view_generations();
@@ -877,36 +912,7 @@ impl<C: Component> AppRunner<C> {
         drop(drag_scope);
         let needs_full_render = needs_full_render?;
         self.restore_active_text_area_drag_snapshot(text_area_drag_snapshot);
-        if needs_full_render {
-            return self.render(screen);
-        }
-
-        // A layout-only frame can still change the content's natural height
-        // (e.g. a list gaining rows). When the auto inline height moves, fall
-        // back to a full render so the tree is reconciled at the new bounds.
-        if screen
-            .sync_inline_height(self, bounds, overlay_bounds)?
-            .is_some()
-        {
-            crate::debug::internal_log!(
-                "[tui-lipan] layout-only fallback: inline auto height moved"
-            );
-            return self.render(screen);
-        }
-        #[cfg(feature = "devtools")]
-        let reconcile_duration = reconcile_start.elapsed();
-
-        let draw_duration = self.finalize_after_reconcile(screen, DrawMode::LayoutOnly)?;
-        #[cfg(feature = "devtools")]
-        self.record_devtools_frame_metrics(
-            DrawMode::LayoutOnly,
-            total_start.elapsed(),
-            reconcile_duration,
-            draw_duration,
-        );
-        #[cfg(not(feature = "devtools"))]
-        let _ = draw_duration;
-        Ok(())
+        Ok(!needs_full_render)
     }
 
     fn finalize_after_reconcile<S: Screen>(
