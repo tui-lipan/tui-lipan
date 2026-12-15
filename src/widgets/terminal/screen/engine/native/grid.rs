@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::{Cell, CellAttrs, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
+use super::{Cell, CellAttrs, CellColor, PromptAnchor, ResizeOutcome, ResizeRequest, Style};
 
 mod bulk;
 mod glyphs;
@@ -342,6 +342,19 @@ fn decode_text(text: &str, cells: &mut [Cell]) {
     }
 }
 
+// Implicit wide pairs occupy two columns but contribute one glyph.
+// Check for width overrides before removing the stored spacers.
+fn plain_snapshot_text(text: &str) -> bool {
+    text.char_indices().all(|(i, c)| {
+        #[cfg(feature = "terminal-core-images")]
+        if c == super::super::super::PLACEHOLDER {
+            return false;
+        }
+        let wide = text.as_bytes().get(i + c.len_utf8()) == Some(&(CONTINUATION as u8));
+        !super::super::needs_scalar_layout(c, wide)
+    })
+}
+
 impl Record {
     fn has_runs(&self, runs: &[Run]) -> bool {
         self.runs.len() == runs.len()
@@ -613,6 +626,86 @@ impl Grid {
             return Cow::Owned(row.decode(self.cols, &self.dictionary).cells);
         }
         Cow::Borrowed(self.line(absolute - self.history.len()))
+    }
+
+    // A snapshot can read a row's text directly when it needs neither
+    // annotations nor per-cell layout. ASCII run offsets are byte offsets.
+    pub(super) fn visit_snapshot_runs<'a>(
+        &'a self,
+        absolute: usize,
+        cols: u16,
+        scratch: &mut String,
+        cache: &mut super::TextCache<'a>,
+        mut visit: impl FnMut(&str, CellColor, CellColor, CellAttrs),
+    ) -> Option<bool> {
+        let row = self.history.get(absolute)?;
+        let (record, edits) = match &row.data {
+            Content::Full(record) => (record, None),
+            Content::Patch { base, edits } => (base.as_ref(), Some(edits)),
+            Content::Packed(_) => return None,
+        };
+        let used = usize::from(row.used);
+        if self.cols != usize::from(cols)
+            || record.runs.iter().any(|r| {
+                r.changes_text()
+                    || r.flags & (CellAttrs::WIDE_CHAR | CellAttrs::ALL_UNDERLINES).bits() != 0
+                    || r.style.as_ref().is_some_and(|s| s.link.is_some())
+            })
+        {
+            return None;
+        }
+        scratch.clear();
+        let text = record.text.as_str();
+        // The snapshot owns this cache for one walk. Validate each
+        // Unicode base once. Only printable ASCII edits are applied by
+        // push_patch, so they cannot introduce a width override.
+        let shared = text.len() != used
+            && record.runs.is_empty()
+            && edits.is_some_and(|edits| {
+                (cache.base.is_some_and(|prev| std::ptr::eq(prev, text))
+                    || plain_snapshot_text(text))
+                    && cache.push_patch(text, edits, scratch)
+            });
+        if !shared {
+            reflow::append_edited(scratch, text, used, edits);
+            if scratch.len() != used {
+                if !record.runs.is_empty() || !plain_snapshot_text(scratch) {
+                    return None;
+                }
+                if scratch.contains(CONTINUATION) {
+                    scratch.retain(|c| c != CONTINUATION);
+                }
+            }
+        }
+        scratch.extend(std::iter::repeat_n(' ', self.cols - used));
+        let mut pos = 0;
+        for run in &record.runs {
+            let start = usize::from(run.start);
+            if start > pos {
+                visit(
+                    &scratch[pos..start],
+                    CellColor::FOREGROUND,
+                    CellColor::BACKGROUND,
+                    CellAttrs::empty(),
+                );
+            }
+            pos = usize::from(run.end);
+            visit(
+                &scratch[start..pos],
+                run.style.as_ref().map_or(CellColor::FOREGROUND, |s| s.fg),
+                run.style.as_ref().map_or(CellColor::BACKGROUND, |s| s.bg),
+                CellAttrs::from_bits_truncate(run.flags),
+            );
+        }
+        if pos < scratch.len() {
+            visit(
+                &scratch[pos..],
+                CellColor::FOREGROUND,
+                CellColor::BACKGROUND,
+                CellAttrs::empty(),
+            );
+        }
+        Some(row.wrapped)
     }
 
     pub(super) fn replay_patch(&self, i: usize) -> Option<super::ReplayPatch<'_>> {

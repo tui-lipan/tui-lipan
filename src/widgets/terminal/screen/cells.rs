@@ -1,7 +1,6 @@
 //! Cell positions for live rows that cannot safely be remeasured as joined text.
 
 use super::*;
-use unicode_width::UnicodeWidthChar;
 
 /// Live rows stream directly to the painter. Only labels and decorations
 /// that can edit previously visited cells need a mutable list of spans.
@@ -73,19 +72,8 @@ fn visit_cells(
 }
 
 pub(super) fn needs_cell_layout(cell: &impl CellRead, attrs: CellAttrs) -> bool {
-    let ch = cell.ch();
-    let combined = !cell.zerowidth().is_empty();
-    if matches!(ch, ' '..='~') && !combined {
-        return false;
-    }
-    let width = if attrs.contains(CellAttrs::WIDE_CHAR) {
-        2
-    } else {
-        1
-    };
-    combined
-        || matches!(ch, '\u{1f3fb}'..='\u{1f3ff}')
-        || ch.width().is_some_and(|measured| measured != width)
+    !cell.zerowidth().is_empty()
+        || engine::needs_scalar_layout(cell.ch(), attrs.contains(CellAttrs::WIDE_CHAR))
 }
 
 fn decorate_cell_row(

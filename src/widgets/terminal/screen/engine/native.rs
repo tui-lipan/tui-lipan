@@ -952,6 +952,19 @@ impl TerminalEngine for NativeEngine {
             wrapped: grid.wrapped(i),
         }
     }
+    fn visit_snapshot_runs<'a>(
+        &'a self,
+        absolute: usize,
+        cols: u16,
+        scratch: &mut String,
+        cache: &mut TextCache<'a>,
+        visit: impl FnMut(&str, CellColor, CellColor, CellAttrs),
+    ) -> Option<bool> {
+        self.state
+            .screen
+            .grid
+            .visit_snapshot_runs(absolute, cols, scratch, cache, visit)
+    }
     fn push_line_text<'a>(&'a self, i: usize, out: &mut String, cache: &mut TextCache<'a>) {
         if !self.state.screen.grid.push_saved_text(i, out, false, cache) {
             super::super::push_plain_line_text(&self.row(i), out);

@@ -296,6 +296,17 @@ pub(super) fn simple_grapheme_break(cell: &impl CellRead, c: char) -> bool {
     standalone(c) && standalone(cell.ch()) && cell.zerowidth().is_empty()
 }
 
+/// A stored scalar needs explicit positioning if it may join its
+/// neighbor or if measuring it as plain text would change its width.
+pub(super) fn needs_scalar_layout(ch: char, wide: bool) -> bool {
+    use unicode_width::UnicodeWidthChar;
+    !matches!(ch, ' '..='~')
+        && (matches!(ch, '\u{1f3fb}'..='\u{1f3ff}')
+            || ch
+                .width()
+                .is_some_and(|measured| measured != 1 + usize::from(wide)))
+}
+
 /// One grid row.
 pub(super) trait RowRead {
     type Cell: CellRead;
@@ -620,6 +631,19 @@ pub(super) trait TerminalEngine: Sized {
 
     /// A row of the active screen, by absolute line (`< history_size() + screen_lines()`).
     fn row(&self, absolute_line: usize) -> Self::Row<'_>;
+    /// Visit the text and pen of each run, including trailing blanks, and
+    /// return the soft wrap flag. Decline without visiting if the snapshot
+    /// needs cell layout, hyperlinks or underline decorations.
+    fn visit_snapshot_runs<'a>(
+        &'a self,
+        _absolute: usize,
+        _cols: u16,
+        _scratch: &mut String,
+        _cache: &mut TextCache<'a>,
+        _visit: impl FnMut(&str, CellColor, CellColor, CellAttrs),
+    ) -> Option<bool> {
+        None
+    }
     /// Append the physical line for text export and search. Engines with
     /// compact history can avoid materializing cells on plain rows.
     fn push_line_text<'a>(&'a self, absolute: usize, out: &mut String, _cache: &mut TextCache<'a>) {

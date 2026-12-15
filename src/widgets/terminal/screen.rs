@@ -4396,6 +4396,8 @@ fn renderable_content_lines<E: TerminalEngine>(
     let mut underlines: Vec<TerminalUnderline> = Vec::new();
     let mut run_text = String::with_capacity(usize::from(cols));
 
+    let mut scratch = String::new();
+    let mut cache = engine::TextCache::default();
     for (row, absolute) in rows {
         let Some(line) = lines.get_mut(row) else {
             continue;
@@ -4416,11 +4418,47 @@ fn renderable_content_lines<E: TerminalEngine>(
             text.clear();
         };
 
+        let mut underlined = false;
+        let mut begin_run = |fg, bg, attrs, text: &mut String| {
+            let bits = style_run_bits(attrs);
+            if let Some((mapped_fg, mapped_bg)) =
+                style_run_progress(run_key.as_mut(), fg, bg, bits, &palette)
+            {
+                if let Some(key) = run_key {
+                    flush_run(key, text);
+                }
+                underlined |= bits & RUN_UNDERLINE != 0;
+                run_key = Some(StyleRunKey {
+                    fg,
+                    bg,
+                    mapped_fg,
+                    mapped_bg,
+                    bits,
+                });
+            }
+        };
+        if let Some(wrapped) = engine.visit_snapshot_runs(
+            absolute,
+            cols,
+            &mut scratch,
+            &mut cache,
+            |chunk, fg, bg, attrs| {
+                begin_run(fg, bg, attrs, &mut run_text);
+                run_text.push_str(chunk);
+            },
+        ) {
+            if let Some(flag) = wrapped_rows.get_mut(row) {
+                *flag = wrapped;
+            }
+            if let Some(key) = run_key {
+                flush_run(key, &mut run_text);
+            }
+            continue;
+        }
         let grid_row = engine.row(absolute);
         if let Some(wrapped) = wrapped_rows.get_mut(row) {
             *wrapped = grid_row.wrapped();
         }
-        let mut underlined = false;
         let cells = grid_row.cells();
         let cells = &cells[..cells.len().min(usize::from(cols))];
         let mut col = 0;
@@ -4449,23 +4487,7 @@ fn renderable_content_lines<E: TerminalEngine>(
             // Detect during the snapshot's existing cell walk, only for changed rows.
             // Printable ASCII cells return before any Unicode width lookup.
             cell_layout_rows[row] = cell_layout_rows[row] || cells::needs_cell_layout(cell, attrs);
-            let bits = style_run_bits(attrs);
-            let (fg, bg) = (cell.fg(), cell.bg());
-            if let Some((mapped_fg, mapped_bg)) =
-                style_run_progress(run_key.as_mut(), fg, bg, bits, &palette)
-            {
-                if let Some(key) = run_key {
-                    flush_run(key, &mut run_text);
-                }
-                underlined |= bits & RUN_UNDERLINE != 0;
-                run_key = Some(StyleRunKey {
-                    fg,
-                    bg,
-                    mapped_fg,
-                    mapped_bg,
-                    bits,
-                });
-            }
+            begin_run(cell.fg(), cell.bg(), attrs, &mut run_text);
             push_cell_text(&mut run_text, cell, attrs);
 
             // Continue a run without resolving the same style for each ordinary
@@ -8552,6 +8574,40 @@ mod tests {
         assert_incremental_snapshot_matches_full(&mut screen);
         screen.reset();
         assert_incremental_snapshot_matches_full(&mut screen);
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_history_matches_live_runs_and_decorations() {
+        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 9, 20, 10);
+        // Shared rows with edits, palette aliases, gaps and styled blanks.
+        for n in 0..2 {
+            screen.process_bytes(
+                format!("\x1b[31m{n}\x1b[38;5;1mabc\x1b[m gap \x1b[44m  \x1b[m\r\n").as_bytes(),
+            );
+        }
+        screen.process_bytes(
+            concat!(
+                "01234567890123456789wrap\r\n",
+                "東京 café 0\r\n東京 café 1\r\n",
+                "\x1b[8msecret\x1b[m e\u{301}\r\n",
+                "\x1b]8;;https://example.test/\x07link\x1b]8;;\x07\r\n",
+                "\x1b[4:3munder\x1b[m",
+            )
+            .as_bytes(),
+        );
+        let live = screen.render_snapshot();
+        let layout = screen.cell_layout_rows.clone();
+        screen.process_bytes(&b"\r\n".repeat(9));
+        screen.set_scrollback(9);
+        let archived = screen.render_snapshot();
+        assert_eq!(archived.scrollback_offset, 9);
+        assert_eq!(archived.text, live.text);
+        assert_eq!(archived.color_lines, live.color_lines);
+        assert_eq!(archived.wrapped_rows, live.wrapped_rows);
+        assert_eq!(archived.hyperlinks, live.hyperlinks);
+        assert_eq!(archived.underlines, live.underlines);
+        assert_eq!(screen.cell_layout_rows, layout);
     }
 
     #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
