@@ -32,7 +32,7 @@ const FRAME_START: &[u8] = b"\x1b[?2026h";
 const RELEASE: &[u8] = b"\x18\x1b[?2026l";
 /// The whole release a fullscreen surface writes.
 const FULL_RELEASE: &[u8] = b"\x18\x1b[?2026l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1016l\
-    \x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1004l\x1b[?2031l\x1b[?7h\x1b[?25h\x1b[?1049l";
+    \x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1004l\x1b[?2031l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l";
 
 #[test]
 fn a_background_stop_hands_back_the_terminal_and_reclaims_it() {

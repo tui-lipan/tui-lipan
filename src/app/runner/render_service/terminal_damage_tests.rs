@@ -2880,6 +2880,12 @@ fn a_lost_output_frame_resends_unchanged_cells() {
         {
             let retry = String::from_utf8_lossy(&recovered[before..]);
             assert!(
+                retry
+                    .split_once("stable")
+                    .is_some_and(|(before, _)| before.contains("\x1b[0m")),
+                "restore default rendition before retrying text: {retry:?}"
+            );
+            assert!(
                 retry.contains("\x1b[?25l"),
                 "restore visibility on retry: {retry:?}"
             );

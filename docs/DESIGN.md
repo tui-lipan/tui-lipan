@@ -303,6 +303,12 @@ A successful, undiscarded flush commits the terminal frame, image uploads and
 retired placements together. Losing a frame invalidates the output baseline
 and forces a full redraw.
 
+On Unix, the fullscreen presenter can reuse the last foreground color across
+successful frames. It resets other attributes and nondefault backgrounds at
+the end of a draw. Raw output, erases, scrolling, terminal handoff and exit
+release the foreground. After lost output the next draw resets the rendition
+before writing cells. Inline draws keep their own per-draw resets.
+
 #### Images
 
 A paint is told where its images go (`image_target.rs`), and leaves them there when it ends:

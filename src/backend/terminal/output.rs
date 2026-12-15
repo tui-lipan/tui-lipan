@@ -60,38 +60,41 @@ fn write_ascii(out: &mut impl Write, run: &[u8], prefix: usize) -> io::Result<()
     out.write_all(run)
 }
 
+#[derive(Default)]
+pub(crate) struct DrawStyle {
+    pub(crate) default_background: Option<Color>,
+    /// Only managed fullscreen draws can carry a foreground into the next draw.
+    pub(crate) foreground: Option<Color>,
+}
+
 pub(crate) fn draw_cells<'a>(
     out: &mut impl Write,
     cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
-    default_background: Option<Color>,
+    style: &mut DrawStyle,
 ) -> io::Result<()> {
-    draw_runs(out, cells, default_background, |_| None)
+    draw_runs(out, cells, style, |_| None)
 }
 
 pub(crate) fn draw_changes(
     out: &mut impl Write,
     changes: super::Changes<'_>,
-    default_background: Option<Color>,
+    style: &mut DrawStyle,
 ) -> io::Result<()> {
-    draw_runs(
-        out,
-        changes,
-        default_background,
-        super::Changes::take_ascii_row,
-    )
+    draw_runs(out, changes, style, super::Changes::take_ascii_row)
 }
 
 fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
     out: &mut impl Write,
     mut cells: I,
-    default_background: Option<Color>,
+    style: &mut DrawStyle,
     take_run: impl Fn(&mut I) -> Option<&'a [u8]>,
 ) -> io::Result<()> {
     let mut painted = false;
     let mut next = None;
     let mut after_wide = false;
     let mut modifiers = Modifier::empty();
-    let mut colors = (Color::Reset, Color::Reset);
+    let mut colors = (style.foreground.unwrap_or(Color::Reset), Color::Reset);
+    let mut escaped = false;
     let mut underline = Color::Reset;
     let mut current = cells.next();
     // Keep one lookahead so a gap, style change or forced width starts
@@ -110,7 +113,7 @@ fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
             set_modifiers(out, modifiers, cell.modifier)?;
             modifiers = cell.modifier;
         }
-        let background = if !cell.solid_background && Some(cell.bg) == default_background {
+        let background = if !cell.solid_background && Some(cell.bg) == style.default_background {
             Color::Reset
         } else {
             cell.bg
@@ -184,6 +187,7 @@ fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
             continue;
         }
         if let Some(byte) = cell.ascii() {
+            escaped |= byte == 0x1b;
             out.write_all(&[byte])?;
             next = None;
             continue;
@@ -212,13 +216,15 @@ fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
         }
         let mut utf8 = [0; 4];
         let symbol = terminal_symbol(cell, &mut utf8);
+        let has_escape = symbol.contains('\x1b');
+        escaped |= has_escape;
         out.write_all(symbol.as_bytes())?;
         // Keep ordinary CJK runs together. Reanchor on returning to
         // narrow text, after emoji and graphics, and after forced widths.
         after_wide = width == 2;
         next = match width {
             1 if (!cfg!(windows) || symbol.chars().nth(1).is_none())
-                && !symbol.contains('\x1b')
+                && !has_escape
                 && crate::render::buffer::glyph_width(symbol) == 1 =>
             {
                 Some((x.saturating_add(1), y))
@@ -227,7 +233,24 @@ fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
         };
     }
     if painted {
-        // SGR 0 resets foreground, background and underline together.
+        // A nondefault background can leak into erased or scrolled cells.
+        // Never carry those, text attributes or opaque escapes over a boundary.
+        if let Some(fg) = &mut style.foreground {
+            let retain = cfg_select! {
+                unix => !*ansi::NO_COLOR,
+                _ => false,
+            };
+            if retain
+                && !escaped
+                && modifiers.is_empty()
+                && colors.1 == Color::Reset
+                && underline == Color::Reset
+            {
+                *fg = colors.0;
+                return Ok(());
+            }
+            *fg = Color::Reset;
+        }
         #[cfg(unix)]
         out.write_all(b"\x1b[0m")?;
         #[cfg(not(unix))]
