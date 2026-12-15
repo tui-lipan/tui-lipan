@@ -783,7 +783,12 @@ fn every_engine_is_chunk_invariant() {
     let graphemes =
         "e\u{301} 1\u{fe0f}\u{20e3} \u{1100}\u{1161}\u{11a8} 👨\u{200d}👩\u{200d}👧 \u{2764}\u{fe0f}x\r\n"
             .repeat(2);
-    let scenarios: [Scenario<'_>; 5] = [
+    // Reads of at least 16 bytes take the run parser. Splitting them at
+    // every byte cuts each escape sequence, which the next read completes.
+    let escapes: &[u8] = b"one \x1b(0lqk\x1b(B two \x1b7\x1b[2;5Hx\x1b8 three \x1b=\x1b> \
+        four \x1b[2 q\x1b[3 q five \x1bM\x1bD\x1bE six\r\n";
+    let scenarios: [Scenario<'_>; 6] = [
+        ("escapes inside runs", (4, 40, 5), vec![Step::Write(escapes)]),
         (
             "redundant ?1049l on the primary screen",
             (4, 24, 5),
