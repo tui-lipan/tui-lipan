@@ -1,6 +1,6 @@
 //! Temporarily release the interactive terminal so a subprocess (e.g. `$EDITOR`)
 //! can use the real TTY without fighting raw mode, the alternate screen, or the
-//! framework's stdin reader thread.
+//! framework's stdin reader.
 
 #[cfg(unix)]
 use std::cell::RefCell;
@@ -146,7 +146,7 @@ fn for_each_host_event(
 
 /// Drop pending stdin so CSI/OSC/DA responses and mode-switch garbage are not read as keys.
 ///
-/// Must run while the fullscreen reader thread is still paused so only this call competes
+/// Must run while the fullscreen reader is still paused so only this call competes
 /// for it. On Unix, also flushes the kernel TTY input queue (`tcflush`).
 fn discard_pending_terminal_input() -> io::Result<()> {
     for_each_host_event(8192, Duration::ZERO, drop)?;
@@ -230,7 +230,7 @@ pub fn suspend_for_external_process(surface_mode: SurfaceMode) -> io::Result<()>
         let result = execute_plan_with_rollback(&mut executor, &plan);
         // The plan turns pixel reporting off before handing the terminal over, and a rollback
         // leaves it off. A plan that failed before reaching it may not have, so it is turned off
-        // here as well: the host is then known to report cells, and the resumed worker asks again
+        // here as well: the host is then known to report cells, and the resumed reader asks again
         // if anything wants pixels.
         #[cfg(unix)]
         if result.is_err() {
@@ -323,7 +323,7 @@ pub fn resume_after_external_process(
     STDIN_READER_PAUSED.store(false, Ordering::SeqCst);
     FULL_REPAINT_AFTER_HANDOFF.store(true, Ordering::SeqCst);
     // Pixel reporting, which the suspend turned off, is asked for again by the resumed Unix
-    // worker: the one decoder that can read a pixel report, and the one that can tell where in its
+    // reader: the one decoder that can read a pixel report, and the one that can tell where in its
     // input the reports switch over.
     Ok(())
 }

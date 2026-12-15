@@ -61,7 +61,7 @@ impl TerminalOp {
             Self::PopKeyboardEnhancement => Some(Self::PushKeyboardEnhancement),
             Self::EnableThemeNotifications => Some(Self::DisableThemeNotifications),
             Self::DisableThemeNotifications => Some(Self::EnableThemeNotifications),
-            // Not undone: pixel reports were not necessarily on before, and only the input worker
+            // Not undone: pixel reports were not necessarily on before, and only the input reader
             // can switch them on at a point its decoder sees. It asks again when it resumes.
             Self::ClearScreen | Self::Flush | Self::DisablePixelMouse | Self::ResetPointer => None,
         }
@@ -90,7 +90,7 @@ pub(crate) fn enter_plan(
 ) -> TerminalTransitionPlan {
     // Pixel reporting is turned off whatever the host was left in - by a teardown that failed, or an
     // app this one runs inside - because every run starts out reading reports as cells. Only the
-    // input worker turns it on, at a point its decoder can see.
+    // input reader turns it on, at a point its decoder can see.
     let mut ops = vec![TerminalOp::EnableRawMode, TerminalOp::DisablePixelMouse];
     if policy.uses_alternate_screen {
         ops.push(TerminalOp::EnterAlternateScreen);
@@ -192,7 +192,7 @@ pub(crate) fn resume_plan(
     TerminalTransitionPlan::new(ops)
 }
 
-/// Turn SGR-pixels reporting off. Only the input worker turns it on, at a point its decoder sees.
+/// Turn SGR-pixels reporting off. Only the input reader turns it on, at a point its decoder sees.
 #[cfg(unix)]
 pub(crate) fn disable_pixel_mouse_plan() -> TerminalTransitionPlan {
     TerminalTransitionPlan::new(vec![TerminalOp::DisablePixelMouse, TerminalOp::Flush])

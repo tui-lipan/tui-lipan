@@ -56,25 +56,29 @@ pub(super) fn partial(bytes: &[u8]) -> bool {
 /// a C0 control other than CAN, SUB or ESC, RIS, or a complete CSI with an
 /// optional private marker, numeric parameters and a final byte, or a
 /// bounded OSC ending in BEL or ST. Use the streaming parser otherwise.
-pub(super) fn ground_step(bytes: &[u8]) -> Option<usize> {
+/// Also flag plain SGR. A private marker counts as an intermediate
+/// in vte, even on sequences ending in `m` (modifyOtherKeys).
+fn ground_step(bytes: &[u8]) -> Option<(usize, bool)> {
     // DEL reaches vte's print callback, which can buffer it as ASCII.
     // Keep that byte and the text after it together on the scalar path.
     match *bytes.first()? {
-        0x00..=0x17 | 0x19 | 0x1c..=0x1f => return Some(1),
+        0x00..=0x17 | 0x19 | 0x1c..=0x1f => return Some((1, false)),
         0x1b => {}
         _ => return None,
     }
     // A replay starts with RIS. Let vte perform the reset without
     // sending the rest of a styled history through scalar dispatch.
     if bytes.starts_with(b"\x1bc") {
-        return Some(2);
+        return Some((2, false));
     }
     // A complete two- or three-byte escape (charset designation, DECSC,
     // DECRC, keypad modes, IND, NEL, RI) also ends in Ground. Strings
     // (DCS, SOS, PM, APC), ST, CSI and OSC introducers stay out.
     match bytes.get(1..) {
-        Some([b'0'..=b'O' | b'Q'..=b'W' | b'Y' | b'Z' | b'`'..=b'~', ..]) => return Some(2),
-        Some([b' '..=b'/', b'0'..=b'~', ..]) => return Some(3),
+        Some([b'0'..=b'O' | b'Q'..=b'W' | b'Y' | b'Z' | b'`'..=b'~', ..]) => {
+            return Some((2, false));
+        }
+        Some([b' '..=b'/', b'0'..=b'~', ..]) => return Some((3, false)),
         _ => {}
     }
     if let Some(body) = bytes.strip_prefix(b"\x1b]") {
@@ -83,8 +87,8 @@ pub(super) fn ground_step(bytes: &[u8]) -> Option<usize> {
         // and oversized commands to the bounded streaming path.
         let n = body.iter().take(MAX_OSC_BYTES + 1).position(|&b| b < 32)?;
         return match &body[n..] {
-            [7, ..] => Some(n + 3),
-            [0x1b, b'\\', ..] => Some(n + 4),
+            [7, ..] => Some((n + 3, false)),
+            [0x1b, b'\\', ..] => Some((n + 4, false)),
             _ => None,
         };
     }
@@ -94,6 +98,9 @@ pub(super) fn ground_step(bytes: &[u8]) -> Option<usize> {
         + rest[marker..]
             .iter()
             .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))?;
+    if marker == 0 && (0x40..=0x7e).contains(&rest[n]) {
+        return Some((n + 3, rest[n] == b'm'));
+    }
     // Up to two intermediates (vte's limit), as in DECSCUSR `CSI 2 SP q`.
     for _ in 0..2 {
         if !matches!(rest[n], b' '..=b'/') {
@@ -102,13 +109,25 @@ pub(super) fn ground_step(bytes: &[u8]) -> Option<usize> {
         n += 1;
         rest.get(n)?;
     }
-    (0x40..=0x7e).contains(&rest[n]).then_some(n + 3)
+    (0x40..=0x7e).contains(&rest[n]).then_some((n + 3, false))
 }
 
 #[cfg(feature = "terminal-core-images")]
 impl super::NativeEngine {
     pub(in super::super::super) fn in_osc(&self) -> bool {
         self.parser.osc.is_some()
+    }
+}
+
+// The shared lifecycle tap closes a prompt at CAN/SUB. Forward only
+// OSC 133 so cancelled commands cannot publish other partial payloads.
+struct CancelledOsc<'a, O>(&'a mut O);
+
+impl<O: EngineObserver> vte::Perform for CancelledOsc<'_, O> {
+    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+        if matches!(params, [b"133", ..]) {
+            self.0.osc(params);
+        }
     }
 }
 
@@ -143,7 +162,7 @@ impl BoundedParser {
         let old = joined.len();
         joined.extend_from_slice(&bytes[..bytes.len().min(STASH)]);
         let complete = (!d.state.sync).then(|| ground_step(&joined)).flatten();
-        if let Some(len) = complete {
+        if let Some((len, _)) = complete {
             let rest = self.ingest_runs(d, &joined[..len]);
             debug_assert!(rest.is_empty());
             return &bytes[len - old..];
@@ -161,8 +180,8 @@ impl BoundedParser {
     }
 
     // Start and finish in Ground. Deliver printable runs directly instead
-    // of dispatching one callback per scalar. vte still handles all SGR
-    // parameters and any other sequence (including an incomplete SGR).
+    // of dispatching one callback per scalar. Only complete styles, edits
+    // and cursor visibility commands can bypass vte here.
     pub(super) fn ingest_runs<'a>(
         &mut self,
         p: &mut Dispatch<'_, impl EngineObserver>,
@@ -229,25 +248,18 @@ impl BoundedParser {
                         line = None;
                     }
                 }
-            } else if let Some(len) = ground_step(bytes) {
-                // Plain SGR only: a private marker is an intermediate in vte
-                // (modifyOtherKeys queries and settings).
-                let plain_sgr = bytes[len - 1] == b'm'
-                    && bytes[1] == b'['
-                    && !matches!(bytes[2], b'<'..=b'?')
-                    && !matches!(bytes[len - 2], b' '..=b'/');
+            } else if let Some((len, plain_sgr)) = ground_step(bytes) {
                 if plain_sgr {
                     p.print_pending();
                     p.state.apply_sgr(&bytes[2..len - 1]);
                     bytes = &bytes[len..];
                     continue;
                 }
-                // Hand a complete sequence to vte, which ends in
-                // Ground, then keep batching. Replays toggle mode 2027 around
-                // single glyphs, so stopping here sent the rest of the read
-                // through vte one scalar at a time. Synchronized output must
-                // reach the caller's hold buffer.
-                self.vt.advance(p, &bytes[..len]);
+                // vte consumes all other complete sequences and returns to
+                // Ground. Synchronized output must return to the hold buffer.
+                if !p.edit_csi(&bytes[..len]) {
+                    self.vt.advance(p, &bytes[..len]);
+                }
                 bytes = &bytes[len..];
                 if p.state.sync {
                     return bytes;
@@ -299,11 +311,8 @@ impl BoundedParser {
                 };
                 self.osc = None;
                 if matches!(end, 0x18 | 0x1a) && total <= MAX_OSC_BYTES {
-                    // The shared lifecycle tap closes a prompt at CAN/SUB.
-                    // Keep semantic observations in sync without dispatching
-                    // a partial title, clipboard write or terminal query.
                     p.print_pending();
-                    self.vt.advance(&mut p.semantic(), &bytes[..1]);
+                    self.vt.advance(&mut CancelledOsc(p.observer), &bytes[..1]);
                     p.anchor();
                     bytes = rest;
                     continue;
@@ -504,6 +513,11 @@ mod tests {
     #[test]
     fn styled_runs_resume_normal_parsing_at_sequence_boundaries() {
         let mut bytes = b"long printable prefix \x1b[32mgreen\x1b[m normal\r\n".repeat(12);
+        // A whole read takes the run path. A byte at a time goes through
+        // vte, including private and extended forms with the same final byte.
+        bytes.extend_from_slice(b"\x1b[?25l\x1b[?25$p\x1b[?25h\x1b[?25$p");
+        bytes.extend_from_slice(b"\x1b[;5Habc\x1b[D\x1b[2X!\x1b[65537C\x1b[6n\x1b[;f");
+        bytes.extend_from_slice(b"\x1b[2;3r\x1b[1;2;3r\x1b[?2H\x1b[4:1C\x1b[3 K\x1b[6n");
         bytes.extend_from_slice(b"\x1b[?2026h\x1b[31mred\x1b[m\x1b[6n\x1b[?2026l\x1b[38;2;");
         let run = |prefix: &[u8], size| {
             let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 20, 20);
@@ -520,7 +534,10 @@ mod tests {
             )
         };
         for start in [b"".as_slice(), b"\x1b]2;", b"\x1bP$q", b"\x1b[?2026h"] {
-            assert_eq!(run(start, bytes.len()), run(start, 1));
+            let expected = run(start, 1);
+            for size in [16, 17, bytes.len()] {
+                assert_eq!(run(start, size), expected, "read {size}");
+            }
         }
     }
 
@@ -547,6 +564,43 @@ mod tests {
         let expected = run(0);
         for split in 1..input.len() {
             assert_eq!(run(split), expected, "split {split}");
+        }
+    }
+
+    #[test]
+    fn cancelled_osc_only_preserves_the_prompt_lifecycle() {
+        for cancel in [0x18, 0x1a] {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+            s.process_bytes(b"\x1b]7;file:///original\x07\x1b]22;pointer\x07");
+            let cwd = s.semantic_state().cwd;
+            assert_eq!(
+                cwd.as_ref().and_then(|dir| dir.path_str()),
+                Some("/original")
+            );
+            s.drain_semantic_events();
+
+            for command in [
+                "22;?__current__",
+                "22;text",
+                "7;file:///partial",
+                "9;9;/partial",
+            ] {
+                s.process_bytes(format!("\x1b]{command}").as_bytes());
+                s.process_bytes(&[cancel]);
+                assert!(s.drain_responses().is_empty(), "{command}");
+                assert!(s.drain_semantic_events().is_empty(), "{command}");
+                assert_eq!(s.semantic_state().cwd, cwd);
+            }
+            s.process_bytes(b"\x1b]22;?__current__\x07");
+            assert_eq!(s.drain_responses(), [b"\x1b]22;pointer\x1b\\".to_vec()]);
+
+            s.process_bytes(b"\x1b]133;A");
+            s.process_bytes(&[cancel]);
+            assert_eq!(
+                s.semantic_state().command_phase,
+                crate::TerminalCommandPhase::Prompt
+            );
+            assert_eq!(s.semantic_marks().len(), 1);
         }
     }
 

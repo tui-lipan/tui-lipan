@@ -50,7 +50,21 @@ impl<'a> Frame<'a> {
     /// Begin repainting `area` of recycled storage in the viewport style.
     /// The cells around it keep stale content from earlier paints.
     pub(crate) fn begin_region(&mut self, area: Rect, style: Style) {
-        self.fill_blank(area, style);
+        // Whole rows have no crossing glyphs. Let the first opaque label
+        // supply the row and its padding just as on a full repaint.
+        if area.width == self.area().width
+            && !area.is_empty()
+            && area.intersection(self.area()) == area
+            && (area.y..area.bottom()).all(|y| self.buffer.output_row(y).is_empty())
+        {
+            self.buffer.track_uniform_rows();
+            self.background = Background::PendingRows {
+                first: area.y,
+                style,
+            };
+        } else {
+            self.fill_blank(area, style);
+        }
         self.current = area;
     }
 
@@ -64,7 +78,11 @@ impl<'a> Frame<'a> {
         match self.background {
             Background::PendingReset => self.buffer.reset(),
             Background::PendingRows { first, style } => {
-                self.buffer.fill_outside(first, Rect::default(), style);
+                if self.current == self.area() {
+                    self.buffer.fill_outside(first, Rect::default(), style);
+                } else {
+                    self.buffer_for_rows(self.current);
+                }
             }
             Background::PendingInterior(area, style) => {
                 self.buffer.paint_blanks(area, style, false)
@@ -93,7 +111,7 @@ impl<'a> Frame<'a> {
             return self.buffer_mut();
         };
         let bounds = self.area();
-        let end = area.bottom().min(bounds.bottom());
+        let end = area.bottom().min(self.current.bottom());
         if end > first {
             let rows = Rect::new(bounds.x, first, bounds.width, end - first);
             self.buffer.paint_blanks(rows, style, false);
@@ -103,7 +121,7 @@ impl<'a> Frame<'a> {
     }
 
     fn advance_rows(&mut self, first: u16, style: Style) {
-        self.background = if first == self.area().bottom() {
+        self.background = if first == self.current.bottom() {
             Background::Painted
         } else {
             Background::PendingRows { first, style }
@@ -143,7 +161,7 @@ impl<'a> Frame<'a> {
         debug_assert_eq!(area.intersection(self.area()), area);
         match self.background {
             Background::PendingReset => self.buffer.reset_outside(area),
-            Background::PendingRows { first, style } => {
+            Background::PendingRows { first, style } if self.current == self.area() => {
                 self.buffer.fill_outside(first, area, style)
             }
             _ => {

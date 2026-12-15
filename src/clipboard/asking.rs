@@ -151,7 +151,7 @@ impl AskingClipboard {
     }
 
     fn write(&self, selection: ClipboardSelection, content: ClipboardContent) {
-        self.gate.write_clipboard(selection, content);
+        self.gate.write_clipboard(selection, content, None);
     }
 }
 
@@ -184,6 +184,17 @@ impl ClipboardProvider for AskingClipboard {
             ClipboardSelection::Primary,
             ClipboardOperation::ReadPrimarySelection,
         )
+    }
+
+    fn write_mouse_text(
+        &mut self,
+        selection: ClipboardSelection,
+        text: &str,
+        done: Option<super::service::MouseCopyHandler>,
+    ) -> std::task::Poll<Result<(), ClipboardError>> {
+        self.gate
+            .write_clipboard(selection, ClipboardContent::Text(text.to_owned()), done);
+        std::task::Poll::Pending
     }
 
     fn write_primary_selection_text(&mut self, text: &str) -> Result<(), ClipboardError> {

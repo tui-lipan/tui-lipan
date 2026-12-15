@@ -75,6 +75,8 @@ notifications and URLs. A host answers at once or later, once, from any thread, 
 the app. A reply dropped without an answer says that the host failed. A host decides how long it waits
 for another program, and never waits in the call.
 
+A mouse copy reports its [clipboard result](clipboard.md#confirming-a-mouse-copy) when the host replies.
+
 A paste happens when the clipboard answers, in the widget that asked and only while that has the
 focus. Keys typed meanwhile wait behind it, for five seconds at most. The app is told of the input
 that pasted once, as if the clipboard had answered at once. Only a paste waits: what an app reads

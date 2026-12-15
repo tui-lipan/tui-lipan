@@ -167,6 +167,13 @@ pub(crate) struct RenderState<'a, 'b, 'c> {
 }
 
 impl RenderState<'_, '_, '_> {
+    fn placed_rect(&self, rect: Rect, offset: RenderOffset) -> Rect {
+        let mut rect = offset.apply_to_rect(rect);
+        rect.x = rect.x.saturating_add(self.content.x as i16);
+        rect.y = rect.y.saturating_add(self.content.y as i16);
+        rect
+    }
+
     fn placeholders_painted(&self) -> bool {
         #[cfg(feature = "image")]
         {
@@ -180,15 +187,16 @@ impl RenderState<'_, '_, '_> {
 }
 
 fn build_focus_chain(tree: &NodeTree, focused: Option<NodeId>) -> Vec<NodeId> {
-    let mut focus_chain: Vec<NodeId> = Vec::with_capacity(16);
-    if let Some(mut id) = focused {
-        while tree.is_valid(id) {
-            focus_chain.push(id);
-            let Some(parent) = tree.node(id).parent else {
-                break;
-            };
-            id = parent;
-        }
+    let Some(mut id) = focused else {
+        return Vec::new();
+    };
+    let mut focus_chain = Vec::with_capacity(16);
+    while tree.is_valid(id) {
+        focus_chain.push(id);
+        let Some(parent) = tree.node(id).parent else {
+            break;
+        };
+        id = parent;
     }
     focus_chain
 }
@@ -1144,20 +1152,42 @@ fn render_subtree_skipping(
                 if defer_mouse_region_post {
                     stack.push(RenderStackItem::MouseRegionPost(id, node_clip, node_offset));
                 }
+                if node.children.is_empty() {
+                    continue;
+                }
                 // Animated moves translate an inherited clip but cannot give
                 // an empty one any area. Keep the post-paint work above, and
                 // still visit pending image owners to retire their passes.
-                let clipped_out = child_clip.is_some_and(|clip| clip.is_empty());
                 #[cfg(feature = "image")]
-                let clipped_out = clipped_out && !state.images.has_pending_passes();
-                if clipped_out {
+                let can_cull = !state.images.has_pending_passes();
+                #[cfg(not(feature = "image"))]
+                let can_cull = true;
+                if can_cull && child_clip.is_some_and(|clip| clip.is_empty()) {
                     continue;
                 }
+                // During a partial repaint, avoid stacking and opening a paint
+                // scope for every label in a column. Text is a leaf whose
+                // bounds are final at the parent's offset.
+                let label_clip = child_clip.filter(|clip| {
+                    can_cull
+                        && !state.native_panes
+                        && (clip.h < state.content.height || clip.w < state.content.width)
+                });
                 for &child in node.children.iter().rev() {
                     if tree.is_valid(child)
                         && node.kind.root_portal_content() != Some(child)
                         && node.kind.drag_preview_child() != Some(child)
                     {
+                        if label_clip.is_some_and(|clip| {
+                            let label = tree.node(child);
+                            matches!(label.kind, NodeKind::Text(_))
+                                && state
+                                    .placed_rect(label.rect, node_offset)
+                                    .intersection(&clip)
+                                    .is_empty()
+                        }) {
+                            continue;
+                        }
                         stack.push(RenderStackItem::Node(child, child_clip, node_offset));
                     }
                 }
@@ -1531,12 +1561,7 @@ fn node_own_paint_area(
 ) -> crate::style::Rect {
     let tree = state.ctx.tree;
     let node = tree.node(id);
-    let place = |rect: crate::style::Rect| {
-        let mut rect = offset.apply_to_rect(rect);
-        rect.x = rect.x.saturating_add(state.content.x as i16);
-        rect.y = rect.y.saturating_add(state.content.y as i16);
-        rect
-    };
+    let place = |rect| state.placed_rect(rect, offset);
     let grow = |rect: crate::style::Rect, left: u16, top: u16, right: u16, bottom: u16| {
         crate::style::Rect {
             x: rect.x.saturating_sub(left as i16),
@@ -1565,9 +1590,7 @@ fn render_node(
     clip_rect: Option<crate::style::Rect>,
     offset: RenderOffset,
 ) -> (Option<crate::style::Rect>, bool, bool, bool, bool, bool) {
-    let mut rect = offset.apply_to_rect(node.rect);
-    rect.x = rect.x.saturating_add(state.content.x as i16);
-    rect.y = rect.y.saturating_add(state.content.y as i16);
+    let mut rect = state.placed_rect(node.rect, offset);
 
     // A native pane keeps its backing allocation while the frame border follows the
     // visual size. Use those same bounds for the early visibility check when merged.

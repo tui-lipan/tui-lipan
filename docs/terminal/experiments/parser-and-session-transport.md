@@ -1,13 +1,22 @@
-# vt11 experiment log (Native terminal engine and Rozi)
+# Native parsing and Rozi session transport
+
+In **vt11**, we measured how fast Native processes terminal output and how soon a Rozi
+user can type after reconnecting. The [reattach results](#what-became-faster-when-the-viewport-went-first)
+separate the first visible frame, the first key echo and full history recovery.
+
+- [Native parser and styled history](#native-parser-and-styled-history) covers input, style changes and stored rows.
+- [Rozi transport and captures](#rozi-transport-and-captures) covers startup, snapshots and reconnects.
+- [Independent qualification](#independent-qualification) records regressions and fixes in the combined build.
+- [Index by verdict](#index-by-verdict) lists what was adopted, rejected or left open.
+
+[Browse experiments by topic](../README.md)
 
 > Evidence paths such as `claude/runs/...`, `agy/raw/...` or `qual/REPORT.md` refer to the local
 > `vt11-results/` archive kept outside the repository. PR numbers refer to tui-lipan unless marked
 > `rozi#`.
 
-Everything tried during the vt11 performance investigation (2026-12-14/15), including rejected ideas,
-so it is not repeated. Baseline: tui-lipan 58d2d985 (#674), Rozi #572. Full entries, with numbers, the
-reason and a "Revisit if" condition for each, are in the two sections below. The final verified numbers
-are in qual/REPORT.md (independent qualification) and in each PR body.
+The December 14–15, 2026 investigation used tui-lipan `58d2d985` (#674) and Rozi #572 as
+the baseline. The independent report in `qual/REPORT.md` and the PRs record the final results.
 
 ## Conclusions to remember
 
@@ -138,9 +147,9 @@ are in qual/REPORT.md (independent qualification) and in each PR body.
 
 ---
 
-# Part A: engine (tui-lipan Native), written by claude
+## Native parser and styled history
 
-# vt11 experiment log: claude (pane 7, workstream A: Native ingestion and engine internals)
+Part A was written by Claude (pane 7, workstream A).
 
 Base for every comparison: tui-lipan 58d2d985 (`vt10/qualification`, #674), labelled `base`/`b0`.
 Unless an entry says otherwise, timed runs held `vt11-results/bench.lock` on CPU 4 (`flock … taskset -c 4`),
@@ -771,9 +780,9 @@ bisected to #681. Base `life-b0`, current head `life-n4g` (2b35399). All variant
 
 ---
 
-# Part B: Rozi transport, reattach and captures, written by agy
+## Rozi transport and captures
 
-# vt11 Experiment Log — agy (Workstream B)
+Part B was written by agy (workstream B).
 
 Complete log of every experiment, prototype, variant, measurement method, review-driven fix, and cross-review performed in vt11 (Phases 1, 1b, 2, and final qualification fix pass). Unless noted, timed benchmarks ran under `flock vt11-results/bench.lock taskset -c 6` with interleaved rotations.
 
@@ -850,7 +859,7 @@ Complete log of every experiment, prototype, variant, measurement method, review
 
 ---
 
-## Control Captures & Memory Growth
+## Control captures and memory growth
 
 ### 8. Streaming zero-clone `capture-pane` JSON over 128 KiB `BufWriter` (v1)
 - Idea: Move owned capture text directly into `serde_json::Value::String` (`ok_pane_capture`/`ok_ui_capture`), measure headless frame length with `CountingWriter`, and stream JSON via `serde_json::to_writer` over a 128 KiB `BufWriter`.
@@ -1101,9 +1110,10 @@ Complete log of every experiment, prototype, variant, measurement method, review
 
 ---
 
-# Part C: independent qualification findings
+## Independent qualification
 
-See qual/REPORT.md. New defects found there and their fate:
+Part C summarizes the findings from `qual/REPORT.md`.
+
 - #579 Han over slow links 0.80x: fixed with the per-pane TLVH size choice and ack-paced remote history
   (214b1dce).
 - #681 short:64 +34%: fixed with a 256-byte read gate (1b4fcf6).

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::render_service::{DrawMode, HostScreen, RENDER_STABILITY_MAX_PASSES, Screen as _};
-use super::{ActiveDrag, AppRunner, DirtyTracker};
+use super::{ActiveDrag, AppRunner, DirtyLevel, DirtyTracker};
 use crate::Result;
 use crate::app::focus_service;
 use crate::app::input::focus::{self, FocusDirection};
@@ -17,7 +17,6 @@ impl<C: Component> AppRunner<C> {
     /// Start the app laid out at `bounds`.
     pub(crate) fn start_off_screen(&mut self, bounds: Rect) {
         self.core.set_viewport(bounds);
-        self.last_bounds = bounds;
         self.core.init();
         self.sync_runtime_config_after_init();
         self.take_up_copy_feedback(&mut DirtyTracker::default());
@@ -26,6 +25,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Lay out and resolve focus for one off-screen frame.
     pub(crate) fn lay_out(&mut self, bounds: Rect) {
+        self.last_bounds = bounds;
         #[cfg(feature = "terminal-core")]
         let _ = self.refresh_live_terminals_detailed();
         #[cfg(feature = "devtools")]
@@ -47,6 +47,33 @@ impl<C: Component> AppRunner<C> {
                 break;
             }
         }
+        self.clear_dirty_scopes();
+    }
+
+    /// TestBackend captures repaint the entire realized tree on demand, so
+    /// it needs current live snapshots but has no retained damage to preserve.
+    pub(crate) fn refresh_after_key(&mut self, level: DirtyLevel) -> Result<()> {
+        let bounds = self.core.viewport();
+        if level == DirtyLevel::Full || bounds != self.last_bounds {
+            self.lay_out(bounds);
+            return Ok(());
+        }
+        #[cfg(feature = "terminal-core")]
+        let _ = self.refresh_live_terminals_detailed();
+        if level == DirtyLevel::LayoutOnly {
+            if !self.reconcile_scoped_layout(bounds)? {
+                self.lay_out(bounds);
+                return Ok(());
+            }
+            self.settle_after_reconcile();
+            if self.core.views_read_stale_focus() {
+                self.lay_out(bounds);
+                return Ok(());
+            }
+        }
+        self.core.tree.refresh_live_texts();
+        self.apply_pending_title_request();
+        Ok(())
     }
 
     /// Run everything that is queued, and what that queues. Returns whether there is something new
@@ -68,6 +95,7 @@ impl<C: Component> AppRunner<C> {
         self.take_up_copy_feedback(&mut dirty);
         Ok(dirty.is_dirty()
             | self.core.take_full_repaint_request()
+            | self.apply_pending_title_request()
             | self.core.ctx.env().focus_request.borrow().is_some()
             // A requested snapshot is taken of a frame.
             | !self.core.ctx.env().pending_ui_snapshot.borrow().is_empty())

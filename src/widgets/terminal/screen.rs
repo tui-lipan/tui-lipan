@@ -2794,12 +2794,22 @@ impl TerminalScreen {
                 if !was_alt {
                     return Ok(());
                 }
-                // The primary replay just restored the application's modes.
-                // Repainting soft wraps needs DECAWM until write_modes below.
-                writer.write_all(b"\x1b[?1049h\x1b[?7h")?;
-                self.semantic.pointer.write_stack(writer, true)?;
                 let replay = self.replay_context();
                 with_engine!(&self.engine, engine => {
+                    // DECSET 1049 would overwrite the primary saved cursor
+                    // that write_primary_replay installed. Mode 47 keeps it,
+                    // and a following 1049 then saves only the alternate
+                    // cursor. Receivers without mode 47, such as Alacritty,
+                    // still switch screens on 1049.
+                    let keeps_saved = engine.replay_state().is_some_and(|s| s.alt_keeps_saved);
+                    if keeps_saved {
+                        writer.write_all(b"\x1b[?47h")?;
+                    }
+                    writer.write_all(b"\x1b[?1049h")?;
+                    // The primary replay just restored the application's modes.
+                    // Repainting soft wraps needs DECAWM until write_modes below.
+                    writer.write_all(b"\x1b[?7h")?;
+                    replay.pointer.write_stack(writer, true)?;
                     replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
                     replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
                     write_modes(engine, writer)

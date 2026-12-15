@@ -921,18 +921,31 @@ impl Component for ManualSpinnerSmoke {
 impl Component for PaintOnlyMessageProbe {
     type Message = PaintOnlyMessage;
     type Properties = ();
-    type State = ();
+    type State = crate::TextSource;
 
-    fn create_state(&self, _props: &Self::Properties) -> Self::State {}
-
-    fn update(&mut self, msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
-        match msg {
-            PaintOnlyMessage::Tick => Update::paint(),
-        }
+    fn create_state(&self, _: &()) -> Self::State {
+        crate::TextSource::new([crate::Span::new("paint-probe")])
     }
 
-    fn view(&self, _ctx: &Context<Self>) -> crate::core::element::Element {
-        Text::new("paint-probe").into()
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> crate::KeyUpdate {
+        #[cfg(feature = "terminal-core")]
+        if key.code == KeyCode::Char('t') {
+            ctx.state.set([crate::Span::new("live")]);
+            return crate::KeyUpdate::handled(Update::terminal_paint());
+        }
+        if key.code == KeyCode::Char('p') {
+            return crate::KeyUpdate::handled(self.update(PaintOnlyMessage::Tick, ctx));
+        }
+        crate::KeyUpdate::unhandled(Update::none())
+    }
+
+    fn update(&mut self, PaintOnlyMessage::Tick: Self::Message, ctx: &mut Context<Self>) -> Update {
+        ctx.state.set([crate::Span::new("tick")]);
+        Update::paint()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        Text::from_source(ctx.state.clone()).into()
     }
 }
 
@@ -6264,6 +6277,21 @@ impl Component for DirtyScopeProbe {
         }
     }
 
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> crate::KeyUpdate {
+        use crate::KeyUpdate;
+        match (self.name, key.code) {
+            ("leaf", KeyCode::Char('n')) => KeyUpdate::handled(Update::none()),
+            ("leaf", KeyCode::Char('t')) => {
+                ctx.toast().push(crate::Toast::new("notice"));
+                KeyUpdate::handled(Update::none())
+            }
+            ("leaf", KeyCode::Char('l')) => KeyUpdate::handled(self.update((), ctx)),
+            ("leaf", KeyCode::Char('a' | 'u')) => KeyUpdate::unhandled(self.update((), ctx)),
+            ("ancestor", KeyCode::Char('a')) => KeyUpdate::handled(self.update((), ctx)),
+            _ => KeyUpdate::unhandled(Update::none()),
+        }
+    }
+
     fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
         ctx.state += 1;
         Update::render()
@@ -6330,6 +6358,76 @@ fn assert_dirty_scope_frame(runner: &mut AppRunner<DirtyScopeProbe>) {
     );
     assert_eq!(text_under_key(runner, "leaf"), "1");
     assert_eq!(text_under_key(runner, "sibling"), "1");
+}
+
+#[test]
+fn bubbling_key_updates_refresh_their_scopes_independently_of_consumption() {
+    let mut runner = dirty_scope_runner(false);
+    for (ch, consumed, scope) in [
+        ('l', true, "leaf"),
+        ('u', false, "leaf"),
+        ('a', true, "ancestor"),
+    ] {
+        let mut dirty = DirtyTracker::default();
+        assert_eq!(
+            runner.press_key(key(KeyCode::Char(ch)), &mut dirty).handled,
+            consumed
+        );
+        assert_eq!(dirty.level(), DirtyLevel::LayoutOnly);
+        let expected = probe_scope(&runner, scope);
+        assert_eq!(
+            render_layout_only_frame(&mut runner, DIRTY_SCOPE_VIEWPORT),
+            [expected]
+        );
+    }
+    assert_eq!(text_under_key(&runner, "leaf"), "3");
+    let views = runner.core.component.views.borrow();
+    assert!(views.contains(&("ancestor", 1)));
+    assert!(
+        !views
+            .iter()
+            .any(|(name, _)| matches!(*name, "root" | "sibling"))
+    );
+}
+
+#[test]
+fn test_backend_keys_refresh_only_the_changed_component() {
+    let views = Rc::default();
+    let mut root = DirtyScopeProbe::new("root", &views);
+    root.children.push(DirtyScopeProbe::new("leaf", &views));
+    let mut backend = crate::TestBackend::new(root);
+    views.borrow_mut().clear();
+    assert!(backend.send_key(key(KeyCode::Char('n'))).unwrap());
+    assert!(views.borrow().is_empty());
+    assert!(!backend.send_key(key(KeyCode::Char('u'))).unwrap());
+    assert_eq!(views.borrow().as_slice(), [("leaf", 1)]);
+    assert_eq!(text_under_key(&backend.runner, "leaf"), "1");
+
+    // A component can change overlays independently of its own view.
+    assert!(backend.send_key(key(KeyCode::Char('t'))).unwrap());
+    assert!(!backend.runner.core.tree.overlay_roots().is_empty());
+}
+
+#[test]
+fn replaying_a_consumed_prefix_keeps_its_update_but_does_not_consume_the_next_key() {
+    let views = Rc::default();
+    let mut root = DirtyScopeProbe::new("root", &views);
+    root.children.push(DirtyScopeProbe::new("leaf", &views));
+    let app = App::new()
+        .key_dispatch_policy(crate::KeyDispatchPolicy::AppCommandsFirst)
+        .chord_mismatch_policy(crate::ChordMismatchPolicy::ForwardPrefixAndCurrent);
+    let mut backend = crate::TestBackend::new_with_app(app, root, ());
+    backend.runner.core.ctx.command_registry().register(
+        crate::CommandEntry::builder("example")
+            .shortcut(crate::KeyBinding::from_str("ctrl-l d").unwrap())
+            .handler(Callback::new(|_| {}))
+            .build(),
+    );
+    assert!(backend.send_key(ctrl_char('l')).unwrap());
+    assert_eq!(text_under_key(&backend.runner, "leaf"), "0");
+    assert!(!backend.send_key(key(KeyCode::Char('u'))).unwrap());
+    assert_eq!(text_under_key(&backend.runner, "leaf"), "2");
+    assert!(!backend.runner.core.ctx.command_chord_pending());
 }
 
 #[test]
@@ -7830,6 +7928,25 @@ fn stationary_document_drag_autoscroll_ticks_without_mouse_motion() {
     assert_eq!(dirty.level(), DirtyLevel::LayoutOnly);
     assert!(until_due.is_some());
     assert!(until_due <= Some(runner.stationary_drag_autoscroll_interval()));
+}
+
+#[test]
+fn bubbling_keys_preserve_paint_levels_and_live_text() {
+    let mut runner = AppRunner::new(App::new().mouse(false), PaintOnlyMessageProbe, ());
+    init_runner(&mut runner, PaintOnlyMessageProbe, DIRTY_SCOPE_VIEWPORT);
+    let mut backend = crate::TestBackend::new(PaintOnlyMessageProbe);
+    for (ch, level, title) in [
+        ('p', DirtyLevel::PaintOnly, "tick"),
+        #[cfg(feature = "terminal-core")]
+        ('t', DirtyLevel::TerminalPaintOnly, "live"),
+    ] {
+        let mut dirty = DirtyTracker::default();
+        let event = key(KeyCode::Char(ch));
+        assert!(runner.press_key(event, &mut dirty).handled);
+        assert_eq!(dirty.level(), level);
+        assert!(backend.send_key(event).unwrap());
+        assert!(backend.capture_frame().plain_text().starts_with(title));
+    }
 }
 
 #[test]
@@ -15089,6 +15206,19 @@ fn rainbow_wave() -> crate::style::VisualEffect {
     }
 }
 
+// Production selects a controlled clock when TUI_LIPAN_RECORD is set.
+// A realtime clock also counts setup time before the first synthetic tick.
+fn recording_runner<C: Component<Properties = ()>>(component: C) -> AppRunner<C> {
+    AppRunner::with_clock(
+        App::new(),
+        component,
+        (),
+        crate::automation::ClockMode::Controlled,
+        #[cfg(feature = "devtools")]
+        None,
+    )
+}
+
 /// Record `total` of `effect` in headless frames of `step`, returning the runner and the first
 /// captured frame.
 fn record_effect_scope(
@@ -15102,7 +15232,7 @@ fn record_effect_scope(
         w: 20,
         h: 2,
     };
-    let mut runner = AppRunner::new(App::new(), RunnerEffectScope(effect), ());
+    let mut runner = recording_runner(RunnerEffectScope(effect));
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
@@ -15191,7 +15321,7 @@ fn headless_recording_steps_a_newly_due_effect_before_advancing() {
         h: 2,
     };
     let show = Rc::new(Cell::new(false));
-    let mut runner = AppRunner::new(App::new(), RunnerLateEffectScope { show: show.clone() }, ());
+    let mut runner = recording_runner(RunnerLateEffectScope { show: show.clone() });
     runner.core.ctx.set_viewport(bounds);
     runner.last_bounds = bounds;
     runner.core.init();
