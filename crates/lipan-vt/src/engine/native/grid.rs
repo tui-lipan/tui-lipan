@@ -53,9 +53,31 @@ struct Cached {
     text: String,
     runs: Vec<Run>,
     used: usize,
-    // A long styled run on a blank line can go straight to history. Until
+    // An ASCII run on a blank line can go straight to history. Until
     // somebody reads or edits it, the backing cells remain blank.
     deferred: Option<OnceCell<Vec<Cell>>>,
+}
+
+impl Cached {
+    fn materialize(&mut self, cells: &mut Vec<Cell>) {
+        let Some(view) = self.deferred.take() else {
+            return;
+        };
+        if let Some(view) = view.into_inner() {
+            *cells = view;
+        } else {
+            // The recycled backing cells are still blank.
+            for (cell, b) in cells.iter_mut().zip(self.text.bytes()) {
+                cell.c = char::from(b);
+            }
+            for run in &self.runs {
+                for cell in &mut cells[usize::from(run.start)..usize::from(run.end)] {
+                    cell.flags = run.flags;
+                    cell.style.clone_from(&run.style);
+                }
+            }
+        }
+    }
 }
 
 impl Line {
@@ -77,12 +99,8 @@ impl Line {
     }
 
     fn edit(&mut self) -> &mut Vec<Cell> {
-        if let Some(record) = &mut self.cached
-            && let Some(view) = record.deferred.take()
-        {
-            self.cells = view
-                .into_inner()
-                .unwrap_or_else(|| ascii_cells(&record.text, &record.runs, self.cells.len()));
+        if let Some(record) = &mut self.cached {
+            record.materialize(&mut self.cells);
         }
         self.cached = None;
         &mut self.cells
@@ -99,7 +117,9 @@ impl Line {
         if let Some(record) = &mut self.cached
             && *blank == Cell::default()
         {
-            if record.runs.is_empty() {
+            if record.deferred.take().is_some() {
+                record.runs.clear();
+            } else if record.runs.is_empty() {
                 if record.text.len() == record.used {
                     for cell in &mut self.cells[..record.used] {
                         cell.c = ' ';
@@ -110,8 +130,6 @@ impl Line {
                         cell.flags = 0;
                     }
                 }
-            } else if record.deferred.take().is_some() {
-                record.runs.clear();
             } else {
                 let mut pos = 0;
                 for run in record.runs.drain(..) {
@@ -178,12 +196,13 @@ impl Line {
             }
             text.replace_range(x..end, new);
         }
+        // Runs at the left margin often scroll out without a read or edit.
+        // Keep short labels elsewhere in the existing cell buffer.
+        let min_span = if x == 0 { 8 } else { 24 };
+        if *used == 0 && bytes.len() >= min_span {
+            *deferred = Some(OnceCell::new());
+        }
         if styled {
-            // Reserve deferred expansion for spans covering much of the
-            // line. Editing a short label should never allocate a full row.
-            if *used == 0 && pen.style.is_some() && bytes.len() >= (self.cells.len() / 2).max(24) {
-                *deferred = Some(OnceCell::new());
-            }
             if let Some(last) = runs.last_mut()
                 && usize::from(last.end) == x
                 && last.flags == pen.flags
@@ -1010,6 +1029,7 @@ impl Grid {
         self.live[y].erase(blank);
     }
 
+    #[inline]
     pub(super) fn print_cached(&mut self, y: usize, x: usize, bytes: &[u8], pen: &Cell) -> bool {
         debug_assert!(bytes.is_ascii());
         self.live[y].print_cached(x, bytes, pen)

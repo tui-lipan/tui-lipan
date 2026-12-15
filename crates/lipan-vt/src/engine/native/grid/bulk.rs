@@ -1,5 +1,5 @@
 //! Printable CRLF records that scroll out during one read never need a
-//! live row. Only the visible suffix has to expand into editable cells.
+//! live row. Visible ASCII records expand into cells on demand.
 use super::super::{ModeFlags, State, independent};
 use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, decode_text, reflow};
 use std::ops::Range;
@@ -678,51 +678,30 @@ impl State {
         let live = batch[split..].iter().enumerate().flat_map(|(i, row)| {
             std::iter::repeat_n(row, row.count() - if i == 0 { partial } else { 0 })
         });
-        let mut styles = Vec::new();
         for (y, saved) in (self.bottom - 1 - visible..).zip(live) {
             let row = &mut grid.live[y];
+            let cached = row.cached.get_or_insert_default();
+            cached.text.clear();
+            cached.runs.clear();
             let (text, wrapped) = match saved {
                 Row::Ascii(text, wrapped) => (*text, *wrapped),
                 Row::Styled(span) | Row::Again(span, _) => {
-                    let text = &scratch[span.text()];
-                    runs.fill(span.runs(), &mut styles);
-                    for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
-                        cell.c = char::from(b);
-                    }
-                    for run in &styles {
-                        for cell in &mut row.cells[usize::from(run.start)..usize::from(run.end)] {
-                            cell.flags = run.flags;
-                            cell.style.clone_from(&run.style);
-                        }
-                    }
-                    let cached = row.cached.get_or_insert_default();
-                    cached.used = text.len();
-                    cached.text.clear();
-                    cached.text.push_str(text);
-                    cached.runs.clear();
-                    cached.runs.append(&mut styles);
-                    row.wrapped = false;
-                    continue;
+                    runs.fill(span.runs(), &mut cached.runs);
+                    (&scratch[span.text()], false)
                 }
                 Row::Encoded(range, used) => {
-                    // The live suffix often scrolls out on the very next read.
-                    // Keep the encoding so scrolling can skip cell comparisons.
                     let text = &scratch[range.clone()];
-                    let cached = row.cached.get_or_insert_default();
                     cached.used = usize::from(*used);
-                    cached.text.clear();
                     cached.text.push_str(text);
                     decode_text(text, &mut row.cells);
                     continue;
                 }
             };
-            let cached = row.cached.get_or_insert_default();
+            // These rows often scroll out on the next read. Keep only the
+            // archive-ready record until a reader or edit requests cells.
             cached.used = text.len();
-            cached.text.clear();
             cached.text.push_str(text);
-            for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
-                cell.c = char::from(b);
-            }
+            cached.deferred = Some(Default::default());
             row.wrapped = wrapped;
         }
     }
@@ -748,6 +727,8 @@ impl Grid {
             return None;
         }
         let end = self.x + text.chars().count();
+        // A narrow non-ASCII suffix makes the ASCII-only view invalid.
+        cached.materialize(&mut line.cells);
         let cells = line.cells.get_mut(self.x..end)?;
         for (cell, c) in cells.iter_mut().zip(text.chars()) {
             cell.c = c;
@@ -917,6 +898,10 @@ impl Saved {
             || !base.has_runs(runs)
         {
             return None;
+        }
+        // An identical row can skip the search for individual edits.
+        if base.text == text {
+            return Some(self.patched(NO_EDITS, wrapped));
         }
         let mut edits = NO_EDITS;
         let (old, new) = (base.text.as_bytes(), text.as_bytes());

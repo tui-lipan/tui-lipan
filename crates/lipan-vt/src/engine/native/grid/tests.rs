@@ -632,3 +632,30 @@ fn colored_row_edits_and_reflow_agree_before_and_after_a_read() {
         }
     }
 }
+
+#[test]
+fn ascii_rows_survive_unicode_appends_and_reflow_with_or_without_a_read() {
+    use crate::Terminal;
+
+    let first = "a plain line wider than forty columns that wraps";
+    let prefix = "a second line with ";
+    let tail = "déjà vu in Zürich";
+    // End the batch with a soft wrap followed by a partial ASCII line.
+    let old = "old record\r\nother record\r\n".repeat(25);
+    let batch = format!("{old}{first}\r\n{prefix}");
+    for read_first in [false, true] {
+        let mut term = Terminal::new(4, 40, 4);
+        term.feed(batch.as_bytes());
+        if read_first {
+            assert!(term.text().ends_with(prefix.trim_end()));
+        }
+        term.feed(tail.as_bytes());
+        term.resize(4, 80);
+        assert!(term.text().ends_with(&format!("{first}\n{prefix}{tail}")));
+        term.feed(b"\r\n1\r\n2\r\n3\r\n4");
+        assert!(
+            term.text()
+                .ends_with(&format!("{first}\n{prefix}{tail}\n1\n2\n3\n4"))
+        );
+    }
+}
