@@ -451,8 +451,10 @@ fn changed_bytes(old: &[u8], new: &[u8]) -> Range<usize> {
         return 0..0;
     }
     let first = old
-        .chunks_exact(16)
-        .zip(new.chunks_exact(16))
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .zip(new.as_chunks::<16>().0)
         .take_while(|(a, b)| a == b)
         .count()
         * 16;
