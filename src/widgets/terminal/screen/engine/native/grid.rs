@@ -233,6 +233,19 @@ fn used_columns(cells: &[Cell]) -> usize {
 const CONTINUATION: char = '\0';
 
 impl<'a> super::TextCache<'a> {
+    // A nonempty text identifies its record, and with it the runs.
+    fn plain_runs(&mut self, text: &'a str, runs: &[Run]) -> bool {
+        if let Some((seen, plain)) = self.plain
+            && !text.is_empty()
+            && std::ptr::eq(seen, text)
+        {
+            return plain;
+        }
+        let plain = !runs.iter().any(Run::changes_text);
+        self.plain = Some((text, plain));
+        plain
+    }
+
     fn push_patch(&mut self, base: &'a str, edits: &Edits, out: &mut String) -> bool {
         if self.base.is_none_or(|old| !std::ptr::eq(old, base)) {
             self.base = Some(base);
@@ -598,8 +611,9 @@ impl Grid {
             }
             return true;
         }
-        // In ASCII records column offsets are byte offsets.
-        if record.runs.iter().any(Run::changes_text) {
+        // In ASCII records column offsets are byte offsets. Patches of one
+        // base share its runs, so check them once per base.
+        if !cache.plain_runs(&record.text, &record.runs) {
             return false;
         }
         let start = out.len();

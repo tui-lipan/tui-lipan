@@ -13,6 +13,81 @@ use unicode_width::UnicodeWidthChar;
 enum Row<'a> {
     Ascii(&'a str, bool),
     Encoded(Range<usize>, u16),
+    Styled(Span),
+    // Copies of a non-empty styled record identical to the row before them.
+    Again(Span, u32),
+}
+
+impl Row<'_> {
+    fn count(&self) -> usize {
+        match self {
+            Row::Again(_, n) => *n as usize,
+            _ => 1,
+        }
+    }
+}
+
+// Printable ASCII text and its style runs, both scratch ranges. Narrow
+// offsets keep a row of a large plain batch as small as the others.
+#[derive(Clone, Copy)]
+struct Span {
+    text: (u32, u32),
+    runs: (u32, u32),
+}
+
+impl Span {
+    fn new(text: Range<usize>, runs: Range<usize>) -> Self {
+        let narrow = |r: Range<usize>| (r.start as u32, r.end as u32);
+        Self {
+            text: narrow(text),
+            runs: narrow(runs),
+        }
+    }
+
+    fn text(self) -> Range<usize> {
+        self.text.0 as usize..self.text.1 as usize
+    }
+
+    fn runs(self) -> Range<usize> {
+        self.runs.0 as usize..self.runs.1 as usize
+    }
+}
+
+// The previous styled record: its bytes, start pen, rows and end pen.
+type Previous<'a> = (&'a [u8], u16, Span, u16);
+
+// A style run whose pen is an id in the state's pen table.
+#[derive(Clone, Copy)]
+pub(super) struct IdRun {
+    start: u16,
+    end: u16,
+    pen: u16,
+}
+
+// The style runs of a batch. Rows take theirs from the pen table one
+// row at a time, so a batch never holds a style per run.
+#[derive(Clone, Copy, Default)]
+pub(super) struct BatchRuns<'a> {
+    ids: &'a [IdRun],
+    pens: Option<&'a super::super::pens::Pens>,
+}
+
+impl BatchRuns<'_> {
+    fn fill(&self, range: Range<usize>, out: &mut Vec<Run>) {
+        out.clear();
+        let Some(pens) = self.pens else {
+            return;
+        };
+        out.extend(self.ids[range].iter().map(|r| {
+            let pen = pens.pen(r.pen);
+            Run {
+                start: r.start,
+                end: r.end,
+                flags: pen.flags,
+                style: pen.style.clone(),
+            }
+        }));
+    }
 }
 
 // The input is already valid UTF-8. Besides printable ASCII and
@@ -94,6 +169,28 @@ fn styled_columns(mut bytes: &[u8]) -> Option<usize> {
     Some(cols)
 }
 
+// The number of whole copies of a nonempty record at the start of rest.
+// Past the first, the input repeats if it equals itself one record
+// earlier, so compare long blocks instead of one record at a time.
+fn copies(record: &[u8], rest: &[u8]) -> usize {
+    let n = record.len();
+    if !rest.starts_with(record) {
+        return 0;
+    }
+    let (mut good, mut block) = (n, n);
+    while good < rest.len() {
+        let end = (good + block).min(rest.len());
+        let (new, old) = (&rest[good..end], &rest[good - n..end - n]);
+        if new != old {
+            good += new.iter().zip(old).take_while(|(a, b)| a == b).count();
+            break;
+        }
+        good = end;
+        block = (block * 2).min(1 << 16);
+    }
+    good / n
+}
+
 impl State {
     // At CRLF on a freshly scrolled line. Repeated, self-contained styled
     // records end with the same cursor, REP operand and pen as the first.
@@ -118,10 +215,7 @@ impl State {
         {
             return rest;
         }
-        let count = rest
-            .chunks_exact(record.len())
-            .take_while(|&r| r == record)
-            .count();
+        let count = copies(record, rest);
         let visible = count.min(grid.rows - 1);
         self.scroll(0, self.bottom, visible, true);
         let grid = &mut self.screen.grid;
@@ -226,7 +320,7 @@ impl State {
                         break;
                     }
                     if batch.len() == batch_size {
-                        self.append_lines(&batch, &scratch);
+                        self.append_lines(&batch, &scratch, &[], false);
                         batch.clear();
                         scratch.clear();
                     }
@@ -239,7 +333,7 @@ impl State {
                 batch.push(row);
             }
             if batch.len() == batch_size {
-                self.append_lines(&batch, &scratch);
+                self.append_lines(&batch, &scratch, &[], false);
                 batch.clear();
                 scratch.clear();
             }
@@ -247,23 +341,307 @@ impl State {
             consumed = end + 1;
         }
         if !batch.is_empty() {
-            self.append_lines(&batch, &scratch);
+            self.append_lines(&batch, &scratch, &[], false);
         }
         consumed
     }
 
-    fn append_lines(&mut self, batch: &[Row<'_>], scratch: &str) {
+    /// At CRLF on a freshly scrolled blank bottom row, consume complete
+    /// records of printable ASCII and plain SGR that fit one row. Rows that
+    /// scroll out within this read go straight to history; only the visible
+    /// suffix becomes live cells. Returns the bytes consumed. The cheap
+    /// rejections stay inline; the batch itself is kept out of line, where
+    /// it does not slow the per-record loop of `ingest_runs`.
+    #[inline]
+    pub(in super::super) fn ingest_styled(&mut self, bytes: &[u8]) -> usize {
+        // Most rejections are Unicode records. Test the next one word-wise first.
+        if memchr::memchr(b'\n', bytes).is_none_or(|end| !bytes[..end].is_ascii()) {
+            return 0;
+        }
+        let g = &self.screen.grid;
+        let pad = super::CellAttrs::LEADING_WIDE_CHAR_SPACER.bits();
+        if self.insert
+            || self.top != 0
+            || self.bottom != g.rows
+            || self.flags.contains(ModeFlags::ALT_SCREEN)
+            || !self.flags.contains(ModeFlags::LINE_WRAP)
+            || self.screen.charsets[self.screen.charset]
+            || g.rows < 2
+            || g.x != 0
+            || g.pending_wrap
+            || g.y + 1 != g.rows
+            || g.live[g.y]
+                .cached
+                .as_ref()
+                .is_none_or(|c| c.used != 0 || !c.text.is_empty() || !c.runs.is_empty())
+            || g.live[g.y - 1].cells[g.cols - 1].flags & pad != 0
+            || !self.pen_scrolls_blank()
+        {
+            return 0;
+        }
+        self.styled_batch(bytes)
+    }
+
+    #[inline(never)]
+    fn styled_batch(&mut self, bytes: &[u8]) -> usize {
+        let cols = self.screen.grid.cols;
+        let batch_size = (65536 / cols).min(512);
+        self.pens.trim();
+        let Some(mut pen) = self.pens.id(&self.screen.pen) else {
+            return 0;
+        };
+        let mut consumed = 0;
+        let mut batch = Vec::new();
+        let mut scratch = Vec::new();
+        let mut runs: Vec<IdRun> = Vec::new();
+        // The previous record, the pen it started from, its row and end pen.
+        let mut previous: Option<Previous<'_>> = None;
+        // Scratch holds only printable ASCII. Cache hits do not update the
+        // screen's pen, and scrolling in blank rows reads it.
+        let flush =
+            |state: &mut Self, pen: u16, batch: &[Row<'_>], scratch: &[u8], runs: &[IdRun]| {
+                state.screen.pen.clone_from(state.pens.pen(pen));
+                let text = str::from_utf8(scratch).expect("printable ASCII");
+                state.append_lines(batch, text, runs, true);
+                // Nothing holds an id now but the current pen. Bound the
+                // table within one large read, not only between reads.
+                if state.pens.trim() {
+                    return state
+                        .pens
+                        .id(&state.screen.pen)
+                        .expect("an empty pen table has room");
+                }
+                pen
+            };
+        // Search from the last record consumed: runs of copies skip ahead.
+        while let Some(end) = memchr::memchr(b'\n', &bytes[consumed..]).map(|i| consumed + i) {
+            let Some(line) = bytes[consumed..end].strip_suffix(b"\r") else {
+                break;
+            };
+            if let Some((raw, from, span, to)) = previous
+                && raw == line
+                && from == pen
+            {
+                // Count the whole run of copies at once, as repeat_styled does.
+                let record = &bytes[consumed..=end];
+                let mut more = if from == to {
+                    copies(record, &bytes[end + 1..]).min(u32::MAX as usize - 1)
+                } else {
+                    0
+                };
+                if span.text().is_empty() {
+                    // Blank rows are cheap to archive, but keep them in the batch.
+                    more = more.min(batch_size - 1 - batch.len());
+                    for _ in 0..=more {
+                        batch.push(Row::Styled(span));
+                    }
+                } else {
+                    batch.push(Row::Again(span, 1 + more as u32));
+                }
+                pen = to;
+                consumed = end + 1 + more * record.len();
+                if batch.len() == batch_size {
+                    pen = flush(self, pen, &batch, &scratch, &runs);
+                    batch.clear();
+                    scratch.clear();
+                    runs.clear();
+                    previous = None;
+                }
+                continue;
+            } else {
+                let start = pen;
+                let (t0, r0) = (scratch.len(), runs.len());
+                match self.styled_line(line, cols, &mut scratch, &mut runs, &mut pen) {
+                    Some(last) => {
+                        if let Some(b) = last {
+                            self.last = Some(char::from(b));
+                        }
+                    }
+                    None => {
+                        scratch.truncate(t0);
+                        runs.truncate(r0);
+                        pen = start;
+                        break;
+                    }
+                }
+                let span = Span::new(t0..scratch.len(), r0..runs.len());
+                batch.push(Row::Styled(span));
+                previous = Some((line, start, span, pen));
+            }
+            consumed = end + 1;
+            if batch.len() == batch_size {
+                pen = flush(self, pen, &batch, &scratch, &runs);
+                batch.clear();
+                scratch.clear();
+                runs.clear();
+                previous = None;
+            }
+        }
+        if !batch.is_empty() {
+            pen = flush(self, pen, &batch, &scratch, &runs);
+        }
+        self.screen.pen.clone_from(self.pens.pen(pen));
+        // An idle pane keeps no more pens than the next batch would.
+        self.pens.release();
+        consumed
+    }
+
+    /// Apply one plain SGR to an interned pen. A miss materializes the pen
+    /// and dispatches exactly as `apply_sgr` would. None if the table is full.
+    #[inline]
+    fn sgr_id(&mut self, from: u16, params: &[u8], key: Option<u64>) -> Option<u16> {
+        if let Some(key) = key
+            && let Some(to) = self.pens.get(from, key)
+        {
+            self.dcs.cancel_pending();
+            return Some(to);
+        }
+        self.screen.pen.clone_from(self.pens.pen(from));
+        self.apply_sgr(params);
+        let to = self.pens.id(&self.screen.pen)?;
+        let linked = |c: &super::Cell| c.style.as_ref().is_some_and(|s| s.link.is_some());
+        if let Some(key) = key
+            && !linked(self.pens.pen(from))
+            && !linked(&self.screen.pen)
+        {
+            self.pens.put(from, key, to);
+        }
+        Some(to)
+    }
+
+    // Parse one record as print_ascii and SGR dispatch would build it on a
+    // blank cached row. Returns the last printed byte, or None when the
+    // record needs the editing path (the caller restores the pen).
+    fn styled_line(
+        &mut self,
+        mut line: &[u8],
+        cols: usize,
+        scratch: &mut Vec<u8>,
+        runs: &mut Vec<IdRun>,
+        pen: &mut u16,
+    ) -> Option<Option<u8>> {
+        let base = scratch.len();
+        let first = runs.len();
+        let mut last = None;
+        loop {
+            // Validate and find the next escape in one pass. Segments
+            // between SGRs are short, so a scalar loop beats a SIMD call.
+            let n = line
+                .iter()
+                .position(|b| !(32..127).contains(b))
+                .unwrap_or(line.len());
+            if n > 0 {
+                let x = scratch.len() - base;
+                let end = x + n;
+                if end > cols {
+                    return None;
+                }
+                if n <= 8 {
+                    // Avoid a memcpy call for the one-cell runs of per-cell styling.
+                    for &b in &line[..n] {
+                        scratch.push(b);
+                    }
+                } else {
+                    scratch.extend_from_slice(&line[..n]);
+                }
+                if *pen != 0 {
+                    if let Some(prev) = runs[first..].last_mut()
+                        && usize::from(prev.end) == x
+                        && prev.pen == *pen
+                    {
+                        prev.end = end as u16;
+                    } else {
+                        runs.push(IdRun {
+                            start: x as u16,
+                            end: end as u16,
+                            pen: *pen,
+                        });
+                    }
+                }
+                last = Some(line[n - 1]);
+            }
+            if n == line.len() {
+                break;
+            }
+            // Measure the SGR and pack its short key in one pass.
+            let rest = line[n..].strip_prefix(b"\x1b[")?;
+            let mut key = 0u64;
+            let mut i = 0;
+            while let Some(&b) = rest.get(i)
+                && matches!(b, b'0'..=b'9' | b';' | b':')
+            {
+                if i < super::super::pens::SHORT {
+                    key |= u64::from(b) << (8 * i);
+                }
+                i += 1;
+            }
+            if rest.get(i) != Some(&b'm') {
+                return None;
+            }
+            let key = (i <= super::super::pens::SHORT).then_some(key);
+            *pen = self.sgr_id(*pen, &rest[..i], key)?;
+            line = &rest[i + 1..];
+        }
+        let p = self.pens.pen(*pen);
+        p.style
+            .as_ref()
+            .is_none_or(|s| s.bg == super::super::CellColor::BACKGROUND && s.link.is_none())
+            .then_some(last)
+    }
+
+    fn append_lines(&mut self, batch: &[Row<'_>], scratch: &str, ids: &[IdRun], styled: bool) {
         // The bottom line is blank both before and after the batch. The
         // priming scroll has already marked the entire screen damaged.
-        let visible = batch.len().min(self.bottom - 1);
-        let (history, live) = batch.split_at(batch.len() - visible);
+        let total: usize = batch.iter().map(Row::count).sum();
+        let visible = total.min(self.bottom - 1);
+        // Split at the first visible row, possibly inside a run of copies.
+        let (mut split, mut partial) = (0, total - visible);
+        while split < batch.len() && partial >= batch[split].count() {
+            partial -= batch[split].count();
+            split += 1;
+        }
         self.scroll(0, self.bottom, visible, true);
         let grid = &mut self.screen.grid;
-        self.step.evicted += grid.archive(history, scratch);
+        let runs = BatchRuns {
+            ids,
+            pens: styled.then_some(&self.pens),
+        };
+        self.step.evicted += grid.archive(&batch[..split], scratch, runs);
+        if partial > 0
+            && let Row::Again(span, _) = batch[split]
+        {
+            let copies = Row::Again(span, partial as u32);
+            self.step.evicted += grid.archive(&[copies], scratch, runs);
+        }
+        let live = batch[split..].iter().enumerate().flat_map(|(i, row)| {
+            std::iter::repeat_n(row, row.count() - if i == 0 { partial } else { 0 })
+        });
+        let mut styles = Vec::new();
         for (y, saved) in (self.bottom - 1 - visible..).zip(live) {
             let row = &mut grid.live[y];
             let (text, wrapped) = match saved {
                 Row::Ascii(text, wrapped) => (*text, *wrapped),
+                Row::Styled(span) | Row::Again(span, _) => {
+                    let text = &scratch[span.text()];
+                    runs.fill(span.runs(), &mut styles);
+                    for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
+                        cell.c = char::from(b);
+                    }
+                    for run in &styles {
+                        for cell in &mut row.cells[usize::from(run.start)..usize::from(run.end)] {
+                            cell.flags = run.flags;
+                            cell.style.clone_from(&run.style);
+                        }
+                    }
+                    let cached = row.cached.get_or_insert_default();
+                    cached.used = text.len();
+                    cached.text.clear();
+                    cached.text.push_str(text);
+                    cached.runs.clear();
+                    cached.runs.append(&mut styles);
+                    row.wrapped = false;
+                    continue;
+                }
                 Row::Encoded(range, _) => {
                     row.cached = None;
                     decode_text(&scratch[range.clone()], &mut row.cells);
@@ -308,21 +686,49 @@ impl Grid {
         Some(end)
     }
 
-    fn archive(&mut self, rows: &[Row<'_>], scratch: &str) -> usize {
+    fn archive(&mut self, rows: &[Row<'_>], scratch: &str, runs: BatchRuns<'_>) -> usize {
+        let total: usize = rows.iter().map(Row::count).sum();
         if rows.is_empty() || self.limit == 0 {
-            return rows.len();
+            return total;
         }
-        let evicted = (self.history.len() + rows.len()).saturating_sub(self.limit);
+        let evicted = (self.history.len() + total).saturating_sub(self.limit);
+        let mut styles = Vec::new();
         for saved in rows {
             match saved {
                 Row::Ascii(text, wrapped) => self.save_ascii(text, &[], *wrapped),
+                Row::Styled(span) => {
+                    runs.fill(span.runs(), &mut styles);
+                    self.save_ascii(&scratch[span.text()], &styles, false);
+                }
+                // As in repeat_styled: the previous row already holds this
+                // record, so share its base and edits.
+                Row::Again(span, n) => {
+                    for _ in 0..*n {
+                        let prev = self.history.back_mut();
+                        match prev.map(|prev| match &prev.data {
+                            Content::Patch { edits, .. } => Some(prev.patched(*edits, false)),
+                            Content::Full(_) => Some(prev.patched(NO_EDITS, false)),
+                            Content::Packed(_) => None,
+                        }) {
+                            Some(Some(copy)) => {
+                                self.predictor = None;
+                                self.history_slot();
+                                self.push_history(copy);
+                            }
+                            _ => {
+                                runs.fill(span.runs(), &mut styles);
+                                self.save_ascii(&scratch[span.text()], &styles, false);
+                            }
+                        }
+                    }
+                }
                 Row::Encoded(range, used) => {
                     self.save_encoded(&scratch[range.clone()], *used, false)
                 }
             }
         }
         if self.offset > 0 {
-            self.offset = (self.offset + rows.len()).min(self.history.len());
+            self.offset = (self.offset + total).min(self.history.len());
         }
         evicted
     }
@@ -522,6 +928,61 @@ mod tests {
     }
 
     #[test]
+    fn copies_counts_whole_records_only() {
+        use super::copies;
+        let record = b"ab\x1b[31mc\r\n";
+        let mut rest = record.repeat(70_000);
+        assert_eq!(copies(record, &rest), 70_000);
+        rest.truncate(rest.len() - 1);
+        assert_eq!(copies(record, &rest), 69_999);
+        rest[record.len() * 40_000 + 3] = b'x';
+        assert_eq!(copies(record, &rest), 40_000);
+        assert_eq!(copies(record, b"ab"), 0);
+    }
+
+    #[test]
+    fn many_pens_in_one_read_stay_bounded() {
+        // 6,500 records of ten truecolor pens each: about 65,000 distinct
+        // pens in a single read, near the id limit.
+        let mut bytes = Vec::new();
+        for i in 0..6_500u32 {
+            for j in 0..10u32 {
+                let c = i * 10 + j;
+                let (r, g, b) = (c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff);
+                bytes.extend(format!("\x1b[38;2;{r};{g};{b}mx").bytes());
+            }
+            bytes.extend(b"\x1b[m\r\n");
+        }
+        let feed = |chunk: usize| {
+            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 40, 100);
+            for part in bytes.chunks(chunk) {
+                screen.process_bytes(part);
+            }
+            screen
+        };
+        let mut whole = feed(usize::MAX);
+        let crate::widgets::terminal::screen::engine::Engine::Native(engine) = &whole.engine else {
+            unreachable!("a Native screen");
+        };
+        let keep = super::super::super::pens::Pens::KEEP;
+        let (held, slots) = engine.state.pens.size();
+        assert!(
+            held <= keep && slots <= 2 * keep,
+            "{held} pens, {slots} slots"
+        );
+        // Small reads take the scalar path: the result must not depend on it.
+        let mut small = feed(15);
+        assert_eq!(whole.export_replay_bytes(), small.export_replay_bytes());
+    }
+
+    #[test]
+    fn batch_rows_stay_small() {
+        // Plain batches hold thousands of rows. Styled spans must not
+        // widen every row of them.
+        assert!(std::mem::size_of::<super::Row<'_>>() <= 24);
+    }
+
+    #[test]
     fn rolled_over_batches_reuse_evicted_storage_without_growth() {
         // Each row after the limit lands in a slot one scalar too small.
         // Amortized growth would double that slot on every rollover.
@@ -532,7 +993,7 @@ mod tests {
             .map(|&n| encode(&"ü".repeat(n), 40, &mut scratch, false).unwrap())
             .collect();
         let mut grid = Grid::new(2, 40, 4);
-        assert_eq!(grid.archive(&rows, &scratch), 4);
+        assert_eq!(grid.archive(&rows, &scratch, Default::default()), 4);
         assert_eq!(grid.history.len(), 4);
         for (saved, &n) in grid.history.iter().zip(&chars[4..]) {
             let Content::Full(record) = &saved.data else {

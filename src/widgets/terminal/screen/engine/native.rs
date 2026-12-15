@@ -135,6 +135,7 @@ mod dcs;
 mod edit;
 mod grid;
 mod parser;
+mod pens;
 mod style;
 
 #[derive(Clone, Default)]
@@ -218,6 +219,7 @@ struct State {
     bells: u64,
     styles: Vec<Rc<Style>>,
     sgr_cache: style::SgrCache,
+    pens: pens::Pens,
     accents: Accents,
     clusters: edit::cluster::Cache,
     sync: bool,
@@ -260,6 +262,7 @@ impl State {
             bells: 0,
             styles: Vec::new(),
             sgr_cache: None,
+            pens: Default::default(),
             accents: Default::default(),
             clusters: Default::default(),
             sync: false,

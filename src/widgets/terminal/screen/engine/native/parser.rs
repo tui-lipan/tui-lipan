@@ -6,6 +6,9 @@ use vte::Parser;
 const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
 /// Longest escape sequence carried over to the next read.
 pub(super) const STASH: usize = 64;
+/// The shortest read for which the styled history batch pays its setup.
+/// Shorter reads print their few records directly.
+const MIN_BATCH_BYTES: usize = 256;
 
 #[derive(Default)]
 pub(super) struct BoundedParser {
@@ -167,6 +170,10 @@ impl BoundedParser {
     ) -> &'a [u8] {
         self.needs_probe = false;
         let mut line: Option<&[u8]> = None;
+        // Whether the record before the next CRLF printed Unicode. The
+        // next one most likely does too, so skip the styled batch then.
+        let mut unicode = false;
+        let batch = bytes.len() >= MIN_BATCH_BYTES;
         loop {
             let count = bytes
                 .iter()
@@ -194,6 +201,7 @@ impl BoundedParser {
                     return bytes;
                 }
                 p.state.print_unicode(text);
+                unicode = true;
                 bytes = &bytes[text.len()..];
             } else if count > 0 {
                 p.state.print_ascii(&bytes[..count]);
@@ -214,6 +222,13 @@ impl BoundedParser {
                 // line and a known initial style for the next record.
                 line = (bottom && p.state.screen.pen == super::Cell::default()).then_some(rest);
                 bytes = rest;
+                if !std::mem::take(&mut unicode) && batch && bottom {
+                    let n = p.state.ingest_styled(rest);
+                    if n > 0 {
+                        bytes = &rest[n..];
+                        line = None;
+                    }
+                }
             } else if let Some(len) = ground_step(bytes) {
                 // Plain SGR only: a private marker is an intermediate in vte
                 // (modifyOtherKeys queries and settings).

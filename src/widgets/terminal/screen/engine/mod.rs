@@ -150,6 +150,8 @@ pub(super) struct TextCache<'a> {
     base: Option<&'a str>,
     text: String,
     offsets: Vec<usize>,
+    // Whether the style runs of the record with this text keep its text.
+    plain: Option<(&'a str, bool)>,
 }
 
 /// The nonempty base string also identifies the style runs. Its storage

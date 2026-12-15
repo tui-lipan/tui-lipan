@@ -790,9 +790,21 @@ fn every_engine_is_chunk_invariant() {
     let sgr: &[u8] = b"\x1b[1;31mred\x1b[22;39m plain \x1b[38;5;123mx\x1b[38:2::1:2:3my\
         \x1b[48;2;9;8;7mz\x1b[m\x1b[4:3mcurl\x1b[59m\x1b[58:5:9mu\x1b[0m \x1b[;1mA\x1b[m\
         \x1b[>4;2mB\x1b[?25l C\r\n";
-    let scenarios: [Scenario<'_>; 8] = [
+    // Styled records crossing the bottom row go to history in batches,
+    // and identical ones as counted copies.
+    let mut records = Vec::new();
+    for i in 0..6 {
+        records.extend(format!("\x1b[3{}mrow {i}\x1b[1m!\x1b[m tail\r\n", i % 7).bytes());
+    }
+    records.extend(b"\x1b[32mgreen same\x1b[m\r\n".repeat(6));
+    records.extend(b"\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\ \x1b[7mrev\r\n\r\n\x1b[mend\r\n");
+    // Cached SGR transitions leave a background pen behind the scenes;
+    // the rows the batch scrolls in must still be blank.
+    for i in 0..6 {
+        records.extend(format!("\x1b[0;1;31;46m{i}\x1b[0;39;49m\r\n").bytes());
+    }
+    let scenarios: [Scenario<'_>; 9] = [
         ("escapes inside runs", (4, 40, 5), vec![Step::Write(escapes)]),
-        ("SGR forms", (4, 40, 5), vec![Step::Write(sgr)]),
         (
             "synchronized frames with runs",
             (4, 40, 5),
@@ -800,6 +812,12 @@ fn every_engine_is_chunk_invariant() {
                 b"\x1b[?2026hframe one, the first line\r\nline two\x1b[?2026l\
                 \x1b[?2026h\x1b[Hframe two \x1b[1mbold\x1b[m tail\x1b[?2026l after",
             )],
+        ),
+        ("SGR forms", (4, 40, 5), vec![Step::Write(sgr)]),
+        (
+            "styled records into history",
+            (4, 40, 5),
+            vec![Step::Write(&records), Step::ReadPrimary],
         ),
         (
             "redundant ?1049l on the primary screen",
