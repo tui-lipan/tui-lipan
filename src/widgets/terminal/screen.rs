@@ -4414,6 +4414,35 @@ struct ViewportContent {
     cell_layout_rows: Vec<bool>,
 }
 
+fn write_snapshot_run(
+    line: &mut Vec<Span>,
+    old: &[Span],
+    index: usize,
+    displaced: &mut Option<Arc<str>>,
+    key: StyleRunKey,
+    text: &str,
+) {
+    let style = style_from_mapped(key.mapped_fg, key.mapped_bg, key.bits);
+    // Partial snapshots already own the row. Keep its storage and
+    // any unchanged text, even when the style has changed.
+    if let Some(span) = line.get_mut(index) {
+        if span.content.as_ref() != text {
+            let content = match displaced.take() {
+                Some(old) if old.as_ref() == text => old,
+                _ => Arc::from(text),
+            };
+            *displaced = Some(std::mem::replace(&mut span.content, content));
+        }
+        span.style = style;
+    } else {
+        let content = match old.get(index) {
+            Some(span) if span.content.as_ref() == text => span.content.clone(),
+            _ => Arc::from(text),
+        };
+        line.push(Span::new(content).style(style));
+    }
+}
+
 /// Styled spans, hyperlinks and underlines for the viewport `rows` given, written into `lines`.
 fn renderable_content_lines<E: TerminalEngine>(
     engine: &E,
@@ -4435,23 +4464,20 @@ fn renderable_content_lines<E: TerminalEngine>(
 
     let mut scratch = String::new();
     let mut cache = engine::TextCache::default();
+    // When rows move down by one, the last replaced run can often be
+    // reused on the following row. Compare its text before moving it.
+    let mut displaced: Option<Arc<str>> = None;
     for (row, absolute) in rows {
         let Some(line) = lines.get_mut(row) else {
             continue;
         };
-        let replaced = std::mem::take(line);
-        let old = previous.get(row).unwrap_or(&replaced);
+        let old = previous.get(row).map(Vec::as_slice).unwrap_or_default();
         line.reserve_exact(old.len().min(usize::from(cols)));
+        let mut written = 0;
         let mut run_key = None;
         let mut flush_run = |key: StyleRunKey, text: &mut String| {
-            // Share only the bytes. A repaint can change every decoration
-            // while leaving the text identical.
-            let content = match old.get(line.len()) {
-                Some(span) if span.content.as_ref() == text.as_str() => span.content.clone(),
-                _ => Arc::from(text.as_str()),
-            };
-            let style = style_from_mapped(key.mapped_fg, key.mapped_bg, key.bits);
-            line.push(Span::new(content).style(style));
+            write_snapshot_run(line, old, written, &mut displaced, key, text);
+            written += 1;
             text.clear();
         };
 
@@ -4490,6 +4516,7 @@ fn renderable_content_lines<E: TerminalEngine>(
             if let Some(key) = run_key {
                 flush_run(key, &mut run_text);
             }
+            line.truncate(written);
             continue;
         }
         let grid_row = engine.row(absolute);
@@ -4542,6 +4569,7 @@ fn renderable_content_lines<E: TerminalEngine>(
         if let Some(key) = run_key {
             flush_run(key, &mut run_text);
         }
+        line.truncate(written);
         if underlined {
             collect_underlines(&mut underlines, row, cells.iter(), &palette);
         }
@@ -8558,6 +8586,11 @@ mod tests {
             b"\x1b[?25l",
             b"\x1b[8;1Hbottom\r\nscroll",
             b"\x1b[2;7r\x1b[7;1H\n",
+            // Reverse-scroll a styled row, then merge its spans without
+            // changing the text. No stale style or trailing run may survive.
+            b"\x1b[2;1H\x1b[K\x1b[31mred\x1b[34m!\x1b[m",
+            b"\x1b[2;1H\x1bM\x1b[32mnew\x1b[m",
+            b"\x1b[3;1H\x1b[32mred!\x1b[m",
             b"\x1b[r\x1b[?1049h",
             b"alternate",
             b"\x1b[1;2H/",

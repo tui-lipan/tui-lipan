@@ -56,8 +56,10 @@ element, so each chunk of PTY output needs `Update::render()`, while
 [`screen`](widgets/terminal.md#live-screens-vs-snapshots) hands over the screen
 and lets the same output be a repaint. `Text::from_source` applies the same approach to labels
 whose allocated size is independent of their contents, such as a flex-width single-row title.
-Terminal snapshots also retain unchanged styled rows, with invalidation independent of paint
-damage; a snapshot reader cannot consume the renderer's pending rows.
+Terminal snapshots retain unchanged styled rows. Releasing an old snapshot before the
+next partial update lets the screen reuse span storage even on changed rows. Older
+snapshots remain valid if retained. Snapshot updates track changes independently of
+paint damage, so a snapshot reader cannot consume the renderer's pending rows.
 
 That repaint has a narrower level of its own. `Update::terminal_paint()` claims
 live terminal and fixed-allocation `TextSource` content are the *only* things that look different.
