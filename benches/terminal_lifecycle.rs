@@ -175,10 +175,19 @@ fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history
         .map(|_| corpus(case, &mut random))
         .collect();
     let input: usize = chunks.iter().cycle().take(batches).map(Vec::len).sum();
+    let read_size = env::args()
+        .find_map(|arg| arg.strip_prefix("--chunk=").map(str::to_owned))
+        .map(|n| {
+            n.parse::<std::num::NonZeroUsize>()
+                .expect("positive chunk size")
+                .get()
+        });
     let initial = rss_kib();
     let mut feed = || {
         for chunk in chunks.iter().cycle().take(batches) {
-            screen.process_bytes(black_box(chunk));
+            for bytes in chunk.chunks(read_size.unwrap_or(chunk.len())) {
+                screen.process_bytes(black_box(bytes));
+            }
         }
     };
     let (fill, _) = timed(&mut feed);
@@ -244,12 +253,13 @@ fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history
     let resized_text = digest(screen.export_text(0, screen.total_text_lines()));
     let view = views.finish();
     println!(
-        "{id} history={history} lines={lines} input={input} initial={initial} live={live} \
+        "{id} chunk={} history={history} lines={lines} input={input} initial={initial} live={live} \
          settled={settled} awake={awake} read={read} fill={fill} roll={roll} steps={steps} \
          compress={compress} resume={resume} wake={wake} scroll={scroll} frames={frames} \
          export={export} replay={replay} saved={saved} restore={restore} resize={resize} \
          resized={resized} view={view:016x} output={output:016x} wire={wire:016x} \
-         restored={restored_text:016x} reflow={resized_text:016x}"
+         restored={restored_text:016x} reflow={resized_text:016x}",
+        read_size.map_or_else(|| "batch".to_string(), |n| n.to_string())
     );
 }
 
@@ -294,6 +304,9 @@ fn main() {
                     // A fresh process prevents arena reuse across engines and cases.
                     let mut cmd = Command::new(env::current_exe().unwrap());
                     cmd.args(["--measure", &id]);
+                    if let Some(size) = env::args().find(|arg| arg.starts_with("--chunk=")) {
+                        cmd.arg(size);
+                    }
                     if full {
                         cmd.arg("--bench");
                     }

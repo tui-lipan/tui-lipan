@@ -674,7 +674,13 @@ cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
 cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native
 cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native -- wide
+cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native -- cyrillic --chunk=64
 ```
+
+By default each batch is one read. Use `--chunk=N` to split each batch into
+reads of at most N bytes during `fill` and `roll`, including cuts inside UTF-8
+and escape sequences. This keeps the original batch boundaries and leaves
+`restore` unchanged. Compare digests with the same case at `chunk=batch`.
 
 Each 120×32 screen receives two passes of 50,048 lines in batches of 128, first
 filling a 50,000-row history and then replacing it. The cases cover styled build

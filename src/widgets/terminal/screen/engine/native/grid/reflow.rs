@@ -49,6 +49,30 @@ fn boundary(text: &str, n: usize) -> usize {
     text.len() - chars.as_str().len()
 }
 
+// Append all `cols` scalars of `text` with `edits` applied. Edit
+// columns ascend, as `Saved::patch` and `diff` write them.
+pub(super) fn append_edited(out: &mut String, text: &str, cols: usize, edits: Option<&Edits>) {
+    let ascii = cols == text.len();
+    // `from` is the byte where column `col` of `text` starts.
+    let (mut from, mut col) = (0, 0);
+    for (&x, &c) in edits.iter().flat_map(|e| e.columns.iter().zip(&e.chars)) {
+        let x = usize::from(x);
+        if x >= cols || x < col {
+            break;
+        }
+        let at = if ascii {
+            x
+        } else {
+            from + boundary(&text[from..], x - col)
+        };
+        out.push_str(&text[from..at]);
+        out.push(c);
+        from = at + text[at..].chars().next().map_or(0, char::len_utf8);
+        col = x + 1;
+    }
+    out.push_str(&text[from..]);
+}
+
 impl Pending {
     fn is_empty(&self) -> bool {
         self.text.is_empty()
@@ -56,31 +80,6 @@ impl Pending {
 
     fn len(&self) -> usize {
         self.cols
-    }
-
-    // Append all `cols` scalars of `text` with `edits` applied. Edit
-    // columns ascend, as `Saved::patch` and `diff` write them.
-    fn append(&mut self, text: &str, cols: usize, edits: Option<&Edits>) {
-        let ascii = cols == text.len();
-        self.cols += cols;
-        // `from` is the byte where column `col` of `text` starts.
-        let (mut from, mut col) = (0, 0);
-        for (&x, &c) in edits.iter().flat_map(|e| e.columns.iter().zip(&e.chars)) {
-            let x = usize::from(x);
-            if x >= cols || x < col {
-                break;
-            }
-            let at = if ascii {
-                x
-            } else {
-                from + boundary(&text[from..], x - col)
-            };
-            self.text.push_str(&text[from..at]);
-            self.text.push(c);
-            from = at + text[at..].chars().next().map_or(0, char::len_utf8);
-            col = x + 1;
-        }
-        self.text.push_str(&text[from..]);
     }
 
     // Pad with blanks or cut to `cols` columns.
@@ -314,7 +313,8 @@ impl Reflow {
         }
         let start = self.pending.len();
         let taken = usize::from(row.used);
-        self.pending.append(&record.text, taken, edits);
+        append_edited(&mut self.pending.text, &record.text, taken, edits);
+        self.pending.cols += taken;
         let len = len - usize::from(spacer);
         if let Some(trace) = &mut self.trace {
             trace.rows.push((trace.shift + start, taken.min(len)));
