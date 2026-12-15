@@ -4006,10 +4006,11 @@ fn try_for_each_text_line<E: TerminalEngine>(
     let total = engine.history_size() + engine.screen_lines();
     let start = start.min(total);
     let end = end.min(total).max(start);
+    let mut cache = engine::TextCache::default();
     let mut scratch = String::with_capacity(engine.columns());
     for absolute in start..end {
         scratch.clear();
-        engine.push_line_text(absolute, &mut scratch);
+        engine.push_line_text(absolute, &mut scratch, &mut cache);
         visitor(absolute, &scratch)?;
     }
     ControlFlow::Continue(())

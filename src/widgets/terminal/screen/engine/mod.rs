@@ -139,6 +139,19 @@ pub(super) enum NamedColor {
     DimForeground,
 }
 
+/// Scratch local to one history walk. A shared immutable row can be
+/// decoded once for a series of edits in terminal column coordinates.
+#[derive(Default)]
+#[cfg_attr(
+    all(feature = "terminal", not(feature = "terminal-rust")),
+    allow(dead_code)
+)]
+pub(super) struct TextCache<'a> {
+    base: Option<&'a str>,
+    text: String,
+    offsets: Vec<usize>,
+}
+
 /// The nonempty base string also identifies the style runs. Its storage
 /// belongs exclusively to this record for the duration of a repaint.
 pub(super) struct ReplayPatch<'a> {
@@ -585,12 +598,17 @@ pub(super) trait TerminalEngine: Sized {
     fn row(&self, absolute_line: usize) -> Self::Row<'_>;
     /// Append the physical line for text export and search. Engines with
     /// compact history can avoid materializing cells on plain rows.
-    fn push_line_text(&self, absolute: usize, out: &mut String) {
+    fn push_line_text<'a>(&'a self, absolute: usize, out: &mut String, _cache: &mut TextCache<'a>) {
         super::push_plain_line_text(&self.row(absolute), out);
     }
     /// Fill an empty buffer with a hard-ended, unstyled history row whose
     /// text can be written verbatim to a VT stream. Other rows need cells.
-    fn plain_replay_row(&self, _absolute: usize, _out: &mut String) -> bool {
+    fn plain_replay_row<'a>(
+        &'a self,
+        _absolute: usize,
+        _out: &mut String,
+        _cache: &mut TextCache<'a>,
+    ) -> bool {
         false
     }
     /// Styled, hard-ended history rows sharing one immutable base during
