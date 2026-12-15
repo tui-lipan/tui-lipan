@@ -2639,6 +2639,14 @@ impl TerminalScreen {
         self.engine.bell_count()
     }
 
+    /// Whether the child has an open synchronized update (DEC mode 2026).
+    ///
+    /// Wait for this to clear before seeding a client. Some engines hold
+    /// the frame's bytes until the matching end marker.
+    pub fn synchronized_update_pending(&self) -> bool {
+        self.engine.sync_pending()
+    }
+
     /// Serialize the current terminal state as bytes that can be replayed by a
     /// fresh same-sized [`TerminalScreen`].
     ///
@@ -2646,6 +2654,10 @@ impl TerminalScreen {
     /// and placements, the cursor position and pen, G0/G1 line drawing state (including DECSC),
     /// title, and common terminal modes. Replaying it goes through the normal VTE parser so
     /// future parser fixes apply to exported state.
+    ///
+    /// Replay includes committed state. Check [`Self::synchronized_update_pending`]
+    /// and choose a stream boundary between complete UTF-8 characters and VT
+    /// sequences. Unconsumed parser input is outside the replay stream.
     ///
     /// Non-goals: cursor style, exact Kitty keyboard stack depth (the effective
     /// flags are preserved), and the current display offset; cross-engine

@@ -857,6 +857,14 @@ impl TerminalEngine for NativeEngine {
         self.state.alt() && !self.state.alt_saved_primary
     }
 
+    fn insert_mode(&self) -> bool {
+        self.state.insert
+    }
+
+    fn newline_mode(&self) -> bool {
+        self.state.newline
+    }
+
     fn pending_wrap(&self) -> bool {
         self.state.screen.grid.pending_wrap
     }
@@ -888,8 +896,6 @@ impl TerminalEngine for NativeEngine {
     fn replay_state(&self) -> Option<ReplayState> {
         let s = &self.state;
         Some(ReplayState {
-            insert: s.insert,
-            newline: s.newline,
             origin: s.origin,
             margins: s.top..s.bottom,
             tabs: s.tabs.clone(),

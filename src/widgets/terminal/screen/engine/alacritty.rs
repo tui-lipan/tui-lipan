@@ -974,6 +974,14 @@ impl TerminalEngine for AlacrittyEngine {
         cursor_pen(&self.term.grid().cursor.template)
     }
 
+    fn insert_mode(&self) -> bool {
+        self.term.mode().contains(TermMode::INSERT)
+    }
+
+    fn newline_mode(&self) -> bool {
+        self.term.mode().contains(TermMode::LINE_FEED_NEW_LINE)
+    }
+
     fn pending_wrap(&self) -> bool {
         self.term.grid().cursor.input_needs_wrap
     }

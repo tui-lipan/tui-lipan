@@ -981,6 +981,12 @@ screen.process_bytes(&replay);
 let _ = screen.drain_responses(); // the source already answered device queries
 ```
 
+Choose a checkpoint between complete UTF-8 characters and VT sequences. If
+`source.synchronized_update_pending()` is true, defer the checkpoint until the frame closes.
+A PTY read can stop halfway through a character, a control or a synchronized frame. Replay
+captures committed state and omits buffered input. Record the stream offset at the same
+boundary so the receiver gets every subsequent byte once.
+
 The stream captures scrollback, primary/alternate screen contents, OSC 8 hyperlinks, the cursor
 position and pen template, the title, and common terminal modes, including the effective Kitty
 keyboard flags. Replay preserves G0/G1 line drawing designations and the active shift for both

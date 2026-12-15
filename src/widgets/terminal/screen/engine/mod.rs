@@ -346,8 +346,6 @@ pub(super) struct CursorTemplate<L> {
 
 /// VT state needed to resume editing after the last row is repainted.
 pub(super) struct ReplayState {
-    pub(super) insert: bool,
-    pub(super) newline: bool,
     pub(super) origin: bool,
     pub(super) margins: std::ops::Range<usize>,
     pub(super) tabs: Vec<bool>,
@@ -606,6 +604,8 @@ pub(super) trait TerminalEngine: Sized {
     fn alt_keeps_saved(&self) -> bool {
         false
     }
+    fn insert_mode(&self) -> bool;
+    fn newline_mode(&self) -> bool;
     fn pending_wrap(&self) -> bool;
     fn charsets(&self) -> Charsets;
     fn saved_cursor(&self) -> Option<ReplayPosition<Self::Link>>;

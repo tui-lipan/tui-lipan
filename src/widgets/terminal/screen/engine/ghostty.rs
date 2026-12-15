@@ -1182,6 +1182,14 @@ impl TerminalEngine for GhosttyEngine {
         self.cursor_requests.charsets.alt_keeps_saved
     }
 
+    fn insert_mode(&self) -> bool {
+        self.terminal.mode(Mode::INSERT) == Some(true)
+    }
+
+    fn newline_mode(&self) -> bool {
+        self.terminal.mode(Mode::LINEFEED) == Some(true)
+    }
+
     fn pending_wrap(&self) -> bool {
         self.terminal.cursor_pending_wrap()
     }

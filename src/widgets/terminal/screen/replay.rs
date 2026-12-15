@@ -645,11 +645,11 @@ pub(super) fn write_cursor<E: TerminalEngine, W: Write>(
         &engine.cursor_template(),
     )?;
     engine.charsets().write(writer)?;
-    if let Some(s) = active_modes {
-        if s.insert {
+    if visible {
+        if engine.insert_mode() {
             writer.write_all(b"\x1b[4h")?;
         }
-        if s.newline {
+        if engine.newline_mode() {
             writer.write_all(b"\x1b[20h")?;
         }
     }
@@ -1930,6 +1930,35 @@ mod tests {
             let mut s = new();
             s.process_bytes(format!("a\x1bP{bad}\x1b\\X").as_bytes());
             assert_eq!(s.text_lines(0, 1), ["aX"], "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn replay_after_synchronized_update_preserves_editing_modes() {
+        use super::super::{TerminalScreen, engine::ENGINES};
+
+        for &kind in ENGINES {
+            let mut source = TerminalScreen::with_engine(kind, 3, 10, 8);
+            source.process_bytes(b"\x1b[?2026habcd\r");
+            assert!(source.synchronized_update_pending(), "{kind:?}");
+            source.process_bytes(b"\x1b[4h\x1b[20h\x1b[?2026l");
+            assert!(!source.synchronized_update_pending(), "{kind:?}");
+            let replay = source.export_replay_bytes();
+            for &target in ENGINES {
+                let mut copy = TerminalScreen::with_engine(target, 3, 10, 8);
+                copy.process_bytes(&replay);
+                copy.process_bytes(b"x\nY");
+                // Compare LF with the receiver's own live semantics.
+                // Some engines report LNM but only apply it to NEL.
+                let mut live = TerminalScreen::with_engine(target, 3, 10, 8);
+                live.process_bytes(b"abcd\r\x1b[4h\x1b[20hx\nY");
+                let text = copy.export_text(0, 3);
+                assert!(
+                    text.starts_with("xabcd\n"),
+                    "{kind:?} to {target:?}: {text:?}"
+                );
+                assert_eq!(text, live.export_text(0, 3), "{kind:?} to {target:?}");
+            }
         }
     }
 
