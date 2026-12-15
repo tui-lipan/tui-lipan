@@ -643,6 +643,16 @@ impl<W: io::Write> HostBackend<W> {
         self.test_flush_action = if discard { 2 } else { 1 };
     }
 
+    /// Buffer the opener with the first cells to avoid waking the terminal twice.
+    pub(crate) fn queue_sync_start(&mut self) -> io::Result<()> {
+        self.writer.write_all(b"\x1b[?2026h")
+    }
+
+    pub(crate) fn end_sync(&mut self) -> io::Result<()> {
+        self.writer.write_all(b"\x1b[?2026l")?;
+        self.flush_frame()
+    }
+
     fn flush_frame(&mut self) -> io::Result<()> {
         #[cfg(test)]
         match std::mem::take(&mut self.test_flush_action) {
@@ -769,16 +779,6 @@ impl<W: io::Write> io::Write for HostBackend<W> {
 }
 
 impl<W: io::Write> HostBackend<W> {
-    /// Buffer the opener with the first cells to avoid waking the terminal twice.
-    pub(crate) fn queue_sync_start(&mut self) -> io::Result<()> {
-        self.writer.write_all(b"\x1b[?2026h")
-    }
-
-    pub(crate) fn end_sync(&mut self) -> io::Result<()> {
-        self.writer.write_all(b"\x1b[?2026l")?;
-        self.flush_frame()
-    }
-
     /// Leave default colors for raw output, erasure and unmanaged draws.
     fn release_foreground(&mut self) -> io::Result<()> {
         #[cfg(unix)]
