@@ -15,6 +15,11 @@ use crate::core::event::{KeyCode, KeyEvent, KeyEventKind, MouseEvent, MouseKind}
 use crate::core::event::{ModifierKey, ModifierSide};
 use crate::host::HostPointer;
 
+pub(crate) struct KeyPress {
+    pub handled: bool,
+    pub component_update: bool,
+}
+
 impl<C: Component> AppRunner<C> {
     pub(super) fn handle_key(&mut self, mut key: KeyEvent, dirty: &mut DirtyTracker) {
         key.sides = self.side_tracker.update(&key);
@@ -87,17 +92,23 @@ impl<C: Component> AppRunner<C> {
         false
     }
 
-    /// Dispatch a key. Returns whether something consumed it.
-    pub(crate) fn press_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> bool {
+    /// Dispatch a key. An unconsumed key can still update a component.
+    pub(crate) fn press_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> KeyPress {
         if !key.is_dispatched() {
-            return self.deliver_undispatched_key(key, dirty);
+            return KeyPress {
+                handled: self.deliver_undispatched_key(key, dirty),
+                component_update: false,
+            };
         }
         if matches!(key.code, KeyCode::Esc)
             && (self.cancel_drag_drop() || self.cancel_draggable_tab_bar_drag())
         {
             self.animation.reset_blink();
             dirty.mark_full();
-            return true;
+            return KeyPress {
+                handled: true,
+                component_update: false,
+            };
         }
 
         self.animation.reset_blink();
@@ -116,6 +127,10 @@ impl<C: Component> AppRunner<C> {
 
         let result = self.dispatch_layered_key_event(key);
         self.notify_focus_change();
+        let component_update = !result.bubble.updates.is_empty();
+        for (scope, level) in result.bubble.updates {
+            self.apply_component_update(dirty, scope, level);
+        }
 
         if self.drain_framework_effects() {
             dirty.mark_full();
@@ -136,7 +151,10 @@ impl<C: Component> AppRunner<C> {
         if result.terminal_shift_navigation {
             dirty.mark_layout();
         }
-        result.consumed || result.quit
+        KeyPress {
+            handled: result.consumed || result.quit,
+            component_update,
+        }
     }
 
     /// Follow the modifiers held for what shows or is told of them.

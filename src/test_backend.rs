@@ -532,9 +532,14 @@ where
 
     fn press_key(&mut self, key: KeyEvent) -> Result<bool> {
         let mut dirty = DirtyTracker::default();
-        let handled = self.runner.press_key(key, &mut dirty);
-        self.show(dirty)?;
-        Ok(handled)
+        let press = self.runner.press_key(key, &mut dirty);
+        if !press.component_update {
+            self.show(dirty)?;
+        } else if !self.pump()? && dirty.is_dirty() {
+            self.runner.refresh_after_key(dirty.level())?;
+            self.runner.show_observers()?;
+        }
+        Ok(press.handled)
     }
 
     /// Run what is queued, and render if that or what went before dirtied anything.
@@ -5033,8 +5038,11 @@ mod tests {
 
         fn create_state(&self, _props: &Self::Properties) -> Self::State {}
 
-        fn on_key(&mut self, _key: KeyEvent, _ctx: &mut Context<Self>) -> KeyUpdate {
+        fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
             self.calls.borrow_mut().push("leaf");
+            if key.code == KeyCode::Char('r') {
+                ctx.request_focus("root-button");
+            }
             if self.handles {
                 KeyUpdate::handled(Update::none())
             } else {
@@ -5114,6 +5122,16 @@ mod tests {
 
         assert!(handled);
         assert_eq!(calls.borrow().as_slice(), ["root"]);
+    }
+
+    #[test]
+    fn focus_requested_by_a_handled_key_settles_without_a_view_update() {
+        let (mut backend, calls) = root_owned_focus_backend(true);
+        assert!(backend.focus_key(&Key::from("leaf-button")));
+        assert!(backend.send_key(plain_key('r')).unwrap());
+        assert_eq!(backend.focused_key(), Some(&Key::from("root-button")));
+        assert!(backend.send_key(plain_key('x')).unwrap());
+        assert_eq!(calls.borrow().as_slice(), ["leaf", "root"]);
     }
 
     #[test]
