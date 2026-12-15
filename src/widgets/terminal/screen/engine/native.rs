@@ -393,7 +393,10 @@ impl NativeEngine {
             d.print_pending();
             d.printed_unicode = false;
         }
-        if !d.state.sync && bytes.len() >= 128 {
+        // Even a small PTY read can contain many complete graphemes.
+        // Leave single-key echoes on the scalar path. The probe below
+        // inspects up to 16 bytes before handing off to the run parser.
+        if !d.state.sync && bytes.len() >= 16 {
             let mut ground = self.parser.in_ground();
             if !ground && bytes[0].is_ascii() {
                 // A buffered ASCII print after the first byte proves we

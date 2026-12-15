@@ -169,12 +169,13 @@ impl State {
             let (text, wrapped) = match saved {
                 Row::Ascii(text, wrapped) => (*text, *wrapped),
                 Row::Encoded(range, _) => {
-                    row.ascii = None;
+                    row.cached = None;
                     decode_text(&scratch[range.clone()], &mut row.cells);
                     continue;
                 }
             };
-            let cached = row.ascii.get_or_insert_default();
+            let cached = row.cached.get_or_insert_default();
+            cached.used = text.len();
             cached.text.clear();
             cached.text.push_str(text);
             for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
@@ -186,6 +187,31 @@ impl State {
 }
 
 impl Grid {
+    // At the end of a cached unstyled row, every preceding cell is a
+    // single-column letter or ASCII. The next such run cannot join one
+    // of them even in mode 2027. Leave overstrikes and wraps to editing.
+    pub(in super::super) fn append_letters(&mut self, text: &str) -> Option<usize> {
+        let line = &mut self.live[self.y];
+        let cached = line.cached.as_mut()?;
+        if self.pending_wrap
+            || self.x != cached.used
+            || !cached.runs.is_empty()
+            || text.is_empty()
+            || text.len() > (self.cols - self.x) * 2
+            || !narrow_letters(text)
+        {
+            return None;
+        }
+        let end = self.x + text.chars().count();
+        let cells = line.cells.get_mut(self.x..end)?;
+        for (cell, c) in cells.iter_mut().zip(text.chars()) {
+            cell.c = c;
+        }
+        cached.text.push_str(text);
+        cached.used = end;
+        Some(end)
+    }
+
     fn archive(&mut self, rows: &[Row<'_>], scratch: &str) -> usize {
         if rows.is_empty() || self.limit == 0 {
             return rows.len();
@@ -194,7 +220,9 @@ impl Grid {
         for saved in rows {
             match saved {
                 Row::Ascii(text, wrapped) => self.save_ascii(text, &[], *wrapped),
-                Row::Encoded(range, used) => self.save_encoded(&scratch[range.clone()], *used),
+                Row::Encoded(range, used) => {
+                    self.save_encoded(&scratch[range.clone()], *used, false)
+                }
             }
         }
         if self.offset > 0 {
@@ -203,21 +231,21 @@ impl Grid {
         evicted
     }
 
-    fn save_encoded(&mut self, text: &str, used: u16) {
+    pub(super) fn save_encoded(&mut self, text: &str, used: u16, wrapped: bool) {
         self.predictor = None;
         let patch = self.history.back_mut().and_then(|prev| {
             if prev.used != used {
                 return None;
             }
             let edits = reflow::diff(prev.base()?, text, &[])?;
-            Some(prev.patched(edits, false))
+            Some(prev.patched(edits, wrapped))
         });
         let mut slot = self.history_slot();
         if let Some(patch) = patch {
             self.push_history(patch);
             return;
         }
-        slot.fill(text, &[], used, false);
+        slot.fill(text, &[], used, wrapped);
         self.push_history(slot);
     }
 
@@ -336,6 +364,44 @@ mod tests {
         let expected = run(1);
         for size in [1031, usize::MAX] {
             assert_eq!(run(size), expected, "read {size}");
+        }
+    }
+
+    #[test]
+    fn narrow_runs_keep_column_offsets_across_edits_and_reflow() {
+        let run = |read: usize, erase: bool| {
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 18, 18);
+            s.process_bytes(b"\x1b[?2027h\r\n\r\n\r\n");
+            for suffix in [
+                "  ",
+                "  ",
+                "\x1b[2b",
+                "\x1b[16Gx",
+                "\x1b[4GX",
+                "\x1b[32m x \x1b[m",
+                "\u{483}",
+                "1234567",
+                "123456  X",
+                "1234567X",
+                "а",
+                "б",
+            ] {
+                // Erasing a fresh blank row takes it through ordinary cell editing.
+                if erase {
+                    s.process_bytes(b"\x1b[K");
+                }
+                let line = format!("éź привет Ω{suffix}\r\n");
+                for part in line.as_bytes().chunks(read) {
+                    s.process_bytes(part);
+                }
+            }
+            let replay = s.export_replay_bytes();
+            s.resize(4, 9);
+            (replay, s.export_replay_bytes(), s.capture_frame())
+        };
+        let expected = run(1, true);
+        for size in [1, 16, 17, 18, 19, 20, 64] {
+            assert_eq!(run(size, false), expected, "read {size}");
         }
     }
 

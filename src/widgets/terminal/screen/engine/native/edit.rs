@@ -219,6 +219,24 @@ impl State {
         }
     }
 
+    pub(super) fn append_letters(&mut self, text: &str) -> bool {
+        let grid = &mut self.screen.grid;
+        if !self.insert
+            && !self.screen.charsets[self.screen.charset]
+            && self.screen.pen.flags == 0
+            && self.screen.pen.style.is_none()
+            && let Some(end) = grid.append_letters(text)
+        {
+            self.last = text.chars().next_back();
+            let (x, y) = (grid.x, grid.y);
+            grid.pending_wrap = end == grid.cols;
+            grid.x = end - usize::from(grid.pending_wrap);
+            self.damage(y, x, end - 1);
+            return true;
+        }
+        false
+    }
+
     // Write a mixed run with one row lookup and damage span. A wrap,
     // a wide cell being overwritten or a mark on a previous glyph needs
     // the same handling as a single character read.
@@ -227,6 +245,9 @@ impl State {
             for c in text.chars() {
                 self.put(c);
             }
+            return;
+        }
+        if self.append_letters(text) {
             return;
         }
         let clustered = self.grapheme_clustering;

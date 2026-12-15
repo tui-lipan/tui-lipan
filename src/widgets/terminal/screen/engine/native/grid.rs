@@ -31,17 +31,26 @@ pub(super) struct Grid {
 }
 
 struct Line {
-    // Keep an archive-ready copy of ASCII text and style runs while
-    // appending. Other edits invalidate the copy via line_mut.
-    ascii: Option<Record>,
+    // Keep an archive-ready copy while appending. Other edits invalidate
+    // the copy via line_mut.
+    cached: Option<Cached>,
     cells: Vec<Cell>,
     wrapped: bool,
+}
+
+// One column per scalar. Only ASCII rows can contain styles, so their
+// run boundaries are also byte offsets.
+#[derive(Default)]
+struct Cached {
+    text: String,
+    runs: Vec<Run>,
+    used: usize,
 }
 
 impl Line {
     fn new(cols: usize) -> Self {
         Self {
-            ascii: None,
+            cached: None,
             cells: vec![Cell::default(); cols],
             wrapped: false,
         }
@@ -55,10 +64,10 @@ impl Line {
     }
 
     fn erase(&mut self, blank: &Cell) {
-        if let Some(record) = &mut self.ascii
+        if let Some(record) = &mut self.cached
             && *blank == Cell::default()
         {
-            for cell in &mut self.cells[..record.text.len()] {
+            for cell in &mut self.cells[..record.used] {
                 cell.c = ' ';
             }
             for run in record.runs.drain(..) {
@@ -68,29 +77,32 @@ impl Line {
                 }
             }
             record.text.clear();
+            record.used = 0;
         } else {
             self.cells.fill(blank.clone());
-            self.ascii = (*blank == Cell::default()).then(Record::default);
+            self.cached = (*blank == Cell::default()).then(Cached::default);
         }
         self.wrapped = false;
     }
 
-    /// Cached ASCII has no wide cells, and all gaps are default blanks.
+    /// Cached text has no wide cells, and all gaps are default blanks.
     /// Keep runs append-only. A styled overwrite takes the general path.
     fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
-        let Some(Record { text, runs }) = &mut self.ascii else {
+        let Some(Cached { text, runs, used }) = &mut self.cached else {
             return false;
         };
         let styled = pen.flags != 0 || pen.style.is_some();
-        if x < text.len() && (styled || !runs.is_empty()) {
+        if (x < *used && (styled || !runs.is_empty()))
+            || (*used != text.len() && (styled || x < *used))
+        {
             return false;
         }
         let Ok(new) = str::from_utf8(bytes) else {
             return false;
         };
         let end = x + new.len();
-        if x >= text.len() {
-            text.extend(std::iter::repeat_n(' ', x - text.len()));
+        if x >= *used {
+            text.extend(std::iter::repeat_n(' ', x - *used));
             text.push_str(new);
         } else {
             if text.len() < end {
@@ -98,6 +110,7 @@ impl Line {
             }
             text.replace_range(x..end, new);
         }
+        *used = (*used).max(end);
         let cells = &mut self.cells[x..end];
         if styled {
             if let Some(last) = runs.last_mut()
@@ -566,7 +579,7 @@ impl Grid {
     }
 
     pub(super) fn line_mut(&mut self, y: usize) -> &mut [Cell] {
-        self.live[y].ascii = None;
+        self.live[y].cached = None;
         &mut self.live[y].cells
     }
     pub(super) fn line(&self, y: usize) -> &[Cell] {
@@ -702,9 +715,15 @@ impl Grid {
                 break;
             };
             if self.limit > 0
-                && let Some(record) = &row.ascii
+                && let Some(record) = &row.cached
             {
-                self.save_ascii(&record.text, &record.runs, row.wrapped);
+                if record.used == record.text.len() {
+                    self.save_ascii(&record.text, &record.runs, row.wrapped);
+                } else {
+                    let text = record.text.trim_end_matches(' ');
+                    let trimmed = record.text.len() - text.len();
+                    self.save_encoded(text, (record.used - trimmed) as u16, row.wrapped);
+                }
             } else if self.limit > 0 {
                 let used = used_columns(&row.cells);
                 let patch = self
@@ -817,7 +836,7 @@ impl Grid {
                         // while it is still at the original right margin.
                         row.detach_wrap();
                     }
-                    row.ascii = None;
+                    row.cached = None;
                     row.cells.resize(cols, Cell::default());
                     if alternate {
                         if cols == 1 {
@@ -867,7 +886,7 @@ impl Grid {
             } else {
                 0
             };
-            row.ascii = None;
+            row.cached = None;
             row.cells[col..].fill(Cell::default());
             row.wrapped = false;
         }

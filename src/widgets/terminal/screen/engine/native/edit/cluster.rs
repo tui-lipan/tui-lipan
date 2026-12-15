@@ -123,7 +123,7 @@ impl State {
         let x = self.previous_column();
         let y = grid.y;
         let cell = &grid.line(y)[x];
-        if simple_grapheme_break(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
+        if starts_after(cell, c) || cell.attrs().intersects(CellAttrs::SPACERS) {
             return false;
         }
 
