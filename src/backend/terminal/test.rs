@@ -324,3 +324,28 @@ fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
         assert_eq!(actual, reference);
     }
 }
+
+/// A middle-row match must never scroll unrelated content with it.
+#[test]
+fn scrolling_text_respects_fixed_rows_and_nonmoving_edits() {
+    use crate::render::style::{Color, Style};
+    let mut term = Terminal::new(TestBackend::new(32, 12)).unwrap();
+    for (offset, edit) in [(0, false), (1, false), (0, false), (1, true), (2, false)] {
+        term.draw(|frame| {
+            let buffer = frame.buffer_mut();
+            for y in 0..12 {
+                let key = if y == 0 || y == 11 { 0 } else { y + offset };
+                let content = char::from(b'A' + key as u8).to_string().repeat(32);
+                // The text alone would permit a scroll, but the ink no longer matches.
+                let ink = if edit && y == 2 {
+                    Style::default().fg(Color::Red)
+                } else {
+                    Style::default()
+                };
+                buffer.set_stringn(0, y, content, 32, ink);
+            }
+        })
+        .unwrap();
+        assert_eq!(term.backend().buffer(), term.previous().as_ref());
+    }
+}
