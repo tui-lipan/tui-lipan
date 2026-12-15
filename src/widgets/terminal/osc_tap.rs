@@ -59,9 +59,13 @@ impl OscTap {
         }
         let tail = match last_escape {
             Some(last) => {
-                if bytes.get(last + 1) != Some(&b'[')
-                    || memchr::memchr_iter(0x1b, &bytes[..last]).any(|i| bytes[i + 1] != b'[')
-                {
+                if bytes.get(last + 1) != Some(&b'[') {
+                    return false;
+                }
+                // Compare adjacent bytes in parallel. SGR-heavy reads can
+                // contain hundreds of short escape sequences.
+                let pairs = bytes[..last].iter().zip(&bytes[1..]);
+                if pairs.fold(false, |found, (&a, &b)| found | ((a == 0x1b) & (b != b'['))) {
                     return false;
                 }
                 &bytes[last + 2..]
