@@ -13,6 +13,14 @@ pub(super) struct OscTargets<'a> {
     pub resume: &'a mut ProgramResumeTap,
 }
 
+impl OscTargets<'_> {
+    // Enablement changes reset wire state. An empty disabled status store
+    // has no lifecycle work, and without a token there is no resume report.
+    pub fn active(&self) -> bool {
+        self.status.enabled || !self.status.records.is_empty() || self.resume.enabled()
+    }
+}
+
 /// The terminal's own reading of the OSC protocols it implements beside the engine.
 ///
 /// A bounded wire scanner is necessary because vte removes C0 bytes before OSC dispatch and
@@ -43,9 +51,7 @@ enum WireMode {
 impl OscTap {
     pub fn scan(&mut self, bytes: &[u8], to: &mut OscTargets<'_>) -> Vec<usize> {
         let mut replies = Vec::new();
-        // Enablement changes reset wire state. An empty disabled status store has no lifecycle
-        // work, and without a token there is no resume report to read.
-        if !to.status.enabled && to.status.records.is_empty() && !to.resume.enabled() {
+        if !to.active() {
             return replies;
         }
         let mut i = 0;

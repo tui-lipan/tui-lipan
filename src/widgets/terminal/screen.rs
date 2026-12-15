@@ -1467,16 +1467,16 @@ impl TerminalScreen {
         self.replay_tail.observe(bytes, last_escape);
         let mut stops = self.chunk_stops(bytes);
         let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
-        if anchors.is_empty() && stops.is_empty() {
-            #[cfg(feature = "terminal-core-images")]
-            if last_escape.is_none() && !self.graphics_scanner.output_pending() {
-                // No ESC in this read and no introducer left from the previous
-                // one. Avoid another whole-buffer scan for graphics.
-                let evicted = self.feed_text(bytes);
-                self.settle_graphics(evicted);
-                return self.finish_feed(before, evicted);
-            }
-            let evicted = self.feed_grid(bytes);
+        #[cfg(feature = "terminal-core-images")]
+        if last_escape.is_none()
+            && anchors.is_empty()
+            && stops.is_empty()
+            && !self.graphics_scanner.output_pending()
+        {
+            // No ESC in this read and no introducer left from the previous
+            // one. Avoid another whole-buffer scan for graphics.
+            let evicted = self.feed_text(bytes);
+            self.settle_graphics(evicted);
             return self.finish_feed(before, evicted);
         }
         stops.extend(
@@ -1622,6 +1622,9 @@ impl TerminalScreen {
     #[cfg(feature = "terminal-core-images")]
     fn feed_text(&mut self, mut bytes: &[u8]) -> usize {
         use super::output::{BEGIN_SYNC, FrameText, OpenFrame, TerminalOutputClass};
+        if self.output_transactions.is_none() && self.output_frame.is_none() {
+            return self.advance_vte(bytes);
+        }
         let mut evicted = 0;
         while !bytes.is_empty() {
             if let Some(frame) = self.output_frame.as_mut() {
@@ -1877,15 +1880,16 @@ impl TerminalScreen {
     /// Byte offsets in `bytes` after which a reply this screen produces itself must be queued, so
     /// it keeps its place among the replies the engine produces for the bytes before it.
     fn chunk_stops(&mut self, bytes: &[u8]) -> Vec<(usize, ChunkStop)> {
+        let mut targets = super::osc_tap::OscTargets {
+            status: &mut self.program_status,
+            resume: &mut self.program_resume,
+        };
+        if !self.drag_and_drop.enabled && !targets.active() {
+            return Vec::new();
+        }
         let mut stops: Vec<_> = self
             .osc_tap
-            .scan(
-                bytes,
-                &mut super::osc_tap::OscTargets {
-                    status: &mut self.program_status,
-                    resume: &mut self.program_resume,
-                },
-            )
+            .scan(bytes, &mut targets)
             .into_iter()
             .map(|end| {
                 (
