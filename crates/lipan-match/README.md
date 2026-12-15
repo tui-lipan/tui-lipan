@@ -3,6 +3,8 @@
 Rank command names, paths and other short labels with a dependency-free Rust
 matcher. It runs on native targets and WebAssembly and forbids unsafe code.
 
+Install it with `cargo add lipan-match`. See the [API documentation](https://docs.rs/lipan-match) for the full set of matching options.
+
 For a fixed collection, prepare the labels once. Each search returns every
 match in descending score order, breaking ties in source order.
 

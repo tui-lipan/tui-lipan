@@ -6,6 +6,6 @@ rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 description = "Fuzzy text matching with character highlights, smart case and accent folding"
-repository = "https://github.com/tui-lipan/tui-lipan"
+repository = "https://github.com/tui-lipan/lipan-match"
 keywords = ["search", "fuzzy", "matcher", "unicode"]
 categories = ["text-processing", "algorithms"]
