@@ -175,7 +175,7 @@ pub(crate) fn reconcile_terminal(
     let node = tree.node_mut(id);
     node.rect = rect;
     node.children.clear();
-    node.kind = NodeKind::Terminal(TerminalNode {
+    node.kind.set_terminal(TerminalNode {
         text,
         lines,
         wrapped_rows,

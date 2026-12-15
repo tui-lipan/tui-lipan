@@ -153,10 +153,11 @@ pub(crate) fn reconcile_table(
 
         node.rect = rect;
         node.children.clear();
-        node.kind = NodeKind::Table(TableNode::from_table_with_resolved_widths(
-            table.clone(),
-            resolved_widths,
-        ));
+        node.kind
+            .set_table(TableNode::from_table_with_resolved_widths(
+                table.clone(),
+                resolved_widths,
+            ));
 
         if let NodeKind::Table(node) = &mut node.kind {
             node.offset = new_offset;

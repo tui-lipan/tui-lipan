@@ -882,7 +882,7 @@ pub(crate) fn reconcile_scroll_view(
     let old_children = {
         let node = tree.node_mut(id);
         node.rect = rect;
-        node.kind = NodeKind::ScrollView(ScrollViewNode {
+        node.kind.set_scroll_view(ScrollViewNode {
             props: sv.props.clone(),
             element_offset: if hidden_viewport_offset.is_some() {
                 old_element_offset

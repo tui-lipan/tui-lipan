@@ -323,7 +323,7 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
             list_node.scroll_override = None;
         }
 
-        node.kind = NodeKind::List(list_node);
+        node.kind.set_list(list_node);
     }
 
     tree.register_scrollbar_zone(id);
