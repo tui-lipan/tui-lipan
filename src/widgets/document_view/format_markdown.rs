@@ -390,15 +390,24 @@ fn parse_blocks(
                 i += 2;
 
                 let mut row_spans = Vec::new();
+                // Plain body cells have no base or inline styling. Construct
+                // the default span directly, without merging two empty styles.
+                let body_cell = |text: &str| {
+                    if is_plain_label(text) {
+                        vec![Span::new(text)]
+                    } else {
+                        parse_inline(text, fmt, styles, Style::default()).0
+                    }
+                };
                 while i < lines.len() {
                     let row = lines[i].1;
                     if row.trim().is_empty() || !looks_like_table_row(row) {
                         break;
                     }
                     row_spans.push(
-                        parse_table_cells(row)
-                            .into_iter()
-                            .map(|cell| parse_inline(cell, fmt, styles, Style::default()).0)
+                        table_body(row)
+                            .split('|')
+                            .map(|cell| body_cell(cell.trim()))
                             .collect(),
                     );
                     i += 1;
@@ -685,24 +694,26 @@ fn blank_line_block(source_line: usize) -> FormattedBlock {
     }])
 }
 
-fn parse_inline(
-    text: &str,
-    fmt: &MarkdownFormatter,
-    styles: &DocumentStyles,
-    base_style: Style,
-) -> (Vec<Span>, Vec<FormattedLink>) {
+fn is_plain_label(text: &str) -> bool {
     // Plain labels and numbers are common in tables. Only bypass Markdown
     // when the entire input must be a single literal text event. In particular
     // leave escapes, entities, block markers and edge whitespace to the parser.
-    if text
-        .as_bytes()
+    text.as_bytes()
         .first()
         .is_some_and(u8::is_ascii_alphanumeric)
         && !text.ends_with(' ')
         && text
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b':' | b',' | b'/'))
-    {
+}
+
+fn parse_inline(
+    text: &str,
+    fmt: &MarkdownFormatter,
+    styles: &DocumentStyles,
+    base_style: Style,
+) -> (Vec<Span>, Vec<FormattedLink>) {
+    if is_plain_label(text) {
         return (
             vec![Span {
                 content: Arc::from(text),

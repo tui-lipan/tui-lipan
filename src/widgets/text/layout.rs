@@ -1,5 +1,5 @@
 use super::{Overflow, Text};
-use crate::utils::spans::spans_width;
+use crate::utils::spans::{display_width, spans_width};
 
 /// Split `&[Span]` on embedded `\n` characters into logical lines.
 pub(crate) use crate::utils::spans::split_spans_on_newlines;
@@ -11,36 +11,61 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
         None
     };
 
-    // Most labels occupy one logical line. Measure the borrowed spans directly.
-    let split;
-    let logical_lines = if text.spans.iter().any(|span| span.content.contains('\n')) {
-        split = split_spans_on_newlines(&text.spans);
-        split.as_slice()
-    } else {
-        std::slice::from_ref(&text.spans)
-    };
-    let mut max_line_w = 0usize;
-    let mut total_h = 0usize;
+    if wrap_width == Some(0) {
+        return (0, 1);
+    }
 
-    for logical_line in logical_lines {
-        let logical_w = spans_width(logical_line);
-        max_line_w = max_line_w.max(logical_w);
-
-        total_h += match wrap_width {
-            Some(0) => 0,
-            Some(ww) if logical_w > usize::from(ww) => {
-                crate::utils::text::count_wrapped_lines_for_budgets(logical_line, ww, ww)
+    // Count logical lines from borrowed slices. A newline can fall anywhere
+    // inside a styled span, and the next span continues its final line.
+    let multiline = text.spans.iter().any(|span| span.content.contains('\n'));
+    let (mut width, mut height) = (0usize, 1usize);
+    if multiline {
+        let mut current = 0;
+        // The first overflowing line fixes the reported width at the budget.
+        // Leave the remaining lines to the wrapper instead of scanning twice.
+        'measure: for span in &text.spans {
+            for (index, part) in span.content.split('\n').enumerate() {
+                if index > 0 {
+                    width = width.max(current);
+                    current = 0;
+                    height += 1;
+                }
+                current += display_width(part);
+                if wrap_width.is_some_and(|budget| current > usize::from(budget)) {
+                    break 'measure;
+                }
             }
-            _ => 1,
+        }
+        width = width.max(current);
+    } else {
+        width = spans_width(&text.spans);
+    }
+
+    // Only the word wrapper needs materialized spans for individual lines.
+    if let Some(budget) = wrap_width
+        && width > usize::from(budget)
+    {
+        let count = |line: &[crate::style::Span]| {
+            crate::utils::text::count_wrapped_lines_for_budgets(line, budget, budget)
+        };
+        height = if multiline {
+            split_spans_on_newlines(&text.spans)
+                .iter()
+                .map(|line| {
+                    if spans_width(line) > usize::from(budget) {
+                        count(line)
+                    } else {
+                        1
+                    }
+                })
+                .sum()
+        } else {
+            count(&text.spans)
         };
     }
 
-    let width = max_w
-        .map(|w| max_line_w.min(w as usize))
-        .unwrap_or(max_line_w);
-    let h = total_h.max(1).min(u16::MAX as usize) as u16;
-    let w = width.min(u16::MAX as usize) as u16;
-    (w, h)
+    let width = width.min(usize::from(max_w.unwrap_or(u16::MAX)));
+    (width as u16, height.clamp(1, u16::MAX as usize) as u16)
 }
 
 #[cfg(test)]
@@ -54,6 +79,15 @@ mod tests {
     fn measures_newlines_across_span_boundaries() {
         let text = Text::from_spans([Span::from("ab"), Span::from("\ncd")]);
         assert_eq!(measure_text_constrained(&text, None), (2, 2));
+
+        let mixed = Text::from_spans([Span::from("a\n界"), Span::from("bc\n\n")]);
+        assert_eq!(measure_text_constrained(&mixed, Some(4)), (4, 4));
+        assert_eq!(measure_text_constrained(&mixed, Some(3)), (3, 5));
+        assert_eq!(measure_text_constrained(&mixed, Some(0)), (0, 1));
+        assert_eq!(
+            measure_text_constrained(&mixed.overflow(Overflow::Clip), Some(0)),
+            (0, 4)
+        );
     }
 
     #[test]

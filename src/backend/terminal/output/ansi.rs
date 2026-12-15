@@ -125,3 +125,89 @@ pub(crate) fn reset_style(out: &mut impl Write) -> io::Result<()> {
         b"\x1b[39m\x1b[49m\x1b[59m\x1b[0m"
     })
 }
+
+// Write back to front so a cursor or repeat command takes one write.
+fn number(dst: &mut [u8], mut n: u32) -> usize {
+    let mut i = dst.len();
+    loop {
+        i -= 1;
+        dst[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            return i;
+        }
+    }
+}
+
+#[inline(never)]
+pub(super) fn move_to(
+    out: &mut impl Write,
+    x: u16,
+    y: u16,
+    from: Option<(u16, u16)>,
+) -> io::Result<()> {
+    let mut seq = *b"\x1b[65536;65536H";
+    let mut i = seq.len() - 1;
+    if let Some((col, row)) = from {
+        if row == y && col < x {
+            seq[i] = b'C';
+            let gap = x - col;
+            if gap > 1 {
+                i = number(&mut seq[..i], u32::from(gap));
+            }
+            seq[i - 2..i].copy_from_slice(b"\x1b[");
+            return out.write_all(&seq[i - 2..]);
+        }
+        if x == 0 && row.checked_add(1) == Some(y) {
+            return out.write_all(b"\x1b[E");
+        }
+    }
+    if x > 0 {
+        i = number(&mut seq[..i], u32::from(x) + 1) - 1;
+        seq[i] = b';';
+    }
+    i = number(&mut seq[..i], u32::from(y) + 1) - 2;
+    seq[i..i + 2].copy_from_slice(b"\x1b[");
+    out.write_all(&seq[i..])
+}
+
+// Generic xterm and multiplexer names do not guarantee REP support.
+// Only check the host once, and only for compressible printable ASCII.
+#[inline(never)]
+pub(super) fn repeat(out: &mut impl Write, bytes: &[u8], prefix: usize) -> io::Result<()> {
+    static REP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *REP.get_or_init(|| {
+        matches!(
+            std::env::var("TERM").as_deref(),
+            Ok("xterm-kitty" | "xterm-ghostty" | "alacritty" | "alacritty-direct")
+        )
+    }) && bytes[prefix..].iter().all(|b| *b == bytes[prefix])
+    {
+        let mut seq = *b"\x1b[511b";
+        let i = number(&mut seq[..5], (bytes.len() - prefix - 1) as u32) - 2;
+        seq[i..i + 2].copy_from_slice(b"\x1b[");
+        out.write_all(&bytes[..=prefix])?;
+        return out.write_all(&seq[i..]);
+    }
+    out.write_all(bytes)
+}
+
+// Emit a foreground gradient with its text when no underline change intervenes.
+#[inline]
+pub(super) fn rgb_prefix(
+    bytes: &mut [u8],
+    old: (Color, Color),
+    new: (Color, Color),
+) -> Option<usize> {
+    if old.1 == new.1
+        && let Color::Rgb(r, g, b) = new.0
+        && !*NO_COLOR
+    {
+        bytes[..6].copy_from_slice(b"\x1b[38;2");
+        let end = 6 + append_components(&mut bytes[6..], [r, g, b]);
+        bytes[end] = b'm';
+        Some(end + 1)
+    } else {
+        None
+    }
+}

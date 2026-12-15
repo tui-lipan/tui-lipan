@@ -25,6 +25,8 @@ pub(crate) enum SegmentKind {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LineRange {
+    /// Sum of the prepared scalar widths, with tabs at logical-line stops.
+    pub(crate) columns: usize,
     pub(crate) start: usize,
     pub(crate) end: usize,
 }
@@ -238,7 +240,7 @@ pub(crate) fn count_lines(pt: &PreparedText, width: usize) -> usize {
 
 pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
     if pt.segments.is_empty() {
-        return vec![LineRange { start: 0, end: 0 }];
+        return vec![LineRange::default()];
     }
 
     let wrap_width = width.max(1);
@@ -258,6 +260,7 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
             out.push(LineRange {
                 start: line_start,
                 end: seg.start,
+                columns: 0,
             });
             line_start = seg.end;
             idx += 1;
@@ -267,8 +270,8 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
         let mut used = 0usize;
         let mut cursor = idx;
         let mut token_start = idx;
-        let mut last_word_break: Option<(usize, usize)> = None;
-        let mut last_token_break: Option<(usize, usize)> = None;
+        let mut last_word_break: Option<(usize, usize, usize)> = None;
+        let mut last_token_break: Option<(usize, usize, usize)> = None;
 
         while cursor < pt.segments.len() {
             let cur = pt.segments[cursor];
@@ -288,11 +291,11 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
                     token_start = cursor;
                     last_token_break = None;
                     if break_is_usable(pt, cursor) {
-                        last_word_break = Some((cursor, cur.end));
+                        last_word_break = Some((cursor, cur.end, used));
                     }
                 }
                 SegmentKind::SoftBreak if break_is_usable(pt, cursor) => {
-                    last_token_break = Some((cursor, cur.end));
+                    last_token_break = Some((cursor, cur.end, used));
                 }
                 _ => {}
             }
@@ -302,6 +305,7 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
             out.push(LineRange {
                 start: line_start,
                 end: text_len,
+                columns: used,
             });
             break;
         }
@@ -311,6 +315,7 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
             out.push(LineRange {
                 start: line_start,
                 end: cur.start,
+                columns: used,
             });
             line_start = cur.end;
             idx = cursor + 1;
@@ -329,10 +334,11 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
             last_word_break
         };
 
-        if let Some((next_idx, end)) = chosen {
+        if let Some((next_idx, end, columns)) = chosen {
             out.push(LineRange {
                 start: line_start,
                 end,
+                columns,
             });
             line_start = end;
             idx = next_idx;
@@ -347,6 +353,7 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
         out.push(LineRange {
             start: line_start,
             end: forced_end,
+            columns: if cursor > idx { used } else { pt.widths[idx] },
         });
         line_start = forced_end;
         idx = if cursor > idx { cursor } else { idx + 1 };
@@ -355,6 +362,7 @@ pub(crate) fn layout_lines(pt: &PreparedText, width: usize) -> Vec<LineRange> {
     if ends_with_hard_break {
         out.push(LineRange {
             start: text_len,
+            columns: 0,
             end: text_len,
         });
     }
@@ -395,14 +403,15 @@ pub(crate) fn layout_lines_with_caret(
     };
 
     let line = lines[idx];
-    let row_width = pt.row_width(line.start, line.end);
-    if row_width != width.max(1) {
+    if line.columns != width.max(1) {
         return (lines, false);
     }
 
-    let ends_with_separator = pt.segments.iter().rev().find_map(|segment| {
-        (segment.kind != SegmentKind::HardBreak && segment.end <= line.end).then_some(segment.kind)
-    });
+    // Only the caret row can need reflow. Locate its segments directly
+    // instead of scanning the entire document to find its final character.
+    let first = pt.segments.partition_point(|seg| seg.start < line.start);
+    let end = pt.segments.partition_point(|seg| seg.end <= line.end);
+    let ends_with_separator = pt.segments[first..end].last().map(|seg| seg.kind);
     if width <= 1
         || matches!(
             ends_with_separator,
@@ -414,32 +423,29 @@ pub(crate) fn layout_lines_with_caret(
             LineRange {
                 start: caret,
                 end: caret,
+                columns: 0,
             },
         );
         return (lines, true);
     }
 
-    let mut row = PreparedText::default();
-    for (segment, segment_width) in pt.segments.iter().zip(pt.widths.iter()) {
-        if segment.kind == SegmentKind::HardBreak
-            || segment.start < line.start
-            || segment.end > line.end
-        {
-            continue;
-        }
-        row.segments.push(Segment {
-            start: segment.start - line.start,
-            end: segment.end - line.start,
-            kind: segment.kind,
-        });
-        row.widths.push(*segment_width);
-    }
-
+    let row = PreparedText {
+        segments: pt.segments[first..end]
+            .iter()
+            .map(|segment| Segment {
+                start: segment.start - line.start,
+                end: segment.end - line.start,
+                kind: segment.kind,
+            })
+            .collect(),
+        widths: pt.widths[first..end].to_vec(),
+    };
     let replacement = layout_lines(&row, width - 1)
         .into_iter()
         .map(|range| LineRange {
             start: line.start + range.start,
             end: line.start + range.end,
+            columns: range.columns,
         })
         .collect::<Vec<_>>();
     lines.splice(idx..=idx, replacement);
@@ -489,9 +495,21 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                LineRange { start: 0, end: 2 },
-                LineRange { start: 3, end: 5 },
-                LineRange { start: 6, end: 6 },
+                LineRange {
+                    start: 0,
+                    end: 2,
+                    columns: 2
+                },
+                LineRange {
+                    start: 3,
+                    end: 5,
+                    columns: 2
+                },
+                LineRange {
+                    start: 6,
+                    end: 6,
+                    columns: 0
+                },
             ]
         );
         assert_eq!(count_lines(&pt, 80), 3);
@@ -505,8 +523,16 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                LineRange { start: 0, end: 3 },
-                LineRange { start: 3, end: 6 },
+                LineRange {
+                    start: 0,
+                    end: 3,
+                    columns: 3
+                },
+                LineRange {
+                    start: 3,
+                    end: 6,
+                    columns: 3
+                },
             ]
         );
         assert_eq!(count_lines(&pt, 3), 2);
@@ -521,8 +547,16 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                LineRange { start: 0, end: 6 },
-                LineRange { start: 6, end: 11 },
+                LineRange {
+                    start: 0,
+                    end: 6,
+                    columns: 6
+                },
+                LineRange {
+                    start: 6,
+                    end: 11,
+                    columns: 5
+                },
             ]
         );
         assert_eq!(count_lines(&pt, 10), lines.len());
@@ -537,8 +571,16 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                LineRange { start: 0, end: 3 },
-                LineRange { start: 3, end: 7 },
+                LineRange {
+                    start: 0,
+                    end: 3,
+                    columns: 3
+                },
+                LineRange {
+                    start: 3,
+                    end: 7,
+                    columns: 3
+                },
             ]
         );
         assert_eq!(count_lines(&pt, 5), lines.len());
@@ -654,8 +696,16 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                LineRange { start: 0, end: 3 },
-                LineRange { start: 3, end: 4 },
+                LineRange {
+                    start: 0,
+                    end: 3,
+                    columns: 2
+                },
+                LineRange {
+                    start: 3,
+                    end: 4,
+                    columns: 1
+                },
             ]
         );
     }

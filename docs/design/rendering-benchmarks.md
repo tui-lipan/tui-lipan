@@ -1,5 +1,70 @@
 # Rendering benchmarks
 
+## Terminal output and application updates at `5f890a3`
+
+On 13 December 2026 we repeated the Linux comparison on the Ryzen 7 9700X.
+The raw samples, replay checks and scripts are in `tui-benchmarks` at
+`b43ba2d` under `results/runs`.
+
+Across twelve renderers, tui-lipan had the lowest median in 12 of 16 grid
+cases. At 200 × 60, repainting ASCII through a memory-file flush took
+41.1 µs in tui-lipan and 41.9 µs in termbox2. At 80 × 24 termbox2 led
+6.9 to 7.1 µs. Treat small differences as ties in practice. The larger
+gap was full CJK at 200 × 60, where tui-lipan took 44.9 µs and the next
+fastest adapter, libvaxis, took 115.2 µs.
+
+The paired results below compare contiguous output and cursor changes
+against `1cd9de7`, then the application changes against `b14191f`. Each
+number is the median of 12 fresh process medians with alternating order.
+
+| Workload | Before (µs) | After (µs) |
+| --- | ---: | ---: |
+| Full ASCII, comparison writer | 82.77 | 41.04 |
+| Full ASCII, direct buffered writer | 60.07 | 32.76 |
+| Full CJK, direct buffered writer | 52.40 | 48.78 |
+| TextArea edit, 80 blocks | 246.02 | 125.29 |
+| Markdown suffix after a 256-row table | 159.10 | 136.40 |
+| Rozi, scroll all sixteen panes | 224.52 | 216.36 |
+
+TextArea and DocumentView measure TestBackend updates. Rozi includes
+session message dispatch through hosted frame acknowledgement. All 24,000
+paired damage counts matched. Single-pane scrolling p99 rose from 91.0 to
+92.7 µs. OpenCode reached its expected screen in all 24 measured mock
+trials with no clear speedup.
+
+On a local SSH connection limited to 10 Mbit/s, uniform bars fell from
+12,295 to 605 ANSI bytes and 10.06 to 0.61 ms with repeat support.
+Ordinary letters took 10.07 and 9.99 ms. These timings exclude WAN latency.
+Kitty and Ghostty matched cursor positions and pixels in all eight probes
+per terminal. The Windows and macOS results below predate this change.
+
+## Terminal throughput at `1cd9de7`
+
+On 13 December 2026 we compared `898f00d` with `1cd9de7` on a Linux
+Ryzen 7 9700X. The grid driver repaints all 200 × 60 cells, finds changes,
+encodes ANSI and flushes to a memory file. These are medians across 12
+paired blocks with alternating build order. The sample archive and rerun
+scripts are in `tui-benchmarks` at `193d5fd`, under `results/throughput`.
+
+| Changed cells | Before (µs) | After (µs) | Bytes before → after |
+| --- | ---: | ---: | ---: |
+| One | 31.8 | 20.3 | 29 → 14 |
+| One row | 30.8 | 21.3 | 226 → 209 |
+| Full ASCII | 89.5 | 82.3 | 12,430 → 12,295 |
+| Full CJK | 155.3 | 61.8 | 18,430 → 18,295 |
+| RGB gradient | 377.6 | 286.7 | 224,038 → 223,903 |
+
+The comparison writer forwards individual writes. With a direct 64 KiB
+buffered writer, full ASCII rose from **57.5 to 59.8 µs**. One cell fell
+from 29.7 to 20.4 µs and full CJK from 142.7 to 52.3 µs. Most of the CJK
+gain came from painting runs of double-width characters. Encoding two
+prepainted CJK grids with the comparison writer took 44.2 and 42.6 µs.
+
+The 20-row list application sent 67 bytes per key over a PTY, down from 86.
+The paired latency intervals included zero change. Replaying all eight
+framework PTY fixtures preserved text, colors, attributes and cursor positions
+across 44 synchronized frames and eight teardown states.
+
 ## Cross-platform results at `d805fa5`
 
 On 12–13 December 2026 we compared the Ratatui-backed framework `27fdc6b`

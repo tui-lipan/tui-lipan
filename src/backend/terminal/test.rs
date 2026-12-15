@@ -206,7 +206,7 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
 
     let mut next = Buffer::empty(Rect::new(0, 0, 7, 1));
     let mut expected = Vec::new();
-    crossterm::queue!(expected, crossterm::cursor::MoveTo(0, 0)).unwrap();
+    expected.extend_from_slice(b"\x1b[1H");
     for (x, (fg, bg)) in [
         ([0, 9, 10], Some([99, 100, 255])),
         ([255; 3], Some([255; 3])),
@@ -239,7 +239,7 @@ fn true_color_runs_match_terminal_commands_across_decimal_boundaries() {
         crossterm::queue!(expected, SetColors(pair)).unwrap();
         expected.push(b' ');
     }
-    reset_style(&mut expected).unwrap();
+    expected.extend_from_slice(b"\x1b[0m");
     let mut bytes = Vec::new();
     draw_cells(&mut bytes, changes(None, &next), None).unwrap();
     assert_eq!(bytes, expected);
