@@ -258,6 +258,112 @@ struct Reflow<'a> {
     edits: Vec<(Edits, usize)>,
 }
 
+// Implicit wide pairs are encoded in the text. Explicit width flags
+// (including edited spacers) still need the general reflow path.
+fn implicit_widths(runs: &[Run]) -> bool {
+    runs.iter()
+        .all(|r| r.flags & (CellAttrs::WIDE_CHAR | CellAttrs::SPACERS).bits() == 0)
+}
+
+impl Record {
+    // Split a hard line in two, keeping the original allocations for the
+    // head. At a wide pair, move the whole glyph and fill the last column
+    // with padding that can be removed on a subsequent join.
+    fn split_tail(&mut self, used: usize, cols: usize) -> Option<Saved> {
+        if used > 2 * cols || !implicit_widths(&self.runs) {
+            return None;
+        }
+        // The tail is at most as long as the head.
+        let mut cut = if self.text.len() == used {
+            cols
+        } else {
+            let mut chars = self.text.chars();
+            let _ = chars.nth_back(used - cols - 1);
+            chars.as_str().len()
+        };
+        let pad = self.text.as_bytes()[cut] == CONTINUATION as u8;
+        let kept = cols - usize::from(pad);
+        if pad {
+            if used - kept > cols {
+                return None;
+            }
+            cut = self.text.floor_char_boundary(cut - 1);
+        }
+        let at = kept as u16;
+        if !pad
+            && self.text.as_bytes()[cut - 1] == b' '
+            && !self.runs.iter().any(|r| r.start < at && r.end >= at)
+        {
+            // An unstyled blank at the cut would need trimming.
+            return None;
+        }
+        let first = self.runs.partition_point(|r| r.end <= at);
+        let mut runs = self.runs.split_off(first);
+        if let Some(run) = runs.first()
+            && run.start < at
+        {
+            let mut prefix = run.clone();
+            prefix.end = at;
+            self.runs.push(prefix);
+        }
+        for r in &mut runs {
+            r.start = r.start.saturating_sub(at);
+            r.end -= at;
+        }
+        let text = self.text.split_off(cut);
+        if pad {
+            self.text.push(' ');
+            self.runs.reserve_exact(1);
+            self.push_run(
+                kept,
+                cols,
+                CellAttrs::LEADING_WIDE_CHAR_SPACER.bits(),
+                &None,
+            );
+        }
+        Some(Saved {
+            data: Content::Full(Record { text, runs }),
+            used: (used - kept) as u16,
+            wrapped: false,
+        })
+    }
+
+    fn join_tail(&mut self, width: usize, tail: &Self, end: usize, cols: usize) -> Option<u16> {
+        let pad = self.runs.last().is_some_and(|run| {
+            run.flags == CellAttrs::LEADING_WIDE_CHAR_SPACER.bits()
+                && usize::from(run.start) == width - 1
+                && usize::from(run.end) == width
+        });
+        let kept = width - usize::from(pad);
+        let runs = self.runs.len() - usize::from(pad);
+        if kept + end > cols
+            || end == 0
+            || self.text.capacity() - self.text.len() + usize::from(pad) < tail.text.len()
+            || !implicit_widths(&self.runs[..runs])
+            || !implicit_widths(&tail.runs)
+        {
+            return None;
+        }
+        if pad {
+            self.text.pop();
+            self.runs.pop();
+            if self.runs.is_empty() && tail.runs.is_empty() {
+                self.runs = Vec::new();
+            }
+        }
+        self.text.push_str(&tail.text);
+        for run in &tail.runs {
+            self.push_run(
+                kept + usize::from(run.start),
+                kept + usize::from(run.end),
+                run.flags,
+                &run.style,
+            );
+        }
+        Some((kept + end) as u16)
+    }
+}
+
 impl Reflow<'_> {
     fn push(&mut self, row: Saved) {
         if self.output.len() == self.capacity {
@@ -525,40 +631,22 @@ impl Reflow<'_> {
 
     // A small width change often splits a hard line in two and joins it
     // again on the next resize. Keep the leading record's allocation.
-    // The usual path still handles edge padding, styles and shared bases.
-    fn repartition(&mut self, rows: &mut Vec<Saved>, width: usize) -> bool {
-        match rows.as_mut_slice() {
+    fn repartition(&mut self, rows: &mut [Saved], width: usize) -> bool {
+        match rows {
             [
                 Saved {
                     data: Content::Full(record),
                     used,
                     wrapped,
                 },
-            ] if !*wrapped
-                && record.runs.is_empty()
-                && self.cols > 1
-                && usize::from(*used) > self.cols
-                && usize::from(*used) <= 2 * self.cols =>
-            {
-                let remaining = usize::from(*used) - self.cols;
-                let cut = boundary(&record.text, self.cols);
-                if record.text.as_bytes().get(cut) == Some(&(CONTINUATION as u8))
-                    || record.text.as_bytes().get(cut - 1) == Some(&b' ')
-                {
+            ] if !*wrapped && self.cols > 1 && usize::from(*used) > self.cols => {
+                let Some(tail) = record.split_tail(usize::from(*used), self.cols) else {
                     return false;
-                }
-                let tail = record.text.split_off(cut);
+                };
                 *used = self.cols as u16;
                 *wrapped = true;
                 self.push(std::mem::take(&mut rows[0]));
-                self.push(Saved {
-                    data: Content::Full(Record {
-                        text: tail,
-                        runs: Vec::new(),
-                    }),
-                    used: remaining as u16,
-                    wrapped: false,
-                });
+                self.push(tail);
             }
             [
                 Saved {
@@ -571,15 +659,11 @@ impl Reflow<'_> {
                     used: end,
                     wrapped: false,
                 },
-            ] if *wrapped
-                && usize::from(*used) == width
-                && width + usize::from(*end) <= self.cols
-                && head.runs.is_empty()
-                && tail.runs.is_empty()
-                && head.text.capacity() - head.text.len() >= tail.text.len() =>
-            {
-                head.text.push_str(&tail.text);
-                *used += *end;
+            ] if *wrapped && usize::from(*used) == width => {
+                let Some(joined) = head.join_tail(width, tail, usize::from(*end), self.cols) else {
+                    return false;
+                };
+                *used = joined;
                 *wrapped = false;
                 self.push(std::mem::take(&mut rows[0]));
             }
@@ -787,7 +871,8 @@ impl Reflow<'_> {
 
 impl Saved {
     fn has_no_wrap_padding(&self) -> bool {
-        matches!(self.data, Content::Packed(_)) || self.base().is_some_and(|r| r.runs.is_empty())
+        matches!(self.data, Content::Packed(_))
+            || self.base().is_some_and(|r| implicit_widths(&r.runs))
     }
 }
 
