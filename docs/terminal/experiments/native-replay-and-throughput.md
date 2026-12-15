@@ -7,6 +7,10 @@ and the separate control runs. The data uses B for the baseline, N for Native,
 A for Alacritty, G for Ghostty and R for rio-vt. Use the [release criteria](../../native-terminal-readiness.md)
 when choosing a default.
 
+The [follow-up on reattachment and synchronized redraws](reattach-and-redraw.md)
+checks the remaining replay gaps, investigates the flagged seeds and tests the
+Rozi changes on Linux, macOS and Windows.
+
 ## What went missing on reconnect
 
 - A client received literal `qk` in the middle of a line-drawing border. The replay now
