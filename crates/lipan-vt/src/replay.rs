@@ -1109,29 +1109,53 @@ fn write_replay_hyperlink<W: Write, L: LinkRead>(
     writer.write_all(b"\x1b\\")
 }
 
+// A repaint can change color on every cell. Each SGR component fits
+// in one byte, so encode its decimal digits without formatting machinery.
+#[inline]
+fn color_param(writer: &mut impl Write, value: u8) -> io::Result<()> {
+    let ones = b'0' + value % 10;
+    let tens = b'0' + value / 10 % 10;
+    match value {
+        0..=9 => writer.write_all(&[b';', ones]),
+        10..=99 => writer.write_all(&[b';', tens, ones]),
+        _ => writer.write_all(&[b';', b'0' + value / 100, tens, ones]),
+    }
+}
+
 fn write_color_sgr(writer: &mut impl Write, color: CellColor, code: u8) -> io::Result<()> {
     match color {
         CellColor::Named(named) if code == 58 => {
             if let Some(index) = named_color_index(named) {
-                write!(writer, ";58;5;{index}")?;
+                writer.write_all(b";58;5")?;
+                color_param(writer, index)?;
             }
             Ok(())
         }
-        CellColor::Named(named) => write!(writer, ";{}", named_color_sgr(named, code == 38)),
-        CellColor::Indexed(index) => write!(writer, ";{code};5;{index}"),
-        CellColor::Rgb(r, g, b) => write!(writer, ";{code};2;{r};{g};{b}"),
+        CellColor::Named(named) => color_param(writer, named_color_sgr(named, code == 38)),
+        CellColor::Indexed(index) => {
+            color_param(writer, code)?;
+            writer.write_all(b";5")?;
+            color_param(writer, index)
+        }
+        CellColor::Rgb(r, g, b) => {
+            color_param(writer, code)?;
+            writer.write_all(b";2")?;
+            color_param(writer, r)?;
+            color_param(writer, g)?;
+            color_param(writer, b)
+        }
     }
 }
 
-fn named_color_sgr(color: NamedColor, foreground: bool) -> u16 {
-    let ansi = |base: u16| if foreground { base } else { base + 10 };
+fn named_color_sgr(color: NamedColor, foreground: bool) -> u8 {
+    let ansi = |base: u8| if foreground { base } else { base + 10 };
     match color {
         NamedColor::Foreground | NamedColor::BrightForeground | NamedColor::DimForeground => 39,
         NamedColor::Background => 49,
         NamedColor::Cursor => ansi(39),
         _ => match named_color_index(color) {
-            Some(index @ 0..=7) => ansi(30 + u16::from(index)),
-            Some(index) => ansi(90 + u16::from(index - 8)),
+            Some(index @ 0..=7) => ansi(30 + index),
+            Some(index) => ansi(90 + (index - 8)),
             None => ansi(39),
         },
     }
@@ -1182,6 +1206,28 @@ mod tests {
             bytes,
             b"\x1b[0;1;2;3;4:2;7;8;9;38;2;255;254;253;48;2;255;254;253;58;2;255;254;253m"
         );
+    }
+
+    #[test]
+    fn replay_keeps_decimal_color_channels_at_all_widths() {
+        for channel in 0..=u8::MAX {
+            let style = ReplayStyle {
+                fg: CellColor::Rgb(channel, 255 - channel, 0),
+                bg: CellColor::Indexed(channel),
+                underline_color: Some(CellColor::Indexed(channel)),
+                ..ReplayStyle::default()
+            };
+            let mut bytes = Vec::new();
+            style.write_sgr(&mut bytes).unwrap();
+            assert_eq!(
+                bytes,
+                format!(
+                    "\x1b[0;38;2;{channel};{};0;48;5;{channel};58;5;{channel}m",
+                    255 - channel
+                )
+                .as_bytes()
+            );
+        }
     }
 
     /// The compact SGR table must match the one it replaced, entry by entry.
