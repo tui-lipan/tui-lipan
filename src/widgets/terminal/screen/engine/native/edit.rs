@@ -285,6 +285,10 @@ impl State {
                                 // adjacent column is safe to overwrite.
                                 if width == 2
                                     && end - head == 1
+                                    // At column zero the narrow base can release
+                                    // padding on the previous row. Commit it
+                                    // before widening, as on a split read.
+                                    && head != 0
                                     && end < cells.len()
                                     && cells[end].flags & WIDE == 0
                                 {

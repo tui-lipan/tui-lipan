@@ -1033,6 +1033,35 @@ fn erased_wide_wrap_preserves_the_next_tab_across_replay() {
     }
 }
 
+/// Seed 301. After EL, the heart starts narrow and releases the previous
+/// row's padding before VS16 widens it, even in one buffered write.
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn widening_a_replacement_after_erase_matches_split_reads_and_replay() {
+    let input = "\x1b[?2027hx中\r\x1b[K❤\u{fe0f}".as_bytes();
+    for rows in [1, 3] {
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 2, 8);
+        for at in 0..=input.len() {
+            let mut live = new();
+            live.process_bytes(&input[..at]);
+            live.process_bytes(&input[at..]);
+            let mut replayed = new();
+            replayed.process_bytes(&live.export_replay_bytes());
+            for screen in [&mut live, &mut replayed] {
+                assert_eq!(
+                    screen.text_lines(0, 2),
+                    ["x ", "❤️"],
+                    "rows={rows} cut={at}"
+                );
+                screen.process_bytes(b"!");
+                assert_eq!(screen.text_lines(0, 3), ["x ", "❤️", "!"]);
+                screen.resize(rows, 8);
+                assert_eq!(screen.text_lines(0, 1), ["x ❤️!"]);
+            }
+        }
+    }
+}
+
 /// Overwriting a wide glyph also changes the previous row's last cell:
 /// it is now an ordinary space needed to keep the replacement on its row.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
