@@ -1748,8 +1748,8 @@ still fit without decoding them. Reflow runs synchronously and can still be
 expensive on heavily styled wrapped lines.
 
 Native drops OSC payloads above 4 MiB. On CAN or SUB it keeps the shared
-prompt lifecycle but drops partial title, clipboard and query actions across
-multiple reads. Each cell retains at most 1,024 suffix characters. These
+OSC 133 prompt lifecycle and ignores all other cancelled OSC commands, even
+across reads. Each cell retains at most 1,024 suffix characters. These
 limits bound memory when a child never terminates a command or keeps adding
 combining marks without advancing the cursor.
 
