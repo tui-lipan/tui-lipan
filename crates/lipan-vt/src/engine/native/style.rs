@@ -171,6 +171,18 @@ fn parse_u8(bytes: &[u8]) -> Option<u8> {
     }
 }
 
+/// A single truecolor setting, with no trailing attributes.
+#[inline]
+fn rgb(params: &[u8]) -> Option<CellColor> {
+    // Leave trailing parameters attached to blue so parse_u8 rejects them.
+    let mut parts = params.splitn(3, |&b| b == b';');
+    Some(CellColor::Rgb(
+        parse_u8(parts.next()?)?,
+        parse_u8(parts.next()?)?,
+        parse_u8(parts.next()?)?,
+    ))
+}
+
 /// An SGR whose first group is a plain reset produces the same pen from
 /// any unprotected pen without a hyperlink. Key only those on the blank pen.
 #[inline]
@@ -232,6 +244,30 @@ impl State {
             self.screen.pen.style = Some(Rc::clone(style));
             return;
         }
+        // A gradient can miss the transition cache on every cell. Apply
+        // individual RGB changes directly, keeping the palette shared.
+        // First assignments after a reset still benefit from cached SGR.
+        if let [kind @ b'3'..=b'5', b'8', b';', b'2', b';', tail @ ..] = params
+            && let Some(style) = &self.screen.pen.style
+            && style.link.is_none()
+            && style.combining.is_empty()
+        {
+            let (mut fg, mut bg, mut underline) = (style.fg, style.bg, style.underline);
+            let channel = match kind {
+                b'3' => Some(&mut fg),
+                b'4' => Some(&mut bg),
+                _ => underline.as_mut(),
+            };
+            if let Some(previous @ CellColor::Rgb(..)) = channel
+                && let Some(color) = rgb(tail)
+            {
+                if *previous != color {
+                    *previous = color;
+                    self.screen.pen.style = Some(self.intern_colors(fg, bg, underline));
+                }
+                return;
+            }
+        }
         if params.len() > SGR_KEY {
             self.sgr_bytes(params);
             return;
@@ -254,8 +290,7 @@ impl State {
             self.screen.pen.style.clone_from(&entry.to.style);
             return;
         }
-        // Keep the lookup key and source pen across a miss. Gradients
-        // can miss on every character.
+        // Keep the lookup key and source pen across a miss.
         let from = pen.clone();
         self.sgr_bytes(params);
         self.remember_sgr(from, key, slot);
@@ -291,15 +326,42 @@ impl State {
         if style.link.is_some() || !style.combining.is_empty() {
             return Some(Rc::new(style));
         }
-        if let Some(old) = self.styles.iter().find(|old| ***old == style) {
-            return Some(old.clone());
+        Some(self.intern_colors(style.fg, style.bg, style.underline))
+    }
+
+    fn intern_colors(
+        &mut self,
+        fg: CellColor,
+        bg: CellColor,
+        underline: Option<CellColor>,
+    ) -> Rc<Style> {
+        if let Some(old) = self
+            .styles
+            .iter()
+            .find(|old| old.fg == fg && old.bg == bg && old.underline == underline)
+        {
+            return old.clone();
         }
-        let shared = Rc::new(style);
-        if self.styles.len() == 16 {
-            self.styles.remove(0);
-        }
+        // An intermediate style between adjacent SGR sequences may
+        // never reach the grid. Reuse its allocation on eviction.
+        let evicted = (self.styles.len() == 16).then(|| self.styles.remove(0));
+        let shared = if let Some(mut old) = evicted
+            && let Some(style) = Rc::get_mut(&mut old)
+        {
+            style.fg = fg;
+            style.bg = bg;
+            style.underline = underline;
+            old
+        } else {
+            Rc::new(Style {
+                fg,
+                bg,
+                underline,
+                ..Style::default()
+            })
+        };
         self.styles.push(shared.clone());
-        Some(shared)
+        shared
     }
 
     pub(super) fn blank(&mut self) -> Cell {

@@ -24,6 +24,34 @@ fn fragments_retain_graphemes_links_styles_and_replies() {
 }
 
 #[test]
+fn successive_truecolor_changes_preserve_prior_cells_and_other_attributes() {
+    let mut input = String::from("\x1b[4m");
+    for i in 0..32 {
+        input += &format!("\x1b[38;2;{i};12;255m\x1b[48;2;0;{i};32m\x1b[58;2;99;100;{i}mx");
+    }
+    // Compound settings must still apply the final attribute. An invalid
+    // component leaves the previous color intact.
+    input += "\x1b[38;2;001;2;3;1m\x1b[48;2;0;256;0my";
+    for chunk in [1, 13, input.len()] {
+        let mut term = Terminal::new(1, 40, 0);
+        for part in input.as_bytes().chunks(chunk) {
+            term.feed(part);
+        }
+        let row = term.row(0).unwrap();
+        let cells = row.cells();
+        for (i, cell) in (0u8..32).zip(cells) {
+            assert_eq!(cell.foreground(), CellColor::Rgb(i, 12, 255));
+            assert_eq!(cell.background(), CellColor::Rgb(0, i, 32));
+            assert_eq!(cell.underline(), Some(CellColor::Rgb(99, 100, i)));
+            assert_eq!(cell.attributes(), CellAttrs::UNDERLINE);
+        }
+        assert_eq!(cells[32].foreground(), CellColor::Rgb(1, 2, 3));
+        assert_eq!(cells[32].background(), CellColor::Rgb(0, 31, 32));
+        assert!(cells[32].attributes().contains(CellAttrs::BOLD));
+    }
+}
+
+#[test]
 fn synchronized_output_and_alternate_screen_survive_host_timeout() {
     let mut term = Terminal::new(2, 8, 2);
     term.feed(b"one\r\ntwo\r\nthree");
